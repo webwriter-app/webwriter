@@ -12,6 +12,7 @@ import {liveExampleRuntimes} from './scripts/live-example-runtimes.mjs'
 import {siteHeaderPlugin} from './scripts/site-header.mjs'
 import {appEntryUrlsPlugin} from './scripts/app-entry-urls.mjs'
 import {appVersionPlugin} from './scripts/app-version.mjs'
+import {runtimeConfigPlugin} from './scripts/runtime-config.mjs'
 import {canvasSnapshotPlugin} from './scripts/canvas-snapshot-plugin.mjs'
 import {documentThemesPlugin} from './scripts/document-themes-plugin.mjs'
 import {minifiedReaderSourcePlugin} from './scripts/minified-reader-source-plugin.mjs'
@@ -134,7 +135,7 @@ export default defineConfig(({mode}) => {
   for(const directory of [...privateDirectories]) if(existsSync(directory)) privateDirectories.push(realpathSync(directory))
   const privatePaths = [...new Set(privateDirectories)].map(path => `${normalizePath(path).replace(/[?*\[\]{}()!+@]/g, "\\$&")}/**`)
   return {
-    plugins: [appVersionPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
+    plugins: [appVersionPlugin(), runtimeConfigPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
       referenceFormatterPlugin(fileURLToPath(new URL('./src/reference-format.ts', import.meta.url))),
       distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), minifiedReaderSourcePlugin()],
     appType: "mpa",
@@ -212,6 +213,7 @@ export default defineConfig(({mode}) => {
             "docs-preview": fileURLToPath(new URL("./docs/widgets/examples/preview.html", import.meta.url)),
             "docs-hello": fileURLToPath(new URL("./docs/widgets/examples/hello.html", import.meta.url)),
             "frame-shell": fileURLToPath(new URL("./frame-shell.html", import.meta.url)),
+            "sign-in-callback": fileURLToPath(new URL("./sign-in-callback.html", import.meta.url)),
             "editor-entry": fileURLToPath(new URL("./src/editor-entry.ts", import.meta.url)),
             "preview-entry": fileURLToPath(new URL("./src/preview-entry.ts", import.meta.url)),
             "live-learner-entry": fileURLToPath(new URL("./src/live-learner-entry.ts", import.meta.url)),
