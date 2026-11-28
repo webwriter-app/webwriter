@@ -1,5 +1,6 @@
 import {createHash} from "node:crypto"
-import {readFile} from "node:fs/promises"
+import {mkdir, readFile, writeFile} from "node:fs/promises"
+import {resolve} from "node:path"
 import {fileURLToPath} from "node:url"
 import {transform} from "esbuild"
 
@@ -78,6 +79,57 @@ export function documentThemesPlugin() {
       if(id === `\0${documentThemeSourcesId}` || id === `\0${originalId}`) {
         return loadDocumentThemeSources(file => this.addWatchFile(file), id !== `\0${originalId}`)
       }
+    },
+  }
+}
+
+/** Where a bundled theme is served as a stylesheet of its own: /document-themes/<name>.css. */
+export const documentThemeStylesheetPath = /^\/document-themes\/([a-z][a-z0-9-]*)\.css$/
+
+/**
+ * The bundled themes as stylesheets of their own, for a viewer that shows a
+ * document WebWriter has not saved yet and so carries no theme (edumix links
+ * it, ADR-0039 there). The CSS is the one WebWriter embeds in a document
+ * (`documentThemes` of `moduleId`), loaded through Vite so the two cannot
+ * drift. The dev server answers the path; a build writes the files.
+ */
+export function documentThemeStylesheetsPlugin({moduleId = "/src/document-themes.ts", plugins = () => [documentThemesPlugin()]} = {}) {
+  let config
+  const stylesheets = async server => {
+    const {documentThemes} = await server.ssrLoadModule(moduleId)
+    return new Map(documentThemes.map(theme => [theme.value, theme.source]))
+  }
+  return {
+    name: "document-theme-stylesheets",
+    configResolved(value) { config = value },
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        const match = documentThemeStylesheetPath.exec((request.url ?? "").split("?")[0])
+        if(!match || !["GET", "HEAD"].includes(request.method ?? "GET")) return next()
+        try {
+          const css = (await stylesheets(server)).get(match[1])
+          if(css === undefined) return next()
+          response.setHeader("Content-Type", "text/css; charset=utf-8")
+          response.setHeader("Cache-Control", "no-cache")
+          response.setHeader("Access-Control-Allow-Origin", "*")
+          response.end(request.method === "HEAD" ? undefined : css)
+        }
+        catch(error) { next(error) }
+      })
+    },
+    async writeBundle() {
+      if(config.command !== "build") return
+      const {createServer} = await import("vite")
+      const server = await createServer({
+        configFile: false, root: config.root, plugins: plugins(), logLevel: "silent", appType: "custom",
+        server: {middlewareMode: true, hmr: false, ws: false}, optimizeDeps: {noDiscovery: true, include: []},
+      })
+      try {
+        const directory = resolve(config.root, config.build.outDir, "document-themes")
+        await mkdir(directory, {recursive: true})
+        for(const [name, css] of await stylesheets(server)) await writeFile(resolve(directory, `${name}.css`), css)
+      }
+      finally { await server.close() }
     },
   }
 }

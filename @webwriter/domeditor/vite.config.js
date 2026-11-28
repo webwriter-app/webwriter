@@ -14,7 +14,7 @@ import {appEntryUrlsPlugin} from './scripts/app-entry-urls.mjs'
 import {appVersionPlugin} from './scripts/app-version.mjs'
 import {runtimeConfigPlugin} from './scripts/runtime-config.mjs'
 import {canvasSnapshotPlugin} from './scripts/canvas-snapshot-plugin.mjs'
-import {documentThemesPlugin} from './scripts/document-themes-plugin.mjs'
+import {documentThemeStylesheetsPlugin, documentThemesPlugin} from './scripts/document-themes-plugin.mjs'
 import {minifiedReaderSourcePlugin} from './scripts/minified-reader-source-plugin.mjs'
 import {packageGalleryPath, packageNameFromPath} from './src/package-gallery-route.ts'
 
@@ -137,7 +137,7 @@ export default defineConfig(({mode}) => {
   return {
     plugins: [appVersionPlugin(), runtimeConfigPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
       referenceFormatterPlugin(fileURLToPath(new URL('./src/reference-format.ts', import.meta.url))),
-      distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), minifiedReaderSourcePlugin()],
+      distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), documentThemeStylesheetsPlugin(), minifiedReaderSourcePlugin()],
     appType: "mpa",
     server: {
       // Preserve Vite's default secret-file exclusions and protect the backend

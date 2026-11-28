@@ -17,7 +17,7 @@
 	file_server
 
 	# Never cache the service worker or HTML entry points, otherwise clients get stuck on old versions
-	@nocache path / /index.html /packages/ /packages/index.html /frame-shell.html /local-package-service-worker.js
+	@nocache path / /index.html /packages/ /packages/index.html /frame-shell.html /local-package-service-worker.js /document-themes/*
 	header @nocache Cache-Control "no-cache"
 }
 
