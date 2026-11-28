@@ -5544,6 +5544,8 @@ describe("DomEditor file actions", () => {
     const host = editor as any
     const reload = vi.spyOn(host, "reloadDocument").mockResolvedValue(undefined)
     const login = vi.spyOn(host, "loginToBackend").mockResolvedValue(undefined)
+    // The service does not answer, so there is no sign-in to offer either.
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"))
     host.backendClient = {apiBaseUrl: "http://localhost:1234/api", getDocument: vi.fn().mockRejectedValue(new Error("Document not found"))}
     await host.restoreLinkedDocument("http://localhost:5678/api/documents/missing")
     expect(host.backendClient.getDocument).not.toHaveBeenCalled()
@@ -5554,6 +5556,63 @@ describe("DomEditor file actions", () => {
     expect(reload).not.toHaveBeenCalled()
     await host.restoreLinkedDocument("javascript:alert(1)")
     expect(host.fileError).toBe("The document link is invalid.")
+  })
+
+  describe("a cloud link WebWriter is not signed in to", () => {
+    const base = "http://localhost:3000/api"
+    const oidc = {issuer: "http://localhost:8080/realms/edumix", clientId: "webwriter"}
+    const cloudSession = {kind: "webwriter-cloud-service", version: 1, authentication: "bearer", oidc, apiBaseUrl: base,
+      collaborationUrl: "ws://localhost:3000", adminUrl: "http://localhost:3000/admin", capabilities: ["documents"], user: null}
+
+    const prepare = async () => {
+      const {editor} = await mountEditor()
+      const host = editor as any
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        new Response(JSON.stringify(cloudSession), {headers: {"Content-Type": "application/json"}}))
+      const getDocument = vi.fn().mockResolvedValue({id: "d1", title: "Material", content: "<p>Aus edumix</p>", format: "html"})
+      // Connects only once a service for the link holds a token.
+      vi.spyOn(host, "loginToBackend").mockImplementation(async () => {
+        if(!host.settings.cloudServices.some((service: {url: string, accessToken?: string}) => service.url === base && service.accessToken)) return
+        host.backendSession = {apiBaseUrl: base, user: {id: "ada"}}
+        host.backendClient = {apiBaseUrl: base, getDocument}
+      })
+      vi.spyOn(host, "reloadDocument").mockResolvedValue(undefined)
+      const close = vi.fn()
+      host.cloudSignIn = {open: vi.fn(() => close), start: vi.fn().mockResolvedValue({accessToken: "kc-token", expiresAt: Date.now() + 60_000})}
+      history.replaceState({}, "", `/?open=${encodeURIComponent(`${base}/documents/d1`)}`)
+      const restoring: Promise<void> = host.restoreLinkedDocument(`${base}/documents/d1`)
+      await vi.waitFor(() => expect(editor.shadowRoot!.querySelector(".linked-sign-in")).not.toBeNull())
+      const prompt = editor.shadowRoot!.querySelector(".linked-sign-in")!
+      return {editor, host, getDocument, restoring, prompt, buttons: [...prompt.querySelectorAll("button")]}
+    }
+
+    it("asks to sign in on the service's identity provider and opens the document once signed in", async () => {
+      const {host, getDocument, restoring, prompt, buttons} = await prepare()
+      expect(prompt.textContent).toContain("Sign in to localhost:8080 to open this document")
+      buttons[0].click()
+      await restoring
+      expect(host.cloudSignIn.open).toHaveBeenCalledOnce()
+      expect(host.cloudSignIn.start).toHaveBeenCalledWith(expect.objectContaining({url: base, oidc}))
+      const service = host.settings.cloudServices.find((value: {url: string}) => value.url === base)
+      expect(service).toMatchObject({accessToken: "kc-token", oidc})
+      expect(host.settings.activeCloudServiceId).toBe(service.id)
+      expect(getDocument).toHaveBeenCalledWith("d1")
+      expect(host.linkedSignIn).toBeNull()
+      expect(host.fileError).toBe("")
+    })
+
+    it("keeps asking after a blocked window and reports the link as before when declined", async () => {
+      const {host, getDocument, restoring, prompt, buttons} = await prepare()
+      host.cloudSignIn.start.mockRejectedValueOnce(new Error("Attempted to navigate on a disposed window"))
+      buttons[0].click()
+      await vi.waitFor(() => expect(prompt.textContent).toContain("Allow pop-ups for WebWriter"))
+      expect(host.linkedSignIn).not.toBeNull()
+      buttons[1].click()
+      await restoring
+      expect(host.fileError).toContain("Could not connect")
+      expect(getDocument).not.toHaveBeenCalled()
+      expect(host.settings.cloudServices.some((value: {accessToken?: string}) => value.accessToken === "kc-token")).toBe(false)
+    })
   })
 
   it("retains the previous document link on a cancelled switch and clears it for a new document", async () => {

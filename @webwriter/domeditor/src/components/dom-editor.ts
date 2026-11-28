@@ -230,7 +230,8 @@ import {
   type BackendSession,
   type BackendDocumentSummary,
 } from "../backend-client"
-import {forgetCloudSignIn, renewCloudSignIn} from "../cloud-sign-in"
+import {forgetCloudSignIn, openCloudSignInWindow, renewCloudSignIn, startCloudSignIn} from "../cloud-sign-in"
+import {linkedSignInError, linkedSignInFor, type LinkedSignIn} from "../linked-sign-in"
 import {
   WEBWRITER_GENERATOR,
   emptyDocumentHeadState,
@@ -480,6 +481,9 @@ export class DomEditor extends LitElement {
     documentLoading: {attribute: false, state: true},
     documentFramePending: {attribute: false, state: true},
     linkedDocumentLoading: {attribute: false, state: true},
+    linkedSignIn: {attribute: false, state: true},
+    linkedSignInBusy: {attribute: false, state: true},
+    linkedSignInMessage: {attribute: false, state: true},
     savedDocuments: {attribute: false, state: true},
     recentDocuments: {attribute: false, state: true},
     accessibleRecentDocumentIds: {attribute: false, state: true},
@@ -741,6 +745,12 @@ export class DomEditor extends LitElement {
   private documentLoading = false
   private documentFramePending = false
   private linkedDocumentLoading = false
+  /** A document link waits for a sign-in on its service's identity provider; `answer` resumes it. */
+  private linkedSignIn: (LinkedSignIn & {answer: (signedIn: boolean) => void}) | null = null
+  private linkedSignInBusy = false
+  private linkedSignInMessage = ""
+  /** The provider's sign-in window (cloud-sign-in.ts); replaceable in tests. */
+  private cloudSignIn = {open: openCloudSignInWindow, start: startCloudSignIn}
   private downloadedFileName: string | null = null
   private cancelFileInput?: () => void
   private documentDialogMode: "open" | "save" = "open"
@@ -989,6 +999,32 @@ export class DomEditor extends LitElement {
     dom-editor-breadcrumb {
       grid-column: 1;
       min-width: 0;
+    }
+
+    .linked-sign-in {
+      position: absolute;
+      inset: 0.5rem 0.5rem auto;
+      z-index: 3;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      padding: 0.75rem;
+      border: 1px solid #2e5aac;
+      background: #f2f6fd;
+      color: #1d3a73;
+      font: 0.875rem system-ui;
+    }
+
+    .linked-sign-in-actions {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .linked-sign-in-message {
+      flex-basis: 100%;
+      color: #8a1c13;
     }
 
     .file-error {
@@ -4817,6 +4853,12 @@ export class DomEditor extends LitElement {
         else {
           if(this.backendClient?.apiBaseUrl !== reference.apiBaseUrl) await this.loginToBackend(reference.apiBaseUrl)
           if(!this.isConnected || !currentLink()) return
+          // A service WebWriter is not signed in to yet: offer its sign-in, then connect again.
+          if(this.backendClient?.apiBaseUrl !== reference.apiBaseUrl && await this.signInForLink(reference.apiBaseUrl)) {
+            if(!this.isConnected || !currentLink()) return
+            await this.loginToBackend(reference.apiBaseUrl)
+            if(!this.isConnected || !currentLink()) return
+          }
           if(this.backendClient?.apiBaseUrl !== reference.apiBaseUrl) throw new Error("Could not connect to the document storage in this link.")
           await this.openBackendDocument(reference.documentId, beforeLoad)
           if(this.documentsError) throw new Error(this.documentsError)
@@ -4825,6 +4867,56 @@ export class DomEditor extends LitElement {
     }
     catch(error) {this.reportFileError(error)}
     finally { this.linkedDocumentLoading = false }
+  }
+
+  /**
+   * Asks to sign in on the identity provider of the link's service, when that
+   * would let WebWriter open it. Resolves true once signed in, false when
+   * there is nothing to offer or the user declines.
+   */
+  private async signInForLink(apiBaseUrl: string): Promise<boolean> {
+    const needed = await linkedSignInFor(apiBaseUrl, this.settings.cloudServices).catch(() => null)
+    if(!needed || !this.isConnected) return false
+    this.linkedSignInMessage = ""
+    // Only a click may open the sign-in window, so the link waits for one.
+    return new Promise<boolean>(answer => { this.linkedSignIn = {...needed, answer} })
+  }
+
+  private acceptLinkedSignIn = async () => {
+    const prompt = this.linkedSignIn
+    if(!prompt || this.linkedSignInBusy) return
+    // Inside the click, before any request, or the browser blocks the window.
+    const closeSignInWindow = this.cloudSignIn.open()
+    this.linkedSignInBusy = true
+    this.linkedSignInMessage = ""
+    try {
+      const signedIn = await this.cloudSignIn.start(prompt.service)
+      if(this.linkedSignIn !== prompt) return
+      const service: CloudService = {...prompt.service, accessToken: signedIn.accessToken, expiresAt: signedIn.expiresAt}
+      const known = this.settings.cloudServices.some(value => value.id === service.id)
+      this.settings = {...this.settings, cloudServicesConfigured: true, activeCloudServiceId: service.id,
+        cloudServices: known ? this.settings.cloudServices.map(value => value.id === service.id ? service : value)
+          : [...this.settings.cloudServices, service]}
+      persistAppSettings(this.settings)
+      this.updateCloudExpiry()
+      this.linkedSignIn = null
+      prompt.answer(true)
+    }
+    catch(error) {
+      closeSignInWindow()
+      // Closing the window is a change of mind: the question stays.
+      if(this.linkedSignIn === prompt && !(error instanceof Error && /closed/i.test(error.message))) {
+        this.linkedSignInMessage = linkedSignInError(error)
+      }
+    }
+    finally { this.linkedSignInBusy = false }
+  }
+
+  private declineLinkedSignIn = () => {
+    const prompt = this.linkedSignIn
+    if(!prompt) return
+    this.linkedSignIn = null
+    prompt.answer(false)
   }
 
   private handleRecentDocumentsRefresh = () => {
@@ -9783,7 +9875,7 @@ export class DomEditor extends LitElement {
   }
 
   render() {
-    const documentLoading = this.documentLoading || this.linkedDocumentLoading
+    const documentLoading = (this.documentLoading || this.linkedDocumentLoading) && !this.linkedSignIn
     const recentDocumentsDependencies = [this.recentDocuments, this.accessibleRecentDocumentIds,
       this.savedDocuments, this.backendClient, this.backendClient?.session]
     return html`
@@ -9953,6 +10045,16 @@ export class DomEditor extends LitElement {
         ${documentLoading ? html`
           <div class="document-loading" role="status" aria-label="Loading document">
             <div class="document-loading-spinner" aria-hidden="true"></div>
+          </div>
+        ` : ""}
+        ${this.linkedSignIn ? html`
+          <div class="linked-sign-in" role="alertdialog" aria-labelledby="linked-sign-in-text">
+            <span id="linked-sign-in-text">Sign in to ${this.linkedSignIn.host} to open this document. WebWriter never sees your password.</span>
+            <span class="linked-sign-in-actions">
+              <button type="button" ?disabled=${this.linkedSignInBusy} @click=${this.acceptLinkedSignIn}>${this.linkedSignInBusy ? "Signing in…" : "Sign in"}</button>
+              <button type="button" @click=${this.declineLinkedSignIn}>Cancel</button>
+            </span>
+            ${this.linkedSignInMessage ? html`<span class="linked-sign-in-message" role="alert">${this.linkedSignInMessage}</span>` : ""}
           </div>
         ` : ""}
         ${this.fileError || this.documentRecoveryError ? html`
