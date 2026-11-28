@@ -385,11 +385,16 @@ type LiveSessionIdentity = {
   color: string
 }
 
+/** Embedded (embed-entry.ts): how the host page saves the document. Resolves once saved, rejects with why not. */
+export type EmbeddedSave = (document: {content: string, format: FileFormat}) => Promise<void>
+
 /** The iframe-backed editor element. The iframe gets its own document and
  * runs the editor module there, keeping editor styles, selection and DOM
  * mutations isolated from the host document. */
 export class DomEditor extends LitElement {
   static properties = {
+    embedded: {type: Boolean, reflect: true},
+    closeLabel: {type: String, attribute: "close-label"},
     selectionPath: {attribute: false, state: true},
     unavailableInsertions: {state: true},
     documentRootHovered: {state: true},
@@ -735,6 +740,19 @@ export class DomEditor extends LitElement {
   private frameDocumentHTML: string | null = null
   private fileName = ""
   private fileDirty = false
+  /**
+   * Another page embeds the editor (embed-entry.ts): the page opens the document
+   * (`loadDocument`) and saves it (`saveHandler`). WebWriter then leaves the
+   * page's address, sign-in, unload and its other documents to the page. Set
+   * it before the element connects.
+   */
+  embedded = false
+  /** Embedded: saves the document for the host page. */
+  saveHandler: EmbeddedSave | null = null
+  /** Embedded: the label of a close button beside Preview, which fires `close`; none without it. */
+  closeLabel = ""
+  /** Embedded: the first editor frame waits for the host's document. */
+  private embeddedStartup: {ready: Promise<void>, start: () => void} | null = null
   private documentLayoutsDismissed = false
   private documentLayoutsManuallyDismissed = false
   private sizeWarningDismissed = false
@@ -1726,6 +1744,8 @@ export class DomEditor extends LitElement {
     const url = new URL(`${import.meta.env.BASE_URL}frame-shell.html`, `${editorFrameOrigin()}/`)
     url.searchParams.set("kind", kind)
     url.searchParams.set("revision", String(revision))
+    // An embedded editor's frames serve the embedding page (frame-origins.ts checks it may).
+    if(this.embedded) url.searchParams.set("host", window.location.origin)
     url.hash = new URLSearchParams({nonce: this.bridgeNonce}).toString()
     return url.href
   }
@@ -1773,6 +1793,7 @@ export class DomEditor extends LitElement {
   }
 
   private liveSessionIdFromURL() {
+    if(this.embedded) return null
     const value = new URL(location.href).searchParams.get(liveSessionParameter)
     return value && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value) ? value : null
   }
@@ -3924,6 +3945,8 @@ export class DomEditor extends LitElement {
   }
 
   private readonly handleConfiguredShortcut = (event: KeyboardEvent) => {
+    // Embedded, the host page's own keys stay the page's.
+    if(this.embedded && !event.composedPath().includes(this)) return
     this.dismissFloatInfo()
     if(event.defaultPrevented || event.isComposing) return
     const shortcut = shortcutFromEvent(event)
@@ -3954,6 +3977,7 @@ export class DomEditor extends LitElement {
   }
 
   private readonly handleHostShapeKey = (event: KeyboardEvent) => {
+    if(this.embedded && !event.composedPath().includes(this)) return false
     if(event.defaultPrevented || event.isComposing || event.type !== "keyup" && (event.ctrlKey || event.metaKey)) return false
     const keyboard = this.activeShapeKeyboard
     if(!keyboard || event.type !== "keyup" && (isTextFieldInteraction(event) || !event.composedPath().includes(keyboard) && event.target !== document.body)) return false
@@ -4748,7 +4772,7 @@ export class DomEditor extends LitElement {
   }
 
   private updateDocumentURL(reference: string | null) {
-    if(this.liveSessionActive) return
+    if(this.liveSessionActive || this.embedded) return
     const url = new URL(location.href)
     url.searchParams.delete("example")
     url.searchParams.delete("layout")
@@ -4983,8 +5007,63 @@ export class DomEditor extends LitElement {
     })
   }
 
+  /**
+   * Embedded: opens the host page's document. Resolves to false when it could
+   * not be opened; the editor reports why (`file-error`).
+   */
+  async loadDocument(content: string, {name = "", format = "html"}: {name?: string, format?: FileFormat} = {}) {
+    const startup = this.embeddedStartup
+    this.documentLoading = true
+    try {
+      await startup?.ready
+      if(await this.reloadDocument(content, false, null, true, {discardRecovery: true}) === false) return false
+      this.fileHandle = null
+      this.downloadedFileName = null
+      this.backendDocumentId = null
+      this.fileName = name
+      this.fileFormat = format
+      this.fileDirty = false
+      return true
+    }
+    catch(error) {
+      this.reportFileError(error)
+      return false
+    }
+    finally {
+      this.documentLoading = false
+      startup?.start()
+    }
+  }
+
+  /** Whether the document has changes that are not saved yet. */
+  get dirty() {
+    return this.fileDirty
+  }
+
+  /** Embedded: the host page saves the document (`saveHandler`). */
+  private async saveEmbeddedDocument() {
+    const save = this.saveHandler
+    if(!save) {this.reportFileError(new Error("This page cannot save the document.")); return}
+    const revision = this.documentChangeSequence
+    try {
+      const frameRevision = this.frameRevision
+      const snapshot = await this.execute({type: "prepareVersionSave", offline: this.fileFormat === "offline"})
+      if(!isRecord(snapshot) || typeof snapshot.source !== "string" || typeof snapshot.checkpointId !== "string") {
+        throw new TypeError("The editor returned an invalid save snapshot")
+      }
+      await save({content: snapshot.source, format: this.fileFormat})
+      this.markAccessibilityReviewEnabled()
+      if(frameRevision === this.frameRevision) {
+        this.updateHistoryState(await this.execute({type: "recordVersionSave", checkpointId: snapshot.checkpointId}))
+      }
+      this.fileDirty = revision !== this.documentChangeSequence
+    }
+    catch(error) {this.reportFileError(error)}
+  }
+
   private saveDocument(saveAs = false, requestedFormat: FileFormat = this.fileFormat) {
     if(this.fileOperationActive) return Promise.resolve()
+    if(this.embedded) return this.runFileOperation(() => this.saveEmbeddedDocument())
     if(this.settings.activeCloudServiceId) {
       if(!this.backendClient) {this.reportFileError(new Error("Connect to the configured cloud service in Settings to save a file.")); return Promise.resolve()}
       if(saveAs || !this.backendDocumentId) return this.showOpenDocumentMenu("save", requestedFormat)
@@ -7901,6 +7980,9 @@ export class DomEditor extends LitElement {
 
   protected updated(changed: PropertyValues) {
     super.updated(changed)
+    if(this.embedded && changed.has("fileDirty")) {
+      this.dispatchEvent(new CustomEvent<{dirty: boolean}>("dirty-change", {detail: {dirty: this.fileDirty}}))
+    }
     if(changed.has("installedPackages") || changed.has("documentHead") && changed.get("documentHead")?.language !== this.documentHead.language
       || changed.has("settings") && changed.get("settings")?.userSnippets !== this.settings.userSnippets) void this.updateRibbonSnippets()
     this.syncFullscreenControls()
@@ -9475,13 +9557,17 @@ export class DomEditor extends LitElement {
     super.connectedCallback()
     this.ownerDocument.addEventListener("fullscreenchange", this.handleFullscreenChange)
     this.addEventListener("focusin", this.handleHostInputFocus)
-    if(!this.liveSessionIdFromURL()) {
+    // Embedded, the host page keeps its documents: no recoveries or live replays of WebWriter's own.
+    const embedded = this.embedded
+    if(!embedded && !this.liveSessionIdFromURL()) {
       if(globalThis.indexedDB) void this.refreshDocumentRecoveries()
       this.documentRecoveryTimer = setInterval(this.pollDocumentRecovery, documentRecoveryPollMs)
       document.addEventListener("visibilitychange", this.flushDocumentRecoveryWhenHidden)
     }
-    void this.refreshRecoveredLiveReplays()
-    this.recoveryRefreshTimer = setInterval(() => void this.refreshRecoveredLiveReplays(), 10000)
+    if(!embedded) {
+      void this.refreshRecoveredLiveReplays()
+      this.recoveryRefreshTimer = setInterval(() => void this.refreshRecoveredLiveReplays(), 10000)
+    }
     this.layoutResizeObserver = new ResizeObserver(entries => {
       const entry = entries.find(entry => entry.target === this)
       if(entry) this.narrowLayout = entry.contentRect.width < 600
@@ -9493,8 +9579,10 @@ export class DomEditor extends LitElement {
     this.updateMotionPreference()
     this.updateCloudExpiry()
     window.addEventListener("message", this.handleEditorMessage)
-    window.addEventListener("beforeunload", this.handleBeforeUnload)
-    window.addEventListener("pagehide", this.handlePageHide)
+    if(!embedded) {
+      window.addEventListener("beforeunload", this.handleBeforeUnload)
+      window.addEventListener("pagehide", this.handlePageHide)
+    }
     window.addEventListener("blur", this.handleHostWindowBlur)
     window.addEventListener("focus", this.handleHostWindowFocus)
     this.addEventListener("dragstart", this.handleRibbonDragStart)
@@ -9504,18 +9592,20 @@ export class DomEditor extends LitElement {
     this.addEventListener("contextmenu", this.handleUIContextMenu, true)
     document.addEventListener("keydown", this.handleConfiguredShortcut, true)
     document.addEventListener("keyup", this.handleHostShapeKey, true)
+    // Embedded, the page's address is the host page's and the host opens the document.
     const liveSessionId = this.liveSessionIdFromURL()
-    const open = new URL(location.href).searchParams.get("open")
+    const open = embedded ? null : new URL(location.href).searchParams.get("open")
     const reference = open === null ? null : parseDocumentOpenReference(open)
     const openingLinkedDocument = !liveSessionId && open !== null
-    const exampleId = new URL(location.href).searchParams.get("example")
+    const exampleId = embedded ? null : new URL(location.href).searchParams.get("example")
     const openingExample = !liveSessionId && !openingLinkedDocument && exampleId !== null
-    if(!liveSessionId && reference?.kind !== "backend" && reference?.kind !== "shared" && import.meta.env.MODE !== "test") void this.loginToBackend(undefined, true)
+    if(!embedded && !liveSessionId && reference?.kind !== "backend" && reference?.kind !== "shared" && import.meta.env.MODE !== "test") void this.loginToBackend(undefined, true)
     if(liveSessionId) void this.joinLiveSession(liveSessionId)
     this.restoreInstalledPackages()
     const catalog = this.loadPackageCatalog()
-    const restoration = this.restoreLocalPackages()
-    const timer = this.frameStarted || openingLinkedDocument || openingExample ? undefined : setTimeout(() => startFrame(), 250)
+    // Local packages live in WebWriter's own origin (its service worker), which an embedding page is not.
+    const restoration = embedded ? Promise.resolve() : this.restoreLocalPackages()
+    const timer = this.frameStarted || openingLinkedDocument || openingExample || embedded ? undefined : setTimeout(() => startFrame(), 250)
     this.frameStartTimer = timer
     const startFrame = () => {
       if(!this.isConnected || this.frameStartTimer !== timer) return
@@ -9527,9 +9617,10 @@ export class DomEditor extends LitElement {
       if(restored.status === "rejected") {
         this.localPackageError = restored.reason instanceof Error ? restored.reason.message : String(restored.reason)
       }
-      if(!openingLinkedDocument && !openingExample) startFrame()
+      if(!openingLinkedDocument && !openingExample && !embedded) startFrame()
     })
-    this.localPackageManager.connect()
+    if(embedded) this.embeddedStartup = {ready: Promise.allSettled([restoration]).then(() => {}), start: startFrame}
+    else this.localPackageManager.connect()
     // Fetch linked content alongside package restoration, then mount the first
     // frame with that content once its local packages are available.
     if(openingLinkedDocument) {
@@ -9906,6 +9997,8 @@ export class DomEditor extends LitElement {
           </div>` : nothing}
         <app-ribbon
           ${bindEditingUI(this.editingUIProperties, this.editingUIListeners)}
+          ?embedded=${this.embedded}
+          .closeLabel=${this.embedded ? this.closeLabel : ""}
           .fullscreenControls=${this.fullscreenEditing}
           .fullscreenToolbox=${this.fullscreenEditing ? this.renderRoot.querySelector<DomEditorToolbox>("dom-editor-toolbox") : null}
           ?inert=${this.htmlPending}

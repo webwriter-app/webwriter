@@ -7,6 +7,7 @@
 	handle /runtime-config.js {
 		header Content-Type "text/javascript; charset=utf-8"
 		header Cache-Control "no-cache"
+		header Access-Control-Allow-Origin "*"
 		respond `globalThis.webwriterRuntimeConfig = {"appOrigin": "{$APP_ORIGIN}", "editorOrigin": "{$EDITOR_ORIGIN}", "edumixURL": "{$EDUMIX_URL}"}
 ` 200
 	}
@@ -17,8 +18,13 @@
 	file_server
 
 	# Never cache the service worker or HTML entry points, otherwise clients get stuck on old versions
-	@nocache path / /index.html /packages/ /packages/index.html /frame-shell.html /local-package-service-worker.js /document-themes/*
+	@nocache path / /index.html /packages/ /packages/index.html /frame-shell.html /local-package-service-worker.js /document-themes/* /embed/*
 	header @nocache Cache-Control "no-cache"
+
+	# Pages that embed the editor (src/embed-entry.ts) load its module and the files it imports
+	# from another origin. They are public and need no credentials.
+	@embedded path /embed/* /assets/* /document-themes/* /version.json
+	header @embedded Access-Control-Allow-Origin "*"
 }
 
 # Serves both the app origin and the editor frame origin; they share the same static files.

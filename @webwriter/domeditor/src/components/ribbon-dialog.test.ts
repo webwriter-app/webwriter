@@ -71,7 +71,8 @@ describe("dialog ribbon controls", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null)
     menu.shadowRoot!.querySelector<HTMLButtonElement>('[title="About WebWriter..."]')!.click()
 
-    expect(open).toHaveBeenCalledWith(`${location.origin}/`, "_blank", "noopener,noreferrer")
+    // WebWriter's site, from where its modules come (also when another page embeds the editor).
+    expect(open).toHaveBeenCalledWith(new URL(import.meta.env.BASE_URL, import.meta.url).href, "_blank", "noopener,noreferrer")
     expect(editorAction).not.toHaveBeenCalled()
     expect(documentContent.outerHTML).toBe("<p>Keep this document</p>")
     expect(ribbon.menuOpen).toBe(false)

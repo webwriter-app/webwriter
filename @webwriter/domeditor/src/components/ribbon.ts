@@ -130,6 +130,15 @@ export type AIEditReviewAction = "preview" | "accept" | "reject" | "goto" | "und
 export type AIEditReviewHandler = (action: AIEditReviewAction, call: AIDocumentToolCall, options?: {signal?: AbortSignal}) => Promise<unknown>
 
 
+/** Embedded (embed-entry.ts), the host page owns the file: Save without format choices, and Print. */
+export function embeddedFileButtons(buttons: RibbonMenuButton[]): RibbonMenuButton[] {
+  return buttons.flatMap(button => {
+    const label = typeof button === "string" ? button : button.label
+    if(label === "Save") return [{...(typeof button === "string" ? {label} : button), submenu: []}]
+    return label === "Print" ? [button] : []
+  })
+}
+
 /** The editor's tabbed, responsive ribbon toolbar. */
 export class AppRibbon extends EditingControls {
   static properties = {
@@ -166,6 +175,8 @@ export class AppRibbon extends EditingControls {
     packageVisibleCount: {type: Number, state: true},
     fileName: {type: String, attribute: "file-name"},
     fileDirty: {type: Boolean, attribute: "file-dirty"},
+    embedded: {type: Boolean},
+    closeLabel: {type: String, attribute: "close-label"},
     previewActive: {type: Boolean, attribute: "preview-active"},
     previewTransitioning: {type: Boolean, attribute: "preview-transition", reflect: true},
     liveSessionActive: {type: Boolean, attribute: "live-session-active"},
@@ -755,6 +766,12 @@ export class AppRibbon extends EditingControls {
     }
 
     .preview-button {position: relative}
+    /* Embedded: closes the editor in the page around it, at the very end of the row. */
+    .embedded-close {box-sizing: border-box; display: flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 40px; height: 40px; margin-inline-start: 4px; padding: 0; border: 1px solid transparent; border-radius: 0.35rem; color: #5e6977; background: transparent; cursor: pointer}
+    .embedded-close:hover {color: var(--ribbon-control-color, #1e4f87); background: var(--ribbon-area-background)}
+    .embedded-close:focus-visible {outline: 2px solid var(--ribbon-control-color, #1e4f87); outline-offset: -2px}
+    .embedded-close-icon {display: inline-flex}
+    .embedded-close-icon svg {width: 1.1rem; height: 1.1rem}
     .preview-recovery-alert {position: absolute; top: 1px; right: 1px; display: grid; place-items: center; width: .8rem; height: .8rem; border: 1px solid white; border-radius: 50%; background: #3977c7; color: white; font: bold .6rem/1 system-ui, sans-serif}
     .recovery-popover {box-sizing: border-box; position: fixed; inset: auto; margin: 0; width: min(21rem, calc(100vw - 1rem)); max-width: none; padding: .7rem .8rem; border: 1px solid #a9cce8; border-radius: .45rem; background: #edf5fc; color: #263f55; box-shadow: 0 4px 16px rgb(31 52 72 / 20%); font: .75rem/1.4 system-ui, sans-serif; overflow: visible}
     .recovery-popover[data-fallback] {display: block; z-index: 10000}
@@ -1291,6 +1308,12 @@ export class AppRibbon extends EditingControls {
   fileName = ""
 
   fileDirty = false
+
+  /** In a page that embeds WebWriter (embed-entry.ts): that page owns the file, so File only saves and prints. */
+  embedded = false
+
+  /** Embedded: a close button with this label, beside Preview, asks the page to close the editor (`close`). */
+  closeLabel = ""
 
   previewActive = false
 
@@ -2878,6 +2901,7 @@ export class AppRibbon extends EditingControls {
   }
 
   private fileButtonsForStorage(buttons: RibbonMenuButton[]) {
+    if(this.embedded) return embeddedFileButtons(buttons)
     return buttons.map(button => this.settings.activeCloudServiceId && typeof button !== "string" && ["Save", "Save as"].includes(button.label)
       ? {...button, submenu: []} : button)
   }
@@ -2894,14 +2918,15 @@ export class AppRibbon extends EditingControls {
               class="file-name"
               aria-label="File name"
               placeholder="Unnamed File"
+              ?readonly=${this.embedded}
               .value=${this.fileName}
               @input=${this.handleFileNameInput}
             />
           </span>
-          <span class="storage-location">
+          ${this.embedded ? nothing : html`<span class="storage-location">
             <span class="storage-location-icon" aria-hidden="true">${ribbonIcon(selectedStorageLocation.icon)}</span>
             <span>${selectedStorageLocation.label}</span>
-          </span>
+          </span>`}
         </div>
         ${this.fileButtonsForStorage(drawer.buttons).map(button => {
           const item = typeof button === "string" ? {label: button} : button
@@ -3105,7 +3130,8 @@ export class AppRibbon extends EditingControls {
     }
     if(event.detail.label === "about-webwriter") {
       event.stopPropagation()
-      window.open(new URL(import.meta.env.BASE_URL, location.href).href, "_blank", "noopener,noreferrer")
+      // WebWriter's site, also from a page that embeds the editor.
+      window.open(new URL(import.meta.env.BASE_URL, import.meta.url).href, "_blank", "noopener,noreferrer")
     }
   }
 
@@ -3623,6 +3649,8 @@ export class AppRibbon extends EditingControls {
   }
 
   protected renderDrawers() {
+    // Embedded, the host page shares the document: no live sessions or sharing here.
+    if(this.embedded) return super.renderDrawers()
     if(this.previewActive && this.replayActive) return [this.renderLearnersDrawer()]
     if(this.previewActive && this.liveSessionRole !== "learner") {
       return [this.renderLearnersDrawer(), html`
@@ -3970,8 +3998,18 @@ export class AppRibbon extends EditingControls {
     `
   }
 
+  /** Embedded: the page that embeds the editor closes it (back to its lesson, say). */
+  private readonly requestClose = () => {
+    this.dispatchEvent(new CustomEvent("close", {bubbles: true, composed: true}))
+  }
+
   private fileMenuGroups(): RibbonMenuGroup[] {
     const configuredFileMenu = menuGroups.File.find(group => group.label === "File")!
+    if(this.embedded) return [
+      {...configuredFileMenu, buttons: embeddedFileButtons(configuredFileMenu.buttons)},
+      ...(!this.expanded && !this.previewActive ? this.collapsedEditingMenuGroups() : []),
+      {label: "Application", buttons: [{label: "Settings"}, {label: "About WebWriter...", icon: "About", action: "about-webwriter"}]},
+    ]
     const fileMenu = {...configuredFileMenu, buttons: [...this.fileButtonsForStorage(configuredFileMenu.buttons.filter(button => (typeof button === "string" ? button : button.label) !== "Print")),
       ...(this.settings.activeCloudServiceId ? [{label: "Upload", icon: "Upload"}, {label: "Download", icon: "Download", submenu: fileFormatButtons("download")}] : []), "Print"]}
     return [
@@ -4117,6 +4155,13 @@ export class AppRibbon extends EditingControls {
               <span class="preview-icon" aria-hidden="true">${ribbonIcon("Preview")}</span>
               ${this.recoveredReplay ? html`<span class="preview-recovery-alert" aria-hidden="true">!</span>` : nothing}
             </button>`}
+            ${this.embedded && this.closeLabel ? html`<button
+              class="embedded-close"
+              type="button"
+              aria-label=${this.closeLabel}
+              title=${this.closeLabel}
+              @click=${this.requestClose}
+            ><span class="embedded-close-icon" aria-hidden="true">${ribbonIcon("Reject")}</span></button>` : nothing}
 
           </div>
         </div>

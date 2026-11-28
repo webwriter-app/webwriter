@@ -13405,3 +13405,105 @@ it("preserves the editing capability URL when saving a shared document", async (
   expect(new URL(location.href).searchParams.get("open")).toBe(reference)
   expect(host.sharedDocumentToken).toBe("a".repeat(43))
 })
+
+describe("an editor another page embeds (embed-entry.ts)", () => {
+  const html = '<!DOCTYPE html><html lang="de"><head><title>Brüche</title></head><body><p>Zähler</p></body></html>'
+
+  it("opens the page's document under the page's name and waits for it before its first frame", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const host = editor as any
+    const start = vi.fn()
+    host.embeddedStartup = {ready: Promise.resolve(), start}
+    const reload = vi.spyOn(host, "reloadDocument").mockResolvedValue(undefined)
+    host.fileDirty = true
+
+    expect(await editor.loadDocument(html, {name: "Neues Material"})).toBe(true)
+    expect(reload).toHaveBeenCalledWith(html, false, null, true, {discardRecovery: true})
+    expect(host.fileName).toBe("Neues Material")
+    expect(host.fileFormat).toBe("html")
+    expect(editor.dirty).toBe(false)
+    expect(start).toHaveBeenCalledOnce()
+  })
+
+  it("saves through the page and leaves the page's address alone", async () => {
+    const saveHandler = vi.fn().mockResolvedValue(undefined)
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.saveHandler = saveHandler })
+    const host = editor as any
+    const address = location.href
+    const replace = vi.spyOn(history, "replaceState")
+    mockSaveSnapshot(editor, "<p>Edited</p>")
+    host.fileDirty = true
+
+    await host.saveDocument()
+    expect(saveHandler).toHaveBeenCalledExactlyOnceWith({content: "<p>Edited</p>", format: "html"})
+    expect(editor.dirty).toBe(false)
+    host.updateDocumentURL("local:other")
+    expect(replace).not.toHaveBeenCalled()
+    expect(location.href).toBe(address)
+  })
+
+  it("keeps the changes unsaved and says why when the page cannot save", async () => {
+    const {editor} = await mountEditor(editor => {
+      editor.embedded = true
+      editor.saveHandler = vi.fn().mockRejectedValue(new Error("Someone else saved this material."))
+    })
+    const host = editor as any
+    const errors: unknown[] = []
+    editor.addEventListener("file-error", event => errors.push((event as CustomEvent).detail.error))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mockSaveSnapshot(editor, "<p>Edited</p>")
+    host.fileDirty = true
+
+    await host.saveDocument()
+    expect(editor.dirty).toBe(true)
+    expect(errors).toEqual([new Error("Someone else saved this material.")])
+  })
+
+  it("tells the page about unsaved changes", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const reports: boolean[] = []
+    editor.addEventListener("dirty-change", event => reports.push((event as CustomEvent<{dirty: boolean}>).detail.dirty))
+    ;(editor as any).fileDirty = true
+    await editor.updateComplete
+    ;(editor as any).fileDirty = false
+    await editor.updateComplete
+    expect(reports).toEqual([true, false])
+  })
+
+  it("answers only the keys pressed inside it, and names the page as its frames' host", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const save = vi.spyOn(editor as any, "saveDocument").mockResolvedValue(undefined)
+    document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "s", ctrlKey: true, metaKey: true, bubbles: true, composed: true}))
+    expect(save).not.toHaveBeenCalled()
+
+    const frame = new URL((editor as any).frameShellURL("editor", 3))
+    expect(frame.searchParams.get("host")).toBe(location.origin)
+  })
+
+  it("gives the ribbon the page's close button only when embedded", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.closeLabel = "Back to the lesson" })
+    expect(editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!.closeLabel).toBe("Back to the lesson")
+    const {editor: own} = await mountEditor(editor => { editor.closeLabel = "Back to the lesson" })
+    expect(own.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!.closeLabel).toBe("")
+  })
+
+  it("does not open the address's document or watch the page's unload", async () => {
+    const original = location.href
+    const url = new URL(location.href)
+    url.searchParams.set("open", "http://localhost:3000/api/documents/d1")
+    history.replaceState(null, "", url)
+    const added = vi.spyOn(window, "addEventListener")
+    try {
+      const restore = vi.fn()
+      await mountEditor(editor => {
+        editor.embedded = true
+        vi.spyOn(editor as any, "restoreLinkedDocument").mockImplementation(restore)
+      })
+      expect(restore).not.toHaveBeenCalled()
+      expect(added.mock.calls.map(([type]) => type)).not.toContain("beforeunload")
+    }
+    finally {
+      history.replaceState(null, "", original)
+    }
+  })
+})
