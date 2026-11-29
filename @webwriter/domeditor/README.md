@@ -12,13 +12,13 @@ Open the landing page at `http://127.0.0.1:1234/`, the editor at `http://127.0.0
 
 The [standalone quiz demo](http://127.0.0.1:1234/dev-server/standalone-quiz/) runs outside the editor and has quizzes configured for browser and HTTP result storage.
 
-The server listens on `http://127.0.0.1:1234` and refuses non-loopback bind addresses. It has no authentication and must never be exposed to a network. The editor probes `/api/session`, automatically signs in to this no-auth development session, and uses server documents and server-managed AI providers by default. Click **Local dev** in the ribbon to open the admin dashboard, or visit `http://127.0.0.1:1234/admin`.
+The server listens on `http://127.0.0.1:1234` and refuses non-loopback bind addresses. It has no authentication and must never be exposed to a network. The editor probes `/api/session`, automatically signs in to this no-auth development session, and uses server documents by default. AI providers are configured per user in WebWriter's settings (Settings → AI) with their own API key; the key stays in that browser on the application origin and requests go straight from the editor to the provider. Click **Local dev** in the ribbon to open the admin dashboard, or visit `http://127.0.0.1:1234/admin`.
 
 Editor and preview iframes use the paired `localhost` origin in development. The app at `127.0.0.1` and the frames at `localhost` share the port but have different origins. Opening the landing page or editor through another loopback alias redirects to the application origin, preserving document-link parameters. For a deployed build, serve the same static files at a dedicated editor origin and set `VITE_APP_ORIGIN` and `VITE_EDITOR_ORIGIN` to the two exact HTTPS origins when building. The frame origin must serve `frame-shell.html`, `local-package-service-worker.js`, and the generated `assets/` files. Collaboration servers and widget asset hosts must also accept requests from the editor origin. Keep it separate from the application origin; the frames require both `allow-scripts` and `allow-same-origin` for native editing and widget support.
 
-Document, provider, and administration APIs accept browser requests only from the application origin. Frames retain access to widget-data resolution and grouping context. When running a separate frontend with `npm run start:frontend`, set `VITE_APP_ORIGIN` and `VITE_EDITOR_ORIGIN` to its exact loopback origins in both processes; for example `http://localhost:5173` and `http://127.0.0.1:5173`. The backend data directory is excluded from Vite file serving.
+Document and administration APIs accept browser requests only from the application origin. Frames retain access to widget-data resolution and grouping context. When running a separate frontend with `npm run start:frontend`, set `VITE_APP_ORIGIN` and `VITE_EDITOR_ORIGIN` to its exact loopback origins in both processes; for example `http://localhost:5173` and `http://127.0.0.1:5173`. The backend data directory is excluded from Vite file serving.
 
-Data is stored in the ignored `.webwriter-dev/` directory. Provider files have owner-only permissions, but API keys are still stored as plaintext development secrets. `OPENAI_API_KEY` can instead be set in `.env.local`; it creates an OpenAI provider whose key stays in the environment.
+Data is stored in the ignored `.webwriter-dev/` directory.
 
 For trusted remote testers, an explicit **VPN-only private-testing mode** reuses
 this backend with a shared identity and no application login. It keeps Node on
@@ -143,11 +143,6 @@ The [Mozilla MathML Test](examples/mozilla-mathml-test.html) and [Kitchen Sink](
 
 - `GET /api/session` — backend probe and no-auth login metadata
 - `GET|POST /api/documents` and `GET|PUT|PATCH|DELETE /api/documents/:id` — document CRUD
-- `GET|POST /api/providers` and `GET|PUT|PATCH|DELETE /api/providers/:id` — AI provider CRUD
-- `PUT /api/providers/:id/active` — select the default provider
-- `GET /api/inference/providers/:id/models` — list models through the provider
-- `POST /api/inference/providers/:id/chat/completions` — Chat Completions proxy
-- `POST /api/inference/providers/:id/responses` — Responses API proxy
 - `ws://127.0.0.1:1234/:room` — Yjs collaboration using `@y/websocket-server`
 
 Set `WEBWRITER_DEV_PORT` to use another port. `WEBWRITER_DEV_HOST` accepts only `127.0.0.1`, `::1`, or `localhost`.

@@ -1363,15 +1363,7 @@ await check("Settings tabs share the heading and embed AI provider cards in Clou
     root.querySelector<HTMLButtonElement>("#settings-tab-cloud")!.click()
     await ribbon.updateComplete
     await panel.updateComplete
-    const ai = panel.querySelector("ai-settings-dialog")!
-    await ai.updateComplete
     await layoutFrame()
-    assert(dialog.open && !ai.shadowRoot!.querySelector("dialog"), "AI settings opened a second modal")
-    assert(panel.shadowRoot!.querySelector<HTMLSlotElement>('slot[name="ai"]')!.assignedElements().includes(ai), "AI settings are outside Cloud")
-    const cloudSection = panel.shadowRoot!.querySelector<HTMLElement>('[aria-label="Identity and cloud services"]')!
-    const aiHeading = ai.shadowRoot!.querySelector<HTMLElement>("#ai-settings-title")!
-    assert(aiHeading.getBoundingClientRect().top - cloudSection.getBoundingClientRect().bottom >= 23,
-      "AI providers heading lacks vertical whitespace above it")
     const cloudField = panel.shadowRoot!.querySelector<HTMLElement>("#local-username")!
     const localCard = cloudField.closest<HTMLElement>(".cloud-service")!
     const localLabel = localCard.querySelector<HTMLElement>("label")!
@@ -1385,6 +1377,21 @@ await check("Settings tabs share the heading and embed AI provider cards in Clou
     const addButtons = panel.shadowRoot!.querySelector<HTMLElement>(".provider-types")!.getBoundingClientRect()
     assert(addButtons.left > addLabel.right && Math.abs((addButtons.top + addButtons.bottom) / 2 - (addLabel.top + addLabel.bottom) / 2) < 1,
       "Add a cloud service is not centered beside its button group")
+    root.querySelector<HTMLButtonElement>("#settings-tab-ai")!.click()
+    await ribbon.updateComplete
+    await panel.updateComplete
+    const ai = panel.querySelector("ai-settings-dialog")!
+    await ai.updateComplete
+    await layoutFrame()
+    assert(dialog.open && !ai.shadowRoot!.querySelector("dialog"), "AI settings opened a second modal")
+    assert(panel.shadowRoot!.querySelector<HTMLSlotElement>('slot[name="ai"]')!.assignedElements().includes(ai)
+      && !panel.shadowRoot!.querySelector<HTMLElement>("#settings-ai")!.hidden, "AI settings are outside the AI tab")
+    const availability = panel.shadowRoot!.querySelector<HTMLElement>('[aria-label="AI availability"]')!
+    const aiHeading = ai.shadowRoot!.querySelector<HTMLElement>("#ai-settings-title")!
+    assert(aiHeading.getBoundingClientRect().top - availability.getBoundingClientRect().bottom >= 23,
+      "AI providers heading lacks vertical whitespace above it")
+    const presets = ai.shadowRoot!.querySelector<HTMLElement>(".presets")!
+    assert(presets.scrollWidth <= presets.clientWidth, "AI provider presets overflow Settings")
     const aiField = ai.shadowRoot!.querySelector<HTMLElement>("input")!
     assert(getComputedStyle(aiField).fontSize === getComputedStyle(cloudField).fontSize
       && getComputedStyle(aiField).borderTopColor === getComputedStyle(cloudField).borderTopColor,
@@ -1400,7 +1407,7 @@ await check("Settings tabs share the heading and embed AI provider cards in Clou
     const longName = "VeryLongProviderName".repeat(12)
     const first = ai.store!.upsert({...createAIProvider("custom"), name: longName, baseUrl: `https://example.org/${"long-path".repeat(30)}`, models: ["very-long-model-name".repeat(30)]})
     ai.store!.upsert({...createAIProvider("custom"), name: "Other provider"})
-    await ai.store!.activate(first.id)
+    ai.store!.setActive(first.id)
     await ai.updateComplete
     await layoutFrame()
     const cards = [...ai.shadowRoot!.querySelectorAll<HTMLDetailsElement>(".provider-card")]
@@ -1414,7 +1421,7 @@ await check("Settings tabs share the heading and embed AI provider cards in Clou
     assert(editor.shadowRoot!.querySelector("form"), "provider settings are not inside their expandable card")
     assert(cards[0].scrollWidth <= cards[0].clientWidth && dialog.scrollWidth <= dialog.clientWidth,
       "expanded provider card overflows with long names, URLs or model IDs")
-    cards[1].querySelector<HTMLInputElement>('input[type="radio"]')!.click()
+    cards[1].parentElement!.querySelector<HTMLInputElement>(".provider-radio")!.click()
     await layoutFrame()
     assert(ai.store!.activeProvider?.name === "Other provider" && !cards[1].open, "radio selection toggles the card or does not activate the provider")
     assert(cards[0].open && editor.shadowRoot!.querySelector("form"), "activating another provider discards an expanded card")

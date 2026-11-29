@@ -1,0 +1,44 @@
+{
+  "package": "website-builder",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 9 lesson on CSS Grid, set up a page my students can explore: a small homepage for our school clubs, with a title across the whole top and three cards side by side, one each for Robotics, Choir and Chess. Each card should have a fitting icon, the club name and one sentence about what the club does. Students should be able to move things around and change their settings, but they must not delete anything and should stay in the grid layout.",
+      "expectations": [
+        "Exactly one <webwriter-website-builder> whose only child is <script type=\"application/json\" slot=\"data\"> holding valid JSON. The element needs no attributes.",
+        "\"layoutMode\":\"grid\", with every node in \"orderedNodes\". \"freeformNodes\" is [] or omitted.",
+        "The page grid has three columns: gridSettings.columns gives three tracks (for example \"repeat(3, 1fr)\"), or columns or gridSettings is omitted, since the default is \"repeat(3, 1fr)\". Any other gridSettings keys use allowed values: autoFlow row|column|row dense|column dense; justifyItems and alignItems start|center|end|stretch.",
+        "A title for the school clubs homepage: a top-level heading node (h1 or h2) with plain-text data.content. It is placed first, by the lowest order or by rowStart 1, and spans every column: grid.colSpan equal to the column count, with or without colStart 1, or an equivalent grid.area.",
+        "Three top-level card nodes, one each for Robotics, Choir and Chess. Each is {\"type\":\"container\",\"isContainer\":true,...} with any containerLayout (flow, flex or grid).",
+        "Each card's children include an icon node whose data.name is an existing Bootstrap Icons 1.11.3 name that fits the club. Examples: robot or cpu for Robotics; music-note, music-note-beamed or mic for Choir. The set has no chess icon, so puzzle, trophy or grid-3x3-gap is fine for Chess.",
+        "Each card's children also include a text node (heading or label) whose data.content is the club name, and a paragraph node whose data.content is exactly one plain sentence that correctly says what the club does.",
+        "The three cards sit side by side in one row below the title, each in its own column. Either auto-placement does this (no grid entry, or colSpan 1 only, after the full-width title), or colStart 1, 2 and 3 do.",
+        "Students can rearrange by dragging: no card is pinned to a cell with grid.area or with both colStart and rowStart.",
+        "Students may change component settings: \"showComponentSettingsInStudent\" is true or omitted.",
+        "Students cannot delete: \"allowDeleteInStudent\" is false or omitted. The student sidebar may be shown (\"showSidebarInStudent\"): its Reset Canvas button appears only when students may delete.",
+        "Students stay in grid layout: either \"showToolbarInStudent\":false, or \"visibleLayoutModes\" has grid true and freeform, flow and flex false or missing (a missing key hides a layout).",
+        "Every id is unique across the whole tree, and order values run 0,1,2,... within each sibling list. Every container node has isContainer true, data.content holds plain text without HTML tags, and node types come only from the schema enum."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "My class is comparing normal document flow with flexbox. Please make a simple profile page for a fictional pupil called Mia: her name as the main heading, a photo of her (any placeholder image link is fine, but describe it for screen readers), a short introduction, a row of three navigation links (Hobbies, Projects, Contact) that sit next to each other on one line, and a 'Say hello' button. Start in normal flow. Students should only be able to switch between normal flow and flexbox, and when they open the code they should see just the HTML, not the CSS.",
+      "expectations": [
+        "Exactly one <webwriter-website-builder> whose only child is <script type=\"application/json\" slot=\"data\"> holding valid JSON.",
+        "Starts in normal flow: \"layoutMode\":\"flow\", with the nodes in \"orderedNodes\". \"freeformNodes\" is [] or omitted.",
+        "Mia's name is the main heading: an h1 node whose data.content names Mia, and no other h1.",
+        "A photo: an image node whose data.src is an absolute http(s) URL of an image (any placeholder service is fine), with a non-empty data.alt describing the photo of Mia.",
+        "A short introduction: a paragraph node with Mia's introduction as plain text.",
+        "Three link nodes with data.label Hobbies, Projects and Contact, each with data.href set (for example \"#hobbies\").",
+        "The three links share one line in the starting flow layout. Either they are consecutive top-level nodes, each with \"display\":\"inline\", or they are the children of one container that keeps them in a row: a flow container with each link \"display\":\"inline\", a flex container with direction row (the default), or a grid container with three columns.",
+        "A button node with data.label \"Say hello\".",
+        "Students can switch layouts: \"showToolbarInStudent\" is true or omitted, since this one switch also shows the layout menu.",
+        "Only flow and flex are offered: \"visibleLayoutModes\" has flow and flex true, and freeform and grid false or missing.",
+        "The code panel shows only the HTML: \"visibleCodeTabs\" has html true, and css and combined false or missing.",
+        "Every id is unique across the whole tree, and order values run 0..n within each sibling list. Containers have isContainer true. flexSettings, if given, uses direction row|column, wrap nowrap|wrap and CSS strings for justify, align and gap."
+      ]
+    }
+  ]
+}

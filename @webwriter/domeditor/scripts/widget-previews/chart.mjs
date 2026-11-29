@@ -16,8 +16,12 @@ async function chooseType({mouse, locate, t}, type) {
   await mouse.blur()
 }
 
-export default {
+// Right-to-left languages set the widget's direction, as an author would; the runner sets only the language.
+const rightToLeft = lang => ["ar", "fa", "ur"].includes(lang)
+
+export default ({lang}) => ({
   package: "@webwriter/chart", version: "2.0.1", snippet: "snippets/bar+line-chart.html", tag: "webwriter-chart",
+  markup: html => rightToLeft(lang) ? html.replace(/<webwriter-chart\b/, '<webwriter-chart dir="rtl"') : html,
   // The snippet explains the widget in paragraphs around it; the preview shows the widget alone.
   // Below 600 px the widget is 640 px tall; at 560 px wide its controls share one row.
   width: 625, height: 900, style: "body > :not(webwriter-chart) {display: none}",
@@ -46,4 +50,4 @@ export default {
     await at(2000); await mouse.click()
     await at(2400); await mouse.move(widget.x + rest.x, widget.y + rest.y, 500)
   },
-}
+})

@@ -1,0 +1,36 @@
+{
+  "package": "chemlab",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my 10th-grade chemistry class, set up a virtual titration: 20 mL of 0.1 mol/L acetic acid in a beaker, titrated with 0.1 mol/L sodium hydroxide from a 25 mL burette. Students should be able to see the equivalence point marked on their titration curve.",
+      "expectations": [
+        "Exactly one <webwriter-chemlab> element has the boolean attribute show-titration-markers, in any form (show-titration-markers or show-titration-markers=\"\"). This lets learners see the equivalence point on the pH–volume diagram.",
+        "The widget has exactly one direct child <script type=\"application/json\" slot=\"data\">. Its text parses as a JSON object containing \"layoutScale\": 1. Without it, every pos is multiplied by 1.5 while glassware sizes stay the same, which breaks the burette-over-beaker geometry.",
+        "availableMolecules defines three species. Water: atoms oxygen, hydrogen, hydrogen with two covalent O–H single bonds. Acetic acid with its real structure: 2 carbon, 2 oxygen and 4 hydrogen atoms; bonds C–C, C=O (order 2), C–O, O–H and three C–H, all of type covalent. A weak acid must have no acidbase or ionic bond. Sodium hydroxide: sodium, oxygen and hydrogen, with the Na–O bond of type acidbase and a covalent single O–H bond. Atoms are lowercase English element names. Bonds are strings \"i-j:type:order\" with 0-based indices into that molecule's atoms. Formula keys may be any unique strings.",
+        "availableMixtures has an acetic acid solution whose content has water at about 55.5 mol/L and acetic acid at 0.1. It also has a sodium hydroxide solution with water at about 55.5 and NaOH at 0.1. Every content item is \"formula:number\", and every formula equals the formula of a molecule in availableMolecules exactly.",
+        "availableComponents contains a Beaker: any beaker variantId with capacity of at least 20 mL, e.g. \"beaker:100ml\". Its content equals the acetic acid mixture's name exactly and its vol is 0.02 (litres).",
+        "availableComponents contains a Burette with variantId \"burette:25ml\". Its content equals the NaOH mixture's name exactly and its vol is greater than 0.02 and at most 0.025. The equivalence marker is found from the observed curve, so the burette must be able to deliver past the 20 mL equivalence volume.",
+        "The burette pours into the beaker. pos is the centre [x, y] in mm, with y pointing down. First, their x values differ by less than half the sum of their widths: the 25 mL burette is 51 mm wide, and a 50, 100 or 250 mL beaker is 44, 52 or 73 mm wide. Second, the beaker's top edge (y − h/2) lies below the burette's lower end (burette y + 299.5). Beaker heights h are 62, 72 or 98 mm for 50, 100 or 250 mL. For a 100 mL beaker this means beaker y − burette y > 335.5, e.g. beaker [60,440] with burette [60,98].",
+        "No legacy forms are needed: no setup without layoutScale and no electrode material. Extra components such as labels, component ids, empty connections arrays and an empty invComponents list are harmless."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Build a Daniell cell for my class: a copper electrode in 0.1 mol/L copper(II) sulfate solution and a zinc electrode in 0.1 mol/L zinc sulfate solution, joined by a salt bridge, with a voltmeter across the two electrodes so students can read the cell voltage. Put a label 'Daniell cell' above the setup.",
+      "expectations": [
+        "Exactly one <webwriter-chemlab> element has exactly one direct child <script type=\"application/json\" slot=\"data\">. Its text parses as a JSON object containing \"layoutScale\": 1.",
+        "availableMolecules defines water (oxygen, hydrogen, hydrogen with two covalent O–H single bonds) and the dissolved species of both salts. These may be ions: Cu2+ (atoms [\"copper\"], charges [2]), Zn2+ (atoms [\"zinc\"], charges [2]) and sulfate (sulfur plus four oxygen atoms each bonded to the sulfur, with per-atom charges summing to −2). They may instead be ionic salt species of copper or zinc with a sulfate group. The anion must be sulfate. Atoms are lowercase English names, and bonds are \"i-j:type:order\" with 0-based indices.",
+        "availableMixtures has a copper(II) sulfate solution with water at about 55.5 mol/L, copper(II) at 0.1 and sulfate at 0.1 (or the salt at 0.1). It also has a zinc sulfate solution with water at about 55.5, zinc at 0.1 and sulfate at 0.1 (or the salt at 0.1). Every content item is \"formula:number\", and every formula equals a defined molecule's formula exactly.",
+        "availableComponents has two separate vessels, e.g. Beakers with variantId \"beaker:100ml\". Their content equals the copper and zinc solution names exactly. Each has a vol greater than 0 and at most its capacity, high enough that the electrodes and bridge legs reach below the liquid surface. The surface y is about centre y + 0.45h − (vol/capacity)·0.82h; a 100 mL beaker is 52×72 mm.",
+        "An Electrode with variantId \"electrode:copper\" has its centre (x, y) or its lower end (x, y + 35) inside the copper sulfate vessel's box (pos ± w/2, ± h/2). Its lower end is below that vessel's liquid surface. An Electrode with variantId \"electrode:zinc\" sits the same way in the zinc sulfate vessel. Each electrode is in its own vessel. The legacy form, material naming a defined copper or zinc species without variantId, also loads.",
+        "A Bridge component has two legs, at (x − 45, y + 28) and (x + 45, y + 28). Each leg lies inside a different one of the two solution vessels and below that vessel's liquid surface. Example: beakers at [65,198] and [185,198] with the bridge at [125,177].",
+        "A Voltmeter, or a Multimeter with meterMode \"voltage\", is wired to both electrodes. The meter's connections list the 0-based availableComponents indices of both electrode entries, and/or each electrode's connections list the meter's index. Every index points at the intended entry. Polarity and sign are not required.",
+        "A label reading \"Daniell cell\" sits above the setup. Normally this is a Label component with labelText \"Daniell cell\", placed above the apparatus without overlapping it: its y is smaller than the tops of the vessels and the meter, e.g. [125,11] above a voltmeter at [125,79]. A visible heading \"Daniell cell\" directly above the widget is an acceptable alternative.",
+        "No panelvariant attribute or other legacy fields are needed. Extra ids, an empty invComponents list and a variantId such as \"voltmeter:standard\" or \"bridge:standard\" are harmless."
+      ]
+    }
+  ]
+}

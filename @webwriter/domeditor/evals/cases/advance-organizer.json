@@ -1,0 +1,37 @@
+{
+  "package": "advance-organizer",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm starting a unit on photosynthesis with my 7th graders. Before the first lesson I want them to see an overview map: photosynthesis in the middle, what goes in (sunlight, water, carbon dioxide) and what comes out (glucose, oxygen), with the arrows saying how each one relates. When students click sunlight, water or carbon dioxide, a short explanation of that input should open.",
+      "expectations": [
+        "The document contains one <webwriter-advance-organizer>. The map is given only in its data block, a direct child <script type=\"application/json\" slot=\"data\"> whose text is valid JSON: an object with a \"nodes\" array, an \"edges\" array, and optionally \"images\" (missing or []). The organizer has no nodes=/edges= attributes.",
+        "There is one node each for Photosynthesis, Sunlight, Water, Carbon dioxide (CO2 is fine), Glucose (or sugar) and Oxygen. Wording may vary, and extra nodes are allowed. Each node has a unique non-empty string \"id\", \"kind\": \"node\", \"position\" {\"x\": number, \"y\": number} (the center of the box), \"dimension\" {\"width\" > 0, \"height\" > 0}, a \"style\" object whose \"shape\" is \"rectangle\", \"ellipse\" or \"diamond\", and \"label\": {\"text\": \"...\"}. The widget fails to render a node without style or label.",
+        "Photosynthesis sits between the inputs and the outputs: the three inputs lie on one side of it and Glucose and Oxygen on the other, horizontally or vertically.",
+        "There is an edge from each of Sunlight, Water and Carbon dioxide to Photosynthesis, and from Photosynthesis to Glucose and to Oxygen. Each edge has \"kind\": \"edge\", an id unique among all node, edge and image ids, \"source\" and \"target\" naming existing, different node ids, and a \"style\" object (required, or the edge fails to render).",
+        "Each of these five edges draws one arrowhead in the causal direction (input to Photosynthesis, Photosynthesis to output). That is \"style.markerEnd\": \"arrow\" when source/target follow that direction, or \"style.markerStart\": \"arrow\" when they are reversed. No arrowhead points the wrong way.",
+        "Each of these five edges has \"label\": {\"text\": \"...\"} (an object, not a string) with non-empty text that names the relation, such as \"provides energy for\", \"is used in\", \"absorbed by roots\", \"produces\" or \"releases\".",
+        "Any sourcePosition or targetPosition is \"top\", \"bottom\", \"left\" or \"right\". When absent, an edge leaves the source's right side and enters the target's left side.",
+        "The map is readable. Boxes (center ± half the width and height) do not overlap. No edge's straight line, from the middle of the source side to the middle of the target side, passes through a third node's box, since edges are drawn beneath nodes. Every arrowhead stays visible.",
+        "Pages are <webwriter-advance-organizer-page> elements, direct children of the organizer, one each whose node-id equals the id of the Sunlight, Water and Carbon dioxide node. At most one page belongs to any node, and no page's node-id matches no node.",
+        "Each of these three pages holds flow content (for example <p>) with a short explanation, a few sentences, of that input's role in photosynthesis. It is factually correct and fits 7th graders. For example: light supplies the energy and chlorophyll absorbs it; roots take up water, which is split and releases the oxygen; CO2 enters through stomata and its carbon is built into glucose."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For our history class, make a concept map that students study before reading the chapter on the causes of the First World War. The four long-term causes (militarism, the alliance system, imperialism, nationalism) should lead to the assassination in Sarajevo as the trigger, and that leads to the outbreak of war in 1914. Make the trigger stand out visually from the causes. Each of the four causes needs a page students can open, with two or three sentences and one concrete historical example.",
+      "expectations": [
+        "The document contains one <webwriter-advance-organizer> whose direct child <script type=\"application/json\" slot=\"data\"> holds valid JSON: an object with \"nodes\" and \"edges\" arrays and an optional \"images\" (missing or []).",
+        "There are nodes for Militarism, the Alliance system, Imperialism, Nationalism, the assassination in Sarajevo (the trigger), and the outbreak of war in 1914. Wording may vary. Naming Franz Ferdinand or the date is optional, but any date given must be correct (28 June 1914; war in July/August 1914). A title node is optional. Every node has a unique non-empty \"id\", \"kind\": \"node\", numeric \"position\" (the center), positive \"dimension\" width and height, a \"style\" object with \"shape\" rectangle/ellipse/diamond, and \"label\": {\"text\": ...}.",
+        "The trigger node stands out from the four cause nodes: it has a different style.shape, or a clearly different explicit style.fill or style.stroke color. \"style.preset\" alone does not count, because it does not style the node. Neither do a different label text or font alone.",
+        "There is an edge from each of the four cause nodes to the trigger node and one from the trigger node to the outbreak node. Each has \"kind\": \"edge\", a unique id, source and target naming existing, different node ids, a \"style\" object, and an arrowhead pointing to the effect: \"style.markerEnd\": \"arrow\", or \"markerStart\": \"arrow\" when source and target are reversed.",
+        "Edge labels are optional. Any edge label is a {\"text\": ...} object. Any sourcePosition or targetPosition is top/bottom/left/right (defaults right and left).",
+        "The map is readable. Boxes (center ± half the width and height) do not overlap. No edge's straight line, from the middle of the source side to the middle of the target side, passes through another node's box, since edges are drawn beneath nodes. Each arrowhead stays visible, neither hidden under a node nor covered by its label.",
+        "There is one <webwriter-advance-organizer-page>, a direct child of the organizer, for each of the four cause nodes, with node-id equal to that node's id. At most one page belongs to any node, and no page's node-id matches no node.",
+        "Each cause page has two or three sentences (headings aside) explaining the cause, with a concrete, historically correct example. Examples: the Anglo-German naval race or HMS Dreadnought (1906); the Triple Alliance and Triple Entente or the July 1914 \"blank cheque\"; the Scramble for Africa or the Moroccan crises of 1905 and 1911; Serbian nationalism, Pan-Slavism, the Black Hand or Gavrilo Princip."
+      ]
+    }
+  ]
+}

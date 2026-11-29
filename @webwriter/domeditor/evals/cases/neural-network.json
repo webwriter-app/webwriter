@@ -1,0 +1,46 @@
+{
+  "package": "neural-network",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my 11th-grade computer science class: set up a neural network that learns to tell apples from pears by their weight in grams and their length in centimetres. Use about a dozen example fruits as training data and start the students with one hidden layer of 3 neurons. Students may only change the number of neurons and the learning rate; they must not add or remove layers, rewire them, import other networks or switch to another data set.",
+      "expectations": [
+        "Exactly one <webwriter-neural-network> element, without the editable attribute in any spelling (editable=\"\" and editable=\"false\" count too). editable gives everyone author mode and ignores settings.",
+        "A direct child <script type=\"application/json\" slot=\"data\"> whose text parses as one JSON object. A block that does not parse is ignored, and the widget shows the default Boston data set with an empty network.",
+        "dataSet has a name, a description, type \"classification\", and exactly two featureDescs entries with unique keys (any key text): the fruit's weight and its length. Each description names the unit used in the rows.",
+        "Units: length is in centimetres, as requested; those values (about 5 to 15) already fit the widget's range. Weight cannot stay in raw grams: the widget trains on the numbers as written, and values in the hundreds keep the classification at chance. So weight is in a scaled unit such as kg or hundreds of grams, and its description names that unit or its conversion to grams. Weight values of about 100 or more fail.",
+        "labelDesc has a key, a description and classes listing exactly two classes, apple and pear, in either order, with id equal to their position (0 and 1).",
+        "data has about a dozen rows (10 to 15). Each row is {\"features\":[weight, length]} in featureDescs order, with \"label\" 0 or 1 matching the classes. Both classes occur in the first 90 % of the rows, because the widget holds out the last 10 % for validation.",
+        "Values are plausible for real fruit: apples roughly 100 to 300 g and 5 to 10 cm long, pears roughly 100 to 350 g and 7 to 15 cm long. Pears are mostly longer than apples of similar weight.",
+        "layerConfs has exactly three layers: one input, exactly one dense (hidden) and one output. HTML_TAG and LAYER_TYPE pair as input-layer/Input, dense-layer/Dense and output-layer/Output. layerId values are unique integers of at least 1, each layer has a numeric pos {x, y}, LAYER_NAME is free, and firstSpawn is false or absent.",
+        "Input layer: featureKeys lists both feature keys, and its activation is None (tfName null). Dense layer: units 3 and a preset activation. Output layer: labelDesc is a copy of dataSet.labelDesc with the same two classes, and its activation is Softmax (tfName \"softmax\"), which categorical cross-entropy needs.",
+        "Every activation is an object with name, tfName, description and range. Its name/tfName pair is one of None/null, ReLu/\"relu\", Sigmoid/\"sigmoid\", Tanh/\"tanh\" or Softmax/\"softmax\".",
+        "The layers do not overlap and the network stays readable. A layer is 145 px high, so stacked layers need clearly different y values. By convention the input is at the bottom (largest y); exact coordinates are free.",
+        "layerConnectionConfs links, by layerId, exactly input→dense and dense→output (sourceLayerId/targetLayerId).",
+        "settings: mayChangeNeurons true and mayEditLearningRate true. These are false or absent (a missing key counts as false): mayAddAndRemoveLayers, mayChangeLayerConnections, mayImport, maySelectDataSet, maySelectDataOnInputLayer, mayChangeActivationFunction, mayEditBatchSize, mayEditDropoutRate. Free: mayExport, showPlots, showDefaultConfs, allowDenseLayers, mayManageDataSets (no effect while maySelectDataSet is false), and mayEditLayers and mayEditHyperparameters, which only group the author Settings tab.",
+        "trainOptions, if present, gives learningRate and batchSize as strings holding numbers. dropoutRate, lossFunction and optimizer are optional.",
+        "availableDataSets, if present, contains an entry with dataSet's name (the selection is matched by name). It may be omitted, since learners cannot select data sets."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "My 9th graders should explore how a neural network predicts a car's stopping distance in metres from its speed in km/h and the road condition (dry or wet). Prepare about 15 realistic measurements, a network with two hidden layers of 8 and 4 neurons, a batch size of 4 and a learning rate of 0.01. Students may change everything about the network and the training settings, but they shouldn't import other networks or switch to a different data set.",
+      "expectations": [
+        "Exactly one <webwriter-neural-network> element, without the editable attribute in any spelling.",
+        "A direct child <script type=\"application/json\" slot=\"data\"> whose text parses as one JSON object. A block that does not parse is ignored, and the widget falls back to its defaults.",
+        "dataSet has a name, a description, type \"regression\", and exactly two featureDescs entries with unique keys: speed, and road condition coded numerically, with the coding (such as 0 = dry, 1 = wet) stated in its description. labelDesc has a key and a description for the stopping distance and no classes.",
+        "data has about 15 rows (12 to 18), each {\"features\":[speed, road code]} in featureDescs order with a numeric label. Both dry and wet rows appear across a range of speeds.",
+        "The distances rise with speed, faster than linearly, and are longer on a wet road than on a dry one at the same speed. Magnitudes are realistic for a stopping distance: about 15 to 45 m at 50 km/h dry and about 50 to 120 m at 100 km/h dry.",
+        "Units: the quantities are km/h and metres, but the widget trains on the numbers as written, so features and label stay roughly between 0 and 10. Speed is in a scaled unit such as 10 km/h, and distance in, for example, 10 m. The descriptions name the unit or the conversion back to km/h and metres. Raw km/h values or raw metre labels fail.",
+        "layerConfs has one input layer (input-layer/Input) whose featureKeys list both keys and whose activation is None. It has exactly two dense layers (dense-layer/Dense) with preset activations: the one fed by the input has units 8, the next has units 4. It has one output layer (output-layer/Output) whose labelDesc copies dataSet.labelDesc and whose activation does not bound the output: None (tfName null) or ReLu, not Sigmoid, Tanh or Softmax.",
+        "In every layer, layerId is a unique integer of at least 1, the activation is a full preset object (name, tfName, description, range), and pos {x, y} is numeric with the layers kept apart and readable. LAYER_NAME is free, and firstSpawn is false or absent.",
+        "layerConnectionConfs chains, by layerId, input → dense(8) → dense(4) → output, with no other connections.",
+        "trainOptions has batchSize \"4\" and learningRate \"0.01\" as strings. The other keys are optional.",
+        "settings true: allowDenseLayers, mayAddAndRemoveLayers, maySelectDataOnInputLayer, mayChangeNeurons, mayChangeActivationFunction, mayChangeLayerConnections, mayEditBatchSize, mayEditLearningRate, mayEditDropoutRate. mayImport and maySelectDataSet are false or absent (missing counts as false), and mayManageDataSets is false or absent. mayEditLayers and mayEditHyperparameters only group the author Settings tab; the reference asks to keep them true. mayExport, showPlots and showDefaultConfs are free.",
+        "availableDataSets, if present, contains an entry with dataSet's name. It may be omitted, since learners cannot select data sets."
+      ]
+    }
+  ]
+}

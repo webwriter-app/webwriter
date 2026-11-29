@@ -17,12 +17,21 @@ const targets = (take, kind) => find(take, `element => element.dataset?.kind ===
 // The pointer rests right of the staves, between the two systems, at the end of the edit and the start of the use take.
 const rest = widget => ({x: widget.x + widget.width - 16, y: widget.y + widget.height * .56})
 
-export default {
+// Right-to-left languages get a right-to-left document; the runner sets only its language. Notation reads left to right,
+// and a right-to-left score misplaces its tempo mark and instrument name.
+const rtl = lang => { const locale = new Intl.Locale(lang); return (locale.getTextInfo?.() ?? locale.textInfo)?.direction === "rtl" }
+const direction = lang => rtl(lang) ? `\n:root {direction: rtl} ${tag} {direction: ltr}` : ""
+// The scrollbar then sits on the left and moves the column 15 px right, so the square moves back to stay in the viewport.
+const nudge = lang => rtl(lang) ? 4 : 0
+
+export default ({lang}) => ({
   package: "@webwriter/music-score", version: "1.0.0", snippet: "snippets/practice-phrase.html", tag,
   // A slight zoom draws the notes larger while the score keeps its narrowest layout of one bar per line;
   // the space above lets the square center the score below the editor's toolbar.
-  width: 425, style: `${tag} {zoom: 1.2; margin-top: 30px}`,
+  width: 425, style: `${tag} {zoom: 1.2; margin-top: 30px}` + direction(lang),
   settle: 2500,
+  // The score renders in steps; a fixed height (the rendered score's) keeps the square in place if the crop is measured early.
+  crop: widget => ({...widget, x: widget.x - nudge(lang), height: 308}),
   async edit(take) {
     const {at, mouse, widget} = take
     // The beats of the first bar: C, a rest, E and G. A D between C and E fills the rest.
@@ -43,4 +52,4 @@ export default {
     await at(1000); await mouse.click()
     await at(1300); await mouse.move(end.x, end.y, 600)
   },
-}
+})

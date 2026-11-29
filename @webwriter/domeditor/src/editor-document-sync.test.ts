@@ -159,6 +159,49 @@ describe("receive-only editor document synchronization", () => {
     expect(() => new EditorDocumentReplica({...message, update: new Uint8Array([255])})).toThrow()
   })
 
+  it("marks a displayed review branch so the host keeps the committed document", () => {
+    const setup = fixture("<p>Committed</p>")
+    const host = new DomEditor() as any
+    host.editorOpaque = true
+    host.documentReplicaId = "test-frame"
+    host.renderRoot = document.createElement("div")
+    host.isEditorMessage = () => true
+    host.stylesVisible = () => false
+    vi.spyOn(host, "postFrameControl").mockImplementation(() => {})
+    cleanup.push(() => host.documentReplica?.destroy())
+    const receive = (message: EditorDocumentUpdate) => host.handleEditorMessage(new MessageEvent("message", {data: message}))
+    receive(setup.messages[0])
+    expect(setup.messages[0].review).toBeUndefined()
+    expect(host.documentReplicaCommitted).toBeNull()
+
+    const preview = setup.shared.beginDOMPreview()
+    const review = setup.messages.at(-1)!
+    expect(review).toMatchObject({reset: true, review: true})
+    receive(review)
+    setup.owner.body.insertAdjacentHTML("beforeend", "<p>Unaccepted</p>")
+    setup.publisher.flush()
+    for(const message of setup.messages.slice(setup.messages.indexOf(review) + 1)) receive(message)
+    // The host displays the preview but keeps the committed state for a restart.
+    expect(host.documentReplica.body.textContent).toBe("CommittedUnaccepted")
+    const committed = new EditorDocumentReplica({...setup.messages[0], update: host.documentReplicaCommitted})
+    cleanup.push(() => committed.destroy())
+    expect(committed.body!.textContent).toBe("Committed")
+
+    // Another reset during the same review keeps the first committed state.
+    setup.publisher.reset()
+    receive(setup.messages.at(-1)!)
+    expect(new EditorDocumentReplica({...setup.messages[0], update: host.documentReplicaCommitted}).body!.textContent).toBe("Committed")
+
+    preview.reject()
+    const back = setup.messages.at(-1)!
+    expect(back).toMatchObject({reset: true})
+    expect(back.review).toBeUndefined()
+    receive(back)
+    expect(host.documentReplica.body.textContent).toBe("Committed")
+    expect(host.documentReplicaCommitted).toBeNull()
+    expect(isEditorDocumentUpdate({...back, review: "yes"})).toBe(false)
+  })
+
   it("builds a large outline without rescanning all siblings for each item's layout", () => {
     const paragraphCount = 1000
     const setup = fixture("<p>Text</p>".repeat(paragraphCount))

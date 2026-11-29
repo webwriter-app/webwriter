@@ -1,0 +1,37 @@
+{
+  "package": "dna-sim",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching sickle cell anemia to my 11th-grade biology class. Make an interactive DNA activity with the start of the beta-globin gene, which codes for Met-Val-His-Leu-Thr-Pro-Glu-Glu-Lys. Skip DNA replication. Students should type the whole mRNA at once and have it checked base by base with an animation, then translate it, and finally find the single base change that turns the first glutamic acid into valine, as in the sickle-cell mutation.",
+      "expectations": [
+        "Exactly one <webwriter-dna-simulation> element with exactly one child <script type=\"application/json\" slot=\"data\">, whose content is valid JSON.",
+        "The JSON has all four keys: \"format\":\"webwriter-dna-simulation\", \"version\":1 (the number), \"dnaSequence\" (a string) and \"mutationTargetProtein\" (a string). If a key is missing, or the format or version differs, the widget ignores the block and shows its default strand TACGAAATT.",
+        "Read as the widget reads it (uppercased; every character other than A, C, G and T dropped, so spaces or lowercase are harmless), dnaSequence is the template strand, 3'→5'. Its mRNA (A→U, T→A, C→G, G→C), read in triplets from the first base up to the first stop or the last full triplet, gives exactly Met-Val-His-Leu-Thr-Pro-Glu-Glu-Lys. The template triplets are TAC, Val CAN, His GTA/GTG, Leu AAT/AAC/GAN, Thr TGN, Pro GGN, Glu CTT/CTC, Glu CTT/CTC and Lys TTT/TTC. After Lys, the strand either ends (27 bases; the widget finishes Translation at the last full triplet) or continues with a stop triplet ATT, ATC or ACT. Human HBB itself is TACCACGTAGACTGAGGACTCCTCTTC (coding ATG GTG CAT CTG ACT CCT GAG GAG AAG). Synonymous codons are acceptable.",
+        "mutationTargetProtein names exactly Met, Val, His, Leu, Thr, Pro, Val, Glu, Lys in this order and nothing else. These are three-letter codes in any case with any non-letter separator, usually \"Met-Val-His-Leu-Thr-Pro-Val-Glu-Lys\". There is no Stop and no unknown token, since one unknown token clears the goal. It differs from the start protein only at the 7th amino acid (the first Glu), so one substitution in that template triplet reaches it (CTC→CAC or CAT, CTT→CAT or CAC).",
+        "mutationgoalmode=\"target-protein\".",
+        "Replication is switched off: phasesetmode=\"custom\" plus hide-enable-replication (or enablereplication=\"false\"). Transcription, Translation and Mutations stay visible: no hide-enable-transcription, hide-enable-translation or hide-enable-mutations, and none of enabletranscription, enabletranslation or enablemutations set to \"false\".",
+        "mrna-input-mode=\"batch\" and mrna-batch-verify-mode=\"sequential\".",
+        "No visible text on the page states the base change that solves the mutation task, such as 'template CTC→CAC' or 'GAG→GTG' at the first Glu. A solution hidden from immediate view, such as in a closed <details>, is fine. Any explanatory text is factually correct."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For my 10th graders, build a guided DNA simulation with all four stages, which they must complete strictly in order. The gene should code for the short peptide Met-Gly-Lys-Trp. Don't show any on-screen hints, students must not be able to enter their own DNA, and the mutation stage should be free exploration whose changes don't carry over to the other stages.",
+      "expectations": [
+        "Exactly one <webwriter-dna-simulation> element with exactly one child <script type=\"application/json\" slot=\"data\">, whose content is valid JSON.",
+        "The JSON has all four keys: \"format\":\"webwriter-dna-simulation\", \"version\":1 (the number), \"dnaSequence\" (a string) and \"mutationTargetProtein\" (a string). In sandbox mode the target is ignored; \"\" is the conventional value.",
+        "Read as the widget reads it (uppercased; characters other than A, C, G and T dropped), dnaSequence is a 3'→5' template strand whose mRNA, read from the first base, gives exactly Met-Gly-Lys-Trp, with the first in-frame stop directly after Trp. That is TAC + a Gly triplet (CCA/CCC/CCG/CCT) + a Lys triplet (TTT/TTC) + ACC (Trp) + ATT/ATC/ACT. The minimal form has 15 bases, for example TACCCATTTACCATT; bases after the stop do not change the peptide.",
+        "All four phases are visible: phasesetmode is absent or not \"custom\" (such as \"all\"), or it is \"custom\" with no hide-enable-… attribute and no enable…=\"false\".",
+        "Strict order: canonicalphaseorder is present with a value other than \"false\", and there is no hide-canonical-phase-order.",
+        "No on-screen hints: hide-info-cards is present, or showinfocards=\"false\".",
+        "Learners cannot enter their own DNA: hide-sequence-tab is present, or showsequencetab=\"false\".",
+        "Mutations changes stay in the Mutations stage: hide-cross-phase-mutations is present, or crossphasemutations=\"false\".",
+        "The Mutations stage is free exploration: mutationgoalmode is absent or \"sandbox\" (not \"target-protein\").",
+        "Any text on the page is factually correct."
+      ]
+    }
+  ]
+}

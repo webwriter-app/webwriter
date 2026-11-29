@@ -20,6 +20,16 @@ export const aiEfforts: {label: string, value: AIEffort}[] = [
   {label: "High", value: "high"},
 ]
 
+/** Prompts that apply to the whole document, offered in the AI chat. */
+export const aiStockPrompts: {label: string, prompt: string}[] = [
+  {label: "Suggest a design", prompt: "Suggest a design for the whole document and apply it: choose a fitting document theme on the body (font, text, link and accent colors, background) and give headings, notes, figures and widgets a calm, consistent look with WebWriter's style options. Keep the content as it is."},
+  {label: "Add media", prompt: "Add media where they help learners understand this document: graphics, formulas, tables and fitting widgets such as charts, maps or timelines. Embed images, audio, video or websites only from addresses in the document or my attachments, never invented ones."},
+  {label: "Make it interactive", prompt: "Make this document interactive: turn content that suits it into widgets, and after each part add tasks that let learners check their understanding, with correct answers and helpful feedback. Keep the existing text."},
+  {label: "Improve the structure", prompt: "Improve the structure of this document: a clear title, a short introduction with learning goals, headings in order, short paragraphs, lists where they help, and a summary at the end. Keep the content and widgets."},
+  {label: "Simplify the language", prompt: "Rewrite the text of this document in clear, simple language for the learners: short sentences, and popups that explain key terms. Keep the facts, the structure and the widgets."},
+  {label: "Add a summary", prompt: "Add a short summary of the key points at the end of this document, and a details block with further background for learners who want more."},
+]
+
 export const storageLocations = [
   {label: "Local", value: "local", icon: "Local"},
   {label: "Development server", value: "development-server", icon: "Cloud"},

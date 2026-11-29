@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import {describe, expect, it, vi} from "vitest"
-import {aiProposalSummary, completeAIConversation, listAIModels, requestsReadOnlyAI} from "./ai-client"
+import {aiNextPrompt, aiProposalSummary, completeAIConversation, listAIModels, normalizeAIToolArguments, requestsReadOnlyAI} from "./ai-client"
 import {aiTools} from "./ai-tools"
 import {createAIProvider} from "./ai-provider"
 
@@ -83,10 +83,14 @@ describe("OpenAI-compatible AI client", () => {
     expect(body.stream).toBe(true)
     expect(body.messages[0].content).toContain("Prefer a suitable available widget over a static SVG or image")
     expect(body.messages[0].content).toContain("use an automaton widget for an automaton")
-    expect(body.messages[0].content).toContain("Always read the exact package README")
+    expect(body.messages[0].content).toContain("read its package with read_widget_reference")
     expect(body.messages[0].content).toContain("inserting an empty widget does not fulfill")
+    // Learning material becomes interactive without the user asking for widgets.
+    expect(body.messages[0].content).toContain("create it for interactive use in this editor even if widgets are not mentioned")
+    expect(body.messages[0].content).toContain("Do not use blank lines, written answer keys")
     expect(aiTools.map(tool => tool.function.name)).toEqual([
-      "read_editor_capabilities", "read_current_document", "read_current_selection", "inspect_elements", "list_widgets", "read_widget_documentation", "queue_document_change",
+      "read_editor_capabilities", "read_current_document", "read_current_selection", "inspect_elements", "list_widgets",
+      "read_widget_reference", "install_widget_packages", "read_widget_documentation", "queue_document_change",
     ])
   })
 
@@ -176,21 +180,82 @@ describe("OpenAI-compatible AI client", () => {
     expect((fetch.mock.calls[0][1] as RequestInit).headers).not.toHaveProperty("Authorization")
   })
 
-  it("uses a backend inference URL without exposing the upstream credential", async () => {
-    const provider = {
-      ...createAIProvider("openai"),
-      managed: "backend" as const,
-      inferenceUrl: "http://localhost:1234/api/inference/providers/openai",
-      credentialStatus: "available" as const,
-    }
-    const fetch = vi.fn().mockResolvedValue(response({data: []}))
+  it("calls Claude directly with its key header and Anthropic's browser opt-in", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({data: [{id: "claude-opus-5-5"}, {id: "claude-sonnet-5-5"}]}))
 
-    await listAIModels(provider, undefined, undefined, fetch)
+    await expect(listAIModels(createAIProvider("claude"), "test-key", undefined, fetch)).resolves.toEqual(["claude-opus-5-5", "claude-sonnet-5-5"])
 
-    expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:1234/api/inference/providers/openai/models",
-      expect.objectContaining({headers: expect.not.objectContaining({Authorization: expect.anything()})}),
-    )
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe("https://api.anthropic.com/v1/models")
+    expect(init.headers).toEqual(expect.objectContaining({
+      "x-api-key": "test-key",
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    }))
+    expect(init.headers).not.toHaveProperty("Authorization")
+    expect(init).toEqual(expect.objectContaining({credentials: "omit", referrerPolicy: "no-referrer"}))
+  })
+
+  it("lists Gemini models by the IDs its chat endpoint expects and reports wrapped errors", async () => {
+    const provider = createAIProvider("gemini")
+    const fetch = vi.fn().mockResolvedValue(response({data: [{id: "models/gemini-flash-latest"}, {id: "models/gemini-pro-latest"}]}))
+
+    await expect(listAIModels(provider, "test-key", undefined, fetch)).resolves.toEqual(["gemini-flash-latest", "gemini-pro-latest"])
+    expect(fetch).toHaveBeenCalledWith("https://generativelanguage.googleapis.com/v1beta/openai/models",
+      expect.objectContaining({headers: expect.objectContaining({Authorization: "Bearer test-key"})}))
+
+    fetch.mockResolvedValue(response([{error: {code: 400, message: "Please pass a valid API key", status: "INVALID_ARGUMENT"}}], 400))
+    await expect(completeAIConversation({provider, model: "gemini-flash-latest", effort: "low", readOnly: true,
+      messages: [{role: "user", content: "Explain only"}], apiKey: "test-key", fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .rejects.toThrow(/^Please pass a valid API key$/)
+  })
+
+  it("retries without reasoning effort when a provider rejects it as an unknown field", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({object: "error", message: {detail: [{type: "extra_forbidden", loc: ["body", "reasoning_effort"], msg: "Extra inputs are not permitted"}]}}, 422))
+      .mockResolvedValueOnce(response({choices: [{message: {content: "Explained."}}]}))
+
+    await expect(completeAIConversation({provider: createAIProvider("mistral"), apiKey: "test-key", model: "mistral-medium-latest",
+      effort: "high", readOnly: true, messages: [{role: "user", content: "Explain only"}], fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .resolves.toBe("Explained.")
+
+    const bodies = fetch.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))
+    expect(fetch.mock.calls[0][0]).toBe("https://api.mistral.ai/v1/chat/completions")
+    expect(bodies[0].reasoning_effort).toBe("high")
+    expect(bodies[1]).not.toHaveProperty("reasoning_effort")
+  })
+
+  it("keeps tools on reasoning models that accept them only without reasoning", async () => {
+    const message = "Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({error: {message, type: "invalid_request_error", param: "reasoning_effort"}}, 400))
+      .mockResolvedValue(response({choices: [{message: {content: "Explained."}}]}))
+
+    // An OpenAI-compatible endpoint other than OpenAI's own, which the editor reaches through chat completions.
+    const provider = {...createAIProvider("custom"), baseUrl: "https://compatible.example/v1", auth: "bearer" as const}
+    await expect(completeAIConversation({provider, apiKey: "test-key", model: "gpt-6-luna",
+      effort: "medium", readOnly: true, messages: [{role: "user", content: "Explain only"}], fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .resolves.toBe("Explained.")
+
+    const bodies = fetch.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))
+    expect(bodies.map(body => body.reasoning_effort)).toEqual(["medium", "none"])
+    expect(bodies.every(body => body.tools?.length)).toBe(true)
+  })
+
+  it("sends OpenAI's own models through the Responses API with tools and reasoning", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({output: [{type: "message", content: [{type: "output_text", text: "Explained."}]}]}))
+    await expect(completeAIConversation({provider: createAIProvider("openai"), apiKey: "test-key", model: "gpt-6-luna",
+      effort: "medium", readOnly: true, messages: [{role: "user", content: "Explain only"}], fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .resolves.toBe("Explained.")
+    const [url, init] = fetch.mock.calls[0]
+    expect(String(url)).toMatch(/\/responses$/)
+    expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({model: "gpt-6-luna", store: false, reasoning: {effort: "medium"}, tools: expect.any(Array)})
+  })
+
+  it("refuses to call a keyed provider without the user's key", async () => {
+    const fetch = vi.fn()
+    await expect(listAIModels(createAIProvider("deepseek"), undefined, undefined, fetch)).rejects.toThrow(/^This provider's API key is locked or missing/)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it("executes document tool calls and returns their output to the model", async () => {
@@ -447,4 +512,59 @@ describe("OpenAI-compatible AI client", () => {
     expect(requestsReadOnlyAI("Improve the introduction but don't change the title.")).toBe(false)
     expect(requestsReadOnlyAI("Restyle this without changing the content.")).toBe(false)
   })
+
+  it("repairs array arguments that a model sent as JSON text", () => {
+    const operations = [{type: "insert_html", target: "t/1", position: "append", html: `<p>Say "hi" \\ [now]</p>`}]
+    const text = JSON.stringify(operations)
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "Add it.", operations: text}).operations).toEqual(operations)
+    // Stray closing brackets after a complete array are tolerated, nothing else is.
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "Add it.", operations: `${text}}]`}).operations).toEqual(operations)
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "Add it.", operations: `${text} trailing`}).operations).toBe(`${text} trailing`)
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "[not an array]", operations: "[{broken"}).summary).toBe("[not an array]")
+    expect(normalizeAIToolArguments("inspect_elements", {targets: "[\"a\",\"b\"]"}).targets).toEqual(["a", "b"])
+  })
+
+  it("ties package installs to the turn and requires fresh reads after the editor reloads", async () => {
+    const call = (id: string, name: string, args: Record<string, unknown>) => response({choices: [{message: {content: null,
+      tool_calls: [{id, type: "function", function: {name, arguments: JSON.stringify(args)}}]}}]})
+    const queue = (target: string) => ({summary: "Add a simulation.", operations: [{type: "insert_html", target, position: "append", html: "<p>Sim</p>"}]})
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(call("c1", "read_current_document", {}))
+      .mockResolvedValueOnce(call("c2", "install_widget_packages", {packages: [{packageName: "@webwriter/simulation"}]}))
+      .mockResolvedValueOnce(call("c3", "queue_document_change", queue("before/1")))
+      .mockResolvedValueOnce(call("c4", "read_current_document", {}))
+      .mockResolvedValueOnce(call("c5", "queue_document_change", queue("after/1")))
+    let reads = 0
+    const toolHandler = vi.fn(async (tool: {name: string}) => tool.name === "read_current_document"
+      ? {target: ++reads === 1 ? "before/1" : "after/1", tagName: "body", html: "<p></p>"}
+      : tool.name === "install_widget_packages" ? {status: "installed"} : tool.name === "queue_document_change" ? {status: "queued"} : {})
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", fetch, toolHandler,
+      messages: [{role: "user", content: "Make a worksheet"}]})).resolves.toBe("Queued: Add a simulation.")
+    const calls = toolHandler.mock.calls.map(([tool]) => tool as {id: string, name: string, arguments: {operations?: {target: string}[]}})
+    const installCall = calls.find(tool => tool.name === "install_widget_packages")!
+    const queued = calls.filter(tool => tool.name === "queue_document_change")
+    // The install and the proposal share the turn's ID prefix.
+    expect(installCall.id.split("/")[0]).toBe(queued[0].id.split("/")[0])
+    // The proposal with a pre-install target never reached the editor.
+    expect(queued.map(tool => tool.arguments.operations![0].target)).toEqual(["after/1"])
+    const repair = JSON.parse(fetch.mock.calls[3][1].body).messages.at(-1)
+    expect(repair).toMatchObject({role: "tool", content: expect.stringContaining("has not been completely read")})
+  })
+
+  it("does not install packages in an explicitly read-only turn", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({choices: [{message: {content: null, tool_calls: [{id: "c1", type: "function",
+        function: {name: "install_widget_packages", arguments: JSON.stringify({packages: [{packageName: "@webwriter/simulation"}]})}}]}}]}))
+      .mockResolvedValueOnce(response({choices: [{message: {content: "Explained."}}]}))
+    const toolHandler = vi.fn().mockResolvedValue({})
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", readOnly: true, fetch, toolHandler,
+      messages: [{role: "user", content: "Explain only"}]})).resolves.toBe("Explained.")
+    expect(toolHandler.mock.calls.map(([tool]) => (tool as {name: string}).name)).toEqual(["read_editor_capabilities"])
+    expect(JSON.parse(fetch.mock.calls[0][1].body).tools.map((tool: {function: {name: string}}) => tool.function.name)).not.toContain("install_widget_packages")
+  })
+})
+
+it("keeps a suggested next prompt as one plain line and drops unusable ones", () => {
+  expect(aiNextPrompt("  Add a quiz\n on the terms ")).toBe("Add a quiz on the terms")
+  for(const value of [undefined, 3, "", "ok", "Use <b>bold</b>", "Run `code`", "x".repeat(201)]) expect(aiNextPrompt(value)).toBeUndefined()
 })

@@ -1,0 +1,35 @@
+{
+  "package": "evolution-sim",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 10 biology class I want a simulation about natural selection under food shortage. Put a small island of 20 by 15 squares with 6 creatures and only 8 berry bushes on the page. Every student should get exactly the same island, so the class can compare results, and students must not be able to change the island size, the number of creatures or the number of bushes. They may experiment with the mutation rate, though, starting from 0.3. Only show the population chart and the chart of how the genes develop over time, no other charts. Add one sentence of instructions above it.",
+      "expectations": [
+        "The page has exactly one <webwriter-evolution-sim>. Its configuration is a child <script type=\"application/json\" slot=\"data\"> whose content is valid JSON of the form {\"configuration\":{\"initOptions\":{...},\"graphs\":{...}}}. initOptions and graphs must both be present, because without either one the widget ignores the block and uses its defaults (50x25, 5 creatures, 20 food sources, nothing locked). The widget has no configuring attributes. An id is optional and harmless.",
+        "initOptions.worldSize is {\"locked\": true, \"value\": {\"x\": 20, \"y\": 15}}, with x and y as JSON integers. Swapping them (x 15, y 20) is acceptable.",
+        "initOptions.initialAgentsAmount is {\"locked\": true, \"value\": 6} and initOptions.initialFoodSourcesAmount is {\"locked\": true, \"value\": 8}. Both values are JSON integers, not strings.",
+        "initOptions.seed is {\"locked\": true, \"value\": <any string, \"\" included>}. A fixed seed with the same size and counts gives every student the same island. The lock stops students from making a different island with New, and only the mutation rate may stay changeable. Without a seed entry the widget cannot start (it reads initOptions.seed.value).",
+        "Mutation rate starts at 0.3 and students can change it. Either initOptions.mutationRate is {\"locked\": false, \"value\": 0.3}, or mutationRate is left out (the widget then uses 0.3, unlocked). A locked mutation rate, or a different value, is wrong.",
+        "Every initOptions entry that is present uses the {\"locked\": <boolean>, \"value\": ...} wrapper, not a bare value.",
+        "graphs has all five keys as JSON booleans: enabled true, showPopulationGraph true, showAlleleHistoricShareGraph true (the 'Gene distribution over time' chart), showFoodAvailabilityGraph false, showAlleleShareGraph false. The schema requires all five. A missing key counts as false at runtime but shows as on in the editor's configuration dialog.",
+        "Exactly one sentence of instructions for students appears before the widget, as ordinary text outside the widget element (for example a <p>). It must not tell students to change the island size, the creature count or the bush count. Keeping or retitling the existing placeholder heading is allowed."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Create a short lesson page on the role of mutation in evolution. Show two simulations one after the other: in the first, children are always exact copies of their parents; in the second, mutations are frequent, so each gene of a child changes with a 50 percent chance. Both must start from the identical world (40 by 20 squares, 10 creatures, 30 food sources, same random start) so that any difference comes only from mutation, and students must not be able to change any setting in either one. Add a short introduction and, after the simulations, a question asking students to compare how vision range and energy capacity developed in the two runs.",
+      "expectations": [
+        "The page has exactly two <webwriter-evolution-sim> elements, one after the other. Each has its own child <script type=\"application/json\" slot=\"data\"> with valid JSON of the form {\"configuration\":{\"initOptions\":{...},\"graphs\":{...}}}, with both initOptions and graphs present. No configuration is written as attributes. Ids are optional, but if present they are distinct.",
+        "In both blocks, worldSize is {\"locked\": true, \"value\": {\"x\": 40, \"y\": 20}} (swapped is acceptable if both blocks match), initialAgentsAmount is {\"locked\": true, \"value\": 10} and initialFoodSourcesAmount is {\"locked\": true, \"value\": 30}. All values are JSON integers.",
+        "Both blocks have initOptions.seed with the same string value (\"\" is allowed) and \"locked\": true.",
+        "First simulation in document order: initOptions.mutationRate is {\"locked\": true, \"value\": 0}. Second: {\"locked\": true, \"value\": 0.5}. mutationRate must be written in both, because if it is left out the widget uses 0.3 and leaves it unlocked. The value is a probability from 0 to 1, not a percentage such as 50.",
+        "Apart from mutationRate.value, the two initOptions objects are identical. Every initOptions entry uses the {\"locked\": <boolean>, \"value\": ...} wrapper, and every one is locked.",
+        "Each graphs object has all five boolean keys (enabled, showPopulationGraph, showFoodAvailabilityGraph, showAlleleShareGraph, showAlleleHistoricShareGraph). In both, enabled and showAlleleHistoricShareGraph are true, because that is the only chart that shows how the genes develop over time. The other chart choices are open.",
+        "A short introduction to the role of mutation appears before the first simulation. After the second simulation, a question asks students to compare how vision range and energy capacity developed in the two runs and names both genes. All of this text sits outside the widget elements, as paragraphs or a task widget.",
+        "Any text that describes the runs matches the configuration and the model: the first run has no mutation (children are exact copies), and in the second each gene of a child changes with probability 0.5 (by +1 or -1). It contains no false biology."
+      ]
+    }
+  ]
+}

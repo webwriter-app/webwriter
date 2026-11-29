@@ -22,8 +22,8 @@ import {
   type AIDocumentToolHandler,
   type AIEffort,
 } from "../ai-client"
-import {AIProviderStore, type AIProviderConfig} from "../ai-provider"
-import {isAIReadTool} from "../ai-tools"
+import {AIProviderStore, DEFAULT_AI_EFFORT, aiModelEffort, type AIProviderConfig} from "../ai-provider"
+import {isAIEditTool} from "../ai-tools"
 import {persistAppSettings, type AppSettings} from "../app-settings"
 import type {BackendClient} from "../backend-client"
 import {type PresenceUser, type UndoState} from "../editor-bridge"
@@ -52,6 +52,7 @@ import "./ribbon-menu"
 import {type RibbonMenu, type RibbonMenuButton, type RibbonMenuGroup} from "./ribbon-menu"
 import {
   aiEfforts,
+  aiStockPrompts,
   contextDrawerPolicy,
   listInsertionOptions,
   menuGroups,
@@ -112,6 +113,7 @@ type PendingAIEdit = {
   call: AIDocumentToolCall
   chatId: string
   summary: string
+  packages?: string[]
   previewing: boolean
   deciding: boolean
   queuedDecision?: "accept" | "reject"
@@ -124,9 +126,13 @@ type AIEditProtocol = {
   summary: string
   decision: "queued" | "review" | "accepted" | "rejected" | "undone"
   busy?: boolean
+  /** Widget packages the AI installed for this change. */
+  packages?: string[]
+  /** Packages it installed that the document no longer uses after an undo. */
+  unusedPackages?: {name: string, label: string}[]
 }
 
-export type AIEditReviewAction = "preview" | "accept" | "reject" | "goto" | "undo"
+export type AIEditReviewAction = "preview" | "accept" | "reject" | "goto" | "undo" | "remove-packages"
 export type AIEditReviewHandler = (action: AIEditReviewAction, call: AIDocumentToolCall, options?: {signal?: AbortSignal}) => Promise<unknown>
 
 
@@ -197,6 +203,7 @@ export class AppRibbon extends EditingControls {
     replayPackageNote: {type: Boolean, attribute: false},
     liveLearners: {attribute: false},
     aiChatOpen: {type: Boolean, attribute: false},
+    aiStockPromptsOpen: {state: true},
     aiToolboxTarget: {attribute: false},
     aiChats: {attribute: false, state: true},
     activeAIChatId: {type: String, state: true},
@@ -207,6 +214,7 @@ export class AppRibbon extends EditingControls {
     aiRequestChatId: {state: true},
     queuedAIPrompts: {state: true},
     aiProgress: {type: String, state: true},
+    aiInstallProgress: {state: true},
     pendingAIEdit: {attribute: false, state: true},
     aiDocumentToolHandler: {attribute: false},
     aiEditReviewHandler: {attribute: false},
@@ -1353,6 +1361,13 @@ export class AppRibbon extends EditingControls {
 
   aiEditReviewHandler: AIEditReviewHandler | undefined
 
+  /** Told when a turn ends without a proposal to review, so the editor can
+   * remove widget packages it installed for that turn. */
+  aiTurnEndHandler: (() => void) | undefined
+
+  /** Progress of a widget package installation the AI started, if any. */
+  private aiInstallProgress = ""
+
   backendClient: BackendClient | null = null
 
   backendState: "probing" | "connected" | "unavailable" = "probing"
@@ -1360,10 +1375,9 @@ export class AppRibbon extends EditingControls {
 
   private readonly aiProviderStore = new AIProviderStore()
 
-  private backendConnectionSequence = 0
-
 
   aiChatOpen = false
+  private aiStockPromptsOpen = false
   aiToolboxTarget: HTMLElement | null = null
 
 
@@ -1376,7 +1390,11 @@ export class AppRibbon extends EditingControls {
 
   private aiModel = this.aiProviderStore.activeProvider?.defaultModel ?? ""
 
-  private aiEffort: AIEffort = "medium"
+  private aiEffort: AIEffort = DEFAULT_AI_EFFORT
+
+  /** The model default the current effort was last aligned with; an effort
+   * picked in the bar that differs from it is the user's own choice. */
+  private appliedAIEffortDefault: AIEffort = DEFAULT_AI_EFFORT
 
 
   private aiBusy = false
@@ -1455,22 +1473,15 @@ export class AppRibbon extends EditingControls {
       this.aiModel = ""
       return
     }
+    const previousModel = this.aiModel
     if(!provider.models.includes(this.aiModel)) {
       this.aiModel = provider.defaultModel || provider.models[0] || ""
     }
+    const defaultEffort = aiModelEffort(provider, this.aiModel)
+    // Follow the model's default effort unless the bar holds a different choice for the same model.
+    if(this.aiModel !== previousModel || this.aiEffort === this.appliedAIEffortDefault) this.aiEffort = defaultEffort
+    this.appliedAIEffortDefault = defaultEffort
     this.aiError = ""
-  }
-
-  private connectAIBackend = async (client: BackendClient | null) => {
-    const sequence = ++this.backendConnectionSequence
-    try {
-      if(client && client.session.capabilities.includes("providers")) await this.aiProviderStore.connectBackend(client)
-      else this.aiProviderStore.disconnectBackend()
-    }
-    catch(error) {
-      if(sequence !== this.backendConnectionSequence) return
-      this.aiError = error instanceof Error ? error.message : String(error)
-    }
   }
 
   private schedulePreviewTransitionEnd() {
@@ -1721,7 +1732,7 @@ export class AppRibbon extends EditingControls {
   }
 
   private get aiUnavailable() {
-    return this.settings.disableAI || Boolean(this.cloudDisabledReason)
+    return this.settings.disableAI
   }
 
   async focusAIBar() {
@@ -1733,6 +1744,31 @@ export class AppRibbon extends EditingControls {
 
   private updateAIPrompt(event: Event) {
     this.aiPrompt = (event.currentTarget as HTMLTextAreaElement).value
+  }
+
+  /** A suggested or stock prompt goes into the composer for the author to send or change. */
+  private useAIPrompt(prompt: string) {
+    this.aiPrompt = prompt
+    this.aiStockPromptsOpen = false
+    void this.updateComplete.then(() => {
+      const input = (this.aiToolboxTarget ?? this.renderRoot).querySelector<HTMLTextAreaElement>(".ai-chat-panel[data-open] .ai-prompt-input")
+      input?.focus()
+      input?.setSelectionRange(prompt.length, prompt.length)
+    })
+  }
+
+  /** The next prompt the AI suggested with the change the author accepted last, while nothing has followed it. */
+  private get aiNextPromptSuggestion() {
+    const last = this.activeAIChat?.messages.at(-1)
+    const prompt = last?.edit?.decision === "accepted" ? last.edit.call.arguments.nextPrompt : undefined
+    return typeof prompt === "string" && prompt.trim() ? prompt.trim() : undefined
+  }
+
+  private renderAIPromptChips(label: string, prompts: {label: string, prompt: string}[], kind: "stock" | "next") {
+    return html`<div class="ai-prompt-chips" role="group" aria-label=${label} data-kind=${kind}>
+      ${prompts.map(item => html`<button class="ai-prompt-chip" type="button" title=${item.prompt}
+        @click=${() => this.useAIPrompt(item.prompt)}>${item.label}</button>`)}
+    </div>`
   }
 
   get aiWorkActive() {
@@ -1827,13 +1863,14 @@ export class AppRibbon extends EditingControls {
   }
 
   private appendAIEditProtocol(pending: PendingAIEdit, decision: AIEditProtocol["decision"]) {
-    const content = decision === "queued" ? `Queued: ${pending.summary}`
+    const packages = pending.packages?.length ? ` ${decision === "rejected" ? "Removed" : "Installs"} widget package${pending.packages.length === 1 ? "" : "s"}: ${pending.packages.join(", ")}.` : ""
+    const content = (decision === "queued" ? `Queued: ${pending.summary}`
       : decision === "review" ? `Review document change: ${pending.summary}`
       : decision === "accepted"
       ? `Accepted: ${pending.summary}`
       : decision === "rejected"
         ? `Rejected: ${pending.summary}`
-        : `Undone: ${pending.summary}`
+        : `Undone: ${pending.summary}`) + packages
     const existing = this.aiChats.find(chat => chat.id === pending.chatId)?.messages.find(message => message.edit?.editId === pending.call.id)
     const message: AIChatMessage = {
       id: existing?.id ?? `message-${++this.aiMessageSequence}`,
@@ -1844,6 +1881,7 @@ export class AppRibbon extends EditingControls {
         editId: pending.call.id,
         summary: pending.summary,
         decision,
+        ...(pending.packages?.length ? {packages: pending.packages} : {}),
       },
     }
     this.aiChats = this.aiChats.map(chat => chat.id === pending.chatId
@@ -1944,11 +1982,14 @@ export class AppRibbon extends EditingControls {
       if(typeof providerId !== "string" || typeof model !== "string"
         || !this.aiProviders.some(provider => provider.id === providerId && provider.models.includes(model))
         || !aiEfforts.some(option => option.value === effort)) return
-      void this.aiProviderStore.activate(providerId).catch(error => {
+      try { this.aiProviderStore.setActive(providerId) }
+      catch(error) {
         this.aiError = error instanceof Error ? error.message : String(error)
-      })
+        return
+      }
       this.aiModel = model
       this.aiEffort = effort as AIEffort
+      this.appliedAIEffortDefault = aiModelEffort(this.aiProviderStore.provider(providerId)!, model)
       this.aiError = ""
     }
     catch {
@@ -1965,9 +2006,8 @@ export class AppRibbon extends EditingControls {
   }
 
   private showAISettings = () => {
-    if(this.cloudDisabledReason) return
     this.dispatchAIBarAction("settings")
-    this.settingsTab = "Cloud"
+    this.settingsTab = "AI"
     void this.showRibbonDialog("settings")
   }
 
@@ -2057,12 +2097,17 @@ export class AppRibbon extends EditingControls {
       })) ?? []
   }
 
-  private handleAIDocumentTool(call: AIDocumentToolCall, chatId: string, signal = this.aiAbortController?.signal): Promise<unknown> {
+  private handleAIDocumentTool(call: AIDocumentToolCall, chatId: string, signal = this.aiAbortController?.signal, progress?: (message: string) => void): Promise<unknown> {
     signal?.throwIfAborted()
-    if(isAIReadTool(call.name)) {
-      return this.aiDocumentToolHandler
-        ? this.aiDocumentToolHandler(call, {signal})
-        : Promise.resolve({status: "unavailable", message: "The document editor is not connected"})
+    if(!isAIEditTool(call.name)) {
+      if(!this.aiDocumentToolHandler) return Promise.resolve({status: "unavailable", message: "The document editor is not connected"})
+      if(call.name !== "install_widget_packages") return this.aiDocumentToolHandler(call, {signal, progress})
+      // Installation can take a while: show its steps with a way to cancel.
+      this.aiInstallProgress = "Preparing widget packages…"
+      return this.aiDocumentToolHandler(call, {signal, progress: message => {
+        this.aiInstallProgress = message
+        progress?.(message)
+      }}).finally(() => { this.aiInstallProgress = "" })
     }
     const html = call.arguments.html
     const summary = call.arguments.summary
@@ -2094,7 +2139,9 @@ export class AppRibbon extends EditingControls {
           if(status !== "previewing") throw new Error("The editor did not create a document preview")
           if(this.pendingAIEdit?.call.id === call.id) {
             const queuedDecision = this.pendingAIEdit.queuedDecision
-            this.pendingAIEdit = {...this.pendingAIEdit, previewing: false, queuedDecision: undefined}
+            const packages = (result as {packages?: unknown}).packages
+            this.pendingAIEdit = {...this.pendingAIEdit, previewing: false, queuedDecision: undefined,
+              ...(Array.isArray(packages) && packages.length ? {packages: packages.filter((label): label is string => typeof label === "string")} : {})}
             this.appendAIEditProtocol(this.pendingAIEdit, "review")
             resolve({status: "queued", proposalId: call.id, summary})
             if(queuedDecision) queueMicrotask(() => this.reviewPendingAIEdit(queuedDecision, call.id))
@@ -2171,15 +2218,17 @@ export class AppRibbon extends EditingControls {
         : message),
     }))
     try {
-      const result = await this.aiEditReviewHandler?.("undo", edit.call) as {status?: unknown} | undefined
+      const result = await this.aiEditReviewHandler?.("undo", edit.call) as {status?: unknown, unusedPackages?: unknown} | undefined
       if(result?.status !== "undone") throw new Error("This AI change can no longer be undone")
+      const unusedPackages = Array.isArray(result.unusedPackages) ? result.unusedPackages.filter((item): item is {name: string, label: string} =>
+        Boolean(item) && typeof item.name === "string" && typeof item.label === "string") : []
       this.aiChats = this.aiChats.map(chat => ({
         ...chat,
         messages: chat.messages.map(message => message.id === messageId && message.edit
           ? {
               ...message,
               content: `Undone: ${message.edit.summary}`,
-              edit: {...message.edit, decision: "undone", busy: false},
+              edit: {...message.edit, decision: "undone", busy: false, ...(unusedPackages.length ? {unusedPackages} : {})},
             }
           : message),
       }))
@@ -2192,6 +2241,25 @@ export class AppRibbon extends EditingControls {
           ? {...message, edit: {...message.edit, busy: false}}
           : message),
       }))
+    }
+  }
+
+  /** Removes widget packages the AI installed for a change that was undone. */
+  private removeUnusedAIPackages = async (messageId: string, edit: AIEditProtocol) => {
+    if(!edit.unusedPackages?.length || edit.busy) return
+    const setEdit = (update: Partial<AIEditProtocol>) => {
+      this.aiChats = this.aiChats.map(chat => ({...chat, messages: chat.messages.map(message => message.id === messageId && message.edit
+        ? {...message, edit: {...message.edit, ...update}} : message)}))
+    }
+    setEdit({busy: true})
+    try {
+      const result = await this.aiEditReviewHandler?.("remove-packages", edit.call) as {status?: unknown} | undefined
+      if(result?.status !== "removed") throw new Error("The widget packages could not be removed")
+      setEdit({busy: false, unusedPackages: undefined})
+    }
+    catch(error) {
+      this.aiError = error instanceof Error ? error.message : String(error)
+      setEdit({busy: false})
     }
   }
 
@@ -2254,7 +2322,7 @@ export class AppRibbon extends EditingControls {
       return
     }
     const apiKey = this.aiProviderStore.keyFor(provider)
-    if(provider.managed !== "backend" && provider.auth !== "none" && !apiKey) {
+    if(provider.auth !== "none" && !apiKey) {
       if(queued) this.clearQueuedAIPrompts()
       this.updateAIChat(chatId, {error: this.aiProviderStore.credentialStatus(provider) === "locked"
         ? "Unlock this provider's encrypted API key in AI settings."
@@ -2291,7 +2359,7 @@ export class AppRibbon extends EditingControls {
         messages: this.conversationFor(chatId),
         readOnly: requestsReadOnlyAI(prompt),
         toolHandler: async (call, options) => {
-          const result = await this.handleAIDocumentTool(call, chatId, options?.signal)
+          const result = await this.handleAIDocumentTool(call, chatId, options?.signal, options?.progress)
           if((result as {status?: string})?.status === "queued") queuedChange = true
           return result
         },
@@ -2309,6 +2377,8 @@ export class AppRibbon extends EditingControls {
         : error instanceof Error ? error.message : String(error)})
     }
     finally {
+      // Packages installed for a turn that produced nothing to review are removed again.
+      if(!queuedChange) this.aiTurnEndHandler?.()
       if(this.aiAbortController === controller) {
         this.aiAbortController = null
         this.aiBusy = false
@@ -2362,7 +2432,7 @@ export class AppRibbon extends EditingControls {
   protected willUpdate(changed: Map<string, unknown>) {
     super.willUpdate(changed)
     if(changed.has("fullscreenControls")) this.updateHeightConstraint()
-    if((changed.has("settings") || changed.has("backendState")) && this.aiUnavailable) {
+    if(changed.has("settings") && this.aiUnavailable) {
       this.closeAIChat()
       if(this.aiWorkActive || this.pendingAIEdit) void this.cancelAIWork()
     }
@@ -2412,7 +2482,6 @@ export class AppRibbon extends EditingControls {
       catch { /* The reply remains available in browsers without popovers. */ }
     }
     if(changed.has("aiChatOpen")) this.dispatchEvent(new CustomEvent("ai-toolbox-change", {detail: {open: this.aiChatOpen}, bubbles: true, composed: true}))
-    if(changed.has("backendClient")) void this.connectAIBackend(this.backendClient)
     if(changed.has("previewActive") && changed.get("previewActive") !== undefined) {
       this.schedulePreviewTransitionEnd()
     }
@@ -3136,7 +3205,7 @@ export class AppRibbon extends EditingControls {
   }
 
   private handleSettingsTabKeydown = (event: KeyboardEvent) => {
-    const tabs = ["Editor", "Cloud", "Commands"] as const
+    const tabs = ["Editor", "AI", "Cloud", "Commands"] as const
     const index = tabs.indexOf(this.settingsTab)
     const next = event.key === "ArrowRight" ? (index + 1) % tabs.length
       : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
@@ -3292,7 +3361,7 @@ export class AppRibbon extends EditingControls {
           <div class="settings-dialog-heading">
             <h2 id="settings-dialog-title">Settings</h2>
             <div class="settings-tabs" role="tablist" aria-label="Settings categories">
-              ${(["Editor", "Cloud", "Commands"] as const).map(tab => html`<button type="button" role="tab"
+              ${(["Editor", "AI", "Cloud", "Commands"] as const).map(tab => html`<button type="button" role="tab"
                 id=${`settings-tab-${tab.toLowerCase()}`} aria-selected=${this.settingsTab === tab}
                 aria-controls="settings-content" tabindex=${this.settingsTab === tab ? "0" : "-1"}
                 @click=${() => { this.settingsTab = tab }} @keydown=${this.handleSettingsTabKeydown}>${tab}</button>`)}
@@ -3320,7 +3389,7 @@ export class AppRibbon extends EditingControls {
             .tab=${this.settingsTab}
             @settings-change=${this.handleSettingsChange}
           ><ai-settings-dialog slot="ai" embedded .store=${this.aiProviderStore}
-            .disabledReason=${this.cloudDisabledReason} .open=${this.settingsTab === "Cloud"}></ai-settings-dialog></settings-panel>
+            .open=${this.settingsTab === "AI"}></ai-settings-dialog></settings-panel>
         </main>
         ` : ""}
       </dialog>
@@ -3767,9 +3836,9 @@ export class AppRibbon extends EditingControls {
   }
 
   private get aiChatRenderDependencies() {
-    return [this.settings.disableAI, this.cloudDisabledReason, this.commandShortcut("focus-ai-bar"), this.previewActive, this.historyState.preview,
+    return [this.settings.disableAI, this.commandShortcut("focus-ai-bar"), this.previewActive, this.historyState.preview,
       this.aiChats, this.activeAIChatId, this.aiChatOpen, this.aiBusy, this.aiRequestChatId,
-      this.aiProviders, this.activeAIProvider, this.aiModel, this.aiEffort, this.aiProgress, this.pendingAIEdit]
+      this.aiProviders, this.activeAIProvider, this.aiModel, this.aiEffort, this.aiProgress, this.aiInstallProgress, this.pendingAIEdit]
   }
 
   private renderAIChat(expanded: boolean) {
@@ -3797,16 +3866,12 @@ export class AppRibbon extends EditingControls {
           ?data-open=${expanded}
           ?hidden=${this.previewActive}
           ?inert=${historyPreviewPending}
-          ?data-cloud-disabled=${this.cloudDisabledReason}
-          title=${this.cloudDisabledReason || nothing}
         >
           <button
             class="ai-chat-brand-button"
             type="button"
             aria-label=${this.aiChatOpen ? "Collapse AI chat" : "Expand AI chat"}
-            title=${this.cloudDisabledReason || (this.aiChatOpen ? "Collapse chat" : "Expand chat")}
-            aria-disabled=${this.cloudDisabledReason ? "true" : nothing}
-            aria-description=${this.cloudDisabledReason || nothing}
+            title=${this.aiChatOpen ? "Collapse chat" : "Expand chat"}
             aria-expanded=${this.aiChatOpen}
             aria-controls="ai-toolbox-chat"
             @click=${this.toggleAIChat}
@@ -3877,18 +3942,35 @@ export class AppRibbon extends EditingControls {
                       >${ribbonIcon("Undo")}<span>${message.edit.busy ? "Undoing…" : "Undo change"}</span></button>
                   </div>
                 ` : ""}
+                ${message.edit?.decision === "undone" && message.edit.unusedPackages?.length ? html`
+                  <div class="ai-edit-actions" aria-label="Unused widget packages">
+                    <span class="ai-edit-note">No longer used: ${message.edit.unusedPackages.map(item => item.label).join(", ")}</span>
+                    <button class="ai-edit-action" type="button" ?disabled=${message.edit.busy}
+                      @click=${() => this.removeUnusedAIPackages(message.id, message.edit!)}
+                    >${ribbonIcon("Delete")}<span>${message.edit.busy ? "Removing…" : "Remove"}</span></button>
+                  </div>
+                ` : ""}
               </article>
             `) : html`<div class="ai-chat-empty">${this.aiProviders.length
-              ? "Start a conversation with your AI model."
+              ? html`<p>Start a conversation with your AI model, or apply a prompt to the whole document.</p>
+                ${this.renderAIPromptChips("Prompts for the whole document", aiStockPrompts, "stock")}`
               : "Open AI settings to connect a provider."}</div>`}
-            ${requestBusy && !pending ? html`<div class="ai-chat-working" role="status"><span title=${this.aiProgress}>Thinking...</span></div>` : ""}
+            ${this.activeAIChat?.messages.length && !requestBusy && !pending && this.aiNextPromptSuggestion
+              ? this.renderAIPromptChips("Suggested next prompt", [{label: this.aiNextPromptSuggestion, prompt: this.aiNextPromptSuggestion}], "next") : ""}
+            ${this.activeAIChat?.messages.length && this.aiStockPromptsOpen && !pending
+              ? html`<div id="ai-stock-prompts">${this.renderAIPromptChips("Prompts for the whole document", aiStockPrompts, "stock")}</div>` : ""}
+            ${requestBusy && !pending ? this.aiInstallProgress
+              ? html`<div class="ai-chat-working ai-install-progress" role="status">
+                  <span>${this.aiInstallProgress}</span>
+                  <button class="ai-edit-action" type="button" @click=${this.stopAIRequest}>Cancel</button>
+                </div>`
+              : html`<div class="ai-chat-working" role="status"><span title=${this.aiProgress}>Thinking...</span></div>` : ""}
             ${this.aiError ? html`<div class="ai-chat-error" role="alert">${this.aiError}</div>` : ""}
           </div>
           `)}
           <form
             class="ai-chat-composer"
             ?data-review=${Boolean(pending) && expanded}
-            ?inert=${this.cloudDisabledReason}
             @submit=${this.submitAIPrompt}
           >
             ${pending && expanded ? this.renderPendingAIEditActions() : html`
@@ -3921,7 +4003,7 @@ export class AppRibbon extends EditingControls {
                 autocomplete="off"
                 data-ribbon-input-persistent
                 .value=${this.aiPrompt}
-                ?disabled=${Boolean(pending) || this.cloudDisabledReason}
+                ?disabled=${Boolean(pending)}
                 title=${expanded ? "" : this.shortcutTitle(barThinking && this.aiProgress ? this.aiProgress : "AI prompt", "focus-ai-bar")}
                 @input=${this.updateAIPrompt}
                 @keydown=${this.handleAIChatPromptKeydown}
@@ -3943,6 +4025,17 @@ export class AppRibbon extends EditingControls {
                   ?disabled=${Boolean(pending)}
                   @click=${this.chooseAIAttachments}
                 ><span class="ai-composer-attachment-icon" aria-hidden="true">${ribbonIcon("Attachment")}</span></button>
+                <button
+                  class="ai-composer-attachment ai-composer-prompts"
+                  type="button"
+                  aria-label="Prompts for the whole document"
+                  title="Prompts for the whole document"
+                  aria-expanded=${this.aiStockPromptsOpen}
+                  aria-controls="ai-stock-prompts"
+                  ?hidden=${!this.activeAIChat?.messages.length}
+                  ?disabled=${Boolean(pending)}
+                  @click=${() => { this.aiStockPromptsOpen = !this.aiStockPromptsOpen; void this.updateComplete.then(() => this.scrollAIChatToEnd()) }}
+                ><span class="ai-composer-attachment-icon" aria-hidden="true">${ribbonIcon("Balloon")}</span></button>
                 <div class="ai-composer-selects">
                   <div
                     class="ai-composer-model-control"
@@ -3989,7 +4082,7 @@ export class AppRibbon extends EditingControls {
             `}
           </form>
         </section>
-        ${!this.cloudDisabledReason && !expanded && !this.aiChatOpen && !this.previewActive && !requestBusy && !pending
+        ${!expanded && !this.aiChatOpen && !this.previewActive && !requestBusy && !pending
           && (this.aiError || this.latestAIBarReply && this.latestAIBarReply.id !== this.dismissedAIBarReplyId)
           ? html`<aside class="ai-bar-reply" popover="manual" role=${this.aiError ? "alert" : "status"} aria-label=${this.aiError ? "AI error" : "AI reply"}>
             <button type="button" class="ai-bar-reply-close" aria-label="Dismiss AI reply" title="Dismiss" @click=${this.dismissAIBarReply}>×</button>

@@ -3,8 +3,8 @@
 This mode reuses the development backend for a small, trusted tester group.
 The VPN controls access; WebWriter supplies no application authentication.
 Every author shares the `local-development` identity, document collection,
-provider configuration, and administration privileges. Treat every tester as
-an administrator of this disposable environment.
+and administration privileges. Treat every tester as an administrator of this
+disposable environment.
 
 `npm start` remains loopback-only with its existing localhost checks. Only
 `npm run start:private` enables private testing. Even in this mode, Node still
@@ -45,8 +45,8 @@ docker compose --env-file .env.private-testing -f compose.private-testing.yaml p
 ```
 
 Open `https://<WEBWRITER_APP_HOST>/editor/` (include the configured HTTPS port
-if it is not 443). Configure a test AI provider at `/admin`; the provider settings
-and credentials persist with the documents. There is no application login.
+if it is not 443). There is no application login. Each tester configures AI
+providers in WebWriter's settings (Settings → AI) with their own API key.
 
 The backend and nginx run in separate containers sharing one network namespace.
 Node binds to `127.0.0.1:1234` **inside that namespace**, and that port is never
@@ -97,14 +97,14 @@ docker compose --env-file .env.private-testing -f compose.private-testing.yaml e
 ```
 
 The `webwriter-private_private-data` named volume holds documents, widget data,
-grouping definitions, and provider configuration. Container replacement and
-ordinary `docker compose down` retain it. **`down --volumes` deletes it**, including
-all stored documents and provider credentials. Keep the same Compose project
-name (`webwriter-private` by default) to reuse the existing volume.
+and grouping definitions. Container replacement and ordinary `docker compose down`
+retain it. **`down --volumes` deletes it**, including all stored documents. Keep
+the same Compose project name (`webwriter-private` by default) to reuse the
+existing volume.
 
 For a consistent backup, stop the stack and export the volume using the backend
 image. Create `/srv/webwriter-backups` with owner-only permissions first; backups
-contain plaintext provider credentials and must stay outside the checkout.
+contain all stored documents and widget data and must stay outside the checkout.
 
 ```sh
 umask 077
@@ -191,13 +191,11 @@ Private mode requires an explicit data directory and refuses the default
 proxy serves `dist/` on both origins. Node serves the existing APIs, admin
 dashboard, collaboration WebSockets, and published live documents.
 
-Configure an AI provider at the application origin's `/admin`, using a separate
-test credential and a provider-enforced spending limit. Alternatively, supply
-the existing `OPENAI_API_KEY` environment variable through your secret store or
-ignored `.env.local`. Provider keys entered in the dashboard are plaintext files
-inside the protected data directory. All testers can change providers and their
-endpoints; do not use a valuable production credential. The VPN does not limit
-AI spending or make the environment offline: AI and public widget packages need
+AI providers are configured per user in WebWriter's settings (Settings → AI)
+with their own API key; the key stays in that browser on the application origin
+and requests go straight from the editor to the provider. Ask testers to use a
+separate test key with a provider-enforced spending limit. The VPN does not
+make the environment offline: AI requests and public widget packages need
 outbound internet access.
 
 ## Configure the reverse proxy
@@ -219,10 +217,9 @@ The content origin serves the same static build plus `/live/` from the backend;
 its API and admin routes are blocked. Do not collapse these origins or add a
 blanket frame-denial header that blocks the editor iframe.
 
-WebSocket forwarding and disabled response buffering preserve collaboration and
-streaming AI responses. The backend accepts browser requests from only the two
-configured HTTPS origins. Private WebSockets require one of those Origins and
-the application Host. The discovery endpoint advertises
+WebSocket forwarding preserves collaboration. The backend accepts browser
+requests from only the two configured HTTPS origins. Private WebSockets require
+one of those Origins and the application Host. The discovery endpoint advertises
 `kind: "webwriter-cloud-service"`, `authentication: "none"`, and canonical
 HTTPS/WSS URLs, so the existing frontend connects without a login or access
 token. No localhost URL checks in the client are relaxed.
@@ -245,8 +242,8 @@ VPN connections as well.
 - Start a live session and open the learner link on the second device. Its HTML
   must load from the content origin, its WebSocket from the application origin.
   Check learner interaction, host controls, and ending the session.
-- Exercise a shared-data widget and a streaming AI edit. Check the AI provider's
-  usage dashboard and test spending limit.
+- Exercise a shared-data widget. Add a test API key in Settings → AI, run a
+  streaming AI edit, and check the provider's usage dashboard and spending limit.
 - Restart Node: saved documents and widget data persist in the configured data
   directory; active live sessions and ordinary collaboration rooms do not.
   Reload saved documents to resume testing.

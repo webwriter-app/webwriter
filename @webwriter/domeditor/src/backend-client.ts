@@ -1,4 +1,3 @@
-import type {AIProviderConfig} from "./ai-provider"
 import {cloudOIDC, cloudServiceURL, cloudServiceExpired, tokenExpiresAt, type CloudOIDC, type CloudService} from "./cloud-services"
 
 export type BackendSession = {
@@ -25,11 +24,6 @@ export type BackendDocumentSummary = {
 
 export type BackendDocument = BackendDocumentSummary & {
   content: string
-}
-
-type ProviderCollection = {
-  providers: AIProviderConfig[]
-  activeProviderId: string | null
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -152,32 +146,6 @@ export class BackendClient {
     return await this.request<{url: string}>(`live-sessions/${encodeURIComponent(id)}`, {
       method: "PUT", body: JSON.stringify({token, hostKey, html}),
     })
-  }
-
-  async listAIProviders() {
-    return await this.request<ProviderCollection>("providers")
-  }
-
-  async createAIProvider(provider: AIProviderConfig, apiKey?: string) {
-    return await this.request<{provider: AIProviderConfig, activeProviderId: string}>("providers", {
-      method: "POST",
-      body: JSON.stringify({...provider, ...(apiKey ? {apiKey} : {})}),
-    })
-  }
-
-  async updateAIProvider(provider: AIProviderConfig, apiKey?: string) {
-    return await this.request<{provider: AIProviderConfig, activeProviderId: string | null}>(`providers/${encodeURIComponent(provider.id)}`, {
-      method: "PUT",
-      body: JSON.stringify({...provider, ...(apiKey ? {apiKey} : {})}),
-    })
-  }
-
-  async deleteAIProvider(id: string) {
-    await this.request<void>(`providers/${encodeURIComponent(id)}`, {method: "DELETE"})
-  }
-
-  async setActiveAIProvider(id: string) {
-    await this.request<{activeProviderId: string}>(`providers/${encodeURIComponent(id)}/active`, {method: "PUT"})
   }
 }
 

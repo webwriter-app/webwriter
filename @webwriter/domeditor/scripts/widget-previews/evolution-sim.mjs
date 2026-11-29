@@ -11,16 +11,56 @@ const rest = widget => ({x: widget.x + widget.width * .7, y: widget.y + widget.h
  */
 const layouts = {
   // The controls keep one row, even while running, and the widget fills the square at 99 %.
-  en: {height: 500, crop: widget => ({x: widget.x + widget.width / 2 - 186, y: widget.y + (widget.y < 90 ? 14.5 : -2.5), width: 372, height: 372})},
+  en: {viewport: 465, widget: 401, height: 500,
+    crop: widget => ({x: widget.x + widget.width / 2 - 186, y: widget.y + (widget.y < 90 ? 14.5 : -2.5), width: 372, height: 372})},
   // Longer labels wrap the controls into two rows; the 420 px widget is shown whole at 88 %, so the viewport grows with it.
-  de: {height: 552, crop: widget => ({x: widget.x, y: widget.y + (widget.y < 90 ? 16.75 : -1.5), width: widget.width, height: widget.height})},
+  de: {viewport: 465, widget: 401, height: 552,
+    crop: widget => ({x: widget.x, y: widget.y + (widget.y < 90 ? 16.75 : -1.5), width: widget.width, height: widget.height})},
+  // At 401 px the Italian labels need a third row; at 411 px they keep two, and the 425 px widget shows whole at 87 %.
+  it: {viewport: 475, widget: 411, height: 556,
+    crop: widget => ({x: widget.x, y: widget.y + (widget.y < 90 ? 16.5 : -1.5), width: widget.width, height: widget.height})},
+  // Polish "Wstrzymaj" (Pause) adds a row while the simulation runs. At 431 px the controls take one row before and two
+  // while running; the square is sized for the running height, 435 px, and shows the widget whole at 85 %. The viewport is
+  // only as tall as the preview's square needs, so the "New" dialog, which grows with it, keeps its buttons in the square.
+  pl: {viewport: 495, widget: 431, height: 568,
+    crop: widget => ({x: widget.x, y: widget.y + (widget.y < 90 ? 16.75 : -1.5), width: widget.width, height: Math.max(widget.height, 434.5)})},
+  // Arabic and Thai keep one row until the longer Pause label wraps it into two while running; their square is sized for
+  // the running height, so the "New" dialog's buttons and the running widget both stay inside it, as in German.
+  grows: {viewport: 465, widget: 401, height: 552,
+    crop: widget => ({x: widget.x, y: widget.y + (widget.y < 90 ? 16.75 : -1.5), width: widget.width, height: Math.max(widget.height, 419.5)})},
+  // Swahili keeps three rows up to about 470 px, so the 452 px widget is shown whole at 81 %. Its square is wider than the
+  // column's left margin allows, so it shifts right just enough to stay in the viewport, which widens to hold it.
+  sw: {viewport: 500, widget: 401, height: 590,
+    crop: widget => {
+      const side = widget.height * 1.08 + 4, center = Math.max(widget.x + widget.width / 2, side / 2 + 1)
+      return {x: center - widget.height / 2, y: widget.y + (widget.y < 90 ? 16.75 : -1.5), width: widget.height, height: widget.height}
+    }},
 }
+/** The layout for each language, by the number of rows its control labels take at 401 px. */
+const layout = lang => layouts[lang] ?? (["ar", "th"].includes(lang) ? layouts.grows
+  : ["fr", "nl", "es", "pt", "ru", "tr", "id", "vi", "ja", "ko", "jv", "mr", "te", "ta"].includes(lang) ? layouts.de
+    : layouts.en)
+
+const seeds = {en: "island", de: "Insel", fr: "île", nl: "eiland", es: "isla", pt: "ilha", it: "isola", ru: "остров", pl: "wyspa",
+  tr: "ada", id: "pulau", vi: "đảo", zh: "岛屿", ja: "島", ko: "섬", sw: "kisiwa", jv: "pulo", ar: "جزيرة", fa: "جزیره", ur: "جزیرہ",
+  hi: "द्वीप", bn: "দ্বীপ", mr: "बेट", te: "ద్వీపం", ta: "தீவு", th: "เกาะ"}
+
+/** Right-to-left recordings set the direction themselves: the runner sets only the document's language. */
+const rtl = lang => ["ar", "fa", "ur"].includes(lang)
+const direction = lang => rtl(lang) ? " html {direction: rtl}" : ""
+/** Right to left, the widget sits at the column's right edge, so the viewport widens to keep its square inside. */
+const rtlRoom = lang => rtl(lang) ? 24 : 0
+const withDirection = (lang, tag) => html => rtl(lang) ? html.replace(`<${tag}`, `<${tag} dir="rtl"`) : html
 
 export default ({lang}) => ({
   package: "@webwriter/evolution-sim", version: "2.0.0", snippet: "snippets/island-evolution.html", tag: "webwriter-evolution-sim",
   // The snippet's introduction and quiz stay out of view.
-  width: 465, height: (layouts[lang] ?? layouts.en).height, style: "body > :not(webwriter-evolution-sim) {display: none}",
-  crop: (layouts[lang] ?? layouts.en).crop,
+  // The width is pinned because the column's width depends on whether the system shows classic or overlay scrollbars.
+  width: layout(lang).viewport + rtlRoom(lang), height: layout(lang).height,
+  style: `body > :not(webwriter-evolution-sim) {display: none} webwriter-evolution-sim {width: ${layout(lang).widget}px}${direction(lang)}`,
+  crop: layout(lang).crop,
+  // The simulation's seed shows in the "New" dialog; the snippet's localization leaves its data block untranslated.
+  markup: html => withDirection(lang, "webwriter-evolution-sim")(html.replace('"seed":{"locked":false,"value":"island"}', `"seed":{"locked":false,"value":"${seeds[lang] ?? seeds.en}"}`)),
   async edit({at, mouse, keyboard, locate, widget, t}) {
     const start = rest(widget), create = await locate(control(t("New")))
     await mouse.place(start.x, start.y + 60)

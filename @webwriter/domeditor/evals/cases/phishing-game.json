@@ -1,0 +1,39 @@
+{
+  "package": "phishing-game",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching my Year 9 class how to spot phishing. Please add the phishing game to this page, but with emails that look like the ones our students really get: two messages from our school's learning platform, sent from lernplattform@schule-nord.de. One announces a new homework assignment in biology, the other says their password expires this week. Students should practise only three tricks: a misspelled sender domain, a subject line that threatens to delete their account, and a sentence claiming that the whole class has already logged in. The attackers should get 8 attempts.",
+      "expectations": [
+        "The page keeps its existing content and gains exactly one <webwriter-phishing-game> element with atttries=\"8\".",
+        "No unrequested rule that changes play: no turn time limit (roundtime absent or \"0\"). Display options and lang are free.",
+        "The element has exactly one direct child <script type=\"application/json\" slot=\"data\"> whose content parses as a JSON object.",
+        "emails is an array of exactly 2 objects, each with string values for from, to, subject and body. Both from values are exactly \"lernplattform@schule-nord.de\" (local@domain form, so a sender card can replace the domain after the @).",
+        "One email announces a new biology homework assignment and the other says the student's password expires this week. Both are genuine, harmless messages that contain none of the three tricks (no altered domain, no deletion threat, no claim that the class has already logged in). Paragraphs in body are separated by a blank line (\\n\\n).",
+        "attackCards: exactly three enabled cards (enabled missing or true), one each with field \"from\", \"subject\" and \"body\". Any other listed card has \"enabled\": false. No two enabled cards share a field, because picks are compared by targetId and an indistinguishable second card on a field would score a correct spot as a miss.",
+        "Every attack card has string values for targetId, field, title, body, legit, phish and hint. targetIds are unique and not \"__empty__\", and enabled, if present, is a boolean. A built-in code, where used, belongs to the card's own technique (for example TYS or LAD for the domain, ABB for the threat, SBT for social proof). Custom codes are fine.",
+        "The from card's phish is only a domain (no '@', no local part) that is a recognisable misspelling of schule-nord.de, a small change of letters such as schule-nrod.de, schul-nord.de or schule-nordd.de. Its legit is \"schule-nord.de\".",
+        "The subject card's phish is a complete subject line that threatens to delete the student's account. Its legit is \"\".",
+        "The body card's phish is a single paragraph (no \\n\\n) claiming that the whole class or the classmates have already logged in. Its legit is \"\".",
+        "All authored texts (emails and all card fields) are in the document's language, English for this page. The phish subject and body paragraph in particular are in the same language as the emails they are inserted into.",
+        "componentCards may be omitted, which keeps the defaults."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Set up the phishing game for an adult-education evening course. Each team should have two minutes per turn, and the game should skip the story dialogue at the start. The defending team starts with 60 integrity points and loses 12 points for a round in which it misses everything. In the information area, hide the part about how a URL is built, and only show the attack techniques that are actually in play. Keep the built-in example emails, but limit the tricks to typosquatting and swapping the domain ending in the sender address, plus time pressure in the subject line.",
+      "expectations": [
+        "The page keeps its existing content and gains exactly one <webwriter-phishing-game> element.",
+        "roundtime=\"120\" and defscore=\"60\". introcountdown, hide-anatomy and filterteaching are present (boolean attributes; any value, including \"\" or \"true\", counts as on). hide-attacks is absent.",
+        "A fully missed round costs exactly 12 integrity points. Only from and subject have enabled cards, so body always matches and a fully missed round costs 2 x max(1, round(dmgperround/3)). dmgperround must therefore be 17, 18 or 19 (18 is the natural value); dmgperround=\"12\" costs only 8.",
+        "The element has a direct child <script type=\"application/json\" slot=\"data\"> whose content parses as a JSON object without an emails key, so the built-in example emails are kept.",
+        "attackCards: exactly three enabled cards (enabled missing or true). The first has field \"from\" and is typosquatting, a domain with a typing error such as a missing, swapped or doubled letter (amazon.de -> amzon.de). The second has field \"from\" and swaps the domain ending: same name, different top-level domain (sparkasse.de -> sparkasse.xyz). The third has field \"subject\" and uses time pressure through an urgent deadline. No body card and no other technique is enabled. Any other listed card has \"enabled\": false.",
+        "Every attack card has string values for targetId, field, title, body, legit, phish and hint. targetIds are unique and not \"__empty__\", and enabled, if present, is a boolean. A built-in code, where used, belongs to the card's own technique (TYS typo, TLD ending swap, DZB time pressure), because the end-of-game statistics show built-in codes under their built-in names. Custom codes are fine.",
+        "Both from cards have a phish that is only a domain without '@', with legit set to the genuine domain it imitates. The subject card's phish is a complete urgent subject line with legit \"\".",
+        "Card texts are in the document's language (English here). componentCards may be omitted."
+      ]
+    }
+  ]
+}

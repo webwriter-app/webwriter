@@ -10,6 +10,13 @@ const discard = `element => element.localName === "sl-button" && element.getRoot
 /** Where the pointer rests between the takes, relative to the widget: the empty canvas left of the output layer. */
 const rest = widget => ({x: widget.x + widget.width * .1, y: widget.y + widget.height * .1})
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+const rightToLeft = lang => { const locale = new Intl.Locale(lang); return (locale.getTextInfo?.() ?? locale.textInfo)?.direction === "rtl" }
+/** The direction of the epoch slider's range input, whose minimum sits on the right when it runs right to left. */
+const epochsDirection = `(() => {
+  const walk = root => { for(const element of root.querySelectorAll("*")) { if(element.localName === "input" && element.type === "range" && element.getRootNode().host?.id === "numberOfEpochsRange") return element; const found = element.shadowRoot && walk(element.shadowRoot); if(found) return found } }
+  const input = walk(document)
+  return input ? getComputedStyle(input).direction : "ltr"
+})()`
 
 /** Pans the canvas up and left, so the output layer and the whole edited layer show above the open panel and beside the zoom buttons. */
 async function pan({mouse, widget}) {
@@ -42,14 +49,19 @@ async function openTraining(take) {
   await pause(600)
   await reveal(take, train)
   const range = await locate(epochs)
-  await mouse.clickAt({x: range.left + 2, y: range.y})
+  await mouse.clickAt({x: await take.evaluate(epochsDirection) === "rtl" ? range.left + range.width - 2 : range.left + 2, y: range.y})
   await pause(400)
 }
 
-export default {
+export default ({lang}) => ({
   package: "@webwriter/neural-network", version: "2.0.0", snippet: "snippets/Pima-Indians-Diabetes.html", tag: "webwriter-neural-network",
   // The snippet authors 800×600 px; a square widget stacks the canvas over the panels, and the crop scales it to about 85 %.
-  width: 495, height: 760, style: "webwriter-neural-network {height: 430px !important; min-height: 0 !important}",
+  // Right-to-left languages also set the document's direction, as an author's document in that language would.
+  // A right-to-left document puts the scrollbar on the left, which moves the widget 15 px to the right; a wider
+  // viewport keeps its crop inside, and the widget keeps the width it has in left-to-right languages.
+  width: rightToLeft(lang) ? 500 : 495, height: 760,
+  style: `webwriter-neural-network {height: 430px !important; min-height: 0 !important}${rightToLeft(lang) ? " webwriter-neural-network {width: 431px !important} :root {direction: rtl}" : ""}`,
+  markup: html => rightToLeft(lang) ? html.replace(/<webwriter-neural-network\b/, '<webwriter-neural-network dir="rtl"') : html,
   async prepareEdit(take) {
     await selectLayer(take)
     await pan(take)
@@ -92,4 +104,4 @@ export default {
     await at(1100); await mouse.click()
     await at(1500); await mouse.move(x, y, 700)
   },
-}
+})

@@ -10,7 +10,7 @@ const session: BackendSession = {
   apiBaseUrl: "http://localhost:1234/api",
   collaborationUrl: "ws://localhost:1234",
   adminUrl: "http://localhost:1234/admin",
-  capabilities: ["documents", "collaboration", "inference", "providers"],
+  capabilities: ["documents", "collaboration"],
 }
 
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {

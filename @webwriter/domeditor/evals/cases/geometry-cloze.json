@@ -1,0 +1,34 @@
+{
+  "package": "geometry-cloze",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "Make a figure for my 6th graders: an L-shaped garden plot, 8 m along the bottom and 6 m up the left side; the upper arm is 3 m wide and the right arm is 2 m high. Write the lengths on those four sides, but mark the two inner edges with x and y so the pupils have to calculate them. Split the plot into two rectangles with a dashed line, color it light green, and leave out the background grid.",
+      "expectations": [
+        "Exactly one <ww-geometry-cloze> holds the figure, and it has the boolean attribute hidegrid. The attribute only has to be present: hidegrid=\"\" or any other value works.",
+        "Its only child is <script type=\"application/json\" slot=\"data\"> with valid JSON of the form {\"elements\":[...]}. Every object in it has \"_type\" \"element\" or \"divider-line\" and an id that is a positive integer. Ids are unique across the figure, including points and lines.",
+        "The plot is one shape (\"_type\":\"element\") with 6 points and 6 lines in turn: point, line, point, … line. Each point has numeric x and y within 0-1000 × 0-700. Each line's start and end are {\"_type\":\"reference\",\"id\":…} pointing to the points before and after it in the same shape, in either order. The last line joins the last point back to the first. \"closed\" is true or omitted; false would drop the fill.",
+        "The outline is an L drawn to scale with its long sides at the bottom and on the left. All six corners are right angles. Bottom side = 8, left side = 6, top edge of the upper arm = 3, right edge of the right arm = 2, which makes the inner edges 5 (horizontal) and 4 (vertical). Length = canvas distance / 50 × scale. The scale attribute defaults to 1; if set, it is one of 0.01, 0.1, 0.125, 0.25, 0.75, 1, 1.5, 2, 3, 5 or 10. Lengths must round to one decimal as exactly 8, 6, 3 and 2. Example at scale 1: corners (100,100) (250,100) (250,300) (500,300) (500,400) (100,400).",
+        "Each of those four outer sides shows its length. Either \"showLabel\":true with labelStyle omitted or \"value\" (the widget then shows the measured 8, 6, 3, 2), or a name label whose labelName states that length (e.g. \"8 m\").",
+        "The two inner edges each have \"showLabel\":true and \"labelStyle\":\"name\". The labelStyle is required because labelName alone keeps the default value style, which shows the length. One edge has labelName \"x\" and the other \"y\", in either assignment. Nothing in the figure or in the surrounding text gives their lengths (5 and 4).",
+        "The shape's \"fill\" is a light green: a green or lime hue that renders as a pale tint. Examples: \"#16a34a50\", \"#65a30d50\", \"#bbf7d0\", \"lightgreen\".",
+        "A dashed straight line splits the L into two rectangles. It can be a \"_type\":\"divider-line\" object (always drawn dashed) with start and end both {\"_type\":\"absolute\",\"x\":…,\"y\":…}. Or it can be a separate segment shape (point, line, point, \"closed\":false) whose line has \"dashed\":true. It lies on the extension of one inner edge and runs from the inner (reflex) corner to the opposite outer side, ending on the outline; it may also cover the inner edge itself. The result is either a 3 × 4 and an 8 × 2 rectangle, or a 3 × 6 and a 5 × 2 rectangle. For the example corners: (250,300)→(100,300) or (250,300)→(250,400)."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For a lesson on the angle sum in triangles, I need a triangle drawing in which two of the angles are shown with their sizes, 50° and 70°, and the third angle is only marked with γ in red, so the pupils have to calculate it.",
+      "expectations": [
+        "Exactly one <ww-geometry-cloze> holds the triangle. Its only child is <script type=\"application/json\" slot=\"data\"> with valid JSON {\"elements\":[...]}.",
+        "The triangle is one shape (\"_type\":\"element\") with 3 points and 3 lines in turn: point, line, point, line, point, line. Each line's start and end are {\"_type\":\"reference\",\"id\":…} pointing to the adjacent points of the same shape. The last line joins the third point back to the first. \"closed\" is true or omitted. Ids are unique positive integers. Coordinates lie within 0-1000 × 0-700; decimals are allowed.",
+        "The drawn interior angles at two corners round to one decimal as exactly 50.0° and 70.0°, which makes the third 60°. Example: corners (200,550), (618.48,51.28), (800,550).",
+        "The angle marks show interior angles. Normally this means the corners are listed clockwise as seen on screen, where y grows downward. A counterclockwise listing also works if every labeled corner has \"showOutsideAngle\":true. Otherwise the marks show 310°/290°/300° with the arcs outside the triangle.",
+        "The 50° and 70° corners show their sizes. Either \"showLabel\":true with labelStyle omitted or \"value\" (the widget shows \"50°\" and \"70°\"), or a name label with that text at a corner of that actual size.",
+        "The third corner has \"showLabel\":true, \"labelStyle\":\"name\", \"labelName\":\"γ\" and a red \"labelColor\" such as \"#dc2626\" or \"red\". The labelStyle must be set explicitly: with labelName alone, or with \"value\", the corner shows its measured angle. Its size (60°) appears nowhere, neither in the figure nor in the surrounding text.",
+        "Side-length labels, hidegrid, scale and abstractrightangle are optional. The widget has no answer field; an answer input, if any, is a separate element outside it."
+      ]
+    }
+  ]
+}

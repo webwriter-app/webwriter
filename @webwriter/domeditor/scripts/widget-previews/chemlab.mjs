@@ -6,10 +6,19 @@ const power = `element => element.id === "activateEComp"`
 // The package has no XLIFF for the runner to translate labels with; "Fit all objects" is the button before full screen.
 const fit = `element => element.localName === "sl-button" && element.nextElementSibling?.id === "buttonFullscreen"`
 
-export default {
+/** Right-to-left recordings set the direction themselves: the runner sets only the document's language. */
+const rtl = lang => ["ar", "fa", "ur"].includes(lang)
+const direction = lang => rtl(lang) ? " html {direction: rtl}" : ""
+/** Right to left, the widget sits at the column's right edge, so the viewport widens to keep its square inside. */
+const rtlRoom = lang => rtl(lang) ? 24 : 0
+const withDirection = (lang, tag) => html => rtl(lang) ? html.replace(`<${tag}`, `<${tag} dir="rtl"`) : html
+
+export default ({lang}) => ({
   package: "@webwriter/chemlab", version: "2.0.0", snippet: "snippets/Beispiel-Batterie.html", tag: "webwriter-chemlab",
-  // The widget takes the column width; a 360 px canvas keeps the cell square and lets "Fit all objects" zoom to about 100 %.
-  width: 425, height: 720, style: "webwriter-chemlab {height: 360px}",
+  // A 361 × 360 px canvas keeps the cell square and lets "Fit all objects" zoom to about 100 %. The width is pinned
+  // because the column's width depends on whether the system shows classic or overlay scrollbars.
+  width: 425 + rtlRoom(lang), height: 720, style: "webwriter-chemlab {width: 361px; height: 360px}" + direction(lang),
+  markup: withDirection(lang, "webwriter-chemlab"),
   async prepareEdit({mouse, locate, widget}) {
     await mouse.clickAt(await locate(fit))
     await new Promise(resolve => setTimeout(resolve, 1200))
@@ -47,4 +56,4 @@ export default {
     await at(2100); await mouse.click()
     await at(2450); await mouse.move(end.x, end.y, 650)
   },
-}
+})

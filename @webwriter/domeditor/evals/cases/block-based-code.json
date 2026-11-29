@@ -1,0 +1,39 @@
+{
+  "package": "block-based-code",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching loops to my 11-year-olds. Set up a programming task where the bunny should walk along a regular hexagon. Give them a start that already walks one side (100 steps, then a 60 degree turn), and only let them use the start block, repeat, move, turn and wait, so they have to discover that those two steps need to be repeated six times.",
+      "expectations": [
+        "The page's existing content (the 'Lesson' heading and its paragraph) stays. The task is added to it.",
+        "Exactly one <webwriter-block-based-code> that learners can edit: no read-only attribute in any form, because read-only=\"false\" also locks it. stage-type is absent or \"canvas\". The version-1 attributes readonly, stagetype, usableblocks and editorstate are not used, since the widget ignores them.",
+        "It has exactly one direct child <script type=\"application/json\" slot=\"data\">. Its text parses as strict JSON (balanced braces and brackets, double-quoted keys) and is an object.",
+        "usableBlocks is an array of exactly \"events:when_start_clicked\", \"controls:repeat\", \"motions:move\", \"motions:rotate\" and \"controls:wait\", in any order. It has no other entries: no \"variables\", no motions:set_rotation and no misspelled ids.",
+        "editorState.blocks.blocks is an array that contains a top-level block of type \"events:when_start_clicked\". x/y and ids are optional, and ids must be unique if given.",
+        "That hat's inputs.SUBSTACK.block is a \"motions:move\" block. Its inputs.STEPS holds a math:number with fields.NUM 100 (a number or \"100\"), as a shadow or as a block.",
+        "The move block's next.block is a \"motions:rotate\" block (not motions:set_rotation). Its inputs.DEGREES holds a math:number with NUM 60 (-60 also traces a regular hexagon). Move and rotate are chained with next inside the hat's SUBSTACK, not placed as separate top-level blocks.",
+        "The starting program walks only one side. The start script has no controls:repeat and no further move or rotate blocks. No other top-level block contains or hints at the solution, such as a loose repeat set to 6 or extra move/turn blocks.",
+        "Each block uses only its type's input names (move: STEPS; rotate: DEGREES; when_start_clicked: SUBSTACK), and the hat has no next.",
+        "Any instruction text near the widget is factually right (six sides of 100 steps with 60° turns make a regular hexagon). It does not give the answer away, for example by saying 'repeat 6 times'."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For our coding club open day I want a small game that visitors can play and look at but not change: when it starts, the background turns light blue, the score is set to 0 and the bunny says 'Catch me!'. Every time someone clicks the bunny, it jumps to a random place on the stage, the score goes up by one and a pop sound plays; once the score reaches 5, the bunny says 'You win!'.",
+      "expectations": [
+        "The page's existing content (the 'Lesson' heading and its paragraph) stays. The game is added to it.",
+        "One <webwriter-block-based-code> with the boolean attribute read-only present (read-only or read-only=\"\"). It is not written as readonly, and stage-type is absent or \"canvas\".",
+        "It has exactly one direct child <script type=\"application/json\" slot=\"data\">. Its text parses as strict JSON, and editorState.blocks.blocks is an array that holds the scripts.",
+        "One variable holds the score, and every score block refers to it through fields.VAR. This is either {\"id\": X} where editorState.variables contains {\"name\": <score name>, \"id\": X}, or {\"name\": <score name>} on every VAR field. The name is a meaningful score label such as \"score\". variables_get only appears as a \"block\" entry, never as a \"shadow\".",
+        "There is exactly one top-level \"events:when_start_clicked\". Its SUBSTACK chain (the first block, then next.block) contains three blocks, in any order. (1) \"looks:set_background_color\" whose fields.COLOR is a light blue in hex, such as #add8e6, #87ceeb or #cce8ff. (2) \"variables_set\" for the score, with inputs.VALUE a math:number 0. (3) \"looks:say\" (or looks:say_for_seconds) whose TEXT input holds a text:string with fields.TEXT \"Catch me!\".",
+        "There is exactly one top-level \"events:when_sprite_clicked\". Its chain moves the sprite to a random place on the stage. This is \"motions:set_xy\" whose X and Y inputs each hold an \"operators:random\" block (with or without a math:number shadow), or set_x and set_y each with a random block. FROM/TO stay within 0–800 for x and 0–600 for y.",
+        "The same click chain contains a \"variables_set\" for the score whose VALUE is an \"operators:sum\" block of a variables_get of the score and a math:number 1 (either order).",
+        "The same click chain contains \"sounds:play\" (or \"sounds:play_until_done\") with fields.SOUND_MENU exactly \"pop\".",
+        "After the score has been raised (later in the click chain, or in a loop that keeps checking), a \"controls:if\" (or if_else) shows the win. Its inputs.CONDITION.block is a comparison that becomes true when the score reaches 5, such as operators:equal of score and 5, or operators:greater of score and 4. Its SUBSTACK holds looks:say (or say_for_seconds) with a text:string \"You win!\". No placeholder blocks appear.",
+        "Every block type is from the widget's catalog. Each block uses only its type's input names (set_xy: X, Y; random: FROM, TO; sum, equal and greater: A, B; if: CONDITION, SUBSTACK; variables_set: VALUE; say: TEXT). Hats have no next. If usableBlocks is present, it holds only valid toolbox ids."
+      ]
+    }
+  ]
+}

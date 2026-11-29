@@ -5,14 +5,19 @@ const option = (select, label) => `element => element.localName === "sl-option" 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 // Where the pointer rests between the takes, relative to the widget: beside Ina, below the buttons on the right.
 const rest = {x: 335, y: 125}
-// German labels are longer; at 65 % the toolbar keeps Pause and Stop in its row while the search runs.
-const zoom = {en: .7, de: .65}
+// German and the other languages' labels are longer; at 65 % the toolbar keeps Pause and Stop in its row
+// while the search runs.
+const zoom = {en: .7, de: .65, fr: .65, nl: .65, es: .65, pt: .65, it: .65, sw: .6, ja: .6, ar: .6}
+
+// Right-to-left languages set the widget's direction, as an author would; the runner sets only the language.
+const rightToLeft = lang => ["ar", "fa", "ur"].includes(lang)
 
 export default ({lang}) => ({
   package: "@webwriter/graph", version: "2.0.1", snippet: "snippets/people.html", tag: "ww-graph",
+  markup: html => rightToLeft(lang) ? html.replace(/<ww-graph\b/, '<ww-graph dir="rtl"') : html,
   // The scene is at least 560 px tall. At 70 % the toolbar fits one row and the nodes stay legible;
   // the crop keeps the toolbar and the graph down to Frank and Ethan and leaves out Hanes and George below.
-  width: 445, height: 760, style: `ww-graph {zoom: ${zoom[lang] ?? zoom.en}}`,
+  width: 445, height: 760, style: `ww-graph {zoom: ${zoom[lang] ?? .65}}`,
   crop: widget => ({x: widget.x + 190 - 183, y: widget.y + 194 - 183, width: 366, height: 366}),
   async edit({at, mouse, locate, widget, t}) {
     const add = await locate(button(t("Add edge"))), ina = await locate(node("Ina")), ana = await locate(node("Ana"))
@@ -41,15 +46,21 @@ export default ({lang}) => ({
     if(await rate() !== "2x") throw new Error("The graph did not switch to 2x playback")
     await outside()
     // Choosing the search again shows its name in the widget's language: the select keeps the label it had before
-    // the translations loaded. Under zoom a click only focuses this select, so Enter opens it and Enter chooses.
+    // the translations loaded. Under zoom a click may only focus this select; Enter then opens it.
+    const algorithms = () => evaluate(`document.querySelector("ww-graph").shadowRoot.querySelector("algorithm-bar").shadowRoot.querySelector("sl-select").open`)
     await press(await locate(`element => element.localName === "sl-select" && !element.id && element.getRootNode().host?.localName === "algorithm-bar"`))
-    await keyboard.press("Enter"); await sleep(500)
-    await keyboard.press("Enter"); await sleep(500)
+    if(!await algorithms()) { await keyboard.press("Enter"); await sleep(500) }
+    await press(await locate(`element => element.localName === "sl-option" && element.getAttribute("value") === "bfs"`))
     if(await evaluate(`document.querySelector("ww-graph").shadowRoot.querySelector("algorithm-bar").shadowRoot.querySelector("sl-select").value`) !== "bfs") throw new Error("The graph no longer runs a breadth-first search")
-    await press(await locate(`element => element.id === "start-select"`))
-    await press(await locate(option("start-select", "Ina")))
-    await press(await locate(`element => element.id === "target-select"`))
-    await press(await locate(option("target-select", "Ana")))
+    // The node menus are opened on their box, below a label that may take two lines, as the Italian
+    // "Nodo di destinazione" does; Enter opens one that the click only focused.
+    const choose = async (select, label) => {
+      await press(await locate(`element => element.getAttribute("part")?.split(" ").includes("combobox") && element.getRootNode().host?.id === "${select}"`))
+      if(!await evaluate(`document.querySelector("ww-graph").shadowRoot.querySelector("algorithm-bar").shadowRoot.getElementById("${select}").open`)) { await keyboard.press("Enter"); await sleep(500) }
+      await press(await locate(option(select, label)))
+    }
+    await choose("start-select", "Ina")
+    await choose("target-select", "Ana")
     // Ina has the id 7 and Ana the id 0.
     const ends = await evaluate(`(({startNode, targetNode}) => [startNode, targetNode].join())(document.querySelector("ww-graph"))`)
     if(ends !== "7,0") throw new Error(`The search runs between nodes ${ends} instead of Ina and Ana`)

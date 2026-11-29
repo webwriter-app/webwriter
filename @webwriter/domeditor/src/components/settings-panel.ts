@@ -29,7 +29,7 @@ import {editorInteractionStyles} from "./editing-controls.styles"
 
 const EDUMIX_HOST = new URL(EDUMIX_URL).host
 
-export type SettingsTab = "Editor" | "Cloud" | "Commands"
+export type SettingsTab = "Editor" | "AI" | "Cloud" | "Commands"
 
 export class SettingsPanel extends LitElement {
   static properties = {
@@ -898,16 +898,6 @@ export class SettingsPanel extends LitElement {
           </label>
         </section>
 
-        <section class="setting-card" aria-label="AI">
-          <label class="checkbox-setting">
-            <input type="checkbox" .checked=${this.settings.disableAI}
-              @change=${(event: Event) => this.emitSettings({...this.settings, disableAI: (event.currentTarget as HTMLInputElement).checked})}
-            />
-            <span class="checkbox-label">Disable AI</span>
-            <span class="checkbox-description">Hide the AI bar and AI toolbox tab.</span>
-          </label>
-        </section>
-
         <section class="setting-card" aria-label="Widget updates">
           <label class="checkbox-setting">
             <input type="checkbox" .checked=${this.settings.autoUpdatePackages}
@@ -961,9 +951,27 @@ export class SettingsPanel extends LitElement {
         </details>
 
         </section>
+        <section id="settings-ai" role="tabpanel" aria-label="AI" class="settings-tab-panel" ?hidden=${this.tab !== "AI"}>
+        <section class="setting-card" aria-label="AI availability">
+          <label class="checkbox-setting">
+            <input type="checkbox" .checked=${this.settings.disableAI}
+              @change=${(event: Event) => this.emitSettings({...this.settings, disableAI: (event.currentTarget as HTMLInputElement).checked})}
+            />
+            <span class="checkbox-label">Disable AI</span>
+            <span class="checkbox-description">Hide the AI bar and AI toolbox tab.</span>
+          </label>
+          <label class="checkbox-setting">
+            <input type="checkbox" .checked=${this.settings.allowAIPackageInstall}
+              @change=${(event: Event) => this.emitSettings({...this.settings, allowAIPackageInstall: (event.currentTarget as HTMLInputElement).checked})}
+            />
+            <span class="checkbox-label">Let AI install widget packages</span>
+            <span class="checkbox-description">The AI can add up to three packages from the widget catalog for a change. Rejecting the change removes them again.</span>
+          </label>
+        </section>
+          <slot name="ai"></slot>
+        </section>
         <section id="settings-cloud" role="tabpanel" aria-label="Cloud" class="settings-tab-panel" ?hidden=${this.tab !== "Cloud"}>
           ${this.renderCloudSettings()}
-          <slot name="ai"></slot>
         </section>
         <section id="settings-commands" role="tabpanel" aria-label="Commands" class="settings-tab-panel" ?hidden=${this.tab !== "Commands"}>
         <p class="shortcut-help">Select a shortcut, then press its replacement. Reserved system and browser shortcuts cannot be assigned.</p>

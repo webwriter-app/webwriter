@@ -627,7 +627,7 @@ describe("StateFeature", () => {
       const oldest = state.readAIDocument({type: "readAIDocument"}).target
       let newest = oldest
       for(let index = 0; index < 1000; index++) newest = state.readAIDocument({type: "readAIDocument"}).target
-      expect(() => state.readAIDocument({type: "readAIDocument", target: oldest})).toThrow("target changed")
+      expect(() => state.readAIDocument({type: "readAIDocument", target: oldest})).toThrow("Unknown target")
       expect(state.readAIDocument({type: "readAIDocument", target: newest})).toMatchObject({html: "<p>Keep</p>"})
       expect(editor.toHTML(true)).toBe("<p>Keep</p>")
     })
@@ -1693,5 +1693,56 @@ it("rejects combining a nested move and layout conversion", async () => {
       ],
     })).toThrow(/overlap/)
     expect(editor.toHTML(true)).toBe(before)
+  })
+})
+
+describe("AI proposals stay within what authors can set", () => {
+  const bodyTarget = (editor: DOMEditor) => (editor.features.state.actions.readAIDocument({type: "readAIDocument"}) as {target: string}).target
+
+  it("offers the authoring guide in the capabilities overview", async () => {
+    await withAIEditor("<p>Text</p>", editor => {
+      const overview = editor.getActionHandler("readAIEditorCapabilities")({type: "readAIEditorCapabilities"}) as {authoring: {links: string[], elements: string[]}}
+      expect(overview.authoring.links.join("\n")).toContain("ww-popup")
+      expect(overview.authoring.elements.join("\n")).toContain("<details>")
+    })
+  })
+
+  it("inserts a popup in the shape the Popup control makes", async () => {
+    await withAIEditor("<p>Plants make sugar.</p>", editor => {
+      const state = editor.features.state.actions
+      state.previewAIOperations({type: "previewAIOperations", editId: "popup", summary: "Explain a term", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
+        html: `<p>It is called <span class="ww-popup"><button type="button" popovertarget="popup-ps" style="anchor-name: --popup-ps">photosynthesis</button></span>.</p><div class="ww-popup-content" id="popup-ps" role="dialog" popover="auto" style="position-anchor: --popup-ps"><p>Making sugar from light.</p></div>`}]})
+      expect(document.querySelector(".ww-popup button[popovertarget='popup-ps']")?.textContent).toBe("photosynthesis")
+      expect(document.querySelector("#popup-ps[popover]")).not.toBeNull()
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "popup"})
+    })
+  })
+
+  it("sends back invented classes and properties but keeps what the document uses", async () => {
+    await withAIEditor(`<aside class="note" style="--accent: teal">Old</aside><p>Text</p>`, editor => {
+      const state = editor.features.state.actions
+      const before = editor.toHTML(true)
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "class", summary: "Add a note", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
+        html: `<p class="callout" style="font-variant: small-caps">New</p>`}]})).toThrow(/class="callout"[\s\S]*style "font-variant"/)
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "styles", summary: "Color it", operations: [
+        {type: "set_styles", target: aiElementTarget(editor, "p"), styles: {"--brand": "red"}}]})).toThrow(/style "--brand"/)
+      expect(editor.toHTML(true)).toBe(before)
+      state.previewAIOperations({type: "previewAIOperations", editId: "kept", summary: "Add a note", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
+        html: `<aside class="note ww-float-right" style="--accent: teal; border: 1px solid">New</aside>`}]})
+      expect(document.querySelectorAll("aside.note")).toHaveLength(2)
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "kept"})
+    })
+  })
+})
+
+describe("AI document reads", () => {
+  it("reads the whole body for an empty target or BODY, and explains an unknown target", async () => {
+    await withAIEditor("<p>Text</p>", editor => {
+      const state = editor.features.state.actions
+      for(const target of ["", "BODY", "body"]) {
+        expect(state.readAIDocument({type: "readAIDocument", target})).toMatchObject({tagName: "body", html: "<p>Text</p>"})
+      }
+      expect(() => state.readAIDocument({type: "readAIDocument", target: "made-up"})).toThrow(/Unknown target "made-up".*omit target/)
+    })
   })
 })

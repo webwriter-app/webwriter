@@ -1,0 +1,39 @@
+{
+  "package": "quiz",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 9 German class I need a fill-in-the-blanks exercise on the Perfekt with five sentences. In each sentence students pick the right auxiliary (a form of haben or sein) from a dropdown and type the past participle themselves. Capitalization should not matter for the typed answers. Add a hint reminding them that verbs of movement and change of state usually take sein, and give them feedback afterwards explaining the rule.",
+      "expectations": [
+        "Request: a single fill-in-the-blanks task, one <webwriter-gap> without the grid attribute, placed directly in the document and not inside another widget, holding five German sentences in the Perfekt.",
+        "Request: each sentence has exactly two <webwriter-gap-item> elements, 10 in total. One holds the conjugated auxiliary (a form of haben or sein) as a dropdown; the other holds the past participle as a typed field.",
+        "Request: each sentence makes the intended verb unambiguous, typically by giving the infinitive (e.g. '(fahren)'), so the keyed auxiliary and participle are the only correct answers. A text gap accepts exactly one answer. The five sentences include both haben verbs and sein verbs.",
+        "Request: the keyed answers are grammatically correct. The auxiliary agrees with the subject, sein is used for verbs of movement or change of state (gehen, fahren, aufstehen, einschlafen, wachsen) and haben otherwise, and the participle is spelled correctly (e.g. gefahren, aufgestanden, gelesen).",
+        "Request: capitalization is ignored, so the <webwriter-gap> has the boolean attribute ignore-case (present with any value, e.g. ignore-case=\"\").",
+        "Request: a hint, written as a direct child <webwriter-quiz-hint slot=\"hint\"> containing one or more <p>, that says verbs of movement and change of state usually take sein.",
+        "Request: feedback shown after submitting, written as a direct child <webwriter-quiz-feedback slot=\"feedback\"> whose content explains the rule (sein for movement or change of state, haben for most other verbs). A visible paragraph outside the task does not count.",
+        "Widget: the task has a direct child <p slot=\"prompt\"> with the instruction. The sentences sit in <p> (or <table>) children of the <webwriter-gap>. The documented order is hint, prompt, text, feedback.",
+        "Widget: each <webwriter-gap-item> contains only the plain-text correct answer: no child elements and no '|' alternatives.",
+        "Widget: each auxiliary gap has a choices attribute that parses as a JSON array of strings. It contains at least one wrong alternative that is a form of the other auxiliary (e.g. choices='[\"hat\"]' when the answer is ist). If the correct answer is repeated in the array, the widget de-duplicates it, which is harmless. The JSON is in single quotes or written with &quot; entities.",
+        "Widget: each participle gap stays typed, with no choices attribute (or choices=\"[]\") and no legacy distractors attribute. The <webwriter-gap> mode is absent or \"input\". With mode=\"dropdown\", every participle gap must carry choices=\"[]\", or it becomes a dropdown of all gap answers. mode=\"drag-and-drop\" acts like input here because the auxiliary gaps carry choices."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Please make a quick check for my Year 10 chemistry lesson. First, for table salt, copper, oxygen and sugar, students decide for each one whether it is an element or a compound. Then a matching exercise: match the symbols Na, Fe, O and Cu to their element names, and add Gold and Zinc as extra names that don't belong to any symbol. Both should give partial credit, and students should submit both at the end and see their score and the correct answers.",
+      "expectations": [
+        "Request, part 1: learners decide for table salt, copper, oxygen and sugar whether each is an element or a compound, one decision per substance. This is a <webwriter-choice> with the grid attribute and mode=\"single\": two <webwriter-choice-column id> (Element, Compound) and four <webwriter-choice-row id> (the substances), each with one <p>. Alternatively it may be a <webwriter-categorize> with two <webwriter-grid-item id> groups (Element, Compound) and four <webwriter-categorize-item id> substances, with categories listing both group ids.",
+        "Request, part 1 key: table salt → Compound, copper → Element, oxygen → Element, sugar → Compound. For a grid, solution is a JSON object that parses, mapping each of the four row ids to an array with exactly one column id. For categorize, solution maps each group id to its substance ids. All referenced ids exist.",
+        "Request, part 1 partial credit: a choice grid needs grading-method=\"partial\", because the default is pass-fail. partial-cell also gives per-row credit in single mode. A categorize task needs grading-method absent or \"partial\".",
+        "Request, part 2: a <webwriter-pairing> with exactly two <webwriter-pairing-column> children. One holds four <webwriter-pairing-item id> for Na, Fe, O and Cu; the other holds six for Sodium, Iron, Oxygen, Copper, Gold and Zinc, in any order. Each item contains one <p>, and no pairing item sits directly under <webwriter-pairing>.",
+        "Request, part 2 key: solution is a JSON array of exactly four pairs [firstColumnItemId, secondColumnItemId]: Na–Sodium, Fe–Iron, O–Oxygen, Cu–Copper. Gold and Zinc appear in no pair.",
+        "Request, part 2 partial credit: the pairing has grading-method absent or \"partial\", and no multiple-connections attribute.",
+        "Request, submit at the end: one <webwriter-quiz-results> grades both tasks. It is placed after them as a sibling, not containing them, and no other results card separates the two tasks. It has the boolean attribute detailed-feedback, so the correct answers appear after submitting, and no hide-points, which would hide the score.",
+        "Widget: each task has a direct child <p slot=\"prompt\">. The choice grid uses column and row children, with columns before rows, and no legacy <webwriter-grid-item> headers or columns/rows attributes. Neither task is ungraded or self-assess.",
+        "Widget: all ids are unique within the document. Every JSON attribute parses exactly, with no stray characters, and is written in single quotes or with &quot; entities."
+      ]
+    }
+  ]
+}

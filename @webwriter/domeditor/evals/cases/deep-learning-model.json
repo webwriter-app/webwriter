@@ -1,0 +1,52 @@
+{
+  "package": "deep-learning-model",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my 10th-grade computer science class I want a lesson section where students train a small neural network that tells the three iris species (setosa, versicolor, virginica) apart from petal length and petal width. Include a dataset of at least 30 flowers. Students should not be able to change how the data is prepared, and they may only adjust the settings of the network's layers, not rebuild it. Afterwards they should try the trained model with their own measurements.",
+      "expectations": [
+        "The section contains, in this order, a <webwriter-feature-engineering>, a <webwriter-model-designing>, a <webwriter-model-training> and a <webwriter-model-prediction>. Each has an id that is unique in the document. Extra text or an extra evaluation widget is fine.",
+        "The feature-engineering widget has editmode=\"read\" or editmode=\"hidden\", the modes that keep students from changing how the data is encoded (\"read\" shows the samples, \"hidden\" replaces them with a note, so text around it should not ask students to look at the samples). With \"edit\", \"feat\" or the attribute absent, students can switch the number scale and the class type.",
+        "The feature-engineering widget has a direct child <script type=\"application/json\" slot=\"data\"> with valid JSON. It holds \"samples\", an array of objects that all have the same keys, and \"fieldProps\".",
+        "The samples hold at least 30 flowers, with a petal length column, a petal width column and a species column. Petal values are JSON numbers or numeric text that a JSON parser reads (\"1.4\" or 1.4, not \"1,4\", \".5\" or \"1.4 cm\"). Species has exactly three consistently spelled values for setosa, versicolor and virginica, and each has several rows.",
+        "If a limit attribute is present, the first `limit` rows still contain at least 30 flowers of all three species, because only those rows are used.",
+        "The measurements are realistic for iris petals in cm. Setosa is about 1.0–1.9 long and 0.1–0.6 wide, versicolor about 3.0–5.1 and 1.0–1.8, and virginica about 4.5–6.9 and 1.4–2.5.",
+        "fieldProps has an entry for every column. Both petal columns use \"Number Encoding\" with settings.type \"linear\", \"exp\" or \"quad\", or with no type. Species uses \"Class Encoding\" with settings.type \"one-hot\" or no type, not \"multi-hot\". Any other column is \"Ignore\". Each petal column has more than one distinct value.",
+        "The designing widget has featurewidgetid equal to the feature-engineering id and editmode=\"layer\". It has a direct child <script type=\"application/json\" slot=\"data\"> with valid JSON {\"design\":[…]}.",
+        "Every layer has a unique integer id and a known type. posX and posY keep the layers from overlapping. In inputConnections, the keys are input_1, input_2, …, and each value names an existing source layer as {\"node\": <id as text or number>, \"input\": \"output_1\"}.",
+        "There are two input layers, one selecting each petal column, and both feed the network: joined by a concat layer (input_1 and input_2), or by add after branches of equal size. No input layer selects species or an Ignore column.",
+        "There is at least one hidden fcl, followed by an activation layer with act relu, tanh or sigmoid.",
+        "An output layer selects the species column and uses a loss that trains a classifier: BCE (the documented choice), MSE, MAE, Huber, Difference or CosDist, but not WL. The layer feeding the output gives size 3: a final fcl with dim 3, followed by an activation layer with act Softmax (or sigmoid), so that the predictions lie between 0 and 1.",
+        "Every non-input layer has its ports connected, and there are no cycles. Each fcl stays within maxlayerparameters (default 10000; inputs × nodes + nodes), and the whole model stays within maxmodelparameters (default 100000).",
+        "The training widget has featurewidgetid equal to the feature-engineering id and modelwidgetid equal to the designing id. Its editmode is absent or \"edit\", and it has no data block with invented modelVersions checkpoints.",
+        "The prediction widget has featurewidgetid equal to the feature-engineering id and modelwidgetid equal to the TRAINING widget's id, not the designing id. selectedmodelname is absent or \"best\".",
+        "Every featurewidgetid and modelwidgetid exactly matches the id of an element of the expected type in the same document."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "I teach an AI elective in upper secondary school. Build an activity where students predict the price of used cars from their age in years and their mileage in kilometres with a neural network. Give them a dataset of about 40 cars. They should be free to change the network themselves, starting from a working suggestion. Then they train it and finally look at which cars the model gets most wrong.",
+      "expectations": [
+        "The activity contains, in this order, a <webwriter-feature-engineering>, a <webwriter-model-designing>, a <webwriter-model-training> and a <webwriter-model-evaluation>. Each has an id that is unique in the document. Extra text or an extra prediction widget is fine.",
+        "The feature-engineering widget has a direct child <script type=\"application/json\" slot=\"data\"> with valid JSON that holds \"samples\" and \"fieldProps\". Its editmode is not \"hidden\", so students actually get to see the dataset.",
+        "The samples hold about 40 cars (roughly 35–45), all with the same keys: age in years, mileage in kilometres and price. Values are JSON numbers or numeric text that a JSON parser reads, with no units, currency signs, thousands separators or decimal commas (\"85000\" or 85000, not \"85,000 km\").",
+        "Each column has more than one distinct value, and the data are plausible: prices are positive, ages and mileages spread over a range, and price generally falls as age and mileage rise.",
+        "If a limit attribute is present, it is not smaller than the intended number of cars (about 40).",
+        "fieldProps has an entry for every column. Age, mileage and price use \"Number Encoding\" with settings.type \"linear\", \"exp\" or \"quad\", or with no type. Any other column is \"Ignore\".",
+        "The designing widget has featurewidgetid equal to the feature-engineering id and editmode \"edit\" or absent. It has a direct child <script type=\"application/json\" slot=\"data\"> with valid JSON {\"design\":[…]} that holds a working starter network.",
+        "Every layer has a unique integer id and a known type. posX and posY keep the layers from overlapping. In inputConnections, the keys are input_1, input_2, …, and each value names an existing source layer as {\"node\": <id as text or number>, \"input\": \"output_1\"}.",
+        "Two input layers select the age column and the mileage column, and both feed the network: joined by concat, or by add after branches of equal size. No input layer selects price or an Ignore column.",
+        "There is at least one hidden fcl, followed by an activation layer with act relu, tanh or sigmoid.",
+        "The layer feeding the output gives size 1: a final fcl with dim 1, with no Softmax activation after it.",
+        "An output layer selects the price column and uses loss MSE, MAE, Huber or Difference.",
+        "Every non-input layer has its ports connected, and there are no cycles. Each fcl stays within maxlayerparameters (default 10000; inputs × nodes + nodes), and the whole model stays within maxmodelparameters (default 100000).",
+        "The training widget has featurewidgetid equal to the feature-engineering id and modelwidgetid equal to the designing id. Its editmode is absent or \"edit\", and it has no data block with invented modelVersions checkpoints.",
+        "The evaluation widget has featurewidgetid equal to the feature-engineering id and modelwidgetid equal to the TRAINING widget's id, not the designing id. selectedmodelname is absent or \"best\".",
+        "No attribute opens the worst-samples view, so the text tells students to choose \"Worst Samples\" in the evaluation widget to see the cars with the largest errors.",
+        "Every featurewidgetid and modelwidgetid exactly matches the id of an element of the expected type in the same document."
+      ]
+    }
+  ]
+}

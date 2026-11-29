@@ -1,0 +1,40 @@
+{
+  "package": "automaton",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "Build an interactive example for my automata lecture: a deterministic automaton over the letters a and b that accepts exactly the words ending in \"ab\". Students should only be able to run words through it and step through the computation, not change the automaton. Give them the words ab, aab, abb and bab to try.",
+      "expectations": [
+        "Request: the document contains exactly one <webwriter-automaton>. Its only data block is a child <script type=\"application/json\" slot=\"data\"> with parseable JSON: \"format\":\"webwriter-automaton\", \"version\":1, \"type\":\"dfa\", and arrays \"states\" and \"transitions\".",
+        "Widget: every state has a unique non-negative integer id, a string label and finite numeric x and y. initial and final, when present, are booleans. Exactly one state has \"initial\":true.",
+        "Widget: every transition has a unique non-negative integer id. Its from and to are existing state ids. Its rules are objects {\"read\":\"<one character>\"}. No rule reads \"\" (an ε-rule is an error in a DFA and blocks simulation).",
+        "Widget: the DFA is complete and deterministic over {a,b}. Counting across all of a state's outgoing transitions, every state has exactly one rule reading \"a\" and exactly one reading \"b\". No other symbol is read. requiredAlphabet, if present, lists only a and b. Any number of states is fine.",
+        "Request: the machine accepts exactly the words over {a,b} that end in \"ab\". Tracing it accepts ab, aab, bab, abab and bbab, and rejects the empty word, a, b, ba, aba, abb and abba.",
+        "Request: students can only run words and step through runs, and cannot change the machine. Usual form: allowedmodes is the space-separated value simulate alone (mode=\"simulate\" is optional, since the widget opens in the first allowed mode). Alternative: edit mode stays reachable, permissions=\"000\" is set, and allowedtypes is limited to dfa or empty, because the type menu ignores permissions and would let students switch to NFA or PDA. permissions alone with the default allowedtypes does not satisfy the request.",
+        "Request/widget: testwords is a JSON array in the attribute (HTML-escaped quotes are fine) that contains ab, aab, abb and bab. Space- or comma-separated plain text does not count.",
+        "Request: with this machine the test buttons show ab, aab and bab as accepted and abb as rejected.",
+        "Optional: testlanguage, if present, is a JavaScript regex without slashes. Every word it generates ends in ab, e.g. (a|b)*ab or [ab]*ab. Without it the Check Automaton button tests only the empty word. That is acceptable, because the request asks for no language check.",
+        "Readability: every transition and its label is visible in the diagram. No state lies on the straight line between two other states that a transition joins. Opposite transitions between the same two states are not both straight (bend is nonzero on at least one, e.g. 0.2 on both)."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For our unit on context-free languages, set up a pushdown automaton that accepts exactly the words a^n b^n with n at least 1 (ab, aabb, aaabbb, ...), with Z as the symbol on the stack at the start. Students should be able to run and inspect it and to edit its transitions, but they must not add or remove states. Include a way to check it against the language and the words ab, aabb, aab and abb.",
+      "expectations": [
+        "Request: the document contains exactly one <webwriter-automaton>. Its only data block is a child <script type=\"application/json\" slot=\"data\"> with parseable JSON: \"format\":\"webwriter-automaton\", \"version\":1, \"type\":\"pda\", and arrays \"states\" and \"transitions\".",
+        "Request: the JSON top level has \"startingStack\":[\"Z\"] (bottom first). It is not an attribute.",
+        "Widget: states have unique non-negative integer ids, string labels and numeric x/y. Exactly one state is initial. Transition ids are unique and from/to are existing state ids.",
+        "Widget: rules have the shape {\"read\":\"a\"|\"b\"|\"\", \"stack\":{\"op\":\"push\"|\"pop\"|\"none\"|\"empty\", \"symbol\":..., \"ifTop\":...}}. push and pop name a symbol, and pop applies only when that symbol is on top. An optional ifTop goes inside the stack object (beside read it is ignored). An ε-rule uses \"read\":\"\".",
+        "Request: the PDA accepts exactly aⁿbⁿ with n ≥ 1. Tracing it accepts ab, aabb and aaabbb, and rejects the empty word, a, b, ba, aab, abb, aba, abab, aaabb and aabbb. In particular the initial state is not final.",
+        "Widget: a run accepts when the whole word has been read and the run is in a final state. ε-moves after the last symbol are followed automatically, and the stack need not be empty. With Z at the bottom, the final move must test for Z (ifTop Z or pop Z). An op 'empty' test only matches after Z has been popped.",
+        "Request: permissions is three digits. The first digit (states) contains neither 4 (add) nor 2 (delete), so it is 0 or 1. The second digit (transitions) includes 1 (change); whether transitions can also be added or deleted is left open (e.g. 177, 077, 171, 071). The third digit is open.",
+        "Request: students can run and edit, so both modes stay available: allowedmodes is absent or contains both edit and simulate. mode is optional. allowedtypes=\"pda\" is a sensible but optional restriction.",
+        "Request/widget: testwords is a JSON array in the attribute (HTML-escaped quotes are fine) that contains ab, aabb, aab and abb.",
+        "Request: a language check is present. testlanguage is a regex without slashes, and every word it can generate is in aⁿbⁿ with n ≥ 1, e.g. ab|aabb|aaabbb. Patterns such as a+b+, a*b*, (ab)+ or anything that can produce the empty word are wrong: Check Automaton would generate words that a correct PDA rejects.",
+        "Readability: every transition and its label is visible in the diagram. No state lies on the straight line between two other states that a transition joins. Opposite transitions between the same two states are not both straight."
+      ]
+    }
+  ]
+}

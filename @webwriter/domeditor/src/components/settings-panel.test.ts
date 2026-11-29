@@ -594,7 +594,7 @@ describe("settings panel", () => {
 })
 
 describe("settings dialog", () => {
-  it("switches Editor, Cloud and Commands beside the heading, supports keyboard navigation, and preserves provider drafts", async () => {
+  it("switches Editor, AI, Cloud and Commands beside the heading, supports keyboard navigation, and preserves provider drafts", async () => {
     const ribbon = new AppRibbon()
     document.body.append(ribbon)
     await ribbon.updateComplete
@@ -603,7 +603,7 @@ describe("settings dialog", () => {
     const panel = root.querySelector<SettingsPanel>("settings-panel")!
     await panel.updateComplete
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    expect(tabs.map(tab => tab.textContent)).toEqual(["Editor", "Cloud", "Commands"])
+    expect(tabs.map(tab => tab.textContent)).toEqual(["Editor", "AI", "Cloud", "Commands"])
     const heading = root.querySelector<HTMLElement>("#settings-dialog-title")!
     expect(heading.nextElementSibling?.getAttribute("role")).toBe("tablist")
     expect(root.querySelector(".reset-settings-button")!.textContent).toBe("Reset")
@@ -614,7 +614,9 @@ describe("settings dialog", () => {
     await panel.updateComplete
     expect(tabs[1].getAttribute("aria-selected")).toBe("true")
     expect(root.activeElement).toBe(tabs[1])
-    expect(panel.shadowRoot!.querySelector<HTMLElement>("#settings-cloud")!.hidden).toBe(false)
+    expect(panel.shadowRoot!.querySelector<HTMLElement>("#settings-ai")!.hidden).toBe(false)
+    expect(panel.shadowRoot!.querySelector('#settings-ai [aria-label="AI availability"] input[type="checkbox"]')).not.toBeNull()
+    expect(panel.shadowRoot!.querySelector('#settings-editor [aria-label="AI availability"]')).toBeNull()
     const ai = panel.querySelector("ai-settings-dialog")!
     await ai.updateComplete
     expect(ai.embedded).toBe(true)
@@ -623,11 +625,11 @@ describe("settings dialog", () => {
     const name = ai.shadowRoot!.querySelector<HTMLInputElement>('input:not([inputmode="url"])')!
     name.value = "Unsaved provider"
     name.dispatchEvent(new InputEvent("input", {bubbles: true}))
-    tabs[2].click()
+    tabs[3].click()
     await ribbon.updateComplete
     await panel.updateComplete
     expect(panel.shadowRoot!.querySelector<HTMLElement>("#settings-commands")!.hidden).toBe(false)
-    expect(panel.shadowRoot!.querySelector<HTMLElement>("#settings-cloud")!.hidden).toBe(true)
+    expect(panel.shadowRoot!.querySelector<HTMLElement>("#settings-ai")!.hidden).toBe(true)
     expect(panel.shadowRoot!.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1)
     tabs[1].click()
     await ribbon.updateComplete
@@ -744,7 +746,7 @@ it("offers Disable AI, validates its saved value, and persists the preference", 
     expect(loadAppSettings().disableAI).toBe(value === true)
   }
   const panel = await mountPanel()
-  const checkbox = panel.shadowRoot!.querySelector<HTMLInputElement>('section[aria-label="AI"] input')!
+  const checkbox = panel.shadowRoot!.querySelector<HTMLInputElement>('section[aria-label="AI availability"] input')!
   expect(checkbox.checked).toBe(false)
   panel.addEventListener("settings-change", event => persistAppSettings((event as CustomEvent<AppSettings>).detail))
   checkbox.click()
@@ -752,6 +754,22 @@ it("offers Disable AI, validates its saved value, and persists the preference", 
   expect(loadAppSettings().disableAI).toBe(true)
   checkbox.click()
   expect(loadAppSettings().disableAI).toBe(false)
+})
+
+it("lets AI install widget packages by default, validates the saved value, and persists the preference", async () => {
+  expect(defaultAppSettings().allowAIPackageInstall).toBe(true)
+  for(const value of [undefined, "no", true, false]) {
+    localStorage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify({allowAIPackageInstall: value}))
+    expect(loadAppSettings().allowAIPackageInstall).toBe(value !== false)
+  }
+  localStorage.removeItem(APP_SETTINGS_STORAGE_KEY)
+  const panel = await mountPanel()
+  const label = [...panel.shadowRoot!.querySelectorAll<HTMLElement>('#settings-ai .checkbox-label')].find(element => element.textContent === "Let AI install widget packages")!
+  const checkbox = label.closest("label")!.querySelector<HTMLInputElement>("input")!
+  expect(checkbox.checked).toBe(true)
+  panel.addEventListener("settings-change", event => persistAppSettings((event as CustomEvent<AppSettings>).detail))
+  checkbox.click()
+  expect(loadAppSettings().allowAIPackageInstall).toBe(false)
 })
 
 it("offers and persists the guided tour preference", async () => {

@@ -9,6 +9,7 @@ import {aiPage, validateAIChangeOperations, type AIReadDocumentOptions, type AII
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
 import {validateAIFragmentStructure} from "../ai-content"
+import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty} from "../ai-authoring"
 
 const maximumAIHTMLLength = 1_000_000
 const aiOnlyAttributes = new Set(["contenteditable", "spellcheck", "data-webwriter-editor-only"])
@@ -17,6 +18,13 @@ const aiHTMLInsertion = (tag: string) => {
   return ["dialog", "hgroup", "iframe"].includes(tag) || Boolean(capability && !capability.intentionallyRestricted
     && capability.insertion !== "none" && !["style", "link", "base", "meta", "title", "object", "embed"].includes(tag))
 }
+
+/** A button is insertable only as a popup's toggle, the shape the Popup control makes (see ai-authoring.ts). */
+const aiPopupToggle = (element: Element) => element.localName === "button" && !!element.getAttribute("popovertarget")
+  && !!element.parentElement?.matches("span.ww-popup, div.ww-popup")
+
+/** Problems an AI can fix itself, sent back so that it queues the change again. */
+const authoringError = (problems: string[]) => new Error(`Use only what authors can set with WebWriter's controls, then queue the change again:\n- ${problems.join("\n- ")}`)
 
 const checkedAIHTML = (html: unknown) => {
   if(typeof html !== "string") throw new TypeError("The replacement HTML must be a string")
@@ -67,7 +75,8 @@ export class StateFeature extends EditorFeature {
 
   private resolveAITarget(id: string, verify = false) {
     const target = this.aiTargets.get(id)
-    if(!target || !document.body.contains(target.node) || target.node.parentNode !== target.parent
+    if(!target) throw new Error(`Unknown target ${JSON.stringify(id)}: copy a target ID that a read or inspection returned in this turn, or omit target to read the whole BODY`)
+    if(!document.body.contains(target.node) || target.node.parentNode !== target.parent
       || verify && (!target.complete || this.aiHTML(target.node) !== target.html)) {
       throw new Error("The target changed or the read was incomplete; read the current target again")
     }
@@ -92,7 +101,8 @@ export class StateFeature extends EditorFeature {
   private readAIDocument(options: AIReadDocumentOptions) {
     if(options.mode !== undefined && !["html", "outline"].includes(options.mode)) throw new TypeError("Unknown document read mode")
     if(options.includeHead !== undefined && typeof options.includeHead !== "boolean") throw new TypeError("includeHead must be boolean")
-    const node = options.target === undefined ? document.body : this.resolveAITarget(options.target)
+    // Models that fill every parameter send an empty target, or the word BODY, for the whole body.
+    const node = options.target === undefined || /^\s*(body)?\s*$/i.test(options.target) ? document.body : this.resolveAITarget(options.target)
     const outline = options.mode === "outline"
     const {offset, limit} = aiPage(options, outline ? 50 : 200000)
     const html = this.aiHTML(node)
@@ -173,7 +183,7 @@ export class StateFeature extends EditorFeature {
           if(element.localName.includes("-")) {
             if(!availableWidgets.includes(element.localName) || !customElements.get(element.localName)) throw new Error(`Widget ${element.localName} is unavailable or undocumented; read list_widgets and its README, or use native HTML`)
           }
-          else if(!widgetContract && !aiHTMLInsertion(element.localName)) throw new Error(`AI insertion of <${element.localName}> is unavailable; read editor capabilities and choose a supported element`)
+          else if(!widgetContract && !aiHTMLInsertion(element.localName) && !aiPopupToggle(element)) throw new Error(`AI insertion of <${element.localName}> is unavailable; read editor capabilities and choose a supported element`)
         }
         const publicContent = widgetContract || availableWidgets.includes(element.localName)
         if(element.localName === "template") visit((element as HTMLTemplateElement).content, publicContent)
@@ -182,6 +192,8 @@ export class StateFeature extends EditorFeature {
     }
     visit(fragment)
     validateAIFragmentStructure(fragment, existing)
+    const problems = aiAuthoringProblems(fragment, authoredVocabulary(document.body))
+    if(problems.length) throw authoringError(problems)
     return fragment
   }
 
@@ -242,6 +254,9 @@ export class StateFeature extends EditorFeature {
         if(target.localName.includes("-") && !availableWidgets.includes(target.localName)) throw new Error("Read this widget's README before configuring it")
         const styles = operation.styles
         const entries = this.editor.features.manipulation.validateElementStyles(styles)
+        const used = authoredVocabulary(document.body).properties
+        const unsettable = entries.filter(entry => entry.value !== null && !authorSettableStyleProperty(entry.name) && !used.has(entry.name))
+        if(unsettable.length) throw authoringError(unsettable.map(entry => `style "${entry.name}": the Style drawer does not offer this property; use one it offers (read_editor_capabilities topic styles) or leave it out.`))
         const fragment = getInertDocument().createDocumentFragment()
         const probe = getInertDocument().createElement("div")
         for(const {name, value, priority} of entries) if(value !== null) probe.style.setProperty(name, value, priority)
@@ -278,7 +293,8 @@ export class StateFeature extends EditorFeature {
         source = operation.html
       }
       else {
-        if((operation.type === "replace_document") !== (target === document.body)) throw new Error("Use replace_document only for an explicit whole-body rewrite")
+        if(operation.type === "replace_document" && target !== document.body) throw new Error("replace_document needs the BODY target returned by read_current_document without a target; to replace one element, use replace_html with that element's target")
+        if(operation.type === "replace_html" && target === document.body) throw new Error("replace_html replaces one element, never BODY. To add content, use insert_html with the BODY target and position append, or before/after an element you read, and keep the existing content. To change existing elements, use replace_html on each of them. Use replace_document only when the request asks to rewrite the whole document")
         range = document.createRange()
         if(target === document.body) range.selectNodeContents(target)
         else range.selectNode(target)
@@ -697,6 +713,7 @@ export class StateFeature extends EditorFeature {
           topics: ["elements", "styles"],
           proposalTool: "queue_document_change",
           restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read README before configuring hosts", "Head writes are unavailable", "Do not add unsupported active content"],
+          authoring: aiAuthoringGuide(),
         } : {}),
         ...(topic === "elements" ? {elements: Object.fromEntries(Object.entries(htmlElementCapabilities).map(([tag, capability]) => [tag, {
           ...capability,

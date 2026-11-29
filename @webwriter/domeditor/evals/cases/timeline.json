@@ -1,0 +1,37 @@
+{
+  "package": "timeline",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my 9th-grade history class I need a timeline of the French Revolution, from the opening of the Estates-General to Napoleon's coup. Give each event a short explanation of two or three sentences, and afterwards let the students check themselves by matching the events to their dates.",
+      "expectations": [
+        "(a) The page has exactly one <webwriter-timeline>, and readers get both the timeline and the quiz: `panels` is either left out or exactly \"timeline+quiz\".",
+        "(a) The events cover the French Revolution from the opening of the Estates-General to Napoleon's coup. The first event is the opening of the Estates-General (1789-05-05). The last event is the coup of 18 Brumaire (1799-11-09). In between are enough key events for a meaningful matching quiz (at least 6 events in total), such as the Tennis Court Oath, the storming of the Bastille, the Declaration of the Rights of Man, the Women's March, the flight to Varennes, the fall of the monarchy or the Republic, the execution of Louis XVI, the Terror and the Directory.",
+        "(a) Every event's details give a short explanation of two or three sentences that suits 9th graders.",
+        "(a) Every date matches the event its title names, and every explanation is factually right. Accepted dates: Estates-General 1789-05-05; National Assembly 1789-06-17; Tennis Court Oath 1789-06-20; Bastille 1789-07-14; abolition of feudal privileges 1789-08-04; Declaration of the Rights of Man 1789-08-26; Women's March 1789-10-05; Civil Constitution of the Clergy 1790-07-12; flight to Varennes 1791-06-20 or 1791-06-21; Constitution of 1791 1791-09-03; war on Austria 1792-04-20; storming of the Tuileries / fall of the monarchy 1792-08-10; abolition of the monarchy / Republic 1792-09-21 or 1792-09-22; execution of Louis XVI 1793-01-21; start of the Terror 1793-09-05; fall/arrest of Robespierre 1794-07-27, his execution 1794-07-28; Directory 1795-10-26 to 1795-11-03 (its installation); coup of 18 Brumaire 1799-11-09. A coarser but correct precision (YYYY or YYYY-MM) is acceptable.",
+        "(a) Titles name the event without stating its date or year, so the quiz cards do not give the answer away. Conventional event names such as 'coup of 18 Brumaire' are acceptable.",
+        "(a) An event may be a point event (such as 'The Reign of Terror begins') or a period. If an event has an `enddate`, the range is historically correct and the end date is not before the start date. No event is required to have an `enddate`.",
+        "(b) The direct element children of the timeline are only <webwriter-timeline-event> elements. They are in ascending date order in the markup, because the widget shows them in document order and does not sort them.",
+        "(b) Every event has a plain ISO 8601 `date` (YYYY, YYYY-MM or YYYY-MM-DD) with at least four year digits that is a real calendar date. The same applies to any `enddate`. No `$…` obfuscated values.",
+        "(b) Each event's first element child is its only <h2 slot=\"title\">, and that title is not empty. At least one flow element (such as <p>) follows and holds the explanation.",
+        "(b) No two events share the same date or range, since a card only counts as correct on its own event's slot.",
+        "(b) No legacy <webwriter-timeline-event-title> or <webwriter-timeline-event-details> elements. Event `id`s may be left out, because WebWriter assigns them. Any `id`s that are present are unique."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For a quick self-check in my ancient history unit, students should put these moments of Roman history on the right dates without reading any explanations first: the founding of Rome (753 BC), the founding of the Republic (509 BC), the assassination of Julius Caesar (15 March 44 BC), Augustus becoming the first emperor (27 BC), the eruption of Vesuvius that buried Pompeii (AD 79) and the end of the Western Roman Empire (AD 476).",
+      "expectations": [
+        "(a) The page has exactly one <webwriter-timeline> with panels=\"quiz\" (exactly that value), so readers see only the quiz (title cards and date slots) and no timeline or details. Any other value, including \"quiz+timeline\" or \"timeline+quiz\", or leaving `panels` out, shows the timeline with titles next to their dates.",
+        "(a) It has exactly six events, one for each requested moment, and each title names its moment without the year: founding of Rome, founding of the Roman Republic, assassination of Julius Caesar, Augustus becoming the first emperor, the eruption of Vesuvius burying Pompeii, and the end of the Western Roman Empire.",
+        "(a) The dates are the ones the teacher gave, written as astronomical years. Founding of Rome: date=\"-0752\" (or \"-0752-04-21\"). Republic: \"-0508\". Caesar: \"-0043-03-15\", since the teacher gave the day. Augustus: \"-0026\" (or \"-0026-01-16\"). Vesuvius: \"0079\" (or a 79 day such as \"0079-08-24\" or \"0079-10-24\"). End of the Western Empire: \"0476\" (or \"0476-09-04\"). The values -0753, -0509, -0044 and -0027 are each one year off.",
+        "(b) The direct element children of the timeline are only the six <webwriter-timeline-event> elements, in chronological order in the markup.",
+        "(b) Every `date` is a plain ISO 8601 value (YYYY, YYYY-MM or YYYY-MM-DD) with at least four year digits and a leading '-' for BCE years. \"79\" or \"476\" is invalid and hides the event. No `$…` values. No `enddate` is needed.",
+        "(b) Each event's first element child is its only <h2 slot=\"title\">, and that title is not empty. At least one flow element follows: an empty <p></p> or short text, which the quiz-only panel keeps hidden.",
+        "(b) All six dates are distinct. No legacy <webwriter-timeline-event-title> or <webwriter-timeline-event-details> elements. Event `id`s may be left out, because WebWriter assigns them. Any `id`s that are present are unique."
+      ]
+    }
+  ]
+}

@@ -696,13 +696,13 @@ describe("AI prompt ribbon", () => {
     expect(getComputedStyle(content).overflow).toBe("visible")
     expect(getComputedStyle(providers).flexGrow).toBe("0")
     expect(getComputedStyle(providers).overflow).toBe("visible")
-    const presetLabels = Array.from(settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button"), button => button.textContent)
-    expect(presetLabels).toEqual(["OpenAI", "Custom"])
+    const presetLabels = Array.from(settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button"), button => button.textContent?.trim())
+    expect(presetLabels).toEqual(["OpenAI", "Claude", "Gemini", "Mistral", "DeepSeek", "xAI", "OpenRouter", "Ollama", "Custom"])
     expect(settings.shadowRoot!.querySelector<HTMLInputElement>('input[inputmode="url"]')!.value).toBe("https://api.openai.com/v1")
     expect(settings.shadowRoot!.textContent).not.toContain("Temperature")
     expect(settings.shadowRoot!.textContent).not.toContain("Max output tokens")
 
-    const auth = settings.shadowRoot!.querySelector<HTMLSelectElement>("select")!
+    const auth = settings.shadowRoot!.querySelector<HTMLSelectElement>(".advanced-options select")!
     for(const authMode of ["bearer", "api-key", "x-api-key"]) {
       auth.value = authMode
       auth.dispatchEvent(new Event("change", {bubbles: true, composed: true}))
@@ -715,7 +715,7 @@ describe("AI prompt ribbon", () => {
     expect(settings.shadowRoot!.querySelector('input[type="password"]')).toBeNull()
   })
 
-  it("closes the unified settings modal on cancel, clears credentials, and reopens Cloud", async () => {
+  it("closes the unified settings modal on cancel, clears credentials, and reopens AI", async () => {
     const ribbon = await mountRibbon()
     ;(ribbon as any).showAISettings()
     await ribbon.updateComplete
@@ -739,7 +739,7 @@ describe("AI prompt ribbon", () => {
     await reopened.updateComplete
     expect(dialog.open).toBe(true)
     expect(reopened.open).toBe(true)
-    expect(ribbon.shadowRoot!.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe("Cloud")
+    expect(ribbon.shadowRoot!.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe("AI")
     expect(ribbon.aiChatOpen).toBe(false)
   })
 
@@ -979,5 +979,150 @@ describe("AI prompt ribbon", () => {
     ribbon.reviewPendingAIEdit("accept", "failed")
     await vi.waitFor(() => expect((ribbon as any).aiError).toContain("could not be accepted"))
     expect((ribbon as any).conversationFor("chat-1")).toEqual([expect.objectContaining({content: expect.stringContaining("review")})])
+  })
+})
+
+describe("default model effort", () => {
+  it("starts each model at its default effort and keeps an effort picked in the AI bar", async () => {
+    const ribbon = await mountRibbon()
+    const store = (ribbon as any).aiProviderStore as AIProviderStore
+    const provider = store.upsert({...createAIProvider("custom"), auth: "none", models: ["fast-model", "deep-model"], defaultModel: "fast-model",
+      modelEfforts: {"fast-model": "low", "deep-model": "high"}})
+    await ribbon.updateComplete
+    expect((ribbon as any).aiModel).toBe("fast-model")
+    expect((ribbon as any).aiEffort).toBe("low")
+
+    // Changing the default effort in settings moves the bar along while it still shows the old default.
+    store.upsert({...provider, modelEfforts: {"fast-model": "medium", "deep-model": "high"}})
+    expect((ribbon as any).aiEffort).toBe("medium")
+
+    const select = ribbon.shadowRoot!.querySelector<HTMLSelectElement>(".ai-composer-select")!
+    const choose = (model: string, effort: string) => {
+      select.value = JSON.stringify([provider.id, model, effort])
+      select.dispatchEvent(new Event("change"))
+    }
+    choose("fast-model", "high")
+    store.upsert({...store.provider(provider.id)!, modelEfforts: {"fast-model": "low", "deep-model": "high"}})
+    expect((ribbon as any).aiEffort).toBe("high")
+
+    // Switching models in settings applies that model's default.
+    store.upsert({...store.provider(provider.id)!, models: ["deep-model"], defaultModel: "deep-model"})
+    expect((ribbon as any).aiModel).toBe("deep-model")
+    expect((ribbon as any).aiEffort).toBe("high")
+  })
+})
+
+describe("AI widget package installation", () => {
+  const toolCall = (name: string, args: Record<string, unknown>) => new Response(JSON.stringify({choices: [{message: {content: null,
+    tool_calls: [{id: "c1", type: "function", function: {name, arguments: JSON.stringify(args)}}]}}]}), {headers: {"content-type": "application/json"}})
+
+  it("shows installation progress with a Cancel button and reports the abandoned turn", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    await ribbon.updateComplete
+    let release!: () => void
+    ribbon.aiDocumentToolHandler = vi.fn(async (call, options) => {
+      if(call.name !== "install_widget_packages") return {}
+      options?.progress?.("Installing Simulation: linking dependencies and loading the widgets…")
+      await new Promise<void>(resolve => { release = resolve; options?.signal?.addEventListener("abort", () => resolve(), {once: true}) })
+      return {status: "installed"}
+    })
+    const turnEnd = vi.fn()
+    ribbon.aiTurnEndHandler = turnEnd
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(toolCall("install_widget_packages", {packages: [{packageName: "@webwriter/simulation"}]}))
+    const run = host.runAIPrompt("Make a physics worksheet")
+    await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.querySelector(".ai-install-progress")).not.toBeNull())
+    const progress = ribbon.aiToolboxTarget!.querySelector<HTMLElement>(".ai-install-progress")!
+    expect(progress.textContent).toContain("Installing Simulation: linking dependencies")
+    expect(progress.getAttribute("role")).toBe("status")
+    progress.querySelector<HTMLButtonElement>("button")!.click()
+    await run
+    await ribbon.updateComplete
+    expect(turnEnd).toHaveBeenCalledOnce()
+    expect(ribbon.aiToolboxTarget!.querySelector(".ai-install-progress")).toBeNull()
+    expect(host.activeAIChat.error).toBe("Request stopped.")
+    release()
+  })
+
+  it("names installed packages on the review card and offers removal after an undo", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    const review = vi.fn(async (action: string) => action === "preview" ? {status: "previewing", packages: ["Simulation"]}
+      : action === "accept" ? {status: "applied"} : action === "undo" ? {status: "undone", unusedPackages: [{name: "@webwriter/simulation", label: "Simulation"}]}
+      : action === "remove-packages" ? {status: "removed"} : {})
+    ribbon.aiEditReviewHandler = review
+    await host.handleAIDocumentTool({id: "turn/edit", name: "queue_document_change", arguments: {summary: "Add a simulation.", operations: []}}, "chat-1")
+    await ribbon.updateComplete
+    const messages = () => ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!
+    expect(messages().textContent).toContain("Review document change: Add a simulation. Installs widget package: Simulation.")
+    ribbon.reviewPendingAIEdit("accept", "turn/edit")
+    await vi.waitFor(() => expect(host.pendingAIEdit).toBeNull())
+    await ribbon.updateComplete
+    messages().querySelector<HTMLButtonElement>('[data-kind="undo"]')!.click()
+    await vi.waitFor(() => expect(messages().textContent).toContain("No longer used: Simulation"))
+    const remove = [...messages().querySelectorAll<HTMLButtonElement>(".ai-edit-action")].find(button => button.textContent?.includes("Remove"))!
+    remove.click()
+    await vi.waitFor(() => expect(review).toHaveBeenCalledWith("remove-packages", expect.objectContaining({id: "turn/edit"})))
+    await vi.waitFor(() => expect(messages().textContent).not.toContain("No longer used"))
+  })
+})
+
+describe("AI prompt suggestions", () => {
+  it("offers prompts for the whole document in an empty chat and later from the composer", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    ribbon.aiChatOpen = true
+    await ribbon.updateComplete
+    const chat = ribbon.aiToolboxTarget!
+    const chips = Array.from(chat.querySelectorAll<HTMLButtonElement>('.ai-chat-empty .ai-prompt-chips[data-kind="stock"] .ai-prompt-chip'))
+    expect(chips.map(chip => chip.textContent)).toContain("Make it interactive")
+    expect(chat.querySelector<HTMLButtonElement>(".ai-composer-prompts")!.hidden).toBe(true)
+    chips.find(chip => chip.textContent === "Make it interactive")!.click()
+    await ribbon.updateComplete
+    expect(chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!.value).toMatch(/^Make this document interactive/)
+
+    ribbon.appendAIResponse("Done.")
+    await ribbon.updateComplete
+    const toggle = chat.querySelector<HTMLButtonElement>(".ai-composer-prompts")!
+    expect(toggle.hidden).toBe(false)
+    expect(chat.querySelector("#ai-stock-prompts")).toBeNull()
+    toggle.click()
+    await ribbon.updateComplete
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    chat.querySelector<HTMLButtonElement>("#ai-stock-prompts .ai-prompt-chip")!.click()
+    await ribbon.updateComplete
+    expect(chat.querySelector("#ai-stock-prompts")).toBeNull()
+    expect(chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!.value).toMatch(/^Suggest a design/)
+  })
+
+  it("shows the next prompt the AI suggested once its change is accepted", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    ribbon.aiEditReviewHandler = vi.fn(async (action: string) => ({status: action === "accept" ? "applied" : "previewing"}))
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({choices: [{message: {content: null, tool_calls: [
+      {id: "read", function: {name: "read_current_document", arguments: "{}"}},
+      {id: "edit-1", type: "function", function: {name: "queue_document_change", arguments: JSON.stringify({
+        summary: "Add a heading", nextPrompt: "  Add a quiz on\nthe key terms  ",
+        operations: [{type: "replace_document", target: "body", html: "<h1>New heading</h1>"}]})}},
+    ]}}]}), {headers: {"content-type": "application/json"}}))
+    ribbon.aiChatOpen = true
+    await ribbon.updateComplete
+    const chat = ribbon.aiToolboxTarget!
+    const input = chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
+    input.value = "Add a heading"
+    input.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}))
+    await ribbon.updateComplete
+    chat.querySelector<HTMLButtonElement>(".ai-chat-send")!.click()
+    await vi.waitFor(() => expect(chat.querySelector('.ai-chat-message[data-edit-phase="review"]')).not.toBeNull())
+    expect(chat.querySelector('.ai-prompt-chips[data-kind="next"]')).toBeNull()
+    chat.querySelector<HTMLButtonElement>('.ai-edit-action[data-kind="approve"]')!.click()
+    await vi.waitFor(() => expect(chat.querySelector('.ai-prompt-chips[data-kind="next"] .ai-prompt-chip')?.textContent).toBe("Add a quiz on the key terms"))
+    chat.querySelector<HTMLButtonElement>('.ai-prompt-chips[data-kind="next"] .ai-prompt-chip')!.click()
+    await ribbon.updateComplete
+    expect(chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!.value).toBe("Add a quiz on the key terms")
   })
 })

@@ -1,0 +1,35 @@
+{
+  "package": "logic-circuit",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching NAND as a universal gate in my 11th-grade computer science class. Please add an activity where students build an XOR using only NAND gates, at most four of them. The two switches and the result lamp should already be on the board; the students do the wiring and the rest.",
+      "expectations": [
+        "The document has exactly one <webwriter-logic-circuit>. Its circuit is a <script type=\"application/json\" slot=\"data\"> child holding a JSON object with \"gates\" (an array of strings) and \"connections\" (an array of strings, or absent).",
+        "Each gate entry has the form \"id|TYPE|left|top\": a whole-number id unique among the gates, an uppercase TYPE, and left/top as numbers (px optional). \"gates\" holds exactly two INPUT gates (the switches) and one OUTPUT gate (the lamp) and nothing else: no logic gates or splitters are placed in advance.",
+        "There are no wires: \"connections\" is empty or absent, because the students do the wiring.",
+        "nandgateallowed is 4, which allows four NAND gates. The XOR needs four, so a lower value makes the task impossible.",
+        "notgateallowed, andgateallowed, orgateallowed, norgateallowed, xorgateallowed and xnorgateallowed are all 0, so only NAND remains in the sidebar. The attribute names are lowercase with no hyphens; forms such as nand-gate-allowed or nandGateAllowed have no effect.",
+        "Splitters stay available, because the standard solution needs three of them (copies of A, of B and of the first NAND's output). splitterallowed is absent, -1, or at least 3.",
+        "The two inputs are to the left of the output, and all three gates are visible when the board opens. With the sidebar reduced to NAND, splitter, input and output, the view is about 360 px tall and starts at (1500, 1000). That means left values of roughly 1580-2060 and top values of roughly 1100-1240; gates must not overlap.",
+        "The document text near the widget states the task: build XOR from NAND gates only, using at most four. The widget neither shows a task nor checks answers. Any explanation in the text is factually right: NAND is universal, XOR is 1 exactly when the inputs differ, and a four-NAND construction is NAND(NAND(A,N1), NAND(B,N1)) with N1 = NAND(A,B)."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For tomorrow's lesson on binary addition, put in a full adder my students can experiment with: three switches for A, B and carry-in, and two lamps for sum and carry-out, all already wired so they can flip the switches and fill in the truth table themselves.",
+      "expectations": [
+        "The document has exactly one <webwriter-logic-circuit>. Its circuit is a <script type=\"application/json\" slot=\"data\"> child holding {\"gates\": [...], \"connections\": [...]}, both arrays of strings.",
+        "Each gate entry is \"id|TYPE|left|top\": a whole-number id unique among the gates, and TYPE one of NOT, AND, OR, NAND, NOR, XOR, XNOR, SPLITTER, INPUT, OUTPUT in uppercase. There are exactly three INPUT gates (A, B, carry-in) and exactly two OUTPUT gates (sum, carry-out). Any logic gates and splitters that make a full adder may be used.",
+        "Each connection is \"outPort|inPort\" (the reverse order also parses). A port is the gate's lowercase type, then \"Gate\", the id and the port name, and it must name an existing gate with that type and id. Port names: INPUT Out; OUTPUT In1; NOT In1/Out; AND, OR, NAND, NOR, XOR and XNOR In1/In2/Out; SPLITTER In1/Out2/Out3. Every wire joins an output port to an input port. Entries that break these rules are silently ignored, so the wire is missing.",
+        "No input port (In1/In2) appears in more than one connection. A signal used more than once is normally branched through SPLITTER Out2/Out3, chained for further copies.",
+        "The circuit is fully wired. With the INPUT and OUTPUT gates taken in reading order (top to bottom, then left to right), the lamp that the text or its position identifies as sum shows A XOR B XOR Cin, and the carry-out lamp shows 1 when at least two inputs are 1. That gives A B Cin -> Sum Cout: 000->00, 001->10, 010->10, 011->01, 100->10, 101->01, 110->01, 111->11. Because both functions are symmetric, which switch is A does not matter. If the text names the lamps, either the sum lamp is above the carry-out lamp or the text says which is which.",
+        "Every gate is visible when the board opens: the view starts at (1500, 1000) and, at the default 720 px widget width, reaches left of about 2120. Gates have left values of roughly 1580-2060 (no gate's left beyond about 2070) and top values of roughly 1100-1500 when all gate types are in the sidebar, less when limits hide types. Gates do not overlap.",
+        "Nothing stops the simulation from showing results promptly: simulationdelay is absent or a few hundred milliseconds at most. Gate limits and allowsimulation do not matter here, because placed gates stay even beyond a limit and the simulation runs even with allowsimulation=0.",
+        "The text lets students fill in the truth table themselves: it offers an empty table with eight input rows and empty Sum/Carry-out cells (or clearly tells students to make one) and does not reveal the output values. Any explanation of binary addition, sum or carry is factually right."
+      ]
+    }
+  ]
+}

@@ -1,20 +1,20 @@
 // @vitest-environment happy-dom
 import {afterEach, describe, expect, it} from "vitest"
 import {
+  AI_DEVICE_KEYS_STORAGE_KEY,
   AI_KEYS_STORAGE_KEY,
+  AI_PROVIDER_PRESET_CHOICES,
+  AI_PROVIDER_PRESETS,
   AI_PROVIDERS_STORAGE_KEY,
   AIProviderStore,
   DEFAULT_AI_INSTRUCTIONS,
+  aiModelEffort,
+  aiProviderRequestHeaders,
   createAIProvider,
+  recommendAIModel,
 } from "./ai-provider"
 
 afterEach(() => localStorage.clear())
-
-const deferred = <T>() => {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return {promise, resolve}
-}
 
 describe("AIProviderStore", () => {
   it("defaults new providers to document-editing instructions", () => {
@@ -87,214 +87,180 @@ describe("AIProviderStore", () => {
     expect(store.activeProviderId).toBeNull()
   })
 
-  it("preserves the selected provider when saving another provider's card", async () => {
+  it("preserves the selected provider when saving another provider's card", () => {
     const store = new AIProviderStore(localStorage)
     const first = store.upsert({...createAIProvider("custom"), name: "First"})
     const second = store.upsert({...createAIProvider("custom"), name: "Second"})
-    await store.save({...first, name: "Updated first"}, undefined, false)
+    store.upsert({...first, name: "Updated first"}, false)
     expect(store.activeProviderId).toBe(second.id)
     expect(store.provider(first.id)!.name).toBe("Updated first")
     expect(new AIProviderStore(localStorage).activeProviderId).toBe(second.id)
   })
 
-  it("does not override a newer radio selection when a backend card save completes", async () => {
-    const first = {...createAIProvider("custom"), id: "first", managed: "backend" as const}
-    const second = {...createAIProvider("custom"), id: "second", managed: "backend" as const}
-    const saved = deferred<{provider: typeof first, activeProviderId: string}>()
-    const backend = {
-      listAIProviders: async () => ({providers: [first, second], activeProviderId: first.id}),
-      createAIProvider: async () => ({provider: first, activeProviderId: first.id}),
-      updateAIProvider: async () => saved.promise,
-      deleteAIProvider: async () => undefined,
-      setActiveAIProvider: async () => undefined,
+  it("offers direct browser presets for hosted providers and Ollama", () => {
+    expect(AI_PROVIDER_PRESET_CHOICES).toEqual(["openai", "claude", "gemini", "mistral", "deepseek", "xai", "openrouter", "ollama", "custom"])
+    expect(createAIProvider("ollama")).toEqual(expect.objectContaining({name: "Ollama", baseUrl: "http://localhost:11434/v1", auth: "none", models: []}))
+    const expected = {
+      openai: ["OpenAI", "https://api.openai.com/v1", "bearer"],
+      claude: ["Claude", "https://api.anthropic.com/v1", "x-api-key"],
+      gemini: ["Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "bearer"],
+      mistral: ["Mistral", "https://api.mistral.ai/v1", "bearer"],
+      deepseek: ["DeepSeek", "https://api.deepseek.com", "bearer"],
+      xai: ["xAI", "https://api.x.ai/v1", "bearer"],
+      openrouter: ["OpenRouter", "https://openrouter.ai/api/v1", "bearer"],
+    } as const
+    for(const [preset, [name, baseUrl, auth]] of Object.entries(expected)) {
+      const provider = createAIProvider(preset as keyof typeof expected)
+      expect(provider).toEqual(expect.objectContaining({preset, name, baseUrl, auth, keyMode: "device"}))
+      // Models are loaded from the provider; presets ship none.
+      expect(provider.models).toEqual([])
+      expect(provider.defaultModel).toBe("")
+      expect(AI_PROVIDER_PRESETS[preset as keyof typeof expected].keyUrl).toMatch(/^https:\/\//)
+      // Presets survive a reload unchanged.
+      const store = new AIProviderStore(localStorage)
+      store.upsert(provider)
+      expect(new AIProviderStore(localStorage).provider(provider.id)).toEqual(expect.objectContaining({preset, baseUrl, auth}))
     }
+  })
+
+  it("adds Anthropic's browser opt-in headers only for the Anthropic API", () => {
+    expect(aiProviderRequestHeaders(createAIProvider("claude"))).toEqual({
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    })
+    expect(aiProviderRequestHeaders({...createAIProvider("custom"), baseUrl: "https://api.anthropic.com/v1/"})).toHaveProperty("anthropic-dangerous-direct-browser-access", "true")
+    for(const preset of ["openai", "gemini", "mistral", "deepseek", "xai", "openrouter", "ollama", "custom"] as const) {
+      expect(aiProviderRequestHeaders(createAIProvider(preset))).toEqual({})
+    }
+    expect(aiProviderRequestHeaders({baseUrl: "https://anthropic.example/v1"})).toEqual({})
+    expect(aiProviderRequestHeaders({baseUrl: "not a URL"})).toEqual({})
+  })
+
+  it("saves a key in this browser across reloads and keeps it out of provider metadata", () => {
+    const store = new AIProviderStore(localStorage)
+    const provider = store.upsert(createAIProvider("claude"))
+    store.vault.setDevice(provider.id, " saved-test-key ")
+
+    expect(localStorage.getItem(AI_PROVIDERS_STORAGE_KEY)).not.toContain("saved-test-key")
+    expect(JSON.parse(localStorage.getItem(AI_DEVICE_KEYS_STORAGE_KEY)!)).toEqual({[provider.id]: "saved-test-key"})
+    const reloaded = new AIProviderStore(localStorage)
+    expect(reloaded.keyFor(reloaded.provider(provider.id)!)).toBe("saved-test-key")
+    expect(reloaded.credentialStatus(provider)).toBe("available")
+    expect(reloaded.vault.hasDevice(provider.id)).toBe(true)
+  })
+
+  it("forgets the key when the endpoint moves to another origin, but not for a path change", async () => {
+    const store = new AIProviderStore(localStorage)
+    const saved = store.upsert({...createAIProvider("custom"), baseUrl: "https://ai.example/v1"})
+    const encrypted = store.upsert({...createAIProvider("custom"), keyMode: "encrypted", baseUrl: "https://ai.example/v1"})
+    const memory = store.upsert({...createAIProvider("custom"), keyMode: "memory", baseUrl: "https://ai.example/v1"})
+    store.vault.setDevice(saved.id, "saved-key")
+    await store.vault.setEncrypted(encrypted.id, "encrypted-key", "correct horse battery")
+    store.vault.setMemory(memory.id, "memory-key")
+
+    store.upsert({...saved, baseUrl: "https://ai.example/v2"})
+    expect(store.keyFor(store.provider(saved.id)!)).toBe("saved-key")
+
+    for(const provider of [saved, encrypted, memory]) {
+      store.upsert({...provider, baseUrl: "https://attacker.example/v1"})
+      expect(store.credentialStatus(store.provider(provider.id)!)).toBe("missing")
+    }
+    store.upsert({...memory, baseUrl: "http://ai.example/v1"})
+    expect(new AIProviderStore(localStorage).keyFor(store.provider(saved.id)!)).toBeUndefined()
+    expect(localStorage.getItem(AI_DEVICE_KEYS_STORAGE_KEY)).not.toContain("saved-key")
+    expect(localStorage.getItem(AI_KEYS_STORAGE_KEY)).not.toContain(encrypted.id)
+  })
+
+  it("rejects saving a key when the browser offers no storage", () => {
     const store = new AIProviderStore(null)
-    await store.connectBackend(backend)
-    const saving = store.save({...first, name: "Updated first"}, undefined, false)
-    await store.activate(second.id)
-    saved.resolve({provider: {...first, name: "Updated first"}, activeProviderId: first.id})
-    await saving
-    expect(store.activeProviderId).toBe(second.id)
-    expect(store.provider(first.id)!.name).toBe("Updated first")
+    const provider = store.upsert(createAIProvider("openai"))
+    expect(() => store.vault.setDevice(provider.id, "test-key")).toThrow("This tab only")
+    expect(() => store.vault.setDevice(provider.id, "  ")).toThrow("Enter an API key")
   })
 
-  it("uses backend provider management without copying credentials into browser storage", async () => {
-    const provider = {
-      ...createAIProvider("openai"),
-      id: "server-openai",
-      managed: "backend" as const,
-      inferenceUrl: "http://localhost:1234/api/inference/providers/server-openai",
-      credentialStatus: "available" as const,
-    }
-    const backend = {
-      listAIProviders: async () => ({providers: [provider], activeProviderId: provider.id}),
-      createAIProvider: async () => ({provider, activeProviderId: provider.id}),
-      updateAIProvider: async (updated: typeof provider) => ({provider: updated, activeProviderId: updated.id}),
-      deleteAIProvider: async () => undefined,
-      setActiveAIProvider: async () => undefined,
-    }
+  it("forgets saved, encrypted and tab-only keys when deleting a provider", async () => {
     const store = new AIProviderStore(localStorage)
+    const saved = store.upsert(createAIProvider("mistral"))
+    const encrypted = store.upsert({...createAIProvider("gemini"), keyMode: "encrypted"})
+    const memory = store.upsert({...createAIProvider("deepseek"), keyMode: "memory"})
+    store.vault.setDevice(saved.id, "saved-key")
+    await store.vault.setEncrypted(encrypted.id, "encrypted-key", "correct horse battery")
+    store.vault.setMemory(memory.id, "memory-key")
 
-    await store.connectBackend(backend)
-    expect(store.activeProvider).toEqual(expect.objectContaining({managed: "backend"}))
-    expect(store.credentialStatus(provider)).toBe("available")
-    expect(store.keyFor(provider)).toBe("")
+    for(const provider of [saved, encrypted, memory]) store.remove(provider.id)
 
-    await store.save({...provider, name: "Server OpenAI"}, "server-secret")
-    expect(store.activeProvider?.name).toBe("Server OpenAI")
-    expect(localStorage.getItem(AI_PROVIDERS_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(AI_KEYS_STORAGE_KEY)).toBeNull()
+    expect(store.providers).toEqual([])
+    for(const provider of [saved, encrypted, memory]) expect(store.credentialStatus(provider)).toBe("missing")
+    expect(JSON.parse(localStorage.getItem(AI_DEVICE_KEYS_STORAGE_KEY)!)).toEqual({})
+    expect(JSON.parse(localStorage.getItem(AI_KEYS_STORAGE_KEY)!)).toEqual({})
   })
 
-  it("keeps the prior backend provider active when activation fails", async () => {
-    const first = {...createAIProvider("openai"), id: "first", managed: "backend" as const}
-    const second = {...createAIProvider("custom"), id: "second", managed: "backend" as const}
-    const backend = {
-      listAIProviders: async () => ({providers: [first, second], activeProviderId: first.id}),
-      createAIProvider: async () => ({provider: first, activeProviderId: first.id}),
-      updateAIProvider: async () => ({provider: first, activeProviderId: first.id}),
-      deleteAIProvider: async () => undefined,
-      setActiveAIProvider: async () => { throw new Error("backend unavailable") },
-    }
-    const store = new AIProviderStore(localStorage)
-    await store.connectBackend(backend)
-
-    await expect(store.activate(second.id)).rejects.toThrow("backend unavailable")
-    expect(store.activeProviderId).toBe(first.id)
-  })
-
-  it("serializes backend activation so the latest provider remains active", async () => {
-    const first = {...createAIProvider("openai"), id: "first", managed: "backend" as const}
-    const second = {...createAIProvider("custom"), id: "second", managed: "backend" as const}
-    const firstRequest = deferred<void>()
-    const secondRequest = deferred<void>()
-    const requests = new Map([[first.id, firstRequest], [second.id, secondRequest]])
-    const started: string[] = []
-    let backendActiveId = "first"
-    const backend = {
-      listAIProviders: async () => ({providers: [first, second], activeProviderId: first.id}),
-      createAIProvider: async () => ({provider: first, activeProviderId: first.id}),
-      updateAIProvider: async () => ({provider: first, activeProviderId: first.id}),
-      deleteAIProvider: async () => undefined,
-      setActiveAIProvider: async (id: string) => {
-        started.push(id)
-        await requests.get(id)!.promise
-        backendActiveId = id
+  it("forgets the key even when storage refuses to remove the provider", () => {
+    const values = new Map<string, string>()
+    let refuseProviders = false
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if(refuseProviders && key === AI_PROVIDERS_STORAGE_KEY) throw new Error("storage full")
+        values.set(key, value)
       },
-    }
-    const store = new AIProviderStore(localStorage)
-    await store.connectBackend(backend)
+      removeItem: (key: string) => { values.delete(key) },
+    } as unknown as Storage
+    const store = new AIProviderStore(storage)
+    const provider = store.upsert(createAIProvider("openai"))
+    store.vault.setDevice(provider.id, "saved-key")
+    refuseProviders = true
 
-    const activatingFirst = store.activate(first.id)
-    await Promise.resolve()
-    expect(started).toEqual([first.id])
-    const activatingSecond = store.activate(second.id)
-    expect(started).toEqual([first.id])
-
-    firstRequest.resolve()
-    await activatingFirst
-    expect(started).toEqual([first.id, second.id])
-    secondRequest.resolve()
-    await activatingSecond
-
-    expect(backendActiveId).toBe(second.id)
-    expect(store.activeProviderId).toBe(second.id)
+    expect(() => store.remove(provider.id)).toThrow("storage full")
+    expect(store.provider(provider.id)).toBeDefined()
+    expect(store.keyFor(provider)).toBeUndefined()
+    expect(new AIProviderStore(storage).keyFor(provider)).toBeUndefined()
   })
 
-  it("does not let a pending activation on a disconnected backend block a new backend", async () => {
-    const firstA = {...createAIProvider("openai"), id: "backend-a-first", managed: "backend" as const}
-    const secondA = {...createAIProvider("custom"), id: "backend-a-second", managed: "backend" as const}
-    const pendingA = deferred<void>()
-    let startedA = false
-    let activeA = firstA.id
-    const backendA = {
-      listAIProviders: async () => ({providers: [firstA, secondA], activeProviderId: firstA.id}),
-      createAIProvider: async () => ({provider: firstA, activeProviderId: firstA.id}),
-      updateAIProvider: async () => ({provider: firstA, activeProviderId: firstA.id}),
-      deleteAIProvider: async () => undefined,
-      setActiveAIProvider: async (id: string) => {
-        startedA = true
-        await pendingA.promise
-        activeA = id
-      },
-    }
-    const firstB = {...createAIProvider("openai"), id: "backend-b-first", managed: "backend" as const}
-    const secondB = {...createAIProvider("custom"), id: "backend-b-second", managed: "backend" as const}
-    let activeB = firstB.id
-    const backendB = {
-      listAIProviders: async () => ({providers: [firstB, secondB], activeProviderId: firstB.id}),
-      createAIProvider: async () => ({provider: firstB, activeProviderId: firstB.id}),
-      updateAIProvider: async () => ({provider: firstB, activeProviderId: firstB.id}),
-      deleteAIProvider: async () => undefined,
-      setActiveAIProvider: async (id: string) => { activeB = id },
-    }
+  it("keeps stored legacy tab-only and encrypted providers and drops removed backend fields", () => {
+    localStorage.setItem(AI_PROVIDERS_STORAGE_KEY, JSON.stringify({version: 1, activeProviderId: "legacy", providers: [{
+      id: "legacy", name: "Legacy", preset: "openai", baseUrl: "https://api.openai.com/v1", auth: "bearer",
+      keyMode: "encrypted", models: ["gpt-5.6-luna"], defaultModel: "gpt-5.6-luna",
+      managed: "backend", inferenceUrl: "http://localhost:1234/api/inference/providers/legacy", credentialStatus: "available",
+    }, {id: "old", name: "Old", preset: "unknown", baseUrl: "http://localhost:8080/v1", auth: "bearer", models: [], defaultModel: ""}]}))
     const store = new AIProviderStore(localStorage)
-    await store.connectBackend(backendA)
-
-    const activatingA = store.activate(secondA.id)
-    await Promise.resolve()
-    expect(startedA).toBe(true)
-
-    store.disconnectBackend()
-    await store.connectBackend(backendB)
-    const activatingB = store.activate(secondB.id)
-    const completedWithoutA = await Promise.race([
-      activatingB.then(() => true),
-      new Promise<boolean>(resolve => setTimeout(() => resolve(false), 100)),
-    ])
-    expect(completedWithoutA).toBe(true)
-    expect(activeB).toBe(secondB.id)
-    expect(store.activeProviderId).toBe(secondB.id)
-
-    pendingA.resolve()
-    await activatingA
-    expect(activeA).toBe(secondA.id)
-    expect(activeB).toBe(secondB.id)
-    expect(store.activeProviderId).toBe(secondB.id)
+    expect(store.provider("legacy")).toEqual(expect.objectContaining({keyMode: "encrypted", preset: "openai"}))
+    expect(store.provider("legacy")).not.toHaveProperty("managed")
+    expect(store.provider("legacy")).not.toHaveProperty("inferenceUrl")
+    expect(store.provider("old")).toEqual(expect.objectContaining({keyMode: "memory", preset: "custom"}))
   })
 
-  it("ignores a backend save result after that backend disconnects", async () => {
-    const pending = deferred<{provider: ReturnType<typeof createAIProvider>, activeProviderId: string}>()
-    const backend = {
-      listAIProviders: async () => ({providers: [], activeProviderId: null}),
-      createAIProvider: () => pending.promise,
-      updateAIProvider: () => pending.promise,
-      deleteAIProvider: async () => {},
-      setActiveAIProvider: async () => {},
-    }
+  it("keeps only valid non-default efforts for listed models", () => {
     const store = new AIProviderStore(localStorage)
-    const local = store.upsert({...createAIProvider("custom"), id: "local-provider", name: "Local"})
-    await store.connectBackend(backend)
+    const provider = store.upsert({...createAIProvider("custom"), models: ["a", "b", "c"],
+      modelEfforts: {a: "high", b: "medium", c: "extreme" as never, gone: "low"}})
+    expect(provider.modelEfforts).toEqual({a: "high"})
+    const reloaded = new AIProviderStore(localStorage).provider(provider.id)!
+    expect(aiModelEffort(reloaded, "a")).toBe("high")
+    expect(aiModelEffort(reloaded, "b")).toBe("medium")
+  })
+})
 
-    const remote = {...createAIProvider("custom"), id: "remote-provider", managed: "backend" as const}
-    const saving = store.save(remote)
-    store.disconnectBackend()
-    pending.resolve({provider: remote, activeProviderId: remote.id})
-    await saving
-
-    expect(store.providers.map(provider => provider.id)).toEqual([local.id])
+describe("recommendAIModel", () => {
+  it.each([
+    ["Claude", ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-5-5",
+      "claude-sonnet-4-6", "claude-sonnet-5", "claude-sonnet-5-5", "claude-3-5-sonnet-20241022"], "claude-sonnet-5-5"],
+    ["Gemini", ["aqa", "embedding-001", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-3.6-flash-preview",
+      "gemini-flash-latest", "gemini-2.5-flash-image", "gemma-3-27b-it", "imagen-4.0-generate-001"], "gemini-flash-latest"],
+    ["Mistral", ["codestral-latest", "magistral-medium-latest", "mistral-embed", "mistral-large-latest", "mistral-medium-2508",
+      "mistral-medium-latest", "mistral-ocr-latest", "mistral-small-latest", "open-mistral-nemo"], "mistral-medium-latest"],
+    ["DeepSeek", ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash", "deepseek-v4-pro"], "deepseek-v4-flash"],
+    ["xAI", ["grok-3", "grok-4", "grok-4-fast-non-reasoning", "grok-4-fast-reasoning", "grok-code-fast-1", "grok-2-image"], "grok-4-fast-reasoning"],
+    ["OpenRouter", ["anthropic/claude-opus-5-5", "openai/gpt-5.6", "openrouter/auto"], "openrouter/auto"],
+    ["OpenAI", ["babbage-002", "dall-e-3", "gpt-4o", "gpt-4o-mini", "gpt-5.6", "gpt-5.6-mini", "gpt-realtime", "o3", "omni-moderation-latest",
+      "text-embedding-3-large", "tts-1", "whisper-1"], "gpt-5.6"],
+    ["Ollama", ["llama3.2:latest", "nomic-embed-text:latest"], "llama3.2:latest"],
+  ])("picks an everyday %s model", (_provider, models, expected) => {
+    expect(recommendAIModel(models)).toBe(expected)
   })
 
-  it("does not let a late backend delete remove a restored local provider with the same id", async () => {
-    const pending = deferred<void>()
-    const remote = {...createAIProvider("custom"), id: "shared-provider-id", managed: "backend" as const}
-    const backend = {
-      listAIProviders: async () => ({providers: [remote], activeProviderId: remote.id}),
-      createAIProvider: async () => ({provider: remote, activeProviderId: remote.id}),
-      updateAIProvider: async () => ({provider: remote, activeProviderId: remote.id}),
-      deleteAIProvider: () => pending.promise,
-      setActiveAIProvider: async () => {},
-    }
-    const store = new AIProviderStore(localStorage)
-    const local = store.upsert({...remote, managed: undefined, name: "Local provider"})
-    await store.connectBackend(backend)
-
-    const deleting = store.delete(remote.id)
-    store.disconnectBackend()
-    pending.resolve()
-    await deleting
-
-    expect(store.providers).toEqual([expect.objectContaining({id: local.id, name: "Local provider"})])
-    expect(store.providers[0]).not.toHaveProperty("managed")
+  it("falls back to the first model when every model is specialised, and to nothing for an empty list", () => {
+    expect(recommendAIModel(["text-embedding-3-small", "whisper-1"])).toBe("text-embedding-3-small")
+    expect(recommendAIModel([])).toBe("")
   })
 })

@@ -72,8 +72,9 @@ All paths are relative to `apiBaseUrl` and accept bearer authorization:
 
 A summary has `id`, `title`, `format` (`html` or `offline`), `createdAt` and
 `updatedAt` (ISO timestamps). A document additionally has `content` (HTML).
-IDs are URL-encoded. Optional `providers`/`inference` capabilities use the
-existing development-server APIs; collaboration uses the existing Yjs protocol.
+IDs are URL-encoded. WebWriter no longer uses `providers` or `inference` from
+a service: AI providers are bring-your-own-key in the browser, so a service may
+omit these capabilities. Collaboration uses the existing Yjs protocol.
 This contract does not yet define authenticated WebSocket admission.
 
 ## Browser persistence

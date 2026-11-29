@@ -7,6 +7,7 @@ import {
   PACKAGE_DOCUMENTATION_MAX_CHARS,
   PACKAGE_DOCUMENTATION_MAX_LINES,
   WebWriterPackageRegistry,
+  customElementsManifestPath,
   defaultPackageExportSource,
   describePackageExport,
   localizeSnippet,
@@ -114,6 +115,31 @@ describe("WebWriterPackageRegistry", () => {
     const registry = new WebWriterPackageRegistry(fetcher as typeof fetch)
     await expect(registry.getPackageForRange(name, "^2.1.0")).resolves.toMatchObject({name, version: "2.5.1"})
     await expect(registry.getPackageForRange(name, "^4.0.0")).rejects.toThrow("matches ^4.0.0")
+  })
+
+  it("reads a package's custom elements manifest from its declared path through the cache", async () => {
+    expect(customElementsManifestPath({customElements: "./docs/elements.json", exports: {"./custom-elements.json": "./custom-elements.json"}})).toBe("docs/elements.json")
+    expect(customElementsManifestPath({exports: {"./custom-elements.json": {default: "./custom-elements.json"}}})).toBe("custom-elements.json")
+    expect(customElementsManifestPath({exports: {}})).toBeUndefined()
+    let status = 503
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe(packageCdnUrl("@webwriter/quiz", "1.0.0", "custom-elements.json"))
+      // Manifests are larger than documentation: this one exceeds the README limit.
+      return status === 200 ? Response.json({schemaVersion: "1.0.0", modules: [], padding: "x".repeat(PACKAGE_DOCUMENTATION_MAX_BYTES)}) : new Response("", {status})
+    })
+    const registry = new WebWriterPackageRegistry(fetcher as typeof fetch)
+    const pkg = {name: "@webwriter/quiz", version: "1.0.0", manifest: {name: "@webwriter/quiz", version: "1.0.0", customElements: "custom-elements.json"}}
+    // A failed download is not cached.
+    await expect(registry.readCustomElementsManifest(pkg)).rejects.toThrow("503")
+    status = 200
+    fetcher.mockClear()
+    await expect(registry.readCustomElementsManifest(pkg)).resolves.toMatchObject({schemaVersion: "1.0.0", modules: []})
+    await expect(registry.readCustomElementsManifest(pkg)).resolves.toMatchObject({schemaVersion: "1.0.0", modules: []})
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    // A package that declares no manifest needs no request.
+    await expect(registry.readCustomElementsManifest({...pkg, manifest: {name: pkg.name, version: pkg.version}})).resolves.toBeUndefined()
+    await expect(registry.readCustomElementsManifest({...pkg, manifest: undefined})).resolves.toBeUndefined()
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it("reads and paginates an exact-version registry README through the cache", async () => {

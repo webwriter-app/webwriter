@@ -1,0 +1,37 @@
+{
+  "package": "interactive-video",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching photosynthesis to my 8th graders and want to use this YouTube video: https://www.youtube.com/watch?v=UPBMG5EYydo. Please make it interactive. At 1:15 the video should stop and ask the class what a plant needs to produce glucose. At 2:40 it should stop and ask where in the cell photosynthesis takes place. At 3:50, without stopping the video, show a short note that oxygen is released as a by-product. Also divide the video into chapters: 'Introduction' from the start, 'Light reactions' from 1:30 and 'Calvin cycle' from 3:00.",
+      "expectations": [
+        "Exactly one <webwriter-interactive-video>. Its video-url points to the YouTube video UPBMG5EYydo: the given https://www.youtube.com/watch?v=UPBMG5EYydo, or another YouTube form with the same id, such as https://youtu.be/UPBMG5EYydo. The data block must not hold a non-empty videoBase64, because that would replace video-url. video-type may be left out, since the widget sets it.",
+        "Chapters: a direct child <script type=\"application/json\" slot=\"data\"> holds a valid JSON object whose chapterConfig has exactly three chapters, in this order: \"Introduction\" at 0, \"Light reactions\" at 90 and \"Calvin cycle\" at 180. The titles are as given. startTime is a JSON number in seconds, never a string such as \"1:30\", and the list is sorted with the first chapter at 0. Other keys are optional.",
+        "Exactly three <webwriter-video-interaction> elements, each a direct child of the player. The player has no children other than these popups and the data block. Each popup's id is a whole number written in digits and unique within the player. The ids increase with start time (for example 0, 1, 2).",
+        "The starttime values are 75, 160 and 230: plain seconds, not 1:15, 2:40 or 3:50. Each endtime is a number greater than its starttime. The two pausing popups last at least about 1 s, so that a time update falls inside their window. The 230 s note disappears at its endtime, so it needs time to be read: endtime at least about 4 s after starttime (the reference suggests 5-10 s for a sentence).",
+        "The 75 s and 160 s popups have no noinitialpause attribute, so the video stops for them. The 230 s popup has the boolean attribute noinitialpause; it counts as present with any value, including noinitialpause=\"\".",
+        "Every popup has numeric posx, posy, width and height. posx and posy are percentages from 0 to 100; width and height are px on an 800 px wide player and at least 10. The popup stays inside the 16:9 player: posx + width/8 <= 100 and posy + height/4.5 <= 100.",
+        "Each popup is tall enough to show its text without scrolling on an 800 px player. The reference's estimate: about 50 px for the close button and padding, about 50 px for a one-line paragraph or a one-item list, 20 px for each further line or list item (text wraps at about width - 40 px), and 10 px between blocks. A popup up to about 30 px shorter than this estimate still shows all its text.",
+        "The popups hold flow content such as <p>. In time order: (1) a question asking the class what a plant needs to produce glucose; (2) a question asking where in the cell photosynthesis takes place; (3) a short note that oxygen is released as a by-product of photosynthesis. The two question popups do not show the answer openly next to the question; an answer hidden in a collapsed <details> is fine. Any added text is factually correct and suits 8th graders.",
+        "The player has neither hide-interactions nor hide-chapters."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For my Spanish listening lesson I want to use this podcast episode: https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk. Add chapters 'Saludo' at the start, 'Entrevista' at 2:05 and 'Resumen' at 9:30. When the interview starts at 2:05, stop the audio and show a vocabulary list in a light yellow box at the bottom of the player: la entrevista – the interview, el barrio – the neighbourhood, la cosecha – the harvest. At 9:30 stop again and ask the students to summarize the interview in two sentences in Spanish. The students must not be able to speed up the audio.",
+      "expectations": [
+        "Exactly one <webwriter-interactive-video>. Its video-url points to the Spotify episode 4rOoJ6Egrf8K2IrywzwOMk: https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk, or the same episode link with a locale segment or a ?si= query. The data block must not hold a non-empty videoBase64. video-type may be left out.",
+        "The player has the boolean attribute disable-playback-rate-change, present with any value, including disable-playback-rate-change=\"\". It has neither hide-interactions nor hide-chapters.",
+        "Chapters: a direct child <script type=\"application/json\" slot=\"data\"> holds a valid JSON object whose chapterConfig is exactly \"Saludo\" at 0, \"Entrevista\" at 125 and \"Resumen\" at 570, in that order. startTime is a JSON number in seconds, not \"2:05\" or \"9:30\".",
+        "Exactly two <webwriter-video-interaction> elements, each a direct child of the player. The player has no children other than these popups and the data block. Each popup's id is a whole number written in digits and unique within the player. The ids increase with start time (for example 0, 1).",
+        "The starttime values are 125 (vocabulary) and 570 (summary task), as plain seconds. Each endtime is a number at least about 2 s greater than its starttime; Spotify reports the position only every so often, so a shorter window can be skipped. Neither popup has noinitialpause, so the audio stops for both.",
+        "The vocabulary popup's box is light yellow. This is normally set with its background-color attribute. Light yellow means a yellow hue (about 40-65 degrees) with HSL lightness of about 80% or more: for example #fff3cd, #fff9c4, #fffde7, lightyellow/#ffffe0 or lemonchiffon/#fffacd. Saturated yellow (yellow/#ffff00, gold, #ffeb3b), white and other hues do not count. A colored element inside a white popup does not make the box yellow.",
+        "The vocabulary popup sits at the bottom of the player. It has numeric posx, posy, width and height, with posy of about 45 or more. Its bottom edge, posy + height/4.5, is between about 85 and 100, and posx + width/8 <= 100. Spotify audio is shown in a 16:9 picture, so these bounds apply as for video.",
+        "The vocabulary popup contains a list (<ul> or <ol>) with three <li> items: la entrevista - the interview, el barrio - the neighbourhood, la cosecha - the harvest. The separator and an optional heading are free. Its height leaves room for the list: by the reference's estimate, a title line plus a three-item list needs about 200-210 px, and a popup up to about 30 px shorter still shows all items.",
+        "The summary popup holds flow content, such as a <p>, that tells students to summarize the interview in two sentences in Spanish. The instruction may be written in Spanish or English, but it must state both the two-sentence limit and that the answer is in Spanish (for example 'en dos frases en español'). It has numeric posx, posy, width and height with posx + width/8 <= 100 and posy + height/4.5 <= 100. Its height fits its text by the same estimate, with up to about 30 px of slack."
+      ]
+    }
+  ]
+}
