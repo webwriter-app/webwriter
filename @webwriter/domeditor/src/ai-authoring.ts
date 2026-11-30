@@ -10,6 +10,7 @@ import {markOptions} from "./marks"
 import {elementStylePropertyNameSet} from "./element-styles"
 import {documentThemeOptions} from "./document-theme-options"
 import {formElementTypes} from "./form"
+import {boardClass, canvasClass, slideClass, slideHeight, slidesClass, slideWidth} from "./document-layout"
 
 /** How to use each element the ribbon inserts, by tag. */
 export const aiElementBriefs: Record<string, string> = {
@@ -21,11 +22,11 @@ export const aiElementBriefs: Record<string, string> = {
   ol: "<ol> of <li> for steps and sequences. Numbering: list-style-type decimal, decimal-leading-zero, lower-alpha, upper-alpha, lower-roman, upper-roman or none, and the start and reversed attributes. Never type numbers into the items.",
   details: "<details><summary>Label</summary>…</details> for content learners open when they need it: hints, solutions, background.",
   table: "Data in rows and columns: <table> with an optional <caption>, a <thead> row of <th> and a <tbody> of <td>. Never for page layout.",
-  picture: "Image: <picture><img src=\"…\" alt=\"…\"></picture>. Use only an image address from the document, the author's attachments or the request; never invent one. Always describe the image in alt.",
+  picture: "Image: <picture><img src=\"…\" alt=\"…\"></picture>. Use only an image address from the document, the request or search_media, or an image the author attached in this conversation as src=\"attachment:its-name.png\"; never invent one. Always describe the image in alt.",
   svg: "Graphic: inline <svg viewBox=\"…\"> with basic shapes (rect, circle, ellipse, line, polyline, polygon, path, text) and fill/stroke attributes, for a simple drawing. Prefer an available widget that represents the content (chart, map, diagram, timeline).",
-  audio: "<audio controls src=\"…\"> with an address the author supplied.",
+  audio: "<audio controls src=\"…\"> with an address the author supplied or search_media found, or attachment:its-name for an audio file the author attached.",
   iframe: "Website: <iframe src=\"https://…\" title=\"…\"> embeds a page, such as a video platform's embed address. Use only addresses the author supplied or that are certain to exist.",
-  video: "<video controls src=\"…\"> with an address the author supplied; <track> for captions.",
+  video: "<video controls src=\"…\"> with an address the author supplied or search_media found, or attachment:its-name for a video the author attached; <track> for captions.",
   math: "Formula: MathML <math> inside text, or <math display=\"block\"> for a formula on its own line, with mi, mn, mo, mrow, mfrac, msqrt, mroot, msup, msub, msubsup, munderover and mtable. Never write formulas as images or as TeX source.",
   section: "Section types (section, div, article, aside, header, footer, main, nav, search, address) are containers: use one only for a real layout (grid, flex or columns), a styled box such as a highlighted note (aside) or a semantic region. Otherwise structure the text with headings.",
   blockquote: "A quotation, with cite=\"…\" naming the source address when it is known.",
@@ -46,7 +47,7 @@ export const aiLinkBriefs = {
   link: "<a href=\"https://…\">text</a> to a web page (also mailto: and tel:). Use only addresses the author supplied or that are certain to exist; link meaningful text, never \"click here\".",
   "cross-reference": "<a href=\"#id\">text</a> to an element of this document with a unique id, such as a figure, table or heading. Give the target an id if it has none.",
   citation: "<a href=\"…\" data-reference='{CSL-JSON item}' data-reference-locator=\"page\">(Author, year)</a>: a source cited in the text. href identifies the source: its DOI or web address, or #ref-<key> when it has none; every citation of the same source uses the same href and item. data-reference holds one CSL-JSON item, such as {\"type\":\"article-journal\",\"title\":…,\"author\":[{\"family\":…,\"given\":…}],\"issued\":{\"date-parts\":[[2020]]},\"DOI\":…}; WebWriter builds the reference list from these. Cite only sources you are sure exist.",
-  attachment: "<a href=\"data:…\" download=\"name.ext\">text</a>: a file the author attached. Make one only from a file the author supplied in this conversation.",
+  attachment: "<a href=\"attachment:name.ext\" download=\"name.ext\">text</a>: offers a file the author attached in this conversation. Write attachment: and the file's exact name; the editor puts in the file.",
   popup: "A term that opens a short explanation in place: <span class=\"ww-popup\"><button type=\"button\" popovertarget=\"popup-term\" style=\"anchor-name: --popup-term\">term</button></span> inside the sentence, and right after the paragraph (or inside the table cell) <div class=\"ww-popup-content\" id=\"popup-term\" role=\"dialog\" popover=\"auto\" style=\"position-anchor: --popup-term\"><p>Explanation</p></div>. Each popup needs its own id. Use it for glossary terms, hints and short definitions.",
 } as const
 
@@ -58,10 +59,12 @@ export function aiAuthoringGuide() {
   const tags = ribbonElementTags()
   return {
     rule: "Write only what an author could make with WebWriter's own controls, described here, and set nothing authors cannot set themselves. Documents can be edited further only with those controls.",
+    language: "Write all content learners read, including the text inside widgets and their data blocks, in the document's language (the language that read_current_document reports) unless the request asks for another; package examples in other languages are only examples of the structure.",
     elements: [...new Set(tags.map(tag => sharedBriefs[tag] ?? tag))].map(tag => {
       const group = tags.filter(other => (sharedBriefs[other] ?? other) === tag)
       return `${group.map(other => `<${other}>`).join(" ")}: ${aiElementBriefs[tag]}`
     }),
+    media: "Find openly licensed images, audio and video with search_media. Insert a result's url and set its credit attributes on the inserted element, or on the figure around it, so that WebWriter credits the creator.",
     marks: `Inline marks: ${markOptions.map(option => `<${option.name}> ${option.label}`).join(", ")}. abbr takes title, time takes datetime, data takes value. Use span only to style a phrase.`,
     links: Object.entries(aiLinkBriefs).map(([kind, brief]) => `${kind}: ${brief}`),
     layout: [
@@ -69,7 +72,11 @@ export function aiAuthoringGuide() {
       "Side by side: put the items into one section with display:grid, grid-template-columns (such as 1fr 1fr or repeat(3, 1fr)) and gap, or display:flex with flex-wrap:wrap and gap. Every direct child is one cell, so a column that holds a heading and a list needs one div around both. Text in newspaper columns: column-count with column-gap.",
       `Placement: the classes ${placementClasses}.`,
       "Center a block with margin-inline:auto and a width or max-width.",
+      `Slides (body class ${slidesClass}): every slide is a <section class="${slideClass}"> directly inside <div class="ww-slides-viewport">, ${slideWidth} × ${slideHeight} px. Its items are positioned like the existing slides' items, with position:absolute and left, top and width in px. Add a slide as a new section where it belongs; the editor keeps the slide navigation up to date.`,
+      `Board (body class ${boardClass}): columns are <section class="ww-board-column"> directly in the body, each starting with its h2; cards are <article class="ww-board-card"> directly in a column, with a short h3 title and text. Move a card by moving its element unchanged.`,
+      `Canvas (body class ${canvasClass}): every item is a direct child of the body, placed with left and top in px (the layout positions it absolutely). Place new items beside the existing ones without overlapping them, and keep their sizes.`,
     ],
+    accessibility: "Describe every image in alt (alt=\"\" only for decoration). Headings form the outline: one h1, no skipped levels, never for emphasis or for text that is not a section title. Tables have header cells (th) and a caption. Link text says where the link leads. Text keeps a contrast of at least 4.5:1 to its background. Give widgets the titles or labels their packages offer.",
     styles: [
       "Inline style may use only the properties of the Style drawer (read_editor_capabilities topic styles), with values those controls accept. Their shorthands are fine when every part is offered, such as border or background.",
       `Document-wide font, colors and widths belong on the BODY target with set_styles: background-color, ${documentThemeOptions.map(option => option.name).join(", ")} and the accent colors --ww-theme-accent-1 to 7. Prefer these over styling every element.`,

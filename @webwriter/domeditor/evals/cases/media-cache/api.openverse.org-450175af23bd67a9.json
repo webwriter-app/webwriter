@@ -1,0 +1,6 @@
+{
+  "url": "https://api.openverse.org/v1/audio/?q=Spanish+hello+greeting+children+song&page=1&page_size=20&license_type=modification",
+  "status": 200,
+  "contentType": "application/json",
+  "body": "{\"result_count\":0,\"page_count\":0,\"page_size\":20,\"page\":1,\"results\":[]}"
+}

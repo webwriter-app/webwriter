@@ -1,0 +1,28 @@
+Circuits - Year 7, lesson 3: series vs parallel
+
+starter: what does a bulb need to light up? (a complete circuit and an energy source such as a cell)
+
+series circuit
+- one loop only
+- same current everywhere in the loop
+- if one bulb breaks, all bulbs go out
+- adding more bulbs makes each bulb dimmer
+
+parallel circuit
+- two or more branches
+- if one bulb breaks, the bulbs in the other branches stay lit
+- each bulb is as bright as a single bulb on its own (same cell)
+- the currents in the branches add up to the current from the cell
+
+measuring
+- ammeter goes in series, measures current in amps (A)
+- voltmeter goes in parallel across a component, measures voltage (potential difference) in volts (V)
+
+homes are wired in parallel - why? lights and sockets work independently and can be switched on and off separately
+
+practical (pairs): build a series circuit with 2 bulbs, unscrew one bulb and note what happens; then build a parallel circuit with 2 bulbs in separate branches and do the same
+
+plenary: 3 quick questions
+1. In which circuit do all bulbs go out when one breaks? (series)
+2. How is an ammeter connected? (in series)
+3. What unit is voltage measured in? (volts)

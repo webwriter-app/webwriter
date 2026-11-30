@@ -96,6 +96,22 @@ export class AttributionFeature extends EditorFeature {
     }
   }
 
+  /** Credits the top-level item that holds an element, such as an inserted search result. The
+   * item must hold the element alone (or as a figure), and an item that already credits
+   * someone keeps its credit. */
+  credit(element: Element, values: Record<string, string>) {
+    const root = this.root(element)
+    if(this.editor.isEditingLocked || !root.contains(element) || root === element) return false
+    let top = element
+    while(top.parentElement && top.parentElement !== root && !isBoardCard(top) && !isBoardColumn(top)) top = top.parentElement
+    const names: string[] = Object.values(attributionAttributes)
+    const alone = top === element || top.localName === "figure" || !(top.textContent ?? "").replace(element.textContent ?? "", "").trim()
+    if(!alone || !this.canAttribute(top) || names.some(name => top.getAttribute(name)?.trim())) return false
+    for(const [name, value] of Object.entries(values)) if(names.includes(name) && value) top.setAttribute(name, value)
+    this.refresh()
+    return true
+  }
+
   actions = {
     openAttribution: (_action: {type: "openAttribution"}) => {
       if(this.editor.isEditingLocked) return false

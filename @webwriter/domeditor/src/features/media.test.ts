@@ -1033,13 +1033,14 @@ describe("media editing", () => {
     expect(style).toMatch(/container-type:\s*size;/)
     expect(placeholderController.root.querySelector(".or")).toBeNull()
     const buttons = Array.from(placeholderController.root.querySelectorAll<HTMLButtonElement>(".file-options button"))
-    expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual(["Select file", "Capture screen", "Record"])
+    expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual(["Select file", "Capture screen", "Record", "Find online"])
     expect(buttons.map(button => button.querySelector("svg")?.classList.toString())).toEqual([
       expect.stringContaining("icon-tabler-folder-open"),
       expect.stringContaining("icon-tabler-screen-share"),
       expect.stringContaining("icon-tabler-player-record"),
+      expect.stringContaining("icon-tabler-world-search"),
     ])
-    expect(placeholderController.root.querySelectorAll('.icon[aria-hidden="true"] svg')).toHaveLength(5)
+    expect(placeholderController.root.querySelectorAll('.icon[aria-hidden="true"] svg')).toHaveLength(6)
     const apply = placeholderController.root.querySelector<HTMLButtonElement>(".apply")!
     expect(apply).toHaveAccessibleName("Apply URL")
     expect(apply.querySelector(".icon-tabler-arrow-right")).not.toBeNull()
@@ -3430,5 +3431,66 @@ describe("media file drag and drop", () => {
     editor.doc.redo()
     await Promise.resolve()
     expect(editor.toHTML(true)).toContain('src="blob:action-file"')
+  })
+})
+
+describe("media search results", () => {
+  const result = (kind: "image" | "audio" | "video", extra = {}) => ({id: "openverse:1", kind, title: "Oak leaf", url: `https://media.example/oak.${kind === "image" ? "jpg" : kind === "audio" ? "mp3" : "webm"}`,
+    thumbnail: "https://media.example/oak-thumb.jpg", creator: "Ann Example", creatorUrl: "https://media.example/ann", license: "CC-BY-4.0",
+    sourceUrl: "https://media.example/oak", provider: "Openverse", attribution: "“Oak leaf” by Ann Example, CC-BY-4.0", ...extra})
+
+  it("offers a search in the placeholder of images, audio and video and asks the application window for one", () => {
+    document.body.innerHTML = '<picture><img></picture><iframe></iframe>'
+    const placeholder = editor.features.media.placeholder
+    const post = vi.spyOn(editor, "postHostMessage")
+    placeholder.showFor(document.querySelector("iframe")!)
+    expect(placeholder.root.querySelector<HTMLButtonElement>(".search")!.hidden).toBe(true)
+    placeholder.showFor(document.querySelector("picture")!)
+    const search = placeholder.root.querySelector<HTMLButtonElement>(".search")!
+    expect(search.hidden).toBe(false)
+    search.click()
+    expect(post).toHaveBeenCalledWith({type: "editor-media-search-request", id: expect.any(String), kind: "image"})
+  })
+
+  it("fills the media element that asked with the result, a first alt text and the credit, in one undo step", () => {
+    document.body.innerHTML = '<p>Intro</p><picture><img></picture>'
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+    const picture = document.querySelector("picture")!
+    const post = vi.spyOn(editor, "postHostMessage")
+    editor.features.media.placeholder.showFor(picture)
+    editor.features.media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.click()
+    const {id} = post.mock.calls[0][0] as {id: string}
+    const media = editor.features.media.actions
+    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id: "stale", result: result("image")})).toBe(false)
+    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id, result: result("audio")})).toBe(false)
+    editor.features.media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.click()
+    const second = (post.mock.calls[1][0] as {id: string}).id
+    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id: second, result: {...result("image"), url: "javascript:alert(1)"}})).toBe(false)
+    editor.features.media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.click()
+    const third = (post.mock.calls[2][0] as {id: string}).id
+    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id: third, result: result("image")})).toBe(true)
+    expect(picture.querySelector("img")).toHaveAttribute("src", "https://media.example/oak.jpg")
+    expect(picture.querySelector("img")).toHaveAttribute("alt", "Oak leaf")
+    expect(picture).toHaveAttribute("data-ww-attribution-name", "Ann Example")
+    expect(picture).toHaveAttribute("data-ww-license", "CC-BY-4.0")
+    expect(picture).toHaveAttribute("data-ww-attribution-contact", "https://media.example/ann")
+    expect(picture).toHaveAttribute("data-ww-attribution-type", "attribution")
+    editor.doc.syncFromDOM()
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+  })
+
+  it("inserts a result at the selection with its poster and credit, and leaves a paragraph's own credit alone", () => {
+    document.body.innerHTML = '<p>Volcanoes</p>'
+    $.move(document.querySelector("p")!.firstChild!, 9)
+    expect(editor.features.media.actions.insertMediaSearchResult({type: "insertMediaSearchResult", result: result("video")})).toBe(true)
+    const video = document.querySelector("video")!
+    expect(video).toHaveAttribute("src", "https://media.example/oak.webm")
+    expect(video).toHaveAttribute("poster", "https://media.example/oak-thumb.jpg")
+    const credited = video.closest("[data-ww-license]")
+    expect(credited === video || credited?.textContent?.trim() === "").toBe(true)
+    expect(editor.features.media.actions.insertMediaSearchResult({type: "insertMediaSearchResult", result: {kind: "video"}})).toBe(false)
   })
 })

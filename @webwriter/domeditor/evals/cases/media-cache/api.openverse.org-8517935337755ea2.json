@@ -1,0 +1,6 @@
+{
+  "url": "https://api.openverse.org/v1/images/?q=Brandenburg+Gate+Berlin+at+night+2018+quadriga+Pariser+Platz&page=1&page_size=20",
+  "status": 200,
+  "contentType": "application/json",
+  "body": "{\"result_count\":0,\"page_count\":0,\"page_size\":20,\"page\":1,\"results\":[]}"
+}

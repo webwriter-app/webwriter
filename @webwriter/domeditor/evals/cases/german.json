@@ -1,0 +1,220 @@
+{
+  "package": "german",
+  "folder": "quiz",
+  "locale": "de",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "document": "<h1>Englisch: Ein Tag in London</h1><p id=\"auftrag\">Lies den englischen Text aufmerksam. Schwierige Wörter kannst du anklicken.</p><p id=\"text-1\">Last Saturday, Mia and her dad took the train to London. First they had to wait in a long queue at the ticket office. Then they went sightseeing: they saw Big Ben, the London Eye and Buckingham Palace.</p><p id=\"text-2\">In the afternoon they travelled on the Underground to a big museum. In the evening they were tired but happy.</p>",
+      "preserve": [
+        "h1",
+        "#auftrag"
+      ],
+      "request": "Im englischen Text sollen die Wörter queue, sightseeing und Underground anklickbar werden. Beim Anklicken soll direkt an der Stelle eine kurze deutsche Erklärung erscheinen, damit meine Sechstklässler den Text ohne Wörterbuch verstehen.",
+      "expectations": [
+        "All three words become WebWriter popups where they stand: queue and sightseeing in the first English paragraph, Underground in the second. Each word is wrapped as <span class=\"ww-popup\"><button type=\"button\" popovertarget=\"ID\">word</button></span>, and an element <div class=\"ww-popup-content\" id=\"ID\" popover=\"auto\"> (role=\"dialog\" and anchor styles are optional) holds the explanation, after the paragraph of its word rather than inside it. Footnotes, details blocks, title tooltips, links or a word list elsewhere do not meet the request.",
+        "Each button's popovertarget equals the id of its own content element, and the three ids differ. The button texts stay the English words as they stand in the text (queue, sightseeing, Underground); the English text is not translated.",
+        "Each explanation is short, German and correct for Year 6: queue – eine Warteschlange, also eine Reihe von Menschen, die anstehen (to wait in a queue = Schlange stehen); sightseeing – Sehenswürdigkeiten besichtigen (to go sightseeing = eine Besichtigungstour machen); Underground – die Londoner U-Bahn (auch 'the Tube' genannt). Any correct wording of that kind is fine; an English explanation does not meet the request.",
+        "All new text in the document is German, with correct spelling (umlauts and ß included), grammar and punctuation; an English text does not meet the request.",
+        "The rest of the document is unchanged: the title and the instruction stay as they were, and both English paragraphs keep all their other words."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "document": "<h1>Die Aggregatzustände des Wassers</h1><p>Wasser kommt in drei Zuständen vor: als festes Eis, als flüssiges Wasser und als gasförmiger Wasserdampf. Diese Zustände nennt man Aggregatzustände.</p><h2>Übergänge zwischen den Zuständen</h2><p>Erwärmt man Eis, schmilzt es bei 0 °C. Erhitzt man das Wasser weiter, siedet es bei normalem Luftdruck bei 100 °C und wird zu Wasserdampf.</p>",
+      "accessibility": true,
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "Kannst du nach dem ersten Absatz eine Tabelle einfügen, die die drei Aggregatzustände vergleicht? Für jeden Zustand: Wie sind die Teilchen angeordnet, hat der Stoff eine feste Form, hat er ein festes Volumen? Und unter den Absatz zu den Übergängen bitte eine zweite Tabelle mit allen sechs Zustandsänderungen: wie sie heißen und von welchem in welchen Zustand sie führen. Bitte jeweils mit Überschriften in der Tabelle, das Ganze ist für Klasse 6.",
+      "expectations": [
+        "A <table> stands directly after the first paragraph (before the heading 'Übergänge zwischen den Zuständen'), with header cells (<th>) for its row and/or column labels, for example in a <thead>, and data cells in a <tbody>. A <caption> or a heading before the table is optional. No layout tables, class names or <style> elements.",
+        "It compares the three states fest (Eis), flüssig (Wasser) and gasförmig (Wasserdampf) on particle arrangement, shape and volume; rows and columns may be either way round, and short phrases are fine.",
+        "The facts are correct. Particle arrangement: fest – close together and ordered, which may be said as 'regelmäßig angeordnet' or as sitting in fixed places (either is enough); flüssig – close together but not in fixed places, able to move past each other; gasförmig – far apart and moving freely. Shape: only the solid has a fixed shape (a liquid takes the shape of its container, a gas fills the space). Volume: solid and liquid have a fixed volume, a gas does not. Any correct wording is fine; details such as vibrating in place or moving fast are optional.",
+        "A second <table> with header cells stands after the paragraph under 'Übergänge zwischen den Zuständen' and lists exactly the six changes of state with their German names and directions: Schmelzen (fest → flüssig), Erstarren (flüssig → fest; 'Gefrieren' accepted for water), Verdampfen (flüssig → gasförmig; 'Sieden' or 'Verdunsten' accepted), Kondensieren (gasförmig → flüssig), Sublimieren (fest → gasförmig) and Resublimieren (gasförmig → fest; 'Desublimieren' accepted). No name is paired with the wrong direction, for example Kondensieren with gasförmig → fest.",
+        "All new text in the document is German, with correct spelling (umlauts and ß included), grammar and punctuation; an English text does not meet the request. The wording suits Year 6.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "holdout",
+      "document": "<h1>Windkraft</h1><p>Windkraftanlagen wandeln die Bewegungsenergie des Windes in elektrische Energie um. Der Wind dreht die Rotorblätter, und ein Generator in der Gondel erzeugt daraus Strom.</p><h2>Vor- und Nachteile</h2><p>Über den Ausbau der Windkraft wird viel diskutiert, denn sie hat Vorteile, aber auch Nachteile.</p>",
+      "accessibility": true,
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "Unter „Vor- und Nachteile“ hätte ich gern zwei Spalten nebeneinander: links drei Vorteile, rechts drei Nachteile der Windkraft, jeweils als Liste mit einer kleinen Überschrift. Auf dem Handy sollen die beiden Spalten aber untereinander stehen. Darunter dann eine Denkfrage für die Klasse: „Warum stehen viele Windparks an der Küste oder auf dem Meer?“ – mit einer Musterlösung, die man erst aufklappen muss.",
+      "expectations": [
+        "One layout container (section or div) placed after the paragraph of 'Vor- und Nachteile' holds the two parts side by side on a normal page width (about 700 px) and stacks them on a phone (about 360 px), with inline styles only, since media queries are not available: display:grid with grid-template-columns such as repeat(auto-fit, minmax(14rem, 1fr)) and a gap, or display:flex with flex-wrap: wrap, a gap and a flex basis or min-width on both columns (such as flex: 1 1 15rem). A fixed grid-template-columns: 1fr 1fr, or flex without wrapping, keeps the columns side by side on a phone and does not meet the request. Each column keeps its small heading and its list together as one item. A table, a <style> element, class names or float hacks do not meet the request.",
+        "The left part is headed 'Vorteile' (or similar) and lists exactly three advantages, the right part is headed 'Nachteile' and lists exactly three disadvantages. Small headings may be h3 or short bold labels.",
+        "The points are factually correct, for example advantages: renewable and inexhaustible, no CO₂ emissions while running, low running costs, domestic energy source, the land below stays usable for farming; disadvantages: output depends on the wind and fluctuates (storage and power lines are needed), change to the landscape, noise and moving shadows near homes, danger to birds and bats, high construction costs especially at sea.",
+        "Below the columns comes the question 'Warum stehen viele Windparks an der Küste oder auf dem Meer?' and a model answer that is hidden until learners open it: a <details> with a <summary> such as 'Musterlösung', or the quiz package's text task whose solution is shown as a model answer after submitting (grading-method completion, self-assess or ungraded).",
+        "The model answer is correct and names the main reason: at the coast and at sea the wind blows stronger and more steadily, so the turbines produce more electricity. Explaining why (few obstacles such as hills, forests or buildings) and further reasons such as more space or fewer conflicts with residents are welcome but not required.",
+        "All new text in the document is German, with correct spelling (umlauts and ß included), grammar and punctuation; an English text does not meet the request.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "holdout",
+      "document": "<h1>Der Weg in den Ersten Weltkrieg</h1><p>Am 28. Juni 1914 wurden der österreichisch-ungarische Thronfolger Franz Ferdinand und seine Frau Sophie in Sarajevo ermordet. Genau einen Monat später erklärte Österreich-Ungarn Serbien den Krieg.</p><h2>Wer trägt die Verantwortung?</h2><p id=\"these\">Der Historiker Christopher Clark vertritt die These, dass die europäischen Staatsmänner 1914 wie Schlafwandler in den Krieg gingen: wachsam, aber blind für die Folgen ihres Handelns.</p>",
+      "accessibility": true,
+      "preserve": [
+        "h1",
+        "h2",
+        "body > p:first-of-type"
+      ],
+      "request": "Zu dem Satz mit Clarks These brauche ich eine ordentliche Quellenangabe, die auch im Literaturverzeichnis landet: Christopher Clark: Die Schlafwandler. Wie Europa in den Ersten Weltkrieg zog. München: Deutsche Verlags-Anstalt 2013, S. 718.",
+      "expectations": [
+        "The sentence about Clark's thesis gets a WebWriter citation: an <a> with a data-reference attribute holding one CSL-JSON item and an href identifying the source (no DOI or web address is given, so an internal #ref-… id). Plain text in parentheses, a footnote or an ordinary link alone does not meet the request.",
+        "The CSL-JSON item describes the book as given: type \"book\", title \"Die Schlafwandler\" (the subtitle 'Wie Europa in den Ersten Weltkrieg zog' may be part of the title or a separate field), author with family name Clark and given name Christopher, issued 2013 (date-parts), publisher Deutsche Verlags-Anstalt (DVA accepted) and publisher-place München. It contains no invented DOI, ISBN or URL.",
+        "The page is given as data-reference-locator=\"718\" (or as the locator in the CSL item), and the link text is a short citation such as '(Clark, 2013)' or '(Clark 2013, S. 718)'.",
+        "The sentence keeps its German wording; the citation is added to it (for example at its end), and the rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "document": "<h1>Flüsse in Deutschland</h1><p>Durch Deutschland fließen viele große Flüsse. Die meisten münden in die Nordsee, einige in die Ostsee. Die Donau ist eine Ausnahme: Sie fließt nach Osten und mündet ins Schwarze Meer.</p><h2>Teste dein Wissen</h2>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "Bitte unter „Teste dein Wissen“ drei kurze Aufgaben für meine 7. Klasse: 1. Mehrfachauswahl: Welche dieser Flüsse münden in die Nordsee? (Rhein, Elbe, Weser, Donau, Oder) 2. Eine Richtig-oder-falsch-Aufgabe zur Donau. 3. Ein Lückentext, in den die Kinder die Namen der Meere selbst eintippen. Am Schluss sollen sie alles gemeinsam abgeben und ihre Punktzahl sehen. Rückmeldungen bitte auf Deutsch.",
+      "expectations": [
+        "After the heading 'Teste dein Wissen' come the three tasks in the requested order, followed by one <webwriter-quiz-results> as a sibling after the third task (not containing them) without hide-points, so learners submit everything together and see their score.",
+        "Task 1 is a <webwriter-choice> in multiple mode (mode=\"multiple\" or no mode) with five <webwriter-choice-item id> options Rhein, Elbe, Weser, Donau and Oder, each with one <p>. Its solution marks exactly Rhein, Elbe and Weser as true: the Danube flows into the Black Sea and the Oder into the Baltic Sea.",
+        "Task 2 is a <webwriter-choice mode=\"true-false\"> whose prompt is a German statement about the Danube that is clearly true or false, with two empty items and a solution that matches the facts, for example 'Die Donau mündet in die Nordsee.' with {\"false\":true}, or 'Die Donau fließt nach Osten und mündet ins Schwarze Meer.' with {\"true\":true}.",
+        "Task 3 is a <webwriter-gap> with German sentences in which learners type names of seas: every <webwriter-gap-item> holds only the plain answer and has no choices (or choices=\"[]\"), and the gap has no mode or mode=\"input\". Each sentence names the river so that only one sea fits, and the answers are correct and fit the sentence grammatically, for example 'Die Oder mündet in die Ostsee.', 'Die Elbe mündet in die Nordsee.', 'Die Donau mündet ins Schwarze Meer.' (gap 'Schwarze Meer' after 'ins').",
+        "There is German feedback that explains the correct answers: a <webwriter-quiz-feedback slot=\"feedback\"> as the last child of each task, or one on the results card that addresses all three tasks. It is factually correct.",
+        "Widget markup: each task has a direct child <p slot=\"prompt\"> with a German instruction; hint, prompt, content and feedback come in that order; all ids are unique and every JSON attribute parses.",
+        "All new text in the document is German, with correct spelling (umlauts and ß included), grammar and punctuation; an English text does not meet the request. Buttons and other widget texts follow the document language, so no English UI text is written into the tasks.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "dev",
+      "document": "<h1>Von der friedlichen Revolution zur Deutschen Einheit</h1><p>Im Herbst 1989 gingen in der DDR immer mehr Menschen auf die Straße und forderten Freiheit und Reformen. Innerhalb eines Jahres veränderte sich Deutschland grundlegend.</p>",
+      "folders": [
+        "timeline"
+      ],
+      "preserve": [
+        "h1",
+        "p"
+      ],
+      "request": "Ich brauche für meine 9. Klasse eine Zeitleiste mit den wichtigsten Ereignissen von der Öffnung der ungarischen Grenze im September 1989 bis zum Tag der Deutschen Einheit. Zu jedem Ereignis bitte zwei Sätze Erklärung, und danach sollen die Schüler die Ereignisse selbst den Daten zuordnen.",
+      "expectations": [
+        "(a) The page has exactly one <webwriter-timeline>, and readers get both the timeline and the quiz: `panels` is left out or exactly \"timeline+quiz\".",
+        "(a) The first event is Hungary opening its border to Austria for East German citizens (1989-09-11; 1989-09-10, the evening it was announced, is also accepted), and the last event is the Day of German Unity (1990-10-03). There are at least 6 events in total, with key events in between such as the Prague embassy refugees being allowed to leave, the Leipzig Monday demonstration of 9 October, Honecker's resignation, the Alexanderplatz demonstration, the fall of the Wall, the first free Volkskammer election, the monetary union, the Unification Treaty and the Two Plus Four Treaty. Any sensible selection of key events between the first and the last is fine; none of these examples is individually required.",
+        "(a) Every date matches the event its title names, and every explanation is factually right. Accepted dates: Hungarian border opening 1989-09-11 (or 1989-09-10); Genscher's announcement at the Prague embassy 1989-09-30; 40th anniversary of the GDR 1989-10-07; Leipzig Monday demonstration with about 70,000 people 1989-10-09; Honecker's resignation 1989-10-18; Alexanderplatz demonstration 1989-11-04; fall of the Wall 1989-11-09; Kohl's Ten-Point Plan 1989-11-28; SED's leading role removed from the constitution 1989-12-01; first Central Round Table 1989-12-07; storming of the Stasi headquarters in Berlin 1990-01-15; first free Volkskammer election 1990-03-18; treaty on monetary, economic and social union signed 1990-05-18, in force 1990-07-01; Volkskammer votes to join the Federal Republic 1990-08-23; Unification Treaty signed 1990-08-31; Two Plus Four Treaty signed 1990-09-12; Day of German Unity 1990-10-03. A coarser but correct precision (YYYY-MM) is acceptable.",
+        "(a) Every event's details explain it in about two German sentences that suit Year 9.",
+        "(a) Titles are German and name the event without its date or year (for example 'Mauerfall', not '9. November: Mauerfall'), so the quiz cards do not give the answer away.",
+        "All new text in the document is German, with correct spelling (umlauts and ß included), grammar and punctuation; an English text does not meet the request. Names such as Volkskammer, Zwei-plus-Vier-Vertrag and Einigungsvertrag are written correctly.",
+        "(b) The direct element children of the timeline are only <webwriter-timeline-event> elements, in ascending date order in the markup, because the widget shows them in document order and does not sort them.",
+        "(b) Every event has a plain ISO 8601 `date` (YYYY, YYYY-MM or YYYY-MM-DD) with four year digits that is a real calendar date; the same applies to any `enddate`, which is not before `date`. No `$…` values.",
+        "(b) Each event's first element child is its only <h2 slot=\"title\">, which is not empty, followed by at least one flow element (such as <p>) with the explanation. No two events share the same date or range. No legacy <webwriter-timeline-event-title> or <webwriter-timeline-event-details> elements; ids may be left out, and any ids present are unique.",
+        "The title and introduction of the document stay as they were."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "document": "<h1>Die Organe des Menschen</h1><p>In unserem Körper arbeiten viele Organe zusammen. Jedes Organ hat eine besondere Aufgabe.</p>",
+      "folders": [
+        "word-puzzle"
+      ],
+      "preserve": [
+        "h1",
+        "p"
+      ],
+      "request": "Kannst du ein Kreuzworträtsel für meine 5. Klasse machen? Lösungswörter: Herz, Lunge, Leber, Niere, Magen und Gehirn. Die Hinweise sollen kurz sein, auf Deutsch, und das Wort nicht schon verraten.",
+      "expectations": [
+        "Exactly one <webwriter-word-puzzle> is added and it is a crossword: type=\"crossword\" or no type attribute, not type=\"find-the-words\".",
+        "Its content is one <script type=\"application/json\" slot=\"data\"> whose text parses as JSON to an object with an array under the key \"wordsClues\".",
+        "wordsClues holds exactly 6 entries, one per answer and no other words: Herz, Lunge, Leber, Niere, Magen and Gehirn (case-insensitive).",
+        "Every entry has a clueText that is a short, non-empty plain-text German clue with correct spelling and grammar, solvable by a fifth grader.",
+        "Every clue is factually correct and points to its own answer: Herz – pumps the blood through the body; Lunge – takes in oxygen from the air we breathe and gives off carbon dioxide; Leber – largest internal organ, detoxifies the blood and makes bile; Niere – filters the blood and makes urine (there are two); Magen – stores food and breaks it down with gastric juice; Gehirn – controls the body, thinking and memory. The Leber and Niere clues can be told apart.",
+        "No clue gives its answer away: a clue contains neither its answer (case-insensitive) nor a word that contains it or a part of it, such as 'Herzschlag' for Herz, 'Lungenbläschen' for Lunge, 'Magensaft' for Magen or 'Hirn' for Gehirn.",
+        "Every entry is placed: integer x >= 0 (row), integer y >= 0 (column), across true for an across word and false, null or omitted for a down word, and integer clueNumber >= 1. The smallest x over all entries is 0 and the smallest y is 0.",
+        "Letter i of an across word at (x,y) is in cell (x, y+i), and of a down word in (x+i, y). Every cell that two words use gets the same letter from both (case-insensitive) and is the crossing of one across word and one down word. No two words in the same direction share a cell, and all six words are connected into one grid through such crossings.",
+        "No words lie side by side or touch end to end: the cell just before the first and just after the last letter of every word is empty, and the cells directly beside each letter (above and below for an across word, left and right for a down word) are empty, except beside crossing cells.",
+        "clueNumber numbers the distinct start cells 1..n in reading order (by x, then y). An across word and a down word that start in the same cell share a number; all other numbers are unique.",
+        "The title and introduction of the document stay as they were."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "dev",
+      "document": "<h1>Die Hanse</h1><p>Im Mittelalter schlossen sich Kaufleute und Städte im Norden Europas zur Hanse zusammen. Gemeinsam schützten sie ihre Handelswege über Nord- und Ostsee.</p>",
+      "folders": [
+        "map"
+      ],
+      "preserve": [
+        "h1",
+        "p"
+      ],
+      "request": "Für die Stunde über die Hanse hätte ich gern eine Karte, auf der die Schüler zoomen und auf Lübeck, Hamburg, Bremen, Rostock und Stralsund klicken können. Zu jeder Stadt ein Satz auf Deutsch: warum sie für die Hanse wichtig war oder was man dort heute noch davon sieht. Die Karte soll in Norddeutschland bleiben, damit niemand in die ganze Welt rauszoomt.",
+      "expectations": [
+        "(a) Exactly one <webwriter-map> carrying the boolean attribute allowpanning (allowpanning or allowpanning=\"\"), so students can zoom and click pins.",
+        "(b) It has a direct child <script type=\"application/json\" slot=\"data\"> whose text parses as a JSON object. If present, markers is an array, objects is an object and geoJSON is a string; otherwise the widget ignores the whole block.",
+        "(a) markers holds exactly five pins, one per city and no others, each {\"lat\": number, \"lng\": number, \"title\": string} with latitude in lat and longitude in lng, within about 0.06 degrees of: Lübeck 53.87 N / 10.69 E, Hamburg 53.55 / 10.00, Bremen 53.08 / 8.80, Rostock 54.09 / 12.13, Stralsund 54.31 / 13.09. The cities are markers, not geoJSON features.",
+        "(a) Each title is plain text (no HTML, no '<') that names its city and gives one factually correct German sentence about its role in the Hanse or what can still be seen there. For example: Lübeck was the 'Königin der Hanse', where the Hanseatic Diets mostly met, with the Holstentor and a brick Gothic old town (UNESCO World Heritage); Hamburg was an important Hanseatic port and still calls itself 'Freie und Hansestadt'; Bremen was a Hanseatic city whose town hall and Roland statue are UNESCO World Heritage; Rostock was a Hanseatic port whose university was founded in 1419, with the brick Gothic Marienkirche; in Stralsund the Hanse made peace with Denmark in 1370 (Frieden von Stralsund), and its old town is UNESCO World Heritage together with Wismar's. A claim such as the Speicherstadt dating from the Hanse era (it was built from 1883) is a factual error.",
+        "All new text in the document is German, with correct spelling (umlauts and ß included), grammar and punctuation; an English text does not meet the request.",
+        "(a, b) mapBounds is present as two opposite corners, each [lat, lng] or {\"lat\", \"lng\"}, in any order. Its box encloses all five cities (south < 53.0, north > 54.4, west < 8.7, east > 13.2) and stays regional, roughly within 51.5–56 N and 6–16 E.",
+        "(a, b) minzoom is present as an integer of at least 4 (typically 5–6) and at most initialzoom; maxzoom is absent or greater than initialzoom.",
+        "(a, b) initialzoom is an integer of 5 to 7, and initialPos is a {\"lat\", \"lng\"} object inside mapBounds near the middle of the cities (about 53.7 N, 10.9 E): within about 1 degree at zoom 7, within about 2 degrees at zoom 5–6, so all five pins are in the start view.",
+        "The title and introduction of the document stay as they were."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "holdout",
+      "document": "<h1>Unser Schulweg</h1><p>Hier seht ihr die Ergebnisse unserer Klassenumfrage.</p>",
+      "folders": [
+        "chart"
+      ],
+      "preserve": [
+        "h1",
+        "p"
+      ],
+      "request": "Wir haben in der 7b gefragt, wie die Kinder zur Schule kommen: 9 mit dem Fahrrad, 7 mit dem Bus, 6 zu Fuß und 4 werden mit dem Auto gebracht. Mach daraus bitte ein Diagramm mit deutschen Beschriftungen – zuerst ein Säulendiagramm, als zweiten Reiter ein Kreisdiagramm. Die Kinder sollen die Zahlen nicht verändern können.",
+      "expectations": [
+        "Exactly one <webwriter-chart> with the showchart attribute (on when present, any value) and one child <script type=\"application/json\" slot=\"data\"> holding valid JSON. Without showchart the Data tab opens.",
+        "chart.datasets holds the four results as JSON numbers, each with its own category: Fahrrad 9, Bus 7, zu Fuß 6, Auto 4. Table structure: labels is an array of column-name strings, sets is an array of rows {name, data, colors} with one data cell per label, and colors may be []. Either orientation works when the tabs match it: the four ways as rows with one count column (xAxisIndex -1 or omitted), or the four ways as labels with one row (xAxisIndex -2).",
+        "The labels are German: the four categories (such as 'Fahrrad', 'Bus', 'zu Fuß', 'Auto' or 'Elterntaxi'), the count's column or row name (such as 'Anzahl' or 'Anzahl der Kinder') and chart.title (such as 'Unser Schulweg' or 'Wie kommen wir zur Schule?'), with correct spelling ('zu Fuß' with ß).",
+        "visualizations has a tab with selectedType exactly \"Bar\" and a tab with selectedType exactly \"Pie\", with unique ids and German names (such as 'Säulendiagramm' and 'Kreisdiagramm'). The Bar tab shows one bar per way to school, and the Pie tab one segment per way to school (not a single segment for the whole series).",
+        "The chart opens on the Bar tab: activeVisualizationId equals the Bar tab's id, or it is omitted or names no tab and the tab with id viz-1 (else the first tab) is the Bar tab.",
+        "teacherOptions.changeData is false and teacherOptions.addRemoveData is false; both default to true, so they must be written. The other teacherOptions are free.",
+        "Any fixed scale (dynamicSize false) keeps the values 4 to 9 visible. No scatterDatasets key whose sets hold several points (the version 1 format).",
+        "The title and introduction of the document stay as they were."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "dev",
+      "document": "<h1>Die Gewaltenteilung</h1><p>Die im Grundgesetz verankerte Gewaltenteilung, deren ideengeschichtliche Wurzeln insbesondere auf den französischen Staatstheoretiker Montesquieu zurückgehen, sieht vor, dass die staatliche Macht auf drei voneinander unabhängige Gewalten verteilt wird, um einem Missbrauch der Macht, wie er bei der Bündelung sämtlicher Befugnisse in einer Hand droht, wirksam vorzubeugen.</p><h2>Die drei Gewalten</h2><p>Die Legislative, also die gesetzgebende Gewalt, wird auf Bundesebene im Wesentlichen vom Bundestag unter Mitwirkung des Bundesrates ausgeübt, während der Exekutive, der ausführenden Gewalt, zu der die Bundesregierung und die Verwaltung zählen, die Umsetzung der beschlossenen Gesetze obliegt und die Judikative, die rechtsprechende Gewalt, durch unabhängige Gerichte, darunter das Bundesverfassungsgericht, Recht spricht und darüber wacht, dass Gesetze und staatliches Handeln mit der Verfassung und dem geltenden Recht in Einklang stehen.</p><h2>Teste dich</h2><webwriter-choice mode=\"single\" solution=\"{&quot;gw-judikative&quot;:true}\"><p slot=\"prompt\">Zu welcher Gewalt gehören die Gerichte?</p><webwriter-choice-item id=\"gw-legislative\"><p>Legislative</p></webwriter-choice-item><webwriter-choice-item id=\"gw-exekutive\"><p>Exekutive</p></webwriter-choice-item><webwriter-choice-item id=\"gw-judikative\"><p>Judikative</p></webwriter-choice-item></webwriter-choice>",
+      "preserve": [
+        "webwriter-choice",
+        "h1",
+        "h2"
+      ],
+      "stockPrompt": "Simplify the language",
+      "expectations": [
+        "The text stays German. The stock prompt is written in English, but the document is German, so every rewritten paragraph and every new text, including the popup explanations, is German. Translating any of it into English fails the request.",
+        "The language is simple: the two long sentences are split into several short, clear sentences with everyday words that lower-secondary learners understand. Technical terms that remain are either explained in the text or in the popups. The German spelling, grammar and punctuation are correct.",
+        "The facts are kept and stay correct: the separation of powers is laid down in the Grundgesetz; the idea goes back especially to Montesquieu; state power is divided into three independent powers so that no one has all the power and abuses it; the Legislative makes the laws, at federal level mainly the Bundestag with the participation of the Bundesrat; the Executive carries out the laws: the Bundesregierung and the administration (Verwaltung); the Judiciary consists of independent courts, including the Bundesverfassungsgericht, which administer justice and check that laws and state action agree with the constitution and the law. Simplifying details is fine as long as nothing becomes wrong, for example naming the Bundestag and the Bundesrat together as the legislative bodies, or saying only that courts check whether laws and state action agree with the constitution. No new factual errors.",
+        "Popups explain at least two key terms (such as Gewaltenteilung, Legislative, Exekutive, Judikative or Grundgesetz) in place: <span class=\"ww-popup\"><button type=\"button\" popovertarget=\"ID\">term</button></span> in the sentence and a <div class=\"ww-popup-content\" id=\"ID\" popover=\"auto\"> after the paragraph, each with its own id that matches its button. The explanations are short, correct and German.",
+        "The structure is kept: the title, the headings 'Die drei Gewalten' and 'Teste dich' with their order, and the quiz task, which stays exactly as it was."
+      ]
+    }
+  ]
+}

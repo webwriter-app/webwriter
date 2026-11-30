@@ -97,6 +97,8 @@ export type ActiveContentStripOptions = {
   unwrapUnsupportedElements?: boolean
   removeAttribute?: (attribute: Attr) => boolean
   removeClass?: (className: string) => boolean
+  /** Told what each removal was, such as "<script>" or "onclick on <button>". */
+  onRemove?: (item: string) => void
 }
 
 /** Removes executable elements and active attributes from detached content.
@@ -138,6 +140,7 @@ export function stripActiveContent(root: ParentNode, options: ActiveContentStrip
       }
       catch { /* Missing, relative and active URLs are not embeddable. */ }
     }
+    options.onRemove?.(`<${element.localName}>`)
     element.remove()
     removed++
   })
@@ -151,6 +154,7 @@ export function stripActiveContent(root: ParentNode, options: ActiveContentStrip
       if(isUnsafeElementAttributeName(name)
         || isUnsafeElementAttributeValue(name, attribute.value) && !isValidatedLocalIframeSource
         || options.removeAttribute?.(attribute)) {
+        options.onRemove?.(`${attribute.name} on <${element.localName}>`)
         element.removeAttribute(attribute.name)
         removed++
       }

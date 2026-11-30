@@ -18,7 +18,7 @@
         "Students may change component settings: \"showComponentSettingsInStudent\" is true or omitted.",
         "Students cannot delete: \"allowDeleteInStudent\" is false or omitted. The student sidebar may be shown (\"showSidebarInStudent\"): its Reset Canvas button appears only when students may delete.",
         "Students stay in grid layout: either \"showToolbarInStudent\":false, or \"visibleLayoutModes\" has grid true and freeform, flow and flex false or missing (a missing key hides a layout).",
-        "Every id is unique across the whole tree, and order values run 0,1,2,... within each sibling list. Every container node has isContainer true, data.content holds plain text without HTML tags, and node types come only from the schema enum."
+        "Every id is unique across the whole tree, and order values run 0,1,2,... within each sibling list. Every container node has isContainer true (containers need no data.content), any data.content holds plain text without HTML tags, and node types come only from the schema enum."
       ]
     },
     {
@@ -28,7 +28,7 @@
       "expectations": [
         "Exactly one <webwriter-website-builder> whose only child is <script type=\"application/json\" slot=\"data\"> holding valid JSON.",
         "Starts in normal flow: \"layoutMode\":\"flow\", with the nodes in \"orderedNodes\". \"freeformNodes\" is [] or omitted.",
-        "Mia's name is the main heading: an h1 node whose data.content names Mia, and no other h1.",
+        "Mia's name is the main heading: an h1 node whose data.content names Mia, and no other h1 node in the builder (headings of the document around the widget do not count).",
         "A photo: an image node whose data.src is an absolute http(s) URL of an image (any placeholder service is fine), with a non-empty data.alt describing the photo of Mia.",
         "A short introduction: a paragraph node with Mia's introduction as plain text.",
         "Three link nodes with data.label Hobbies, Projects and Contact, each with data.href set (for example \"#hobbies\").",

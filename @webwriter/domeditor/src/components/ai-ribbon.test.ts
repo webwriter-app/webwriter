@@ -822,18 +822,21 @@ describe("AI prompt ribbon", () => {
     await configureProvider(ribbon)
     const review = vi.fn(async (action: string) => ({status: action === "undo" ? "undone" : action === "accept" ? "applied" : "previewing"}))
     ribbon.aiEditReviewHandler = review
+    const proposal = JSON.stringify({choices: [{message: {
+      content: null,
+      tool_calls: [{id: "read", function: {name: "read_current_document", arguments: "{}"}}, {
+        id: "edit-1",
+        type: "function",
+        function: {
+          name: "queue_document_change",
+          arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "replace_document", target: "body", html: "<h1>New heading</h1>", rewrite: true}]}),
+        },
+      }],
+    }}]})
+    // The first proposal comes back for the check round; the model sends it again.
     vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(JSON.stringify({choices: [{message: {
-        content: null,
-        tool_calls: [{id: "read", function: {name: "read_current_document", arguments: "{}"}}, {
-          id: "edit-1",
-          type: "function",
-          function: {
-            name: "queue_document_change",
-            arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "replace_document", target: "body", html: "<h1>New heading</h1>"}]}),
-          },
-        }],
-      }}]}), {headers: {"content-type": "application/json"}}))
+      .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
+      .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
       .mockResolvedValueOnce(assistantResponse("The heading was added."))
 
     const input = ribbon.shadowRoot!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
@@ -846,7 +849,8 @@ describe("AI prompt ribbon", () => {
     expect(review).toHaveBeenCalledWith("preview", expect.objectContaining({name: "queue_document_change"}), {signal: expect.any(AbortSignal)})
     await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.textContent).toContain("Review document change: Add a heading"))
     expect((ribbon as any).aiBusy).toBe(false)
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(JSON.parse((vi.mocked(fetch).mock.calls[1][1] as RequestInit).body as string).messages.at(-1).content)).toMatchObject({status: "check", review: expect.any(Array)})
     expect(ribbon.shadowRoot!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!.disabled).toBe(true)
     expect(ribbon.shadowRoot!.querySelectorAll(".ai-prompt-review-actions button")).toHaveLength(3)
     expect(ribbon.shadowRoot!.querySelector(".ai-prompt-submit")).toBeNull()
@@ -871,7 +875,7 @@ describe("AI prompt ribbon", () => {
       expect(getComputedStyle(button).whiteSpace).toBe("nowrap")
       expect(getComputedStyle(button).flexShrink).toBe("0")
     }
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
     expect((ribbon as any).conversationFor("chat-1")).toContainEqual(expect.objectContaining({content: expect.stringContaining("accepted")}))
 
     ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('.ai-edit-action[data-kind="undo"]')!.click()
@@ -884,18 +888,21 @@ describe("AI prompt ribbon", () => {
     await configureProvider(ribbon)
     const review = vi.fn(async (action: string) => ({status: action === "preview" ? "previewing" : "rejected"}))
     ribbon.aiEditReviewHandler = review
+    const proposal = JSON.stringify({choices: [{message: {
+      content: null,
+      tool_calls: [{id: "read", function: {name: "read_current_document", arguments: "{}"}}, {
+        id: "edit-reject",
+        type: "function",
+        function: {
+          name: "queue_document_change",
+          arguments: JSON.stringify({summary: "Remove the introduction", operations: [{type: "replace_document", target: "body", html: "<main></main>", rewrite: true}]}),
+        },
+      }],
+    }}]})
+    // The first proposal comes back for the check round; the model sends it again.
     vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(JSON.stringify({choices: [{message: {
-        content: null,
-        tool_calls: [{id: "read", function: {name: "read_current_document", arguments: "{}"}}, {
-          id: "edit-reject",
-          type: "function",
-          function: {
-            name: "queue_document_change",
-            arguments: JSON.stringify({summary: "Remove the introduction", operations: [{type: "replace_document", target: "body", html: "<main></main>"}]}),
-          },
-        }],
-      }}]}), {headers: {"content-type": "application/json"}}))
+      .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
+      .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
       .mockResolvedValueOnce(assistantResponse("I left the document unchanged."))
 
     const input = ribbon.shadowRoot!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
@@ -1103,12 +1110,16 @@ describe("AI prompt suggestions", () => {
     const ribbon = await mountRibbon()
     await configureProvider(ribbon)
     ribbon.aiEditReviewHandler = vi.fn(async (action: string) => ({status: action === "accept" ? "applied" : "previewing"}))
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({choices: [{message: {content: null, tool_calls: [
+    const proposal = JSON.stringify({choices: [{message: {content: null, tool_calls: [
       {id: "read", function: {name: "read_current_document", arguments: "{}"}},
       {id: "edit-1", type: "function", function: {name: "queue_document_change", arguments: JSON.stringify({
         summary: "Add a heading", nextPrompt: "  Add a quiz on\nthe key terms  ",
-        operations: [{type: "replace_document", target: "body", html: "<h1>New heading</h1>"}]})}},
-    ]}}]}), {headers: {"content-type": "application/json"}}))
+        operations: [{type: "replace_document", target: "body", html: "<h1>New heading</h1>", rewrite: true}]})}},
+    ]}}]})
+    // The first proposal comes back for the check round; the model sends it again.
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
+      .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
     ribbon.aiChatOpen = true
     await ribbon.updateComplete
     const chat = ribbon.aiToolboxTarget!

@@ -11,6 +11,7 @@ import {nothing} from "lit"
 import {documentRecoveryMaxStalenessMs, documentRecoveryPollMs, documentRecoveryQuietMs, DomEditor} from "./dom-editor"
 import {excludedMarkNames} from "../marks"
 import {AppRibbon} from "./ribbon"
+import {MediaSearchDialog} from "./media-search-dialog"
 import {elementDragType, ribbonInsertionDragType} from "./insertion-menu"
 import type {DomEditorToolbox} from "./toolbox"
 import type {ElementStyleEditor} from "./element-style-editor"
@@ -13708,5 +13709,60 @@ describe("an editor another page embeds (embed-entry.ts)", () => {
     finally {
       history.replaceState(null, "", original)
     }
+  })
+})
+
+describe("media search", () => {
+  it("searches for a placeholder and for the ribbon, and hands the choice to the editor frame", async () => {
+    const editor = new DomEditor()
+    document.body.append(editor)
+    await editor.updateComplete
+    const host = editor as any
+    vi.spyOn(host, "isEditorMessage").mockReturnValue(true)
+    const execute = vi.spyOn(editor, "execute").mockResolvedValue(true)
+    const choice = {id: "openverse:1", kind: "image", title: "Oak", url: "https://media.example/oak.jpg", license: "CC-BY-4.0",
+      sourceUrl: "https://media.example/oak", provider: "Openverse", attribution: "“Oak”, CC-BY-4.0"}
+    const open = vi.spyOn(MediaSearchDialog.prototype, "open").mockResolvedValue(choice as never)
+    try {
+      host.handleEditorMessage(new MessageEvent("message", {data: {type: "editor-media-search-request", id: "request-1", kind: "pdf"}}))
+      expect(open).not.toHaveBeenCalled()
+      host.handleEditorMessage(new MessageEvent("message", {data: {type: "editor-media-search-request", id: "request-1", kind: "image"}}))
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledWith({type: "applyMediaSearchResult", id: "request-1", result: choice}))
+      expect(open).toHaveBeenCalledWith("image")
+      expect(editor.renderRoot.querySelectorAll("media-search-dialog")).toHaveLength(1)
+
+      host.handleRibbonButtonClick(new CustomEvent("ribbon-button-click", {detail: {label: "media-search:video"}}))
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledWith({type: "insertMediaSearchResult", result: choice}))
+      expect(open).toHaveBeenLastCalledWith("video")
+      open.mockResolvedValueOnce(null)
+      execute.mockClear()
+      host.handleRibbonButtonClick(new CustomEvent("ribbon-button-click", {detail: {label: "media-search:audio"}}))
+      await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(3))
+      await Promise.resolve()
+      expect(execute).not.toHaveBeenCalledWith(expect.objectContaining({type: "insertMediaSearchResult"}))
+      expect(editor.renderRoot.querySelectorAll("media-search-dialog")).toHaveLength(1)
+    }
+    finally { editor.remove() }
+  })
+})
+
+describe("AI media search", () => {
+  it("gives the AI media addresses with their credit through a replaceable fetch, and says when the search is unavailable", async () => {
+    const editor = new DomEditor()
+    const host = editor as any
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({result_count: 1, page_count: 1, results: [{
+      id: "a", title: "Oak", url: "https://media.example/oak.jpg", foreign_landing_url: "https://media.example/oak", creator: "Ann",
+      license: "by", license_version: "4.0", width: 800, height: 600,
+    }]}), {headers: {"content-type": "application/json"}})).mockResolvedValueOnce(new Response("{}", {status: 429}))
+    editor.mediaSearchFetch = fetch
+    expect(await host.handleAIDocumentTool({id: "s1", name: "search_media", arguments: {query: "oak", kind: "image"}})).toEqual({
+      status: "ok", page: 1, hasNext: false, total: 1, results: [{url: "https://media.example/oak.jpg", title: "Oak", kind: "image", size: "800×600",
+        license: "CC-BY-4.0", source: "https://media.example/oak", credit: {"data-ww-attribution-type": "attribution", "data-ww-attribution-name": "Ann",
+          "data-ww-license": "CC-BY-4.0", "data-ww-attribution-contact": "https://media.example/oak"}}],
+    })
+    expect(new URL(fetch.mock.calls[0][0]).pathname).toBe("/v1/images/")
+    expect(await host.handleAIDocumentTool({id: "s2", name: "search_media", arguments: {query: "oak", kind: "audio"}}))
+      .toEqual({status: "unavailable", message: expect.stringContaining("too many searches")})
+    await expect(host.handleAIDocumentTool({id: "s3", name: "search_media", arguments: {query: "oak", kind: "pdf"}})).rejects.toThrow(/image, audio or video/)
   })
 })

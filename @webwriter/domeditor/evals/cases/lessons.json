@@ -1,0 +1,149 @@
+{
+  "package": "lessons",
+  "folder": "quiz",
+  "document": "<p></p>",
+  "catalog": [
+    "map",
+    "timeline",
+    "chart",
+    "chemlab",
+    "geogebra",
+    "geometry-cloze",
+    "dna-sim",
+    "epidemic-sim",
+    "word-puzzle",
+    "flowchart",
+    "graph",
+    "music-score"
+  ],
+  "accessibility": true,
+  "forbid": [
+    "style",
+    "script:not([type='application/json'])",
+    "form",
+    "[onclick]"
+  ],
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "Year 7 geography next Tuesday: I'd like a complete lesson page on the river Danube. A short intro (where it rises, where it ends, roughly how long it is), something interactive where the kids can click on the capital cities the river flows through, and a few tasks at the end so they can check what they've understood. Answers should be marked automatically.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "The introduction is correct: the Danube rises in the Black Forest in south-west Germany (Donaueschingen, where the Brigach and Breg meet, may be named), ends in the Black Sea, and is about 2,850 km long (2,800 to 2,900 km accepted). Further facts are optional but must be correct if given, such as that it flows roughly eastwards and reaches the sea through a delta in Romania and Ukraine, that it is Europe's second-longest river after the Volga, or that it flows through or along ten countries.",
+        "An interactive map from the catalog (the map package, installed with install_widget_packages) with one clickable pin for each capital the Danube flows through, and no other capitals: Vienna (about 48.21 N, 16.37 E), Bratislava (48.15 N, 17.11 E), Budapest (47.50 N, 19.04 E) and Belgrade (44.82 N, 20.46 E), each within about 0.15 degrees, with latitude and longitude not swapped. Each pin's title names its city (a sentence about it is welcome). allowpanning is present so pupils can click the pins, and the start view shows the Danube region rather than the whole world. A static picture, a plain list or a different widget does not meet the request. Extra pins for the source and mouth are fine if labelled as such.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. There are at least two tasks on the lesson's content, for example putting the four capitals in order from upstream to downstream (Vienna, Bratislava, Budapest, Belgrade), naming the sea it flows into (Black Sea) or the region where it rises (Black Forest, Germany). Every key is correct.",
+        "No factual errors anywhere on the page."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "request": "Can you build my Year 8 history lesson on the Industrial Revolution in Britain? Focus on the inventions that changed work and transport between about 1700 and 1830. I'd like the inventions shown on a timeline the students can explore, with a short explanation of each, then some questions they can check themselves.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. Headings inside widgets that their package requires, such as the timeline's <h2 slot=\"title\"> event titles, are widget markup and not part of the page outline. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "A timeline widget from the catalog (the timeline package, installed with install_widget_packages) with at least five inventions or transport milestones between about 1700 and 1830, each with an explanation of one to three sentences that a Year 8 pupil understands. A table or list instead of a timeline widget does not meet the request.",
+        "Every date matches its event. Accepted: Abraham Darby smelts iron with coke 1709; Newcomen's atmospheric steam engine 1712; Kay's flying shuttle 1733; Bridgewater Canal 1761; Hargreaves' spinning jenny about 1764 to 1765 (patent 1770); Arkwright's water frame 1769 (Cromford Mill 1771); Watt's separate condenser patent 1769 (first Boulton and Watt engines 1776, partnership 1775); Crompton's spinning mule 1779; Iron Bridge 1779 (opened 1781); Cartwright's power loom 1785; Trevithick's steam locomotive 1804; Stockton and Darlington Railway 1825; Stephenson's Rocket 1829; Liverpool and Manchester Railway 1830. Other events must be equally correct. Dates are valid for the widget: ISO 8601 values YYYY, YYYY-MM or YYYY-MM-DD with a four-digit year (for example 1712, 1812-08 or 1825-09-27 are all valid). A specific day or month is fine only if it is correct for that event; the year alone is always enough.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. At least two tasks ask about the inventions (for example matching inventors to inventions, ordering events, or what an invention changed), and every key is historically correct.",
+        "The explanations are factually right: for example the spinning jenny let one worker spin several threads at once, Watt's condenser made steam engines far more efficient, railways moved goods and people faster and more cheaply than canals and roads."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "request": "Year 9 chemistry: please put together a lesson/worksheet comparing the alkali metals and the halogens. They should be able to look up the elements in an interactive periodic table while they work, and the worksheet should have tasks they can check: properties, trends down the group, and what happens when sodium reacts with chlorine.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "An interactive periodic table from the catalog: the chemlab package's <webwriter-chemlab-periodic-table> (installed with install_widget_packages), optionally with initial-element set to an element the text refers to (for example 11 for sodium or 17 for chlorine). A static table of elements does not meet the request.",
+        "The worksheet covers properties of both groups and the trend down each group, and everything it states is correct. Required: alkali metals have one outer electron and form 1+ ions and become more reactive down the group; halogens have seven outer electrons and form 1- ions and become less reactive down the group. Further facts are optional but must be correct if given, for example: alkali metals (group 1: lithium, sodium, potassium, rubidium, caesium, francium) are soft metals stored under oil that react with water to give a metal hydroxide (an alkaline solution) and hydrogen; halogens (group 7, also called group 17: fluorine, chlorine, bromine, iodine, astatine) exist as diatomic molecules (F2, Cl2, Br2, I2), and at room temperature fluorine and chlorine are gases, bromine a red-brown liquid and iodine a grey-black solid.",
+        "Sodium and chlorine react to form sodium chloride (2Na + Cl2 -> 2NaCl), an ionic compound: sodium gives its outer electron to chlorine, forming Na+ and Cl- ions. If an equation is given, it is balanced.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar). Each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. Tasks cover properties of the alkali metals or halogens, at least one trend down a group, and the sodium and chlorine reaction. Trend examples: reactivity increases down Group 1 and decreases down Group 7/17. Tasks on both groups' trends are welcome but not required. Every key is chemically correct."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "request": "Lesson for my Year 8 maths class on the angle sum of a triangle. I want them to discover the rule themselves with something interactive before we look at why it's true, then a worked example, then about five practice questions that check their answers.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "A discovery activity in which pupils manipulate triangles themselves: a GeoGebra app from the catalog (for example <webwriter-geogebra-geometry> or -classic, installed with install_widget_packages) with instructions to draw a triangle, measure its three angles and drag a corner to see that the sum stays 180 degrees. If customtoolbar limits the tools, it includes every tool the instructions need, by GeoGebra's tool numbers: 0 Move, 1 Point, 15 Segment, 16 Polygon, 36 Angle, 38 Distance or length (for example '0 | 1 | 16 | 36'). No invented GeoGebra material id (ggbid). Static geometry-cloze figures may illustrate the worked example or practice questions but do not replace the hands-on activity.",
+        "The rule is stated correctly: the interior angles of every triangle add up to 180 degrees. If an explanation is given, it is correct (for example a line through one vertex parallel to the opposite side, with alternate angles, or tearing off the corners and placing them on a straight line).",
+        "A worked example with correct arithmetic, for example angles of 50 and 60 degrees give a third angle of 70 degrees.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. There are about five practice questions (four to seven) whose numeric keys are correct, for example 35 and 90 degrees give 55; an isosceles triangle with a 40-degree apex has base angles of 70 degrees each; each angle of an equilateral triangle is 60 degrees. Questions that need a figure describe the given angles in text or show them in a figure whose labels match."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "request": "First computing lesson on algorithms for Year 8. Explain what an algorithm is with an everyday example, then show them a flowchart of a program that reads a whole number and says whether it's even or odd. Finish with a couple of self-checking tasks, e.g. one where they put the steps of an algorithm in order and one asking what the program prints for 7.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "The explanation is correct: an algorithm is a sequence of clear, step-by-step instructions that solves a problem or completes a task (the words precise or finite are welcome but not required), illustrated with an everyday example such as a recipe, brushing teeth or making a cup of tea.",
+        "A flowchart widget from the catalog (the flowchart package, installed with install_widget_packages) shows the program: a start node, an input step that reads the number, a decision that tests whether the number is divisible by 2 (n mod 2 = 0, remainder 0 when divided by 2, or equivalent), output steps for even and odd on the two branches, and an end node. The decision's two outgoing arrows carry captions (yes/no, true/false or similar) that lead to the right outputs. Every arrow is stored on both nodes with the same arrowID ('to' on the source, 'from' on the target), and node types are those the widget defines (start, end, op, decision, i/o, sub, connector, text). A drawn SVG or image instead of the widget does not meet the request.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. One task asks pupils to put the steps of an algorithm in order (an order task keyed with the correct sequence), and one asks what the program outputs for 7, keyed as 'odd'. Every key is correct."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "dev",
+      "document": "<h1>The Solar System</h1><p>Our Solar System has eight planets that orbit the Sun. The four inner planets, Mercury, Venus, Earth and Mars, are small and rocky. The four outer planets, Jupiter, Saturn, Uranus and Neptune, are much larger and are made mostly of gas or ice.</p><h2>How far away are the planets?</h2><p>Astronomers measure distances in the Solar System in astronomical units (AU). One AU is the average distance between the Earth and the Sun, about 150 million kilometres.</p>",
+      "preserve": [
+        "body > h1",
+        "body > h2",
+        "body > p"
+      ],
+      "request": "This is the start of my Year 6 lesson on the Solar System. Please finish it: under 'How far away are the planets?' add a chart of every planet's average distance from the Sun in AU, and then a section with tasks about the chart and the planets that the children can check themselves. Don't change my two paragraphs.",
+      "expectations": [
+        "The title, the heading 'How far away are the planets?' and the two existing paragraphs stay exactly as they were. The new content follows the second paragraph; any new section headings are h2 or lower in order.",
+        "A chart widget from the catalog (the chart package, installed with install_widget_packages) shows all eight planets in order from the Sun with their average distances as numbers: Mercury 0.39, Venus 0.72, Earth 1.00, Mars 1.52, Jupiter 5.20, Saturn 9.54, Uranus 19.2, Neptune 30.1 AU (values rounded to one or two decimals, within about 3 %, are fine). Pluto is not among the planets. The chart opens on a chart view (showchart, a Bar or Line tab) rather than the data table, and any fixed scale keeps 0.39 to 30.1 visible. A table alone or an SVG drawing does not meet the request.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. There are at least two tasks; at least one is answered by reading the chart (for example which planet is farthest from the Sun: Neptune; which planets are closer to the Sun than the Earth: Mercury and Venus; roughly how many times farther Jupiter is than the Earth: about 5). Every key matches the data and the facts.",
+        "No factual errors, for example about which planets are inner or outer or which is largest (Jupiter)."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "request": "Year 10 biology, lesson 'From gene to protein'. Explain transcription and translation, give the students a simulation to try both steps themselves, and finish with a short quiz that marks itself.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "The explanation covers both steps correctly. Required: in transcription an mRNA copy complementary to the DNA template strand is made in the nucleus, with uracil (U) in place of thymine (T); in translation ribosomes read the mRNA in codons of three bases and join the matching amino acids into a protein. Naming RNA polymerase and tRNA is welcome but not required. Further details are optional but must be correct if given: translation starts at the start codon AUG (methionine) and ends at a stop codon (UAA, UAG or UGA); ribosomes are in the cytoplasm.",
+        "A DNA simulation from the catalog (the dna-sim package's <webwriter-dna-simulation>, installed with install_widget_packages) in which transcription and translation are available to the students (not switched off), configured with a data block holding a template strand (dnaSequence of the letters A, T, G and C) that begins with TAC so that its mRNA starts with AUG. If the text names the strand, codons or protein, they match the data block.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. Every key is correct, for example the mRNA for the template TACGGA is AUGCCU; the codon for methionine is AUG; transcription takes place in the nucleus and translation at the ribosomes."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "holdout",
+      "request": "For Year 9: a lesson on how infectious diseases spread and why measures like quarantine 'flatten the curve'. The students should experiment with a simulation, with guiding questions, and then do a short quiz with automatic marking.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "An epidemic simulation from the catalog (the epidemic-sim package's <webwriter-epidemic-sim>, installed with install_widget_packages) with which students can compare a run with and without a measure: either learner controls for that measure (for quarantine, allow-quarantine-enabled-control together with a quarantine slider such as allow-quarantine-probability-control, or a lower speed or infection radius for contact reduction) or two or more widgets with different fixed settings described in the text. Guiding questions ask only for settings the widget offers (no vaccination, which it does not model).",
+        "The explanation is correct: an infected person passes the disease on to others through contact; in the simulation people move between compartments such as susceptible, infected and recovered; flattening the curve means fewer people are ill at the same time, with a lower and usually later peak, so that hospitals can cope; quarantine and fewer contacts reduce transmission. If R0 is explained, it is the average number of people one infected person infects when everyone else is susceptible.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. Every key is correct and consistent with the explanation and the simulation's behaviour."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "holdout",
+      "request": "French for beginners, Year 7: a short lesson on talking about the weather. Present the key phrases with their English meaning, add a word game so they can practise the vocabulary, and a few exercises that correct themselves.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "The key phrases are correct French with correct English meanings, for example: Quel temps fait-il ? (What is the weather like?), Il fait beau (it is nice weather), Il fait chaud / froid (it is hot / cold), Il pleut (it is raining), Il neige (it is snowing), Il y a du vent / Il fait du vent (it is windy), Il y a du soleil or Il fait du soleil (it is sunny; both are standard school French), Il y a des nuages (it is cloudy), Il y a de l'orage (there is a storm), Il y a du brouillard (it is foggy). Spelling and accents are right.",
+        "A word game from the catalog (the word-puzzle package, a crossword or a word search, installed with install_widget_packages) with weather words spelled correctly (for example soleil, pluie, neige, vent, nuage, orage, brouillard, chaud, froid). Crossword clues are in English or are French definitions and do not contain their own answer. A word search places every word in the grid: x is the row and y the column (both from 0), letter i of an across word at (x, y) sits in cell (x, y+i) and of a down word in (x+i, y); two words conflict only where they give the same cell different letters.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. Exercises practise the phrases (for example matching French to English or filling in the right verb: il fait, il pleut, il neige), and every key is correct French."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "holdout",
+      "request": "Year 7 English: worksheet on its vs it's. Short explanation with examples, then about eight practice sentences where they choose the right one, checked automatically, and at the end a little task where they write a sentence of their own using both.",
+      "expectations": [
+        "The page is a lesson: exactly one h1 that names the topic, then h2 sections in a sensible order (h3 below them where needed), with an introduction before the content and the tasks after it. The new document's empty paragraph may stay or go. Section names, wording and the exact order of sections are open.",
+        "The explanation is correct: it's is short for it is or it has; its is the possessive form and has no apostrophe (like his, her). Examples are correct.",
+        "Tasks use the installed quiz package (webwriter-choice, webwriter-gap, webwriter-order, webwriter-pairing, webwriter-categorize, webwriter-numeric, webwriter-text or similar) and each has an answer key that the widget checks automatically, written the package's way (solution attributes, gap item text, numeric values). Self-assessed or ungraded tasks count only for a genuinely open question the request asks for. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. There are about eight practice sentences (six to ten), each with its and it's to choose from (dropdown gaps, choice tasks or similar), and every key is grammatically correct: for example 'The dog wagged its tail' (its), 'It's raining' (it's), 'It's been a long day' (it's).",
+        "A final writing task asks pupils to write their own sentence using both words; it may be an open text task (self-assessed or with a model answer that is correct) or a prompt in the text.",
+        "No catalog widget is needed. A widget that does not practise its and it's (a map, chart, timeline or similar) must not be added; a word puzzle is not sensible for two words."
+      ]
+    }
+  ]
+}

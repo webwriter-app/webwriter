@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs the widget request evaluation: one vitest process per package, a few at a time, then a summary.
 //   node evals/run.mjs --provider claude --model claude-haiku-5-5 [--effort medium] [--repeats 3]
-//     [--split dev|holdout|all] [--packages quiz,chart] [--concurrency 3] [--label baseline]
+//     [--split dev|holdout|all] [--packages quiz,chart] [--concurrency 3] [--label baseline] [--review false]
 // Models whose names match --expensive-models need --allow-expensive.
 import {spawn} from "node:child_process"
 import {mkdir, readdir, readFile, writeFile} from "node:fs/promises"
@@ -17,6 +17,8 @@ const effort = args.effort ?? "medium"
 const repeats = Number(args.repeats ?? 1)
 const split = args.split ?? "all"
 const concurrency = Number(args.concurrency ?? 3)
+// The model checks each change once against the request before it is queued, as in the editor; --review false turns it off.
+const review = args.review !== "false"
 const widgets = resolve(args.widgets ?? process.env.EVAL_WIDGETS_DIR ?? "../../../widgets/submodules")
 if(!model) throw new Error("Choose a model with --model")
 if(new RegExp(args["expensive-models"] ?? "sonnet|terra|opus|sol", "i").test(model) && args["allow-expensive"] !== "true") {
@@ -30,13 +32,13 @@ const runDir = resolve(args["run-dir"] ?? join("evals/runs", `${stamp}-${args.la
 await mkdir(runDir, {recursive: true})
 const runFile = join(runDir, "run.json")
 const previous = JSON.parse(await readFile(runFile, "utf8").catch(() => "null"))
-await writeFile(runFile, JSON.stringify({provider, model, effort, repeats, split, label: args.label, started: previous?.started ?? new Date().toISOString(),
+await writeFile(runFile, JSON.stringify({provider, model, effort, repeats, split, label: args.label, review, started: previous?.started ?? new Date().toISOString(),
   packages: [...new Set([...previous?.packages ?? [], ...packages])]}, undefined, 2))
 
 const runPackage = name => new Promise(done => {
   const child = spawn("npx", ["vitest", "run", "--config", "evals/vitest.config.mjs", "--reporter=dot"], {
     env: {...process.env, EVAL_RUN_DIR: runDir, EVAL_CASES: name, EVAL_PROVIDER: provider, EVAL_MODEL: model, EVAL_EFFORT: effort,
-      EVAL_REPEATS: String(repeats), EVAL_SPLIT: split, EVAL_WIDGETS_DIR: widgets, EVAL_REQUESTS: args.requests ?? ""},
+      EVAL_REPEATS: String(repeats), EVAL_SPLIT: split, EVAL_WIDGETS_DIR: widgets, EVAL_REQUESTS: args.requests ?? "", EVAL_REVIEW: review ? "1" : ""},
     stdio: ["ignore", "pipe", "pipe"],
   })
   let log = ""

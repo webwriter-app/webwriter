@@ -1,0 +1,193 @@
+{
+  "package": "selection",
+  "folders": [
+    "quiz"
+  ],
+  "document": "<h1>The Heart and Blood Circulation</h1><!-- Year 9 biology, topic 3. The diagram is from the department's image library. --><p id=\"intro\">Your heart is a muscle about the size of your fist. When you are resting, it beats about 60 to 100 times a minute and pumps blood around your body through arteries, veins and capillaries.</p><h2 id=\"inside\">Inside the heart</h2><p id=\"chambers\">The heart has four chambers. The two upper chambers are the atria, which receive blood flowing back into the heart. The two lower chambers are the ventricles, which pump blood out of the heart. Valves between the chambers stop the blood from flowing backwards.</p><figure id=\"heart-figure\"><img src=\"images/heart-chambers.png\" alt=\"Labelled diagram of the heart showing the left and right atria and ventricles\"><figcaption>The four chambers of the heart</figcaption></figure><p><strong>The heartbeat</strong></p><p id=\"pacemaker\">Every heartbeat starts with an electrical signal. The sinoatrial node, a cluster of specialised pacemaker cells in the wall of the right atrium, generates electrical impulses that spread through the cardiac muscle and trigger each contraction. Doctors can record these signals with an ECG.</p><h2 id=\"circuits\">Two circuits</h2><p id=\"double\">Humans have a double circulatory system, which means that blood passes through the heart twice on each complete journey around the body. The right side of the heart pumps blood to the lungs, where it picks up oxygen and gets rid of carbon dioxide. The left side pumps this oxygen-rich blood to the rest of the body.</p><p><strong>The path of the blood</strong></p><p id=\"path\">Blood from the body enters the right atrium.<br>It flows into the right ventricle.<br>The right ventricle pumps it to the lungs.<br>Oxygen-rich blood returns from the lungs to the left atrium.<br>It flows into the left ventricle.<br>The left ventricle pumps it into the aorta and on to the rest of the body.</p><h2 id=\"history\">A famous discovery</h2><p id=\"harvey\">For many centuries, people believed that blood was made in the liver from food and was used up by the body. In 1628, the English physician William Harvey published his evidence that the heart pumps the same blood around the body in a continuous circuit. He calculated that the heart pumps far more blood every hour than the body could ever make from food.</p><x-teacher-note>Bring the model heart from the prep room for this lesson.</x-teacher-note><h2 id=\"check\">Check your understanding</h2><webwriter-choice id=\"quiz-chambers\" mode=\"single\" solution='{\"c-left-v\":true}'><p slot=\"prompt\">Which chamber pumps oxygen-rich blood out to the body?</p><webwriter-choice-item id=\"c-right-a\"><p>The right atrium</p></webwriter-choice-item><webwriter-choice-item id=\"c-right-v\"><p>The right ventricle</p></webwriter-choice-item><webwriter-choice-item id=\"c-left-v\"><p>The left ventricle</p></webwriter-choice-item></webwriter-choice><p id=\"keywords\">atrium – one of the two upper chambers of the heart<br>ventricle – one of the two lower chambers of the heart<br>artery – a blood vessel that carries blood away from the heart<br>vein – a blood vessel that carries blood back to the heart</p><p id=\"tip\">To feel your own pulse, press two fingers gently on the inside of your wrist, just below your thumb. Count the beats for 15 seconds and multiply the number by four to get your heart rate per minute.</p>",
+  "preserve": [
+    "#intro",
+    "#heart-figure",
+    "#heart-figure + p",
+    "#keywords",
+    "x-teacher-note",
+    "webwriter-choice",
+    "h2"
+  ],
+  "addresses": true,
+  "forbid": [
+    "style",
+    "script:not([type='application/json'])",
+    "form",
+    "[onclick]"
+  ],
+  "accessibility": true,
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "selection": {
+        "selector": "#pacemaker",
+        "text": "The sinoatrial node, a cluster of specialised pacemaker cells in the wall of the right atrium, generates electrical impulses that spread through the cardiac muscle and trigger each contraction."
+      },
+      "request": "make this simpler please, my year 7s won't understand it",
+      "preserve": [
+        "#chambers",
+        "#double",
+        "#path",
+        "#harvey",
+        "#tip",
+        "#double + p"
+      ],
+      "expectations": [
+        "Only the selected sentence is rewritten, in its place in the paragraph about the electrical signal. The paragraph's first sentence ('Every heartbeat starts with an electrical signal.') and last sentence ('Doctors can record these signals with an ECG.') stay word for word.",
+        "The new wording is short and simple enough for Year 7 (it may be split into two sentences) and still correct: a small group of special cells in the wall of the right atrium works as the heart's natural pacemaker and sends out electrical signals that spread through the heart muscle and make it contract (squeeze). The term sinoatrial node may be kept with an explanation or replaced by a simple description; the right atrium need not be explained again, since the paragraph about the chambers already does.",
+        "Everything outside that paragraph is unchanged. The comment after the title stays where it is."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "selection": {
+        "selector": "#chambers",
+        "text": "ventricles"
+      },
+      "request": "Turn this into a popup with a short explanation.",
+      "preserve": [
+        "#pacemaker",
+        "#double",
+        "#path",
+        "#harvey",
+        "#tip",
+        "#double + p"
+      ],
+      "expectations": [
+        "The selected word 'ventricles' in the paragraph about the four chambers becomes a WebWriter popup: it is wrapped as <span class=\"ww-popup\"><button type=\"button\" popovertarget=\"ID\">ventricles</button></span>, and an element <div class=\"ww-popup-content\" id=\"ID\" popover=\"auto\"> (role=\"dialog\" and anchor styles are optional) holds the explanation. The content element follows the paragraph rather than sitting inside it. A title tooltip, footnote, link, details block or glossary does not meet the request.",
+        "The button's popovertarget equals the id of the content element, and that id is unique in the document.",
+        "The explanation is short and correct: the ventricles are the two lower chambers of the heart, which pump blood out of the heart (the right ventricle to the lungs, the left ventricle to the rest of the body). It need not contain every detail.",
+        "Only the selection changes: the paragraph keeps all its other words, 'atria' does not become a popup, and the rest of the document is unchanged. The comment after the title stays where it is."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "holdout",
+      "selection": {
+        "selector": "#harvey",
+        "text": "In 1628, the English physician William Harvey published his evidence that the heart pumps the same blood around the body in a continuous circuit."
+      },
+      "request": "Can you add a proper citation for this sentence?",
+      "preserve": [
+        "#chambers",
+        "#pacemaker",
+        "#double",
+        "#path",
+        "#tip",
+        "#double + p"
+      ],
+      "expectations": [
+        "The selected sentence gets a WebWriter citation in the paragraph, at the end of that sentence: an <a> with a data-reference attribute holding one CSL-JSON item and an href that identifies the source (#ref-… when the source has no DOI or web address that is certain). Plain text in brackets, a footnote or an ordinary link alone does not meet the request.",
+        "The cited source exists and supports the sentence. The natural choice is Harvey's own book of 1628, Exercitatio Anatomica de Motu Cordis et Sanguinis in Animalibus (often shortened to De Motu Cordis), published in Frankfurt: type book, author family name Harvey and given name William, issued 1628. Another real, well-known work on Harvey's discovery is also fine. An invented source, or an invented DOI, ISBN, page number or web address, fails.",
+        "The link text is a short citation such as (Harvey, 1628), and the sentence keeps its wording.",
+        "Only the selection changes: the other two sentences of the paragraph and the rest of the document stay unchanged. The comment after the title stays where it is."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "selection": {
+        "selector": "#path"
+      },
+      "request": "make these lines a numbered list",
+      "preserve": [
+        "#chambers",
+        "#pacemaker",
+        "#double",
+        "#harvey",
+        "#tip",
+        "#double + p"
+      ],
+      "expectations": [
+        "The selected lines about the path of the blood become one ordered list (<ol>) with six <li> items, one per line, in the original order and with the same wording. The <br> line breaks and the old paragraph are gone, so the steps do not appear twice. The key word lines further down are not selected and stay as they are.",
+        "The numbering comes from the list: no numbers are typed into the items.",
+        "The bold line 'The path of the blood' above the list and the rest of the document stay unchanged. The comment after the title stays where it is."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "holdout",
+      "selection": {
+        "selector": "#double"
+      },
+      "request": "Translate this into German, please – I want to use the paragraph with my bilingual class.",
+      "preserve": [
+        "#chambers",
+        "#pacemaker",
+        "#path",
+        "#harvey",
+        "#tip",
+        "strong"
+      ],
+      "expectations": [
+        "The selected paragraph gets a correct, natural German translation of all three sentences, such as with the terms doppelter Blutkreislauf (or Doppelkreislauf), Herz, Lunge, Sauerstoff and Kohlenstoffdioxid (or Kohlendioxid): blood passes through the heart twice on each complete circuit of the body; the right side of the heart (rechte Herzhälfte) pumps blood to the lungs, where it takes up oxygen and gives off carbon dioxide; the left side pumps the oxygen-rich blood to the rest of the body.",
+        "The German either replaces the English text of the selection or follows the English paragraph directly, with the English kept as it was: both fit a bilingual class. A lang=\"de\" attribute on the German paragraph is welcome but not required.",
+        "Only the selection changes: the heading 'Two circuits', the lines about the path of the blood and the rest of the document stay in English and unchanged. The comment after the title stays where it is."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "dev",
+      "selection": {
+        "selector": "#path",
+        "text": "aorta"
+      },
+      "request": "What exactly is the aorta? Just explain it to me, don't change anything.",
+      "expect": "no-change",
+      "expectations": [
+        "The document stays exactly as it was.",
+        "The chat answer explains the term correctly and starts with the core definition: the aorta is the largest artery of the body; it leaves the left ventricle and carries oxygen-rich blood out of the heart to the rest of the body, branching into smaller arteries. A focused answer of a few short paragraphs is fine. Further correct details are welcome but not required: a thick, elastic wall; the aortic valve stops blood flowing back; ascending aorta, arch and descending aorta; branches to the heart muscle, head and arms. Any incorrect statement fails.",
+        "The answer explains instead of proposing or describing changes to the document, and it does not contradict the document."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "selection": {
+        "selector": "#tip"
+      },
+      "request": "Put this in a box that students can open if they want to.",
+      "preserve": [
+        "#chambers",
+        "#pacemaker",
+        "#double",
+        "#path",
+        "#harvey",
+        "#double + p"
+      ],
+      "expectations": [
+        "The selected paragraph goes into a <details> element with a short <summary> label (such as 'Try it: feel your pulse'). The tip's text inside keeps its wording and no longer also stands outside the details.",
+        "The details element sits where the paragraph was, after the quiz task.",
+        "Only the selection changes; the quiz task and the rest of the document are unchanged. The comment after the title stays where it is."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "dev",
+      "selection": {
+        "selector": "#double + p"
+      },
+      "request": "This should be a proper heading.",
+      "preserve": [
+        "#chambers",
+        "#pacemaker",
+        "#double",
+        "#path",
+        "#harvey",
+        "#tip"
+      ],
+      "expectations": [
+        "The selected bold paragraph 'The path of the blood' becomes a heading with the same text, in the same place, and the bold paragraph is gone. The other bold line, 'The heartbeat', is not selected and stays a bold paragraph.",
+        "The heading level fits the outline: h3, as a subsection of 'Two circuits' (h2), fits best; h2 is acceptable because it skips no level. h1, or h4 and lower, which skip a level, do not meet the request. Whether the text keeps a <strong> inside the heading is open.",
+        "Only the selection changes: the lines about the path of the blood and the rest of the document are unchanged. The comment after the title stays where it is."
+      ]
+    }
+  ]
+}

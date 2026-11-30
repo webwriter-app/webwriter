@@ -1,0 +1,6 @@
+{
+  "url": "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&generator=search&gsrsearch=filetype%3Avideo+Lisbon+S%C3%A3o+Paulo+news+Portuguese+Brazil+Portugal&gsrnamespace=6&gsrlimit=20&gsroffset=0&prop=imageinfo%7Cvideoinfo&iiprop=url%7Cmime%7Csize%7Cextmetadata&iiurlwidth=320&viprop=derivatives&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl%7CObjectName",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": "{\"error\":{\"code\":\"cirrussearch-too-busy-error\",\"info\":\"Search is currently too busy. Please try again later.\",\"docref\":\"See https://commons.wikimedia.org/w/api.php for API usage. Subscribe to the mediawiki-api-announce mailing list at &lt;https://lists.wikimedia.org/postorius/lists/mediawiki-api-announce.lists.wikimedia.org/&gt; for notice of API deprecations and breaking changes.\"},\"servedby\":\"mw-api-ext.eqiad.main-5568b69db8-fzd6v\"}"
+}

@@ -67,6 +67,9 @@ import "./settings-panel"
 import {type SettingsPanel, type SettingsTab} from "./settings-panel"
 import {EditingControls} from "./editing-controls"
 
+/** Searches openly licensed media of a media type (media-search-dialog.ts). */
+const mediaSearchButton = (type: MediaType) => ({label: "Find online", action: `media-search:${type === "picture" || type === "img" ? "image" : type}`, icon: "Search"})
+
 export type LiveLearnerRibbonItem = {
   id: string
   name: string
@@ -2358,6 +2361,8 @@ export class AppRibbon extends EditingControls {
         effort: this.aiEffort,
         messages: this.conversationFor(chatId),
         readOnly: requestsReadOnlyAI(prompt),
+        // The model checks each change once against the request before it is queued (more correct changes for about a third more tokens).
+        review: true,
         toolHandler: async (call, options) => {
           const result = await this.handleAIDocumentTool(call, chatId, options?.signal, options?.progress)
           if((result as {status?: string})?.status === "queued") queuedChange = true
@@ -2897,6 +2902,7 @@ export class AppRibbon extends EditingControls {
         action: `media-capture:${option.mode}`,
         icon: option.label,
       })),
+      mediaSearchButton(type),
     ]
     const compactButtons: RibbonMenuButton[] = [
       groupedButton("Text", "Text", ["Paragraph", "Heading", "List"]),
@@ -3143,6 +3149,7 @@ export class AppRibbon extends EditingControls {
       if(type === "picture" || type === "audio" || type === "video") return {...item, submenu: [
         {label: "Select file", action: `media-file:${type}`, icon: "Select file"},
         ...mediaCaptureOptions(type).map(option => ({label: option.label, action: `media-capture:${option.mode}`, icon: option.label})),
+        mediaSearchButton(type),
       ]}
       return item
     })

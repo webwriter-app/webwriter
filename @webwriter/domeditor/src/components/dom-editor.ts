@@ -127,6 +127,7 @@ import {groupWidgetFileFormats} from "../widget-file-formats"
 import {
   aiEditReviewEvent,
   attachmentConfirmationEvent,
+  mediaSearchRequestEvent,
   editorFrameControlMessage,
   restoreSnapshotTextNodeRuns,
   executeCompleteEvent,
@@ -188,6 +189,9 @@ import {elementStylePropertyNames, paragraphStylePropertyNameSet, type FloatSide
 import "./breadcrumb"
 import "./toolbox"
 import "./ribbon"
+import "./media-search-dialog"
+import type {MediaSearchDialog} from "./media-search-dialog"
+import {mediaSearchAttribution, mediaSearchKinds, mediaSearchLicenses, searchMedia, type MediaSearchKind, type MediaSearchLicense} from "../media-search"
 import type {OpenDocumentMenu} from "./open-document-menu"
 import "./open-document-menu"
 import "./live-session-controls"
@@ -3271,6 +3275,17 @@ export class DomEditor extends LitElement {
     }
   }
 
+  /** The search for openly licensed media (media-search-dialog.ts): the chosen result, or null. */
+  private openMediaSearch(kind: MediaSearchKind) {
+    if(this.previewActive || this.liveSessionActive) return Promise.resolve(null)
+    let dialog = this.renderRoot.querySelector<MediaSearchDialog>("media-search-dialog")
+    if(!dialog) {
+      dialog = document.createElement("media-search-dialog") as MediaSearchDialog
+      this.renderRoot.append(dialog)
+    }
+    return dialog.open(kind)
+  }
+
   private focusEditor(restoreSelection = false) {
     if(this.previewActive || this.previewTransition) return
     if(this.editorOpaque) {
@@ -3749,6 +3764,27 @@ export class DomEditor extends LitElement {
       scope: "Installed, local, and previously discovered catalog packages", catalogLoading: this.packagesLoading}
   }
 
+  /** The fetch that the AI's media searches use; the evaluations replace it. */
+  mediaSearchFetch: typeof globalThis.fetch = (...args) => globalThis.fetch(...args)
+
+  /** Openly licensed media for the AI, with the credit each result needs (media-search.ts). */
+  private async searchAIMedia(args: Record<string, unknown>, signal?: AbortSignal) {
+    const {query, kind, page = 1, license = "any"} = args
+    if(typeof query !== "string" || !mediaSearchKinds.includes(kind as MediaSearchKind)) throw new TypeError("Give a query and a kind: image, audio or video")
+    if(!mediaSearchLicenses.includes(license as MediaSearchLicense)) throw new TypeError("license must be any, modify or public-domain")
+    try {
+      const found = await searchMedia({query, kind: kind as MediaSearchKind, page: Number(page), license: license as MediaSearchLicense}, this.mediaSearchFetch, signal)
+      return {status: "ok", page: found.page, hasNext: found.hasNext, ...found.total !== undefined ? {total: found.total} : {},
+        results: found.results.slice(0, 10).map(result => ({url: result.url, title: result.title, kind: result.kind,
+          ...result.width && result.height ? {size: `${result.width}×${result.height}`} : {}, ...result.duration !== undefined ? {seconds: Math.round(result.duration)} : {},
+          license: result.license, source: result.sourceUrl, credit: mediaSearchAttribution(result)}))}
+    }
+    catch(error) {
+      if(signal?.aborted) throw error
+      return {status: "unavailable", message: error instanceof Error ? error.message : String(error)}
+    }
+  }
+
   private readonly aiDocumentedPackages = new Set<string>()
 
   private aiPackageKey(pkg: Pick<WebWriterPackage, "name" | "version">) {
@@ -4033,12 +4069,18 @@ export class DomEditor extends LitElement {
     if(call.name === "install_widget_packages") return this.installAIWidgetPackages(call, options)
     if(call.name === "inspect_elements") return this.execute({...call.arguments, type: "inspectAIElements"}, options)
     if(call.name === "list_widgets") return this.listAIWidgets(call.arguments)
+    if(call.name === "search_media") return this.searchAIMedia(call.arguments, options.signal)
     if(call.name === "read_widget_documentation") return this.readAIWidgetDocumentation(call.arguments, options)
     if(call.name === "read_current_document") {
       return await this.execute({...call.arguments, type: "readAIDocument"}, options)
     }
     if(call.name === "read_current_selection") {
       return await this.execute({type: "readAISelection"}, options)
+    }
+    if(call.name === "check_document_change") {
+      const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
+      return await this.execute({type: "checkAIOperations", operations: resolved, availableWidgets,
+        selectionIds: Array.isArray(call.arguments.selectionIds) ? call.arguments.selectionIds : []}, options)
     }
     const html = call.arguments.html
     if(typeof html !== "string") throw new TypeError("The document tool did not provide HTML")
@@ -4049,6 +4091,54 @@ export class DomEditor extends LitElement {
       return await this.execute({type: "replaceAISelection", html})
     }
     throw new TypeError(`Unsupported document tool: ${String(call.name)}`)
+  }
+
+  /** A proposal's operations ready for the editor frame: widgets resolved to HTML, checked against their packages. */
+  private async resolveAIProposal(args: Record<string, unknown>, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    const {summary, operations} = args
+    if(typeof summary !== "string" || !Array.isArray(operations) || !operations.length || operations.length > 50) throw new TypeError("Provide a summary and 1–50 focused changes")
+    const resolved: AIChangeOperation[] = []
+    for(const operation of operations as AIChangeOperation[]) {
+      if(!operation || typeof operation !== "object") throw new TypeError("Invalid document operation")
+      if(operation.type !== "insert_widget") { resolved.push(operation); continue }
+      const pkg = this.installedPackages.find(pkg => pkg.members.some(member => member.id === operation.memberId))
+      const member = pkg?.members.find(member => member.id === operation.memberId)
+      const local = pkg && [...this.localPackageManager.records.values()].find(record => record.package.name === pkg.name && record.package.version === pkg.version)
+      if(!pkg || !member?.insertable || local?.error) throw new Error("The requested widget/snippet is unavailable; read list_widgets again")
+      if(!this.aiDocumentedPackages.has(`${pkg.name}@${pkg.version}/${local?.revision ?? "published"}`)) throw new Error("Read the widget package README before inserting it")
+      let html: string
+      if(member.kind === "snippet") html = await this.packageRegistry.fetchSnippet(member, this.documentLanguage)
+      else {
+        if(!member.tagName || !(this.editorOpaque ? this.registeredWidgetTags.has(member.tagName)
+          : this.editorWindow?.customElements.get(member.tagName))) throw new Error("The widget has not registered in the editor")
+        const element = getInertDocument().createElement(member.tagName)
+        if(operation.attributes !== undefined && (!operation.attributes || typeof operation.attributes !== "object" || Array.isArray(operation.attributes))) throw new TypeError("Provide widget attributes by name")
+        for(const [name, value] of Object.entries(operation.attributes ?? {})) {
+          if(value !== null && typeof value !== "string") throw new TypeError("Widget attributes must be strings or null")
+          if(value !== null) element.setAttribute(name, value)
+        }
+        if(operation.html !== undefined && typeof operation.html !== "string") throw new TypeError("Widget light DOM must be HTML text")
+        if(operation.html) element.innerHTML = operation.html
+        html = element.outerHTML
+      }
+      resolved.push({type: "insert_html", target: operation.target, position: operation.position, html})
+    }
+    // Recheck readiness after asynchronous snippet resolution and before the
+    // iframe validates targets. Package reloads cannot authorize stale tags.
+    const availableWidgets = this.installedPackages.flatMap(pkg => {
+      const local = [...this.localPackageManager.records.values()].find(record => record.package.name === pkg.name && record.package.version === pkg.version)
+      // Parts a package marks uninsertable (task options, gaps, columns) are
+      // valid inside its widgets, as its documentation and snippets show.
+      return !local?.error && this.aiDocumentedPackages.has(`${pkg.name}@${pkg.version}/${local?.revision ?? "published"}`)
+        ? pkg.members.flatMap(member => member.tagName && (this.editorOpaque
+          ? this.registeredWidgetTags.has(member.tagName) : this.editorWindow?.customElements.get(member.tagName)) ? [member.tagName] : []) : []
+    })
+    signal?.throwIfAborted()
+    // Widget markup that breaks what its package declares comes back to the model to fix first.
+    const problems = await this.aiProposalWidgetProblems(resolved, signal)
+    if(problems.length) throw new Error(`Fix these widget problems, then queue the change again:\n- ${problems.join("\n- ")}`)
+    return {resolved, availableWidgets}
   }
 
   private readonly handleAIEditReview: AIEditReviewHandler = async (action, call, options = {}) => {
@@ -4086,49 +4176,8 @@ export class DomEditor extends LitElement {
     }
 
     if(call.name === "queue_document_change") {
-      options.signal?.throwIfAborted()
-      const {summary, operations} = call.arguments
-      if(typeof summary !== "string" || !Array.isArray(operations) || !operations.length || operations.length > 50) throw new TypeError("Provide a summary and 1–50 focused changes")
-      const resolved: AIChangeOperation[] = []
-      for(const operation of operations as AIChangeOperation[]) {
-        if(!operation || typeof operation !== "object") throw new TypeError("Invalid document operation")
-        if(operation.type !== "insert_widget") { resolved.push(operation); continue }
-        const pkg = this.installedPackages.find(pkg => pkg.members.some(member => member.id === operation.memberId))
-        const member = pkg?.members.find(member => member.id === operation.memberId)
-        const local = pkg && [...this.localPackageManager.records.values()].find(record => record.package.name === pkg.name && record.package.version === pkg.version)
-        if(!pkg || !member?.insertable || local?.error) throw new Error("The requested widget/snippet is unavailable; read list_widgets again")
-        if(!this.aiDocumentedPackages.has(`${pkg.name}@${pkg.version}/${local?.revision ?? "published"}`)) throw new Error("Read the widget package README before inserting it")
-        let html: string
-        if(member.kind === "snippet") html = await this.packageRegistry.fetchSnippet(member, this.documentLanguage)
-        else {
-          if(!member.tagName || !(this.editorOpaque ? this.registeredWidgetTags.has(member.tagName)
-            : this.editorWindow?.customElements.get(member.tagName))) throw new Error("The widget has not registered in the editor")
-          const element = getInertDocument().createElement(member.tagName)
-          if(operation.attributes !== undefined && (!operation.attributes || typeof operation.attributes !== "object" || Array.isArray(operation.attributes))) throw new TypeError("Provide widget attributes by name")
-          for(const [name, value] of Object.entries(operation.attributes ?? {})) {
-            if(value !== null && typeof value !== "string") throw new TypeError("Widget attributes must be strings or null")
-            if(value !== null) element.setAttribute(name, value)
-          }
-          if(operation.html !== undefined && typeof operation.html !== "string") throw new TypeError("Widget light DOM must be HTML text")
-          if(operation.html) element.innerHTML = operation.html
-          html = element.outerHTML
-        }
-        resolved.push({type: "insert_html", target: operation.target, position: operation.position, html})
-      }
-      // Recheck readiness after asynchronous snippet resolution and before the
-      // iframe validates targets. Package reloads cannot authorize stale tags.
-      const availableWidgets = this.installedPackages.flatMap(pkg => {
-        const local = [...this.localPackageManager.records.values()].find(record => record.package.name === pkg.name && record.package.version === pkg.version)
-        // Parts a package marks uninsertable (task options, gaps, columns) are
-        // valid inside its widgets, as its documentation and snippets show.
-        return !local?.error && this.aiDocumentedPackages.has(`${pkg.name}@${pkg.version}/${local?.revision ?? "published"}`)
-          ? pkg.members.flatMap(member => member.tagName && (this.editorOpaque
-            ? this.registeredWidgetTags.has(member.tagName) : this.editorWindow?.customElements.get(member.tagName)) ? [member.tagName] : []) : []
-      })
-      options.signal?.throwIfAborted()
-      // Widget markup that breaks what its package declares comes back to the model to fix first.
-      const problems = await this.aiProposalWidgetProblems(resolved, options.signal)
-      if(problems.length) throw new Error(`Fix these widget problems, then queue the change again:\n- ${problems.join("\n- ")}`)
+      const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
+      const summary = call.arguments.summary as string
       // Packages installed earlier in this turn belong to this proposal from now on.
       const turnInstalls = this.aiTurnInstalls.get(editId.split("/")[0]) ?? []
       const labels = turnInstalls.map(name => this.installedPackages.find(pkg => pkg.name === name)?.label || name)
@@ -6307,6 +6356,16 @@ export class DomEditor extends LitElement {
     }
     if(label?.startsWith("insert-math:")) {
       void this.execute({type: "insertMath", structure: label.slice("insert-math:".length)}).finally(() => this.focusEditor())
+      return
+    }
+    const mediaSearch = label?.startsWith("media-search:") ? label.slice("media-search:".length) as MediaSearchKind : null
+    if(mediaSearch && mediaSearchKinds.includes(mediaSearch)) {
+      // The dialog takes the focus; the result goes where the selection was.
+      if(this.isEditorFocused()) this.saveEditorSelection()
+      void this.openMediaSearch(mediaSearch).then(async result => {
+        this.focusEditor(true)
+        if(result) await this.execute({type: "insertMediaSearchResult", result})
+      })
       return
     }
     if(label === "import-graphic") {
@@ -9486,6 +9545,18 @@ export class DomEditor extends LitElement {
       if(this.isEditorMessage(event) && typeof event.data.detail?.backward === "boolean") {
         this.activeMathKeyboard?.cycleLayout(event.data.detail.backward)
       }
+      return
+    }
+    if(event.data?.type === mediaSearchRequestEvent) {
+      if(!this.isEditorMessage(event)) return
+      const {id, kind} = event.data
+      if(typeof id !== "string" || !mediaSearchKinds.includes(kind)) return
+      const revision = this.frameRevision
+      void this.openMediaSearch(kind).then(async result => {
+        if(!result || !this.isConnected || revision !== this.frameRevision) return
+        await this.execute({type: "applyMediaSearchResult", id, result})
+        this.focusEditor()
+      }).catch(() => { /* The editor frame may have been replaced. */ })
       return
     }
     if(event.data?.type === attachmentConfirmationEvent) {

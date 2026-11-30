@@ -3,8 +3,9 @@
 // judge whether the content is right.
 import {aiWidgetMarkupProblems} from "../../src/ai-widget-checks"
 import {widgetReferenceFromManifest} from "../../src/ai-widget-reference"
+import type {DocumentIssue} from "./document-checks"
 
-export type CheckIssue = {kind: "element" | "attribute" | "value" | "data" | "signal", message: string}
+export type CheckIssue = {kind: "element" | "attribute" | "value" | "data" | "signal" | DocumentIssue["kind"], message: string}
 
 const kindOf = (message: string): CheckIssue["kind"] => /current element/.test(message) ? "element"
   : /has no attribute/.test(message) ? "attribute"

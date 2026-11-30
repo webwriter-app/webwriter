@@ -161,11 +161,13 @@ describe("media ribbon drawer", () => {
       "Select file",
       "Capture screen",
       "Record",
+      "Find online",
     ])
     expect(Array.from(options, option => option.querySelector("svg")?.classList.toString())).toEqual([
       expect.stringContaining("icon-tabler-folder-open"),
       expect.stringContaining("icon-tabler-screen-share"),
       expect.stringContaining("icon-tabler-player-record"),
+      expect.stringContaining("icon-tabler-search"),
     ])
     expect(menu.querySelector("svg")).toBeNull()
     options[1].click()
@@ -204,9 +206,9 @@ describe("media ribbon drawer", () => {
     await (menu as unknown as {updateComplete: Promise<unknown>}).updateComplete
     const options = menu.shadowRoot!.querySelectorAll<HTMLButtonElement>(`[aria-label="${label} options"] .item`)
     expect(Array.from(options, option => option.textContent?.trim())).toEqual([
-      "Select file", "Capture screen", "Record",
+      "Select file", "Capture screen", "Record", "Find online",
     ])
-    for(const [index, action] of [`media-file:${type}`, `media-capture:${screen}`, `media-capture:${record}`].entries()) {
+    for(const [index, action] of [`media-file:${type}`, `media-capture:${screen}`, `media-capture:${record}`, `media-search:${type === "picture" ? "image" : type}`].entries()) {
       options[index].click()
       expect(listener.mock.calls.at(-1)?.[0].detail).toEqual({label: action})
     }

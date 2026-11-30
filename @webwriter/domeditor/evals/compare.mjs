@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Pass rates of evaluation runs by a judge, a paired comparison of two runs, and agreement of two judges.
 //   node evals/compare.mjs <run dir> [<other run dir>] [--judge gpt-6-luna] [--split dev] [--agree opus]
+// A run may be several runs of the same editor joined with "+", such as a baseline run twice: their repeats count together.
 import {readdir, readFile} from "node:fs/promises"
 import {join, basename} from "node:path"
 
@@ -8,8 +9,14 @@ const positional = process.argv.slice(2).filter((arg, index, all) => !arg.starts
 const option = name => { const index = process.argv.indexOf(`--${name}`); return index > 0 ? process.argv[index + 1] : undefined }
 const judge = option("judge") ?? "gpt-6-luna", split = option("split"), agree = option("agree")
 
-/** Each attempt of a run with its verdicts, keyed package/request/repeat. */
-async function attempts(runDir) {
+/** Each attempt of a run (or of runs joined with "+") with its verdicts, keyed package/request/repeat. */
+async function attempts(runDirs) {
+  const result = new Map()
+  for(const [part, runDir] of runDirs.split("+").entries()) for(const [key, attempt] of await runAttempts(runDir)) result.set(`${part}/${key}`, attempt)
+  return result
+}
+
+async function runAttempts(runDir) {
   const result = new Map()
   for(const entry of await readdir(runDir, {withFileTypes: true})) if(entry.isDirectory()) {
     for(const file of await readdir(join(runDir, entry.name))) {

@@ -11,15 +11,16 @@
 type ChatMessage = {role?: unknown, content?: unknown, tool_calls?: unknown, tool_call_id?: unknown, reasoning_items?: unknown}
 type ChatTool = {type?: unknown, function?: {name?: unknown, description?: unknown, parameters?: unknown}}
 
-/** Chat message content as Responses content parts: text and images. */
+/** Chat message content as Responses content parts: text, images and files such as PDFs. */
 function contentParts(content: unknown, role: string) {
   if(typeof content === "string" || content == null) return content ?? ""
   if(!Array.isArray(content)) return String(content)
   const textType = role === "assistant" ? "output_text" : "input_text"
   return content.flatMap((part): Record<string, string>[] => {
     if(!part || typeof part !== "object") return []
-    const {type, text, image_url} = part as {type?: unknown, text?: unknown, image_url?: {url?: unknown} | string}
+    const {type, text, image_url, file} = part as {type?: unknown, text?: unknown, image_url?: {url?: unknown} | string, file?: {filename?: unknown, file_data?: unknown}}
     if(type === "text" && typeof text === "string") return [{type: textType, text}]
+    if(type === "file" && typeof file?.file_data === "string") return [{type: "input_file", filename: String(file.filename ?? "attachment"), file_data: file.file_data}]
     const url = typeof image_url === "string" ? image_url : image_url?.url
     if(type === "image_url" && typeof url === "string") return [{type: "input_image", image_url: url}]
     return []

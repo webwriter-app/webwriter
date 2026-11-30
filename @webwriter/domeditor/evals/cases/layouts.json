@@ -1,0 +1,194 @@
+{
+  "package": "layouts",
+  "folder": "quiz",
+  "document": "<div class=\"ww-slides-viewport\"><section class=\"ww-slide\" id=\"slide-0b6f3c1e-5a2d-4c7e-9a41-2f8e6d1c7b90\"><h1 style=\"position:absolute;left:96px;top:230px;width:1088px;font-size:64px;color:#1d3557\">Our Moon</h1><p style=\"position:absolute;left:100px;top:340px;font-size:28px;color:#457b9d\">Science, Year 5: Earth and space</p></section><section class=\"ww-slide\" id=\"slide-5d2a9e47-81c3-4b6f-a0d2-7e3f9c4b1a65\"><h2 style=\"position:absolute;left:80px;top:56px;width:1120px;font-size:44px;color:#1d3557\">Phases of the Moon</h2><p style=\"position:absolute;left:80px;top:150px;width:540px;font-size:24px;line-height:1.4\">The Moon does not make its own light. We see the part of its sunlit half that faces the Earth.</p><p style=\"position:absolute;left:80px;top:300px;width:540px;font-size:24px;line-height:1.4\">One full cycle of phases takes about 29.5 days.</p><ol style=\"position:absolute;left:700px;top:150px;width:480px;font-size:24px;line-height:1.4\"><li>New moon</li><li>Waxing crescent</li><li>First quarter</li><li>Waxing gibbous</li><li>Full moon</li><li>Waning gibbous</li><li>Last quarter</li><li>Waning crescent</li></ol></section><section class=\"ww-slide\" id=\"slide-a83e1f02-6c4b-4d9a-b7e5-19f0c2d8e374\"><h2 style=\"position:absolute;left:80px;top:56px;width:1120px;font-size:44px;color:#1d3557\">Tides</h2><p style=\"position:absolute;left:80px;top:150px;width:1000px;font-size:24px;line-height:1.4\">The Moon's gravity pulls on the Earth's oceans and makes the water bulge. As the Earth turns, most coasts have two high tides and two low tides about every 24 hours and 50 minutes.</p></section><section class=\"ww-slide\" id=\"slide-c47d0b9e-2f1a-4e83-9c6d-5b8a7e0f3d21\"><h2 style=\"position:absolute;left:80px;top:56px;width:1120px;font-size:44px;color:#1d3557\">Summary</h2><ul style=\"position:absolute;left:80px;top:150px;width:1000px;font-size:24px;line-height:1.4\"><li>The Moon reflects light from the Sun.</li><li>Its phases repeat about every 29.5 days.</li><li>Its gravity causes the tides.</li></ul></section></div>",
+  "body": {
+    "class": "ww-slides"
+  },
+  "forbid": [
+    "style",
+    "script",
+    "form"
+  ],
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "preserve": [
+        "section.ww-slide > :not(nav)"
+      ],
+      "request": "Please add a slide about solar and lunar eclipses to my Moon presentation. It should go after the Tides slide, before the Summary. Keep the text short and in the same style as the others, and put a simple labelled drawing next to it showing how the Sun, Moon and Earth line up in a solar eclipse.",
+      "expectations": [
+        "The document stays a slide deck (body class ww-slides): one div.ww-slides-viewport, and every slide a <section class=\"ww-slide\"> that is a direct child of the viewport. No slide content sits outside a slide, no slide is nested in another, and no second viewport is added. The editor maintains slide ids and the navigation (nav.ww-slides-navigation after the viewport and nav.ww-slide-directions inside each slide) itself: new slides need no id or navigation, and missing, outdated or rewritten navigation (its links or attributes such as contenteditable) is not a fault.",
+        "Exactly one new slide, placed directly after the Tides slide and before the Summary slide, so the order is: Our Moon, Phases of the Moon, Tides, the new eclipse slide, Summary.",
+        "Slide content is placed like the existing slides: the items (heading, paragraphs, lists, widgets) are direct children of their slide and positioned with left and top (and usually width) in px, inside the 1280 x 720 slide, without overlapping each other. The heading looks like the other slide headings (h2, about 44px at the top left); colours and exact positions are open.",
+        "The content is short, covers both kinds of eclipse and is correct for Year 5: in a solar eclipse the Moon passes between the Sun and the Earth (so it blocks the Sun's light or casts its shadow on the Earth; either description is enough); in a lunar eclipse the Earth is between the Sun and the Moon (so the Earth's shadow falls on the Moon; either description is enough). Further details are optional but must be correct if given: solar eclipses happen only at new moon, lunar eclipses only at full moon, the eclipsed Moon can look reddish, and one must never look straight at the Sun.",
+        "A simple drawing beside the text shows a solar eclipse: the Sun, the Moon and the Earth in a line with the Moon between the Sun and the Earth, each labelled (text in the drawing, or a caption that names them unambiguously); sizes and distances need not be to scale, and a shadow is welcome. It is an inline SVG (on its own or in a figure), placed on the slide with left and top (and a width) so that it sits beside the text inside the 1280 x 720 slide without overlapping it. An image with an invented address does not count.",
+        "The other slides keep their content, attributes and order; only the change the teacher asked for is made."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "preserve": [
+        "#slide-0b6f3c1e-5a2d-4c7e-9a41-2f8e6d1c7b90 > :not(nav)",
+        "#slide-a83e1f02-6c4b-4d9a-b7e5-19f0c2d8e374 > :not(nav)",
+        "#slide-c47d0b9e-2f1a-4e83-9c6d-5b8a7e0f3d21 > :not(nav)",
+        "#slide-5d2a9e47-81c3-4b6f-a0d2-7e3f9c4b1a65 > h2",
+        "ol > li"
+      ],
+      "request": "The Phases of the Moon slide is too crowded. Split it: keep the explanation on that slide and move the list of the eight phases onto a new slide straight after it, with its own heading.",
+      "expectations": [
+        "The document stays a slide deck (body class ww-slides): one div.ww-slides-viewport, and every slide a <section class=\"ww-slide\"> that is a direct child of the viewport. No slide content sits outside a slide, no slide is nested in another, and no second viewport is added. The editor maintains slide ids and the navigation (nav.ww-slides-navigation after the viewport and nav.ww-slide-directions inside each slide) itself: new slides need no id or navigation, and missing, outdated or rewritten navigation (its links or attributes such as contenteditable) is not a fault.",
+        "The Phases of the Moon slide keeps its heading and the explanation that the Moon does not make its own light; the list of phases is no longer on it. The sentence about the 29.5-day cycle stays on one of the two slides. Items that stay may be moved or widened to use the freed space.",
+        "A new slide directly after it (before Tides) holds a new heading (for example 'The eight phases') and the same ordered list with the same eight items in the same order: New moon, Waxing crescent, First quarter, Waxing gibbous, Full moon, Waning gibbous, Last quarter, Waning crescent. The list is moved, not retyped differently, and appears only once in the deck.",
+        "Slide content is placed like the existing slides: the items (heading, paragraphs, lists, widgets) are direct children of their slide and positioned with left and top (and usually width) in px, inside the 1280 x 720 slide, without overlapping each other. The heading looks like the other slide headings (h2, about 44px at the top left); colours and exact positions are open.",
+        "The other slides keep their content, attributes and order; only the change the teacher asked for is made. The deck has five slides afterwards."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "holdout",
+      "preserve": [
+        "section.ww-slide > :not(nav)"
+      ],
+      "request": "Two changes to the order, please. I'd like to open with a question to get them thinking, so add a slide straight after the title that just asks 'Why does the Moon seem to change its shape?' in big letters. And move the Tides slide to the very end, after the Summary.",
+      "expectations": [
+        "The document stays a slide deck (body class ww-slides): one div.ww-slides-viewport, and every slide a <section class=\"ww-slide\"> that is a direct child of the viewport. No slide content sits outside a slide, no slide is nested in another, and no second viewport is added. The editor maintains slide ids and the navigation (nav.ww-slides-navigation after the viewport and nav.ww-slide-directions inside each slide) itself: new slides need no id or navigation, and missing, outdated or rewritten navigation (its links or attributes such as contenteditable) is not a fault.",
+        "The order of the slides is: Our Moon, the new question slide, Phases of the Moon, Summary, Tides. There are exactly five slides.",
+        "The new slide shows only the question 'Why does the Moon seem to change its shape?' (a short label such as 'Think about it' is fine, but no answer), in big letters: a heading or paragraph with a font size of at least about 36px, positioned with left and top inside the 1280 x 720 slide, for example centred on it.",
+        "The Tides slide is moved as a whole: its heading and paragraph keep their text and positions, and it appears only once. The other slides keep their content unchanged. No content is lost, duplicated or merged into another slide."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "preserve": [
+        "section.ww-slide > :not(nav)"
+      ],
+      "request": "Add a quiz slide at the very end of the presentation with one multiple-choice question, 'What causes the tides?', four answer options and only one of them right. The children should get feedback when they check their answer.",
+      "expectations": [
+        "The document stays a slide deck (body class ww-slides): one div.ww-slides-viewport, and every slide a <section class=\"ww-slide\"> that is a direct child of the viewport. No slide content sits outside a slide, no slide is nested in another, and no second viewport is added. The editor maintains slide ids and the navigation (nav.ww-slides-navigation after the viewport and nav.ww-slide-directions inside each slide) itself: new slides need no id or navigation, and missing, outdated or rewritten navigation (its links or attributes such as contenteditable) is not a fault.",
+        "One new slide after the Summary slide, so it is the last slide; the other slides keep their order.",
+        "The slide holds a heading and a quiz task from the installed quiz package: a <webwriter-choice> (single choice, or multiple mode with one correct option) whose prompt asks what causes the tides. It has exactly four <webwriter-choice-item> options, each with a unique id, and a solution that marks only the correct option: the Moon's gravity (the gravitational pull of the Moon). The three wrong options are clearly wrong (for example the wind, rain, the Moon's light, fish swimming). Feedback comes from checking the task. Any authored feedback is optional, but it must be factually correct and fit every learner who sees it. A <webwriter-quiz-feedback> appears after checking whatever was chosen, so it explains the answer without saying the learner was right or wrong (no 'That's right!'). feedback-selected texts on single options may call that option right or wrong. Any fact in the feedback is correct; for example, the seasons come from the tilt of the Earth's axis, not from its distance from the Sun.",
+        "Slide content is placed like the existing slides: the items (heading, paragraphs, lists, widgets) are direct children of their slide and positioned with left and top (and usually width) in px, inside the 1280 x 720 slide, without overlapping each other. The heading looks like the other slide headings (h2, about 44px at the top left); colours and exact positions are open.",
+        "The other slides keep their content, attributes and order; only the change the teacher asked for is made."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "document": "<section class=\"ww-board-column\"><h2>To research</h2><article class=\"ww-board-card\"><h3>Hieroglyphs</h3><p>Find out how the writing system worked and who could read it.</p></article><article class=\"ww-board-card\"><h3>The River Nile</h3><p>Why did the yearly flood matter so much for farming?</p></article></section><section class=\"ww-board-column\"><h2>In progress</h2><article class=\"ww-board-card\"><h3>Mummification</h3><p>Group 2 is writing up the steps of making a mummy.</p></article><article class=\"ww-board-card\"><h3>Gods and goddesses</h3><p>Group 4 is making fact cards about Ra, Osiris and Isis.</p></article></section><section class=\"ww-board-column\"><h2>Done</h2><article class=\"ww-board-card\"><h3>Timeline of the pharaohs</h3><p>Group 1 finished a poster from Narmer to Cleopatra.</p></article></section>",
+      "body": {
+        "class": "ww-board"
+      },
+      "preserve": [
+        "article.ww-board-card",
+        "section.ww-board-column > h2"
+      ],
+      "request": "Group 3 has started on two things: they're building a cardboard model of the Great Pyramid of Giza, and they've taken on the River Nile research. Add a card for the model to 'In progress' and move the River Nile card there too.",
+      "expectations": [
+        "The document stays a board (body class ww-board): columns are <section class=\"ww-board-column\"> elements directly in the body, each starting with its h2, and every card is an <article class=\"ww-board-card\"> that is a direct child of a column. A paragraph or heading put straight into a column, or a card outside a column, does not count as a card.",
+        "The 'In progress' column gains a new card, after its heading, with a short title such as 'Great Pyramid model' (h3, like the other cards) and a sentence saying that Group 3 is building a cardboard model of the Great Pyramid of Giza.",
+        "The existing River Nile card is moved from 'To research' to 'In progress' and appears only once; its title and text are unchanged (mentioning Group 3 on the new card is enough). 'To research' keeps only the Hieroglyphs card. The order of cards within 'In progress' is open.",
+        "All columns, headings and the other cards stay exactly as they were. No new column is added."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "holdout",
+      "document": "<section class=\"ww-board-column\"><h2>To research</h2><article class=\"ww-board-card\"><h3>Hieroglyphs</h3><p>Find out how the writing system worked and who could read it.</p></article><article class=\"ww-board-card\"><h3>The River Nile</h3><p>Why did the yearly flood matter so much for farming?</p></article></section><section class=\"ww-board-column\"><h2>In progress</h2><article class=\"ww-board-card\"><h3>Mummification</h3><p>Group 2 is writing up the steps of making a mummy.</p></article><article class=\"ww-board-card\"><h3>Gods and goddesses</h3><p>Group 4 is making fact cards about Ra, Osiris and Isis.</p></article></section><section class=\"ww-board-column\"><h2>Done</h2><article class=\"ww-board-card\"><h3>Timeline of the pharaohs</h3><p>Group 1 finished a poster from Narmer to Cleopatra.</p></article></section>",
+      "body": {
+        "class": "ww-board"
+      },
+      "preserve": [
+        "article.ww-board-card h3",
+        "section.ww-board-column > h2"
+      ],
+      "request": "The mummification card is finished. Please move it to Done and change its text so it says Group 2 has finished writing up the steps of making a mummy.",
+      "expectations": [
+        "The document stays a board (body class ww-board): columns are <section class=\"ww-board-column\"> elements directly in the body, each starting with its h2, and every card is an <article class=\"ww-board-card\"> that is a direct child of a column. A paragraph or heading put straight into a column, or a card outside a column, does not count as a card.",
+        "The Mummification card is now in the Done column (before or after the timeline card) and no longer in 'In progress'; it appears only once, as the same kind of card.",
+        "The card keeps its title 'Mummification', and its text now says that Group 2 has finished (or has written up) the steps of making a mummy; the old wording 'is writing up' is gone.",
+        "All other cards and columns stay exactly as they were."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "document": "<section class=\"ww-board-column\"><h2>To research</h2><article class=\"ww-board-card\"><h3>Hieroglyphs</h3><p>Find out how the writing system worked and who could read it.</p></article><article class=\"ww-board-card\"><h3>The River Nile</h3><p>Why did the yearly flood matter so much for farming?</p></article></section><section class=\"ww-board-column\"><h2>In progress</h2><article class=\"ww-board-card\"><h3>Mummification</h3><p>Group 2 is writing up the steps of making a mummy.</p></article><article class=\"ww-board-card\"><h3>Gods and goddesses</h3><p>Group 4 is making fact cards about Ra, Osiris and Isis.</p></article></section><section class=\"ww-board-column\"><h2>Done</h2><article class=\"ww-board-card\"><h3>Timeline of the pharaohs</h3><p>Group 1 finished a poster from Narmer to Cleopatra.</p></article></section>",
+      "body": {
+        "class": "ww-board"
+      },
+      "preserve": [
+        "article.ww-board-card",
+        "section.ww-board-column > h2"
+      ],
+      "request": "Please add a new column called 'Questions' between 'In progress' and 'Done', with two cards for questions my class asked: 'How long did it take to build the Great Pyramid?' and 'Why did the Egyptians mummify cats?'. Put a short answer under each question.",
+      "expectations": [
+        "The document stays a board (body class ww-board): columns are <section class=\"ww-board-column\"> elements directly in the body, each starting with its h2, and every card is an <article class=\"ww-board-card\"> that is a direct child of a column. A paragraph or heading put straight into a column, or a card outside a column, does not count as a card.",
+        "A new column with the h2 'Questions' sits between the 'In progress' and 'Done' columns, so the column order is: To research, In progress, Questions, Done.",
+        "It holds two cards, each with one of the questions (as its title or first line) and a short answer below it. The answers are correct: the Great Pyramid of Giza took roughly 20 years to build (around 2560 BC, for the pharaoh Khufu); cats were sacred animals linked to the goddess Bastet, and many were mummified as offerings to her. Mentioning that some were also mummified as beloved pets is welcome but not required.",
+        "All other columns and cards stay exactly as they were."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "dev",
+      "document": "<h1 style=\"position:absolute;left:420px;top:40px;font-size:36px\">Renewable energy</h1><section style=\"position:absolute;left:80px;top:140px;width:260px;padding:16px;border-radius:8px;background:#fff4c2;border:1px solid #e6d58f\"><h2 style=\"margin:0 0 8px;font-size:22px\">Solar</h2><p style=\"margin:0\">Solar panels turn sunlight directly into electricity.</p></section><section style=\"position:absolute;left:420px;top:140px;width:260px;padding:16px;border-radius:8px;background:#dceefb;border:1px solid #a9cbe6\"><h2 style=\"margin:0 0 8px;font-size:22px\">Wind</h2><p style=\"margin:0\">Wind turbines use moving air to turn a generator.</p></section><section style=\"position:absolute;left:760px;top:140px;width:260px;padding:16px;border-radius:8px;background:#d9f2e3;border:1px solid #9fd3b4\"><h2 style=\"margin:0 0 8px;font-size:22px\">Hydro</h2><p style=\"margin:0\">Water flowing through a dam turns turbines that drive generators.</p></section><p style=\"position:absolute;left:80px;top:480px;width:600px\">Renewable energy sources will not run out, and they release little or no carbon dioxide while they produce electricity.</p>",
+      "body": {
+        "class": "ww-canvas"
+      },
+      "preserve": [
+        "body > *"
+      ],
+      "request": "Under each of the three boxes, put a sticky note with one disadvantage of that energy source, so the class can compare them.",
+      "expectations": [
+        "The document stays a canvas (body class ww-canvas), with every item a direct child of the body positioned by left and top in px (position:absolute comes from the layout and may also be written inline). Canvas items approximately cover: title 'Renewable energy' x 420-720, y 40-85; Solar box x 80-374, Wind box x 420-714 and Hydro box x 760-1054, each from y 140 down to about 245-275 (measured in a browser: 256 with 16px text and line-height 1.5; the height depends on the theme font); bottom paragraph x 80-680, top 480 (its text starts lower because of its margin), bottom about 530-555.",
+        "Three new items, each a direct child of the body (not inside a box), one under each box: each note's top is below its box (from about 250 px) and within about 100 px of it, and it lines up with its own box horizontally (its left edge within about 40 px of the box's left edge, or centred under the box). The notes overlap neither each other nor the boxes, the title or the bottom paragraph (which starts at y 480), so each note is at most about 290 px wide and ends above y 480.",
+        "Each note names one correct disadvantage of its own source. Solar: no electricity at night and less on cloudy days, or panels take up space or are costly to make. Wind: little or no electricity when the wind is weak (or too strong), or noise, the look of the landscape, harm to birds. Hydro: dams flood valleys and destroy habitats or homes, need a suitable river, are expensive to build, or block fish. A disadvantage under the wrong box does not count.",
+        "They look like sticky notes: a background colour (or a border) that sets them apart from plain text, with readable dark text. Element type (aside, paragraph or box), size and colour are open.",
+        "All existing canvas items stay exactly as they were."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "dev",
+      "document": "<h1 style=\"position:absolute;left:420px;top:40px;font-size:36px\">Renewable energy</h1><section style=\"position:absolute;left:80px;top:140px;width:260px;padding:16px;border-radius:8px;background:#fff4c2;border:1px solid #e6d58f\"><h2 style=\"margin:0 0 8px;font-size:22px\">Solar</h2><p style=\"margin:0\">Solar panels turn sunlight directly into electricity.</p></section><section style=\"position:absolute;left:420px;top:140px;width:260px;padding:16px;border-radius:8px;background:#dceefb;border:1px solid #a9cbe6\"><h2 style=\"margin:0 0 8px;font-size:22px\">Wind</h2><p style=\"margin:0\">Wind turbines use moving air to turn a generator.</p></section><section style=\"position:absolute;left:760px;top:140px;width:260px;padding:16px;border-radius:8px;background:#d9f2e3;border:1px solid #9fd3b4\"><h2 style=\"margin:0 0 8px;font-size:22px\">Hydro</h2><p style=\"margin:0\">Water flowing through a dam turns turbines that drive generators.</p></section><p style=\"position:absolute;left:80px;top:480px;width:600px\">Renewable energy sources will not run out, and they release little or no carbon dioxide while they produce electricity.</p>",
+      "body": {
+        "class": "ww-canvas"
+      },
+      "preserve": [
+        "body > h1",
+        "body > section"
+      ],
+      "request": "The sentence at the bottom is too far away from the boxes. Move it up so it sits just under the three boxes, centred beneath them.",
+      "expectations": [
+        "The document stays a canvas (body class ww-canvas), with every item a direct child of the body positioned by left and top in px (position:absolute comes from the layout and may also be written inline). Canvas items approximately cover: title 'Renewable energy' x 420-720, y 40-85; Solar box x 80-374, Wind box x 420-714 and Hydro box x 760-1054, each from y 140 down to about 245-275 (measured in a browser: 256 with 16px text and line-height 1.5; the height depends on the theme font); bottom paragraph x 80-680, top 480 (its text starts lower because of its margin), bottom about 530-555.",
+        "The existing bottom paragraph is moved, not copied: there is still exactly one such paragraph, with the same text, and it remains a direct child of the body.",
+        "Its new position is just under the boxes: its top is between about 250 and 360 px, so it no longer sits at 480 and sits below the boxes' bottoms. It is roughly centred under the row of boxes, which spans x 80 to 1054 (centre about 567): its own centre lies within about 60 px of that, for example left about 267 px with its width of 600 px. Changing its width is fine if it stays centred and readable.",
+        "The title and the three boxes stay exactly as they were. Only the paragraph's placement (left, top and optionally width) changes."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "holdout",
+      "document": "<h1 style=\"position:absolute;left:420px;top:40px;font-size:36px\">Renewable energy</h1><section style=\"position:absolute;left:80px;top:140px;width:260px;padding:16px;border-radius:8px;background:#fff4c2;border:1px solid #e6d58f\"><h2 style=\"margin:0 0 8px;font-size:22px\">Solar</h2><p style=\"margin:0\">Solar panels turn sunlight directly into electricity.</p></section><section style=\"position:absolute;left:420px;top:140px;width:260px;padding:16px;border-radius:8px;background:#dceefb;border:1px solid #a9cbe6\"><h2 style=\"margin:0 0 8px;font-size:22px\">Wind</h2><p style=\"margin:0\">Wind turbines use moving air to turn a generator.</p></section><section style=\"position:absolute;left:760px;top:140px;width:260px;padding:16px;border-radius:8px;background:#d9f2e3;border:1px solid #9fd3b4\"><h2 style=\"margin:0 0 8px;font-size:22px\">Hydro</h2><p style=\"margin:0\">Water flowing through a dam turns turbines that drive generators.</p></section><p style=\"position:absolute;left:80px;top:480px;width:600px\">Renewable energy sources will not run out, and they release little or no carbon dioxide while they produce electricity.</p>",
+      "body": {
+        "class": "ww-canvas"
+      },
+      "preserve": [
+        "body > h1",
+        "body > section > *"
+      ],
+      "request": "Please rearrange the canvas: stack the Solar, Wind and Hydro boxes in one column on the left, one under the other with a small gap between them, and move the sentence from the bottom to the right of that column, level with the Wind box. The title can stay where it is.",
+      "expectations": [
+        "The document stays a canvas (body class ww-canvas), with every item a direct child of the body positioned by left and top in px (position:absolute comes from the layout and may also be written inline). Canvas items approximately cover: title 'Renewable energy' x 420-720, y 40-85; Solar box x 80-374, Wind box x 420-714 and Hydro box x 760-1054, each from y 140 down to about 245-275 (measured in a browser: 256 with 16px text and line-height 1.5; the height depends on the theme font); bottom paragraph x 80-680, top 480 (its text starts lower because of its margin), bottom about 530-555.",
+        "The three existing boxes are moved, not recreated: their content and look stay the same and only their placement (left and top) changes. They share the same left edge (about 80 px, or another value at the left of the canvas), in the order Solar, Wind, Hydro from top to bottom, with Solar's top at about 140 px or a little lower.",
+        "The boxes do not overlap and the gaps between them are small: each box is about 105 to 135 px tall depending on the font (116 px with 16px text and line-height 1.5), so consecutive tops differ by at least the box height (about 116 px; a little less only if the text clearly still fits) and by at most about 200 px.",
+        "The sentence is the same paragraph with the same text, moved to the right of the column (its left edge at or beyond the boxes' right edge, which is the boxes' left plus about 294 px including padding and border; a visible gap is welcome) with its top within about 60 px of the Wind box's top. It overlaps neither the boxes nor the title, and its width may change.",
+        "The title stays exactly where it was, and nothing is added or removed."
+      ]
+    }
+  ]
+}

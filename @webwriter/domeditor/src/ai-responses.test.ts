@@ -2,13 +2,13 @@ import {describe, expect, it} from "vitest"
 import {chatCompletionFromResponse, responsesRequest} from "./ai-responses"
 
 describe("OpenAI Responses as chat completions", () => {
-  it("sends the conversation, tools and reasoning effort as a Responses request that OpenAI does not store", () => {
+  it("sends the conversation with images and files, tools and reasoning effort as a Responses request that OpenAI does not store", () => {
     expect(responsesRequest({
       model: "gpt-6-luna", tool_choice: "auto", reasoning_effort: "medium", stream: true,
       tools: [{type: "function", function: {name: "read_current_document", description: "Read.", parameters: {type: "object"}}}],
       messages: [
         {role: "system", content: "Contract"},
-        {role: "user", content: [{type: "text", text: "Add a quiz"}, {type: "image_url", image_url: {url: "data:image/png;base64,AAA"}}]},
+        {role: "user", content: [{type: "text", text: "Add a quiz"}, {type: "image_url", image_url: {url: "data:image/png;base64,AAA"}}, {type: "file", file: {filename: "notes.pdf", file_data: "data:application/pdf;base64,JVBE"}}]},
         {role: "assistant", content: null, reasoning_items: [{type: "reasoning", id: "rs-1", summary: [], encrypted_content: "opaque"}], tool_calls: [{id: "call-1", type: "function", function: {name: "read_current_document", arguments: "{}"}}]},
         {role: "tool", tool_call_id: "call-1", content: "{\"target\":\"t1\"}"},
       ],
@@ -17,7 +17,7 @@ describe("OpenAI Responses as chat completions", () => {
       tools: [{type: "function", name: "read_current_document", description: "Read.", parameters: {type: "object"}}],
       input: [
         {role: "system", content: "Contract"},
-        {role: "user", content: [{type: "input_text", text: "Add a quiz"}, {type: "input_image", image_url: "data:image/png;base64,AAA"}]},
+        {role: "user", content: [{type: "input_text", text: "Add a quiz"}, {type: "input_image", image_url: "data:image/png;base64,AAA"}, {type: "input_file", filename: "notes.pdf", file_data: "data:application/pdf;base64,JVBE"}]},
         {type: "reasoning", id: "rs-1", summary: [], encrypted_content: "opaque"},
         {type: "function_call", call_id: "call-1", name: "read_current_document", arguments: "{}"},
         {type: "function_call_output", call_id: "call-1", output: "{\"target\":\"t1\"}"},

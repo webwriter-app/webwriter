@@ -10,6 +10,7 @@ import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
 import {validateAIFragmentStructure} from "../ai-content"
 import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty} from "../ai-authoring"
+import {aiChangeFindings} from "../ai-change-checks"
 
 const maximumAIHTMLLength = 1_000_000
 const aiOnlyAttributes = new Set(["contenteditable", "spellcheck", "data-webwriter-editor-only"])
@@ -98,6 +99,19 @@ export class StateFeature extends EditorFeature {
     }
   }
 
+  /** Selected text the author left in the document, so that a request about "this" is read as being about it. */
+  private aiSelectionOverview() {
+    const selection = document.getSelection()
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined
+    if(!range || range.collapsed || !document.body.contains(range.commonAncestorContainer)) return {}
+    const text = range.toString().replace(/\s+/g, " ").trim()
+    if(!text) return {}
+    return {selectedText: {
+      text: text.length > 300 ? `${text.slice(0, 299)}…` : text,
+      note: "The author selected this before asking. A request about this, these lines, the selection or the marked text means it: read it with read_current_selection and change only it.",
+    }}
+  }
+
   private readAIDocument(options: AIReadDocumentOptions) {
     if(options.mode !== undefined && !["html", "outline"].includes(options.mode)) throw new TypeError("Unknown document read mode")
     if(options.includeHead !== undefined && typeof options.includeHead !== "boolean") throw new TypeError("includeHead must be boolean")
@@ -109,10 +123,13 @@ export class StateFeature extends EditorFeature {
     const children = node instanceof Element && atomicEditingContainer(node, this.editor.schema) === node ? [] : Array.from(node.childNodes)
     const total = outline ? children.length : html.length
     const nextOffset = offset + limit < total ? offset + limit : undefined
+    // The language that content in this document is written in, which the authoring guide asks for.
+    const language = document.documentElement.getAttribute("lang")?.trim()
     return {
       target: this.aiTarget(node, !outline && offset === 0 && nextOffset === undefined),
       nodeType: node.nodeType, tagName: node instanceof Element ? node.localName : null,
       htmlScope: node === document.body ? "contents" : "node",
+      ...(language ? {language} : {}),
       ...(outline ? {nodes: children.slice(offset, offset + limit).map(child => this.aiNodeInfo(child))}
         : {html: html.slice(offset, offset + limit), text: (node.textContent ?? "").slice(offset, offset + limit)}),
       offset, total, nextOffset, truncated: offset > 0 || nextOffset !== undefined,
@@ -171,23 +188,30 @@ export class StateFeature extends EditorFeature {
     const existing = cloneRangeContents(range)
     this.editor.clearEditingArtifacts(existing)
     const retainedElements = Array.from(existing.querySelectorAll("*"))
-    if(stripActiveContent(fragment, {allowIframes: true, removeClass: name => name.startsWith("◆"), removeAttribute: attr => aiOnlyAttributes.has(attr.name.toLowerCase())})) {
-      throw new Error("The proposed HTML contains unsupported active content or editor attributes; remove them and retry")
+    const removedItems: string[] = []
+    if(stripActiveContent(fragment, {allowIframes: true, removeClass: name => name.startsWith("◆"), removeAttribute: attr => aiOnlyAttributes.has(attr.name.toLowerCase()), onRemove: item => removedItems.push(item)})) {
+      const items = [...new Set(removedItems)]
+      throw new Error(`The proposed HTML contains unsupported active content or editor attributes: ${items.slice(0, 6).join(", ")}${items.length > 6 ? ", …" : ""}. Remove them and retry`)
     }
-    const visit = (root: ParentNode, widgetContract = false) => {
+    // A paragraph, heading or caption holds only text and inline elements; blocks inside it would break apart.
+    const phrasingHost = context.closest("p, h1, h2, h3, h4, h5, h6, pre, dt")
+    const block = phrasingHost && fragment.querySelector("p, div, section, article, aside, header, footer, nav, main, ul, ol, table, figure, blockquote, details, pre, hr, h1, h2, h3, h4, h5, h6")
+    if(phrasingHost && block) throw new Error(`<${block.localName}> cannot go inside <${phrasingHost.localName}>, which holds only text and inline elements. To turn the content into a list, heading or other block, replace the whole <${phrasingHost.localName}> with replace_html`)
+    // Inside <math> everything is MathML, also where a parser left it in the HTML namespace.
+    const visit = (root: ParentNode, widgetContract = false, mathContent = false) => {
       for(const element of Array.from(root.children)) {
         const existingIndex = retainedElements.findIndex(authored => authored.isEqualNode(element))
         if(existingIndex >= 0) retainedElements.splice(existingIndex, 1)
-        else if(element.namespaceURI === "http://www.w3.org/1999/xhtml") {
+        else if(element.namespaceURI === "http://www.w3.org/1999/xhtml" && !mathContent) {
           if(element.hasAttribute("is")) throw new Error("Customized built-in elements are not available for AI insertion")
           if(element.localName.includes("-")) {
-            if(!availableWidgets.includes(element.localName) || !customElements.get(element.localName)) throw new Error(`Widget ${element.localName} is unavailable or undocumented; read list_widgets and its README, or use native HTML`)
+            if(!availableWidgets.includes(element.localName) || !customElements.get(element.localName)) throw new Error(`Widget ${element.localName} is unavailable or undocumented in this turn; read its package with read_widget_reference first (list_widgets finds the package), or use native HTML`)
           }
           else if(!widgetContract && !aiHTMLInsertion(element.localName) && !aiPopupToggle(element)) throw new Error(`AI insertion of <${element.localName}> is unavailable; read editor capabilities and choose a supported element`)
         }
         const publicContent = widgetContract || availableWidgets.includes(element.localName)
         if(element.localName === "template") visit((element as HTMLTemplateElement).content, publicContent)
-        else visit(element, publicContent)
+        else visit(element, publicContent, mathContent || element.localName === "math")
       }
     }
     visit(fragment)
@@ -205,7 +229,9 @@ export class StateFeature extends EditorFeature {
     const targets = new Set<Node>()
     const resolve = (id: string) => {
       const node = this.resolveAITarget(id, true)
-      if([...invalidated].some(previous => previous === node || previous.contains(node))) throw new Error("Operations overlap a removed/replaced target; combine the changes into one operation")
+      if([...invalidated].some(previous => previous === node || previous.contains(node))) {
+        throw new Error(`Operations overlap: one targets <${node.nodeName.toLowerCase()}>, which an earlier operation of this batch replaces, removes or moves (or it lies inside that element). Make one operation that writes that element's final HTML instead`)
+      }
       targets.add(node)
       return node
     }
@@ -242,7 +268,7 @@ export class StateFeature extends EditorFeature {
       if(operation.type === "set_attributes") {
         if(!(target instanceof Element) || !operation.attributes || typeof operation.attributes !== "object" || Array.isArray(operation.attributes)) throw new TypeError("Provide an element and authored attributes")
         const clone = cloneInert(target)
-        if(target.localName.includes("-") && !availableWidgets.includes(target.localName)) throw new Error("Read this widget's README before configuring it")
+        if(target.localName.includes("-") && !availableWidgets.includes(target.localName)) throw new Error("Read this widget's package with read_widget_reference before configuring it")
         for(const [name, value] of Object.entries(operation.attributes)) {
           if(value !== null && typeof value !== "string" || name === "style") throw new TypeError("Use strings/null for attributes and set_styles for CSS")
           this.editor.features.manipulation.setAuthoredElementAttribute(clone, name, value)
@@ -251,7 +277,7 @@ export class StateFeature extends EditorFeature {
       }
       if(operation.type === "set_styles") {
         if(!(target instanceof Element)) throw new TypeError("Styles need an element target")
-        if(target.localName.includes("-") && !availableWidgets.includes(target.localName)) throw new Error("Read this widget's README before configuring it")
+        if(target.localName.includes("-") && !availableWidgets.includes(target.localName)) throw new Error("Read this widget's package with read_widget_reference before configuring it")
         const styles = operation.styles
         const entries = this.editor.features.manipulation.validateElementStyles(styles)
         const used = authoredVocabulary(document.body).properties
@@ -648,11 +674,13 @@ export class StateFeature extends EditorFeature {
   private previewAIChange(editId: string, summary: string, apply: () => {scope: "document" | "selection" | "operations", removedUnsafeItems: number, nodes: Node[]}) {
     if(this.activeAIEditId) throw new Error("Another AI document change is already awaiting review")
     if(this.editor.isEditingLocked) throw new Error("The editor is currently locked")
-    const before = this.editor.toHTML(true)
+    // Document-wide styles live on the body or the root element, outside the body's content.
+    const documentState = () => `${document.documentElement.getAttribute("style") ?? ""}\n${document.body.getAttribute("style") ?? ""}\n${document.body.className}\n${this.editor.toHTML(true)}`
+    const before = documentState()
     const preview = this.editor.doc.beginDOMPreview()
     try {
       const replacement = apply()
-      if(this.editor.toHTML(true) === before) throw new Error("The proposal does not change the document")
+      if(documentState() === before) throw new Error("The proposal does not change the document")
       this.markAIEdit(editId, replacement.nodes, document.body)
       this.aiPreview = preview
       this.aiEditResults.set(editId, {scope: replacement.scope, removedUnsafeItems: replacement.removedUnsafeItems})
@@ -694,6 +722,15 @@ export class StateFeature extends EditorFeature {
       const apply = this.prepareAIOperations(operations, availableWidgets)
       return this.previewAIChange(editId, summary, apply)
     },
+    /** Validates operations as a preview would, without applying them, and reports what they change besides adding content. */
+    checkAIOperations: ({operations, availableWidgets = [], selectionIds = []}: {type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[]}) => {
+      this.prepareAIOperations(operations, availableWidgets)
+      // The latest selected text read in this turn, if it is still in place, is what the request is about.
+      const selection = (Array.isArray(selectionIds) ? selectionIds : []).map(id => this.aiRanges.get(id)?.range)
+        .filter((range): range is Range => Boolean(range && !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected)).at(-1)
+      const changes = operations.map(operation => ({...operation, target: "target" in operation && typeof operation.target === "string" ? this.resolveAITarget(operation.target) : undefined}))
+      return {status: "checked", findings: aiChangeFindings(document.body, changes, selection)}
+    },
     snapshotState: async ({}: {type: "snapshotState"}) => {
       const assets = await this.editor.snapshotMediaAssets(document, true)
       const snapshot = this.editor.doc.snapshot()
@@ -712,8 +749,9 @@ export class StateFeature extends EditorFeature {
         ...(topic === "overview" ? {
           topics: ["elements", "styles"],
           proposalTool: "queue_document_change",
-          restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read README before configuring hosts", "Head writes are unavailable", "Do not add unsupported active content"],
+          restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read the package with read_widget_reference before configuring hosts", "Head writes are unavailable", "Do not add unsupported active content"],
           authoring: aiAuthoringGuide(),
+          ...this.aiSelectionOverview(),
         } : {}),
         ...(topic === "elements" ? {elements: Object.fromEntries(Object.entries(htmlElementCapabilities).map(([tag, capability]) => [tag, {
           ...capability,

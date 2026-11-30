@@ -117,6 +117,13 @@ The rule is to set nothing that authors cannot set themselves. Before a proposal
 
 `queue_document_change` takes an optional `nextPrompt`: one short request the author might send next. After the author accepts the change, the chat shows it as a chip. The chat also offers prompts that apply to the whole document (design, media, interactivity, structure, language, summary), in an empty chat and from the composer. A chip fills the composer; the author sends it.
 
+## 8. Find openly licensed media
+
+Authors and the AI can search for openly licensed media (`src/media-search.ts`). Images and audio come from Openverse; video comes from Wikimedia Commons, which Openverse does not cover. Neither needs a key. Anonymous Openverse use is limited to 100 searches a minute and 1,000 a day per network, which a school sharing one address can reach.
+
+- **Authors:** Start → Elements → Find media, and the Find online button in the placeholder of an empty image, audio or video, open a paginated search in the application window (`media-search-dialog.ts`). The chosen result becomes the media's source, with a first alt text (images) or a poster (video). Its credit goes into WebWriter's attribution attributes on the top-level item, when the media stands alone there.
+- **AI:** the read tool `search_media` returns file addresses with the credit attributes to set. The authoring guide allows media addresses only from the document, attachments, the request, or `search_media`.
+
 ## Delivery order and verification
 
 1. **Completion and review:** enforce queued-change success, immediate concise summary, idempotence, separate pending-review lifecycle, and accurate review history. Update provider defaults and backend/admin defaults together.
