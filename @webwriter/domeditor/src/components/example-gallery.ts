@@ -22,7 +22,7 @@ export class ExampleGallery extends LitElement {
     li {display: flex; min-inline-size: 0}
     .gallery-heading {padding-block: 2.5rem 2rem}
     .thumbnail {display: flex; flex-direction: column; inline-size: 100%; min-inline-size: 0; padding: .6rem; background: #f2f5f9; border: 1px solid #dfe5ed; border-radius: .5rem; color: inherit; text-decoration: none}
-    example-preview {flex: 1; block-size: auto; min-block-size: 28rem; border-radius: .2rem; pointer-events: none}
+    example-preview {flex: none; border-radius: .2rem; pointer-events: none}
     .metadata {position: relative; z-index: 1; display: flex; flex-wrap: wrap; justify-content: end; gap: .4rem; margin: .65rem .15rem .1rem; pointer-events: none}
     .layout {display: inline-flex; align-items: center; gap: .3rem}
     .layout svg {inline-size: .75rem; block-size: .75rem; color: #617084}
