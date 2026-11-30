@@ -20,6 +20,8 @@ const maximumBodySize = 25 * 1024 * 1024
 const maximumWebSocketPayload = 8 * 1024 * 1024
 const quizResultPath = "/api/demos/standalone-quiz/result"
 const loopbackHosts = new Set(["127.0.0.1", "::1", "localhost"])
+// Marks an HMR upgrade refused to a page that embeds the editor (createDevServer).
+const refusedHmr = Symbol("refusedHmr")
 // ws exports the server by name from its ES module wrapper; its CommonJS entry attaches it to the default export.
 const WebSocketServer = WebSocketPackage.WebSocketServer ?? WebSocketPackage.default?.WebSocketServer ?? WebSocketPackage.default?.Server
 
@@ -919,9 +921,35 @@ export async function createDevServer(options = {}) {
       appType: "mpa",
       server: {middlewareMode: true, hmr: {server}, fs: {deny: privatePaths}},
     })
+    // A page that embeds the editor from another origin (edumix, docs/embedding.md) loads its
+    // modules from here, and with them Vite's client. Vite reloads every client on a source
+    // change and hands a new client the reload it held back while none was connected, so the
+    // embedding page would reload and lose its state. Such pages get no HMR socket (Vite's
+    // client only logs that it cannot connect); WebWriter's own pages keep theirs. Prepended,
+    // so that Vite's listener, which only takes its own protocols, never sees the socket.
+    server.prependListener("upgrade", (request, socket) => {
+      if(request.headers["sec-websocket-protocol"] !== "vite-hmr" || ownPage(request)) return
+      request[refusedHmr] = true
+      request.headers["sec-websocket-protocol"] = "webwriter-refused-hmr"
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    })
+  }
+
+  /** A page of WebWriter itself: from the host its socket connects to, or a configured origin. */
+  function ownPage(request) {
+    const origin = request.headers.origin
+    if(typeof origin !== "string") return true
+    if([appOrigin, editorOrigin, localAppOrigin, localEditorOrigin].includes(origin)) return true
+    try {
+      return new URL(origin).host.toLowerCase() === String(request.headers.host).toLowerCase()
+    }
+    catch {
+      return false
+    }
   }
 
   server.on("upgrade", (request, socket, head) => {
+    if(request[refusedHmr]) return
     if(!allowedHost(request.headers.host) || privateTesting && request.headers.host.toLowerCase() !== new URL(appOrigin).host) {
       socket.destroy()
       return

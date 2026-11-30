@@ -13629,6 +13629,17 @@ describe("an editor another page embeds (embed-entry.ts)", () => {
     expect(start).toHaveBeenCalledOnce()
   })
 
+  it("opens in Preview when the page asks, as the Preview button does", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const host = editor as any
+    const enter = vi.spyOn(host, "enterPreview").mockImplementation(async () => { host.previewActive = true })
+    expect(await editor.showPreview()).toBe(true)
+    expect(enter).toHaveBeenCalledOnce()
+    enter.mockImplementation(async () => {})
+    host.previewActive = false
+    expect(await editor.showPreview()).toBe(false)
+  })
+
   it("saves through the page and leaves the page's address alone", async () => {
     const saveHandler = vi.fn().mockResolvedValue(undefined)
     const {editor} = await mountEditor(editor => { editor.embedded = true; editor.saveHandler = saveHandler })

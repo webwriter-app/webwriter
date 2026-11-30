@@ -388,6 +388,47 @@ describe("development server", () => {
     expect((await request("/api/session")).response.status).toBe(200)
   })
 
+  it("keeps Vite's HMR socket from pages that embed the editor, so Vite cannot reload them", async () => {
+    const {dataDirectory} = developmentServer
+    await developmentServer.close()
+    vi.stubEnv("WEBWRITER_TEST_STATIC_ROUTES", "1")
+    developmentServer = await createDevServer({port: 0, dataDirectory})
+    baseUrl = (await developmentServer.listen()).url
+    const collaboration = vi.fn()
+    developmentServer.websocketServer.on("connection", collaboration)
+    // The token Vite's client connects with, as a page that loads it gets it.
+    const client = await (await fetch(`${baseUrl}/@vite/client`)).text()
+    const token = /const wsToken = "([^"]+)"/.exec(client)?.[1]
+    expect(token).toBeTruthy()
+    const hmrUrl = `${baseUrl.replace(/^http/, "ws")}/?token=${token}`
+
+    // edumix embeds the editor from another origin: refused before Vite sees the socket.
+    const refusal = await new Promise((resolve, reject) => {
+      const socket = new WebSocketPackage(hmrUrl, "vite-hmr", {origin: "http://localhost:3000", handshakeTimeout: 2_000})
+      socket.once("open", () => reject(new Error("An embedding page got an HMR socket")))
+      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode))
+      socket.once("error", reject)
+    })
+    expect(refusal).toBe(403)
+
+    // WebWriter's own page keeps its socket (and gets Vite's messages, reloads included).
+    const messages = []
+    const own = new WebSocketPackage(hmrUrl, "vite-hmr", {origin: baseUrl, handshakeTimeout: 2_000})
+    own.on("message", data => messages.push(JSON.parse(String(data)).type))
+    try {
+      await new Promise((resolve, reject) => {
+        own.once("open", resolve)
+        own.once("error", reject)
+      })
+      await vi.waitFor(() => expect(messages[0]).toBe("connected"))
+    }
+    finally {
+      if(own.readyState === WebSocketPackage.OPEN) await closeWebSocket(own)
+      else own.terminate()
+    }
+    expect(collaboration).not.toHaveBeenCalled()
+  })
+
   it("accepts bracketed IPv6 origins and advertises a usable IPv6 URL", async () => {
     const response = await fetch(`${baseUrl}/api/session`, {headers: {Origin: "http://[::1]:1234"}})
     expect(response.status).toBe(200)

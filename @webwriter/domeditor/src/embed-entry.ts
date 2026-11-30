@@ -13,6 +13,7 @@
  *   editor.addEventListener("close", () => ...close the editor...)
  *   container.append(editor)
  *   await editor.loadDocument(html, {name: "Fractions"})
+ *   await editor.showPreview() // optional: to read it first, as Preview shows it
  *
  * The page opens and saves the document; WebWriter leaves the page's address,
  * sign-in and unload alone (`embedded`, components/dom-editor.ts). The editor

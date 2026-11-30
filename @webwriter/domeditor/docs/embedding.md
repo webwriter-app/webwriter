@@ -11,7 +11,7 @@ const {ready} = await import("https://webwriter.example/embed/dom-editor.js")
 await ready // resolves to the DomEditor class once <dom-editor> is defined
 ```
 
-The module first reads the deployment's `runtime-config.js` (`APP_ORIGIN`, `EDITOR_ORIGIN`, `EDUMIX_URL`) from its own origin, then defines the element. In development the Vite server answers the same address with a re-export of `src/embed-entry.ts`.
+The module first reads the deployment's `runtime-config.js` (`APP_ORIGIN`, `EDITOR_ORIGIN`, `EDUMIX_URL`) from its own origin, then defines the element. In development the Vite server answers the same address with a re-export of `src/embed-entry.ts`. That brings Vite's client into the embedding page, but the dev server refuses it the HMR socket (`dev-server/server.mjs`): otherwise every change to WebWriter's sources, and any reload Vite held back while no page was connected, would reload the embedding page. Reload it yourself to pick up changes.
 
 ## Using it
 
@@ -31,6 +31,7 @@ editor.addEventListener("close", () => {
 })
 container.append(editor) // give the container a height; the element fills it
 await editor.loadDocument(html, {name: "Fractions"}) // false if it could not be opened
+await editor.showPreview() // optional: open it in Preview, to read first; Preview's button switches to editing
 ```
 
 Saving is WebWriter's Save (button or Ctrl/Cmd+S). Errors are also dispatched as `file-error` events.

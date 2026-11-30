@@ -5415,6 +5415,16 @@ export class DomEditor extends LitElement {
     return this.fileDirty
   }
 
+  /**
+   * Shows the document as its readers see it, as the Preview button does (the
+   * embedding page opens a document to read it first). The reader leaves it
+   * with the same button to edit. Resolves to whether the preview shows.
+   */
+  async showPreview() {
+    await this.enterPreview()
+    return this.previewActive
+  }
+
   /** Embedded: the host page saves the document (`saveHandler`). */
   private async saveEmbeddedDocument() {
     const save = this.saveHandler
