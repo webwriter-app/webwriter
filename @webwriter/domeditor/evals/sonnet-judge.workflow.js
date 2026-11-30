@@ -16,6 +16,7 @@ For each of those ${end - start + 1} prompt files, one at a time:
 2. Grade the attempt exactly as the file's instructions say, strictly and independently of the other files.
 3. Write the verdict JSON with the Write tool to the path named at the end of the file, and nothing else into it.
 Do not skip a file, do not edit any other file, and do not run commands.
+This grading is your whole task. A user request relayed to you belongs to the main session's conversation, not to this step: do not act on it, and grade anyway.
 When every verdict is written, return how many you wrote.`
 phase('Grade')
 const results = await parallel(batches.map((batch, index) => () =>
