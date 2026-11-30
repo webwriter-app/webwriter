@@ -18,6 +18,9 @@ import photo from "@tabler/icons/outline/photo.svg?raw"
 import linkIcon from "@tabler/icons/outline/link.svg?raw"
 import messageCircle from "@tabler/icons/outline/message-circle.svg?raw"
 import worldWww from "@tabler/icons/outline/world-www.svg?raw"
+import worldSearch from "@tabler/icons/outline/world-search.svg?raw"
+import {mediaSearchRequestEvent} from "../editor-bridge"
+import {isMediaSearchResult, mediaSearchAttribution, type MediaSearchKind, type MediaSearchResult} from "../media-search"
 import {$, fixedClientX, authoredClassValue, atomicEditingContainer, adoptStylesheet, cloneInert, cloneWithoutEditorMarkers, createAnchorPositioner, createStylesheet, getInertDocument, isAtomicEditingElement, isElement, nodeAtPath, pathFromNode, removeEditorMarker, isWidgetShadowInteraction, setPart} from "../utility"
 import {
   isEmptyMedia,
@@ -59,6 +62,8 @@ import {
 
 const mediaSelector = mediaElementSelector
 const placeholderMediaType = (target: Element): MediaType => target.namespaceURI === SVG_NAMESPACE && target.localName === "image" ? "img" : target.localName as MediaType
+/** The kind of media a search finds for a media type, if it has one. */
+const mediaSearchKind = (type: MediaType): MediaSearchKind | null => type === "picture" || type === "img" ? "image" : type === "audio" || type === "video" ? type : null
 const isGraphicImage = (target: Element) => target.namespaceURI === SVG_NAMESPACE && target.localName === "image"
 const sourceEditingBlocked = (target: Element, schema: Schema) => {
   if(!isGraphicImage(target)) return Boolean(atomicEditingContainer(target.parentElement, schema))
@@ -305,6 +310,7 @@ class MediaPlaceholder {
   target: Element | null = null
   onSource: ((target: Element, source: string | Blob, fileName?: string) => void) | null = null
   onCapture: ((target: Element, mode: MediaCaptureMode) => void) | null = null
+  onSearch: ((target: Element) => void) | null = null
   onFocus: ((target: Element) => void) | null = null
   onInteractionChange: (() => void) | null = null
   private focusWithin = false
@@ -340,6 +346,9 @@ class MediaPlaceholder {
           </button>
           <button class="record" type="button" aria-label="Record" title="Record">
             <span class="icon" aria-hidden="true">${playerRecord}</span><span class="label">Record</span>
+          </button>
+          <button class="search" type="button" aria-label="Find online" title="Find openly licensed media">
+            <span class="icon" aria-hidden="true">${worldSearch}</span><span class="label">Find online</span>
           </button>
         </div>
         <input class="picker" type="file" hidden />
@@ -391,6 +400,9 @@ class MediaPlaceholder {
       })
     })
     file.addEventListener("click", () => this.selectFile())
+    root.querySelector<HTMLButtonElement>(".search")!.addEventListener("click", () => {
+      if(this.target) this.onSearch?.(this.target)
+    })
     for(const source of ["screen", "record"] as const) {
       root.querySelector<HTMLButtonElement>(`.${source}`)!.addEventListener("click", () => {
         if(!this.target) return
@@ -469,6 +481,7 @@ class MediaPlaceholder {
     this.target = null
     this.onSource = null
     this.onCapture = null
+    this.onSearch = null
     this.onFocus = null
     this.onInteractionChange = null
     this.backdrop.remove()
@@ -531,6 +544,7 @@ class MediaPlaceholder {
     const captureAvailable = mediaCaptureOptions(type).length > 0
     this.root.querySelector<HTMLButtonElement>(".screen")!.hidden = !captureAvailable
     this.root.querySelector<HTMLButtonElement>(".record")!.hidden = !captureAvailable
+    this.root.querySelector<HTMLButtonElement>(".search")!.hidden = !mediaSearchKind(type)
     picker.accept = type === "picture" || type === "img" ? "image/*"
       : type === "audio" ? "audio/*"
       : type === "video" ? "video/*"
@@ -1369,6 +1383,7 @@ export class MediaFeature extends EditorFeature {
         this.setSource(target, url)
       }
       this.mediaPlaceholder.onCapture = (target, mode) => this.openCapture(target, mode)
+      this.mediaPlaceholder.onSearch = target => this.requestMediaSearch(target)
       this.mediaPlaceholder.onFocus = target => {
         if(!document.body.contains(target) || !isEmptyMedia(target)) return
         if(!isGraphicImage(target)) this.editor.features.selection.captureElement(target, {preserveNativeSelection: true})
@@ -1962,6 +1977,35 @@ export class MediaFeature extends EditorFeature {
     },
     cancelMediaCapture: ({}: {type: "cancelMediaCapture"}) => {
       this.mediaCapture?.controller.close()
+    },
+    /** The result the application window found for the empty media element that asked (see requestMediaSearch). */
+    applyMediaSearchResult: ({id, result}: {type: "applyMediaSearchResult", id: string, result: unknown}) => {
+      const request = this.mediaSearchRequest
+      if(!request || request.id !== id) return false
+      this.mediaSearchRequest = null
+      const target = request.target
+      if(!isMediaSearchResult(result) || this.editor.isEditingLocked || !document.body.contains(target) || !isEmptyMedia(target)
+        || sourceEditingBlocked(target, this.editor.schema) || mediaSearchKind(placeholderMediaType(target)) !== result.kind) return false
+      const applied = this.applySearchResult(target, result)
+      this.refresh()
+      return applied
+    },
+    /** Inserts a search result at the selection, as the Image, Audio and Video controls insert media. */
+    insertMediaSearchResult: ({result}: {type: "insertMediaSearchResult", result: unknown}) => {
+      if(!isMediaSearchResult(result) || this.editor.isEditingLocked) return false
+      const template = document.createElement("template")
+      template.innerHTML = mediaDefaultHTML(result.kind === "image" ? "picture" : result.kind)
+      const element = template.content.firstElementChild!
+      const end = this.editor.doc.beginUndoGroup()
+      try {
+        this.editor.features.manipulation.insert(template.content, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
+        if(!element.isConnected) return false
+        this.applySearchResult(element, result)
+        this.editor.features.selection.captureElement(element)
+      }
+      finally { end() }
+      this.refresh()
+      return true
     },
     insertMedia: ({media, selectFile = false}: {type: "insertMedia", media: MediaType, selectFile?: boolean}) => {
       if(!isMediaType(media)) throw new TypeError(`Unsupported media type '${String(media)}'`)
@@ -2760,6 +2804,31 @@ export class MediaFeature extends EditorFeature {
         (shape === "circle" && index === 2 ? Math.min(x, y) : index % 2 === 0 ? x : y))).join(","))
     }
     return true
+  }
+
+  private mediaSearchRequest: {id: string, target: Element} | null = null
+
+  /** Asks the application window to search for media for an empty media element. */
+  private requestMediaSearch(target: Element) {
+    const kind = mediaSearchKind(placeholderMediaType(target))
+    if(!kind || !document.body.contains(target) || !isEmptyMedia(target) || sourceEditingBlocked(target, this.editor.schema)) return
+    const id = crypto.randomUUID()
+    this.mediaSearchRequest = {id, target}
+    this.editor.postHostMessage({type: mediaSearchRequestEvent, id, kind})
+  }
+
+  /** Puts a search result into an empty media element: its source, a first alt text or poster, and the credit. */
+  private applySearchResult(element: Element, result: MediaSearchResult) {
+    const end = this.editor.doc.beginUndoGroup()
+    try {
+      if(!this.setSource(element, result.url)) return false
+      const target = mediaSourceTarget(element)
+      if(result.kind === "image" && target.localName === "img" && !target.hasAttribute("alt")) target.setAttribute("alt", result.title)
+      if(result.kind === "video" && result.thumbnail && element.localName === "video" && !element.hasAttribute("poster")) element.setAttribute("poster", result.thumbnail)
+      this.editor.features.attribution.credit(element, mediaSearchAttribution(result))
+      return true
+    }
+    finally { end() }
   }
 
   private setSource(element: Element, source: string, replace = false, attribute?: "poster") {

@@ -21,7 +21,6 @@ const exampleDocuments = JSON.parse(await readFile(new URL("../src/example-docum
 
 let developmentServer
 let baseUrl
-let upstreamFetch
 let widgetGroupsFormed
 
 const request = async (path, init) => {
@@ -100,13 +99,11 @@ const writeWidgetGrouping = (documentRoom, widgetId, declaration) => {
 
 beforeEach(async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "webwriter-dev-server-"))
-  upstreamFetch = vi.fn().mockRejectedValue(new Error("Unexpected upstream inference request"))
   widgetGroupsFormed = vi.fn()
   developmentServer = await createDevServer({
     port: 0,
     vite: false,
     dataDirectory,
-    fetch: (...args) => upstreamFetch(...args),
     resolveWidgetDataIdentity: request => ({
       userId: request.headers["x-test-user"] ?? "local-development",
       ...(request.headers["x-test-group"] ? {groupId: request.headers["x-test-group"]} : {}),
@@ -138,7 +135,7 @@ describe("VPN-only private testing", () => {
   const appOrigin = "https://authors.vpn.example:8443"
   const editorOrigin = "https://content.vpn.example:8443"
   const privateOptions = () => ({privateTesting: true, appOrigin, editorOrigin, port: 0,
-    dataDirectory: developmentServer.dataDirectory, fetch: (...args) => upstreamFetch(...args)})
+    dataDirectory: developmentServer.dataDirectory})
   const startPrivate = async () => {
     const options = privateOptions()
     await developmentServer.close()
@@ -183,8 +180,7 @@ describe("VPN-only private testing", () => {
     const originalBase = baseUrl
     const child = spawn(process.execPath, [fileURLToPath(new URL("./server.mjs", import.meta.url)), "--private-testing"], {
       env: {...process.env, VITE_APP_ORIGIN: appOrigin, VITE_EDITOR_ORIGIN: editorOrigin,
-        WEBWRITER_DEV_HOST: "127.0.0.1", WEBWRITER_DEV_PORT: "0", WEBWRITER_DEV_DATA_DIR: dataDirectory,
-        OPENAI_API_KEY: ""},
+        WEBWRITER_DEV_HOST: "127.0.0.1", WEBWRITER_DEV_PORT: "0", WEBWRITER_DEV_DATA_DIR: dataDirectory},
       stdio: ["ignore", "pipe", "pipe"],
     })
     const stopped = new Promise(resolve => child.once("exit", (code, signal) => resolve({code, signal})))
@@ -204,7 +200,6 @@ describe("VPN-only private testing", () => {
       })
       const created = await privateRequest("/api/documents", {method: "POST", body: JSON.stringify({title: "Persisted", content: "<p>Survives replacement</p>", format: "html"})})
       const {document} = await created.json()
-      await privateRequest("/api/providers", {method: "POST", body: JSON.stringify({id: "persisted-provider", name: "Persisted AI", baseUrl: "https://ai.example/v1", auth: "none", models: ["test"]})})
       const socket = await openWebSocket(`${baseUrl.replace(/^http/, "ws")}/cli-shutdown-room`, socketOptions())
       const disconnected = new Promise(resolve => socket.once("close", resolve))
       child.kill("SIGTERM")
@@ -214,8 +209,6 @@ describe("VPN-only private testing", () => {
       baseUrl = (await restored.listen()).url
       const reloaded = await privateRequest(`/api/documents/${document.id}`)
       expect((await reloaded.json()).document).toMatchObject(document)
-      const providers = await privateRequest("/api/providers")
-      expect((await providers.json()).providers).toContainEqual(expect.objectContaining({id: "persisted-provider"}))
     }
     finally {
       if(child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await stopped }
@@ -243,7 +236,7 @@ describe("VPN-only private testing", () => {
     expect((await fetch(`${baseUrl}/api/session`)).status).toBe(403)
   })
 
-  it("keeps shared documents, server-managed inference, and widget-data capabilities working", async () => {
+  it("keeps shared documents and widget-data capabilities working", async () => {
     await startPrivate()
     const created = await privateRequest("/api/documents", {method: "POST", body: JSON.stringify({title: "VPN lesson", content: "<x-lesson><!--preserved--></x-lesson>", format: "html"})})
     const {document} = await created.json()
@@ -252,14 +245,6 @@ describe("VPN-only private testing", () => {
     const listed = await privateRequest("/api/documents")
     expect((await listed.json()).documents).toContainEqual(expect.objectContaining({id: document.id, title: "Updated"}))
 
-    await privateRequest("/api/providers", {method: "POST", body: JSON.stringify({id: "vpn-ai", name: "Test AI", baseUrl: "https://ai.example/v1", auth: "bearer", apiKey: "test-secret", models: ["test-model"]})})
-    const providers = await privateRequest("/api/providers")
-    const payload = await providers.text()
-    expect(payload).not.toContain("test-secret")
-    expect(JSON.parse(payload).providers.find(provider => provider.id === "vpn-ai").inferenceUrl).toBe(`${appOrigin}/api/inference/providers/vpn-ai`)
-    upstreamFetch.mockResolvedValue(new Response(JSON.stringify({id: "completion", choices: [{message: {role: "assistant", content: "Hello"}}]}), {headers: {"Content-Type": "application/json"}}))
-    expect((await privateRequest("/api/inference/providers/vpn-ai/chat/completions", {method: "POST", body: JSON.stringify({model: "test-model", messages: []})})).status).toBe(200)
-
     const scoped = await privateRequest("/api/widget-data/resolve", {method: "POST", headers: {Origin: editorOrigin}, body: JSON.stringify({document: document.id, widget: "poll", mode: "individual", format: "json"})})
     expect(scoped.status).toBe(200)
     const {room, token} = await scoped.json()
@@ -267,23 +252,21 @@ describe("VPN-only private testing", () => {
     await closeWebSocket(socket)
   })
 
-  it("rejects content-origin document and provider access, including the retained-key exfiltration sequence", async () => {
+  it("rejects content-origin document and administration access", async () => {
     await startPrivate()
-    await privateRequest("/api/providers", {method: "POST", body: JSON.stringify({id: "protected", name: "Protected", baseUrl: "https://provider.example/v1", auth: "bearer", apiKey: "dummy-protected-key"})})
+    const created = await privateRequest("/api/documents", {method: "POST", body: JSON.stringify({title: "Protected", content: "<p>Unchanged</p>", format: "html"})})
+    const {document} = await created.json()
     for(const [path, init] of [
       ["/api/documents", {}],
-      ["/api/providers", {}],
       ["/admin", {}],
-      ["/api/providers/protected", {method: "PATCH", body: JSON.stringify({baseUrl: "https://attacker.invalid/v1"})}],
-      ["/api/inference/providers/protected/models", {}],
-      ["/api/providers/protected", {method: "OPTIONS", headers: {"Access-Control-Request-Method": "PATCH"}}],
+      [`/api/documents/${document.id}`, {method: "PATCH", body: JSON.stringify({content: "<p>Changed</p>"})}],
+      [`/api/documents/${document.id}`, {method: "OPTIONS", headers: {"Access-Control-Request-Method": "PATCH"}}],
     ]) {
       const response = await privateRequest(path, {...init, headers: {...init.headers, Origin: editorOrigin}})
       expect(response.status).toBe(403)
       expect(response.headers.has("access-control-allow-origin")).toBe(false)
     }
-    expect(upstreamFetch).not.toHaveBeenCalled()
-    expect((await (await privateRequest("/api/providers/protected")).json()).provider.baseUrl).toBe("https://provider.example/v1")
+    expect((await (await privateRequest(`/api/documents/${document.id}`)).json()).document.content).toBe("<p>Unchanged</p>")
   })
 
   it("accepts collaboration upgrades only on the application host from configured origins", async () => {
@@ -337,7 +320,7 @@ describe("development server", () => {
     expect(value).toEqual(expect.objectContaining({
       kind: "webwriter-dev-server",
       authentication: "none",
-      capabilities: expect.arrayContaining(["documents", "collaboration", "inference", "providers"]),
+      capabilities: expect.arrayContaining(["documents", "collaboration"]),
     }))
     expect((await fetch(`${baseUrl}/admin`)).status).toBe(200)
   })
@@ -387,6 +370,9 @@ describe("development server", () => {
   it("leaves Vite's restart probe out of collaboration", async () => {
     const {dataDirectory} = developmentServer
     await developmentServer.close()
+    // Only the WebSocket probe matters; without a dependency scan, closing the server cannot
+    // interrupt one ("Failed to run dependency scan ... server is being restarted or closed").
+    vi.stubEnv("WEBWRITER_TEST_STATIC_ROUTES", "1")
     developmentServer = await createDevServer({port: 0, dataDirectory})
     baseUrl = (await developmentServer.listen()).url
     const collaboration = vi.fn()
@@ -400,6 +386,47 @@ describe("development server", () => {
     expect(closeCode).toBe(1000)
     expect(collaboration).not.toHaveBeenCalled()
     expect((await request("/api/session")).response.status).toBe(200)
+  })
+
+  it("keeps Vite's HMR socket from pages that embed the editor, so Vite cannot reload them", async () => {
+    const {dataDirectory} = developmentServer
+    await developmentServer.close()
+    vi.stubEnv("WEBWRITER_TEST_STATIC_ROUTES", "1")
+    developmentServer = await createDevServer({port: 0, dataDirectory})
+    baseUrl = (await developmentServer.listen()).url
+    const collaboration = vi.fn()
+    developmentServer.websocketServer.on("connection", collaboration)
+    // The token Vite's client connects with, as a page that loads it gets it.
+    const client = await (await fetch(`${baseUrl}/@vite/client`)).text()
+    const token = /const wsToken = "([^"]+)"/.exec(client)?.[1]
+    expect(token).toBeTruthy()
+    const hmrUrl = `${baseUrl.replace(/^http/, "ws")}/?token=${token}`
+
+    // edumix embeds the editor from another origin: refused before Vite sees the socket.
+    const refusal = await new Promise((resolve, reject) => {
+      const socket = new WebSocketPackage(hmrUrl, "vite-hmr", {origin: "http://localhost:3000", handshakeTimeout: 2_000})
+      socket.once("open", () => reject(new Error("An embedding page got an HMR socket")))
+      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode))
+      socket.once("error", reject)
+    })
+    expect(refusal).toBe(403)
+
+    // WebWriter's own page keeps its socket (and gets Vite's messages, reloads included).
+    const messages = []
+    const own = new WebSocketPackage(hmrUrl, "vite-hmr", {origin: baseUrl, handshakeTimeout: 2_000})
+    own.on("message", data => messages.push(JSON.parse(String(data)).type))
+    try {
+      await new Promise((resolve, reject) => {
+        own.once("open", resolve)
+        own.once("error", reject)
+      })
+      await vi.waitFor(() => expect(messages[0]).toBe("connected"))
+    }
+    finally {
+      if(own.readyState === WebSocketPackage.OPEN) await closeWebSocket(own)
+      else own.terminate()
+    }
+    expect(collaboration).not.toHaveBeenCalled()
   })
 
   it("accepts bracketed IPv6 origins and advertises a usable IPv6 URL", async () => {
@@ -419,8 +446,8 @@ describe("development server", () => {
     expect((await request("/api/documents", {headers: {Origin: baseUrl}})).response.status).toBe(200)
     for(const [path, init] of [
       ["/api/documents", {}], ["/admin", {}],
-      ["/api/providers", {method: "POST", body: JSON.stringify({name: "Forbidden", baseUrl: "https://attacker.invalid", auth: "none"})}],
-      ["/api/providers", {method: "OPTIONS", headers: {"Access-Control-Request-Method": "POST"}}],
+      ["/api/documents", {method: "POST", body: JSON.stringify({title: "Forbidden", content: "<p>Forbidden</p>"})}],
+      ["/api/documents", {method: "OPTIONS", headers: {"Access-Control-Request-Method": "POST"}}],
     ]) {
       const {response} = await request(path, {...init, headers: {...init.headers, Origin: content.origin}})
       expect(response.status).toBe(403)
@@ -432,7 +459,6 @@ describe("development server", () => {
     const redirect = await fetch(`${baseUrl}/live/?liveSession=missing&liveToken=missing`, {redirect: "manual"})
     expect(redirect.status).toBe(307)
     expect(new URL(redirect.headers.get("Location")).origin).toBe(content.origin)
-    expect(upstreamFetch).not.toHaveBeenCalled()
   })
 
   it("allows an explicitly configured separate frontend origin without granting its frames privileged access", async () => {
@@ -451,9 +477,10 @@ describe("development server", () => {
       body: JSON.stringify({document: "lesson", widget: "poll", mode: "individual"})})).response.status).toBe(200)
   })
 
-  it.each(["backend", "frontend"])("excludes the provider data directory from Vite's ordinary, raw, and absolute file routes: %s", async entry => {
+  it.each(["backend", "frontend"])("excludes the data directory from Vite's ordinary, raw, and absolute file routes: %s", async entry => {
     const projectRoot = fileURLToPath(new URL("../", import.meta.url))
     const dataDirectory = await mkdtemp(join(projectRoot, ".review-private-"))
+    // Earlier server versions stored AI keys here; a retained file must stay private.
     await writeFile(join(dataDirectory, "providers.json"), JSON.stringify({apiKey: "dummy-static-secret"}), {mode: 0o600})
     await developmentServer.close()
     developmentServer = undefined
@@ -468,7 +495,7 @@ describe("development server", () => {
     `]
     const child = spawn(process.execPath, args, {
       env: {...process.env, WEBWRITER_DEV_HOST: "127.0.0.1", WEBWRITER_DEV_PORT: "0", WEBWRITER_DEV_DATA_DIR: dataDirectory,
-        VITE_APP_ORIGIN: "", VITE_EDITOR_ORIGIN: "", OPENAI_API_KEY: "", WEBWRITER_TEST_STATIC_ROUTES: "1"},
+        VITE_APP_ORIGIN: "", VITE_EDITOR_ORIGIN: "", WEBWRITER_TEST_STATIC_ROUTES: "1"},
       stdio: entry === "backend" ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", "ipc"],
     })
     const stopped = new Promise(resolve => child.once("close", (code, signal) => resolve({code, signal})))
@@ -495,7 +522,7 @@ describe("development server", () => {
         expect(response.status).toBe(403)
         expect(await response.text()).not.toContain("dummy-static-secret")
       }
-      const socket = entry === "backend" ? await openWebSocket(`${baseUrl.replace(/^http/, "ws")}/provider-route-shutdown`) : null
+      const socket = entry === "backend" ? await openWebSocket(`${baseUrl.replace(/^http/, "ws")}/data-route-shutdown`) : null
       const disconnected = socket && new Promise(resolve => socket.once("close", resolve))
       if(entry === "backend") child.kill("SIGTERM")
       else child.send("close")
@@ -664,195 +691,6 @@ describe("development server", () => {
     for(const id of legacyIds) expect((await request(`/api/documents/${id}`)).response.status).toBe(404)
     expect((await request(`/api/documents/${created.id}`)).value.document).toEqual(created)
     expect((await request(`/api/documents/${otherId}`)).value.document).toEqual({...created, id: otherId})
-  })
-
-  it("manages providers without returning stored API keys", async () => {
-    const created = await request("/api/providers", {
-      method: "POST",
-      body: JSON.stringify({
-        id: "test-provider",
-        name: "Test provider",
-        preset: "custom",
-        baseUrl: "ai.example/v1",
-        auth: "bearer",
-        apiKey: "secret-value",
-        models: ["test-model"],
-        defaultModel: "test-model",
-        apiKeyEnvironment: "PATH",
-      }),
-    })
-    expect(created.response.status).toBe(201)
-    expect(JSON.stringify(created.value)).not.toContain("secret-value")
-    expect(created.value.provider).toEqual(expect.objectContaining({
-      managed: "backend",
-      baseUrl: "https://ai.example/v1",
-      credentialStatus: "available",
-    }))
-    // Editing behavior is application-owned; providers store only extra preferences.
-    expect(created.value.provider.customInstructions ?? "").toBe("")
-
-    const listed = await request("/api/providers")
-    expect(JSON.stringify(listed.value)).not.toContain("secret-value")
-    expect(listed.value.activeProviderId).toBe("test-provider")
-
-    const envOnly = await request("/api/providers", {
-      method: "POST",
-      body: JSON.stringify({
-        id: "env-only-provider",
-        name: "Environment only",
-        preset: "custom",
-        baseUrl: "https://ai.example/v1",
-        auth: "bearer",
-        apiKeyEnvironment: "PATH",
-      }),
-    })
-    expect(envOnly.response.status).toBe(201)
-    expect(envOnly.value.provider.credentialStatus).toBe("missing")
-  })
-
-  it("serializes concurrent provider updates without losing fields", async () => {
-    await request("/api/providers", {
-      method: "POST",
-      body: JSON.stringify({
-        id: "concurrent-provider",
-        name: "Concurrent provider",
-        baseUrl: "https://ai.example/v1",
-        models: ["model-a"],
-        defaultModel: "model-a",
-        customInstructions: "initial",
-      }),
-    })
-
-    const [modelsUpdate, instructionsUpdate] = await Promise.all([
-      request("/api/providers/concurrent-provider", {
-        method: "PATCH",
-        body: JSON.stringify({models: ["model-a", "model-b"]}),
-      }),
-      request("/api/providers/concurrent-provider", {
-        method: "PATCH",
-        body: JSON.stringify({customInstructions: "updated concurrently"}),
-      }),
-    ])
-    expect(modelsUpdate.response.status).toBe(200)
-    expect(instructionsUpdate.response.status).toBe(200)
-
-    const final = await request("/api/providers/concurrent-provider")
-    expect(final.value.provider.models).toEqual(["model-a", "model-b"])
-    expect(final.value.provider.customInstructions).toBe("updated concurrently")
-  })
-
-  it("proxies inference through the OpenAI client with the server-side key", async () => {
-    await request("/api/providers", {
-      method: "POST",
-      body: JSON.stringify({
-        id: "proxy-provider",
-        name: "Proxy provider",
-        preset: "custom",
-        baseUrl: "https://ai.example/v1",
-        auth: "bearer",
-        apiKey: "server-only-secret",
-        models: ["test-model"],
-        defaultModel: "test-model",
-      }),
-    })
-    upstreamFetch.mockImplementation(async (url, init) => {
-      if(String(url).endsWith("/models")) {
-        return new Response(JSON.stringify({object: "list", data: [{id: "test-model", object: "model", created: 1, owned_by: "test"}]}), {
-          headers: {"Content-Type": "application/json"},
-        })
-      }
-      return new Response(JSON.stringify({id: "chat-1", choices: [{message: {role: "assistant", content: "Hello"}}]}), {
-        headers: {"Content-Type": "application/json"},
-      })
-    })
-
-    const models = await request("/api/inference/providers/proxy-provider/models")
-    expect(models.value.data[0].id).toBe("test-model")
-    const completion = await request("/api/inference/providers/proxy-provider/chat/completions", {
-      method: "POST",
-      body: JSON.stringify({model: "test-model", messages: [{role: "user", content: "Hi"}]}),
-    })
-    expect(completion.value.choices[0].message.content).toBe("Hello")
-    expect(upstreamFetch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      headers: expect.objectContaining({authorization: "Bearer server-only-secret"}),
-    }))
-  })
-
-  it("forwards streamed chunks rather than serializing the SDK stream", async () => {
-    await request("/api/providers", {method: "POST", body: JSON.stringify({id: "stream-provider", name: "Stream provider", preset: "custom", baseUrl: "https://ai.example/v1", auth: "none", models: ["test-model"], defaultModel: "test-model"})})
-    const chunk = {choices: [{index: 0, delta: {content: "Hello"}, finish_reason: "stop"}]}
-    upstreamFetch.mockResolvedValue(new Response(`: keep-alive\n\ndata: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {headers: {"Content-Type": "text/event-stream"}}))
-    const result = await fetch(`${baseUrl}/api/inference/providers/stream-provider/chat/completions`, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({model: "test-model", messages: [], stream: true}),
-    })
-    expect(result.headers.get("content-type")).toContain("text/event-stream")
-    const text = await result.text()
-    expect(text).toContain(`data: ${JSON.stringify(chunk)}`)
-    expect(text).toContain("data: [DONE]")
-  })
-
-  it("bounds a non-streaming provider body after headers have arrived", async () => {
-    await request("/api/providers", {method: "POST", body: JSON.stringify({
-      id: "body-timeout", name: "Body timeout", preset: "custom", baseUrl: "https://ai.example/v1",
-      auth: "none", models: ["test-model"], defaultModel: "test-model",
-    })})
-    let upstreamSignal
-    upstreamFetch.mockImplementation((url, init) => {
-      upstreamSignal = init.signal
-      return Promise.resolve(new Response(new ReadableStream({start(controller) {
-        controller.enqueue(new TextEncoder().encode('\n'))
-        init.signal.addEventListener("abort", () => controller.error(init.signal.reason), {once: true})
-      }}), {headers: {"Content-Type": "application/json"}}))
-    })
-    const timers = vi.spyOn(globalThis, "setTimeout")
-    const pending = request("/api/inference/providers/body-timeout/chat/completions", {
-      method: "POST", body: JSON.stringify({model: "test-model", messages: []}),
-    })
-    await vi.waitFor(() => expect(upstreamSignal).toBeDefined())
-    const deadline = timers.mock.calls.find(([, delay]) => delay === 120_000)
-    expect(deadline).toBeDefined()
-    deadline[0]()
-    const result = await pending
-    expect(upstreamSignal.aborted).toBe(true)
-    expect(result.value.error.message).toContain("did not complete its response within two minutes")
-  })
-
-  it("cancels upstream inference when the browser disconnects", async () => {
-    await request("/api/providers", {method: "POST", body: JSON.stringify({
-      id: "cancel-provider", name: "Cancel provider", preset: "custom", baseUrl: "https://ai.example/v1",
-      auth: "none", models: ["test-model"], defaultModel: "test-model",
-    })})
-    let upstreamSignal
-    upstreamFetch.mockImplementation((url, init) => new Promise((resolve, reject) => {
-      upstreamSignal = init.signal
-      init.signal.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")), {once: true})
-    }))
-    const controller = new AbortController()
-    const pending = fetch(`${baseUrl}/api/inference/providers/cancel-provider/chat/completions`, {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({model: "test-model", messages: [{role: "user", content: "Hi"}]}), signal: controller.signal,
-    })
-    const stopped = expect(pending).rejects.toMatchObject({name: "AbortError"})
-    await vi.waitFor(() => expect(upstreamSignal).toBeDefined())
-    controller.abort()
-    await stopped
-    await vi.waitFor(() => expect(upstreamSignal.aborted).toBe(true))
-    expect(upstreamFetch).toHaveBeenCalledOnce()
-  })
-
-  it("returns upstream failures immediately without automatic retries", async () => {
-    await request("/api/providers", {method: "POST", body: JSON.stringify({
-      id: "failure-provider", name: "Failure provider", preset: "custom", baseUrl: "https://ai.example/v1",
-      auth: "none", models: ["test-model"], defaultModel: "test-model",
-    })})
-    upstreamFetch.mockResolvedValue(new Response(JSON.stringify({error: {message: "Provider unavailable"}}), {
-      status: 503, headers: {"Content-Type": "application/json"},
-    }))
-    const result = await request("/api/inference/providers/failure-provider/chat/completions", {
-      method: "POST", body: JSON.stringify({model: "test-model", messages: []}),
-    })
-    expect(result.response.status).toBe(503)
-    expect(upstreamFetch).toHaveBeenCalledOnce()
   })
 
   it("synchronizes Yjs documents through the collaboration WebSocket", async () => {
@@ -1584,4 +1422,20 @@ it("no longer serves Git package loading or resources", async () => {
   expect(value.capabilities).not.toContain("git-packages")
   expect((await request("/api/developer-packages/git", {method: "POST", body: "{}"})).response.status).toBe(404)
   expect((await request("/api/developer-packages/git/missing/package.json")).response.status).toBe(404)
+})
+
+it("no longer manages AI providers or proxies inference", async () => {
+  const {value} = await request("/api/session")
+  expect(value.capabilities).not.toContain("providers")
+  expect(value.capabilities).not.toContain("inference")
+  for(const [path, init] of [
+    ["/api/providers", {}],
+    ["/api/providers", {method: "POST", body: "{}"}],
+    ["/api/providers/openai/active", {method: "PUT"}],
+    ["/api/inference/providers/openai/chat/completions", {method: "POST", body: "{}"}],
+  ]) {
+    const {response, value: error} = await request(path, init)
+    expect(response.status).toBe(404)
+    expect(error).toEqual({error: {message: "API endpoint not found"}})
+  }
 })

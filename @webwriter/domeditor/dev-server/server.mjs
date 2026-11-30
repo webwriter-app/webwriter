@@ -3,7 +3,6 @@ import {createHash, randomBytes, randomUUID} from "node:crypto"
 import {mkdir, readFile, readdir, realpath, rename, rm, writeFile} from "node:fs/promises"
 import {dirname, extname, join, resolve} from "node:path"
 import {fileURLToPath, pathToFileURL} from "node:url"
-import OpenAI from "openai"
 import * as WebSocketPackage from "ws"
 import {setupWSConnection, getYDoc, docs} from "@y/websocket-server/utils"
 import * as Y from "yjs"
@@ -13,7 +12,6 @@ import {createDistributionValidator} from "./distribution.mjs"
 import {installLiveSignaling} from "./live-signaling.mjs"
 import {distributionGroupingRevision, formWidgetGroups, groupingTarget, validateGroupingRules} from "../src/widget-grouping.js"
 import {decodeDistributionConfig, distributionTarget} from "../src/distribution.js"
-import {normalizeURLInput} from "../src/url-input.js"
 
 const serverDirectory = dirname(fileURLToPath(import.meta.url))
 const projectRoot = resolve(serverDirectory, "..")
@@ -22,6 +20,8 @@ const maximumBodySize = 25 * 1024 * 1024
 const maximumWebSocketPayload = 8 * 1024 * 1024
 const quizResultPath = "/api/demos/standalone-quiz/result"
 const loopbackHosts = new Set(["127.0.0.1", "::1", "localhost"])
+// Marks an HMR upgrade refused to a page that embeds the editor (createDevServer).
+const refusedHmr = Symbol("refusedHmr")
 // ws exports the server by name from its ES module wrapper; its CommonJS entry attaches it to the default export.
 const WebSocketServer = WebSocketPackage.WebSocketServer ?? WebSocketPackage.default?.WebSocketServer ?? WebSocketPackage.default?.Server
 
@@ -139,116 +139,6 @@ const documentInput = (value, previous = {}) => {
   return {title: title.slice(0, 240), content, format}
 }
 
-const normalizeBaseUrl = value => {
-  const url = new URL(normalizeURLInput(String(value ?? "")))
-  if(url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Provider URL must use HTTP or HTTPS")
-  if(url.username || url.password) throw new Error("Provider URL cannot contain credentials")
-  url.search = ""
-  url.hash = ""
-  return url.toString().replace(/\/$/, "")
-}
-
-const DEFAULT_AI_INSTRUCTIONS = ""
-
-const providerInput = (value, previous = {}, {allowEnvironmentReference = false} = {}) => {
-  if(!isRecord(value)) throw Object.assign(new Error("Provider must be a JSON object"), {status: 400})
-  try {
-    const id = safeId(value.id) ? value.id : previous.id ?? randomUUID()
-    const name = typeof value.name === "string" ? value.name.trim() : previous.name ?? ""
-    if(!name) throw new Error("Provider name is required")
-    const models = Array.isArray(value.models)
-      ? [...new Set(value.models.filter(model => typeof model === "string").map(model => model.trim()).filter(Boolean))]
-      : previous.models ?? []
-    const defaultModel = typeof value.defaultModel === "string"
-      ? value.defaultModel.trim()
-      : previous.defaultModel ?? models[0] ?? ""
-    if(defaultModel && !models.includes(defaultModel)) models.unshift(defaultModel)
-    const apiKey = typeof value.apiKey === "string" && value.apiKey.trim()
-      ? value.apiKey.trim()
-      : previous.apiKey ?? ""
-    const customInstructions = typeof value.customInstructions === "string"
-      ? value.customInstructions.trim()
-      : previous.customInstructions ?? DEFAULT_AI_INSTRUCTIONS
-    return {
-      id,
-      name: name.slice(0, 120),
-      preset: ["openai", "ollama", "lm-studio", "custom"].includes(value.preset)
-        ? value.preset
-        : previous.preset ?? "custom",
-      baseUrl: normalizeBaseUrl(value.baseUrl ?? previous.baseUrl),
-      auth: ["bearer", "api-key", "x-api-key", "none"].includes(value.auth)
-        ? value.auth
-        : previous.auth ?? "bearer",
-      models,
-      defaultModel,
-      customInstructions,
-      apiKey,
-      apiKeyEnvironment: allowEnvironmentReference && typeof value.apiKeyEnvironment === "string"
-        ? value.apiKeyEnvironment.trim()
-        : previous.apiKeyEnvironment ?? "",
-    }
-  }
-  catch(error) {
-    throw Object.assign(new Error(errorMessage(error)), {status: 400})
-  }
-}
-
-const providerSecret = provider => provider.apiKey
-  || (provider.apiKeyEnvironment ? process.env[provider.apiKeyEnvironment] : "")
-  || (provider.preset === "openai" ? process.env.OPENAI_API_KEY : "")
-  || ""
-
-const publicProvider = (provider, origin) => ({
-  id: provider.id,
-  name: provider.name,
-  preset: provider.preset,
-  baseUrl: provider.baseUrl,
-  auth: provider.auth,
-  keyMode: "memory",
-  models: [...provider.models],
-  defaultModel: provider.defaultModel,
-  ...(provider.customInstructions ? {customInstructions: provider.customInstructions} : {}),
-  managed: "backend",
-  inferenceUrl: `${origin}/api/inference/providers/${encodeURIComponent(provider.id)}`,
-  credentialStatus: provider.auth === "none" ? "not-required" : providerSecret(provider) ? "available" : "missing",
-})
-
-const defaultProviderState = () => {
-  const providers = []
-  if(process.env.OPENAI_API_KEY) {
-    providers.push({
-      id: "openai",
-      name: "OpenAI",
-      preset: "openai",
-      baseUrl: "https://api.openai.com/v1",
-      auth: "bearer",
-      models: ["gpt-5.6-luna"],
-      defaultModel: "gpt-5.6-luna",
-      customInstructions: DEFAULT_AI_INSTRUCTIONS,
-      apiKey: "",
-      apiKeyEnvironment: "OPENAI_API_KEY",
-    })
-  }
-  return {version: 1, activeProviderId: providers[0]?.id ?? null, providers}
-}
-
-const loadProviderState = async path => {
-  const value = await readJSONFile(path, null)
-  if(!isRecord(value) || !Array.isArray(value.providers)) return defaultProviderState()
-  const providers = value.providers.flatMap(provider => {
-    try {
-      return [providerInput(provider, {}, {allowEnvironmentReference: true})]
-    }
-    catch {
-      return []
-    }
-  })
-  const activeProviderId = providers.some(provider => provider.id === value.activeProviderId)
-    ? value.activeProviderId
-    : providers[0]?.id ?? null
-  return {version: 1, activeProviderId, providers}
-}
-
 const requestOrigin = request => {
   const host = request.headers.host
   return `http://${host}`
@@ -281,33 +171,6 @@ const applyCors = (request, response, allowedOrigin = isAllowedOrigin) => {
     response.setHeader("Access-Control-Allow-Headers", "Content-Type")
     response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
   }
-}
-
-const clientForProvider = (provider, fetchImplementation) => {
-  const secret = providerSecret(provider)
-  if(provider.auth !== "none" && !secret) {
-    throw Object.assign(new Error(`No API key is configured for ${provider.name}`), {status: 400})
-  }
-  const customFetch = provider.auth === "bearer"
-    ? fetchImplementation
-    : async (url, init = {}) => {
-      const headers = new Headers(init.headers)
-      headers.delete("authorization")
-      if(provider.auth !== "none") headers.set(provider.auth, secret)
-      return fetchImplementation(url, {...init, headers})
-    }
-  return new OpenAI({
-    apiKey: provider.auth === "bearer" ? secret : "not-required",
-    baseURL: provider.baseUrl,
-    fetch: customFetch,
-    timeout: 120_000,
-    maxRetries: 0,
-  })
-}
-
-const inferenceError = (response, error) => {
-  const status = Number.isInteger(error?.status) ? error.status : Number.isInteger(error?.statusCode) ? error.statusCode : 502
-  apiError(response, status, errorMessage(error))
 }
 
 export async function createDevServer(options = {}) {
@@ -346,10 +209,8 @@ export async function createDevServer(options = {}) {
   const dataDirectory = resolve(configuredDataDirectory ?? defaultDataDirectory)
   if(privateTesting && dataDirectory === defaultDataDirectory) throw new Error("Private testing must not use the default development data directory")
   const documentsDirectory = join(dataDirectory, "documents")
-  const providerStatePath = join(dataDirectory, "providers.json")
   const widgetDataDirectory = join(dataDirectory, "widget-data")
   const widgetGroupingDirectory = join(dataDirectory, "widget-grouping")
-  const fetchImplementation = options.fetch ?? globalThis.fetch
   let quizResult
   // The VPN-facing proxy serves dist; source files and HMR stay local-only.
   const useVite = !privateTesting && options.vite !== false
@@ -380,15 +241,6 @@ export async function createDevServer(options = {}) {
     catch(error) {
       if(error?.code !== "EEXIST") throw error
     }
-  }
-
-  // Provider updates are read-modify-write transactions. Queue them per server
-  // so concurrent requests cannot overwrite each other's state.
-  let providerTransactionQueue = Promise.resolve()
-  const withProviderTransaction = operation => {
-    const transaction = providerTransactionQueue.then(operation)
-    providerTransactionQueue = transaction.catch(() => {})
-    return transaction
   }
 
   // Document updates are read-modify-write transactions too. Serialize them
@@ -667,7 +519,7 @@ export async function createDevServer(options = {}) {
     const origin = appOrigin ?? backendOrigin()
     const method = request.method === "OPTIONS" ? request.headers["access-control-request-method"] : request.method
     // Frames need scoped widget services. All
-    // document, provider and administration endpoints belong to the app only.
+    // document and administration endpoints belong to the app only.
     const frameAPI = method === "GET" && ["/api/session", "/api/widget-grouping/context"].includes(path)
       || method === "POST" && path === "/api/widget-data/resolve"
       || request.method === "OPTIONS" && !method && ["/api/widget-data/resolve", "/api/widget-grouping/context"].includes(path)
@@ -704,7 +556,7 @@ export async function createDevServer(options = {}) {
     }
     else if(isLiveDocument && request.headers.host.toLowerCase() !== new URL(liveDocumentOrigin()).host) {
       // A learner document contains widget scripts and must never execute on
-      // the origin that can read documents or configure provider secrets.
+      // the application origin, which reads documents and keeps users' AI keys.
       response.writeHead(307, {Location: new URL(path + url.search, liveDocumentOrigin()).href, "Cache-Control": "no-store"})
       response.end()
       return
@@ -796,7 +648,7 @@ export async function createDevServer(options = {}) {
           apiBaseUrl: `${origin}/api`,
           collaborationUrl: origin.replace(/^http/, "ws"),
           adminUrl: `${origin}/admin`,
-          capabilities: ["documents", "collaboration", "inference", "providers"],
+          capabilities: ["documents", "collaboration"],
         })
         return
       }
@@ -1031,130 +883,6 @@ export async function createDevServer(options = {}) {
         }
       }
 
-      if(path === "/api/providers" && request.method === "GET") {
-        const state = await loadProviderState(providerStatePath)
-        return json(response, 200, {
-          providers: state.providers.map(provider => publicProvider(provider, origin)),
-          activeProviderId: state.activeProviderId,
-        })
-      }
-
-      if(path === "/api/providers" && request.method === "POST") {
-        const provider = providerInput(await readJSON(request))
-        return await withProviderTransaction(async () => {
-          const state = await loadProviderState(providerStatePath)
-          if(state.providers.some(candidate => candidate.id === provider.id)) return apiError(response, 409, "Provider ID already exists")
-          state.providers.push(provider)
-          state.activeProviderId = provider.id
-          await atomicJSONWrite(providerStatePath, state)
-          return json(response, 201, {provider: publicProvider(provider, origin), activeProviderId: provider.id})
-        })
-      }
-
-      const providerMatch = path.match(/^\/api\/providers\/([^/]+)$/)
-      if(providerMatch) {
-        const id = decodeURIComponent(providerMatch[1])
-        if(!safeId(id)) return apiError(response, 400, "Invalid provider ID")
-        if(request.method === "GET") {
-          const state = await loadProviderState(providerStatePath)
-          const index = state.providers.findIndex(provider => provider.id === id)
-          if(index < 0) return apiError(response, 404, "Provider not found")
-          return json(response, 200, {provider: publicProvider(state.providers[index], origin)})
-        }
-        if(request.method === "PUT" || request.method === "PATCH") {
-          const input = await readJSON(request)
-          return await withProviderTransaction(async () => {
-            const state = await loadProviderState(providerStatePath)
-            const index = state.providers.findIndex(provider => provider.id === id)
-            if(index < 0) return apiError(response, 404, "Provider not found")
-            state.providers[index] = providerInput(isRecord(input) ? {...input, id} : input, state.providers[index])
-            await atomicJSONWrite(providerStatePath, state)
-            return json(response, 200, {provider: publicProvider(state.providers[index], origin), activeProviderId: state.activeProviderId})
-          })
-        }
-        if(request.method === "DELETE") {
-          return await withProviderTransaction(async () => {
-            const state = await loadProviderState(providerStatePath)
-            const index = state.providers.findIndex(provider => provider.id === id)
-            if(index < 0) return apiError(response, 404, "Provider not found")
-            state.providers.splice(index, 1)
-            if(state.activeProviderId === id) state.activeProviderId = state.providers[0]?.id ?? null
-            await atomicJSONWrite(providerStatePath, state)
-            response.writeHead(204)
-            response.end()
-          })
-        }
-      }
-
-      const activeProviderMatch = path.match(/^\/api\/providers\/([^/]+)\/active$/)
-      if(activeProviderMatch && request.method === "PUT") {
-        const id = decodeURIComponent(activeProviderMatch[1])
-        return await withProviderTransaction(async () => {
-          const state = await loadProviderState(providerStatePath)
-          if(!state.providers.some(provider => provider.id === id)) return apiError(response, 404, "Provider not found")
-          state.activeProviderId = id
-          await atomicJSONWrite(providerStatePath, state)
-          return json(response, 200, {activeProviderId: id})
-        })
-      }
-
-      const inferenceMatch = path.match(/^\/api\/inference\/providers\/([^/]+)\/(models|chat\/completions|responses)$/)
-      if(inferenceMatch) {
-        const id = decodeURIComponent(inferenceMatch[1])
-        const operation = inferenceMatch[2]
-        const state = await loadProviderState(providerStatePath)
-        const provider = state.providers.find(candidate => candidate.id === id)
-        if(!provider) return apiError(response, 404, "Provider not found")
-        const controller = new AbortController()
-        const deadline = setTimeout(() => controller.abort(new Error("The provider did not complete its response within two minutes")), 120_000)
-        const cancel = () => {
-          if(!response.writableEnded) controller.abort()
-        }
-        response.on("close", cancel)
-        try {
-          const client = clientForProvider(provider, fetchImplementation)
-          if(operation === "models" && request.method === "GET") {
-            const models = await client.models.list({signal: controller.signal})
-            return json(response, 200, {object: "list", data: models.data})
-          }
-          if(operation === "chat/completions" && request.method === "POST") {
-            const input = await readJSON(request)
-            const completion = await client.chat.completions.create(input, {signal: controller.signal})
-            if(input.stream) {
-              response.writeHead(200, {"Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no"})
-              response.flushHeaders()
-              const heartbeat = setInterval(() => { if(!response.destroyed) response.write(": keep-alive\n\n") }, 5_000)
-              try {
-                for await (const chunk of completion) {
-                  if(controller.signal.aborted) throw controller.signal.reason
-                  response.write(`data: ${JSON.stringify(chunk)}\n\n`)
-                }
-                response.end("data: [DONE]\n\n")
-              }
-              finally { clearInterval(heartbeat) }
-              return
-            }
-            return json(response, 200, completion)
-          }
-          if(operation === "responses" && request.method === "POST") {
-            const result = await client.responses.create(await readJSON(request), {signal: controller.signal})
-            return json(response, 200, result)
-          }
-        }
-        catch(error) {
-          if(!response.destroyed) {
-            const failure = controller.signal.aborted ? controller.signal.reason : error
-            if(response.headersSent) response.end(`data: ${JSON.stringify({error: {message: errorMessage(failure)}})}\n\n`)
-            else inferenceError(response, failure)
-          }
-          return
-        }
-        finally {
-          response.off("close", cancel)
-          clearTimeout(deadline)
-        }
-      }
-
       if(path === "/admin" || path === "/admin/") {
         const template = await readFile(join(serverDirectory, "admin.html"), "utf8")
         const admin = privateTesting ? template.replace("Localhost only · no authentication", "Private testing · shared identity · no authentication") : template
@@ -1193,9 +921,35 @@ export async function createDevServer(options = {}) {
       appType: "mpa",
       server: {middlewareMode: true, hmr: {server}, fs: {deny: privatePaths}},
     })
+    // A page that embeds the editor from another origin (edumix, docs/embedding.md) loads its
+    // modules from here, and with them Vite's client. Vite reloads every client on a source
+    // change and hands a new client the reload it held back while none was connected, so the
+    // embedding page would reload and lose its state. Such pages get no HMR socket (Vite's
+    // client only logs that it cannot connect); WebWriter's own pages keep theirs. Prepended,
+    // so that Vite's listener, which only takes its own protocols, never sees the socket.
+    server.prependListener("upgrade", (request, socket) => {
+      if(request.headers["sec-websocket-protocol"] !== "vite-hmr" || ownPage(request)) return
+      request[refusedHmr] = true
+      request.headers["sec-websocket-protocol"] = "webwriter-refused-hmr"
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    })
+  }
+
+  /** A page of WebWriter itself: from the host its socket connects to, or a configured origin. */
+  function ownPage(request) {
+    const origin = request.headers.origin
+    if(typeof origin !== "string") return true
+    if([appOrigin, editorOrigin, localAppOrigin, localEditorOrigin].includes(origin)) return true
+    try {
+      return new URL(origin).host.toLowerCase() === String(request.headers.host).toLowerCase()
+    }
+    catch {
+      return false
+    }
   }
 
   server.on("upgrade", (request, socket, head) => {
+    if(request[refusedHmr]) return
     if(!allowedHost(request.headers.host) || privateTesting && request.headers.host.toLowerCase() !== new URL(appOrigin).host) {
       socket.destroy()
       return

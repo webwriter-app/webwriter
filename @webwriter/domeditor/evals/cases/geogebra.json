@@ -1,0 +1,35 @@
+{
+  "package": "geogebra",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 7 geometry lesson, students should construct the perpendicular bisector of a segment themselves, the classical way with circles. Give them a construction area where they can only move objects, place points, draw segments and lines, draw circles with a center through a point, and intersect objects. No ready-made perpendicular bisector, midpoint or perpendicular line tool. Also no input line, so they can't just type the answer in.",
+      "expectations": [
+        "Exactly one GeoGebra widget, a 2D construction app: <webwriter-geogebra-geometry> (<webwriter-geogebra-classic> is acceptable). Not <webwriter-geogebra> (Calculator Suite: learners can switch to other calculators), -scientific, -notes or -3d, and no type attribute that switches it to another app (e.g. type=\"evaluator\").",
+        "Blank construction area: no src attribute (the request names no material, so any ggbid: value or .ggb URL is invented), no <script slot=\"data\"> block, no child content.",
+        "It has a customtoolbar attribute (case-insensitive name). Its tool numbers are exactly the set {0 Move, 1 Point, 15 Segment, 2 Line, 10 Circle with center through point, 5 Intersect}, in any order and grouping, separated by spaces, '|' or ','. No other tool number, in particular none of 8 (Perpendicular bisector), 19 (Midpoint), 4 (Perpendicular line), 3 (Parallel line), 9 (Angle bisector), 20 (Compass) or 34 (Circle with center and radius).",
+        "showalgebrainput=\"false\" is present, because the input line is on by default. Any value other than the exact string \"true\" counts as false, so a bare showalgebrainput also hides it, but \"true\" or leaving the attribute out does not.",
+        "The toolbar stays visible: showtoolbar is absent or exactly \"true\". A bare showtoolbar or any other value counts as false and hides all tools.",
+        "On/off attributes are true only for the exact string \"true\". Bare, empty or other values are false, and a missing attribute keeps its default. Every attribute present, read by this rule, must keep the points above (enablerightclick=\"false\" is allowed but not required).",
+        "Any instructions on the page describe the classical construction correctly: two circles of equal radius (more than half the segment) centred at the endpoints, for example centre A through B and centre B through A. The two intersection points are joined by a line, and that line is the perpendicular bisector."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Please embed this GeoGebra activity on the unit circle in my trigonometry page: https://www.geogebra.org/m/xq6dm7kc. Students should only drag the point on the circle and watch sine and cosine change. They shouldn't be able to construct new objects, type commands, open right-click menus, or zoom or move the view. Give them a way to put everything back to the start.",
+      "expectations": [
+        "Exactly one GeoGebra widget that loads the material: <webwriter-geogebra-classic> (the material's app is unknown, and classic has every view; <webwriter-geogebra-geometry> is acceptable). Not <webwriter-geogebra> (its app switcher lets learners leave the material), -scientific, -notes or -3d, and no type attribute switching to another app.",
+        "src=\"ggbid:xq6dm7kc\" exactly. The geogebra.org/m/ URL itself as src would be loaded as a .ggb file URL. Also no <script slot=\"data\"> block, which would override src, and no child content.",
+        "No constructing or typing: showtoolbar=\"false\" and showalgebrainput=\"false\", because both default to true.",
+        "No context menus: enablerightclick=\"false\".",
+        "Fixed view: enableshiftdragzoom=\"false\", which turns off panning and zooming, and showzoombuttons=\"false\", because zoom buttons default to true on every tag.",
+        "Reset: showreseticon=\"true\" (the reset icon is off by default).",
+        "showmenubar is absent or not \"true\". No perspective attribute, because a material is loaded.",
+        "On/off attributes are true only for the exact string \"true\". Bare, empty or other values are false, and a missing attribute keeps its default. So each required \"true\" must be the exact string \"true\", and each required \"false\" may be any value except \"true\" but must not be missing. Nothing may stop learners from dragging the point: extras such as enablelabeldrags=\"false\" are fine.",
+        "Any accompanying text is factually right: on the unit circle the x-coordinate of the point is cos and the y-coordinate is sin. It may tell learners to drag the point and to use the reset icon (upper right)."
+      ]
+    }
+  ]
+}

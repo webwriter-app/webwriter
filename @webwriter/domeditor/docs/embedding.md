@@ -1,0 +1,52 @@
+# Embedding the editor in another page
+
+Another page can show WebWriter's editor inside itself as the `<dom-editor>` web component. edumix uses this to edit its materials in place (edumix ADR-0040). The page opens and saves the document; WebWriter only edits it.
+
+## Loading it
+
+A deployment serves the module at a stable, unhashed address:
+
+```js
+const {ready} = await import("https://webwriter.example/embed/dom-editor.js")
+await ready // resolves to the DomEditor class once <dom-editor> is defined
+```
+
+The module first reads the deployment's `runtime-config.js` (`APP_ORIGIN`, `EDITOR_ORIGIN`, `EDUMIX_URL`) from its own origin, then defines the element. In development the Vite server answers the same address with a re-export of `src/embed-entry.ts`. That brings Vite's client into the embedding page, but the dev server refuses it the HMR socket (`dev-server/server.mjs`): otherwise every change to WebWriter's sources, and any reload Vite held back while no page was connected, would reload the embedding page. Reload it yourself to pick up changes.
+
+## Using it
+
+```js
+const editor = document.createElement("dom-editor")
+editor.embedded = true // before the element connects
+editor.saveHandler = async ({content, format}) => {
+  // Save `content` (the whole HTML document). Throw to refuse; WebWriter keeps
+  // the changes and shows the error's message.
+}
+editor.addEventListener("dirty-change", event => {
+  // event.detail.dirty: unsaved changes or not (also `editor.dirty`)
+})
+editor.closeLabel = "Back to the lesson" // optional: a close button at the end of the top row
+editor.addEventListener("close", () => {
+  // the close button was pressed: close the editor (ask first if `editor.dirty`)
+})
+container.append(editor) // give the container a height; the element fills it
+await editor.loadDocument(html, {name: "Fractions"}) // false if it could not be opened
+await editor.showPreview() // optional: open it in Preview, to read first; Preview's button switches to editing
+```
+
+Saving is WebWriter's Save (button or Ctrl/Cmd+S). Errors are also dispatched as `file-error` events.
+
+## What embedded mode changes
+
+- No document from the page's address (`?open=`, `?example=`, live sessions), no sign-in to a cloud service, no rewriting of the address.
+- No `beforeunload` prompt: the page decides what happens to unsaved changes (`dirty-change`).
+- No document recovery, recovered live replays or local packages (those live in WebWriter's own origin and its service worker).
+- Keyboard shortcuts only for keys pressed inside the element.
+- The File menu offers only Save and Print; the file name is the page's and read-only; no storage location, sharing or live-session controls.
+- With `closeLabel`, a close button (×) ends the top row, beside Preview, and fires `close`.
+
+## Origins
+
+The document still runs in the editor frame on WebWriter's editor origin, separate from the page. The frame URL names the embedding page in its `host` parameter, and the frame accepts it only when it is the origin of the edumix this deployment is configured for (`EDUMIX_URL`, build-time `VITE_EDUMIX_URL`; `frame-origins.ts`). In loopback development the application is `127.0.0.1` and the frames are on `localhost`, whichever name the page loaded the module from.
+
+Cross-origin loading needs CORS on the module and the files it imports. The `Caddyfile` sends `Access-Control-Allow-Origin: *` for `/embed/*`, `/assets/*`, `/document-themes/*`, `/version.json` and `/runtime-config.js`. A deployment behind basic auth cannot be embedded.

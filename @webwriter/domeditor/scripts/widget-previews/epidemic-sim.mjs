@@ -6,22 +6,47 @@ const hotspotsSwitch = label => `element => element.localName === "sl-switch" &&
 const action = label => `element => element.localName === "button" && element.getAttribute("aria-label") === ${JSON.stringify(label)}`
 const mapCard = `element => element.localName === "sl-card" && element.getAttribute("part") === "map"`
 const menu = `element => element.classList.contains("side-panel")`
-/** Where the edit take leaves the pointer: in the gap between the map card and the menu, whose height depends on the language. */
-const rest = async locate => {
-  const card = await locate(mapCard), panel = await locate(menu)
+/**
+ * Where the square starts below the widget's top, and where the pointer rests between actions, per language.
+ * - English and Dutch: the hotspot hint sits beside the hotspot; the square starts just above the map card, below the
+ *   246 px curves card and its 12 px gap, and ends in the menu's first section. The pointer rests between map and menu.
+ * - German: the hint wraps below the hotspot, so the square starts 18 px higher and ends above the menu's first heading.
+ * - French, Spanish, Portuguese and Italian: the hint is wider than the card and the widget clips it, so the square ends
+ *   below the hotspot and shows the lower half of the curves instead. The pointer rests beside the hotspot.
+ * Other languages take the framing of the group their hint falls into, measured at this width.
+ */
+const besideHint = {top: 252, rest: "gap"}, wrappedHint = {top: 234, rest: "gap"}, clippedHint = {top: 117, rest: "toolbox"}
+const framings = {
+  ...Object.fromEntries(["en", "nl", "id", "vi", "zh", "ko", "jv", "ar", "fa", "ur", "hi", "bn", "mr", "th"].map(lang => [lang, besideHint])),
+  ...Object.fromEntries(["de", "te"].map(lang => [lang, wrappedHint])),
+  ...Object.fromEntries(["fr", "es", "pt", "it", "ru", "pl", "tr", "ja", "sw", "ta"].map(lang => [lang, clippedHint])),
+}
+const rest = async (locate, framing) => {
+  const card = await locate(mapCard)
+  if(framing.rest === "toolbox") return {x: card.left + card.width * .62, y: (await locate(token)).y}
+  const panel = await locate(menu)
   return {x: card.x, y: (card.top + card.height + panel.top) / 2}
 }
 /** The runner's blur clicks below the crop, where this widget keeps its sliders; the margin beside the widget is safe. */
 const blur = async ({mouse, widget}) => { await mouse.clickAt({x: widget.x - 16, y: widget.y + 300}); await new Promise(resolve => setTimeout(resolve, 600)) }
 const playLabel = `document.querySelector("webwriter-epidemic-sim").shadowRoot.querySelector(".simulation-actions__icon-button--play-pause").getAttribute("aria-label")`
 
-export default ({lang}) => ({
+/** Right-to-left recordings set the direction themselves: the runner sets only the document's language. */
+const rtl = lang => ["ar", "fa", "ur"].includes(lang)
+const direction = lang => rtl(lang) ? " html {direction: rtl}" : ""
+/** Right to left, the widget sits at the column's right edge, so the viewport widens to keep its square inside. */
+const rtlRoom = lang => rtl(lang) ? 24 : 0
+const withDirection = (lang, tag) => html => rtl(lang) ? html.replace(`<${tag}`, `<${tag} dir="rtl"`) : html
+
+export default ({lang}) => {
+  const framing = framings[lang] ?? framings.en
+  return {
   package: "@webwriter/epidemic-sim", version: "2.0.1", snippet: "snippets/corona-verlauf.html", tag: "webwriter-epidemic-sim",
-  // The snippet's German introduction stays out of view; the widget stacks curves, map and controls at this width.
-  width: 425, height: 1000, style: "body > :not(webwriter-epidemic-sim) {display: none}",
-  // The square starts just above the map card, below the 246 px curves card and its 12 px gap, and ends in the menu's first section.
-  // The German hint wraps below the hotspot, so the square starts 18 px higher and ends above the menu's first heading.
-  crop: widget => ({x: widget.x, y: widget.y + (lang === "de" ? 234 : 252) + 200 - 180.5, width: 361, height: 361}),
+  // The snippet's German introduction stays out of view; the widget stacks curves, map and controls at this width,
+  // which is pinned because the column's width depends on whether the system shows classic or overlay scrollbars.
+  width: 425 + rtlRoom(lang), height: 1000, style: "body > :not(webwriter-epidemic-sim) {display: none} webwriter-epidemic-sim {width: 361px}" + direction(lang),
+  markup: withDirection(lang, "webwriter-epidemic-sim"),
+  crop: widget => ({x: widget.x, y: widget.y + framing.top + 200 - 180.5, width: 361, height: 361}),
   async prepareEdit(take) {
     // Learners and authors switch hotspots on in the widget's own menu; the switch sits below the crop.
     const {t} = take
@@ -31,7 +56,7 @@ export default ({lang}) => ({
     await blur(take)
   },
   async edit({at, mouse, keyboard, locate}) {
-    const chip = await locate(token), map = await locate(canvas), {x, y} = await rest(locate)
+    const chip = await locate(token), map = await locate(canvas), {x, y} = await rest(locate, framing)
     await mouse.place(map.left + map.width * .85, y)
     await at(400); await mouse.move(chip.x, chip.y, 650)
     await at(1150); await mouse.down()
@@ -51,10 +76,13 @@ export default ({lang}) => ({
     await blur(take)
   },
   async use({at, mouse, locate, t}) {
-    const start = await locate(action(t("Start"))), {x, y} = await rest(locate)
+    const start = await locate(action(t("Start"))), {x, y} = await rest(locate, framing)
     await mouse.place(x, y)
     await at(550); await mouse.move(start.x, start.y, 550)
     await at(1200); await mouse.click()
-    await at(1500); await mouse.move(x - 40, y + 20, 600)
+    // Off the play button, without leaving the square.
+    const after = framing.rest === "toolbox" ? {x: x + 40, y} : {x: x - 40, y: y + 20}
+    await at(1500); await mouse.move(after.x, after.y, 600)
   },
-})
+}
+}

@@ -18,8 +18,12 @@ async function fit({mouse, locate}) {
   }
 }
 
-export default {
+// Right-to-left languages set the widget's direction, as an author would; the runner sets only the language.
+const rightToLeft = lang => ["ar", "fa", "ur"].includes(lang)
+
+export default ({lang}) => ({
   package: "@webwriter/logic-circuit", version: "2.0.0", snippet: "snippets/halfadder.html", tag: "webwriter-logic-circuit",
+  markup: html => rightToLeft(lang) ? html.replace(/<webwriter-logic-circuit\b/, '<webwriter-logic-circuit dir="rtl"') : html,
   // A 390 px widget fits the 400 px crop at 1:1; its fitted circuit renders at about 64 %.
   width: 455, height: 840,
   // The board with its toolbar, below the gate palette, which the takes do not use.
@@ -63,4 +67,4 @@ export default {
     await at(2050); await mouse.click()
     await at(2400); await mouse.move(widget.x + rest.x - 40, widget.y + rest.y, 600)
   },
-}
+})

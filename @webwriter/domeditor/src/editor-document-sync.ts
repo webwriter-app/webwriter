@@ -15,6 +15,9 @@ export type EditorDocumentUpdate = {
   update: Uint8Array
   doctype?: DocumentDoctype
   widgetDataDocumentId?: string
+  /** On a reset: the displayed tree is a private review branch (an AI or
+   * history preview), not the committed document. */
+  review?: boolean
 }
 
 export function isEditorDocumentUpdate(value: unknown): value is EditorDocumentUpdate {
@@ -25,6 +28,7 @@ export function isEditorDocumentUpdate(value: unknown): value is EditorDocumentU
     && message.update instanceof Uint8Array && (message.doctype === undefined || message.doctype === null
       || typeof message.doctype === "object" && [message.doctype.name, message.doctype.publicId, message.doctype.systemId].every(value => typeof value === "string"))
     && (message.widgetDataDocumentId === undefined || typeof message.widgetDataDocumentId === "string")
+    && (message.review === undefined || typeof message.review === "boolean")
 }
 
 /** A one-way transport of the existing mirror, including remote and history
@@ -39,7 +43,8 @@ export function publishEditorDocument(shared: SharedDOMDoc, replicaId: string, p
     const doctype = shared.root.ownerDocument.doctype
     post({type: "editor-frame-update", replicaId, sequence: ++sequence, reset: true,
       update: Y.encodeStateAsUpdate(current), widgetDataDocumentId: shared.widgetData.documentId,
-      doctype: doctype ? {name: doctype.name, publicId: doctype.publicId, systemId: doctype.systemId} : null})
+      doctype: doctype ? {name: doctype.name, publicId: doctype.publicId, systemId: doctype.systemId} : null,
+      ...(current !== shared.doc ? {review: true} : {})})
   }
   shared.flushDOMChanges()
   const stop = shared.observeRenderedDoc(doc => {

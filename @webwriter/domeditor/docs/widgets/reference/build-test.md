@@ -24,9 +24,76 @@ The build uses an unconfirmed prebuild choice for the current build only. This a
 
 ## Document
 
-`npx @webwriter/build document` reads the sources of the widget exports and writes `custom-elements.json` and a `README.md`. It also sets `customElements` and the `./custom-elements.json` export in `package.json`. The command runs the manifest analyzer that `@webwriter/build` installs, so it needs no network connection. The analyzer reads only the folder that holds each widget `source` (for example `src/`), without `dist/`, `localization/`, generated catalogs, tests, and declaration files. The manifest lists only the modules of the widget sources. A README that the command did not sign is left alone, and the command writes `API.md` instead.
+`npx @webwriter/build document` reads the sources of the widget exports and writes `custom-elements.json` and a `README.md`. It also sets `customElements` and the `./custom-elements.json` export in `package.json`. The command runs the manifest analyzer that `@webwriter/build` installs, so it needs no network connection. The analyzer reads only the folder that holds each widget `source` (for example `src/`), without `dist/`, `localization/`, generated catalogs, tests, and declaration files. The manifest lists only the modules of the widget sources.
 
-If the optional package `@wc-toolkit/cem-inheritance` is not installed, the command downloads its plugin once from a CDN. The plugin copies inherited members of base classes into the manifest. Without a network connection the command warns and continues without the plugin. The manifest then lacks inherited members.
+`custom-elements.json` is the machine-readable reference. The README is for people and AI models alike. It has three parts, each between HTML comment markers:
+
+| Part | Markers | Content |
+|---|---|---|
+| Metadata | `<!-- webwriter:metadata:start -->`, `<!-- webwriter:metadata:end -->` | Title, license, version, install command, and description. Generated. |
+| Manual | `<!-- webwriter:manual:start -->`, `<!-- webwriter:manual:end -->` | Your own text. The command keeps it unchanged. |
+| Reference | `<!-- webwriter:reference:start -->`, `<!-- webwriter:reference:end -->` | Generated from the manifest, the snippets, and the editing config. |
+
+The command rewrites the metadata and the reference each time. In the manual part, write what the widgets are for, when to use which, value formats, and limitations. If the manual part starts with its own `#` title, the metadata leaves out the generated title. A README without markers is adopted: a hand-written README becomes the manual part, and a README that an earlier version generated in full is replaced. Incomplete or misordered markers stop the command, so no text is lost. The command no longer writes `API.md`; you can delete one that it generated earlier.
+
+The reference shows how to load a widget once, then one section per widget:
+- its description;
+- a table of its attributes;
+- its data blocks with their schemas;
+- short lists of its signals, properties, slots, events, CSS parts, CSS custom properties, methods, and editing config.
+
+Other details:
+- Attributes that three or more widgets share identically are described once, under **Shared attributes**.
+- Deprecated attributes are only named, as legacy attributes.
+- Deprecated widgets, and widgets whose description starts with "Legacy" or "Deprecated", only appear in a short list.
+- Nothing is cut to a length. Keeping descriptions, notes and snippets short is your part.
+
+**Examples** shows markup from the snippets:
+- First, the most informative example of each widget variant: tag plus `mode`, `type`, `variant`, `layout`, or `grid`. A worked example with an answer key wins over an empty template.
+- Then, the most informative example of each snippet not shown yet.
+
+An example is a widget of the package with its children. Headings, paragraphs, and other packages' widgets around it in a snippet are left out. Examples keep the source language. Only data URLs are shortened, to their media type and encoding, such as `data:image/png;base64,…`. The editor's `read_widget_reference` builds its examples the same way, from the same code.
+
+### What the code declares
+
+The command documents what the widget code declares, so you do not repeat it in JSDoc. It reads declarations that are literal: an object written in place, or a constant of the same or an imported module. A text that is a function is read as the source text of its `msg("…")` call.
+
+- **Settings:** each setting of `Settings(LitElementWw, {...})` from `@webwriter/lit`, or of `static settings`, becomes an attribute and a property. The attribute name, type, choices, limits, and default come from the declaration. A boolean that defaults to on is documented under its `no-…` attribute. A JSDoc comment on the setting's entry describes it; without one, its `description` or `label` does. A setting that a function computes cannot be read; write it as an object.
+- **Signals:** each entry of `static signals` becomes a signal of the widget, with its `shape` and description. A subclass inherits them unless it declares its own. `@signal` tags are not read.
+- **Effects:** each entry of `static effects` becomes an attribute of type `#id[signal]`, with the shapes it accepts.
+
+Attribute names are documented in lowercase, as HTML reads them. The command warns about `@attr` tags that a setting already documents, `@signal` tags, settings it cannot read, and slots, CSS parts, and events whose description has several paragraphs. It also warns about a setting default that the widget would change, such as a number outside its limits or an uppercase color, and about one that is invalid, such as a choice that is not among the options; the documentation shows the default as declared, so correct the declaration. Text after a block tag such as `@slot` belongs to that tag, so write class prose before the tags.
+
+### Data blocks
+
+A widget that keeps its content in a data block, a `<script>` child such as `<script type="application/json" slot="data">`, declares its format with a `@data` tag in the class JSDoc:
+
+```js
+/**
+ * A finite automaton.
+ * @data {schemas/machine.schema.json} - The machine: states, transitions and the start state.
+ * @data {https://www.w3.org/2021/06/musicxml40/musicxml.xsd} script[type="application/xml"][slot="data"] - The score.
+ */
+```
+
+- In braces, the schema: a JSON Schema file in the package, as a path from the package folder, or the URL of a standard schema, such as an XML schema.
+- Optionally, a CSS selector that finds the block among the widget's children. Without one, the tag describes the widget's data block, as WebWriter picks it: the `<script>` child with `slot="data"`, or else the first data `<script>`.
+- After the dash, a short description.
+
+Write JSON Schemas in draft 2020-12, with `$schema`, `$id`, a `title`, and a `description` on each property. Give `$id` the schema's CDN address, such as `https://cdn.jsdelivr.net/npm/<package>@<major>/schemas/<file>`, and export the folder in `package.json` (`"./schemas/*": "./schemas/*"`). The command copies the schema into the manifest and the README, and the editor's reference gives it to the AI with the widget.
+
+### Packages that AI can use
+
+Before it inserts a package's widgets, WebWriter's AI assistant reads `custom-elements.json` and the package's snippets. A package without a manifest falls back to its generated README. To help the assistant use a package well:
+
+- Give each widget class, attribute, slot, and event a JSDoc description: what it does and when to use it, not only its type.
+- State value formats in attribute descriptions, for example "A JSON object that maps option IDs to `true`".
+- Type attributes that take fixed values as a union, such as `"single" | "multiple"`, and describe each value.
+- Mark legacy widgets and attributes with `@deprecated`, so that new content does not use them.
+- Declare each data block's format with `@data` and a schema, and published signals in `static signals`.
+- Include snippets with real content, such as a worked example with an answer key, alongside empty templates. The examples come from them, whole, so keep them small.
+
+A widget's entry in the manifest also lists the public API it inherits from base classes in the package: fields and methods, attributes, events, slots, CSS parts, custom properties, and states. Private members, lifecycle callbacks such as `render()`, and inherited protected and static members are left out. They are not part of a widget's API, and copying them into every subclass made manifests several times larger.
 
 ## Import text files
 

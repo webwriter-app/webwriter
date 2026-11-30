@@ -1,0 +1,229 @@
+{
+  "package": "edits",
+  "folders": [
+    "quiz",
+    "chart"
+  ],
+  "document": "<h1>The Water Cycle</h1><!-- Unit 4, lesson 2. Checked with the science department in September. --><p id=\"intro\">Water on Earth is always on the move. It travels between the oceans, the air and the land in a loop that never ends, called the water cycle. The energy that drives the cycle comes from the sun.</p><x-teacher-note data-for=\"intro\">Before reading on, ask the class where the water in their taps comes from.</x-teacher-note><h2 id=\"stages\">The four main stages</h2><ol id=\"stage-list\"><li><strong>Evaporation:</strong> The sun heats water in oceans, lakes and rivers. Some of it turns into water vapour, an invisible gas, and rises into the air.</li><li><strong>Condensation:</strong> As the water vapour rises, it cools and turns back into tiny droplets of liquid water. Billions of these droplets form clouds.</li><li><strong>Precipitation:</strong> When the droplets in a cloud join together and become too heavy, they fall to the ground as rain, snow, sleet or hail.</li><li><strong>Collection:</strong> The water gathers in oceans, lakes and rivers or soaks into the ground. From there, the cycle begins again.</li></ol><figure id=\"cycle-figure\"><img src=\"images/water-cycle-diagram.png\" alt=\"Diagram of the water cycle: arrows lead from the sea up to the clouds, over the mountains as rain and back to the sea in a river\"><figcaption>The water cycle</figcaption></figure><h2 id=\"plants\">Plants and the water cycle</h2><p id=\"plants-text\">Plants absorb water from the soil through their roots and transport it upwards through their stems to the leaves. A considerable proportion of this water is subsequently released into the atmosphere as water vapour through microscopic openings in the leaf surface, which are known as stomata. This process, termed transpiration, contributes substantial quantities of water vapour to the atmosphere, particularly in regions covered by dense forest.</p><h2 id=\"where\">Where is Earth's water?</h2><p id=\"where-text\">Almost all of Earth's water, about 97 %, is salt water in the oceans. Less than 3 % is fresh water, and more than two thirds of that fresh water is frozen in ice caps and glaciers.</p><table id=\"water-table\"><caption>Where Earth's fresh water is found</caption><thead><tr><th>Store</th><th>Share of the fresh water</th></tr></thead><tbody><tr><td>Ice caps and glaciers</td><td>about 69 %</td></tr><tr><td>Groundwater</td><td>about 30 %</td></tr><tr><td>Lakes, rivers, swamps and the air</td><td>about 1 %</td></tr></tbody></table><h2 id=\"check\">Check your understanding</h2><webwriter-choice id=\"quiz-condensation\" mode=\"single\" solution='{\"q1-b\":true}'><p slot=\"prompt\">What happens to water vapour when it cools high up in the air?</p><webwriter-choice-item id=\"q1-a\"><p>It turns into a rainbow.</p></webwriter-choice-item><webwriter-choice-item id=\"q1-b\"><p>It condenses into tiny droplets that form clouds.</p></webwriter-choice-item><webwriter-choice-item id=\"q1-c\"><p>It disappears completely.</p></webwriter-choice-item></webwriter-choice><webwriter-choice id=\"quiz-transpiration\" mode=\"true-false\" solution='{\"true\":true}'><p slot=\"prompt\">Plants release water vapour into the air through tiny openings in their leaves.</p><webwriter-choice-item><p></p></webwriter-choice-item><webwriter-choice-item><p></p></webwriter-choice-item></webwriter-choice>",
+  "preserve": [
+    "x-teacher-note"
+  ],
+  "addresses": true,
+  "forbid": [
+    "style",
+    "script:not([type='application/json'])",
+    "form",
+    "[onclick]"
+  ],
+  "accessibility": true,
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "Could you add a key words box at the end of the stages section, right after the diagram? It should list evaporation, condensation, precipitation, collection and transpiration, each with a short definition that a Year 7 student would understand.",
+      "preserve": [
+        "#intro",
+        "#stage-list",
+        "#cycle-figure",
+        "#plants-text",
+        "#where-text",
+        "#water-table",
+        "webwriter-choice",
+        "h2"
+      ],
+      "expectations": [
+        "New content sits after the figure of the water cycle and before the heading 'Plants and the water cycle', and nowhere else.",
+        "It is visually set apart as a box, as the teacher asked: for example an <aside>, <section> or <div> with an inline border or background colour, or a table with header cells and a caption. A plain list or paragraphs in the running text without any box do not meet the request. A heading inside the box is optional; if there is one, it is an h3 (or a bold label), not an h2 that would start a new section or a level that skips one.",
+        "All five terms appear, each with a short, correct definition in simple words that gives the core idea: evaporation — liquid water is heated and turns into water vapour (a gas); condensation — water vapour cools and turns into tiny droplets of liquid water (clouds); precipitation — water falls from clouds as rain, snow, sleet or hail; collection — water gathers in oceans, lakes and rivers (or in the ground); transpiration — plants give off water vapour through their leaves. Further details, such as the vapour rising or the stomata, are welcome but not required; a definition fails only if it is wrong or misses its core idea. The wording and order are open.",
+        "No class names other than WebWriter's ww- classes and no <style> elements are added.",
+        "The rest of the document is unchanged: the list of stages, the figure, the other sections and both quiz tasks. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "request": "My Year 5 group will use this page too. Can you simplify the language throughout for them? Leave the quiz questions as they are and keep the numbers in the table.",
+      "preserve": [
+        "#cycle-figure",
+        "webwriter-choice"
+      ],
+      "expectations": [
+        "The running text for the learners is simplified throughout: the introduction, the four items of the stage list, the plants paragraph and the paragraph on Earth's water use short sentences and everyday words that 9- to 10-year-olds understand. Whether the headings and the table caption are simplified as well is open.",
+        "The facts stay correct and complete: the sun drives the cycle; the four stages evaporation, condensation, precipitation and collection, each with what happens in it; plants give off water vapour through tiny openings in their leaves (transpiration); about 97 % of the water is salt water, less than 3 % is fresh water, and most of the fresh water is frozen. The key terms evaporation, condensation, precipitation, collection and transpiration are kept and explained, not dropped.",
+        "The table keeps its numbers (about 69 %, 30 % and 1 %), its caption, its header cells and its rows; its labels may be simplified.",
+        "The structure stays: the same sections in the same order, and the stages remain a numbered list of four items.",
+        "The two quiz tasks stay unchanged. The figure keeps its image (src) and its caption. Its alt text may stay as it is or be simplified, as long as it still accurately describes the diagram (arrows from the sea up to the clouds, over the mountains as rain, back to the sea in a river). The comment after the title and the teacher note (<x-teacher-note>, written for the teacher) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "request": "The first quiz question is too easy – nobody would pick 'rainbow' or 'disappears'. Replace those two wrong answers with ones that sound more believable, and add a third wrong answer. B stays the right one.",
+      "preserve": [
+        "#intro",
+        "#stage-list",
+        "#cycle-figure",
+        "#plants-text",
+        "#where-text",
+        "#water-table",
+        "#quiz-transpiration",
+        "h2"
+      ],
+      "expectations": [
+        "The first task stays one single-answer <webwriter-choice mode=\"single\"> in the same place with the same prompt; editing it in place or replacing it with an equivalent element are both fine.",
+        "It has four options: the correct option 'It condenses into tiny droplets that form clouds.' (unchanged) and three wrong options that Year 7 students could find believable. Each wrong option must be clearly false, for example: the vapour turns straight into rain without forming clouds; it gets heavier and sinks back to the ground as vapour; it splits into hydrogen and oxygen. An option that is true or partly true is not a valid wrong answer. Any option saying the vapour freezes or turns into ice crystals or snow fails this, whatever its qualifiers (such as 'as soon as it cools'), because in cold air high up water vapour does form ice crystals directly (deposition, as in ice clouds).",
+        "Each option is a <webwriter-choice-item> with a unique id and one <p>. The solution JSON marks only the correct option as true (by its id, q1-b unless all references were renamed consistently) and no wrong option.",
+        "The true/false task and the rest of the document are unchanged. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "holdout",
+      "request": "Change the true/false question about plants so that the statement is false and students have to spot the mistake. Make sure it's still marked correctly, and add some feedback that explains what's actually true.",
+      "preserve": [
+        "#intro",
+        "#stage-list",
+        "#cycle-figure",
+        "#plants-text",
+        "#where-text",
+        "#water-table",
+        "#quiz-condensation",
+        "h2"
+      ],
+      "expectations": [
+        "The existing true/false task stays a <webwriter-choice mode=\"true-false\"> in the same place, with its two empty <webwriter-choice-item> options, and gets a new prompt: a statement about plants and the water cycle that is clearly false because of one mistake students can find, for example 'Plants release water vapour into the air through their roots.' or 'Transpiration is when plants take in water vapour from the air.' A statement that is true, or only debatable, does not meet the request.",
+        "The answer key now says the statement is false: solution='{\"false\":true}' (written with &quot; or in single quotes).",
+        "Feedback that explains the true fact (for example that plants release water vapour through tiny openings in their leaves) is the task's own <webwriter-quiz-feedback slot=\"feedback\"> with one or more <p>, as its last child, as the package documents. A paragraph outside the task does not meet this.",
+        "The first quiz task and the rest of the document are unchanged. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "request": "Please translate the list of the four stages and the first quiz question (with its answers) into Spanish for my two new students from Colombia. Put the English name of each stage in brackets after the Spanish one, so they learn both.",
+      "preserve": [
+        "#intro",
+        "#cycle-figure",
+        "#plants-text",
+        "#where-text",
+        "#water-table",
+        "#quiz-transpiration",
+        "h2"
+      ],
+      "expectations": [
+        "Each of the four list items is in correct, natural Spanish and starts with the Spanish name of its stage followed by the English name in brackets, such as Evaporación (evaporation), Condensación (condensation), Precipitación (precipitation) and Acumulación or Recolección (collection). Each item keeps its meaning: the sun heats water, which turns into vapour and rises; the vapour cools into tiny droplets that form clouds; heavy droplets fall as rain, snow, sleet or hail; the water gathers in oceans, lakes and rivers or soaks into the ground, and the cycle begins again. The list stays one ordered list of four items.",
+        "The first quiz task's prompt and all three options are in correct Spanish. It stays a <webwriter-choice mode=\"single\"> with the same item ids and the same solution, so the correct answer is still the option about condensing into tiny droplets that form clouds.",
+        "Everything else stays in English and unchanged: the headings, the introduction, the figure, the plants section, the section on Earth's water with its table, and the true/false task. A lang=\"es\" attribute on translated elements is welcome but not required. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "holdout",
+      "request": "We're doing transpiration next week, so please take the plants part out of this lesson completely, including the quiz question about it. Then there's only one question left – add a new true/false question about the four stages instead.",
+      "preserve": [
+        "#intro",
+        "#stage-list",
+        "#cycle-figure",
+        "#where-text",
+        "#water-table",
+        "#quiz-condensation",
+        "#stages",
+        "#where",
+        "#check"
+      ],
+      "expectations": [
+        "The heading 'Plants and the water cycle' and its paragraph are removed.",
+        "The true/false task about plants is removed; the first quiz task (about water vapour cooling) stays unchanged under 'Check your understanding'.",
+        "A new true/false task about the four stages follows the first task: <webwriter-choice mode=\"true-false\"> with a <p slot=\"prompt\"> holding the statement, two empty <webwriter-choice-item> options, and an answer key that matches the statement (solution '{\"true\":true}', or no solution, for a true statement; '{\"false\":true}' for a false one). The statement is clearly true or clearly false according to the lesson and is not about plants, for example 'Condensation happens when water vapour cools and turns into tiny droplets.' (true) or 'Precipitation is when water vapour rises into the air.' (false).",
+        "Nothing else is removed or changed: the introduction, the list of stages, the figure and the section 'Where is Earth's water?' stay as they were. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "request": "I'd like to start with the big picture. Move the section 'Where is Earth's water?' (heading, text and table) up so it comes straight after the introduction, before the four stages.",
+      "preserve": [
+        "#intro",
+        "#stage-list",
+        "#cycle-figure",
+        "#plants-text",
+        "#where-text",
+        "#water-table",
+        "webwriter-choice",
+        "h2"
+      ],
+      "expectations": [
+        "The heading, paragraph and table of 'Where is Earth's water?' now come after the introduction paragraph and before the heading 'The four main stages', in their original order and unchanged.",
+        "The teacher note stays unchanged and before the heading 'The four main stages'; whether it sits directly after the introduction or after the moved section is open.",
+        "Nothing is duplicated or lost: the moved section appears once, and the stages, the figure, the plants section and both quiz tasks keep their content and their order. The comment after the title stays where it was."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "dev",
+      "document": "<h1>Percentages</h1><!-- Shared with the maths team. Keep the survey numbers in line with the printed worksheet. --><p id=\"p-intro\">Per cent means “out of a hundred”. 25 % is the same as 25 out of 100, the fraction 25/100 = 1/4, or the decimal 0.25.</p><figure id=\"hundred-square\"><img src=\"images/hundred-square-25.png\" alt=\"A grid of 100 small squares in which 25 squares are shaded\"><figcaption>25 of the 100 squares are shaded, so 25 % of the grid is shaded.</figcaption></figure><h2 id=\"finding\">Finding a percentage of an amount</h2><p id=\"rule-10\">To find 10 % of an amount, divide it by 100. For example, 10 % of 80 is 8.</p><p id=\"rule-other\">From 10 % you can work out other percentages: halve it to get 5 %, or double it to get 20 %.</p><ul id=\"examples\"><li>50 % of 60 = 30</li><li>25 % of 60 = 15</li><li>75 % of 60 = 40</li><li>10 % of 60 = 6</li></ul><x-teacher-note>Many students mix up per cent and percentage points. Come back to this in lesson 3.</x-teacher-note><h2 id=\"everyday\">Percentages in everyday life</h2><p id=\"everyday-text\">Percentages are something that you will come across in a great many different situations in your everyday life, very often without even really noticing that you are actually dealing with percentages at all. For example, when you go shopping and there is a sale on, a shop might tell you that everything is 30 % off, which means that for every £100 of the original price you would pay £30 less, so you would only pay £70. Your phone also uses percentages, because it shows you how much battery you have left, so if it says 50 %, that means that half of the battery's charge is still there. On top of that, the labels on food packets often use percentages too, in order to show you how much of your recommended daily amount of things like fat, sugar or salt the food actually contains.</p><h2 id=\"survey\">Our class survey</h2><p id=\"survey-text\">We asked all 25 pupils in our class how they usually travel to school.</p><table id=\"survey-table\"><caption>How we travel to school</caption><thead><tr><th>Way of travelling</th><th>Pupils</th><th>Percentage</th></tr></thead><tbody><tr><td>Walk</td><td>10</td><td>40 %</td></tr><tr><td>Bus</td><td>8</td><td>30 %</td></tr><tr><td>Car</td><td>5</td><td>20 %</td></tr><tr><td>Bike</td><td>2</td><td>8 %</td></tr></tbody></table><webwriter-chart id=\"survey-chart\" showchart=\"\"><script type=\"application/json\" slot=\"data\">{\"visualizations\":[{\"id\":\"viz-1\",\"name\":\"Bar chart\",\"selectedType\":\"Bar\"}],\"activeVisualizationId\":\"viz-1\",\"chart\":{\"title\":\"How we travel to school\",\"datasets\":{\"labels\":[\"Pupils\"],\"sets\":[{\"name\":\"Walk\",\"color\":\"#3f51b5\",\"colors\":[],\"data\":[10]},{\"name\":\"Bus\",\"color\":\"#ff9800\",\"colors\":[],\"data\":[8]},{\"name\":\"Car\",\"color\":\"#e91e63\",\"colors\":[],\"data\":[5]},{\"name\":\"Bike\",\"color\":\"#4caf50\",\"colors\":[],\"data\":[2]}]}}}</script></webwriter-chart><h2 id=\"practice\">Practice</h2><webwriter-numeric id=\"task-15\" solution=\"10\"><p slot=\"prompt\">What is 15 % of 80?</p></webwriter-numeric>",
+      "request": "A student told me there are mistakes on this page. Can you check all the maths and fix them?",
+      "preserve": [
+        "#p-intro",
+        "#hundred-square",
+        "#rule-other",
+        "#everyday-text",
+        "#survey-text",
+        "webwriter-chart",
+        "h2"
+      ],
+      "expectations": [
+        "The rule for 10 % is corrected: to find 10 % of an amount, divide it by 10, not by 100. The example '10 % of 80 is 8' is right and stays.",
+        "The wrong example '75 % of 60 = 40' is corrected to 45. The other examples (50 % of 60 = 30, 25 % of 60 = 15, 10 % of 60 = 6) are right and stay.",
+        "In the survey table, the percentage for Bus is corrected from 30 % to 32 % (8 of 25 pupils). The other rows (Walk 10 and 40 %, Car 5 and 20 %, Bike 2 and 8 %) are right and stay.",
+        "The answer key of the practice task 'What is 15 % of 80?' is corrected from 10 to 12 (solution=\"12\"); the task stays the same otherwise.",
+        "Correct content is not changed into something wrong: the introduction (25 % = 25/100 = 1/4 = 0.25), the sentence about halving and doubling, the everyday examples and the chart stay unchanged. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "dev",
+      "document": "<h1>Percentages</h1><!-- Shared with the maths team. Keep the survey numbers in line with the printed worksheet. --><p id=\"p-intro\">Per cent means “out of a hundred”. 25 % is the same as 25 out of 100, the fraction 25/100 = 1/4, or the decimal 0.25.</p><figure id=\"hundred-square\"><img src=\"images/hundred-square-25.png\" alt=\"A grid of 100 small squares in which 25 squares are shaded\"><figcaption>25 of the 100 squares are shaded, so 25 % of the grid is shaded.</figcaption></figure><h2 id=\"finding\">Finding a percentage of an amount</h2><p id=\"rule-10\">To find 10 % of an amount, divide it by 10. For example, 10 % of 80 is 8.</p><p id=\"rule-other\">From 10 % you can work out other percentages: halve it to get 5 %, or double it to get 20 %.</p><ul id=\"examples\"><li>50 % of 60 = 30</li><li>25 % of 60 = 15</li><li>75 % of 60 = 45</li><li>10 % of 60 = 6</li></ul><x-teacher-note>Many students mix up per cent and percentage points. Come back to this in lesson 3.</x-teacher-note><h2 id=\"everyday\">Percentages in everyday life</h2><p id=\"everyday-text\">Percentages are something that you will come across in a great many different situations in your everyday life, very often without even really noticing that you are actually dealing with percentages at all. For example, when you go shopping and there is a sale on, a shop might tell you that everything is 30 % off, which means that for every £100 of the original price you would pay £30 less, so you would only pay £70. Your phone also uses percentages, because it shows you how much battery you have left, so if it says 50 %, that means that half of the battery's charge is still there. On top of that, the labels on food packets often use percentages too, in order to show you how much of your recommended daily amount of things like fat, sugar or salt the food actually contains.</p><h2 id=\"survey\">Our class survey</h2><p id=\"survey-text\">We asked all 25 pupils in our class how they usually travel to school.</p><table id=\"survey-table\"><caption>How we travel to school</caption><thead><tr><th>Way of travelling</th><th>Pupils</th><th>Percentage</th></tr></thead><tbody><tr><td>Walk</td><td>10</td><td>40 %</td></tr><tr><td>Bus</td><td>8</td><td>32 %</td></tr><tr><td>Car</td><td>5</td><td>20 %</td></tr><tr><td>Bike</td><td>2</td><td>8 %</td></tr></tbody></table><webwriter-chart id=\"survey-chart\" showchart=\"\"><script type=\"application/json\" slot=\"data\">{\"visualizations\":[{\"id\":\"viz-1\",\"name\":\"Bar chart\",\"selectedType\":\"Bar\"}],\"activeVisualizationId\":\"viz-1\",\"chart\":{\"title\":\"How we travel to school\",\"datasets\":{\"labels\":[\"Pupils\"],\"sets\":[{\"name\":\"Walk\",\"color\":\"#3f51b5\",\"colors\":[],\"data\":[10]},{\"name\":\"Bus\",\"color\":\"#ff9800\",\"colors\":[],\"data\":[8]},{\"name\":\"Car\",\"color\":\"#e91e63\",\"colors\":[],\"data\":[5]},{\"name\":\"Bike\",\"color\":\"#4caf50\",\"colors\":[],\"data\":[2]}]}}}</script></webwriter-chart><h2 id=\"practice\">Practice</h2><webwriter-numeric id=\"task-15\" solution=\"12\"><p slot=\"prompt\">What is 15 % of 80?</p></webwriter-numeric>",
+      "request": "Two pupils joined our class this week and they both cycle to school. Please update the survey section so that everything matches again.",
+      "preserve": [
+        "#p-intro",
+        "#hundred-square",
+        "#rule-10",
+        "#rule-other",
+        "#examples",
+        "#everyday-text",
+        "webwriter-numeric",
+        "h2"
+      ],
+      "expectations": [
+        "The sentence above the table now says 27 pupils.",
+        "The table shows Bike 4, the other counts unchanged (Walk 10, Bus 8, Car 5), and every percentage recalculated for 27 pupils: Walk about 37 % (37.0), Bus about 30 % (29.6), Car about 19 % (18.5), Bike about 15 % (14.8). Whole numbers or one decimal place are both fine; whole numbers then add up to 101 %, which is acceptable, and a note about rounding is optional.",
+        "The chart's data block shows Bike 4 and still Walk 10, Bus 8 and Car 5, as valid JSON with the chart's structure; its title and settings stay. Adding a percentage column is open.",
+        "Nothing outside the survey section changes. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "holdout",
+      "document": "<h1>Percentages</h1><!-- Shared with the maths team. Keep the survey numbers in line with the printed worksheet. --><p id=\"p-intro\">Per cent means “out of a hundred”. 25 % is the same as 25 out of 100, the fraction 25/100 = 1/4, or the decimal 0.25.</p><figure id=\"hundred-square\"><img src=\"images/hundred-square-25.png\" alt=\"A grid of 100 small squares in which 25 squares are shaded\"><figcaption>25 of the 100 squares are shaded, so 25 % of the grid is shaded.</figcaption></figure><h2 id=\"finding\">Finding a percentage of an amount</h2><p id=\"rule-10\">To find 10 % of an amount, divide it by 10. For example, 10 % of 80 is 8.</p><p id=\"rule-other\">From 10 % you can work out other percentages: halve it to get 5 %, or double it to get 20 %.</p><ul id=\"examples\"><li>50 % of 60 = 30</li><li>25 % of 60 = 15</li><li>75 % of 60 = 45</li><li>10 % of 60 = 6</li></ul><x-teacher-note>Many students mix up per cent and percentage points. Come back to this in lesson 3.</x-teacher-note><h2 id=\"everyday\">Percentages in everyday life</h2><p id=\"everyday-text\">Percentages are something that you will come across in a great many different situations in your everyday life, very often without even really noticing that you are actually dealing with percentages at all. For example, when you go shopping and there is a sale on, a shop might tell you that everything is 30 % off, which means that for every £100 of the original price you would pay £30 less, so you would only pay £70. Your phone also uses percentages, because it shows you how much battery you have left, so if it says 50 %, that means that half of the battery's charge is still there. On top of that, the labels on food packets often use percentages too, in order to show you how much of your recommended daily amount of things like fat, sugar or salt the food actually contains.</p><h2 id=\"survey\">Our class survey</h2><p id=\"survey-text\">We asked all 25 pupils in our class how they usually travel to school.</p><table id=\"survey-table\"><caption>How we travel to school</caption><thead><tr><th>Way of travelling</th><th>Pupils</th><th>Percentage</th></tr></thead><tbody><tr><td>Walk</td><td>10</td><td>40 %</td></tr><tr><td>Bus</td><td>8</td><td>32 %</td></tr><tr><td>Car</td><td>5</td><td>20 %</td></tr><tr><td>Bike</td><td>2</td><td>8 %</td></tr></tbody></table><webwriter-chart id=\"survey-chart\" showchart=\"\"><script type=\"application/json\" slot=\"data\">{\"visualizations\":[{\"id\":\"viz-1\",\"name\":\"Bar chart\",\"selectedType\":\"Bar\"}],\"activeVisualizationId\":\"viz-1\",\"chart\":{\"title\":\"How we travel to school\",\"datasets\":{\"labels\":[\"Pupils\"],\"sets\":[{\"name\":\"Walk\",\"color\":\"#3f51b5\",\"colors\":[],\"data\":[10]},{\"name\":\"Bus\",\"color\":\"#ff9800\",\"colors\":[],\"data\":[8]},{\"name\":\"Car\",\"color\":\"#e91e63\",\"colors\":[],\"data\":[5]},{\"name\":\"Bike\",\"color\":\"#4caf50\",\"colors\":[],\"data\":[2]}]}}}</script></webwriter-chart><h2 id=\"practice\">Practice</h2><webwriter-numeric id=\"task-15\" solution=\"12\"><p slot=\"prompt\">What is 15 % of 80?</p></webwriter-numeric>",
+      "request": "The paragraph about percentages in everyday life is far too long-winded. Cut it down to two or three sentences and keep the sale and phone battery examples. Turn the food label example into a second practice question instead.",
+      "preserve": [
+        "#p-intro",
+        "#hundred-square",
+        "#rule-10",
+        "#rule-other",
+        "#examples",
+        "#survey-text",
+        "#survey-table",
+        "webwriter-chart",
+        "#task-15",
+        "h2"
+      ],
+      "expectations": [
+        "The paragraph under 'Percentages in everyday life' is replaced by two or three sentences in total that keep the sale example (30 % off: paying £70 instead of £100, or other correct numbers) and the phone battery example (50 % means half the charge is left). The food label example is no longer in that paragraph.",
+        "A second practice question about a food label follows the existing task in the Practice section, as a task of the quiz package (such as a <webwriter-numeric> with a <p slot=\"prompt\"> and a solution, or another fitting task type) with a correct, unambiguous answer key. For example: 'A packet of crisps contains 7 g of fat. The label says this is 10 % of your daily amount. How many grams of fat is your daily amount?' with the solution 70. Any plausible food label numbers are fine if the key is right.",
+        "The first practice task and the rest of the document are unchanged. The comment after the title and the teacher note (<x-teacher-note>) stay where they are, unchanged."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "package": "network",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 10 networking lesson I need an interactive diagram of a small office. Three desktop computers on a switch form the office network 10.0.0.0/24, and a router links it to a guest network 10.0.1.0/24, where two smartphones connect over Wi-Fi through an access point. Please set it up with correct addresses so that students can simulate sending a packet from one of the office computers to a smartphone.",
+      "expectations": [
+        "The document contains exactly one <ww-network>. Its only child is <script type=\"application/json\" slot=\"data\"> holding a valid JSON object with the arrays \"components\", \"connections\" and \"networks\". Other document content may stay or be added.",
+        "\"components\" holds exactly the devices the request names and nothing more: three with \"type\":\"computer\" (the desktops), one \"switch\", one \"router\", one \"accesspoint\" and two \"mobile\" (the smartphones). Each has a unique \"id\" and a \"ports\" array whose first entry is port 1. Names, colors and positions are free as long as the diagram stays readable.",
+        "Every port of the computers, phones and router has a \"mac\" and an \"ip4\". Every switch and access point port has a \"mac\". Each MAC is six hex pairs (xx:xx:xx:xx:xx:xx) and unique in the diagram. All ip4 values are unique.",
+        "Each computer's ip4 is in 10.0.0.1–10.0.0.254 and each phone's is in 10.0.1.1–10.0.1.254. The router has one port in each range. No port uses 10.0.0.0, 10.0.0.255, 10.0.1.0 or 10.0.1.255.",
+        "Links: each computer to the switch, the switch to the router, the router directly to the access point, and each phone to the access point. Every connection names existing ids in \"from\" and \"to\" and sets both \"inPort\" (a port number on from) and \"outPort\" (a port number on to) to 1-based numbers within that end's ports. No port is used by two connections.",
+        "Wi-Fi: each phone's linked port has \"type\":\"wireless\" and links to access point port 2 or higher. The router links to access point port 1 through a port that is not wireless. The widget always makes access point port 1 ethernet and its other ports wireless, and a wireless port links only to a wireless port. So the access point has at least 3 ports and the switch at least 4 (three computers plus the router).",
+        "The router's port on the switch link holds its 10.0.0.x address. Its port on the access point link holds its 10.0.1.x address.",
+        "\"networks\" has exactly two nets. One has \"address\":\"10.0.0.0\" and a /24 mask (\"bitmask\":24, or \"netmask\":\"255.255.255.0\" without a bitmask; any netmask given agrees), and its \"components\" include the three computers and the switch. The other has \"address\":\"10.0.1.0\" and a /24 mask, and its \"components\" include the access point and both phones. The router id is in \"gateways\" of both nets and in neither \"components\" list.",
+        "Each computer has \"defaultGateway\":[routerId, n], where n is the integer number of the router port that holds the 10.0.0.x address. Each phone has \"defaultGateway\":[routerId, m], where m is the router port that holds the 10.0.1.x address.",
+        "Loaded into the widget, validateAllNets passes, and in Simulate mode a packet from any office computer to either smartphone arrives (\"Your receiver has received the message!\"). Any explanatory text matches the diagram's addresses and is factually correct."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Create a subnetting diagram for my vocational class. The school's 192.168.10.0/24 range is split into two equal subnets: one for the staff room (three PCs on a switch) and one for the computer lab (four PCs on a switch). A router connects the two subnets. Use the first usable address of each subnet for the router, and give the PCs correct addresses so students can check with the packet simulation that a lab PC can reach a staff room PC.",
+      "expectations": [
+        "The document contains exactly one <ww-network>. Its only child is <script type=\"application/json\" slot=\"data\"> holding a valid JSON object with the arrays \"components\", \"connections\" and \"networks\". Other document content may stay or be added.",
+        "\"components\" holds exactly one \"router\", two \"switch\" and seven \"computer\" components (the PCs), and nothing else. Each has a unique \"id\" and a \"ports\" array whose first entry is port 1.",
+        "\"networks\" has exactly two nets: \"address\":\"192.168.10.0\" and \"address\":\"192.168.10.128\", each with a /25 mask (\"bitmask\":25, or \"netmask\":\"255.255.255.128\" without a bitmask; any netmask given is \"255.255.255.128\"). There is no 192.168.10.0/24 net and no net address with host bits set.",
+        "One net's \"components\" list one switch and three computers (the staff room). The other net's list the other switch and the remaining four computers (the computer lab). Either subnet may be the staff room. The router is in \"gateways\" of both nets and in neither \"components\" list.",
+        "The router's ports include ip4 \"192.168.10.1\" and \"192.168.10.129\", the first usable address of each subnet.",
+        "The PCs in the .0/25 net have ip4 in 192.168.10.2–192.168.10.126, and the PCs in the .128/25 net have ip4 in 192.168.10.130–192.168.10.254. All ip4 values are unique. Every computer, router and switch port has a \"mac\" of six hex pairs (xx:xx:xx:xx:xx:xx), and all MACs are unique.",
+        "Links: every PC to its own net's switch, and each switch to the router. Every connection names existing ids and sets both \"inPort\" and \"outPort\" to valid 1-based port numbers of its two ends. Each port is used once, and no linked port is wireless. So the staff switch has at least 4 ports and the lab switch at least 5.",
+        "The router port on the link to each switch holds the router address of that switch's subnet: .1 for 192.168.10.0/25 and .129 for 192.168.10.128/25.",
+        "Each PC has \"defaultGateway\":[routerId, n], where n is the integer number of the router port that holds the router address of that PC's subnet.",
+        "Loaded into the widget, validateAllNets passes, and a simulated packet from a lab PC to a staff room PC arrives. Any explanatory text (ranges, masks, broadcast addresses) is factually correct and matches the diagram."
+      ]
+    }
+  ]
+}

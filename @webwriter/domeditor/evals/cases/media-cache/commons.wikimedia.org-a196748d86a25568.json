@@ -1,0 +1,6 @@
+{
+  "url": "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&generator=search&gsrsearch=filetype%3Avideo+Schabowski+9+November+1989+press+conference&gsrnamespace=6&gsrlimit=20&gsroffset=0&prop=imageinfo%7Cvideoinfo&iiprop=url%7Cmime%7Csize%7Cextmetadata&iiurlwidth=320&viprop=derivatives&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl%7CObjectName",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": "{\"batchcomplete\":true}"
+}

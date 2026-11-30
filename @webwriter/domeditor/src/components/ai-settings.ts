@@ -4,8 +4,15 @@ import {editorInteractionStyles} from "./editing-controls.styles"
 import {repeat} from "lit/directives/repeat.js"
 import {live} from "lit/directives/live.js"
 import {
+  AI_PROVIDER_PRESET_CHOICES,
+  AI_PROVIDER_PRESETS,
   AIProviderStore,
+  aiEndpointOrigin,
+  aiModelEffort,
   createAIProvider,
+  DEFAULT_AI_EFFORT,
+  recommendAIModel,
+  type AIEffort,
   normalizeAIProvider,
   type AIKeyMode,
   type AIProviderAuth,
@@ -14,6 +21,25 @@ import {
 } from "../ai-provider"
 import {listAIModels} from "../ai-client"
 import {ribbonIcon} from "../ribbon-icons"
+import {unsafeSVG} from "lit/directives/unsafe-svg.js"
+import openAILogo from "@tabler/icons/outline/brand-openai.svg?raw"
+import {siClaude, siDeepseek, siGooglegemini, siMistralai, siOllama, siOpenrouter} from "simple-icons"
+
+// Tabler has only OpenAI's mark; simple-icons (CC0) supplies the others.
+// Neither has xAI's mark, so xAI shares the generic AI icon with custom endpoints.
+// All logos draw in currentColor so they follow the button's text and states.
+const filledLogo = (path: string) => `<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="${path}"/></svg>`
+const providerLogos: Partial<Record<AIProviderPreset, string>> = {
+  openai: openAILogo.replace(/>\s+</g, "><").trim(),
+  claude: filledLogo(siClaude.path),
+  gemini: filledLogo(siGooglegemini.path),
+  mistral: filledLogo(siMistralai.path),
+  deepseek: filledLogo(siDeepseek.path),
+  openrouter: filledLogo(siOpenrouter.path),
+  ollama: filledLogo(siOllama.path),
+}
+const providerLogo = (preset: AIProviderPreset) => html`<span class="provider-icon" aria-hidden="true">${
+  providerLogos[preset] ? unsafeSVG(providerLogos[preset]) : ribbonIcon("AI")}</span>`
 
 const cloneProvider = (provider: AIProviderConfig): AIProviderConfig => ({
   ...provider,
@@ -27,7 +53,6 @@ export class AISettingsDialog extends LitElement {
   static properties = {
     open: {type: Boolean, reflect: true},
     embedded: {type: Boolean, reflect: true},
-    disabledReason: {attribute: false},
     providerId: {type: String, attribute: "provider-id", reflect: true},
     addingProvider: {state: true},
     expandedProviders: {state: true},
@@ -37,6 +62,8 @@ export class AISettingsDialog extends LitElement {
     error: {type: String, state: true},
     notice: {type: String, state: true},
     pendingDelete: {type: Boolean, state: true},
+    keyVisible: {state: true},
+    modelEntry: {state: true},
   }
 
   static styles = css`
@@ -395,6 +422,14 @@ export class AISettingsDialog extends LitElement {
       display: grid;
       gap: 0.35rem;
       min-width: 0;
+      /* Aggregators such as OpenRouter list hundreds of models. Cards clip their
+         overflow, so their automatic minimum height is 0: size rows by content
+         or the capped grid squashes every card to fit. */
+      grid-auto-rows: max-content;
+      align-content: start;
+      max-block-size: 18rem;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
     }
 
     .model-card {
@@ -511,11 +546,14 @@ export class AISettingsDialog extends LitElement {
     :host([embedded]) .providers button[aria-current="true"] { border-color: #93b9e8; color: inherit; background: #f8fbff; }
     .provider-icon { display: block; width: 1.1rem; height: 1.1rem; flex: 0 0 auto; }
     .provider-icon svg { display: block; width: 100%; height: 100%; }
-    :host([embedded]) .presets { display: flex; gap: 0; }
-    :host([embedded]) .preset-button { min-height: 2rem; border: 1px solid #c4ccd6; background: #f7f8fa; font-size: .72rem; font-weight: 600; }
+    :host([embedded]) .presets { display: flex; flex-wrap: wrap; gap: .4rem; }
+    :host([embedded]) .preset-button { display: inline-flex; align-items: center; gap: .4rem; }
+    :host([embedded]) .preset-button .provider-icon { width: 1rem; height: 1rem; }
+    :host([embedded]) .preset-button { min-height: 2rem; border: 1px solid #c4ccd6; border-radius: .35rem; background: #f7f8fa; font-size: .72rem; font-weight: 600; }
     :host([embedded]) .preset-button::before { content: none; }
-    :host([embedded]) .preset-button:first-child { border-radius: .35rem 0 0 .35rem; }
-    :host([embedded]) .preset-button:last-child { margin-left: -1px; border-radius: 0 .35rem .35rem 0; }
+    .provider-intro { margin: .35rem 0 .75rem; }
+    .key-link { justify-self: start; color: #2b6cb0; font-size: .72rem; font-weight: 600; }
+    .key-link:focus-visible { outline: 2px solid #3977c7; outline-offset: 2px; border-radius: .2rem; }
     :host([embedded]) .content { overflow: visible; scrollbar-gutter: auto; border: 1px solid #c4ccd6; border-radius: .45rem; background: #f8fbff; }
     :host([embedded]) .content-header { position: static; padding: .75rem .75rem 0; border: 0; background: transparent; }
     :host([embedded]) .content-header h2 { font-size: .75rem; }
@@ -526,18 +564,56 @@ export class AISettingsDialog extends LitElement {
     :host([embedded]) .dialog-button.primary { color: white; border-color: #3977c7; background: #3977c7; }
     :host([embedded]) .dialog-button.danger { color: #b91c1c; }
     :host([embedded]) .actions { flex-wrap: wrap; }
+    /* Button states match the Cloud tab's buttons. Disabled buttons keep their resting look. */
+    :host([embedded]) :is(.preset-button, .dialog-button, .secret-toggle) { transition: var(--ww-ui-transition, background-color 120ms ease, border-color 120ms ease); }
+    :host([embedded]) :is(.preset-button, .dialog-button:not(.primary, .danger), .secret-toggle):not(:disabled):hover { border-color: #93b9e8; background: #eef4fb; }
+    :host([embedded]) :is(.preset-button, .dialog-button:not(.primary, .danger), .secret-toggle):not(:disabled):active { border-color: #3977c7; background: #dbe8f7; }
+    :host([embedded]) .preset-button[aria-pressed="true"] { color: #1e4f87; border-color: #3977c7; background: #e8f2fd; }
+    :host([embedded]) .dialog-button.primary:not(:disabled):hover { border-color: #2e65ad; background: #2e65ad; }
+    :host([embedded]) .dialog-button.primary:not(:disabled):active { border-color: #255694; background: #255694; }
+    :host([embedded]) .dialog-button.danger:not(:disabled):hover { border-color: #f5a3a3; background: #fef2f2; }
+    :host([embedded]) .dialog-button.danger:not(:disabled):active { border-color: #ef8080; background: #fde3e3; }
+    :host([embedded]) :is(.preset-button, .dialog-button, .secret-toggle) { cursor: pointer; }
+    :host([embedded]) :is(.preset-button, .dialog-button, .secret-toggle):disabled { cursor: default; }
+    @media (prefers-reduced-motion: reduce) {
+      :host([embedded]) :is(.preset-button, .dialog-button, .secret-toggle) { transition: none; }
+    }
 
     .provider-cards { min-width: 0; }
     .provider-cards > h2 { font-size: .85rem; text-transform: uppercase; }
     .provider-cards[aria-disabled="true"] {opacity: .55; filter: grayscale(1); cursor: not-allowed;}
-    .provider-card { min-width: 0; max-width: 100%; border: 1px solid #c4ccd6; border-radius: .45rem; }
-    .provider-card[data-active] { border-color: #93b9e8; background: #f8fbff; }
-    .provider-card-header { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .75rem; color: inherit; font-size: .72rem; font-weight: 600; cursor: pointer; list-style: none; }
-    .provider-card-header::-webkit-details-marker { display: none; }
-    .provider-card-header::after { content: ""; flex: 0 0 .4rem; width: .4rem; height: .4rem; margin-left: auto; border-right: 1.5px solid #526b86; border-bottom: 1.5px solid #526b86; transform: rotate(45deg); }
-    .provider-card[open] > .provider-card-header::after { transform: rotate(225deg); }
+    .provider-row { position: relative; min-width: 0; max-width: 100%; border: 1px solid #c4ccd6; border-radius: .45rem; }
+    .provider-row[data-active] { border-color: #93b9e8; background: #f8fbff; }
+    /* The radio sits beside the summary, not inside it: a summary is exposed as one button. */
+    :host([embedded]) .provider-radio { position: absolute; inset-block-start: .7rem; inset-inline-start: .75rem; width: auto; min-height: 0; margin: 0; padding: 0; accent-color: #3977c7; }
+    .provider-card { min-width: 0; }
+    .provider-card-header { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .75rem .75rem .75rem 2.1rem; color: inherit; font-size: .72rem; font-weight: 600; cursor: pointer; border-radius: .45rem; }
     .provider-card-name { min-width: 0; overflow-wrap: anywhere; }
-    :host([embedded]) .provider-card-header input { flex: 0 0 auto; width: auto; min-height: 0; margin: 0; padding: 0; accent-color: #3977c7; }
+    .provider-badge { flex: 0 0 auto; padding: .05rem .4rem; border-radius: 999px; color: #1e4f87; background: #dbeafe; font-size: .65rem; font-weight: 600; }
+    /* Disclosure markers sit right before their label and rotate for the open state. */
+    .provider-card-header, .advanced-options summary { list-style: none; }
+    :is(.provider-card-header, .advanced-options summary)::-webkit-details-marker { display: none; }
+    :is(.provider-card-header, .advanced-options summary)::before {
+      content: ""; flex: 0 0 auto; display: inline-block; inline-size: .4rem; block-size: .4rem; margin-inline-end: .35rem;
+      border-inline-end: 1.5px solid currentColor; border-block-end: 1.5px solid currentColor; rotate: -45deg;
+    }
+    :is(.provider-card-header, .advanced-options summary):dir(rtl)::before { rotate: 135deg; }
+    details[open] > :is(.provider-card-header, .advanced-options summary)::before { rotate: 45deg; }
+    @media (prefers-reduced-motion: no-preference) {
+      :is(.provider-card-header, .advanced-options summary)::before { transition: var(--ww-ui-transition, rotate 200ms ease); }
+    }
+    :is(summary, button, a, input, select, textarea):focus-visible { outline: 2px solid #3977c7; outline-offset: 2px; }
+    .secret-field, .model-entry { display: flex; gap: .4rem; min-width: 0; }
+    .secret-field input, .model-entry input { flex: 1 1 auto; min-width: 0; }
+    .secret-toggle { flex: 0 0 auto; min-width: 3.5rem; border: 1px solid #c4ccd6; border-radius: .35rem; color: #334155; background: #f7f8fa; font: inherit; font-size: .72rem; font-weight: 600; cursor: pointer; }
+    .key-storage { gap: .35rem; }
+    .key-storage legend { padding: 0; margin-block-end: .35rem; color: #334155; font-size: .72rem; font-weight: 600; }
+    .key-storage .choice { display: flex; align-items: center; gap: .45rem; color: #2f3742; font-weight: 400; cursor: pointer; }
+    :host .key-storage .choice input { flex: 0 0 auto; width: auto; min-height: 0; margin: 0; padding: 0; accent-color: #3977c7; }
+    :host .model-effort { flex: 0 0 auto; width: auto; min-height: 1.8rem; padding: .15rem .3rem; color: #526b86; font-size: .7rem; cursor: pointer; }
+    :host .model-effort:not(:disabled):hover { border-color: #93b9e8; background: #eef4fb; }
+    .model-remove { box-sizing: border-box; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; padding: .4rem; border: 1px solid transparent; border-radius: .35rem; color: #94a3b8; background: transparent; cursor: pointer; }
+    .model-remove:hover { color: #b91c1c; background: #fef2f2; }
     :host([provider-id]:not([provider-id=""])) { margin-top: 0; min-width: 0; max-width: 100%; }
     :host([embedded]) form, :host([embedded]) .credential-panel, :host([embedded]) .advanced-options { min-width: 0; }
     :host([embedded]) .hint, :host([embedded]) .credential-status, :host([embedded]) .feedback { overflow-wrap: anywhere; }
@@ -572,7 +648,6 @@ export class AISettingsDialog extends LitElement {
   private expandedProviders = new Set<string>()
   private storedProvider: AIProviderConfig | undefined
   embedded = false
-  disabledReason = ""
   open = false
   store: AIProviderStore | null = null
   private draft: AIProviderConfig | null = null
@@ -582,6 +657,8 @@ export class AISettingsDialog extends LitElement {
   private pendingDelete = false
   private apiKey = ""
   private passphrase = ""
+  private keyVisible = false
+  private modelEntry = ""
   private autoFetchTimer: ReturnType<typeof setTimeout> | undefined
   private autoFetchSignature = ""
   private modelFetchSequence = 0
@@ -596,13 +673,9 @@ export class AISettingsDialog extends LitElement {
   }
 
   protected willUpdate(changed: PropertyValues<this>) {
-    if(!this.embedded || !changed.has("open") && !changed.has("providerId") && !changed.has("disabledReason")) return
+    if(!this.embedded || !changed.has("open") && !changed.has("providerId")) return
     if(this.open) {
       if(!this.draft) this.initializeDraft()
-      else if(this.disabledReason) {
-        this.resetAutoFetch()
-        if(this.modelFetchController) this.cancelModelFetch()
-      }
       else this.scheduleAutoFetchModels()
     }
     else {
@@ -640,9 +713,11 @@ export class AISettingsDialog extends LitElement {
     this.resetAutoFetch()
     const active = this.providerId ? this.store?.provider(this.providerId) : this.embedded ? undefined : this.store?.activeProvider
     this.storedProvider = active
-    this.draft = active ? cloneProvider(active) : this.store?.prepare(createAIProvider("openai")) ?? createAIProvider("openai")
+    this.draft = active ? cloneProvider(active) : createAIProvider("openai")
     this.apiKey = ""
     this.passphrase = ""
+    this.keyVisible = false
+    this.modelEntry = ""
     this.error = ""
     this.notice = ""
     this.pendingDelete = false
@@ -675,6 +750,8 @@ export class AISettingsDialog extends LitElement {
     this.storedProvider = provider
     this.apiKey = ""
     this.passphrase = ""
+    this.keyVisible = false
+    this.modelEntry = ""
     this.error = ""
     this.notice = ""
     this.pendingDelete = false
@@ -686,12 +763,16 @@ export class AISettingsDialog extends LitElement {
     this.storedProvider = undefined
     this.resetAutoFetch()
     this.cancelModelFetch()
-    this.draft = this.store?.prepare(createAIProvider(preset)) ?? createAIProvider(preset)
+    this.draft = createAIProvider(preset)
     this.apiKey = ""
     this.passphrase = ""
+    this.keyVisible = false
+    this.modelEntry = ""
     this.error = ""
     this.notice = ""
     this.pendingDelete = false
+    // Keyless endpoints such as Ollama can list their models immediately.
+    this.scheduleAutoFetchModels()
   }
 
   private resetAutoFetch() {
@@ -718,7 +799,7 @@ export class AISettingsDialog extends LitElement {
 
   private canFetchModels() {
     const draft = this.draft
-    if(this.disabledReason || !draft || !this.store || !draft.name.trim()) return false
+    if(!draft || !this.store || !draft.name.trim()) return false
     try {
       const url = new URL(normalizeURLInput(draft.baseUrl))
       if(url.protocol !== "http:" && url.protocol !== "https:") return false
@@ -727,17 +808,15 @@ export class AISettingsDialog extends LitElement {
     catch {
       return false
     }
-    if(draft.managed === "backend" || draft.auth === "none") return true
-    return Boolean(this.apiKey.trim() || this.store.keyFor(draft))
+    if(draft.auth === "none") return true
+    return Boolean(this.apiKey.trim() || this.savedKeyFor(draft))
   }
 
   private modelFetchSignature() {
     if(!this.canFetchModels() || !this.draft || !this.store) return ""
-    const credential = this.draft.managed === "backend"
-      ? "backend"
-      : this.draft.auth === "none"
-        ? "none"
-        : this.apiKey.trim() || this.store.keyFor(this.draft) || ""
+    const credential = this.draft.auth === "none"
+      ? "none"
+      : this.apiKey.trim() || this.savedKeyFor(this.draft) || ""
     return [this.draft.id, this.draft.baseUrl.trim(), this.draft.auth, credential].join("\u0000")
   }
 
@@ -809,27 +888,80 @@ export class AISettingsDialog extends LitElement {
         }}
       ><span class="model-default-icon" aria-hidden="true">${ribbonIcon("Star")}</span></button>
     `
+    const remove = this.draft && !this.hostedPreset(this.draft) ? html`
+      <button class="model-remove" type="button" aria-label=${`Remove ${model}`} title="Remove model"
+        ?disabled=${this.loading} @click=${() => this.removeModel(model)}
+      ><span class="model-default-icon" aria-hidden="true">${ribbonIcon("Reject")}</span></button>` : nothing
+    const effort = html`
+      <select class="model-effort" aria-label=${`Default effort for ${model}`} title="Default effort"
+        .value=${live(aiModelEffort(this.draft!, model))} ?disabled=${this.loading}
+        @change=${(event: Event) => this.setModelEffort(model, (event.currentTarget as HTMLSelectElement).value as AIEffort)}>
+        <option value="low">Low effort</option>
+        <option value="medium">Medium effort</option>
+        <option value="high">High effort</option>
+      </select>`
     const cardHeader = html`
       <span class="model-card-summary">
         <span class="model-name" title=${model}>${model}</span>
-        ${star}
+        ${effort}${star}${remove}
       </span>
     `
     return html`<article class="model-card" role="listitem" ?data-default=${isDefault}>${cardHeader}</article>`
   }
 
+  /** Whether the draft's endpoint has moved to another origin than the saved provider's. */
+  private endpointChanged(draft: AIProviderConfig) {
+    const saved = this.store?.provider(draft.id)
+    if(!saved) return false
+    let origin = ""
+    try { origin = aiEndpointOrigin(normalizeURLInput(draft.baseUrl)) }
+    catch { /* An unparsable endpoint is never the saved one. */ }
+    return origin !== aiEndpointOrigin(saved.baseUrl)
+  }
+
+  /** The saved key, but only while the draft still points at the origin it was saved for. */
+  private savedKeyFor(draft: AIProviderConfig) {
+    return this.endpointChanged(draft) ? undefined : this.store?.keyFor(draft)
+  }
+
+  private hostedPreset(provider: Pick<AIProviderConfig, "preset">) {
+    return Boolean(AI_PROVIDER_PRESETS[provider.preset]?.keyUrl)
+  }
+
+  private addModel() {
+    const model = this.modelEntry.trim()
+    if(!this.draft || !model) return
+    if(!this.draft.models.includes(model)) {
+      const models = [...this.draft.models, model]
+      this.updateDraft("models", models)
+      if(!this.draft.defaultModel) this.updateDraft("defaultModel", model)
+    }
+    this.modelEntry = ""
+  }
+
+  private setModelEffort(model: string, effort: AIEffort) {
+    if(!this.draft?.models.includes(model)) return
+    const {[model]: _previous, ...others} = this.draft.modelEfforts ?? {}
+    this.updateDraft("modelEfforts", effort === DEFAULT_AI_EFFORT ? others : {...others, [model]: effort})
+  }
+
+  private removeModel(model: string) {
+    if(!this.draft) return
+    const models = this.draft.models.filter(candidate => candidate !== model)
+    this.updateDraft("models", models)
+    if(this.draft.defaultModel === model) this.updateDraft("defaultModel", models[0] ?? "")
+  }
+
   private credentialText() {
     if(!this.draft || !this.store) return ""
     const status = this.store.credentialStatus(this.draft)
-    if(this.draft.managed === "backend") {
-      if(status === "not-required") return "This endpoint does not require an API key."
-      if(status === "available") return "The API key is stored by the localhost development server."
-      return "No API key is stored by the localhost development server."
-    }
     if(status === "not-required") return "This endpoint does not require an API key."
-    if(status === "available") return this.draft.keyMode === "encrypted"
-      ? "The encrypted key is unlocked for this tab."
-      : "The key is available only in this tab."
+    if(status !== "missing" && this.endpointChanged(this.draft)) return "The endpoint changed, so the saved key will be removed when you save. Enter the key for the new endpoint."
+    if(status === "available") return this.store.vault.hasDevice(this.draft.id)
+      ? "The key is saved in this browser."
+      : this.store.vault.hasEncrypted(this.draft.id)
+        ? "The encrypted key is unlocked for this tab."
+        : "The key is available only in this tab."
     if(status === "locked") return "An encrypted key is stored, but it is locked. Enter its passphrase to use it."
     return "No API key is available."
   }
@@ -845,24 +977,28 @@ export class AISettingsDialog extends LitElement {
     const enteredKey = this.apiKey.trim()
     const currentKey = enteredKey || vault.get(provider.id) || ""
     const modeChanged = previous && previous.keyMode !== provider.keyMode
+    if(!enteredKey && !modeChanged) return
     if(provider.keyMode === "encrypted") {
-      if(enteredKey || modeChanged) {
-        if(!currentKey) throw new Error("Enter or unlock the API key before enabling encrypted storage")
-        await vault.setEncrypted(provider.id, currentKey, this.passphrase)
-      }
+      if(!currentKey) throw new Error("Enter or unlock the API key before enabling encrypted storage")
+      await vault.setEncrypted(provider.id, currentKey, this.passphrase)
+      vault.removeDevice(provider.id)
       return
     }
-
-    if(enteredKey || modeChanged) {
-      if(!currentKey) throw new Error("Enter or unlock the API key before switching to tab-only storage")
-      vault.setMemory(provider.id, currentKey)
+    if(provider.keyMode === "device") {
+      if(!currentKey) throw new Error("Enter or unlock the API key before saving it in this browser")
+      vault.setDevice(provider.id, currentKey)
       vault.removeEncrypted(provider.id)
+      return
     }
+    if(!currentKey) throw new Error("Enter or unlock the API key before switching to tab-only storage")
+    vault.setMemory(provider.id, currentKey)
+    vault.removeEncrypted(provider.id)
+    vault.removeDevice(provider.id)
   }
 
   private save = async (event: SubmitEvent) => {
     event.preventDefault()
-    if(this.disabledReason || !this.draft || !this.store || this.loading) return
+    if(!this.draft || !this.store || this.loading) return
     this.resetAutoFetch()
     this.loading = true
     this.error = ""
@@ -870,12 +1006,25 @@ export class AISettingsDialog extends LitElement {
     try {
       const provider = normalizeAIProvider({...this.draft, baseUrl: normalizeURLInput(this.draft.baseUrl)})
       const previous = this.store.provider(provider.id)
-      if(provider.managed !== "backend") await this.persistCredential(provider, previous)
-      const saved = await this.store.save(provider, this.apiKey.trim() || undefined, !this.providerId)
+      const movedEndpoint = Boolean(previous) && aiEndpointOrigin(previous!.baseUrl) !== aiEndpointOrigin(provider.baseUrl)
+      const hadKey = provider.auth !== "none" && this.store.credentialStatus(provider) !== "missing"
+      let saved: AIProviderConfig
+      if(movedEndpoint) {
+        // Saving drops the old host's key first; only a key entered now is kept.
+        saved = this.store.upsert(provider, !this.providerId)
+        await this.persistCredential(provider)
+      }
+      else {
+        await this.persistCredential(provider, previous)
+        saved = this.store.upsert(provider, !this.providerId)
+      }
+      const enteredKey = Boolean(this.apiKey.trim())
       this.draft = cloneProvider(saved)
       this.apiKey = ""
       this.passphrase = ""
-      this.notice = "Provider saved."
+      this.notice = movedEndpoint && hadKey && !enteredKey
+        ? "Provider saved. The endpoint changed, so its saved API key was removed."
+        : "Provider saved."
       if(this.embedded && !this.providerId) {
         this.addingProvider = false
         this.initializeDraft()
@@ -911,7 +1060,7 @@ export class AISettingsDialog extends LitElement {
 
   private fetchModels = async () => {
     this.clearAutoFetchTimer()
-    if(this.disabledReason || !this.draft || !this.store || this.loading) return
+    if(!this.draft || !this.store || this.loading) return
     const sequence = ++this.modelFetchSequence
     const controller = new AbortController()
     this.modelFetchController = controller
@@ -921,37 +1070,27 @@ export class AISettingsDialog extends LitElement {
     this.error = ""
     this.notice = ""
     try {
-      const provider = normalizeAIProvider({...draftAtStart, baseUrl: normalizeURLInput(draftAtStart.baseUrl)})
-      let source = provider
-      let key = this.apiKey.trim() || this.store.keyFor(provider)
-      if(provider.managed === "backend") {
-        source = await this.store.save(provider, this.apiKey.trim() || undefined, !this.providerId)
-        key = ""
-      }
-      const models = await listAIModels(source, key, controller.signal)
+      const source = normalizeAIProvider({...draftAtStart, baseUrl: normalizeURLInput(draftAtStart.baseUrl)})
+      const models = await listAIModels(source, this.apiKey.trim() || this.savedKeyFor(source), controller.signal)
       if(sequence !== this.modelFetchSequence || controller.signal.aborted || !this.open) return
       const currentDraft = this.draft?.id === draftAtStart.id ? this.draft : draftAtStart
+      // Custom endpoints keep model IDs the user entered by hand.
+      if(!this.hostedPreset(source)) models.push(...currentDraft.models.filter(model => !models.includes(model)))
       const next = {
         ...source,
         name: this.modelFetchDraftEdits.name ?? currentDraft.name,
         keyMode: this.modelFetchDraftEdits.keyMode ?? currentDraft.keyMode,
         models,
-        defaultModel: models.includes(source.defaultModel) ? source.defaultModel : models[0] ?? "",
+        // Keep the user's default while it exists; otherwise pick an everyday model, not the first alphabetically.
+        defaultModel: models.includes(source.defaultModel) ? source.defaultModel : recommendAIModel(models),
       }
-      const saved = provider.managed === "backend" ? await this.store.save(next, undefined, !this.providerId) : next
-      if(sequence !== this.modelFetchSequence || controller.signal.aborted || !this.open) return
       const latestDraft = this.draft?.id === draftAtStart.id ? this.draft : draftAtStart
       this.draft = {
-        ...saved,
+        ...next,
         name: this.modelFetchDraftEdits.name ?? latestDraft.name,
         keyMode: this.modelFetchDraftEdits.keyMode ?? latestDraft.keyMode,
       }
-      this.notice = `${models.length} model${models.length === 1 ? "" : "s"} loaded.${provider.managed === "backend" ? " Provider saved." : " Save to keep this list."}`
-      if(this.embedded && !this.providerId && this.store.provider(saved.id)) {
-        this.addingProvider = false
-        this.initializeDraft()
-        this.notice = "Provider saved."
-      }
+      this.notice = `${models.length} model${models.length === 1 ? "" : "s"} loaded. Save to keep this list.`
     }
     catch(error) {
       if(sequence === this.modelFetchSequence && !isAbortError(error)) this.error = error instanceof Error ? error.message : String(error)
@@ -974,9 +1113,9 @@ export class AISettingsDialog extends LitElement {
     this.loading = true
     this.error = ""
     try {
-      await this.store.delete(this.draft.id)
+      this.store.remove(this.draft.id)
       const next = this.store.activeProvider
-      this.draft = next ? cloneProvider(next) : this.store.prepare(createAIProvider("openai"))
+      this.draft = next ? cloneProvider(next) : createAIProvider("openai")
       this.pendingDelete = false
       this.apiKey = ""
       this.passphrase = ""
@@ -999,78 +1138,97 @@ export class AISettingsDialog extends LitElement {
     this.show()
   }
 
-  private activateProvider = async (providerId: string) => {
+  private activateProvider = (providerId: string) => {
     if(!this.store || this.loading) return
-    this.loading = true
     this.error = ""
-    try { await this.store.activate(providerId) }
-    catch(error) { this.error = error instanceof Error ? error.message : String(error) }
-    finally { this.loading = false }
+    try { this.store.setActive(providerId) }
+    catch(error) {
+      this.error = error instanceof Error ? error.message : String(error)
+      // Restore the radios to the provider that is still active.
+      this.requestUpdate()
+    }
+  }
+
+  private renderEndpointField() {
+    return html`<label>
+      OpenAI-compatible base URL
+      <input required inputmode="url" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="endpoint-hint"
+        ?disabled=${this.loading} .value=${this.draft!.baseUrl}
+        @input=${this.updateBaseUrl} @change=${this.scheduleAutoFetchModels}>
+      <span class="hint" id="endpoint-hint">The editor calls <code>/models</code> and <code>/chat/completions</code> on this endpoint directly from this browser.${
+        this.draft!.preset === "ollama" ? this.ollamaHint() : nothing}</span>
+    </label>`
+  }
+
+  private ollamaHint() {
+    // Ollama accepts browser requests from loopback origins by default; any other
+    // origin has to be listed in OLLAMA_ORIGINS when Ollama starts.
+    const {origin, hostname} = globalThis.location
+    return ["localhost", "127.0.0.1", "[::1]"].includes(hostname)
+      ? html` Ollama accepts requests from this local page by default.`
+      : html` Start Ollama with <code>OLLAMA_ORIGINS=${origin}</code> so it accepts requests from this site.`
+  }
+
+  private keyStorageHint() {
+    const draft = this.draft!
+    if(draft.keyMode === "memory") return "The key is not stored. Enter it again after closing this tab."
+    if(draft.keyMode === "encrypted") return "The key is encrypted with AES-GCM using your passphrase, which is never stored. Unlock it after each reload."
+    let host = ""
+    try { host = new URL(normalizeURLInput(draft.baseUrl)).host }
+    catch { /* The endpoint field reports invalid URLs on save. */ }
+    return `The key stays in this browser until you delete the provider. Documents and widgets cannot read it, and it is sent only to ${host || "this provider"}.`
   }
 
   private renderProviderForm() {
     if(!this.draft) return nothing
     const existing = Boolean(this.store?.provider(this.draft.id))
-    const encryptedStored = this.draft.managed !== "backend" && Boolean(this.store?.vault.hasEncrypted(this.draft.id))
+    const encryptedStored = Boolean(this.store?.vault.hasEncrypted(this.draft.id))
     const modelFetchReady = this.canFetchModels()
+    // Hosted presets have a fixed endpoint; custom endpoints need it up front.
+    const {keyUrl} = AI_PROVIDER_PRESETS[this.draft.preset]
+    const hosted = Boolean(keyUrl)
     return html`
             <form @submit=${this.save}>
               <label>
                 Name
                 <input required .value=${this.draft.name} @input=${(event: Event) => this.updateDraft("name", (event.currentTarget as HTMLInputElement).value)}>
               </label>
-              <label>
-                OpenAI-compatible base URL
-                <input required inputmode="url" spellcheck="false" ?disabled=${this.loading} .value=${this.draft.baseUrl}
-                  @input=${this.updateBaseUrl} @change=${this.scheduleAutoFetchModels}>
-                <span class="hint">${this.embedded ? "Enter the provider’s OpenAI-compatible API endpoint." : this.draft.managed === "backend"
-                  ? "Requests use the localhost Inference API; credentials are not sent to the browser."
-                  : html`The app calls <code>/models</code> and <code>/chat/completions</code> directly from this browser.`}</span>
-              </label>
-
-              <details class="advanced-options">
-                <summary>Advanced options</summary>
-                <div class="advanced-options-content">
-                  <label>
-                    Authentication
-                    <select ?disabled=${this.loading} .value=${this.draft.auth} @change=${this.updateAuth}>
-                      <option value="bearer">Bearer API key</option>
-                      <option value="api-key">api-key header</option>
-                      <option value="x-api-key">x-api-key header</option>
-                      <option value="none">No authentication</option>
-                    </select>
-                  </label>
-                  <label>
-                    Additional model instructions (optional)
-                    <textarea ?disabled=${this.loading} .value=${this.draft.customInstructions ?? ""} @input=${(event: Event) => this.updateDraft("customInstructions", (event.currentTarget as HTMLTextAreaElement).value)}></textarea>
-                  </label>
-                </div>
-              </details>
+              ${hosted ? nothing : this.renderEndpointField()}
 
               ${this.draft.auth !== "none" ? html`
                 <fieldset class="credential-panel">
                   <legend>API key</legend>
-                  <span class="credential-status">${this.credentialText()}</span>
-                  <label>
-                    ${existing ? "Replace API key (leave blank to keep it)" : "API key"}
+                  <span class="credential-status" id="credential-status">${this.credentialText()}</span>
+                  <label for="api-key">${existing ? "Replace API key (leave blank to keep it)" : "API key"}</label>
+                  <div class="secret-field">
                     <input
-                      type="password"
+                      id="api-key"
+                      type=${this.keyVisible ? "text" : "password"}
                       autocomplete="off"
+                      autocorrect="off"
+                      autocapitalize="none"
                       spellcheck="false"
+                      aria-describedby="credential-status"
                       .value=${this.apiKey}
                       ?disabled=${this.loading}
                       @input=${this.updateAPIKey}
                     >
-                  </label>
-                  ${this.draft.managed === "backend" ? nothing : html`<label>
-                      Key storage
-                      <select .value=${this.draft.keyMode} @change=${(event: Event) => this.updateDraft("keyMode", (event.currentTarget as HTMLSelectElement).value as AIKeyMode)}>
-                        <option value="memory">This tab only (recommended)</option>
-                        <option value="encrypted">Encrypted on this device</option>
-                      </select>
-                      <span class="hint">Encrypted storage uses AES-GCM with a key derived from your passphrase. The passphrase is never stored, so you must unlock the key after a reload.</span>
-                    </label>`}
-                  ${this.draft.managed !== "backend" && (this.draft.keyMode === "encrypted" || encryptedStored) ? html`
+                    <button class="secret-toggle" type="button" aria-pressed=${this.keyVisible}
+                      ?disabled=${this.loading}
+                      @click=${() => { this.keyVisible = !this.keyVisible }}>${this.keyVisible ? "Hide" : "Show"}</button>
+                  </div>
+                  ${keyUrl ? html`<a class="key-link" href=${keyUrl} target="_blank" rel="noopener noreferrer">Get an API key from ${AI_PROVIDER_PRESETS[this.draft.preset].name}</a>` : nothing}
+                  <fieldset class="key-storage" aria-describedby="key-storage-hint">
+                    <legend>Key storage</legend>
+                    ${([["device", "Save in this browser"], ["encrypted", "Encrypted with a passphrase"], ["memory", "None"]] as const).map(([mode, label]) => html`
+                      <label class="choice">
+                        <input type="radio" name="key-storage" value=${mode} .checked=${live(this.draft!.keyMode === mode)}
+                          @change=${() => this.updateDraft("keyMode", mode as AIKeyMode)}>
+                        ${label}
+                      </label>`)}
+                    <span class="hint" id="key-storage-hint">${this.keyStorageHint()}</span>
+                  </fieldset>
+                  ${this.draft.keyMode === "encrypted" || encryptedStored ? html`
                     <label>
                       ${encryptedStored && !this.apiKey ? "Unlock passphrase" : "Encryption passphrase"}
                       <input
@@ -1105,8 +1263,45 @@ export class AISettingsDialog extends LitElement {
                   <div class="model-list" role="list" aria-label="Available models">
                     ${this.draft.models.map(model => this.renderModelCard(model))}
                   </div>
-                ` : html`<p class="model-empty">No models loaded yet. Provide the endpoint and credentials to load them.</p>`}
+                ` : html`<p class="model-empty">${hosted
+                  ? "Enter your API key to load the models available to you."
+                  : "Load the models from the endpoint, or add model IDs below."}</p>`}
+                ${hosted ? nothing : html`
+                  <label for="model-entry">Add a model ID</label>
+                  <div class="model-entry">
+                    <input id="model-entry" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
+                      enterkeyhint="done" .value=${this.modelEntry} ?disabled=${this.loading}
+                      @input=${(event: Event) => { this.modelEntry = (event.currentTarget as HTMLInputElement).value }}
+                      @keydown=${(event: KeyboardEvent) => {
+                        // Enter adds the model instead of saving the provider, but never mid-composition.
+                        if(event.key !== "Enter" || event.isComposing) return
+                        event.preventDefault()
+                        this.addModel()
+                      }}>
+                    <button class="dialog-button" type="button" ?disabled=${this.loading || !this.modelEntry.trim()}
+                      @click=${() => this.addModel()}>Add</button>
+                  </div>`}
               </section>
+
+              <details class="advanced-options">
+                <summary>Advanced options</summary>
+                <div class="advanced-options-content">
+                  ${hosted ? this.renderEndpointField() : nothing}
+                  <label>
+                    Authentication
+                    <select ?disabled=${this.loading} .value=${this.draft.auth} @change=${this.updateAuth}>
+                      <option value="bearer">Bearer API key</option>
+                      <option value="api-key">api-key header</option>
+                      <option value="x-api-key">x-api-key header</option>
+                      <option value="none">No authentication</option>
+                    </select>
+                  </label>
+                  <label>
+                    Additional model instructions (optional)
+                    <textarea ?disabled=${this.loading} .value=${this.draft.customInstructions ?? ""} @input=${(event: Event) => this.updateDraft("customInstructions", (event.currentTarget as HTMLTextAreaElement).value)}></textarea>
+                  </label>
+                </div>
+              </details>
 
               ${this.error ? html`<p class="feedback error" role="alert">${this.error}</p>` : nothing}
               ${this.notice ? html`<p class="feedback notice" role="status">${this.notice}</p>` : nothing}
@@ -1123,16 +1318,26 @@ export class AISettingsDialog extends LitElement {
     `
   }
 
+  private renderPresetButtons() {
+    return html`<div class="presets">${AI_PROVIDER_PRESET_CHOICES.map(preset => html`
+      <button class="preset-button" type="button" ?disabled=${this.loading}
+        aria-pressed=${this.embedded && (this.addingProvider || !this.store?.providers.length) && this.draft?.preset === preset ? "true" : "false"}
+        @click=${() => this.startProvider(preset)}>${providerLogo(preset)}<span>${preset === "custom" ? "Custom" : AI_PROVIDER_PRESETS[preset].name}</span></button>`)}</div>`
+  }
+
   private renderProviderCards() {
     const providers = this.store?.providers ?? []
-    return html`<section class="provider-cards" aria-labelledby="ai-settings-title"
-      title=${this.disabledReason || nothing} aria-description=${this.disabledReason || nothing}
-      aria-disabled=${this.disabledReason ? "true" : nothing}>
+    return html`<section class="provider-cards" aria-labelledby="ai-settings-title">
       <h2 id="ai-settings-title">AI providers</h2>
-      <div ?inert=${this.disabledReason}>
+      <p class="hint provider-intro">Use your own API key. The editor sends AI requests straight from this browser to the provider; documents and widgets cannot read your key.</p>
+      <div>
         <div class="providers" aria-label="Configured providers">
           ${repeat(providers.filter(provider => !(this.loading && provider.id === this.draft?.id)), provider => provider.id, provider => html`
-            <details class="provider-card" ?data-active=${this.store?.activeProviderId === provider.id}
+            <div class="provider-row" ?data-active=${this.store?.activeProviderId === provider.id}>
+            <input type="radio" class="provider-radio" name="active-ai-provider" aria-label=${`Use ${provider.name}`}
+              .checked=${live(this.store?.activeProviderId === provider.id)} ?disabled=${this.loading}
+              @change=${() => this.activateProvider(provider.id)}>
+            <details class="provider-card"
               .open=${this.expandedProviders.has(provider.id)} @toggle=${(event: Event) => {
                 const open = (event.currentTarget as HTMLDetailsElement).open
                 if(open === this.expandedProviders.has(provider.id)) return
@@ -1142,22 +1347,18 @@ export class AISettingsDialog extends LitElement {
                 this.expandedProviders = expanded
               }}>
               <summary class="provider-card-header">
-                <input type="radio" name="active-ai-provider" aria-label=${`Use ${provider.name}`}
-                  .checked=${live(this.store?.activeProviderId === provider.id)} ?disabled=${this.loading}
-                  @click=${(event: Event) => event.stopPropagation()}
-                  @change=${() => this.activateProvider(provider.id)}>
-                <span class="provider-icon" aria-hidden="true">${ribbonIcon("AI")}</span><span class="provider-card-name">${provider.name}</span>
+                ${providerLogo(provider.preset)}
+                <span class="provider-card-name">${provider.name}</span>
+                ${this.store?.activeProviderId === provider.id ? html`<span class="provider-badge">In use</span>` : nothing}
               </summary>
-              <ai-settings-dialog embedded .providerId=${provider.id} .store=${this.store} .disabledReason=${this.disabledReason}
+              <ai-settings-dialog embedded .providerId=${provider.id} .store=${this.store}
                 .open=${this.open && this.expandedProviders.has(provider.id)}></ai-settings-dialog>
             </details>
+            </div>
           `)}
         </div>
         <h3>Add an AI provider</h3>
-        <div class="presets">
-          <button class="preset-button" type="button" ?disabled=${this.loading} @click=${() => this.startProvider("openai")}>OpenAI</button>
-          <button class="preset-button" type="button" ?disabled=${this.loading} @click=${() => this.startProvider("custom")}>Custom</button>
-        </div>
+        ${this.renderPresetButtons()}
         ${this.addingProvider || !providers.length ? html`<div class="content new-provider-card">
           <header class="content-header"><h2>Add ${this.draft?.name}</h2></header>${this.renderProviderForm()}
         </div>` : nothing}
@@ -1187,10 +1388,7 @@ export class AISettingsDialog extends LitElement {
               `) : html`<p class="hint">No providers configured yet.</p>`}
             </div>
             <h3>Add provider</h3>
-            <div class="presets">
-              <button class="preset-button" type="button" ?disabled=${this.loading} @click=${() => this.startProvider("openai")}>OpenAI</button>
-              <button class="preset-button" type="button" ?disabled=${this.loading} @click=${() => this.startProvider("custom")}>Custom</button>
-            </div>
+            ${this.renderPresetButtons()}
           </aside>
           <main class="content">
             <header class="content-header">

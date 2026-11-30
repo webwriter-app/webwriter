@@ -37,6 +37,24 @@ it.each(exampleDocuments)("shows $id with a hero, its title, and a miniature in 
   expect([...page.querySelectorAll("img")].every(image => image.getAttribute("alt") === "")).toBe(true)
 })
 
+it("puts the title at the card's foot, under the hero and the miniature", async () => {
+  const page = await loaded(mount("ozone-hole", true))
+  expect([...page.children].map(child => child.localName === "h2" ? "title" : child.className)).toEqual(["hero", "frame canvas", "title"])
+})
+
+it("takes the heroes and the miniature a document's head names, each hero as its own tile", async () => {
+  const source = new DOMParser().parseFromString(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Inside a leaf</title>
+    <meta property="og:image" content="https://example.org/leaf.jpg"><meta property="og:image:alt" content="A leaf">
+    <meta property="og:image" content="https://example.org/model.jpg"><meta property="og:image:alt" content="A paper model">
+    <meta property="schema:thumbnailUrl" content="data:image/svg+xml,%3Csvg%3E"></head><body class="ww-slides"><section class="ww-slide"><h1>Inside a leaf</h1></section></body></html>`, "text/html")
+  vi.spyOn(exampleDocumentSource, "loadExampleDocument").mockResolvedValue(source)
+  const page = await loaded(mount("ozone-hole", true))
+  expect([...page.querySelectorAll(".hero img")].map(image => [image.getAttribute("src"), image.getAttribute("alt")])).toEqual([
+    ["https://example.org/leaf.jpg", "A leaf"], ["https://example.org/model.jpg", "A paper model"],
+  ])
+  expect(page.querySelector("h2")?.textContent).toBe("Inside a leaf")
+})
+
 it("zooms the miniature to fill its frame at any card width", async () => {
   let resize!: ResizeObserverCallback
   vi.stubGlobal("ResizeObserver", class { constructor(callback: ResizeObserverCallback) { resize = callback } observe() {} disconnect() {} })

@@ -6,6 +6,7 @@
 // `({lang}) => scenario` for language-specific labels and typed text; its takes also receive `lang`.
 // --out writes the videos elsewhere, for example drafts: a new video in src/assets/widgets reloads every open editor.
 // --retries repeats a failed recording; later widgets still record when one fails.
+// --slots caps how many recorders run at once across processes (default 3), so parallel runs keep their takes smooth.
 // --debug writes <name>-sheet.png (two frames per second) and failure screenshots for review.
 import {execFileSync, spawn} from "node:child_process"
 import {mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from "node:fs/promises"
@@ -19,6 +20,7 @@ const appURL = option("url") ?? "http://127.0.0.1:1234"
 const debug = option("debug")
 const retries = Number(option("retries") ?? 2)
 const lang = option("lang") ?? "en"
+const slots = Math.max(1, Number(option("slots") ?? 3))
 const scenarioDirectory = new URL("./widget-previews/", import.meta.url)
 const output = option("out") ? new URL(`file://${resolve(option("out"))}/`) : new URL(`../src/assets/widgets/${lang === "en" ? "" : `${lang}/`}`, import.meta.url)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -33,8 +35,22 @@ async function launch(width, height) {
   const profile = await mkdtemp(join(tmpdir(), "webwriter-widget-preview-"))
   const child = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
     // Screencast frames keep their device resolution only when the browser itself uses it.
-    "--force-device-scale-factor=2", "--hide-scrollbars", "--force-color-profile=srgb", "--no-first-run", "--no-default-browser-check", `--lang=${lang}`, "--mute-audio", "about:blank"],
+    "--force-device-scale-factor=2", "--hide-scrollbars", "--force-color-profile=srgb", "--no-first-run", "--no-default-browser-check", `--lang=${lang}`, "--mute-audio",
+    // macOS switches between overlay and classic scrollbars with the pointing device, which changes the editor's column
+    // width by 15 px. This Cocoa argument fixes classic scrollbars for this process, the geometry the scenarios use.
+    // Headless Chrome reads "Always" as its start page, so it takes the place of about:blank.
+    ...(process.platform === "darwin" ? ["-AppleShowScrollBars", "Always"] : ["about:blank"])],
   {stdio: "ignore"})
+  try { return await connect(child, profile, width, height) }
+  catch(error) {
+    // A failed start would otherwise leave Chrome running and keep this process alive.
+    child.kill()
+    await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}).catch(() => {})
+    throw error
+  }
+}
+
+async function connect(child, profile, width, height) {
   let port
   for(let attempt = 0; attempt < 100 && !port; attempt++) {
     await sleep(100)
@@ -111,24 +127,38 @@ async function waitFor(check, timeout = 30_000) {
 /** Concurrent recordings would slow each other's frames, so takes run one at a time across processes. */
 async function withRecordingLock(task) {
   const lock = join(tmpdir(), "webwriter-widget-preview.lock")
-  for(;;) {
-    try {
-      await mkdir(lock)
-      await writeFile(join(lock, "pid"), String(process.pid))
-      break
-    }
-    catch(error) {
-      if(error.code !== "EEXIST") throw error
-      const pid = Number(await readFile(join(lock, "pid"), "utf8").catch(() => 0))
-      const age = Date.now() - await stat(lock).then(info => info.mtimeMs, () => Date.now())
-      let alive = !pid && age < 10_000
-      try { if(pid) alive = process.kill(pid, 0) } catch {}
-      if(!alive) await rm(lock, {recursive: true, force: true})
-      else await sleep(500)
-    }
-  }
+  await acquire([lock])
   try { return await task() }
   finally { await rm(lock, {recursive: true, force: true}) }
+}
+
+/** Setup and encoding also cost CPU, so only a few recorders run at once, each holding one slot. */
+async function withRecorderSlot(task) {
+  const slot = await acquire(Array.from({length: slots}, (_, index) => join(tmpdir(), `webwriter-widget-preview.slot-${index + 1}`)))
+  try { return await task() }
+  finally { await rm(slot, {recursive: true, force: true}) }
+}
+
+/** Takes the first free lock directory; locks whose process has ended are reclaimed. */
+async function acquire(locks) {
+  for(;;) {
+    for(const lock of locks) {
+      try {
+        await mkdir(lock)
+        await writeFile(join(lock, "pid"), String(process.pid))
+        return lock
+      }
+      catch(error) {
+        if(error.code !== "EEXIST") throw error
+        const pid = Number(await readFile(join(lock, "pid"), "utf8").catch(() => 0))
+        const age = Date.now() - await stat(lock).then(info => info.mtimeMs, () => Date.now())
+        let alive = !pid && age < 10_000
+        try { if(pid) alive = process.kill(pid, 0) } catch {}
+        if(!alive) await rm(lock, {recursive: true, force: true})
+      }
+    }
+    await sleep(500)
+  }
 }
 
 // Searches open shadow roots so widget internals can be targeted like a user would see them.
@@ -348,7 +378,7 @@ async function recordScenario(name, scenario) {
       const frames = []
       const stop = browser.on("Page.screencastFrame", ({data, metadata, sessionId}) => {
         frames.push({time: (metadata.timestamp ?? Date.now() / 1000) * 1000, data})
-        void browser.send("Page.screencastFrameAck", {sessionId})
+        void browser.send("Page.screencastFrameAck", {sessionId}).catch(() => {})
       })
       await browser.send("Page.startScreencast", {format: "png", maxWidth: viewport.width * 2, maxHeight: viewport.height * 2})
       await sleep(400)
@@ -408,6 +438,9 @@ async function recordScenario(name, scenario) {
   }
 }
 
+// A stray CDP timeout must not end the batch and orphan its Chrome; the recording that caused it fails and retries.
+process.on("unhandledRejection", error => process.stderr.write(`Ignored unhandled rejection: ${error?.message ?? error}\n`))
+
 const available = (await readdir(scenarioDirectory)).filter(file => file.endsWith(".mjs")).map(file => file.slice(0, -4))
 const names = process.argv.slice(2).filter(argument => !argument.startsWith("--"))
 const unknown = names.filter(name => !available.includes(name))
@@ -418,7 +451,7 @@ for(const name of names.length ? names : available) {
   const scenario = typeof module === "function" ? module({lang}) : module
   for(let attempt = 0; ; attempt++) {
     try {
-      await recordScenario(name, scenario)
+      await withRecorderSlot(() => recordScenario(name, scenario))
       break
     }
     catch(error) {

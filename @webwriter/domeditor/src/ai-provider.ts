@@ -1,6 +1,11 @@
-export type AIKeyMode = "memory" | "encrypted"
+/** `device` keeps the key in this browser's application-origin storage;
+ * `memory` forgets it with the tab; `encrypted` needs a passphrase after reload. */
+export type AIKeyMode = "device" | "memory" | "encrypted"
 export type AIProviderAuth = "bearer" | "api-key" | "x-api-key" | "none"
-export type AIProviderPreset = "openai" | "ollama" | "lm-studio" | "custom"
+export type AIEffort = "low" | "medium" | "high"
+export const DEFAULT_AI_EFFORT: AIEffort = "medium"
+const isAIEffort = (value: unknown): value is AIEffort => value === "low" || value === "medium" || value === "high"
+export type AIProviderPreset = "openai" | "claude" | "gemini" | "mistral" | "deepseek" | "xai" | "openrouter" | "ollama" | "lm-studio" | "custom"
 
 export type AIProviderConfig = {
   id: string
@@ -12,11 +17,8 @@ export type AIProviderConfig = {
   models: string[]
   defaultModel: string
   customInstructions?: string
-  /** The provider and its credential are stored by the connected backend. */
-  managed?: "backend"
-  /** A backend proxy endpoint; the upstream base URL remains editable. */
-  inferenceUrl?: string
-  credentialStatus?: AIProviderCredentialStatus
+  /** Effort the AI bar starts with for a model; absent models use DEFAULT_AI_EFFORT. */
+  modelEfforts?: Record<string, AIEffort>
 }
 
 export type AIProviderCredentialStatus = "not-required" | "available" | "locked" | "missing"
@@ -40,8 +42,58 @@ type PersistedSecrets = Record<string, EncryptedSecret>
 
 export const AI_PROVIDERS_STORAGE_KEY = "webwriter.ai.providers.v1"
 export const AI_KEYS_STORAGE_KEY = "webwriter.ai.keys.v1"
+export const AI_DEVICE_KEYS_STORAGE_KEY = "webwriter.ai.device-keys.v1"
 /** Application behavior lives in the client; this field is only extra preferences. */
 export const DEFAULT_AI_INSTRUCTIONS = ""
+
+type AIProviderPresetDefinition = {
+  name: string
+  baseUrl: string
+  auth: AIProviderAuth
+  /** Where the user creates an API key for this provider. */
+  keyUrl?: string
+}
+
+/** Every preset speaks the OpenAI chat-completions protocol and accepts
+ * browser (CORS) requests, so the editor calls it directly with the user's key.
+ * Models come from the provider's `/models` list, never from built-in defaults. */
+export const AI_PROVIDER_PRESETS: Record<AIProviderPreset, AIProviderPresetDefinition> = {
+  openai: {name: "OpenAI", baseUrl: "https://api.openai.com/v1", auth: "bearer", keyUrl: "https://platform.openai.com/api-keys"},
+  claude: {name: "Claude", baseUrl: "https://api.anthropic.com/v1", auth: "x-api-key", keyUrl: "https://platform.claude.com/settings/keys"},
+  gemini: {name: "Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", auth: "bearer", keyUrl: "https://aistudio.google.com/apikey"},
+  mistral: {name: "Mistral", baseUrl: "https://api.mistral.ai/v1", auth: "bearer", keyUrl: "https://console.mistral.ai/api-keys"},
+  deepseek: {name: "DeepSeek", baseUrl: "https://api.deepseek.com", auth: "bearer", keyUrl: "https://platform.deepseek.com/api_keys"},
+  xai: {name: "xAI", baseUrl: "https://api.x.ai/v1", auth: "bearer", keyUrl: "https://console.x.ai/"},
+  openrouter: {name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", auth: "bearer", keyUrl: "https://openrouter.ai/settings/keys"},
+  ollama: {name: "Ollama", baseUrl: "http://localhost:11434/v1", auth: "none"},
+  "lm-studio": {name: "LM Studio", baseUrl: "http://localhost:1234/v1", auth: "none"},
+  custom: {name: "Custom endpoint", baseUrl: "http://localhost:8080/v1", auth: "bearer"},
+}
+
+/** Presets offered in settings, in display order. */
+export const AI_PROVIDER_PRESET_CHOICES = ["openai", "claude", "gemini", "mistral", "deepseek", "xai", "openrouter", "ollama", "custom"] as const satisfies readonly AIProviderPreset[]
+
+const isAIProviderPreset = (value: unknown): value is AIProviderPreset =>
+  typeof value === "string" && Object.hasOwn(AI_PROVIDER_PRESETS, value)
+
+const keyMode = (value: unknown): AIKeyMode => value === "device" || value === "encrypted" ? value : "memory"
+
+/** A saved key belongs to the endpoint origin it was entered for. */
+export function aiEndpointOrigin(baseUrl: string) {
+  try { return new URL(baseUrl).origin }
+  catch { return "" }
+}
+
+/** Headers a provider needs beyond authentication for direct browser requests. */
+export function aiProviderRequestHeaders(provider: Pick<AIProviderConfig, "baseUrl">): Record<string, string> {
+  let hostname = ""
+  try { hostname = new URL(provider.baseUrl).hostname }
+  catch { return {} }
+  // Anthropic answers CORS preflights only when the caller opts in explicitly.
+  return hostname === "api.anthropic.com"
+    ? {"anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true"}
+    : {}
+}
 
 const encryptionIterations = 310_000
 const textEncoder = new TextEncoder()
@@ -120,25 +172,71 @@ export const normalizeAIProvider = (value: AIProviderConfig): AIProviderConfig =
   const defaultModel = value.defaultModel.trim() || models[0] || ""
   if(defaultModel && !models.includes(defaultModel)) models.unshift(defaultModel)
   const customInstructions = value.customInstructions?.trim()
-  const inferenceUrl = value.inferenceUrl ? validBaseUrl(value.inferenceUrl.trim()) : undefined
+  const modelEfforts = Object.fromEntries(Object.entries(isRecord(value.modelEfforts) ? value.modelEfforts : {})
+    .filter(([model, effort]) => models.includes(model) && isAIEffort(effort) && effort !== DEFAULT_AI_EFFORT))
   return {
     id,
     name,
-    preset: ["openai", "ollama", "lm-studio", "custom"].includes(value.preset)
-      ? value.preset
-      : "custom",
+    preset: isAIProviderPreset(value.preset) ? value.preset : "custom",
     baseUrl,
     auth: value.auth === "none" || value.auth === "api-key" || value.auth === "x-api-key"
       ? value.auth
       : "bearer",
-    keyMode: value.keyMode === "encrypted" ? "encrypted" : "memory",
+    keyMode: keyMode(value.keyMode),
     models,
     defaultModel,
     ...(customInstructions ? {customInstructions} : {}),
-    ...(value.managed === "backend" ? {managed: "backend" as const} : {}),
-    ...(inferenceUrl ? {inferenceUrl} : {}),
-    ...(value.credentialStatus ? {credentialStatus: value.credentialStatus} : {}),
+    ...(Object.keys(modelEfforts).length ? {modelEfforts} : {}),
   }
+}
+
+export const aiModelEffort = (provider: Pick<AIProviderConfig, "modelEfforts">, model: string): AIEffort =>
+  provider.modelEfforts?.[model] ?? DEFAULT_AI_EFFORT
+
+// Not chat models, or specialised ones a document editor should not default to.
+const specialisedModel = /embed|tts|whisper|transcri|speech|audio|realtime|dall-e|image|imagen|veo|video|moderation|search|deep-research|ocr|rerank|guard|computer-use|code|robotics|aqa|learnlm|native-audio|\b(babbage|davinci|curie|ada)\b/
+// Whole words: "latest" must not count as "test".
+const unstableModel = /preview|\bexp(erimental)?\b|\bbeta\b|\balpha\b|\btest\b|deprecated/
+const balancedTier = /sonnet|flash(?!-lite)|medium|fast/
+const premiumTier = /opus|fable|mythos|\bpro\b|ultra|large|\bmax\b|heavy|reasoner/
+const smallTier = /haiku|lite|nano|mini|tiny|small/
+// Leading numbers are versions; 4+ digit runs are snapshot dates and "8b"-style parameter counts are sizes.
+const modelVersion = (id: string) => [...id.replaceAll(/\d+(\.\d+)?b\b/g, "").matchAll(/\d+/g)].map(match => Number(match[0])).filter(number => number < 1000)
+const modelDate = (id: string) => Math.max(0, ...[...id.matchAll(/\d{4,8}/g)].map(match => Number(match[0])))
+const modelFamily = (id: string) => /^(?:[^/]+\/)?([a-z]+)/.exec(id)?.[1] ?? ""
+const compareNumbers = (left: number[], right: number[]) => {
+  for(let index = 0; index < Math.max(left.length, right.length); index++) {
+    const difference = (left[index] ?? -1) - (right[index] ?? -1)
+    if(difference) return difference
+  }
+  return 0
+}
+
+/** Pick a sensible everyday model from a provider's list: its main chat family,
+ * a stable release in the balanced tier (Sonnet, Flash, Medium) rather than the
+ * premium or smallest tier, a "-latest" alias where offered, then the newest version. */
+export function recommendAIModel(models: readonly string[]) {
+  if(models.includes("openrouter/auto")) return "openrouter/auto"
+  const candidates = models.filter(model => !specialisedModel.test(model.toLowerCase()))
+  if(!candidates.length) return models[0] ?? ""
+  const families = new Map<string, number>()
+  for(const model of candidates) families.set(modelFamily(model.toLowerCase()), (families.get(modelFamily(model.toLowerCase())) ?? 0) + 1)
+  const mainFamily = [...families].sort((left, right) => right[1] - left[1])[0][0]
+  const rank = (model: string) => {
+    const id = model.toLowerCase()
+    return [
+      modelFamily(id) === mainFamily ? 1 : 0,
+      unstableModel.test(id) ? 0 : 1,
+      balancedTier.test(id) ? 3 : premiumTier.test(id) || smallTier.test(id) ? 1 : 2,
+      /latest/.test(id) ? 1 : 0,
+    ]
+  }
+  return [...candidates].sort((left, right) =>
+    compareNumbers(rank(right), rank(left))
+    || compareNumbers(modelVersion(right.toLowerCase()), modelVersion(left.toLowerCase()))
+    || modelDate(right) - modelDate(left)
+    || left.length - right.length
+    || left.localeCompare(right))[0]
 }
 
 const storedProvider = (value: unknown): AIProviderConfig | null => {
@@ -152,10 +250,11 @@ const storedProvider = (value: unknown): AIProviderConfig | null => {
       auth: value.auth === "none" || value.auth === "api-key" || value.auth === "x-api-key"
         ? value.auth
         : "bearer",
-      keyMode: value.keyMode === "encrypted" ? "encrypted" : "memory",
+      keyMode: keyMode(value.keyMode),
       models: Array.isArray(value.models) ? value.models.filter(model => typeof model === "string") : [],
       defaultModel: typeof value.defaultModel === "string" ? value.defaultModel : "",
       customInstructions: typeof value.customInstructions === "string" ? value.customInstructions : undefined,
+      modelEfforts: isRecord(value.modelEfforts) ? value.modelEfforts as Record<string, AIEffort> : undefined,
     })
   }
   catch {
@@ -164,46 +263,23 @@ const storedProvider = (value: unknown): AIProviderConfig | null => {
 }
 
 export function createAIProvider(preset: AIProviderPreset): AIProviderConfig {
-  const shared = {
-    id: randomId(),
-    preset,
-    keyMode: "memory" as const,
-    customInstructions: DEFAULT_AI_INSTRUCTIONS,
-  }
-  if(preset === "openai") return {
-    ...shared,
-    name: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    auth: "bearer",
-    models: ["gpt-5.6-luna"],
-    defaultModel: "gpt-5.6-luna",
-  }
-  if(preset === "ollama") return {
-    ...shared,
-    name: "Ollama",
-    baseUrl: "http://localhost:11434/v1",
-    auth: "none",
-    models: [],
-    defaultModel: "",
-  }
-  if(preset === "lm-studio") return {
-    ...shared,
-    name: "LM Studio",
-    baseUrl: "http://localhost:1234/v1",
-    auth: "none",
-    models: [],
-    defaultModel: "",
-  }
+  const {name, baseUrl, auth} = AI_PROVIDER_PRESETS[isAIProviderPreset(preset) ? preset : "custom"]
   return {
-    ...shared,
-    name: "Custom endpoint",
-    baseUrl: "http://localhost:8080/v1",
-    auth: "bearer",
+    id: randomId(),
+    name,
+    preset: isAIProviderPreset(preset) ? preset : "custom",
+    baseUrl,
+    auth,
+    keyMode: "device",
     models: [],
     defaultModel: "",
+    customInstructions: DEFAULT_AI_INSTRUCTIONS,
   }
 }
 
+/** API keys stay in the application window. Editor and preview frames run on a
+ * separate origin (frame-origins.ts), so documents and widgets cannot read this
+ * storage, and providers are called from this window rather than from a frame. */
 export class AIKeyVault {
   private readonly unlocked = new Map<string, string>()
 
@@ -227,6 +303,13 @@ export class AIKeyVault {
     writeStorage(this.storage, AI_KEYS_STORAGE_KEY, records)
   }
 
+  private deviceKeys() {
+    const parsed = parseStorage<unknown>(this.storage, AI_DEVICE_KEYS_STORAGE_KEY, {})
+    if(!isRecord(parsed)) return {} as Record<string, string>
+    return Object.fromEntries(Object.entries(parsed)
+      .filter(([, value]) => typeof value === "string" && value)) as Record<string, string>
+  }
+
   private async deriveKey(passphrase: string, salt: Uint8Array, iterations: number) {
     if(!globalThis.crypto?.subtle) throw new Error("Encrypted key storage is unavailable in this browser")
     const material = await globalThis.crypto.subtle.importKey(
@@ -245,8 +328,28 @@ export class AIKeyVault {
     )
   }
 
-  get(providerId: string) {
-    return this.unlocked.get(providerId)
+  get(providerId: string): string | undefined {
+    return this.unlocked.get(providerId) ?? this.deviceKeys()[providerId]
+  }
+
+  hasDevice(providerId: string) {
+    return providerId in this.deviceKeys()
+  }
+
+  /** Save the key in this browser until the user removes it. */
+  setDevice(providerId: string, secret: string) {
+    const value = secret.trim()
+    if(!value) throw new TypeError("Enter an API key")
+    if(!this.storage) throw new Error("This browser cannot save the key. Choose “This tab only” instead.")
+    writeStorage(this.storage, AI_DEVICE_KEYS_STORAGE_KEY, {...this.deviceKeys(), [providerId]: value})
+    this.unlocked.delete(providerId)
+  }
+
+  removeDevice(providerId: string) {
+    const keys = this.deviceKeys()
+    if(!(providerId in keys)) return
+    delete keys[providerId]
+    writeStorage(this.storage, AI_DEVICE_KEYS_STORAGE_KEY, keys)
   }
 
   hasEncrypted(providerId: string) {
@@ -320,6 +423,7 @@ export class AIKeyVault {
   remove(providerId: string) {
     this.unlocked.delete(providerId)
     this.removeEncrypted(providerId)
+    this.removeDevice(providerId)
   }
 }
 
@@ -327,16 +431,6 @@ export class AIProviderStore extends EventTarget {
   readonly vault: AIKeyVault
   private providerList: AIProviderConfig[] = []
   private selectedProviderId: string | null = null
-  private backend: {
-    listAIProviders(): Promise<{providers: AIProviderConfig[], activeProviderId: string | null}>
-    createAIProvider(provider: AIProviderConfig, apiKey?: string): Promise<{provider: AIProviderConfig, activeProviderId: string}>
-    updateAIProvider(provider: AIProviderConfig, apiKey?: string): Promise<{provider: AIProviderConfig, activeProviderId: string | null}>
-    deleteAIProvider(id: string): Promise<void>
-    setActiveAIProvider(id: string): Promise<void>
-  } | null = null
-  private backendSequence = 0
-  private activationSequence = 0
-  private readonly activationQueues = new WeakMap<object, Promise<void>>()
 
   constructor(private readonly storage: Storage | null = safeLocalStorage()) {
     super()
@@ -355,45 +449,6 @@ export class AIProviderStore extends EventTarget {
     this.selectedProviderId = this.providerList.some(provider => provider.id === active)
       ? active
       : this.providerList[0]?.id ?? null
-  }
-
-  async connectBackend(backend: NonNullable<AIProviderStore["backend"]>) {
-    this.activationSequence++
-    const sequence = ++this.backendSequence
-    const collection = await backend.listAIProviders()
-    if(sequence !== this.backendSequence) return
-    this.backend = backend
-    this.providerList = collection.providers.flatMap(provider => {
-      try {
-        return [normalizeAIProvider({...provider, managed: "backend"})]
-      }
-      catch {
-        return []
-      }
-    })
-    this.selectedProviderId = this.providerList.some(provider => provider.id === collection.activeProviderId)
-      ? collection.activeProviderId
-      : this.providerList[0]?.id ?? null
-    this.notify()
-  }
-
-  disconnectBackend() {
-    this.activationSequence++
-    this.backendSequence++
-    if(!this.backend) return
-    this.backend = null
-    this.providerList = []
-    this.selectedProviderId = null
-    this.load()
-    this.notify()
-  }
-
-  get usesBackend() {
-    return this.backend !== null
-  }
-
-  prepare(provider: AIProviderConfig) {
-    return this.backend ? {...provider, managed: "backend" as const} : provider
   }
 
   private persist() {
@@ -425,8 +480,11 @@ export class AIProviderStore extends EventTarget {
     return this.providerList.find(provider => provider.id === providerId)
   }
 
+  /** Saving a provider with a different endpoint origin forgets its key, so a
+   * key entered for one host is never sent to another. */
   upsert(provider: AIProviderConfig, activate = true) {
     const normalized = normalizeAIProvider(provider)
+    const previous = this.provider(normalized.id)
     const previousList = this.providerList
     const previousSelected = this.selectedProviderId
     const index = this.providerList.findIndex(candidate => candidate.id === normalized.id)
@@ -442,34 +500,20 @@ export class AIProviderStore extends EventTarget {
       this.selectedProviderId = previousSelected
       throw error
     }
-    this.notify()
+    try {
+      if(previous && aiEndpointOrigin(previous.baseUrl) !== aiEndpointOrigin(normalized.baseUrl)) this.vault.remove(normalized.id)
+    }
+    finally { this.notify() }
     return normalized
-  }
-
-  async save(provider: AIProviderConfig, apiKey?: string, activate = true) {
-    if(!this.backend) return this.upsert(provider, activate)
-    const backend = this.backend
-    const sequence = this.backendSequence
-    const normalized = normalizeAIProvider({...provider, managed: "backend"})
-    const result = this.provider(normalized.id)
-      ? await backend.updateAIProvider(normalized, apiKey)
-      : await backend.createAIProvider(normalized, apiKey)
-    const saved = normalizeAIProvider({...result.provider, managed: "backend"})
-    if(sequence !== this.backendSequence || this.backend !== backend) return saved
-    const index = this.providerList.findIndex(candidate => candidate.id === saved.id)
-    this.providerList = index < 0
-      ? [...this.providerList, saved]
-      : this.providerList.map(candidate => candidate.id === saved.id ? saved : candidate)
-    if(activate || !this.selectedProviderId) this.selectedProviderId = result.activeProviderId ?? saved.id
-    this.notify()
-    return saved
   }
 
   remove(providerId: string) {
     if(!this.providerList.some(provider => provider.id === providerId)) return
+    // Forget the key first: a provider without a key is harmless, whereas a
+    // saved key whose provider is gone could no longer be removed in settings.
+    this.vault.remove(providerId)
     const previousList = this.providerList
     const previousSelected = this.selectedProviderId
-    const previousSecret = this.vault.get(providerId)
     this.providerList = this.providerList.filter(provider => provider.id !== providerId)
     if(this.selectedProviderId === providerId) this.selectedProviderId = this.providerList[0]?.id ?? null
     try {
@@ -478,35 +522,9 @@ export class AIProviderStore extends EventTarget {
     catch(error) {
       this.providerList = previousList
       this.selectedProviderId = previousSelected
+      this.notify()
       throw error
     }
-    try {
-      this.vault.remove(providerId)
-    }
-    catch(error) {
-      // The provider list was already persisted. Restore it if deleting the
-      // separate credential record fails so a retry cannot lose the entry.
-      this.providerList = previousList
-      this.selectedProviderId = previousSelected
-      if(previousSecret) this.vault.setMemory(providerId, previousSecret)
-      try { this.persist() }
-      catch { /* Preserve the original storage error. */ }
-      throw error
-    }
-    this.notify()
-  }
-
-  async delete(providerId: string) {
-    if(!this.backend) {
-      this.remove(providerId)
-      return
-    }
-    const backend = this.backend
-    const sequence = this.backendSequence
-    await backend.deleteAIProvider(providerId)
-    if(sequence !== this.backendSequence || this.backend !== backend) return
-    this.providerList = this.providerList.filter(provider => provider.id !== providerId)
-    if(this.selectedProviderId === providerId) this.selectedProviderId = this.providerList[0]?.id ?? null
     this.notify()
   }
 
@@ -515,7 +533,7 @@ export class AIProviderStore extends EventTarget {
     const previousSelected = this.selectedProviderId
     this.selectedProviderId = providerId
     try {
-      if(!this.backend) this.persist()
+      this.persist()
     }
     catch(error) {
       this.selectedProviderId = previousSelected
@@ -524,39 +542,7 @@ export class AIProviderStore extends EventTarget {
     this.notify()
   }
 
-  async activate(providerId: string) {
-    if(!this.providerList.some(provider => provider.id === providerId)) return
-    const sequence = ++this.activationSequence
-    const backend = this.backend
-    if(!backend) {
-      this.setActive(providerId)
-      return
-    }
-    const queue = this.activationQueues.get(backend) ?? Promise.resolve()
-    const transaction = queue.then(async () => {
-      if(sequence !== this.activationSequence || this.backend !== backend) return false
-      await backend.setActiveAIProvider(providerId)
-      return true
-    })
-    this.activationQueues.set(backend, transaction.then(() => {}, () => {}))
-    let activated: boolean
-    try {
-      activated = await transaction
-    }
-    catch(error) {
-      // A stale request must not surface an error after the user's later
-      // selection has already become authoritative.
-      if(sequence !== this.activationSequence || this.backend !== backend) return
-      throw error
-    }
-    if(!activated || sequence !== this.activationSequence || this.backend !== backend) return
-    this.selectedProviderId = providerId
-    this.notify()
-  }
-
   credentialStatus(provider: AIProviderConfig): AIProviderCredentialStatus {
-    if(provider.managed === "backend") return provider.credentialStatus
-      ?? (provider.auth === "none" ? "not-required" : "missing")
     if(provider.auth === "none") return "not-required"
     if(this.vault.get(provider.id)) return "available"
     if(this.vault.hasEncrypted(provider.id)) return "locked"
@@ -564,7 +550,6 @@ export class AIProviderStore extends EventTarget {
   }
 
   keyFor(provider: AIProviderConfig) {
-    if(provider.managed === "backend") return ""
     return provider.auth === "none" ? "" : this.vault.get(provider.id)
   }
 }

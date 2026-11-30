@@ -607,7 +607,8 @@ const icons: Record<string, string> = {
 const fallbackIcon = dots
 
 /** Returns a trusted inline SVG for a ribbon action. */
-export const appIconUrl = `${import.meta.env.BASE_URL}assets/app-icon-transparent.svg`
+// From WebWriter's own origin, also when another page embeds the editor (embed-entry.ts).
+export const appIconUrl = new URL(`${import.meta.env.BASE_URL}assets/app-icon-transparent.svg`, import.meta.url).href
 
 export const ribbonIcon = (label: string) => unsafeSVG(icons[label] ?? fallbackIcon)
 

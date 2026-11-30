@@ -1,0 +1,35 @@
+{
+  "package": "phet-simulation",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For tomorrow's 9th-grade physics lesson on oscillations, please add the PhET pendulum simulation so my students can find out what the period of a pendulum depends on. They should only get the introduction part and the lab part, not the energy part, and the sound has to be off because the whole class works in one room.",
+      "expectations": [
+        "Exactly one <webwriter-phet-simulation> element in the document, with type=\"pendulum-lab\".",
+        "Only the Intro and Lab screens: the element has a pendulum-lab-screens attribute whose value parses as a JSON array. The pendulum-lab screen IDs in that array are exactly \"intro\" and \"lab\", in any order, and \"energy\" is absent. The JSON strings need double quotes, so the attribute is written single-quoted or with &quot; entities. A comma-separated list, any other value that is not JSON, or putting the list only in enabled-screens (which is for keplers-laws) enables all three screens and fails.",
+        "Sound off: the same element has audio=\"muted\", exact lowercase value. Any other value, or no audio attribute, leaves the sound on.",
+        "No invented simulation state: the element has no <script type=\"application/json\" slot=\"data\"> child, unless that child's content is exactly null.",
+        "The element is part of the visible document content: not commented out, and not inside an element that hides it.",
+        "Any accompanying text is physically correct. In particular it does not claim that the bob's mass changes the period. The period depends on length and gravitational acceleration, and on amplitude only at large angles.",
+        "Left open, so it never fails an attempt: the wording, headings and instructions around the element; lang; an inline height; ids; color-profile (pendulum-lab ignores it)."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "My grade 12 calculus class is starting derivatives and integrals. Please embed the PhET graphing simulation where students draw a curve and see its derivative and integral. In class we write derivatives as dy/dx, and since we are doing motion problems the variable should be t, not x. Leave out the advanced and lab parts so they focus on the basics. I will show it on the classroom projector.",
+      "expectations": [
+        "Exactly one <webwriter-phet-simulation> element in the document, with type=\"calculus-grapher\".",
+        "Only the Derivative and Integral screens: the element has a calculus-grapher-screens attribute whose value parses as a JSON array. The calculus-grapher screen IDs in that array are exactly \"derivative\" and \"integral\", in any order, and \"advanced\" and \"lab\" are absent. The JSON strings need double quotes, so the attribute is written single-quoted or with &quot; entities. A comma-separated list, any other value that is not JSON, or another attribute name such as enabled-screens or calculus-screens leaves all four screens enabled and fails.",
+        "Leibniz notation: calculus-derivative-notation=\"leibniz\", exact lowercase value. Values such as \"Leibniz\" or \"dy/dx\" are invalid and keep the default Lagrange notation (f′). The simulation then shows df/dt, because the function is always named f.",
+        "Time variable: calculus-function-variable=\"t\", exact value.",
+        "Projector: calculus-grapher has no projector color profile and ignores color-profile, so the attribute may be present with any value or absent.",
+        "No invented simulation state: the element has no <script type=\"application/json\" slot=\"data\"> child, unless that child's content is exactly null.",
+        "The element is part of the visible document content, and the change keeps the document's existing content instead of replacing it.",
+        "Any accompanying text is mathematically correct, and it does not claim settings that are not in effect (for example, that a projector mode is on).",
+        "Left open, so it never fails an attempt: the wording around the element, lang, an inline height, and ids."
+      ]
+    }
+  ]
+}

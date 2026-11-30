@@ -11,6 +11,7 @@ import {nothing} from "lit"
 import {documentRecoveryMaxStalenessMs, documentRecoveryPollMs, documentRecoveryQuietMs, DomEditor} from "./dom-editor"
 import {excludedMarkNames} from "../marks"
 import {AppRibbon} from "./ribbon"
+import {MediaSearchDialog} from "./media-search-dialog"
 import {elementDragType, ribbonInsertionDragType} from "./insertion-menu"
 import type {DomEditorToolbox} from "./toolbox"
 import type {ElementStyleEditor} from "./element-style-editor"
@@ -42,7 +43,7 @@ import {
   type VersionHistoryState,
 } from "../editor-bridge"
 import {WEBWRITER_GENERATOR, emptyDocumentHeadState} from "../document-head"
-import {INSTALLED_PACKAGES_STORAGE_KEY, WebWriterPackageRegistry, type WebWriterPackage} from "../packages"
+import {INSTALLED_PACKAGES_STORAGE_KEY, PackageDocumentationTooLargeError, WebWriterPackageRegistry, packageDocumentationExcerpt, type WebWriterPackage} from "../packages"
 import * as packageDependencies from "../package-dependencies"
 import * as offlineBundler from "../offline-module-bundler"
 import {LOCAL_PACKAGE_ROUTE_PREFIX} from "../local-package-worker"
@@ -89,6 +90,9 @@ class ReplayTestWorker {
   }
   terminate() { this.stopped = true; this.handler.close() }
 }
+
+/** The session part of a mocked BackendClient whose service offers saved documents. */
+const documentsSession = {capabilities: ["documents"]}
 
 const configureCloudStorage = (host: any) => {
   host.settings = {...host.settings, cloudServicesConfigured: true, activeCloudServiceId: "test-cloud",
@@ -2361,18 +2365,189 @@ describe("DomEditor iframe setup", () => {
     const state = editor as any
     state.packages = [demoPackage]
     state.editorWindow = window
-    expect(state.listAIWidgets({}).members[0]).toMatchObject({installed: false, available: false})
+    const widget = (args: Record<string, unknown>) => state.listAIWidgets(args).members.find((member: {kind: string}) => member.kind === "widget")
+    expect(widget({})).toMatchObject({installed: false, available: false})
     state.installedPackages = [demoPackage]
-    expect(state.listAIWidgets({}).members[0]).toMatchObject({installed: true, registered: false, available: false})
+    expect(widget({})).toMatchObject({installed: true, registered: false, available: false})
+    // Usable members come first: the ready snippet precedes the unregistered widget.
+    expect(state.listAIWidgets({}).members.map((member: {kind: string}) => member.kind)).toEqual(["snippet", "widget"])
     if(!customElements.get("webwriter-demo")) customElements.define("webwriter-demo", class extends HTMLElement {})
-    expect(state.listAIWidgets({}).members[0]).toMatchObject({available: true, version: "1.0.0"})
+    expect(widget({})).toMatchObject({available: true, version: "1.0.0"})
     state.installedPackages = []
-    expect(state.listAIWidgets({query: "demo"}).members[0].available).toBe(false)
+    expect(widget({query: "demo"}).available).toBe(false)
     expect(state.listAIWidgets({query: "absent"}).members).toEqual([])
     const execute = vi.spyOn(editor, "execute").mockResolvedValue({})
     await state.handleAIDocumentTool({id: "inspect", name: "inspect_elements", arguments: {type: "replaceAIDocument", selector: "p"}})
     expect(execute).toHaveBeenCalledWith({type: "inspectAIElements", selector: "p"}, {})
   })
+  it("gives models a widget overview and a compact reference that documents a package and its parts", async () => {
+    const editor = new DomEditor()
+    const state = editor as any
+    for(const tag of ["ai-quiz-task", "ai-quiz-option"]) if(!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {})
+    state.editorWindow = window
+    const quizPackage: WebWriterPackage = {...demoPackage, name: "@webwriter/quiz", description: "Quiz tasks", members: [
+      {...demoPackage.members[0], id: "@webwriter/quiz@1.0.0:./widgets/ai-quiz-task", tagName: "ai-quiz-task", label: "Task", insertable: false,
+        editingConfig: {label: {_: "Task", de: "Aufgabe"}, group: "flow"}},
+      {...demoPackage.members[0], id: "@webwriter/quiz@1.0.0:./widgets/ai-quiz-option", tagName: "ai-quiz-option", label: "Option", insertable: false},
+      {...demoPackage.members[1], id: "@webwriter/quiz@1.0.0:./snippets/quiz", label: "Quiz example"},
+    ]}
+    state.installedPackages = [quizPackage]
+    vi.spyOn(state.packageRegistry, "readPackageReadme").mockResolvedValue({status: "available", source: "published", packageName: quizPackage.name,
+      version: "1.0.0", path: "README.md", startLine: 1, endLine: 9, totalLines: 9, markdown: [
+        "## `AiQuizTask` (`<ai-quiz-task>`)", "A question with options.", "## Fields", "| Name | Type | Description | Default | Reflects |",
+        "| `solution` (`solution`) | `string[]` | IDs of the correct options. | `[]` | ✓ |",
+        "## `AiQuizOption` (`<ai-quiz-option>`)", "One option of a task.",
+      ].join("\n")})
+    vi.spyOn(state.packageRegistry, "fetchSnippet").mockResolvedValue(
+      `<ai-quiz-task solution='["b"]'><p slot="prompt">Two plus two?</p><ai-quiz-option id="a">3</ai-quiz-option><ai-quiz-option id="b">4</ai-quiz-option></ai-quiz-task>`)
+
+    // The overview lists only what can be inserted on its own: the snippet.
+    vi.spyOn(editor, "execute").mockResolvedValue({documentModel: "DOM"})
+    const capabilities = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    expect(capabilities.widgets).toEqual([{packageName: "@webwriter/quiz", version: "1.0.0", description: "Quiz tasks",
+      members: [{id: "@webwriter/quiz@1.0.0:./snippets/quiz", label: "Quiz example", kind: "snippet"}]}])
+    // list_widgets drops per-locale label maps from editing metadata.
+    expect(state.listAIWidgets({query: "task"}).members.find((member: {tagName?: string}) => member.tagName === "ai-quiz-task").editingConfig).toEqual({group: "flow"})
+    // Search words match separately, also by stem, and the best matches come first.
+    expect(state.listAIWidgets({query: "quiz option"}).members.map((member: {label: string}) => member.label)).toEqual(["Quiz example", "Option", "Task"])
+    expect(state.listAIWidgets({query: "evolution simulation"}).total).toBe(0)
+
+    const reference = await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0"}})
+    // The task is hidden from the insert menu but stands alone at the top of a snippet; the option is a part.
+    expect(reference).toMatchObject({status: "available", elements: [
+      {tag: "ai-quiz-task", description: "A question with options.", insertedAlone: true,
+        attributes: [{name: "solution", type: "string[]", description: "IDs of the correct options.", default: "[]"}]},
+      {tag: "ai-quiz-option", insertedAlone: false},
+    ], examples: [{snippet: "Quiz example", html: expect.stringContaining('<ai-quiz-option id="b">4</ai-quiz-option>')}]})
+    expect(await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "9.9.9"}}))
+      .toMatchObject({status: "unavailable"})
+
+    // A custom elements manifest takes precedence over the README's sections;
+    // the README still contributes the author's notes.
+    quizPackage.manifest = {name: "@webwriter/quiz", version: "1.0.0", customElements: "custom-elements.json"}
+    const manifestRead = vi.spyOn(state.packageRegistry, "readCustomElementsManifest").mockResolvedValue({modules: [{kind: "javascript-module", path: "src/task.ts",
+      declarations: [{kind: "class", name: "AiQuizTask", description: "A task from the manifest.", attributes: [{name: "solution", type: {text: "string[]"}, description: "Correct option IDs."}],
+        slots: [{name: "prompt", description: "The question."}]}],
+      exports: [{kind: "custom-element-definition", name: "ai-quiz-task", declaration: {name: "AiQuizTask"}}]}]})
+    vi.mocked(state.packageRegistry.readPackageReadme).mockResolvedValue({status: "available", source: "published", packageName: quizPackage.name,
+      version: "1.0.0", path: "README.md", startLine: 1, endLine: 3, totalLines: 3,
+      markdown: "<!-- webwriter:manual:start -->\nAsk one question per task.\n<!-- webwriter:manual:end -->\n## `AiQuizTask` (`<ai-quiz-task>`)\nA task from the README."})
+    const fromManifest = await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0"}})
+    expect(manifestRead).toHaveBeenCalledWith(quizPackage, undefined)
+    expect(fromManifest).toMatchObject({status: "available", notes: "Ask one question per task.", elements: [{tag: "ai-quiz-task", description: "A task from the manifest.",
+      insertedAlone: true, attributes: [{name: "solution", type: "string[]", description: "Correct option IDs."}], slots: [{name: "prompt", description: "The question."}]}]})
+    // An unreadable manifest falls back to the README.
+    manifestRead.mockRejectedValueOnce(new Error("offline"))
+    expect((await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0"}})).elements)
+      .toEqual([expect.objectContaining({tag: "ai-quiz-task", description: "A task from the README."})])
+    // A line longer than an excerpt may be, such as a whole example, is skipped; the notes after it still arrive.
+    const longReadme = ["## `AiQuizTask` (`<ai-quiz-task>`)", "A task from the README.", ...Array.from({length: 30}, (_, index) => `Line ${index}`),
+      `<ai-quiz-task>${"x".repeat(25_000)}</ai-quiz-task>`, "<!-- webwriter:manual:start -->", "Notes after a long example.", "<!-- webwriter:manual:end -->"].join("\n")
+    vi.mocked(state.packageRegistry.readPackageReadme).mockImplementation(async (_summary: unknown, readOptions: {startLine?: number, lineCount?: number}) => {
+      try {
+        return {status: "available", source: "published", packageName: quizPackage.name, version: "1.0.0", path: "README.md", ...packageDocumentationExcerpt(longReadme, readOptions)}
+      }
+      catch(error) {
+        if(error instanceof PackageDocumentationTooLargeError) return {status: "unavailable", source: "published", packageName: quizPackage.name, version: "1.0.0", reason: "too-large", message: error.message}
+        throw error
+      }
+    })
+    const afterLongLine = await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0"}})
+    expect(afterLongLine.notes).toBe("Notes after a long example.")
+    expect(afterLongLine.readme).toBeUndefined()
+
+    // After the reference, the package's parts may appear in proposed markup.
+    const execute = vi.spyOn(editor, "execute").mockResolvedValue({status: "previewing"})
+    await state.handleAIEditReview("preview", {id: "quiz-proposal", name: "queue_document_change", arguments: {summary: "Add a task.",
+      operations: [{type: "insert_html", target: "body", position: "append", html: "<ai-quiz-task></ai-quiz-task>"}]}})
+    expect(execute.mock.calls.at(-1)![0]).toMatchObject({availableWidgets: ["ai-quiz-task", "ai-quiz-option"]})
+    // Markup that breaks what the package's manifest declares returns to the model before any preview.
+    const previews = execute.mock.calls.length
+    await expect(state.handleAIEditReview("preview", {id: "quiz-invalid", name: "queue_document_change", arguments: {summary: "Add a task.",
+      operations: [{type: "insert_html", target: "body", position: "append", html: '<ai-quiz-task colour="red" solution="b"></ai-quiz-task>'}]}}))
+      .rejects.toThrow('Fix these widget problems, then queue the change again:\n- <ai-quiz-task> has no attribute "colour": remove it or use one the reference lists.\n- <ai-quiz-task solution>: the value must be JSON of type string[].')
+    expect(execute.mock.calls.length).toBe(previews)
+  })
+  it("installs catalog packages for an AI turn and removes them when the change is rejected or abandoned", async () => {
+    const editor = new DomEditor()
+    const state = editor as any
+    state.settings = {...defaultAppSettings(), allowAIPackageInstall: true}
+    const simulation: WebWriterPackage = {...demoPackage, name: "@webwriter/simulation", label: "Simulation", description: "Physics simulations",
+      members: [{...demoPackage.members[0], id: "@webwriter/simulation@1.0.0:./widgets/ai-simulation", tagName: "ai-simulation", label: "Simulation"}]}
+    const extras = ["one", "two", "three"].map(name => ({...simulation, name: `@webwriter/${name}`, label: name}))
+    state.installedPackages = [demoPackage]
+    state.packages = [demoPackage, simulation, ...extras]
+    vi.spyOn(state.packageRegistry, "getPackage").mockImplementation((async (pkg: WebWriterPackage) => pkg) as any)
+    const reload = vi.spyOn(state, "reloadEditor").mockImplementation((async (next: WebWriterPackage[]) => { state.installedPackages = next }) as any)
+    let used = false
+    const execute = vi.spyOn(editor, "execute").mockImplementation(async (action: any) => {
+      if(action.type === "readAIEditorCapabilities") return {documentModel: "DOM"}
+      if(action.type === "inspectAIElements") return {total: used ? 1 : 0, elements: []}
+      if(action.type === "previewAIOperations") return {status: "previewing"}
+      if(action.type === "rejectAIEdit") return {status: "rejected"}
+      if(action.type === "acceptAIEdit") return {status: "applied"}
+      if(action.type === "undoAIEdit") return {status: "undone"}
+      return {}
+    })
+    const install = (id: string, names: string[], options: Record<string, unknown> = {}) => state.handleAIDocumentTool(
+      {id, name: "install_widget_packages", arguments: {packages: names.map(packageName => ({packageName}))}}, options)
+    const preview = (id: string) => state.handleAIEditReview("preview", {id, name: "queue_document_change", arguments: {summary: "Add a simulation.",
+      operations: [{type: "insert_html", target: "body", position: "append", html: "<p>Simulation</p>"}]}})
+
+    // The catalog accompanies the overview; installed packages are not repeated there.
+    const capabilities = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    expect(capabilities.widgetCatalog.packages.map((entry: {packageName: string}) => entry.packageName)).toEqual(["@webwriter/simulation", "@webwriter/one", "@webwriter/two", "@webwriter/three"])
+
+    // Install with progress, then the proposal carries the package and a rejection removes it.
+    const progress = vi.fn()
+    expect(await install("turn-1/call-1", ["@webwriter/simulation"], {progress})).toMatchObject({status: "installed",
+      packages: [{packageName: "@webwriter/simulation"}], message: expect.stringContaining("Read the document again")})
+    expect(progress.mock.calls.map(([message]) => message)).toEqual([
+      "Installing Simulation: resolving package versions…", "Installing Simulation: linking dependencies and loading the widgets…", "Installed Simulation"])
+    expect(reload).toHaveBeenLastCalledWith([demoPackage, simulation], {keepAIWork: true})
+    expect(await preview("turn-1/edit-1")).toEqual({status: "previewing", packages: ["Simulation"]})
+    expect(execute.mock.calls.find(([action]: any) => action.type === "previewAIOperations")![0])
+      .toMatchObject({summary: "Add a simulation. Installs widget package: Simulation."})
+    await state.handleAIEditReview("reject", {id: "turn-1/edit-1", name: "queue_document_change", arguments: {}})
+    await vi.waitFor(() => expect(state.installedPackages).toEqual([demoPackage]))
+
+    // A turn that ends without a proposal also removes what it installed.
+    await install("turn-2/call-1", ["@webwriter/simulation"])
+    state.handleAITurnEnd()
+    await vi.waitFor(() => expect(state.installedPackages).toEqual([demoPackage]))
+
+    // Accepted packages stay; after an undo, unused ones are offered for removal.
+    await install("turn-3/call-1", ["@webwriter/simulation"])
+    await preview("turn-3/edit-1")
+    await state.handleAIEditReview("accept", {id: "turn-3/edit-1", name: "queue_document_change", arguments: {}})
+    state.handleAITurnEnd()
+    expect(state.installedPackages).toEqual([demoPackage, simulation])
+    used = true
+    expect(await state.handleAIEditReview("undo", {id: "turn-3/edit-1", name: "queue_document_change", arguments: {}})).toEqual({status: "undone"})
+    used = false
+    expect(await state.handleAIEditReview("undo", {id: "turn-3/edit-1", name: "queue_document_change", arguments: {}}))
+      .toEqual({status: "undone", unusedPackages: [{name: "@webwriter/simulation", label: "Simulation"}]})
+    expect(await state.handleAIEditReview("remove-packages", {id: "turn-3/edit-1", name: "queue_document_change", arguments: {}})).toEqual({status: "removed"})
+    expect(state.installedPackages).toEqual([demoPackage])
+
+    // At most three per turn, and cancelling during the reload takes the package out again.
+    expect(await install("turn-4/call-1", ["@webwriter/one", "@webwriter/two", "@webwriter/three"])).toMatchObject({status: "installed"})
+    expect(await install("turn-4/call-2", ["@webwriter/simulation"])).toMatchObject({status: "unavailable", message: expect.stringContaining("at most 3")})
+    state.handleAITurnEnd()
+    await vi.waitFor(() => expect(state.installedPackages).toEqual([demoPackage]))
+    const controller = new AbortController()
+    reload.mockImplementationOnce((async (next: WebWriterPackage[]) => { state.installedPackages = next; controller.abort(new DOMException("Stopped", "AbortError")) }) as any)
+    await expect(install("turn-5/call-1", ["@webwriter/simulation"], {signal: controller.signal})).rejects.toThrow("Stopped")
+    expect(state.installedPackages).toEqual([demoPackage])
+    expect(state.aiTurnInstalls.size).toBe(0)
+
+    // Unknown packages are refused, and the setting turns installation off entirely.
+    expect(await install("turn-6/call-1", ["left-pad"])).toMatchObject({status: "unavailable"})
+    state.settings = {...state.settings, allowAIPackageInstall: false}
+    expect(await install("turn-6/call-2", ["@webwriter/simulation"])).toMatchObject({status: "unavailable", message: expect.stringContaining("turned off")})
+    expect((await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})).widgetCatalog).toBeUndefined()
+  })
+
   it("shows and dismisses file errors outside the authored document", async () => {
     const {editor, iframe} = await mountEditor()
     vi.spyOn(console, "error").mockImplementation(() => {})
@@ -2457,6 +2632,39 @@ describe("DomEditor iframe setup", () => {
     host.aiBusy = true
     editor.remove()
     expect(unloadPrevented()).toBe(false)
+  })
+
+  it("resumes a restarted shell from the committed document, not an unaccepted review branch", async () => {
+    const {editor, iframe} = await mountEditor()
+    const host = editor as any
+    const frameOrigin = new URL(host.frameShellURL("editor", 0)).origin
+    const displayed = new Y.Doc()
+    displayed.getMap("domeditor").set("document", "displayed review branch")
+    const committedDoc = new Y.Doc()
+    committedDoc.getMap("domeditor").set("document", "committed")
+    host.installedPackages = [{...demoPackage, scripts: [], styles: []}]
+    host.editorOpaque = true
+    host.editorShellRevision = 0
+    host.editorShellInstanceId = "11111111-1111-4111-8111-111111111111"
+    vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {})
+    const ribbon = editor.shadowRoot!.querySelector("app-ribbon") as any
+    const cancel = vi.spyOn(ribbon, "cancelAIWork").mockResolvedValue(undefined)
+    const restart = (instanceId: string, committed: Uint8Array | null) => {
+      host.documentReplica = {doc: displayed, widgetDataDocumentId: "widget-data", destroy: vi.fn()}
+      host.documentReplicaCommitted = committed
+      host.handleEditorMessage(new MessageEvent("message", {origin: frameOrigin, source: iframe.contentWindow,
+        data: {type: "webwriter-frame-shell-ready", kind: "editor", revision: "0", bridgeNonce: host.bridgeNonce, instanceId}}))
+      const restored = new Y.Doc()
+      Y.applyUpdate(restored, host.frameState.update)
+      return restored.getMap("domeditor").get("document")
+    }
+    expect(restart("22222222-2222-4222-8222-222222222222", Y.encodeStateAsUpdate(committedDoc))).toBe("committed")
+    expect(host.frameState.widgetDataDocumentId).toBe("widget-data")
+    expect(host.documentReplicaCommitted).toBeNull()
+    expect(cancel).toHaveBeenCalledOnce()
+    // Without a displayed review branch, the replica is the committed document.
+    expect(restart("33333333-3333-4333-8333-333333333333", null)).toBe("displayed review branch")
+    expect(cancel).toHaveBeenCalledOnce()
   })
 
   it("rebootstraps a new same-revision shell from the latest authored snapshot and rejects replays", async () => {
@@ -4119,13 +4327,15 @@ describe("Develop local packages", () => {
     const updateDocument = vi.fn()
     host.backendClient = {updateDocument}
     vi.spyOn(host, "reloadEditor").mockResolvedValue(undefined)
-    let serialize!: (source: string) => void
+    let serialize!: (snapshot: {source: string, checkpointId: string}) => void
     const execute = vi.spyOn(editor, "execute").mockReturnValue(new Promise(resolve => {serialize = resolve}))
+    const reportFileError = vi.spyOn(host, "reportFileError")
     const installation = host.localPackageManager.options.install(demoPackage, demoPackage.name)
     await vi.waitFor(() => expect(execute).toHaveBeenCalled())
     host.backendDocumentId = "replacement"
-    serialize("<html><body>Original</body></html>")
+    serialize({source: "<html><body>Original</body></html>", checkpointId: "original-checkpoint"})
     await installation
+    expect(reportFileError).not.toHaveBeenCalled()
     expect(updateDocument).not.toHaveBeenCalled()
     expect(host.backendDocumentId).toBe("replacement")
   })
@@ -5010,7 +5220,7 @@ describe("DomEditor file actions", () => {
     const {editor} = await mountEditor()
     const host = editor as any
     host.settings = {...host.settings, cloudServicesConfigured: true, activeCloudServiceId: null}
-    host.backendClient = {listDocuments: vi.fn()}
+    host.backendClient = {session: documentsSession, listDocuments: vi.fn()}
     host.storageLocation = "development-server"
     vi.stubGlobal("showOpenFilePicker", undefined)
     const reload = vi.spyOn(host, "reloadDocument").mockResolvedValue(undefined)
@@ -5253,7 +5463,7 @@ describe("DomEditor file actions", () => {
     const host = editor as any
     configureCloudStorage(host)
     const existing = {id: "existing", title: "Lesson", format: "html", updatedAt: "2026-09-10T12:00:00Z"}
-    host.backendClient = {listDocuments: vi.fn().mockResolvedValue([{...existing, id: "earlier"}, existing]), updateDocument: vi.fn().mockRejectedValue(new Error("Save failed")), createDocument: vi.fn()}
+    host.backendClient = {session: documentsSession, listDocuments: vi.fn().mockResolvedValue([{...existing, id: "earlier"}, existing]), updateDocument: vi.fn().mockRejectedValue(new Error("Save failed")), createDocument: vi.fn()}
     host.accessibilityReviewEnabled = false
     const report = vi.spyOn(host, "reportFileError").mockImplementation((error: unknown) => {host.fileError = (error as Error).message})
     vi.stubGlobal("confirm", vi.fn().mockReturnValue(true))
@@ -5374,6 +5584,7 @@ describe("DomEditor file actions", () => {
   it("opens documents from the development backend when logged in", async () => {
     const {editor} = await mountEditor()
     const backend = {
+      session: documentsSession,
       listDocuments: vi.fn().mockResolvedValue([{id: "doc-1", title: "Server lesson", format: "html", updatedAt: "2026-09-10T12:00:00Z"}]),
       getDocument: vi.fn().mockResolvedValue({
         id: "doc-1",
@@ -5409,7 +5620,7 @@ describe("DomEditor file actions", () => {
     const newer = {id: "newer", title: "Newer", format: "html", updatedAt: "2026-09-10T12:00:00Z"}
     const listDocuments = vi.fn().mockRejectedValueOnce(new Error("Server unavailable"))
       .mockResolvedValueOnce([older, newer]).mockResolvedValueOnce([])
-    host.backendClient = {listDocuments}
+    host.backendClient = {session: documentsSession, listDocuments}
     host.storageLocation = "development-server"
     configureCloudStorage(host)
     host.fileDirty = true
@@ -5512,7 +5723,7 @@ describe("DomEditor file actions", () => {
     const {editor} = await mountEditor()
     const host = editor as any
     const saved = {id: "folder/new document", title: "Saved", format: "html", createdAt: "2026-10-03", updatedAt: "2026-10-03"}
-    const client = {listDocuments: vi.fn().mockResolvedValue([]), apiBaseUrl: "http://localhost:1234/api", createDocument: vi.fn().mockResolvedValue(saved), updateDocument: vi.fn().mockResolvedValue(saved)}
+    const client = {session: documentsSession, listDocuments: vi.fn().mockResolvedValue([]), apiBaseUrl: "http://localhost:1234/api", createDocument: vi.fn().mockResolvedValue(saved), updateDocument: vi.fn().mockResolvedValue(saved)}
     host.backendClient = client
     host.storageLocation = "development-server"
     configureCloudStorage(host)
@@ -5538,6 +5749,8 @@ describe("DomEditor file actions", () => {
     const host = editor as any
     const reload = vi.spyOn(host, "reloadDocument").mockResolvedValue(undefined)
     const login = vi.spyOn(host, "loginToBackend").mockResolvedValue(undefined)
+    // The service does not answer, so there is no sign-in to offer either.
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"))
     host.backendClient = {apiBaseUrl: "http://localhost:1234/api", getDocument: vi.fn().mockRejectedValue(new Error("Document not found"))}
     await host.restoreLinkedDocument("http://localhost:5678/api/documents/missing")
     expect(host.backendClient.getDocument).not.toHaveBeenCalled()
@@ -5548,6 +5761,63 @@ describe("DomEditor file actions", () => {
     expect(reload).not.toHaveBeenCalled()
     await host.restoreLinkedDocument("javascript:alert(1)")
     expect(host.fileError).toBe("The document link is invalid.")
+  })
+
+  describe("a cloud link WebWriter is not signed in to", () => {
+    const base = "http://localhost:3000/api"
+    const oidc = {issuer: "http://localhost:8080/realms/edumix", clientId: "webwriter"}
+    const cloudSession = {kind: "webwriter-cloud-service", version: 1, authentication: "bearer", oidc, apiBaseUrl: base,
+      collaborationUrl: "ws://localhost:3000", adminUrl: "http://localhost:3000/admin", capabilities: ["documents"], user: null}
+
+    const prepare = async () => {
+      const {editor} = await mountEditor()
+      const host = editor as any
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        new Response(JSON.stringify(cloudSession), {headers: {"Content-Type": "application/json"}}))
+      const getDocument = vi.fn().mockResolvedValue({id: "d1", title: "Material", content: "<p>Aus edumix</p>", format: "html"})
+      // Connects only once a service for the link holds a token.
+      vi.spyOn(host, "loginToBackend").mockImplementation(async () => {
+        if(!host.settings.cloudServices.some((service: {url: string, accessToken?: string}) => service.url === base && service.accessToken)) return
+        host.backendSession = {apiBaseUrl: base, user: {id: "ada"}}
+        host.backendClient = {apiBaseUrl: base, getDocument}
+      })
+      vi.spyOn(host, "reloadDocument").mockResolvedValue(undefined)
+      const close = vi.fn()
+      host.cloudSignIn = {open: vi.fn(() => close), start: vi.fn().mockResolvedValue({accessToken: "kc-token", expiresAt: Date.now() + 60_000})}
+      history.replaceState({}, "", `/?open=${encodeURIComponent(`${base}/documents/d1`)}`)
+      const restoring: Promise<void> = host.restoreLinkedDocument(`${base}/documents/d1`)
+      await vi.waitFor(() => expect(editor.shadowRoot!.querySelector(".linked-sign-in")).not.toBeNull())
+      const prompt = editor.shadowRoot!.querySelector(".linked-sign-in")!
+      return {editor, host, getDocument, restoring, prompt, buttons: [...prompt.querySelectorAll("button")]}
+    }
+
+    it("asks to sign in on the service's identity provider and opens the document once signed in", async () => {
+      const {host, getDocument, restoring, prompt, buttons} = await prepare()
+      expect(prompt.textContent).toContain("Sign in to localhost:8080 to open this document")
+      buttons[0].click()
+      await restoring
+      expect(host.cloudSignIn.open).toHaveBeenCalledOnce()
+      expect(host.cloudSignIn.start).toHaveBeenCalledWith(expect.objectContaining({url: base, oidc}))
+      const service = host.settings.cloudServices.find((value: {url: string}) => value.url === base)
+      expect(service).toMatchObject({accessToken: "kc-token", oidc})
+      expect(host.settings.activeCloudServiceId).toBe(service.id)
+      expect(getDocument).toHaveBeenCalledWith("d1")
+      expect(host.linkedSignIn).toBeNull()
+      expect(host.fileError).toBe("")
+    })
+
+    it("keeps asking after a blocked window and reports the link as before when declined", async () => {
+      const {host, getDocument, restoring, prompt, buttons} = await prepare()
+      host.cloudSignIn.start.mockRejectedValueOnce(new Error("Attempted to navigate on a disposed window"))
+      buttons[0].click()
+      await vi.waitFor(() => expect(prompt.textContent).toContain("Allow pop-ups for WebWriter"))
+      expect(host.linkedSignIn).not.toBeNull()
+      buttons[1].click()
+      await restoring
+      expect(host.fileError).toContain("Could not connect")
+      expect(getDocument).not.toHaveBeenCalled()
+      expect(host.settings.cloudServices.some((value: {accessToken?: string}) => value.accessToken === "kc-token")).toBe(false)
+    })
   })
 
   it("retains the previous document link on a cancelled switch and clears it for a new document", async () => {
@@ -5639,7 +5909,7 @@ describe("DomEditor file actions", () => {
     await host.recentDocumentsReady
     host.backendSession = {apiBaseUrl: "https://storage.example/api", user: {id: "ada"}}
     const documents = Array.from({length: 12}, (_, index) => ({id: `doc-${index}`, title: `Lesson ${index}`, format: "html", updatedAt: "2026-09-10T12:00:00Z"}))
-    host.backendClient = {listDocuments: vi.fn().mockResolvedValue(documents.slice())}
+    host.backendClient = {session: documentsSession, listDocuments: vi.fn().mockResolvedValue(documents.slice())}
     host.savedDocuments = documents
     host.recentDocuments = documents.map((document, index) => ({id: `recent-${index}`, title: document.title, openedAt: 100 - index, kind: "backend", documentId: document.id, apiBaseUrl: host.backendSession.apiBaseUrl, userId: "ada"}))
     await host.refreshRecentDocuments()
@@ -5778,7 +6048,7 @@ describe("DomEditor file actions", () => {
     const {editor} = await mountEditor()
     const host = editor as any
     const summary = {id: "doc-1", title: "Lesson", format: "html", updatedAt: "2026-09-10T12:00:00Z"}
-    const backend = {listDocuments: vi.fn().mockResolvedValue([summary]), deleteDocument: vi.fn().mockResolvedValue(undefined), getDocument: vi.fn()}
+    const backend = {session: documentsSession, listDocuments: vi.fn().mockResolvedValue([summary]), deleteDocument: vi.fn().mockResolvedValue(undefined), getDocument: vi.fn()}
     host.backendClient = backend
     host.storageLocation = "development-server"
     configureCloudStorage(host)
@@ -5800,7 +6070,7 @@ describe("DomEditor file actions", () => {
     const {editor} = await mountEditor()
     const host = editor as any
     const summary = {id: "doc-1", title: "Lesson", format: "html", updatedAt: "2026-09-10T12:00:00Z"}
-    const backend = {listDocuments: vi.fn().mockResolvedValue([summary]), deleteDocument: vi.fn().mockRejectedValue(new Error("Delete failed"))}
+    const backend = {session: documentsSession, listDocuments: vi.fn().mockResolvedValue([summary]), deleteDocument: vi.fn().mockRejectedValue(new Error("Delete failed"))}
     host.backendClient = backend
     host.storageLocation = "development-server"
     configureCloudStorage(host)
@@ -5823,7 +6093,7 @@ describe("DomEditor file actions", () => {
     const host = editor as any
     let finish!: (value: unknown) => void
     const getDocument = vi.fn(() => new Promise(resolve => { finish = resolve }))
-    host.backendClient = {listDocuments: vi.fn().mockResolvedValue([{id: "doc-1", title: "Lesson", format: "html", updatedAt: "2026-09-10T12:00:00Z"}]), getDocument}
+    host.backendClient = {session: documentsSession, listDocuments: vi.fn().mockResolvedValue([{id: "doc-1", title: "Lesson", format: "html", updatedAt: "2026-09-10T12:00:00Z"}]), getDocument}
     host.storageLocation = "development-server"
     configureCloudStorage(host)
     host.fileDirty = true
@@ -5855,7 +6125,7 @@ describe("DomEditor file actions", () => {
       content: "<!DOCTYPE html><html><body><p>Saved remotely</p></body></html>",
       format: "html",
     }
-    const backend = {listDocuments: vi.fn().mockResolvedValue([]), createDocument: vi.fn().mockResolvedValue(saved), updateDocument: vi.fn()}
+    const backend = {session: documentsSession, listDocuments: vi.fn().mockResolvedValue([]), createDocument: vi.fn().mockResolvedValue(saved), updateDocument: vi.fn()}
     ;(editor as any).backendClient = backend
     ;(editor as any).storageLocation = "development-server"
     configureCloudStorage(editor as any)
@@ -12761,7 +13031,7 @@ describe("cloud service settings integration", () => {
   }
   const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status, headers: {"Content-Type": "application/json"}})
 
-  it("gates AI, collaboration and preview sharing on the connection, while keeping local export available", async () => {
+  it("gates collaboration and preview sharing on the connection, while keeping bring-your-own-key AI and local export available", async () => {
     vi.stubGlobal("fetch", vi.fn(async(url: string) => response(String(url).endsWith("/session") ? session : {documents: []})))
     const {editor} = await mountEditor()
     const host = editor as any
@@ -12776,15 +13046,15 @@ describe("cloud service settings integration", () => {
 
     await collaboration.updateComplete
     const collaborationTrigger = collaboration.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!
-    for(const control of [chat, aiTab(), collaborationTrigger]) {
-      expect(control.getAttribute("aria-disabled")).toBe("true")
-      expect(control.title).toContain("Connect to a cloud service")
-      control.click()
-    }
-    expect(ribbon.aiChatOpen).toBe(false)
-    expect(toolbox.activeTool).toBeNull()
+    expect(collaborationTrigger.getAttribute("aria-disabled")).toBe("true")
+    expect(collaborationTrigger.title).toContain("Connect to a cloud service")
+    collaborationTrigger.click()
     expect(collaborationTrigger.getAttribute("aria-expanded")).toBe("false")
-    expect(prompt.disabled).toBe(true)
+    for(const control of [chat, aiTab()]) {
+      expect(control.hasAttribute("aria-disabled")).toBe(false)
+      expect(control.title).not.toContain("Connect to a cloud service")
+    }
+    expect(prompt.disabled).toBe(false)
 
     host.backendState = "unavailable"
     await editor.updateComplete
@@ -12795,17 +13065,15 @@ describe("cloud service settings integration", () => {
     await fileMenu.updateComplete
     fileMenu.shadowRoot!.querySelector<HTMLButtonElement>('[title="Settings"]')!.click()
     await ribbon.updateComplete
-    root.querySelector<HTMLButtonElement>("#settings-tab-cloud")!.click()
-    await vi.waitFor(() => expect(providers().querySelector("[inert]")).not.toBeNull())
-    expect(providers().title).toContain("Connect to a cloud service")
+    root.querySelector<HTMLButtonElement>("#settings-tab-ai")!.click()
+    await vi.waitFor(() => expect(providers()).not.toBeNull())
+    expect(providers().querySelector("[inert]")).toBeNull()
+    expect(providers().title).not.toContain("Connect to a cloud service")
 
     host.settings = {...defaultAppSettings(), cloudServices: [service], activeCloudServiceId: service.id, cloudServicesConfigured: true}
     await host.loginToBackend()
     await editor.updateComplete
     await ribbon.updateComplete
-    expect(providers().querySelector("[inert]")).toBeNull()
-    expect(aiTab().hasAttribute("aria-disabled")).toBe(false)
-    expect(prompt.disabled).toBe(false)
     expect(collaboration.disabled).toBe(false)
     root.querySelector<HTMLButtonElement>(".settings-close-button")!.click()
 
@@ -12813,8 +13081,9 @@ describe("cloud service settings integration", () => {
     await vi.waitFor(() => expect(ribbon.aiChatOpen).toBe(true))
     host.handleAppSettingsChange(new CustomEvent("app-settings-change", {detail: {...host.settings, activeCloudServiceId: null}}))
     await vi.waitFor(() => expect(host.backendState).toBe("unavailable"))
-    expect(ribbon.aiChatOpen).toBe(false)
-    expect(aiTab().getAttribute("aria-disabled")).toBe("true")
+    // Disconnecting the cloud leaves AI untouched: it uses the user's own key.
+    expect(ribbon.aiChatOpen).toBe(true)
+    expect(aiTab().hasAttribute("aria-disabled")).toBe(false)
 
     await host.enterPreview()
     await ribbon.updateComplete
@@ -13339,4 +13608,172 @@ it("preserves the editing capability URL when saving a shared document", async (
   await host.saveBackendDocument()
   expect(new URL(location.href).searchParams.get("open")).toBe(reference)
   expect(host.sharedDocumentToken).toBe("a".repeat(43))
+})
+
+describe("an editor another page embeds (embed-entry.ts)", () => {
+  const html = '<!DOCTYPE html><html lang="de"><head><title>Brüche</title></head><body><p>Zähler</p></body></html>'
+
+  it("opens the page's document under the page's name and waits for it before its first frame", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const host = editor as any
+    const start = vi.fn()
+    host.embeddedStartup = {ready: Promise.resolve(), start}
+    const reload = vi.spyOn(host, "reloadDocument").mockResolvedValue(undefined)
+    host.fileDirty = true
+
+    expect(await editor.loadDocument(html, {name: "Neues Material"})).toBe(true)
+    expect(reload).toHaveBeenCalledWith(html, false, null, true, {discardRecovery: true})
+    expect(host.fileName).toBe("Neues Material")
+    expect(host.fileFormat).toBe("html")
+    expect(editor.dirty).toBe(false)
+    expect(start).toHaveBeenCalledOnce()
+  })
+
+  it("opens in Preview when the page asks, as the Preview button does", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const host = editor as any
+    const enter = vi.spyOn(host, "enterPreview").mockImplementation(async () => { host.previewActive = true })
+    expect(await editor.showPreview()).toBe(true)
+    expect(enter).toHaveBeenCalledOnce()
+    enter.mockImplementation(async () => {})
+    host.previewActive = false
+    expect(await editor.showPreview()).toBe(false)
+  })
+
+  it("saves through the page and leaves the page's address alone", async () => {
+    const saveHandler = vi.fn().mockResolvedValue(undefined)
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.saveHandler = saveHandler })
+    const host = editor as any
+    const address = location.href
+    const replace = vi.spyOn(history, "replaceState")
+    mockSaveSnapshot(editor, "<p>Edited</p>")
+    host.fileDirty = true
+
+    await host.saveDocument()
+    expect(saveHandler).toHaveBeenCalledExactlyOnceWith({content: "<p>Edited</p>", format: "html"})
+    expect(editor.dirty).toBe(false)
+    host.updateDocumentURL("local:other")
+    expect(replace).not.toHaveBeenCalled()
+    expect(location.href).toBe(address)
+  })
+
+  it("keeps the changes unsaved and says why when the page cannot save", async () => {
+    const {editor} = await mountEditor(editor => {
+      editor.embedded = true
+      editor.saveHandler = vi.fn().mockRejectedValue(new Error("Someone else saved this material."))
+    })
+    const host = editor as any
+    const errors: unknown[] = []
+    editor.addEventListener("file-error", event => errors.push((event as CustomEvent).detail.error))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mockSaveSnapshot(editor, "<p>Edited</p>")
+    host.fileDirty = true
+
+    await host.saveDocument()
+    expect(editor.dirty).toBe(true)
+    expect(errors).toEqual([new Error("Someone else saved this material.")])
+  })
+
+  it("tells the page about unsaved changes", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const reports: boolean[] = []
+    editor.addEventListener("dirty-change", event => reports.push((event as CustomEvent<{dirty: boolean}>).detail.dirty))
+    ;(editor as any).fileDirty = true
+    await editor.updateComplete
+    ;(editor as any).fileDirty = false
+    await editor.updateComplete
+    expect(reports).toEqual([true, false])
+  })
+
+  it("answers only the keys pressed inside it, and names the page as its frames' host", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true })
+    const save = vi.spyOn(editor as any, "saveDocument").mockResolvedValue(undefined)
+    document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "s", ctrlKey: true, metaKey: true, bubbles: true, composed: true}))
+    expect(save).not.toHaveBeenCalled()
+
+    const frame = new URL((editor as any).frameShellURL("editor", 3))
+    expect(frame.searchParams.get("host")).toBe(location.origin)
+  })
+
+  it("gives the ribbon the page's close button only when embedded", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.closeLabel = "Back to the lesson" })
+    expect(editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!.closeLabel).toBe("Back to the lesson")
+    const {editor: own} = await mountEditor(editor => { editor.closeLabel = "Back to the lesson" })
+    expect(own.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!.closeLabel).toBe("")
+  })
+
+  it("does not open the address's document or watch the page's unload", async () => {
+    const original = location.href
+    const url = new URL(location.href)
+    url.searchParams.set("open", "http://localhost:3000/api/documents/d1")
+    history.replaceState(null, "", url)
+    const added = vi.spyOn(window, "addEventListener")
+    try {
+      const restore = vi.fn()
+      await mountEditor(editor => {
+        editor.embedded = true
+        vi.spyOn(editor as any, "restoreLinkedDocument").mockImplementation(restore)
+      })
+      expect(restore).not.toHaveBeenCalled()
+      expect(added.mock.calls.map(([type]) => type)).not.toContain("beforeunload")
+    }
+    finally {
+      history.replaceState(null, "", original)
+    }
+  })
+})
+
+describe("media search", () => {
+  it("searches for a placeholder and for the ribbon, and hands the choice to the editor frame", async () => {
+    const editor = new DomEditor()
+    document.body.append(editor)
+    await editor.updateComplete
+    const host = editor as any
+    vi.spyOn(host, "isEditorMessage").mockReturnValue(true)
+    const execute = vi.spyOn(editor, "execute").mockResolvedValue(true)
+    const choice = {id: "openverse:1", kind: "image", title: "Oak", url: "https://media.example/oak.jpg", license: "CC-BY-4.0",
+      sourceUrl: "https://media.example/oak", provider: "Openverse", attribution: "“Oak”, CC-BY-4.0"}
+    const open = vi.spyOn(MediaSearchDialog.prototype, "open").mockResolvedValue(choice as never)
+    try {
+      host.handleEditorMessage(new MessageEvent("message", {data: {type: "editor-media-search-request", id: "request-1", kind: "pdf"}}))
+      expect(open).not.toHaveBeenCalled()
+      host.handleEditorMessage(new MessageEvent("message", {data: {type: "editor-media-search-request", id: "request-1", kind: "image"}}))
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledWith({type: "applyMediaSearchResult", id: "request-1", result: choice}))
+      expect(open).toHaveBeenCalledWith("image")
+      expect(editor.renderRoot.querySelectorAll("media-search-dialog")).toHaveLength(1)
+
+      host.handleRibbonButtonClick(new CustomEvent("ribbon-button-click", {detail: {label: "media-search:video"}}))
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledWith({type: "insertMediaSearchResult", result: choice}))
+      expect(open).toHaveBeenLastCalledWith("video")
+      open.mockResolvedValueOnce(null)
+      execute.mockClear()
+      host.handleRibbonButtonClick(new CustomEvent("ribbon-button-click", {detail: {label: "media-search:audio"}}))
+      await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(3))
+      await Promise.resolve()
+      expect(execute).not.toHaveBeenCalledWith(expect.objectContaining({type: "insertMediaSearchResult"}))
+      expect(editor.renderRoot.querySelectorAll("media-search-dialog")).toHaveLength(1)
+    }
+    finally { editor.remove() }
+  })
+})
+
+describe("AI media search", () => {
+  it("gives the AI media addresses with their credit through a replaceable fetch, and says when the search is unavailable", async () => {
+    const editor = new DomEditor()
+    const host = editor as any
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({result_count: 1, page_count: 1, results: [{
+      id: "a", title: "Oak", url: "https://media.example/oak.jpg", foreign_landing_url: "https://media.example/oak", creator: "Ann",
+      license: "by", license_version: "4.0", width: 800, height: 600,
+    }]}), {headers: {"content-type": "application/json"}})).mockResolvedValueOnce(new Response("{}", {status: 429}))
+    editor.mediaSearchFetch = fetch
+    expect(await host.handleAIDocumentTool({id: "s1", name: "search_media", arguments: {query: "oak", kind: "image"}})).toEqual({
+      status: "ok", page: 1, hasNext: false, total: 1, results: [{url: "https://media.example/oak.jpg", title: "Oak", kind: "image", size: "800×600",
+        license: "CC-BY-4.0", source: "https://media.example/oak", credit: {"data-ww-attribution-type": "attribution", "data-ww-attribution-name": "Ann",
+          "data-ww-license": "CC-BY-4.0", "data-ww-attribution-contact": "https://media.example/oak"}}],
+    })
+    expect(new URL(fetch.mock.calls[0][0]).pathname).toBe("/v1/images/")
+    expect(await host.handleAIDocumentTool({id: "s2", name: "search_media", arguments: {query: "oak", kind: "audio"}}))
+      .toEqual({status: "unavailable", message: expect.stringContaining("too many searches")})
+    await expect(host.handleAIDocumentTool({id: "s3", name: "search_media", arguments: {query: "oak", kind: "pdf"}})).rejects.toThrow(/image, audio or video/)
+  })
 })

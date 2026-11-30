@@ -43,6 +43,7 @@ import {
   type ProofreadingState,
   selectionChangeEvent,
   attachmentConfirmationEvent,
+  mediaSearchRequestEvent,
   shapeKeyboardInputEvent,
   textKeyboardRequestEvent,
   presenceChangeEvent,
@@ -1023,7 +1024,8 @@ export class DOMEditor {
     }
     // The frame host handles controls on the same window message target.
     if(ev.data.type === selectionChangeEvent || ev.data.type === textKeyboardRequestEvent || ev.data.type === shapeKeyboardInputEvent || ev.data.type === editorFrameControlMessage
-      || ev.data.type === proofreadingDictionaryAddEvent || ev.data.type === commentReviewRequestEvent || ev.data.type === attachmentConfirmationEvent) {
+      || ev.data.type === proofreadingDictionaryAddEvent || ev.data.type === commentReviewRequestEvent || ev.data.type === attachmentConfirmationEvent
+      || ev.data.type === mediaSearchRequestEvent) {
       return
     }
 

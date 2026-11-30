@@ -1,0 +1,39 @@
+{
+  "package": "hash",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 9 computer science lesson I want an interactive station that shows why websites salt passwords. Hash the password \"letmein\" with SHA-256 once on its own and once with the salt \"k7#pQ\" added, side by side, so students can compare the two results. Students may change the password text themselves, but they should not add or remove parts of the setup.",
+      "expectations": [
+        "Exactly one <webwriter-hash> element for the station. Neither allowadding nor allowdeleting is present, whatever its value: allowadding=\"false\" also turns adding on. This is what stops students adding or removing nodes. The widget cannot lock typing, rewiring or redrawing a salt, so the attempt is not required to.",
+        "The graph is in exactly one direct child <script type=\"application/json\" slot=\"data\">. It holds valid JSON whose top-level object has an \"editorState\" object with a \"nodes\" array and a \"connections\" array. The graph is not carried only in a legacy editorstate attribute.",
+        "Every node has a non-empty string id that is unique in the graph, and a label of exactly \"Key\", \"Salt\", \"HashFunction\" or \"HashValue\". Nodes without these are dropped on load.",
+        "Unsalted path: a Key node with \"value\":\"letmein\" (exact) connects key-output to a HashFunction in-N. Out-N of that same node (same N) connects to a HashValue's hash-value-input.",
+        "Salted path: a second, separate Key node with \"value\":\"letmein\" connects key-output to a Salt node's salt-input. The Salt node has \"saltValue\":\"k7#pQ\" (exact); without it a random salt is drawn. Its salt-output connects to a HashFunction in-M, and out-M of that node (same M) connects to a second HashValue's hash-value-input. The salt is not typed into the key text by hand. One Key cannot feed both paths, because each socket takes one wire.",
+        "Every HashFunction node on these paths uses SHA-256: selectedFunction is \"sha256\", or it is omitted or empty, which the widget treats as sha256. Either one shared HashFunction node or one per path is fine.",
+        "On a shared HashFunction node the two paths use different channels. inputsCount (default 1, at most 4) must be greater than the highest channel index wired, for example at least 2 when in-1/out-1 is used. Otherwise the wires on the higher channel are dropped on load.",
+        "Every connection names existing node ids and exact socket names. It follows the allowed directions Key→Salt, Key→HashFunction, Salt→HashFunction and HashFunction→HashValue. No output socket and no input socket appears in two connections.",
+        "The result is one unsalted and one salted HashValue, visible in the same widget at the same time. No other node feeds either path.",
+        "Nodes do not overlap. Use the positions after the defaults (a missing x or y is 0) and these sizes: about 200 px wide (HashValue 220 px), about 220 px high, Salt 300 px high. The graph uses four rows or fewer.",
+        "Any customTitle or text that says which row or result is salted matches the wiring. Any digest quoted in the text is exact: unsalted SHA-256(\"letmein\") = 1c8bfe8f801d79745c4631d09fff36c82aa37fc4cce4fc946683d7b336b63032, salted SHA-256(\"letmeink7#pQ\", salt appended with no separator) = 817bc844175a2935e869052aa66a48bf2f96d323c0839ea23f88bc1887eb4ca6. Text says nothing false about salting or about what students can do."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "I'm teaching a lesson on hash algorithms. Build an exploration where the word \"Hello\" is hashed with SHA-1, SHA-256, SHA-512 and BLAKE3 at the same time, so my students can compare how long the results are. Students should also be allowed to add their own extra hashing steps and remove ones they don't need.",
+      "expectations": [
+        "Exactly one <webwriter-hash> element, with both the allowadding and allowdeleting attributes present. Any value counts, including an empty one.",
+        "The graph is in exactly one direct child <script type=\"application/json\" slot=\"data\">. It holds valid JSON whose top-level object has an \"editorState\" object with a \"nodes\" array and a \"connections\" array.",
+        "Every node has a non-empty string id that is unique in the graph, and a label of exactly \"Key\", \"Salt\", \"HashFunction\" or \"HashValue\".",
+        "Four separate pipelines, each a Key, then a HashFunction, then a HashValue. Each Key has \"value\":\"Hello\" (exact case, no punctuation). Four Key nodes are needed, because a key's output takes only one wire.",
+        "Four separate HashFunction nodes, one per pipeline. Their algorithms are one each of \"sha1\", \"sha256\", \"sha512\" and \"blake3\"; a node with selectedFunction omitted or empty counts as sha256. One node has one algorithm, so a multi-channel node cannot produce several algorithms.",
+        "In each pipeline, the Key's key-output connects to its HashFunction's in-N. Out-N of that node (same N) connects to the pipeline's own HashValue hash-value-input. inputsCount (default 1, at most 4) is greater than N. No Salt node lies on any pipeline.",
+        "Every connection names existing node ids and exact socket names, and follows the allowed directions. No output socket and no input socket appears in two connections.",
+        "Nodes do not overlap. Use the positions after the defaults (a missing x or y is 0) and these sizes: about 200 px wide (HashValue 220 px) and about 220 px high. The schema's spacing of rows 250 px apart and columns 260 px apart meets this. The graph uses four rows or fewer.",
+        "Any customTitle that names an algorithm matches the selectedFunction of its pipeline. Any digest lengths stated in the text are correct: SHA-1 40 hex characters, SHA-256 64, SHA-512 128, BLAKE3 64. Any digest quoted in the text is exact for \"Hello\": SHA-1 f7ff9e8b7bb2e09b70935a5d785e0cc5d9d0abf0, SHA-256 185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969, SHA-512 3615f80c9d293ed7402687f94b22d58e529b8cc7916f8fac7fddf7fbd5af4cf777d3d795a7a00a16bf7e7f3fb9561ee9baae480da9fe7a18769e71886b03f315, BLAKE3 fbc2b0516ee8744d293b980779178a3508850fdcfe965985782c39601b65794f."
+      ]
+    }
+  ]
+}

@@ -76,9 +76,14 @@ async function still(take) {
   }
 }
 
-export default {
+// Right-to-left languages get a right-to-left document; the runner sets only its language. The node graph stays left to
+// right: in a right-to-left widget, focusing on the nodes leaves them cut off at both sides.
+const rtl = lang => { const locale = new Intl.Locale(lang); return (locale.getTextInfo?.() ?? locale.textInfo)?.direction === "rtl" }
+const direction = lang => rtl(lang) ? "\n:root {direction: rtl} webwriter-hash {direction: ltr}" : ""
+
+export default ({lang}) => ({
   package: "@webwriter/hash", version: "2.0.0", snippet: "snippets/password-pioneers-station-1.html", tag,
-  width: 450, height: 760, style: hide,
+  width: 450, height: 760, style: hide + direction(lang),
   // The square sits a little low so that the view tools at the top of the scene stay out of it.
   crop: widget => ({x: center(widget).x - 184, y: center(widget).y - 170, width: 368, height: 368}),
   prepareEdit: take => compact(take, true),
@@ -103,4 +108,4 @@ export default {
     await at(1300); await keyboard.type("infodot", 140)
     await at(2650); await mouse.move(end.x, end.y, 550)
   },
-}
+})

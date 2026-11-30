@@ -1,0 +1,35 @@
+{
+  "package": "chart",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 8 geography class I need a climate chart for Berlin. Average temperature and rainfall per month: Jan 0.6 °C and 42 mm, Feb 1.4 °C and 33 mm, Mar 4.8 °C and 41 mm, Apr 9.4 °C and 37 mm, May 14.3 °C and 54 mm, Jun 17.6 °C and 69 mm, Jul 19.6 °C and 56 mm, Aug 19.1 °C and 58 mm, Sep 15.0 °C and 45 mm, Oct 9.9 °C and 37 mm, Nov 4.9 °C and 44 mm, Dec 1.7 °C and 55 mm. Show the temperature as a line over the year and the rainfall as bars, start on the temperature view, and make sure the students can't change the numbers.",
+      "expectations": [
+        "Exactly one <webwriter-chart> with the showchart attribute (on when present, any value) and one child <script type=\"application/json\" slot=\"data\"> holding valid JSON. Without showchart the Data tab opens.",
+        "chart.datasets holds all 12 monthly pairs as JSON numbers equal to the given figures (15 and 15.0 are the same value). Temperature in °C: Jan 0.6, Feb 1.4, Mar 4.8, Apr 9.4, May 14.3, Jun 17.6, Jul 19.6, Aug 19.1, Sep 15.0, Oct 9.9, Nov 4.9, Dec 1.7. Rainfall in mm: Jan 42, Feb 33, Mar 41, Apr 37, May 54, Jun 69, Jul 56, Aug 58, Sep 45, Oct 37, Nov 44, Dec 55. Each month keeps its own pair, and the months run Jan to Dec.",
+        "Table structure: labels is an array of column-name strings. sets is an array of rows {name, data, colors}, and each data array has one cell per label. colors may be [], and color may be omitted or given as a 6-digit hex. Any orientation is fine when the tab axes match it: months as rows with a temperature column and a rainfall column (xAxisIndex -1 or omitted); months as the 12 labels with one temperature row and one rainfall row (xAxisIndex -2); or a month-name text column used as x labels (xAxisIndex = its index).",
+        "visualizations has a tab with selectedType exactly \"Line\" that shows only the temperature series and a tab with selectedType exactly \"Bar\" that shows only the rainfall series. Both have the 12 months Jan to Dec on the x axis. Tab ids are unique and the names are readable. A tab is limited by yColumns, which must name the series as spelled in labels; with xAxisIndex -2 it names the row instead. The widget reads underscores as spaces and trims whitespace, and the match is case-sensitive. Empty or missing yColumns shows every series, so the tab is not limited.",
+        "The chart opens on the Line tab when activeVisualizationId equals the Line tab's id. If activeVisualizationId is omitted (default \"viz-1\") or names no tab, the tab with id viz-1 opens, or else the first tab, and that tab must be the Line tab.",
+        "teacherOptions.changeData is false and teacherOptions.addRemoveData is false. Both default to true, so they must be written. The other teacherOptions are free. No setting stops edits made in the Scatter plot, so nothing more can be required.",
+        "Any fixed scale keeps every value of its tab visible. This applies where dynamicSize is false in chart.options (the opening tab draws with these) or in a tab's own options. Then scaleMin must be at or below and scaleMax at or above that tab's values: temperature 0.6–19.6, rainfall 33–69. An unset scaleMin means 0 and an unset scaleMax means 100.",
+        "No scatterDatasets key whose sets hold several points (the version 1 format). Such a key replaces the table when the Scatter plot opens."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "My statistics students (age 16) should investigate whether sleep relates to reaction time. I measured 10 students: hours of sleep 5, 5.5, 6, 6.5, 7, 7, 7.5, 8, 8.5, 9 with reaction times in milliseconds 320, 305, 298, 290, 276, 281, 265, 258, 250, 242 (same order). Put this in a scatter plot with sleep on the horizontal axis and reaction time on the vertical axis, show a linear trend line together with the correlation coefficient, and let the students try other regression models, but they must not edit the data.",
+      "expectations": [
+        "One <webwriter-chart> with the showchart attribute (on when present, any value) and one child <script type=\"application/json\" slot=\"data\"> holding valid JSON.",
+        "chart.datasets has a column for hours of sleep and a column for reaction time in ms, both as JSON numbers. It has 10 rows, one per student, and each row keeps its pair exactly as given: (5, 320), (5.5, 305), (6, 298), (6.5, 290), (7, 276), (7, 281), (7.5, 265), (8, 258), (8.5, 250), (9, 242). Row names and label wording are free, and extra columns are allowed. Each data array has one cell per label, colors may be [], and color may be omitted or given as a 6-digit hex.",
+        "The scatter-x attribute resolves to the zero-based index of the sleep column and scatter-y to that of the reaction-time column, and the two differ. When omitted, they default to 0 and 1, which is valid only if sleep is column 0 and reaction time is column 1.",
+        "activeVisualizationId is exactly \"viz-scatterplot-fixed\".",
+        "regressionType selects the linear model: \"Linear Regression\", or one of the deprecated aliases \"linear\" or \"Linear_Regression\", which the widget reads as the same model. \"Linear\" and other spellings do not work.",
+        "chart.options.showCorrelation is true. It may also be locked with optionsLocked.showCorrelation true.",
+        "teacherOptions.changeData is false and teacherOptions.addRemoveData is false. teacherOptions.changeOptions is true or omitted (default true), and chart.optionsLocked.listRegressionLine is not true, so that students can switch regression models.",
+        "No scatterDatasets key whose sets hold several points (the version 1 format), because it would replace the table when the Scatter plot opens."
+      ]
+    }
+  ]
+}

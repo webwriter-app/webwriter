@@ -37,12 +37,19 @@ let positions = null
 // The pointer rests below the buttons at the end of the edit and the start of the use take.
 const rest = widget => ({x: widget.x + 290, y: widget.y + 150})
 
-export default {
+// Right-to-left languages get a right-to-left document; the runner sets only its language. Code reads left to right,
+// and in a right-to-left widget the output's numbers would appear in reverse order.
+const rtl = lang => { const locale = new Intl.Locale(lang); return (locale.getTextInfo?.() ?? locale.textInfo)?.direction === "rtl" }
+const direction = lang => rtl(lang) ? `\n:root {direction: rtl} ${tag} {direction: ltr}` : ""
+// The scrollbar then sits on the left and moves the column 15 px right, so the square moves back to stay in the viewport.
+const nudge = lang => rtl(lang) ? 4 : 0
+
+export default ({lang}) => ({
   package: "@webwriter/code", version: "4.0.0", snippet: "snippets/scheme.html", tag,
   // Space above the short widget lets the square center it below the editor's toolbar.
-  width: 425, style: `${tag} {font-size: 15px; margin-top: 86px}`,
+  width: 425, style: `${tag} {font-size: 15px; margin-top: 86px}` + direction(lang),
   // The square centers the widget together with the output line that the use take adds.
-  crop: widget => ({...widget, height: widget.height + 40}),
+  crop: widget => ({...widget, x: widget.x - nudge(lang), height: widget.height + 40}),
   async edit(take) {
     const {at, mouse, keyboard, widget} = take
     // The caret goes between "5" and the closing parenthesis of the list.
@@ -70,4 +77,4 @@ export default {
     await at(3200); await mouse.click()
     await at(3500); await mouse.move(end.x, end.y, 450)
   },
-}
+})

@@ -53,6 +53,8 @@ export const textKeyboardRequestEvent = "editor-text-entry"
 export const shapeKeyboardInputEvent = "dom-editor-shape-keyboard-input"
 export const mathKeyboardTabEvent = "dom-editor-math-keyboard-tab"
 export const attachmentConfirmationEvent = "editor-attachment-confirmation"
+/** An empty media element asks the application window to search for media (media-search.ts). */
+export const mediaSearchRequestEvent = "editor-media-search-request"
 
 /** Text-node boundaries lost when a DOM snapshot is serialized as HTML. */
 export type SnapshotTextNodeRun = {

@@ -105,7 +105,8 @@ export class AppUpdateNotice extends LitElement {
     this.request = request
     const timeout = setTimeout(() => request.abort(), 10_000)
     try {
-      const response = await fetch(new URL(`${import.meta.env.BASE_URL}version.json`, location.href), {
+      // WebWriter's own version, also when another page embeds the editor.
+      const response = await fetch(new URL(`${import.meta.env.BASE_URL}version.json`, import.meta.url), {
         cache: "no-store", credentials: "same-origin", redirect: "error", signal: request.signal,
       })
       if(!response.ok) return

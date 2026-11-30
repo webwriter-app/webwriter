@@ -12,8 +12,10 @@ import {liveExampleRuntimes} from './scripts/live-example-runtimes.mjs'
 import {siteHeaderPlugin} from './scripts/site-header.mjs'
 import {appEntryUrlsPlugin} from './scripts/app-entry-urls.mjs'
 import {appVersionPlugin} from './scripts/app-version.mjs'
+import {runtimeConfigPlugin} from './scripts/runtime-config.mjs'
 import {canvasSnapshotPlugin} from './scripts/canvas-snapshot-plugin.mjs'
-import {documentThemesPlugin} from './scripts/document-themes-plugin.mjs'
+import {documentThemeStylesheetsPlugin, documentThemesPlugin} from './scripts/document-themes-plugin.mjs'
+import {embedModuleName, embedModulePlugin, entryFileNames} from './scripts/embed-module-plugin.mjs'
 import {minifiedReaderSourcePlugin} from './scripts/minified-reader-source-plugin.mjs'
 import {packageGalleryPath, packageNameFromPath} from './src/package-gallery-route.ts'
 
@@ -56,7 +58,8 @@ function classicFrameShellPlugin() {
           target: 'es2022',
           minify: config.command === 'build',
           write: false,
-          define: Object.fromEntries(['BASE_URL', 'VITE_APP_ORIGIN', 'VITE_EDITOR_ORIGIN'].map(key => [
+          // VITE_EDUMIX_URL: the edumix that may embed the editor (frame-origins.ts).
+          define: Object.fromEntries(['BASE_URL', 'VITE_APP_ORIGIN', 'VITE_EDITOR_ORIGIN', 'VITE_EDUMIX_URL'].map(key => [
             `import.meta.env.${key}`, JSON.stringify(config.env[key]) ?? 'undefined',
           ])),
         })
@@ -134,10 +137,15 @@ export default defineConfig(({mode}) => {
   for(const directory of [...privateDirectories]) if(existsSync(directory)) privateDirectories.push(realpathSync(directory))
   const privatePaths = [...new Set(privateDirectories)].map(path => `${normalizePath(path).replace(/[?*\[\]{}()!+@]/g, "\\$&")}/**`)
   return {
-    plugins: [appVersionPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
+    plugins: [appVersionPlugin(), runtimeConfigPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
       referenceFormatterPlugin(fileURLToPath(new URL('./src/reference-format.ts', import.meta.url))),
-      distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), minifiedReaderSourcePlugin()],
+      distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), documentThemeStylesheetsPlugin(), embedModulePlugin(), minifiedReaderSourcePlugin()],
     appType: "mpa",
+    experimental: {
+      // Built files a module refers to (preloads, asset URLs) resolve against that module, so a page
+      // that embeds the editor (src/embed-entry.ts) loads them from WebWriter rather than from itself.
+      renderBuiltUrl: (filename, {hostType}) => hostType === "js" ? {relative: true} : undefined,
+    },
     server: {
       // Preserve Vite's default secret-file exclusions and protect the backend
       // data even when running the standalone frontend development server.
@@ -212,12 +220,15 @@ export default defineConfig(({mode}) => {
             "docs-preview": fileURLToPath(new URL("./docs/widgets/examples/preview.html", import.meta.url)),
             "docs-hello": fileURLToPath(new URL("./docs/widgets/examples/hello.html", import.meta.url)),
             "frame-shell": fileURLToPath(new URL("./frame-shell.html", import.meta.url)),
+            "sign-in-callback": fileURLToPath(new URL("./sign-in-callback.html", import.meta.url)),
             "editor-entry": fileURLToPath(new URL("./src/editor-entry.ts", import.meta.url)),
             "preview-entry": fileURLToPath(new URL("./src/preview-entry.ts", import.meta.url)),
+            // Other pages import the editor from here (src/embed-entry.ts).
+            [embedModuleName]: fileURLToPath(new URL("./src/embed-entry.ts", import.meta.url)),
             "live-learner-entry": fileURLToPath(new URL("./src/live-learner-entry.ts", import.meta.url)),
           },
           output: {
-            entryFileNames: "assets/[name]-[hash].js",
+            entryFileNames,
           },
         },
     }

@@ -1,0 +1,38 @@
+{
+  "package": "slides",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching media literacy to Year 9. Please build a short interactive choose-your-own-path scenario: a student sees a classmate being mocked in the class group chat and has to decide what to do. Start with the situation, offer three options (join in, ignore it, support the classmate and tell a teacher), give each option its own consequence page, and let students who chose badly go back and try again from the beginning.",
+      "expectations": [
+        "The document has exactly one <webwriter-pages> element, and its type attribute is exactly \"branches\". Any other value, or no type, shows Tabs, which has no choices.",
+        "Inside <webwriter-pages> there are only <webwriter-page> elements, apart from whitespace. Non-page children render as stray content.",
+        "There are at least four pages: one opening page that describes the situation, plus a separate consequence page for each of the three options. Extra pages are fine.",
+        "Readers start on the opening page. Either start-page equals the opening page's page-key, or start-page is absent or empty and the opening page is the first <webwriter-page>. A start-page that names no existing key also falls back to the first page.",
+        "Every page that a choice or start-page refers to has a page-key matching ^[A-Za-z0-9_-]+$. No two sibling pages share a page-key.",
+        "The opening page has a branches attribute. After HTML attribute decoding, its value must be a JSON array (parsed with JSON.parse) of exactly three choice objects. Each object has a string \"target\" equal to the page-key of a different existing sibling page (no target repeated, none pointing at the opening page itself) and a string \"label\".",
+        "Each of the three choices shows text naming its option: join in, ignore it, and support the classmate and tell a teacher. The text is the choice's \"label\", or the target page's label attribute when \"label\" is empty. Each choice leads to the consequence page for that same option.",
+        "Every branches attribute is encoded so the JSON survives HTML parsing. Use single quotes around the JSON, or double quotes with every inner \" written as &quot;. A raw \" inside a double-quoted value truncates the JSON: it then fails to parse, the widget drops all choices of that page, and the remaining fragments show up as stray attributes on the page.",
+        "The consequence pages for 'join in' and 'ignore it' each have a valid branches JSON array. Each contains a choice whose target is the opening page's page-key, with a label such as 'Try again' or 'Start again'. The 'support and tell a teacher' page may be an ending (no branches, an empty array, or no choices) or may also offer a restart.",
+        "No choice is hidden or disabled. A `when` condition is not needed. If one is present, it must use the form {\"source\":\"#id[signal]\",\"op\":...,\"value\":...}, and its condition must be met in the document, because a missing element or signal counts as not met.",
+        "Each page has real flow content, such as a heading and paragraphs. The opening page describes a classmate being mocked in the class group chat and asks what the student does. Each consequence page describes a plausible outcome of its choice: joining in and ignoring it have negative effects, and supporting the classmate and telling a teacher is shown as the constructive response. The content suits Year 9 and contains no harmful or factually wrong advice."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Make a slide presentation on the water cycle for my 6th graders: a title slide, then one slide each for evaporation, condensation, precipitation and collection with a short kid-friendly explanation, and a final slide with two discussion questions. The students should be able to see which slides they have already worked through.",
+      "expectations": [
+        "The document has exactly one <webwriter-pages> element, and its type attribute is exactly \"pages\" (the Slides view). Tabs (no type or another value), \"carousel\" (only one overall checkmark) and \"branches\" (completion indicators off) do not satisfy the request.",
+        "The boolean attribute completion-indicators is present on <webwriter-pages>, written bare or with an empty value. Any value counts as on, but the value \"false\" is misleading.",
+        "<webwriter-pages> has no hide-pagination attribute: together with type=\"pages\", it switches the view to Carousel.",
+        "<webwriter-pages> contains exactly six <webwriter-page> children and nothing else apart from whitespace. In order, they are: a title slide, evaporation, condensation, precipitation, collection, and a discussion slide.",
+        "The title slide shows a title naming the water cycle, for example in a heading. A subtitle is optional.",
+        "Each of the four stage slides has a heading or lead naming its stage and a short, child-friendly explanation (a paragraph or a short list) that is factually right. Evaporation: the Sun warms water and liquid water turns into invisible water vapour (a gas) that rises. Condensation: the vapour cools and turns into tiny droplets that form clouds. Precipitation: the droplets join, grow heavy and fall as rain, snow, sleet or hail. Collection: water gathers in oceans, lakes, rivers, the ground or groundwater, and the cycle repeats.",
+        "The last slide contains exactly two distinct discussion questions related to the water cycle, as list items or paragraphs phrased as questions.",
+        "Page labels, orientation and page-aspect-ratio are optional. Any value that keeps the slides readable is fine. Branching attributes (page-key, branches, start-page, node-x, node-y) are harmless, as long as type stays \"pages\"."
+      ]
+    }
+  ]
+}

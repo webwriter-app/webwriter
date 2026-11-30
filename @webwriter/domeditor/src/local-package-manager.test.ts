@@ -2,14 +2,17 @@
 import {afterEach, describe, expect, it, vi} from "vitest"
 import type {WebWriterPackage} from "./packages"
 
-const {loadLocalPackage, localPackageWatchPaths} = vi.hoisted(() => ({
+const {loadLocalPackage, localPackageWatchPaths, readLocalPackageFile} = vi.hoisted(() => ({
   loadLocalPackage: vi.fn(),
   localPackageWatchPaths: vi.fn(() => []),
+  readLocalPackageFile: vi.fn(),
 }))
 
 vi.mock("./local-package", () => ({
   loadLocalPackage,
   localPackageWatchPaths,
+  normalizeLocalPackagePath: (path: string) => path.replace(/^\.\//, ""),
+  readLocalPackageFile,
   readLocalPackageReadme: vi.fn(),
 }))
 
@@ -44,6 +47,24 @@ afterEach(() => {
   vi.useRealTimers()
   vi.clearAllMocks()
   loadLocalPackage.mockReset()
+})
+
+describe("LocalPackageManager custom elements manifest", () => {
+  it("reads the declared manifest of a local package fresh each time", async () => {
+    const {manager} = makeManager()
+    const directory = {name: "quiz"}
+    const record = {package: {...pkg(), manifest: {name: "@local/quiz", version: "1.0.0", customElements: "./custom-elements.json"}}, directory, revision: 1}
+    manager.records.set("quiz", record as unknown as LocalPackageRecord)
+    readLocalPackageFile.mockResolvedValueOnce({size: 20, text: async () => '{"modules": []}'}).mockResolvedValueOnce({size: 30, text: async () => '{"modules": [{}]}'})
+    await expect(manager.readCustomElementsManifest({name: "@local/quiz", version: "1.0.0"})).resolves.toEqual({modules: []})
+    await expect(manager.readCustomElementsManifest({name: "@local/quiz", version: "1.0.0"})).resolves.toEqual({modules: [{}]})
+    expect(readLocalPackageFile).toHaveBeenCalledWith(directory, "custom-elements.json")
+    // Without a declared manifest, or for another package, nothing is read.
+    record.package.manifest = {name: "@local/quiz", version: "1.0.0"} as typeof record.package.manifest
+    await expect(manager.readCustomElementsManifest({name: "@local/quiz", version: "1.0.0"})).resolves.toBeUndefined()
+    await expect(manager.readCustomElementsManifest({name: "@local/other", version: "1.0.0"})).resolves.toBeUndefined()
+    expect(readLocalPackageFile).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe("LocalPackageManager folder permission renewal", () => {

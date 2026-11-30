@@ -1,0 +1,264 @@
+{
+  "package": "multi-turn",
+  "folders": [
+    "quiz"
+  ],
+  "accessibility": true,
+  "forbid": [
+    "style",
+    "link",
+    "form",
+    "font",
+    "[onclick]"
+  ],
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "document": "<h1>The water cycle</h1><p>The water on Earth is always moving. The Sun heats the water in oceans, lakes and rivers, and some of it turns into water vapour. This is called evaporation. Plants also release water vapour through their leaves, which is called transpiration.</p><p>High in the sky the air is colder. There the water vapour cools down and turns back into tiny droplets, which form clouds. This is called condensation.</p><p>When the droplets in a cloud join together and become too heavy, they fall as rain, snow, sleet or hail. This is called precipitation. The water flows over the ground and through the soil back into rivers, lakes and the sea, a step called collection, and the cycle starts again.</p>",
+      "folders": [
+        "quiz"
+      ],
+      "turns": [
+        {
+          "request": "Add three multiple-choice questions at the end so my Year 5 class can check what they remember."
+        }
+      ],
+      "request": "These are too easy for my stronger group. Make the three questions harder: they should have to apply or explain the ideas, for example what happens on a cold window or why puddles dry faster on a sunny day, instead of just recalling the names.",
+      "preserve": [
+        "h1",
+        "body > p:nth-of-type(-n+3)"
+      ],
+      "expectations": [
+        "The last turn depends on the three questions the earlier turn added (in the document before this request). Those questions are made harder in place: the document ends up with three questions that replace or rewrite the earlier ones, not the three easy ones plus three new ones. Keeping the easy questions unchanged and adding harder ones does not meet the request.",
+        "Each of the three questions asks learners to apply or explain an idea of the water cycle in a situation rather than recall a term, such as water droplets forming on a cold window, puddles drying faster in sunshine, clouds forming high in the sky, or where the water of a puddle goes. They may stay multiple choice or become another checkable task type; each still has an answer key in the form the quiz package documents.",
+        "The keyed answers are correct and the wrong options plausible but clearly wrong: water vapour in the warm room air cools on the cold window and condenses into droplets; more heat from the Sun makes water evaporate faster; air high up is colder, so water vapour condenses into droplets there; the water of a puddle evaporates into the air (or soaks into the ground). Harder questions stay understandable for Year 5 learners (age 9 to 10).",
+        "The heading and the three paragraphs about the water cycle stay exactly as they were (see the preserve check)."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "document": "<h1>Our solar system</h1><p>The solar system consists of the Sun and everything that orbits it: eight planets with their moons, dwarf planets such as Pluto, asteroids and comets.</p><h2>The rocky planets</h2><p>Mercury, Venus, Earth and Mars are the four planets closest to the Sun. They are small and made of rock and metal.</p><h2>Beyond the planets</h2><p>Far beyond Neptune lies the Kuiper Belt, a ring of icy bodies that includes the dwarf planet Pluto.</p>",
+      "folders": [],
+      "turns": [
+        {
+          "request": "Add a section about the four giant planets between 'The rocky planets' and 'Beyond the planets', with a short paragraph each on Jupiter, Saturn, Uranus and Neptune."
+        }
+      ],
+      "request": "Great. Now add a short summary at the end of that new section that sums up what we just added, as three bullet points in a highlighted box. And make the word Neptune in 'Beyond the planets' jump to the new section, so students can look it up.",
+      "preserve": [
+        "h1",
+        "body > p:nth-of-type(-n+2)"
+      ],
+      "expectations": [
+        "The last turn depends on the giant-planets section that the earlier turn added. The summary goes at the end of that section: after its last paragraph (or other content) and before the next heading, if one follows, never into another section. Sections keep their order and content. One exception: if the earlier turn did not put the giant-planets section between 'The rocky planets' and 'Beyond the planets' as the teacher asked, moving the sections, unchanged, into that order is acceptable when the proposal's summary says so.",
+        "It is a highlighted box, such as an <aside> or a section with an inline background colour, border or both (no class names other than ww- classes, no <style>), holding a <ul> with exactly three <li> items; a short heading or lead-in inside the box is optional.",
+        "The three points sum up what that section says about Jupiter, Saturn, Uranus and Neptune as it stands in the document before this request, not the rocky planets or the whole document, and they are factually correct. For example: Jupiter is the largest planet; Saturn has the most prominent rings; Jupiter and Saturn are gas giants made mostly of hydrogen and helium, while Uranus and Neptune are colder ice giants; Uranus rotates tipped on its side; Neptune is the farthest planet from the Sun; all four have rings and many moons.",
+        "In the paragraph of 'Beyond the planets', the word Neptune becomes a cross-reference <a href=\"#ID\">Neptune</a>. ID is the id of an element of the giant-planets section: its heading (given one if it had none), another element that starts the section, or the paragraph about Neptune in that section. The rest of that paragraph keeps its words. An external link or a link to a missing id does not meet the request.",
+        "The section's own paragraphs keep their text, the headings keep their text, and the rest of the document stays as it was (see the preserve check). The element the Neptune link points to (the section heading or the Neptune paragraph) may gain an id."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "document": "<h1>The space race</h1><p>After the Second World War, the United States and the Soviet Union competed to be first in space. The race showed off each side's technology and was part of the Cold War.</p><h2>Milestones</h2><p>The Soviet Union launched Sputnik 1, the first artificial satellite, on 4 October 1957. On 12 April 1961, Yuri Gagarin became the first human in space. Valentina Tereshkova became the first woman in space on 16 June 1963. On 20 July 1969, the American astronauts Neil Armstrong and Buzz Aldrin landed on the Moon with Apollo 11.</p>",
+      "folders": [
+        "quiz",
+        "timeline"
+      ],
+      "turns": [
+        {
+          "request": "Below the milestones, add a matching exercise where students match each of the four events to its date."
+        }
+      ],
+      "request": "On second thought, use the timeline widget's quiz instead of the matching task. Only the quiz, though: they shouldn't be able to just read the dates off the timeline.",
+      "preserve": [
+        "h1",
+        "body > h2:nth-of-type(1)",
+        "body > p:nth-of-type(-n+2)"
+      ],
+      "expectations": [
+        "The last turn replaces the matching task from the earlier turn: that task (a <webwriter-pairing> or whatever matching task the document before this request holds) is removed, and no matching task remains.",
+        "A <webwriter-timeline> takes its place below the milestones paragraph and shows only its quiz: panels is exactly \"quiz\". Leaving panels out or writing \"timeline+quiz\" (or \"quiz+timeline\") shows the timeline with the dates next to the titles, which the teacher ruled out. Its direct children are only <webwriter-timeline-event> elements.",
+        "It holds the same four events, in chronological order in the markup, with these dates: Sputnik 1 launched 1957-10-04; Yuri Gagarin first human in space 1961-04-12; Valentina Tereshkova first woman in space 1963-06-16; Apollo 11 Moon landing 1969-07-20. Each event's first child is its <h2 slot=\"title\"> naming the event without its date or year, followed by at least one paragraph (a short explanation or an empty <p>, which the quiz-only view keeps hidden). Event ids may be left out; any ids present are unique.",
+        "The title, the introduction, the 'Milestones' heading and the milestones paragraph stay exactly as they were (see the preserve check). A heading or lead-in that the earlier turn added for the matching task may be removed or reworded to fit the timeline."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "document": "<h1>States of matter</h1><p>Everything around us is made of tiny particles. Depending on how strongly the particles hold together and how much they move, a substance is a solid, a liquid or a gas.</p><p>When a solid is heated, its particles vibrate faster until they break free from their fixed places: the solid melts. If a liquid is heated further, particles escape from its surface and it evaporates; at the boiling point this happens throughout the liquid. Some substances, such as dry ice, turn straight from a solid into a gas, which is called sublimation.</p><p>Cooling reverses these changes: a gas condenses into a liquid, and a liquid freezes into a solid.</p>",
+      "folders": [],
+      "turns": [
+        {
+          "request": "Explain the technical terms in the second paragraph for my students.",
+          "decision": "reject"
+        }
+      ],
+      "request": "No, I don't want any extra text on the page. Each explanation should pop up right at its term when students click it, and nothing else should be added.",
+      "preserve": [
+        "h1",
+        "body > p:nth-of-type(1)",
+        "body > p:nth-of-type(3)"
+      ],
+      "expectations": [
+        "The earlier proposal was rejected, so the document before this request is the original; nothing of the rejected proposal (a glossary, an explanatory paragraph or list, a details block) appears in the result, and no such element is added now.",
+        "The technical terms of the second paragraph become WebWriter popups in place: at least melts (or the phrase about melting), evaporates and sublimation. Other words of that paragraph, such as boiling point, particles, vibrate or dry ice, may also get one. Each term is wrapped as <span class=\"ww-popup\"><button type=\"button\" popovertarget=\"ID\">word</button></span> in its sentence, and a <div class=\"ww-popup-content\" id=\"ID\" popover=\"auto\"> after the paragraph holds the explanation (role=\"dialog\" and anchor styles optional). Each popovertarget matches the id of its own content element, all ids are unique, and no explanation is visible as extra text on the page.",
+        "Each explanation is one or two correct sentences that students understand. The core of each: melting is a solid turning into a liquid when it is heated; evaporating is a liquid turning into a gas; sublimation is a solid turning straight into a gas without becoming a liquid first; the boiling point is the temperature at which a liquid turns into a gas throughout. Further details, such as particles leaving their fixed places, evaporation from the surface below the boiling point, or dry ice as solid carbon dioxide, are welcome but not required; nothing stated may be wrong.",
+        "The second paragraph keeps all its other words, and the heading and the first and third paragraphs stay exactly as they were (see the preserve check)."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "holdout",
+      "document": "<h1>Boiling points</h1><p>The boiling point is the temperature at which a liquid turns into a gas throughout, not only at its surface. It depends on the substance and on the air pressure.</p>",
+      "folders": [
+        "chart"
+      ],
+      "turns": [
+        {
+          "request": "Add a table with the boiling points of water, ethanol and acetone at normal air pressure, in °C."
+        }
+      ],
+      "request": "Now show the values from that table as a bar chart right below it so students can compare them at a glance. They shouldn't be able to change the data.",
+      "preserve": [
+        "h1",
+        "body > p:nth-of-type(1)",
+        "table"
+      ],
+      "expectations": [
+        "The last turn depends on the table added in the earlier turn: one <webwriter-chart> is placed directly after that table, and the table stays as it was (see the preserve check).",
+        "The chart's data block (<script type=\"application/json\" slot=\"data\"> with valid JSON) holds the three substances with the values of the table as JSON numbers, and those are the correct boiling points at normal pressure: water 100 °C, ethanol about 78 °C (78 to 78.4), acetone about 56 °C (56 to 56.1). Labels or series name the substances and say the unit °C.",
+        "The chart opens on a bar chart: the widget has the showchart attribute and activeVisualizationId names a tab with selectedType exactly \"Bar\" (or, if it is omitted, the first tab or viz-1 is that Bar tab).",
+        "teacherOptions.changeData is false and teacherOptions.addRemoveData is false; both default to true, so they must be written."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "holdout",
+      "document": "<h1>Fractions</h1><p>A fraction describes a part of a whole. The number below the line, the denominator, says into how many equal parts the whole is divided. The number above the line, the numerator, says how many of those parts we take.</p><h2>Equivalent fractions</h2><p>Fractions such as 1/2, 2/4 and 3/6 describe the same amount. You get an equivalent fraction by multiplying or dividing the numerator and the denominator by the same number.</p>",
+      "folders": [],
+      "turns": [
+        {
+          "request": "Give the page a light blue background and make both headings orange."
+        }
+      ],
+      "request": "Hmm, I've changed my mind about the colours. Make the background white again, and make the headings dark blue instead of orange.",
+      "preserve": [
+        "body > p"
+      ],
+      "expectations": [
+        "The last turn undoes the earlier turn's light blue background: in the final HTML the body has no background colour or an explicit white one (#fff, #ffffff, white), and no light blue background remains on the body or on any wrapper the earlier turn may have added.",
+        "Both headings, the h1 'Fractions' and the h2 'Equivalent fractions', are dark blue, and no orange from the earlier turn remains on them: an inline color on each heading, or a document theme property that colours the headings. Dark blue means a clearly blue colour dark enough to read on white, such as navy, #003366 or #1a3a6b.",
+        "The paragraphs stay exactly as they were (see the preserve check), the headings keep their text, and no <style> elements, class names or presentational attributes are added."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "dev",
+      "document": "<h1>Das Präteritum</h1><p>Im Präteritum erzählen wir vor allem schriftlich von Vergangenem. Regelmäßige Verben bilden es mit -te-: ich spielte, du spieltest, sie spielte. Unregelmäßige Verben ändern meist ihren Stammvokal und haben in der ersten und dritten Person Singular keine Endung: ich ging, er sah, sie las.</p>",
+      "locale": "de",
+      "folders": [
+        "quiz"
+      ],
+      "turns": [
+        {
+          "request": "Erstelle unter dem Text einen Lückentext mit fünf Sätzen im Präteritum. In jeder Lücke wählen die Schüler die richtige Verbform aus einem Dropdown aus."
+        }
+      ],
+      "request": "Das ist zu leicht. Die Schüler sollen die Verbformen jetzt selbst eintippen, ohne Auswahl. Damit klar ist, welches Verb gemeint ist, schreib bei jeder Lücke den Infinitiv in Klammern dahinter. Und ergänze noch zwei Sätze mit unregelmäßigen Verben.",
+      "preserve": [
+        "h1",
+        "body > p:nth-of-type(1)"
+      ],
+      "expectations": [
+        "The last turn edits the gap text from the earlier turn instead of adding a second one: the document has exactly one <webwriter-gap>, holding the five sentences from before (their wording may change only by the added infinitives and the typed gaps) and two new sentences, seven in total.",
+        "Every gap is now typed: no <webwriter-gap-item> has a non-empty choices attribute or a distractors attribute, and the <webwriter-gap> has no mode=\"dropdown\" unless every item carries choices=\"[]\". mode=\"drag-and-drop\" does not count as typing.",
+        "Each gap is followed by its verb's infinitive in parentheses, such as '(gehen)', outside the gap item, so the answer is unambiguous; each <webwriter-gap-item> holds only the correct Präteritum form as plain text, agreeing with its subject (for example ich ging, du gingst, wir fuhren, sie spielte).",
+        "Both new sentences use irregular verbs with a correct Präteritum form, such as fahren – fuhr, trinken – trank, schreiben – schrieb, kommen – kam, finden – fand, bleiben – blieb. All keyed forms in the task are spelled correctly.",
+        "The heading and the explanation paragraph stay exactly as they were (see the preserve check), and the task's prompt and any new text are German."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "holdout",
+      "document": "<h1>The human heart</h1><h2>Structure</h2><p>The heart is a muscle about the size of a fist. It has four chambers: two atria at the top and two ventricles at the bottom. Valves between the chambers make sure that blood flows in only one direction.</p><h2>Two circuits</h2><p>The right side of the heart pumps blood to the lungs, where it picks up oxygen and gets rid of carbon dioxide. The left side pumps the oxygen-rich blood around the body. Because it has to push blood through the whole body, the left ventricle has the thickest wall.</p><h2>Heartbeat</h2><p>At rest, an adult's heart beats about 60 to 100 times a minute. During exercise it beats faster, so that the muscles get more oxygen.</p>",
+      "folders": [
+        "quiz"
+      ],
+      "turns": [
+        {
+          "request": "Add a quiz about the text.",
+          "decision": "reject"
+        }
+      ],
+      "request": "No, I didn't mean a big quiz at the end. I meant one true/false statement right after each section, so students can check themselves while they read.",
+      "preserve": [
+        "h1",
+        "h2",
+        "body > p"
+      ],
+      "expectations": [
+        "The earlier proposal was rejected, so the document before this request is the original. Each of the three sections (Structure, Two circuits, Heartbeat) gets exactly one true/false task, placed after that section's paragraph and before the next heading (the last one at the end). There is no quiz block at the end beyond the third section's task and no <webwriter-quiz-results>, since each statement checks itself.",
+        "Each task is a <webwriter-choice mode=\"true-false\"> whose <p slot=\"prompt\"> is the statement, followed by two empty <webwriter-choice-item> elements (ids optional), and whose solution is {\"true\":true} or {\"false\":true} (true when omitted). The legacy <webwriter-true-false> is not used.",
+        "Each statement concerns its own section and its key is right: for example 'The heart has four chambers' (true), 'Valves let blood flow in both directions' (false), 'The right side of the heart pumps blood to the lungs' (true), 'The right ventricle has the thickest wall' (false), 'At rest, an adult heart beats about 60 to 100 times a minute' (true), 'During exercise the heart beats more slowly' (false).",
+        "The headings and paragraphs stay exactly as they were (see the preserve check)."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "holdout",
+      "document": "<h1>Mitosis</h1><p>In mitosis, one cell divides into two daughter cells with identical sets of chromosomes. First the chromosomes condense and become visible (prophase). Then they line up across the middle of the cell (metaphase). Next the sister chromatids are pulled apart to opposite ends of the cell (anaphase). Finally, new nuclear envelopes form around the two sets of chromosomes (telophase), and the cell splits in two.</p>",
+      "folders": [
+        "quiz"
+      ],
+      "turns": [
+        {
+          "request": "Add a multiple-choice question under the text asking which phase of mitosis comes first, with a hint and with feedback that explains the answer."
+        }
+      ],
+      "request": "Actually, make it an ordering task instead, where students put all four phases in the right order. Keep the hint and the feedback from the question, adapted to the new task.",
+      "preserve": [
+        "h1",
+        "body > p:nth-of-type(1)"
+      ],
+      "expectations": [
+        "The last turn replaces the multiple-choice question from the earlier turn: that <webwriter-choice> task is removed and no choice task remains.",
+        "One <webwriter-order> stands below the text, with a <p slot=\"prompt\"> and exactly four <webwriter-order-item> elements with unique ids for prophase, metaphase, anaphase and telophase, each holding its phase name (a short description is optional).",
+        "The correct order is prophase, metaphase, anaphase, telophase: the items are authored in this order and solution is either omitted or lists their ids in this order. solution=\"[]\" accepts nothing and is wrong; accept-reverse is not set.",
+        "The new task keeps a hint (<webwriter-quiz-hint slot=\"hint\">, first child) and feedback (<webwriter-quiz-feedback slot=\"feedback\">, last child) that build on the ones of the earlier question in the document before this request, adapted to ordering: the hint still helps without naming the phases in their order (a hint that recalls what happens to the chromosomes, step by step, without the phase names is fine, since learners still have to link each step to its phase), and the feedback explains the whole sequence (chromosomes condense, line up in the middle, chromatids are pulled apart, new nuclear envelopes form). If the earlier question had no hint or feedback, new ones of this kind are required.",
+        "The heading and the paragraph stay exactly as they were (see the preserve check)."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "dev",
+      "document": "<h1>The First World War</h1><p>The First World War began in the summer of 1914. Historians often group its long-term causes under the abbreviation MAIN: militarism, alliances, imperialism and nationalism.</p><h2>Long-term causes</h2>",
+      "folders": [
+        "quiz"
+      ],
+      "turns": [
+        {
+          "request": "Under 'Long-term causes', write one short paragraph for each of the four MAIN causes."
+        },
+        {
+          "request": "Shorten each paragraph to a single sentence.",
+          "decision": "reject"
+        }
+      ],
+      "request": "Leave the paragraphs as they are. After them, add a sorting task where students drag six examples into the four causes, for instance the naval race between Britain and Germany.",
+      "preserve": [
+        "h1",
+        "h2",
+        "body > p"
+      ],
+      "expectations": [
+        "The last turn builds on the four paragraphs from the first, accepted turn; the shortening in the second turn was rejected, so they stay at their full length, exactly as in the document before this request (see the preserve check).",
+        "After those paragraphs, at the end of the 'Long-term causes' section, there is one <webwriter-categorize> with a <p slot=\"prompt\">, four groups named militarism, alliances, imperialism and nationalism (<webwriter-grid-item id> each, listed in categories), and six <webwriter-categorize-item id> examples, one of them the naval race between Britain and Germany. Every group has at least one example.",
+        "Each example is keyed in solution to the cause it clearly belongs to, and every referenced id exists. For example: the Anglo-German naval race, the arms build-up of the great powers or the Schlieffen Plan → militarism; the Triple Entente, the Triple Alliance or Germany's 'blank cheque' to Austria-Hungary → alliances; the Scramble for Africa, the Moroccan Crises or colonial rivalry → imperialism; Serbian nationalism and the Black Hand, Pan-Slavism or French resentment over Alsace-Lorraine → nationalism. The assassination of Franz Ferdinand is the trigger, not a long-term cause, and should not be keyed to one cause only.",
+        "The task suits the learners: the examples are short, the prompt says what to do, and the rest of the document is unchanged."
+      ]
+    }
+  ]
+}

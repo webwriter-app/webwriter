@@ -9,7 +9,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url'
 import {JSDOM} from 'jsdom'
 import xliff2js from 'xliff/xliff2js'
 import {xliffFromUnits} from './localize.js'
-import {analyzerGlobs, widgetSources} from './document.js'
+import {README_MARKERS, analyzerGlobs, editingConfigKey, inheritancePlugin, mergeEditingConfig, readmeManualPart, renderReadme, snippetExamples, widgetReference, widgetSources} from './document.js'
+import {declarationsPlugin, parseDataTag, settingDefaultProblem} from './manifest-plugin.js'
 
 const run = promisify(execFile)
 const buildScript = fileURLToPath(new URL('./build.js', import.meta.url))
@@ -193,9 +194,33 @@ test('document works without a network connection and keeps dist and catalogs ou
     await mkdir(join(directory, 'src/widgets'), {recursive: true})
     await mkdir(join(directory, 'dist/chunks'), {recursive: true})
     await mkdir(join(directory, 'localization/generated'), {recursive: true})
+    await mkdir(join(directory, 'snippets'))
+    await mkdir(join(directory, 'schemas'))
     await writeFile(join(directory, 'package.json'), JSON.stringify({name: '@fixture/doc', version: '1.0.0', type: 'module', license: 'MIT',
-      exports: {'./widgets/ww-doc.*': {source: './src/widgets/ww-doc.js', default: './dist/widgets/ww-doc.*'}}}))
-    await writeFile(join(directory, 'src/widgets/ww-doc.js'), '/** A documented widget. */\nexport class WwDoc extends HTMLElement {\n  /** The title. */\n  title = ""\n}\ncustomElements.define("ww-doc", WwDoc)\n')
+      exports: {'./widgets/ww-doc.*': {source: './src/widgets/ww-doc.js', default: './dist/widgets/ww-doc.*'},
+        './widgets/ww-set.*': {source: './src/widgets/ww-set.js', default: './dist/widgets/ww-set.*'},
+        './snippets/filled.html': './snippets/filled.html', './editing-config.json': './editing-config.json'}}))
+    await writeFile(join(directory, 'schemas/doc.schema.json'), JSON.stringify({$schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties: {planets: {type: 'array'}}}))
+    await writeFile(join(directory, 'src/widgets/choices.js'), 'export const CHOICES = [{value: "size", label: "Size"}, {value: "name"}]\n')
+    await writeFile(join(directory, 'src/widgets/ww-set.js'), [
+      'import {CHOICES} from "./choices.js"', 'const Settings = (base, declarations) => base',
+      '/** Settings from code. */', 'export class WwSet extends Settings(HTMLElement, {',
+      '  /** How many planets to show. */', '  count: {type: Number, default: 8, min: 1, max: 8},',
+      '  showMoons: {type: Boolean, default: true, label: widget => widget.msg("Show moons")},',
+      '  sort: {type: "select", default: "size", options: CHOICES},', '}) {}', 'customElements.define("ww-set", WwSet)', ''].join('\n'))
+    await writeFile(join(directory, 'snippets/filled.html'), '<ww-doc title="Planets"><p>Mercury is closest to the sun.</p></ww-doc>')
+    await writeFile(join(directory, 'editing-config.json'), JSON.stringify({'./widgets/ww-doc': {group: 'docs'}}))
+    await writeFile(join(directory, 'README.md'), '# Doc widget\n\nHand-written notes.\n')
+    await writeFile(join(directory, 'src/widgets/base.js'), [
+      '/** A shared base class. */', 'export class WwBase extends HTMLElement {',
+      '  static observedAttributes = ["label"]', '  /** Shown above the widget. */', '  label = ""', '  /** Internal state. */', '  #state = {}',
+      '  /** For subclasses only.', '   * @protected */', '  helper() {}', '  /** Clears the answer. */', '  reset() {}', '  connectedCallback() {}', '}', ''].join('\n'))
+    await writeFile(join(directory, 'src/widgets/ww-doc.js'), [
+      'import {WwBase} from "./base.js"', '/**', ' * A documented widget.', ' * @data {schemas/doc.schema.json} - The planets, as JSON.',
+      ' * @data {https://example.org/score.xsd} script[type="application/xml"] - A score.', ' */', 'export class WwDoc extends WwBase {',
+      '  static signals = {', '    /** The planet the reader picked. */', '    picked: {shape: "string"},', '  }',
+      '  static effects = {"data-from": {accepts: ["table"], label: {_: "Planets from"}, connect() {}}}',
+      '  static properties = {startTime: {type: Number}}', '  /** The title. */', '  title = ""', '  #own = 1', '}', 'customElements.define("ww-doc", WwDoc)', ''].join('\n'))
     await writeFile(join(directory, 'dist/chunks/chunk.js'), 'export class Chunk extends HTMLElement {}\ncustomElements.define("ww-chunk", Chunk)\n')
     await writeFile(join(directory, 'localization/generated/de.js'), 'export const templates = {}\n')
     const offline = fileURLToPath(new URL('./document.js', import.meta.url))
@@ -203,8 +228,318 @@ test('document works without a network connection and keeps dist and catalogs ou
     const script = `globalThis.fetch = async () => { throw new TypeError("fetch failed") }; const {document} = await import(${JSON.stringify(pathToFileURL(offline).href)}); await document()`
     await run(process.execPath, ['--input-type=module', '-e', script], {cwd: directory})
     const manifest = JSON.parse(await readFile(join(directory, 'custom-elements.json'), 'utf8'))
-    assert.deepEqual(manifest.modules.map(module => module.path), ['src/widgets/ww-doc.js'])
-    assert.match(await readFile(join(directory, 'README.md'), 'utf8'), /A documented widget\./)
+    assert.deepEqual(manifest.modules.map(module => module.path), ['src/widgets/ww-doc.js', 'src/widgets/ww-set.js'])
+    // The widget lists the public instance API it inherits, without internals of either class.
+    const doc = manifest.modules[0].declarations.find(declaration => declaration.name === 'WwDoc')
+    assert.deepEqual(doc.members.map(member => `${member.name}${member.inheritedFrom ? ` < ${member.inheritedFrom.name}` : ''}`).sort(), ['label < WwBase', 'reset < WwBase', 'startTime', 'title'])
+    // What the code declares: signals, effects as attributes, attribute names as HTML reads them, and data blocks with their schemas.
+    assert.deepEqual(doc.signals, [{name: 'picked', shape: 'string', description: 'The planet the reader picked.'}])
+    assert.deepEqual(doc.effects, [{attribute: 'data-from', accepts: ['table'], description: 'Planets from'}])
+    assert.deepEqual(doc.attributes.map(attribute => [attribute.name, attribute.type?.text, attribute.description]).filter(([name]) => name !== 'label'),
+      [['starttime', 'number', undefined], ['data-from', '#id[signal]', 'Planets from. Reads a signal of shape table.']])
+    assert.deepEqual(doc.dataBlocks, [
+      {schema: {$schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties: {planets: {type: 'array'}}}, description: 'The planets, as JSON.'},
+      {schema: 'https://example.org/score.xsd', selector: 'script[type="application/xml"]', description: 'A score.'},
+    ])
+    // Settings become attributes as the settings helper stores them, with their limits, defaults and choices from an imported constant.
+    const settings = manifest.modules[1].declarations.find(declaration => declaration.name === 'WwSet')
+    assert.deepEqual(settings.attributes.map(attribute => [attribute.name, attribute.fieldName, attribute.type.text, attribute.description, attribute.default]), [
+      ['count', 'count', 'number', 'How many planets to show. From 1 to 8.', '8'],
+      ['no-show-moons', 'showMoons', 'boolean', 'Show moons. On unless this attribute is present.', undefined],
+      ['sort', 'sort', '"size" | "name"', undefined, '"size"'],
+    ])
+    const readme = await readFile(join(directory, 'README.md'), 'utf8')
+    assert.match(readme, /A documented widget\./)
+    // The hand-written README is adopted as the manual part, with its own title.
+    assert.match(readme, /<!-- webwriter:manual:start -->\n# Doc widget\n\nHand-written notes\.\n<!-- webwriter:manual:end -->/)
+    assert.doesNotMatch(readme, /^# Doc \(/m)
+    // Editing config from its own file, and an example from the snippet.
+    assert.match(readme, /\*\*Editing config:\*\* `group: docs`/)
+    assert.match(readme, /\*\*Data block:\*\* The planets, as JSON\.\n\n<details>\n<summary>JSON Schema<\/summary>/)
+    assert.match(readme, /\*\*Data block `script\[type="application\/xml"\]`:\*\* A score\. Format: https:\/\/example\.org\/score\.xsd\./)
+    assert.match(readme, /\*\*Signals:\*\*\n- `picked` \(string\): The planet the reader picked\./)
+    assert.match(readme, /\| `showMoons` \(`no-show-moons`\) \| `boolean` \| Show moons\. On unless this attribute is present\. \| - \|/)
+    assert.match(readme, /<ww-doc title="Planets"><p>Mercury is closest to the sun\.<\/p><\/ww-doc>/)
+    // Without a change to make, a later run leaves package.json exactly as it is.
+    const formatted = JSON.stringify(JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')), undefined, '\t') + '\n'
+    assert.match(formatted, /"customElements": "custom-elements\.json"/)
+    await writeFile(join(directory, 'package.json'), formatted)
+    await run(process.execPath, ['--input-type=module', '-e', script], {cwd: directory})
+    assert.equal(await readFile(join(directory, 'package.json'), 'utf8'), formatted)
   }
   finally {await rm(directory, {recursive: true, force: true})}
+})
+
+test('the declarations plugin follows imports and inherits static declarations as JavaScript does', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'webwriter-build-declarations-'))
+  try {
+    await mkdir(join(directory, 'src/widgets/shared'), {recursive: true})
+    await mkdir(join(directory, 'schemas'))
+    await writeFile(join(directory, 'package.json'), JSON.stringify({name: 'plain-widgets', version: '1.0.0', type: 'module',
+      exports: {'./widgets/ww-a.*': {source: './src/widgets/ww-a.js'}, './widgets/ww-s.*': {source: './src/widgets/ww-s.js'}}}))
+    await writeFile(join(directory, 'schemas/state.json'), JSON.stringify({$schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object'}))
+    await writeFile(join(directory, 'src/widgets/shared/index.ts'), 'export const SPEED = {type: Number, default: 1, min: 0, max: 5}\n')
+    await writeFile(join(directory, 'src/widgets/decl.js'), 'export const NAMED = {level: {type: "select", options: [{value: "easy"}, {value: "hard"}], default: "easy"}}\nexport default {tags: {type: "select", multiple: true}}\n')
+    await writeFile(join(directory, 'src/widgets/barrel.js'), 'export {NAMED} from "./decl.js"\n')
+    await writeFile(join(directory, 'src/widgets/ww-a.js'), [
+      '/** @data {schemas/state.json} - The state. */',
+      'class LocalBase extends HTMLElement {', '  static signals = {score: {shape: "number", description: "Points."}}',
+      '  static effects = {source: {label: "Source", connect() {}}}', '}',
+      '/** Inherits from a class the module does not export. */', 'export class WwA extends LocalBase {}',
+      '/** Replaces the effects. */', 'export class WwB extends WwA {', '  static effects = {"data-from": {connect() {}}, dataTo: {connect() {}}}', '}',
+      '/** Adds to the signals. */', 'export class WwC extends WwA {', '  static signals = {...super.signals, extra: {shape: "string", description: "More."}}', '}',
+      '/** Takes signals from another class. */', 'export class WwD extends HTMLElement {', '  static signals = {...LocalBase.signals}', '}',
+      ...['a', 'b', 'c', 'd'].map(tag => `customElements.define("ww-${tag}", Ww${tag.toUpperCase()})`), ''].join('\n'))
+    await writeFile(join(directory, 'src/widgets/ww-s.js'), [
+      'import {SPEED} from "./shared"', 'import DEFAULTS from "./decl.js"', 'import {NAMED} from "./barrel.js"', 'import * as decl from "./decl.js"',
+      'const Settings = (base, declarations) => base', 'const range = () => ({type: Number})', 'const make = () => ({})',
+      '/** Settings from a folder, a default import and a computed entry. */', 'export class WwS extends Settings(HTMLElement, {speed: SPEED, ...DEFAULTS, size: range(), mode: {type: "select", options: [{value: "a"}, {value: "b"}], default: "a"}}) {}',
+      '/** Overrides a setting. */', 'export class WwT extends Settings(WwS, {mode: {type: "select", options: [{value: "x"}, {value: "y"}], default: "x"}}) {}',
+      '/** Settings through a re-export and a namespace. */', 'export class WwU extends Settings(HTMLElement, {...NAMED, other: decl.NAMED.level, count: {type: Number, default: 50, max: 10}}) {}',
+      '/** Settings that cannot be read. */', 'export class WwV extends Settings(HTMLElement, make()) {}',
+      ...['s', 't', 'u', 'v'].map(tag => `customElements.define("ww-${tag}", Ww${tag.toUpperCase()})`), ''].join('\n'))
+    const script = `const {document} = await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL('./document.js', import.meta.url))).href)}); await document()`
+    const {stdout, stderr} = await run(process.execPath, ['--input-type=module', '-e', script], {cwd: directory})
+    const output = stdout + stderr
+    const manifest = JSON.parse(await readFile(join(directory, 'custom-elements.json'), 'utf8'))
+    const declarations = Object.fromEntries(manifest.modules.flatMap(module => module.declarations).map(declaration => [declaration.name, declaration]))
+    const attributes = name => (declarations[name].attributes ?? []).map(attribute => [attribute.name, attribute.type?.text, attribute.default])
+    // A class that the module does not export still passes its declarations on.
+    assert.deepEqual(declarations.WwA.signals, [{name: 'score', shape: 'number', description: 'Points.'}])
+    assert.deepEqual(declarations.WwA.effects, [{attribute: 'source', description: 'Source'}])
+    assert.equal(declarations.WwA.dataBlocks[0].description, 'The state.')
+    // Own effects replace the superclass's, attributes included; an effect name WebWriter ignores is left out.
+    assert.deepEqual(declarations.WwB.effects, [{attribute: 'data-from', description: ''}])
+    assert.deepEqual(attributes('WwB'), [['data-from', '#id[signal]', undefined]])
+    assert.match(output, /WwB: the effect "dataTo" is ignored by WebWriter; name effects in lowercase, such as "data-to"\./)
+    // `...super.signals` and `...LocalBase.signals` bring the other class's signals in.
+    assert.deepEqual(declarations.WwC.signals.map(signal => signal.name), ['score', 'extra'])
+    assert.deepEqual(declarations.WwD.signals.map(signal => signal.name), ['score'])
+    // Settings from a folder's index, a default import, a re-export and a namespace import.
+    assert.deepEqual(attributes('WwS'), [['speed', 'number', '1'], ['tags', 'string[]', undefined], ['mode', '"a" | "b"', '"a"']])
+    assert.deepEqual(attributes('WwT').find(([name]) => name === 'mode'), ['mode', '"x" | "y"', '"x"'])
+    assert.deepEqual(attributes('WwU'), [['level', '"easy" | "hard"', '"easy"'], ['other', '"easy" | "hard"', '"easy"'], ['count', 'number', '50']])
+    assert.match(output, /WwU: the setting "count" declares the default 50, but the widget uses 10; declare that instead\./)
+    assert.match(output, /WwS: the setting "size" is computed; write it as an object literal so that it is documented\./)
+    assert.match(output, /WwV: its settings cannot be read without running the code; write them as an object literal or a constant\./)
+    // A package name without a scope gets a title too.
+    assert.match(await readFile(join(directory, 'README.md'), 'utf8'), /^# Plain Widgets \(`plain-widgets@1\.0\.0`\)$/m)
+  }
+  finally {await rm(directory, {recursive: true, force: true})}
+})
+
+const fixturePackage = {
+  name: '@fixture/my-quiz', version: '2.1.0', license: 'MIT', description: 'Quiz widgets.',
+  exports: Object.fromEntries([...['ww-a', 'ww-b', 'ww-c', 'ww-old'].map(tag => [`./widgets/${tag}.*`, {source: `./src/${tag}.ts`, default: `./dist/${tag}.*`}]),
+    ['./widgets/ww-a.css', './dist/ww-a.css'], ['./snippets/quiz.html', './snippets/quiz.html'], ['./themes/plain.css', './themes/plain.css']]),
+  editingConfig: {'./widgets/ww-a': {group: 'quiz', uninsertable: true, label: {_: 'Not a primitive'}}},
+}
+const label = {name: 'label', fieldName: 'label', type: {text: 'string'}, description: 'Shown above the task.', default: '""'}
+const declaration = (name, description, attributes = [], extra = {}) => ({kind: 'class', name, description, attributes: [label, ...attributes],
+  members: [{kind: 'field', name: 'label', attribute: 'label'}, ...attributes.map(attribute => ({kind: 'field', name: attribute.fieldName, attribute: attribute.name}))], ...extra})
+const fixtureManifest = {schemaVersion: '1.0.0', modules: [
+  ['ww-a', declaration('WwA', 'Choose answers.', [
+    {name: 'mode', fieldName: 'mode', type: {text: '"single" | "multiple"'}, description: 'How many answers learners may pick.', default: '"single"'},
+    {name: 'columns', fieldName: 'columns', deprecated: true, description: 'Use CSS instead.'},
+  ], {
+    members: [{kind: 'field', name: 'label', attribute: 'label'}, {kind: 'field', name: 'mode', attribute: 'mode'},
+      {kind: 'field', name: 'options', static: true, description: 'Static registry.'},
+      {kind: 'field', name: 'value', description: 'The selected answers.'}, {kind: 'field', name: 'internal', privacy: 'private', description: 'Hidden.'},
+      {kind: 'method', name: 'reset', description: 'Clears the selection.'}, {kind: 'method', name: 'render'}],
+    slots: [{name: '', description: 'The answer options.'}, {name: 'prompt'}],
+    events: [{name: 'change', description: 'Fires when the selection changes.'}],
+  })],
+  ['ww-b', declaration('WwB', 'Type an answer.')],
+  ['ww-c', declaration('WwC', 'Order items.')],
+  ['ww-old', declaration('WwOld', 'Legacy element kept for older documents.')],
+].map(([tag, decl]) => ({kind: 'javascript-module', path: `src/${tag}.ts`, declarations: [decl],
+  exports: [{kind: 'custom-element-definition', name: tag, declaration: {name: decl.name, module: `src/${tag}.ts`}}]}))}
+
+test('the widget reference documents usage once, shares common attributes and lists legacy elements briefly', () => {
+  const reference = widgetReference(fixturePackage, fixtureManifest)
+  assert.equal(reference.match(/^## Usage$/gm).length, 1)
+  // The usage shows a widget that stands alone, at the path its export points to.
+  assert.match(reference, /<script type="module" src="https:\/\/cdn\.jsdelivr\.net\/npm\/@fixture\/my-quiz\/dist\/ww-b\.js"><\/script>\n<ww-b><\/ww-b>/)
+  assert.deepEqual(reference.match(/^## .+$/gm), ['## Usage', '## `WwA` (`<ww-a>`)', '## `WwB` (`<ww-b>`)', '## `WwC` (`<ww-c>`)', '## Shared attributes', '## Legacy elements'])
+  // Own attributes in the table that older WebWriter editors read; deprecated ones are left out.
+  assert.match(reference, /^\| `mode` \| `"single" \\\| "multiple"` \| How many answers learners may pick\. \| `"single"` \|$/m)
+  assert.match(reference, /\*\*Legacy attributes:\*\* `columns` \(read in old documents; do not use them\)\./)
+  assert.doesNotMatch(reference, /Use CSS instead|Static registry|Hidden|`render\(\)`/)
+  // An attribute that three widgets inherit is described once.
+  assert.equal(reference.match(/Shown above the task\./g).length, 1)
+  assert.match(reference, /Shared by `<ww-a>`, `<ww-b>`, `<ww-c>`:/)
+  assert.match(reference, /\*\*Shared attributes:\*\* `label` \(see Shared attributes\)\./)
+  // Other public API compactly, and editing config as text.
+  assert.match(reference, /\*\*Properties:\*\*\n- `value`: The selected answers\./)
+  assert.match(reference, /\*\*Slots:\*\*\n- default: The answer options\.\n\n\*\*Other slots:\*\* `prompt`/)
+  assert.match(reference, /\*\*Events:\*\*\n- `change`: Fires when the selection changes\./)
+  assert.match(reference, /\*\*Methods:\*\*\n- `reset\(\)`: Clears the selection\./)
+  assert.match(reference, /\*\*Editing config:\*\* `group: quiz` · `uninsertable: true` · `label: Not a primitive`\n/)
+  assert.match(reference, /## Legacy elements\nKept so that existing documents still work; do not use them in new content\.\n\n- `<ww-old>`: Legacy element kept for older documents\.$/)
+})
+
+test('snippet examples keep the most informative example per variant, in the source language', () => {
+  const image = `data:image/png;base64,${'A'.repeat(500)}`
+  const examples = snippetExamples([
+    {label: 'Empty', html: '<ww-a mode="single"><p slot="prompt"></p></ww-a>'},
+    {label: 'Quiz', html: `<ww-a mode="single" solution='{"a":true}'><p slot="prompt">Which planet is largest?</p></ww-a>
+      <ww-a mode="multiple"><p slot="prompt">Which are planets?</p></ww-a>
+      <script type="application/json" class="snippet-localization">{"de": {"Which planet is largest?": "Welcher Planet ist am größten?"}}</script>`},
+    {label: 'Figure', html: `<ww-b><img src="${image}" alt="Jupiter"></ww-b>`},
+  ], ['ww-a', 'ww-b'])
+  assert.deepEqual(examples.map(example => [example.snippet, example.title]), [['Quiz', '<ww-a mode="single">'], ['Quiz', '<ww-a mode="multiple">'], ['Figure', '<ww-b>']])
+  assert.match(examples[0].html, /solution="\{&quot;a&quot;:true\}"/)
+  assert.ok(examples.every(example => !example.html.includes('Welcher')))
+  assert.equal(examples[2].html, '<ww-b><img src="data:image/png;base64,…" alt="Jupiter"></ww-b>')
+})
+
+test('examples are the package widgets of a snippet, whole, with only data URLs shortened', () => {
+  const notes = Array.from({length: 300}, (_, index) => ({pitch: `C${index % 8}`, duration: 'quarter'}))
+  const data = {notes, cover: `data:image/jpeg;base64,${'B'.repeat(4000)}`}
+  const pages = Array.from({length: 30}, (_, index) => `<p>${'Text '.repeat(60)} ${index}</p>`).join('')
+  const [score, story] = snippetExamples([
+    {label: 'Score', html: `<ww-score><script type="application/json" slot="data">${JSON.stringify(data)}</script></ww-score>`},
+    // A story: its heading, paragraphs and another package's widget are context, not examples.
+    {label: 'Story', html: `<h2>Planets</h2><p>Intro</p><section><other-widget></other-widget><ww-story>${pages}</ww-story></section>`},
+  ], ['ww-score', 'ww-story'])
+  assert.equal(score.html, `<ww-score><script type="application/json" slot="data">${JSON.stringify({notes, cover: 'data:image/jpeg;base64,…'})}</script></ww-score>`)
+  assert.equal(story.title, '<ww-story>')
+  assert.equal(story.html, `<ww-story>${pages}</ww-story>`)
+})
+
+test('examples keep captions and escapes, show widgets configured by attributes, and repeat no markup', () => {
+  const image = `data:image/png;base64,${'A'.repeat(100)}`
+  const caption = 'Data: Federal Statistical Office, 2023; values rounded to whole numbers for every region shown here'
+  const examples = snippetExamples([
+    {label: 'Lesson', html: `<ww-x caption="${caption}"><script type="application/json">{"img":"${image}","html":"<\\/script><b>x</b>"}</script></ww-x>`},
+    {label: 'Pendulum', html: '<ww-p sim="pendulum"></ww-p>'},
+    {label: 'Pendulum', html: '<ww-p sim="circuit"></ww-p>'},
+    {label: 'Again', html: '<h2>Same widget</h2><ww-p sim="circuit"></ww-p>'},
+  ], ['ww-x', 'ww-p'])
+  assert.deepEqual(examples.map(example => example.html), [
+    `<ww-x caption="${caption}"><script type="application/json">{"img":"data:image/png;base64,…","html":"<\\/script><b>x<\\/b>"}</script></ww-x>`,
+    '<ww-p sim="pendulum"></ww-p>', '<ww-p sim="circuit"></ww-p>',
+  ])
+})
+
+test('editing config keys are the editor\'s and stay the same when normalized again', () => {
+  assert.deepEqual(['./widgets/ww-x.*', 'widgets/ww-x.js', './snippets/newton-2.0.html', './snippets/kepler.v2', './widgets/ww-x.cjs'].map(editingConfigKey),
+    ['./widgets/ww-x', './widgets/ww-x', './snippets/newton-2.0', './snippets/kepler.v2', './widgets/ww-x.cjs'])
+  assert.equal(editingConfigKey(editingConfigKey('./snippets/newton-2.0.html')), './snippets/newton-2.0')
+})
+
+test('a setting default that the widget would change or that is invalid is reported', () => {
+  const problem = (declaration, name = 'x') => settingDefaultProblem(name, declaration) ?? ''
+  assert.match(problem({type: 'color', default: '#FF0000'}), /declares the default "#FF0000", but the widget uses "#ff0000"/)
+  assert.match(problem({type: 'number', default: 5000, min: 10, max: 2000}), /but the widget uses 2000/)
+  assert.match(problem({type: 'number', default: 7, steps: [1, 5, 10]}), /but the widget uses 5/)
+  assert.match(problem({type: 'number', default: -3, control: 'duration'}), /but the widget uses 0/)
+  assert.match(problem({type: 'select', options: [{value: 'a'}], default: 'z'}), /is not one of its options; the widget keeps it anyway/)
+  assert.match(problem({type: 'select', multiple: true, options: [{value: 'a'}], default: ['a', 'b']}), /lists "b", which is not an option/)
+  assert.match(problem({type: 'date', default: '2024-13-01'}), /does not have the date format YYYY-MM-DD/)
+  assert.match(problem({type: 'boolean', default: 'yes'}), /is not true or false/)
+  assert.match(problem({type: 'string', pattern: '[A-Z]{3}', default: 'ab'}), /does not match its pattern/)
+  for(const declaration of [{type: 'number', default: 5, min: 0, max: 10}, {type: 'select', options: [{value: 'a'}], default: 'a'}, {type: 'boolean', default: true}, {type: 'string'}]) {
+    assert.equal(problem(declaration), '')
+  }
+})
+
+test('a @data tag names a schema, optionally the block, and describes it', () => {
+  assert.deepEqual(parseDataTag('{schemas/machine.schema.json} - The machine,\n as JSON.'), {schema: 'schemas/machine.schema.json', description: 'The machine, as JSON.'})
+  assert.deepEqual(parseDataTag('{https://www.w3.org/2021/06/musicxml40/musicxml.xsd} script[type="application/xml"][slot="data"] - The score.'),
+    {schema: 'https://www.w3.org/2021/06/musicxml40/musicxml.xsd', selector: 'script[type="application/xml"][slot="data"]', description: 'The score.'})
+  assert.deepEqual(parseDataTag('{schemas/labels.json} script[data-labels]'), {schema: 'schemas/labels.json', selector: 'script[data-labels]', description: ''})
+  assert.equal(parseDataTag('no schema here'), undefined)
+})
+
+test('the declarations plugin inherits static declarations, reads attribute names as HTML does and leaves out hidden ones', () => {
+  const warnings = []
+  const manifest = {modules: [
+    {path: 'src/base.ts', declarations: [{kind: 'class', name: 'Base', signals: [{name: 'score', shape: 'number', description: 'Points.'}],
+      slots: [{name: 'hint', description: 'A hint.\n\nThis paragraph was meant for the class.'}]}]},
+    {path: 'src/widget.ts', declarations: [{kind: 'class', name: 'Widget', superclass: {name: 'Base', module: '/src/base'},
+      summary: 'A widget.', attributes: [{name: 'startTime', fieldName: 'startTime'}, {name: 'secret', fieldName: 'secret'}, {name: 'starttime', fieldName: 'startTime'}, {name: 'contenteditable'}],
+      members: [{kind: 'field', name: 'startTime', attribute: 'startTime'}, {kind: 'field', name: 'secret', attribute: 'secret', privacy: 'protected'}]}]},
+  ]}
+  declarationsPlugin({warn: message => warnings.push(message)}).packageLinkPhase({customElementsManifest: manifest})
+  const widget = manifest.modules[1].declarations[0]
+  assert.deepEqual(widget.signals, [{name: 'score', shape: 'number', description: 'Points.'}])
+  assert.deepEqual(widget.attributes.map(attribute => attribute.name), ['starttime'])
+  assert.equal(widget.description, 'A widget.')
+  assert.equal(widget.members[0].attribute, 'starttime')
+  assert.deepEqual(warnings, ['Base: the slot "hint" has several paragraphs; text after a block tag belongs to it, so move class prose before the tags.'])
+})
+
+test('editing config is merged entry by entry under the keys WebWriter uses, and shown as text', () => {
+  assert.deepEqual(mergeEditingConfig({'./widgets/ww-a.*': {label: {_: 'A', de: 'A'}, importFormats: ['.csv']}, 'snippets/demo.html': {label: {_: 'Demo'}}},
+    {'./widgets/ww-a': {label: {de: 'Ä'}}, './snippets/demo': {}}),
+    {'./widgets/ww-a': {label: {_: 'A', de: 'Ä'}, importFormats: ['.csv']}, './snippets/demo': {label: {_: 'Demo'}}})
+  const pkg = {...fixturePackage, exports: {...fixturePackage.exports, './snippets/planets.html': './snippets/planets.html'},
+    editingConfig: {...fixturePackage.editingConfig, './widgets/ww-b': {importFormats: ['.csv', 'text/csv'], label: {_: 'Text answer'}, empty: ''}, './snippets/planets': {label: {_: 'Solar system'}}}}
+  const manifest = structuredClone(fixtureManifest)
+  manifest.modules[1].declarations[0].attributes[0] = {...label, description: 'Shown above\nthe task.\n\nA second paragraph:\n- first\n- second'}
+  const {text} = renderReadme({pkg, manifest})
+  assert.match(text, /\*\*Editing config:\*\* `importFormats: \.csv, text\/csv` · `label: Text answer`\n/)
+  assert.match(text, /Examples and templates that WebWriter inserts as they are: Quiz \(`@fixture\/my-quiz\/snippets\/quiz\.html`\), Solar system \(/)
+  assert.match(text, /\| Shown above the task\.<br><br>A second paragraph:<br>- first<br>- second \|/)
+})
+
+test('the README keeps its manual part, adopts a hand-written README and regenerates a fully generated one', () => {
+  const render = existing => renderReadme({pkg: fixturePackage, manifest: fixtureManifest, existing, snippets: [{label: 'Quiz', html: '<ww-a mode="single"><p slot="prompt">Which planet is largest?</p></ww-a>'}]})
+  const fresh = render(null)
+  assert.equal(fresh.origin, 'new')
+  assert.match(fresh.text, /^<!-- webwriter:metadata:start -->\n# My Quiz \(`@fixture\/my-quiz@2\.1\.0`\)\n\[License: MIT\]\(LICENSE\) · Version 2\.1\.0 · `npm install @fixture\/my-quiz`\n\nQuiz widgets\.\n<!-- webwriter:metadata:end -->/)
+  assert.match(fresh.text, /## Examples[\s\S]*<summary>Quiz: <code>&lt;ww-a mode="single"&gt;<\/code><\/summary>/)
+  assert.match(fresh.text, /## Snippets\n.*Quiz \(`@fixture\/my-quiz\/snippets\/quiz\.html`\)/)
+  assert.match(fresh.text, /\n---\n\*Generated with @webwriter\/build@[^*]+\*\n$/)
+  for(const marker of Object.values(README_MARKERS)) assert.equal(fresh.text.split(marker).length, 2, marker)
+
+  // Edits between the manual markers survive regeneration, which is otherwise stable.
+  const notes = 'Use `<ww-a>` for closed questions.\n\n## Tips\nKeep options short.'
+  const edited = fresh.text.replace(/(<!-- webwriter:manual:start -->\n)[\s\S]*?(\n<!-- webwriter:manual:end -->)/, `$1${notes}$2`)
+  const regenerated = render(edited)
+  assert.equal(regenerated.origin, 'manual')
+  assert.equal(regenerated.text, edited)
+  assert.equal(readmeManualPart(regenerated.text).manual, notes)
+
+  // A hand-written README becomes the manual part; its own title replaces the generated one.
+  const adopted = render('# Quiz widgets\n\nHand-written introduction.\n')
+  assert.equal(adopted.origin, 'adopted')
+  assert.match(adopted.text, /<!-- webwriter:metadata:start -->\n\[License: MIT\]\(LICENSE\) · Version 2\.1\.0 · `npm install @fixture\/my-quiz`\n<!-- webwriter:metadata:end -->\n\n<!-- webwriter:manual:start -->\n# Quiz widgets\n\nHand-written introduction\.\n<!-- webwriter:manual:end -->/)
+  assert.equal(adopted.text.match(/^# /gm).length, 1)
+
+  // A README that an earlier version generated in full has no manual text to keep.
+  const generated = render('# My Quiz\n\n## Fields\n| a | b |\n\n---\n*Generated with @webwriter/build@1.12.0*\n')
+  assert.equal(generated.origin, 'generated')
+  assert.doesNotMatch(generated.text, /## Fields/)
+  assert.equal(generated.text, fresh.text)
+
+  // Broken markers stop the run instead of losing text.
+  assert.throws(() => render(`${README_MARKERS.manualStart}\nNotes without an end.`), /incomplete/)
+  assert.throws(() => render(`${README_MARKERS.manualEnd}\n${README_MARKERS.manualStart}`), /incomplete/)
+})
+
+test('the inheritance plugin keeps the public instance API that subclasses inherit', () => {
+  const manifest = {modules: [{declarations: [
+    {kind: 'class', name: 'WwBase', members: [{kind: 'field', name: 'label'}, {kind: 'field', name: 'cache', privacy: 'private'}]},
+    {kind: 'class', name: 'WwA', attributes: [{name: 'label', inheritedFrom: {name: 'WwBase'}}], events: [{name: 'change', inheritedFrom: {name: 'WwBase'}}], members: [
+      {kind: 'field', name: 'label', inheritedFrom: {name: 'WwBase'}},
+      {kind: 'method', name: 'reset', privacy: 'public', inheritedFrom: {name: 'WwBase'}},
+      {kind: 'field', name: 'cache', privacy: 'private', inheritedFrom: {name: 'WwBase'}},
+      {kind: 'method', name: 'helper', privacy: 'protected', inheritedFrom: {name: 'WwBase'}},
+      {kind: 'field', name: 'styles', static: true, inheritedFrom: {name: 'WwBase'}},
+      {kind: 'method', name: 'render', inheritedFrom: {name: 'WwBase'}},
+      {kind: 'field', name: 'value'}, {kind: 'field', name: 'draft', privacy: 'private'}, {kind: 'method', name: 'focusInput', privacy: 'protected'},
+      {kind: 'field', name: 'registry', static: true}, {kind: 'method', name: 'updated'},
+    ]},
+    {kind: 'function', name: 'helper'},
+  ]}]}
+  inheritancePlugin().packageLinkPhase({customElementsManifest: manifest})
+  const [base, widget, fn] = manifest.modules[0].declarations
+  assert.deepEqual(base.members.map(member => member.name), ['label'])
+  // Own protected, static and lifecycle members stay; inherited ones do not, and private ones never do.
+  assert.deepEqual(widget.members.map(member => member.name), ['label', 'reset', 'value', 'focusInput', 'registry', 'updated'])
+  assert.equal(widget.attributes.length, 1)
+  assert.equal(widget.events.length, 1)
+  assert.deepEqual(fn, {kind: 'function', name: 'helper'})
 })

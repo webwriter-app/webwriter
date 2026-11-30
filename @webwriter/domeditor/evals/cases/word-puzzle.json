@@ -1,0 +1,38 @@
+{
+  "package": "word-puzzle",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching photosynthesis to my 7th graders. Please add a crossword to the worksheet with these eight answers: photosynthesis, chlorophyll, stomata, glucose, oxygen, sunlight, carbon dioxide and water. Write a short clue for each that a 12-year-old can solve without the clue giving the answer away.",
+      "expectations": [
+        "Exactly one <webwriter-word-puzzle> is added and it is a crossword: type=\"crossword\" or no type attribute (crossword is the default), not type=\"find-the-words\".",
+        "Its content is one <script type=\"application/json\" slot=\"data\"> whose text parses as JSON to an object with an array under the key \"wordsClues\". The widget ignores other keys such as \"words\" or \"clues\".",
+        "wordsClues holds exactly 8 entries, one per answer and no other words. The word values are, ignoring case and spaces or hyphens: Photosynthesis, Chlorophyll, Stomata, Glucose, Oxygen, Sunlight, Carbon dioxide and Water. 'Carbon dioxide', 'carbon dioxide' and 'carbondioxide' all count; they fill 13 cells.",
+        "Every entry has a clueText that is a short, non-empty plain-text string with no HTML markup.",
+        "Every clue is factually correct, points to its own answer and not another one (for example, the Oxygen and Carbon dioxide clues tell 'released' apart from 'taken in'), and a 12-year-old studying photosynthesis can solve it.",
+        "No clue gives its answer away. A clue contains neither its answer (case-insensitive) nor a word that forms part of the answer: not 'sun' or 'light' in the Sunlight clue, not 'carbon' or 'dioxide' in the Carbon dioxide clue, not 'synthesis' in the Photosynthesis clue.",
+        "Every entry is placed: integer x >= 0 (row), integer y >= 0 (column), across true for an across word and false, null or omitted for a down word, and integer clueNumber >= 1.",
+        "The grid has no empty band before the words: the smallest x over all entries is 0 and the smallest y is 0. The widget always starts the grid at row 0 and column 0.",
+        "Letter i (letters only; spaces and hyphens take no cell) of an across word at (x,y) is in cell (x, y+i), and of a down word in (x+i, y). Every cell that two words use gets the same letter from both (case-insensitive) and is the crossing of one across word and one down word. No two words in the same direction share a cell.",
+        "All 8 words are connected into one grid through such crossings.",
+        "No words lie side by side or touch end to end. The cell just before the first letter and just after the last letter of every word is empty. The cells directly beside each letter (above and below for an across word, left and right for a down word) are empty, except beside crossing cells.",
+        "clueNumber numbers the distinct start cells 1..n in reading order (by x, then y). An across word and a down word that start in the same cell share a number; all other numbers are unique."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "My Year 5 German beginners are learning the days of the week. Add a word search where they have to find all seven German weekday names, so they practise recognising the spelling.",
+      "expectations": [
+        "Exactly one <webwriter-word-puzzle> is added, with the attribute type=\"find-the-words\".",
+        "Its content is one <script type=\"application/json\" slot=\"data\"> whose text parses as JSON to an object with an array under \"wordsClues\".",
+        "wordsClues holds exactly 7 entries, the German weekday names spelled correctly, each once, with no English names or extra words: Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag (Sonnabend also accepted) and Sonntag (case-insensitive).",
+        "Every entry is placed: integer x >= 0 (row), integer y >= 0 (column), across true for left to right and false, null or omitted for top to bottom.",
+        "Every word appears in the grid spelled correctly. Letter i of an across word at (x,y) is in cell (x, y+i), and of a down word in (x+i, y). Wherever two words use the same cell, both give it the same letter (case-insensitive); otherwise the later word overwrites the letter. No two words in the same direction start in the same cell.",
+        "It is a real search where the words have to be found. At least one word runs across and at least one runs down, and the start cells are spread over the grid. The words are not lined up one per consecutive row from column 0, or one per consecutive column from row 0.",
+        "Every entry has an integer clueNumber, and no two words in the same direction share a number. Find-the-words marks a found word in its list by number and direction. Numbering the start cells 1..n in reading order, as the schema describes, satisfies this. clueText is never displayed in find-the-words, so it may be null or omitted."
+      ]
+    }
+  ]
+}

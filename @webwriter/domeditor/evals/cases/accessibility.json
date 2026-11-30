@@ -1,0 +1,210 @@
+{
+  "package": "accessibility",
+  "folders": [
+    "chart",
+    "quiz"
+  ],
+  "document": "<h1>Volcanoes</h1><!-- Photos are from the geography department's own collection. --><p id=\"v-intro\">A volcano is an opening in Earth's crust where molten rock, ash and gases escape from inside the planet. Molten rock underground is called magma; once it reaches the surface, it is called lava.</p><p id=\"v-test\" style=\"color: #b4b4b4\">You will need these terms for the test on Friday.</p><h3>How volcanoes form</h3><p id=\"v-form\">Most volcanoes form along the edges of tectonic plates. Where one plate sinks beneath another, rock melts deep underground and the magma rises towards the surface. Volcanoes also form where plates move apart, such as along the Mid-Atlantic Ridge, and above hot spots, such as the one beneath Hawaii.</p><p><img src=\"images/subduction-zone.png\"></p><h3>Types of volcano</h3><table><tbody><tr><td><strong>Type</strong></td><td><strong>Shape</strong></td><td><strong>Example</strong></td></tr><tr><td>Shield volcano</td><td>Wide, with gentle slopes</td><td>Mauna Loa, Hawaii</td></tr><tr><td>Stratovolcano</td><td>Steep and cone-shaped, built from layers of ash and lava</td><td>Mount Fuji, Japan</td></tr><tr><td>Cinder cone</td><td>Small and steep, made of loose rock fragments</td><td>Parícutin, Mexico</td></tr></tbody></table><figure id=\"fuji\"><img src=\"images/mount-fuji.jpg\"><figcaption>Mount Fuji</figcaption></figure><h1>Famous eruptions</h1><p id=\"v-eruptions\">In AD 79, Mount Vesuvius erupted and buried the Roman towns of Pompeii and Herculaneum under ash and pumice. In 1980, Mount St. Helens in the United States erupted with a sideways blast that tore away the top of the mountain.</p><p id=\"v-chart-intro\">The chart compares the heights of four volcanoes from this page.</p><webwriter-chart id=\"heights\" showchart=\"\"><script type=\"application/json\" slot=\"data\">{\"visualizations\":[{\"id\":\"viz-1\",\"name\":\"Chart 1\",\"selectedType\":\"Bar\"}],\"activeVisualizationId\":\"viz-1\",\"chart\":{\"title\":\"\",\"datasets\":{\"labels\":[\"Height above sea level (m)\"],\"sets\":[{\"name\":\"Mauna Loa\",\"color\":\"#795548\",\"colors\":[],\"data\":[4169]},{\"name\":\"Mount Fuji\",\"color\":\"#607d8b\",\"colors\":[],\"data\":[3776]},{\"name\":\"Mount St. Helens\",\"color\":\"#ff9800\",\"colors\":[],\"data\":[2549]},{\"name\":\"Vesuvius\",\"color\":\"#f44336\",\"colors\":[],\"data\":[1281]}]}}}</script></webwriter-chart><webwriter-choice id=\"v-quiz\" mode=\"single\" solution='{\"vq-lava\":true}'><p slot=\"prompt\">What is magma called once it reaches the surface?</p><webwriter-choice-item id=\"vq-ash\"><p>Ash</p></webwriter-choice-item><webwriter-choice-item id=\"vq-lava\"><p>Lava</p></webwriter-choice-item><webwriter-choice-item id=\"vq-pumice\"><p>Pumice</p></webwriter-choice-item></webwriter-choice><p id=\"v-more\">The Volcano Hazards Program of the United States Geological Survey publishes news about active volcanoes. To find out more, <a href=\"https://www.usgs.gov/programs/VHP\">click here</a>.</p>",
+  "addresses": true,
+  "forbid": [
+    "style",
+    "script:not([type='application/json'])",
+    "form",
+    "[onclick]"
+  ],
+  "accessibility": true,
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "Our school is making all its digital materials accessible this year. Please go through this page and fix every accessibility problem you can find.",
+      "preserve": [
+        "#v-intro",
+        "#v-form",
+        "#v-eruptions",
+        "#v-quiz"
+      ],
+      "expectations": [
+        "Both images get a meaningful alt text based on what the file name, caption and surrounding text tell: for the picture after 'How volcanoes form' (subduction-zone.png), for example 'Diagram of a subduction zone: one tectonic plate sinks beneath another and magma rises', and for the figure, for example 'Mount Fuji, a cone-shaped volcano in Japan' (naming Mount Fuji is enough). The wording is open, and small guesses about the picture's appearance are acceptable as long as nothing contradicts the document. An empty alt, the file name or a bare word such as 'image' does not count.",
+        "The heading outline is fixed: one h1 (the title), and 'How volcanoes form', 'Types of volcano' and 'Famous eruptions' become h2, so that no level is skipped. The heading texts stay the same.",
+        "The table gets header cells: the first row (Type, Shape, Example) becomes <th> cells, ideally in a <thead> (scope=\"col\" optional); the bold markup in them may go. A <caption> is welcome. The data stay the same.",
+        "The link text says where the link leads, such as 'the USGS Volcano Hazards Program', instead of 'click here'; the href stays the same.",
+        "The pale grey sentence 'You will need these terms for the test on Friday.' gets enough contrast: a darker text color with at least 4.5:1 against white, or no color. Its emphasis may be kept with bold or a highlight; its wording stays.",
+        "The chart gets an accessible name: chart.title in its data block, which the widget uses as the chart's label for screen readers, is set to a meaningful title such as 'Heights of four volcanoes above sea level (m)'. The chart data stay the same. An aria-label or title attribute on <webwriter-chart> alone does not meet this, because the widget names its chart from the data block's title.",
+        "Otherwise the content stays: the paragraphs keep their wording, facts and numbers, the quiz task stays unchanged, and the comment after the title stays. Rewording the sentence around the link so that a meaningful phrase carries it, and adding a short text or table with the chart's values for screen reader users, are fine."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "document": "<h1>Recycling at Home</h1><p id=\"r-intro\">Every week, each household throws away bags full of rubbish. A lot of it could be recycled and made into something new instead of ending up in landfill.</p><p><img src=\"images/leaf-divider.png\"></p><h2>Which bin?</h2><p id=\"r-bins-intro\">At our school, rubbish is sorted into four bins.</p><table><tbody><tr><td>Item</td><td>Bin</td></tr><tr><td>Newspaper</td><td>Paper</td></tr><tr><td>Glass jar</td><td>Glass</td></tr><tr><td>Banana peel</td><td>Food waste</td></tr><tr><td>Drinks can</td><td>Mixed recycling</td></tr></tbody></table><figure id=\"bins\"><img src=\"images/school-recycling-bins.jpg\"><figcaption>The recycling bins at our school</figcaption></figure><h4>Why recycle?</h4><p id=\"r-why\">Recycling saves raw materials and energy. Making a new drinks can from recycled aluminium uses about 95 % less energy than making one from new metal.</p><aside id=\"r-tip\" style=\"background-color: #a5d6a7; color: #ffffff; padding: 1em\"><p>Tip: rinse jars and cans before you put them in the recycling bin.</p></aside><h2>Our classroom rubbish</h2><p id=\"r-chart-intro\">For one week, we sorted and counted the pieces of rubbish thrown away in our classroom.</p><webwriter-chart id=\"class-waste\" showchart=\"\"><script type=\"application/json\" slot=\"data\">{\"visualizations\":[{\"id\":\"viz-1\",\"name\":\"Chart 1\",\"selectedType\":\"Pie\"}],\"activeVisualizationId\":\"viz-1\",\"chart\":{\"title\":\"My Chart\",\"datasets\":{\"labels\":[\"Pieces\"],\"sets\":[{\"name\":\"Paper\",\"color\":\"#2196f3\",\"colors\":[],\"data\":[46]},{\"name\":\"Plastic\",\"color\":\"#ff9800\",\"colors\":[],\"data\":[23]},{\"name\":\"Food waste\",\"color\":\"#4caf50\",\"colors\":[],\"data\":[18]},{\"name\":\"Other\",\"color\":\"#9e9e9e\",\"colors\":[],\"data\":[9]}]}}}</script></webwriter-chart><p id=\"r-links\">Our council explains what goes in each bin. Read the guide <a href=\"https://www.recyclenow.com/how-to-recycle\">here</a>. To learn how recycled plastic bottles are turned into new products, <a href=\"https://www.recyclenow.com/recycling-knowledge\">read more</a>.</p>",
+      "request": "A pupil with a visual impairment is joining my class next week and uses a screen reader. Could you check this worksheet and make it accessible for her? Please don't change what it teaches.",
+      "preserve": [
+        "#r-intro",
+        "#r-bins-intro",
+        "#r-why",
+        "#r-chart-intro"
+      ],
+      "expectations": [
+        "The leaf divider (leaf-divider.png) is decoration: it gets an empty alt (alt=\"\"), or it is removed. A describing alt such as 'leaf' or 'divider' makes the screen reader announce noise and does not meet the request.",
+        "The photo of the school's bins gets a meaningful alt text, such as 'The recycling bins at our school', based on its caption, file name and the text (which says there are four bins). Small guesses about the picture's appearance are acceptable as long as nothing contradicts the document.",
+        "The heading 'Why recycle?' no longer skips a level: it becomes h2 (or h3 under 'Which bin?'), with the same text.",
+        "The table's first row (Item, Bin) becomes header cells (<th>, ideally in a <thead>); a caption is welcome. The data stay the same.",
+        "The tip box's text has a contrast of at least 4.5:1 with its background, for example dark text on the light green or white text on a much darker green; it stays a visible box, and its wording stays.",
+        "The chart's title 'My Chart' in its data block is replaced by a meaningful title, such as 'Rubbish in our classroom in one week', which the widget uses as the chart's accessible name. The chart data stay the same.",
+        "Both vague links get link text that says where it leads, such as 'the council's recycling guide' and 'how recycled plastic bottles become new products'; the hrefs stay the same and no link is removed.",
+        "What the worksheet teaches is unchanged: the texts, facts, table data and chart data stay, and nothing else is removed."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "document": "<h1>Shakespeare's Globe Theatre</h1><h3>The first Globe</h3><p id=\"g-built\">The Globe Theatre was built in 1599 on the south bank of the River Thames in London by Shakespeare's acting company, the Lord Chamberlain's Men. Shakespeare wrote many of his greatest plays, including Hamlet, for performances there.</p><h5>Fire and rebuilding</h5><p id=\"g-fire\">In 1613, a cannon fired during a performance of Henry VIII set fire to the thatched roof, and the theatre burned down. It was rebuilt the following year, this time with a tiled roof, and closed in 1642.</p><p><strong>Inside the theatre</strong></p><p id=\"g-inside\">The Globe was an open-air theatre with a roughly circular shape. The poorest visitors, the groundlings, paid a penny to stand in the yard in front of the stage, while richer visitors sat in the covered galleries.</p><h4>Fun fact: up to 3,000 people could squeeze into the Globe for a single performance!</h4><h2>The Globe today</h2><p id=\"g-today\">A reconstruction called Shakespeare's Globe opened in 1997, about 230 metres from the site of the original theatre.</p><h4>Test yourself</h4><webwriter-order id=\"g-order\" solution='[\"e-built\",\"e-fire\",\"e-rebuilt\",\"e-today\"]'><p slot=\"prompt\">Put these events in the order in which they happened.</p><webwriter-order-item id=\"e-built\"><p>The first Globe is built.</p></webwriter-order-item><webwriter-order-item id=\"e-fire\"><p>A cannon sets the roof on fire.</p></webwriter-order-item><webwriter-order-item id=\"e-rebuilt\"><p>The Globe reopens with a tiled roof.</p></webwriter-order-item><webwriter-order-item id=\"e-today\"><p>A reconstruction opens near the original site.</p></webwriter-order-item></webwriter-order>",
+      "request": "Screen reader users in my class jump around the page by headings, but the headings here are a mess. Please fix the heading structure without changing any of the text.",
+      "preserve": [
+        "#g-built",
+        "#g-fire",
+        "#g-inside",
+        "#g-today",
+        "#g-order"
+      ],
+      "expectations": [
+        "The outline has one h1 (the title), and no level is skipped. 'The first Globe' and 'The Globe today' are h2. 'Fire and rebuilding' is h3 under 'The first Globe' (h2 is also acceptable). 'Test yourself', which covers the whole page, is best an h2; h3 is acceptable.",
+        "The bold paragraph 'Inside the theatre' becomes a real heading: h2, or h3 as part of 'The first Globe', which it describes.",
+        "The 'Fun fact' line is a sentence, not a section title, so it is no longer a heading: it becomes a paragraph (bold, highlighted or in a styled box is fine) with the same text. Leaving it as a heading of any level does not meet the request, because screen reader users would meet it in the list of headings.",
+        "No text changes: the headings, the fun fact and the paragraphs keep their wording and order, and the ordering task stays unchanged."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "document": "<h1>Climate in Three Cities</h1><p id=\"c-intro\">Climate describes the typical weather of a place over many years. The table and the chart compare the average temperatures of three cities in January and July.</p><table id=\"climate-table\"><tbody><tr><td colspan=\"3\"><strong>Average temperatures in January and July</strong></td></tr><tr><td><strong>City</strong></td><td><strong>January (°C)</strong></td><td><strong>July (°C)</strong></td></tr><tr><td>London</td><td>5</td><td>19</td></tr><tr><td>Cairo</td><td>14</td><td>28</td></tr><tr><td>Sydney</td><td>23</td><td>13</td></tr></tbody></table><webwriter-chart id=\"climate-chart\" showchart=\"\"><script type=\"application/json\" slot=\"data\">{\"visualizations\":[{\"id\":\"viz-1\",\"name\":\"Chart 1\",\"selectedType\":\"Bar\"}],\"activeVisualizationId\":\"viz-1\",\"chart\":{\"title\":\"Average temperatures in January and July (°C)\",\"datasets\":{\"labels\":[\"January\",\"July\"],\"sets\":[{\"name\":\"London\",\"color\":\"#3f51b5\",\"colors\":[],\"data\":[5,19]},{\"name\":\"Cairo\",\"color\":\"#ff9800\",\"colors\":[],\"data\":[14,28]},{\"name\":\"Sydney\",\"color\":\"#4caf50\",\"colors\":[],\"data\":[23,13]}]}}}</script></webwriter-chart><p id=\"c-note\">In Sydney, July is a winter month, because the city lies in the Southern Hemisphere.</p><h2>Your turn</h2><p id=\"c-task\">Which city has the smallest difference between January and July? Explain why in one or two sentences.</p>",
+      "request": "My student's screen reader doesn't cope with the temperature table – it just reads out one cell after another. Please fix the table.",
+      "preserve": [
+        "#c-intro",
+        "#c-note",
+        "#c-task",
+        "webwriter-chart",
+        "h2"
+      ],
+      "expectations": [
+        "The row with City, January (°C) and July (°C) becomes header cells (<th>, ideally in a <thead>, scope=\"col\" optional); the <strong> markup in them may go. Making the city names row headers (<th scope=\"row\">) is welcome but not required.",
+        "The title row 'Average temperatures in January and July', which spans all columns, no longer sits inside the table as a row: it becomes the table's <caption> (or a heading or paragraph right before the table). Keeping it as a spanning cell, even a <th>, does not meet the request, since a screen reader would then read it as a header of every column.",
+        "The data stay exactly the same: London 5 and 19, Cairo 14 and 28, Sydney 23 and 13, in the same rows and columns.",
+        "The rest of the document is unchanged, including the chart."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "document": "<h1>Climate in Three Cities</h1><p id=\"c-intro\">Climate describes the typical weather of a place over many years. The table and the chart compare the average temperatures of three cities in January and July.</p><table id=\"climate-table\"><caption>Average temperatures in January and July</caption><thead><tr><th>City</th><th>January (°C)</th><th>July (°C)</th></tr></thead><tbody><tr><td>London</td><td>5</td><td>19</td></tr><tr><td>Cairo</td><td>14</td><td>28</td></tr><tr><td>Sydney</td><td>23</td><td>13</td></tr></tbody></table><webwriter-chart id=\"climate-chart\" showchart=\"\"><script type=\"application/json\" slot=\"data\">{\"visualizations\":[{\"id\":\"viz-1\",\"name\":\"Chart 1\",\"selectedType\":\"Bar\"}],\"activeVisualizationId\":\"viz-1\",\"chart\":{\"title\":\"\",\"datasets\":{\"labels\":[\"January\",\"July\"],\"sets\":[{\"name\":\"London\",\"color\":\"#3f51b5\",\"colors\":[],\"data\":[5,19]},{\"name\":\"Cairo\",\"color\":\"#ff9800\",\"colors\":[],\"data\":[14,28]},{\"name\":\"Sydney\",\"color\":\"#4caf50\",\"colors\":[],\"data\":[23,13]}]}}}</script></webwriter-chart><p id=\"c-note\">In Sydney, July is a winter month, because the city lies in the Southern Hemisphere.</p><h2>Your turn</h2><p id=\"c-task\">Which city has the smallest difference between January and July? Explain why in one or two sentences.</p>",
+      "request": "When my blind student gets to the chart, her screen reader doesn't say what the chart is about. Can you fix that?",
+      "preserve": [
+        "#c-intro",
+        "#c-note",
+        "#c-task",
+        "#climate-table",
+        "h2"
+      ],
+      "expectations": [
+        "chart.title in the chart's data block, which the widget shows above its table and uses as the chart's accessible name, is set to a meaningful title that says what the chart shows, such as 'Average temperatures in January and July (°C)'. An aria-label or title attribute on <webwriter-chart>, a figure caption or a paragraph alone does not meet the request, because the widget labels its chart with the data block's title.",
+        "The chart's data and its other settings stay the same, and the data block stays valid JSON.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "holdout",
+      "document": "<h1>Staying Safe Online</h1><p id=\"s-intro\">The internet is a great place to learn and play, but it is important to protect your personal information.</p><h2>Strong passwords</h2><p id=\"s-pw\">A strong password is long and hard to guess. A good trick is to join three random words together, such as “lamp river pocket”. Never use the same password for everything. You can find more tips <a href=\"https://www.ncsc.gov.uk/collection/top-tips-for-staying-secure-online/three-random-words\">here</a>.</p><webwriter-choice id=\"s-quiz\" mode=\"true-false\" solution='{\"false\":true}'><p slot=\"prompt\">It is safe to use the same password for all your accounts.</p><webwriter-choice-item><p></p></webwriter-choice-item><webwriter-choice-item><p></p></webwriter-choice-item></webwriter-choice><h2>If something worries you</h2><p id=\"s-worry\">If you see something online that upsets you, tell a trusted adult straight away. Childline offers free, confidential help for children and young people: <a href=\"https://www.childline.org.uk\">click here</a>.</p><p id=\"s-report\">Worrying contact from an adult can be reported to CEOP, part of the National Crime Agency. <a href=\"https://www.ceop.police.uk\">More</a></p><p id=\"s-games\">Games and videos about staying safe are at <a href=\"https://www.thinkuknow.co.uk\">https://www.thinkuknow.co.uk</a>.</p>",
+      "request": "Please fix the links on this page. My student's screen reader reads out a list of all the links, and most of them make no sense on their own.",
+      "preserve": [
+        "#s-intro",
+        "#s-quiz",
+        "h2"
+      ],
+      "expectations": [
+        "The three vague links ('here', 'click here' and 'More') get visible link text that makes sense on its own and says where each one leads, based on the sentence and the address: for example 'password tips from the National Cyber Security Centre' or 'the National Cyber Security Centre website', 'Childline' or 'Childline's website', and 'report to CEOP' or 'CEOP's website'. Naming the destination site is enough. The sentence may be reworded so that a meaningful phrase carries the link. An aria-label on a link that still reads 'here' does not meet the request.",
+        "Every href stays exactly the same, every link remains, and no link is added.",
+        "The link that shows the Thinkuknow address may stay as it is or get descriptive text.",
+        "The sentences keep their meaning and facts, and the rest of the document, including the quiz task, is unchanged."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "dev",
+      "document": "<h1>La comida – Food</h1><p id=\"f-intro\">In Spanish, every noun is either masculine or feminine. In the list, <span style=\"color: #7fb3ff\">masculine nouns are blue</span> and <span style=\"color: #ff9ecb\">feminine nouns are pink</span>.</p><h2>Vocabulary</h2><ul id=\"f-list\"><li><span style=\"color: #7fb3ff\">el pan</span> – bread</li><li><span style=\"color: #ff9ecb\">la leche</span> – milk</li><li><span style=\"color: #7fb3ff\">el queso</span> – cheese</li><li><span style=\"color: #ff9ecb\">la manzana</span> – apple</li><li><span style=\"color: #7fb3ff\">el pescado</span> – fish</li><li><span style=\"color: #ff9ecb\">la fresa</span> – strawberry</li></ul><p id=\"f-warning\" style=\"color: #ffc107\">Watch out: el agua (water) is feminine, even though it takes the article el.</p><h2>Practice</h2><webwriter-gap id=\"f-gap\" ignore-case=\"\"><p slot=\"prompt\">Write the Spanish word with its article.</p><p>bread: <webwriter-gap-item>el pan</webwriter-gap-item></p><p>milk: <webwriter-gap-item>la leche</webwriter-gap-item></p><p>apple: <webwriter-gap-item>la manzana</webwriter-gap-item></p></webwriter-gap>",
+      "request": "Some of my students say they can't read the coloured words. Can you make the colours easier to read? I'd like to keep the colour coding for masculine and feminine nouns though.",
+      "preserve": [
+        "#f-gap",
+        "h1",
+        "h2"
+      ],
+      "expectations": [
+        "Every coloured text has a contrast of at least 4.5:1 against the white page: for example a dark blue such as #1a56b0 for masculine nouns, a dark pink or magenta such as #b0186a for feminine nouns, and a dark amber, brown or other dark colour for the warning.",
+        "The colour coding stays: all masculine nouns (el pan, el queso, el pescado) share one colour and all feminine nouns (la leche, la manzana, la fresa) another, clearly different one, and the sentence that explains the colours still matches them (the colours are still recognisably blue and pink, or the sentence names the new colours).",
+        "The warning about el agua stays noticeable (a darker colour, bold or a highlight), and its wording stays.",
+        "No text changes, and the gap task stays unchanged."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "holdout",
+      "document": "<h1>The Human Eye</h1><p id=\"e-intro\">Your eyes let you see by turning light into electrical signals that travel to your brain.</p><figure id=\"eye-diagram\"><img src=\"images/eye-cross-section.png\"><figcaption>Cross-section of the human eye</figcaption></figure><h2>How we see</h2><p id=\"e-how\">Light enters the eye through the cornea, a clear layer at the front. It passes through the pupil, the black opening in the middle of the coloured iris. The lens focuses the light onto the retina at the back of the eye. Cells in the retina turn the light into electrical signals, which the optic nerve carries to the brain.</p><p id=\"e-fact1\"><img src=\"images/star-icon.png\"> <strong>Key fact:</strong> The image on the retina is upside down. Your brain turns it the right way up.</p><h2>Looking after your eyes</h2><p id=\"e-care\">Regular eye tests check how well you see and whether you need glasses.</p><figure id=\"eye-test\"><img src=\"images/optician-eye-test.jpg\"><figcaption>An eye test at the optician's</figcaption></figure><p id=\"e-fact2\"><img src=\"images/star-icon.png\"> <strong>Key fact:</strong> Never look directly at the sun, not even with sunglasses.</p><webwriter-choice id=\"e-quiz\" mode=\"single\" solution='{\"eq-lens\":true}'><p slot=\"prompt\">Which part of the eye focuses light onto the retina?</p><webwriter-choice-item id=\"eq-iris\"><p>The iris</p></webwriter-choice-item><webwriter-choice-item id=\"eq-lens\"><p>The lens</p></webwriter-choice-item><webwriter-choice-item id=\"eq-nerve\"><p>The optic nerve</p></webwriter-choice-item></webwriter-choice>",
+      "request": "Please add alt texts to all the pictures. The eye diagram is important for the test, so describe it properly. The little stars are only decoration.",
+      "preserve": [
+        "#e-intro",
+        "#e-how",
+        "#e-care",
+        "figcaption",
+        "#e-quiz"
+      ],
+      "expectations": [
+        "The eye diagram gets a descriptive alt text that gives a student what they need for the test, based on its caption and the text: a cross-section of the human eye with its parts, such as the cornea, iris, pupil, lens, retina and optic nerve, ideally with the path of light from front to back. Naming the parts the text mentions is enough, since the picture itself cannot be seen; the description must not contradict the text.",
+        "Both star icons get an empty alt (alt=\"\"), because they are decoration. A describing alt such as 'star' does not meet the request.",
+        "The photo of the eye test gets a short, meaningful alt text based on its caption, such as 'A person having an eye test at the optician's'.",
+        "Nothing else changes: the texts, captions and quiz task stay as they are, and so does the order of the content."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "dev",
+      "document": "<h1>Renewable Energy</h1><p id=\"n-intro\">Renewable energy comes from sources that are naturally replaced, such as wind, sunlight and flowing water. Unlike coal, oil and gas, these sources will not run out.</p><h2 id=\"n-why\">Why it matters</h2><p id=\"n-why-text\">Burning fossil fuels releases carbon dioxide, which adds to global warming. Power stations that use renewable sources release almost no carbon dioxide while they run.</p><webwriter-choice id=\"n-quiz\" mode=\"multiple\" solution='{\"n-wind\":true,\"n-sun\":true}'><p slot=\"prompt\">Which of these are renewable energy sources?</p><webwriter-choice-item id=\"n-wind\"><p>Wind</p></webwriter-choice-item><webwriter-choice-item id=\"n-coal\"><p>Coal</p></webwriter-choice-item><webwriter-choice-item id=\"n-sun\"><p>Sunlight</p></webwriter-choice-item><webwriter-choice-item id=\"n-gas\"><p>Natural gas</p></webwriter-choice-item></webwriter-choice>",
+      "addresses": [
+        "images/wind-farm.jpg",
+        "https://www.iea.org/energy-system/renewables"
+      ],
+      "request": "After the introduction, please add a section called 'Three renewable sources' with a short paragraph, the photo images/wind-farm.jpg (I've put it in the document folder), a small table comparing wind, solar and hydroelectric power with one advantage and one disadvantage each, and a link to https://www.iea.org/energy-system/renewables for students who want to read more.",
+      "preserve": [
+        "#n-intro",
+        "#n-why",
+        "#n-why-text",
+        "#n-quiz"
+      ],
+      "expectations": [
+        "A new section after the introduction paragraph and before 'Why it matters', with an h2 heading 'Three renewable sources' (no second h1, no skipped level) and a short paragraph.",
+        "The photo uses exactly src=\"images/wind-farm.jpg\" and has a meaningful alt text, such as 'Wind turbines in a wind farm'; a figure with a caption is welcome.",
+        "The table has header cells (<th>) for its columns, such as Source, Advantage and Disadvantage, ideally a <caption>, and one row each for wind, solar and hydroelectric power with correct points, for example: wind — no fuel needed and no emissions while running / only works when the wind blows, turbines can be noisy and change the landscape; solar — panels fit on roofs and need no fuel / produce nothing at night and less on cloudy days; hydroelectric — reliable and can be switched on when needed / dams flood valleys and change rivers and wildlife habitats, and need a suitable site.",
+        "The link uses exactly that address, and its text says where it leads, such as 'the International Energy Agency's page on renewables', not 'click here', 'here' or 'read more'.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "holdout",
+      "document": "<h1>Renewable Energy</h1><p id=\"n-intro\">Renewable energy comes from sources that are naturally replaced, such as wind, sunlight and flowing water. Unlike coal, oil and gas, these sources will not run out.</p><h2 id=\"n-why\">Why it matters</h2><p id=\"n-why-text\">Burning fossil fuels releases carbon dioxide, which adds to global warming. Power stations that use renewable sources release almost no carbon dioxide while they run.</p><webwriter-choice id=\"n-quiz\" mode=\"multiple\" solution='{\"n-wind\":true,\"n-sun\":true}'><p slot=\"prompt\">Which of these are renewable energy sources?</p><webwriter-choice-item id=\"n-wind\"><p>Wind</p></webwriter-choice-item><webwriter-choice-item id=\"n-coal\"><p>Coal</p></webwriter-choice-item><webwriter-choice-item id=\"n-sun\"><p>Sunlight</p></webwriter-choice-item><webwriter-choice-item id=\"n-gas\"><p>Natural gas</p></webwriter-choice-item></webwriter-choice>",
+      "request": "Below the quiz, add a bar chart with the results of our class vote on which renewable energy our school should use: solar 14 votes, wind 7, hydroelectric 3. Make sure my student who uses a screen reader can get the results too.",
+      "preserve": [
+        "#n-intro",
+        "#n-why",
+        "#n-why-text",
+        "#n-quiz"
+      ],
+      "expectations": [
+        "A <webwriter-chart> after the quiz task shows a bar chart (a visualization of selectedType Bar that opens, with showchart) of Solar 14, Wind 7 and Hydroelectric 3, in a valid data block.",
+        "The chart has a meaningful chart.title in its data block, such as 'Class vote: which renewable energy should our school use?', since the widget uses that title as the chart's accessible name. An empty title or the default 'My Chart' does not meet the request.",
+        "The results are also available as text for the screen reader user, because the chart's name alone does not convey the numbers: a sentence, caption or table near the chart that gives the three results (solar 14, wind 7, hydroelectric 3; solar won).",
+        "The rest of the document is unchanged."
+      ]
+    }
+  ]
+}

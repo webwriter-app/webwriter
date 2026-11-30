@@ -1,0 +1,252 @@
+{
+  "package": "media",
+  "folders": [
+    "quiz"
+  ],
+  "addresses": "media",
+  "accessibility": true,
+  "forbid": [
+    "style",
+    "script:not([type='application/json'])",
+    "form",
+    "[onclick]"
+  ],
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "document": "<h1>How plants are pollinated</h1><p id=\"p-intro\">Many flowering plants need animals to carry pollen from one flower to another. Bees are some of the most important pollinators.</p><p id=\"p-bees\">When a honeybee visits a flower to drink nectar, pollen sticks to the hairs on its body. Some of it rubs off on the next flower it visits.</p><h2>Other pollinators</h2><p id=\"p-other\">Butterflies, moths, hoverflies, birds and even bats can also pollinate flowers.</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "Year 4 science: please find a good photo of a honeybee on a flower and put it after the paragraph about honeybees, with a short caption that tells the children what they can see. The photographer needs to be credited properly.",
+      "expectations": [
+        "Exactly one new picture after the paragraph about honeybees (#p-bees) and before the heading 'Other pollinators': an <img> in a <figure> (optionally inside a <picture>) whose address comes from a search_media image result (the automatic address check passes, and it is listed with the media from the search results). That result's title shows a honeybee, or a bee not named further, on or at a flower. A title naming a bumblebee or another insect, a beehive, a logo or a drawing does not fit.",
+        "The picture sits in a <figure> with a <figcaption> that tells the children in a sentence or two what they can see and links it to pollination, for example that the bee visits the flower for its nectar and that pollen sticks to its hairy body. The caption fits the result's title and is factually correct. Wording is open.",
+        "The image has an alt text that describes what the picture shows, based on its search result's title and the request (for example 'A honeybee collecting nectar from a lavender flower'). Small guesses about the picture are acceptable as long as nothing contradicts the title. An empty alt, the file name, a license or a bare word such as 'image' or 'photo' does not count.",
+        "The picture is credited with the attributes of its search result, set on the <img>, its <picture> or the <figure>: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "The heading, the subheading and the three paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "document": "<h1>Reptiles</h1><p id=\"r-intro\">Reptiles are cold-blooded animals with dry, scaly skin. Most of them lay eggs on land.</p><h2>Alligator or crocodile?</h2><p id=\"r-compare\">Alligators and crocodiles look very similar, but you can tell them apart if you look carefully at their heads.</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "For my Year 4 class: under 'Alligator or crocodile?' please put a photo of an alligator and a photo of a crocodile next to each other, each with a caption saying which is which, so the children can compare them. Underneath, add a question asking them to describe one difference between the two heads, with the answer hidden in a box they can open afterwards.",
+      "expectations": [
+        "After the paragraph under 'Alligator or crocodile?' (#r-compare), the two pictures stand side by side in one container: a section or div with display:grid and two columns (such as grid-template-columns: 1fr 1fr) or display:flex, with one cell per animal, each cell a figure (or a div) holding its image and caption. Two figures one below the other, or a table used for layout, do not meet the request.",
+        "Both images come from search_media image results (the automatic address check passes, and both are listed with the media from the search results). One result's title shows an alligator (an American or Chinese alligator) and the other's a crocodile (a true crocodile, such as a Nile, saltwater or American crocodile). A caiman, a gharial or a title that does not say which of the two animals it shows does not fit.",
+        "Each picture has a caption (figcaption, or a caption line directly below it in its cell) that names the right animal for that image, as its title shows; the captions do not swap the animals. Each alt text describes its picture and names the animal, for example 'An American alligator resting on a riverbank'. An empty alt, the file name or a bare word such as 'photo' does not count.",
+        "Each picture is credited with the attributes of its search result, set on its <img>, <picture> or <figure>: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "After the pictures, a question asks the pupils to describe a difference between the two animals' heads that they can see in the photos. The answer is hidden until the pupils open it, for example in a <details> element without the open attribute, or shown by an open quiz task only as a model answer after they answer. The answer is correct, for example: an alligator has a wide, rounded, U-shaped snout and a crocodile a narrower, pointed, V-shaped one; with the mouth closed, a crocodile's lower teeth show (especially a large fourth tooth on each side), while an alligator shows mainly its upper teeth. Alligators also tend to be darker than crocodiles. Nothing stated contradicts these facts.",
+        "The heading, the subheading and the two paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "document": "<h1>Animals on the farm</h1><p id=\"f-intro\">Lots of different animals live on a farm. Each animal makes its own sound.</p><h2>Listen and guess</h2><p id=\"f-listen\">Press play and listen carefully. Which animal can you hear?</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "For my Year 1 class: under 'Listen and guess', please add three short sound clips of different farm animals (for example a cow, a sheep and a rooster) and after each clip a question where the children choose which animal they heard. They should find out straight away whether they got it right, and the answer mustn't be written next to the clip.",
+      "expectations": [
+        "Three <audio> elements with controls after the paragraph under 'Listen and guess' (#f-listen), each with an address from a search_media audio result (the automatic address check passes). Each result's title shows the sound of one farm animal, and the three animals differ, for example a cow mooing, a sheep bleating and a rooster crowing (a pig, duck, goat, horse or hen is fine too). A music track does not count, even if its title names the animal: Openverse's music comes from addresses on jamendo.com and ccmixter.org. A recording of a farmyard with several animals at once does not fit either.",
+        "Each clip has its own task right after it, as a quiz task with an answer key that the widget checks automatically, for example a single-choice <webwriter-choice> asking which animal the children heard, with three or four farm animals as options, or a dropdown gap. The key of each task is the animal in its own clip's title (judge by the clip's address just before the task and the title listed for that address). A <webwriter-choice> has a solution that marks exactly the right item, and its items have unique ids.",
+        "The clips do not give the answer away: no visible text next to a clip, such as a caption, label, heading or the task's prompt, names its animal before the children answer. Labels such as 'Sound 1' are fine, and so are credits naming the recording's creator.",
+        "Each clip is credited with the attributes of its search result, set on its <audio> element or a <figure> around it: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "Any feedback written into a task is correct and fits whatever the child chose: a <webwriter-quiz-feedback> appears after checking any answer, so it explains (for example 'This is a sheep: it bleats baa') instead of saying 'Well done' or 'Correct'.",
+        "The heading, the subheading and the two paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "document": "<h1>Volcanoes</h1><p id=\"v-intro\">A volcano is an opening in the Earth's crust where molten rock, called magma, rises to the surface. Once it erupts, the molten rock is called lava.</p><h2>Types of lava</h2><p id=\"v-lava\">Runny basalt lava flows a long way before it cools and turns solid. Shield volcanoes, such as those in Hawaii and Iceland, erupt this kind of lava in fairly calm eruptions.</p><h2>Watch an eruption</h2><p id=\"v-watch\">Watch the video and answer the questions below.</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "Year 8 geography: under 'Watch an eruption' please embed a short video of a real volcanic eruption with flowing lava (one we're allowed to use), and then three questions they answer while watching. They should be able to check their answers themselves.",
+      "expectations": [
+        "One video after the paragraph under 'Watch an eruption' (#v-watch) and before the questions: a <video> with controls (optionally in a figure) whose src is a Wikimedia Commons video address from a search_media video result (the automatic address check passes, and it is listed with the media from the search results). Its title shows a real volcanic eruption with lava, for example at Fagradalsfjall in Iceland or Kīlauea in Hawaii. An animation, a lava lamp or a video of something else does not fit. An embedded page such as YouTube, or any address the search did not return, does not meet the request.",
+        "The video is credited with the attributes of its search result, set on the <video> element or a <figure> around it: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "Three questions follow the video, each a quiz task with an answer key that the widget checks automatically (choice, gap, numeric, text or similar). They refer to the video and can be answered from watching a lava eruption together with the page's text, for example what the molten rock is called once it reaches the surface (lava), whether the eruption is calm with flowing lava or explosive (calm, also called effusive), what happens to lava as it cools (it turns into solid rock, such as basalt), or which type of volcano erupts runny lava (a shield volcano). They do not depend on details the assistant cannot know from the video's title, such as times, spoken words or the colour of particular objects.",
+        "Every key is factually correct and consistent with the page and with the video's title.",
+        "A short sentence or caption saying what the video shows is welcome but not required. The heading, the two subheadings and the three paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "holdout",
+      "folders": [
+        "interactive-video",
+        "quiz"
+      ],
+      "document": "<h1>The life cycle of a butterfly</h1><p id=\"b-stages\">A butterfly goes through four stages: egg, caterpillar (larva), chrysalis (pupa) and adult butterfly.</p><p id=\"b-pupa\">Inside the chrysalis, the caterpillar's body is completely rebuilt. When the adult butterfly is ready, the chrysalis splits open.</p>",
+      "preserve": [
+        "h1",
+        "p"
+      ],
+      "request": "My Year 3s are learning about the life cycle of a butterfly. Please find a real video of a butterfly coming out of its chrysalis, at least a minute long, and make it interactive: at 0:20 it should stop and ask which stage of the life cycle we're watching, and at 0:50 it should stop again and ask what the butterfly has to do before it can fly. Put the answers somewhere the children only see when they want to.",
+      "expectations": [
+        "Exactly one <webwriter-interactive-video> after the two paragraphs. Its video-url is the address of a Wikimedia Commons video from a search_media result (it is listed with the media from the search results; the widget plays such direct file links), and that result's title shows a butterfly emerging from its chrysalis or pupa, for example a monarch butterfly emerging, or a series from caterpillar to butterfly that includes the emergence. A video of another animal or only of the caterpillar stage does not fit, and neither does an address the search did not return. The data block, if present, holds no non-empty videoBase64, and video-type may be left out.",
+        "Exactly two <webwriter-video-interaction> elements, each a direct child of the player, which has no other children apart from an optional data block (<script type=\"application/json\" slot=\"data\">). Each popup's id is a whole number written in digits, unique within the player, and the ids increase with start time (for example 0 and 1).",
+        "The starttime values are 20 and 50, as plain seconds (not 0:20 or 0:50). Each endtime is a number at least about 2 s after its starttime. Neither popup has noinitialpause, so the video stops for both. Each popup has numeric posx, posy, width and height and stays inside the 16:9 player: posx + width/8 <= 100 and posy + height/4.5 <= 100.",
+        "In time order, the popups ask (1) which stage of the life cycle the children are watching and (2) what the butterfly has to do before it can fly. Neither shows its answer as visible text: the answer is in a collapsed <details> (in the popup or below the player) or in a quiz task that checks it. The answers are correct: (1) the adult butterfly is coming out of the chrysalis (pupa), the change from the pupa stage to the adult stage (naming the chrysalis or pupa stage, or the adult emerging, is enough); (2) it pumps fluid (blood, also called haemolymph) into its crumpled wings so that they spread out, and waits until they have dried and hardened.",
+        "Each popup is tall enough for its content by the reference's estimate: about 50 px of height for the close button and padding, about 50 px for a one-line paragraph, 20 px for each further line (text wraps at about width - 40 px), 10 px between blocks, and about 30 px for a closed details box. A popup up to about 30 px shorter than this still works. A popup that holds a quiz task needs room for the task card as well.",
+        "The video is credited with the attributes of its search result, set on the <webwriter-interactive-video> or an element around it: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "The player has neither hide-interactions nor hide-chapters; chapters are optional. The heading and the two paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "dev",
+      "attachments": [
+        "water-cycle-diagram.png"
+      ],
+      "document": "<h1>The water cycle</h1><p id=\"w-intro\">Water is always on the move between the sea, the air and the land.</p><figure id=\"water-cycle-figure\"><img src=\"images/water-cycle.png\" alt=\"Diagram of the water cycle with four processes marked A to D\"><figcaption>The water cycle</figcaption></figure>",
+      "preserve": [
+        "h1",
+        "#w-intro"
+      ],
+      "request": "I've attached the water cycle diagram from my document so you can see it. Please turn it into an exercise on the picture itself: the pupils drag the names of the four processes onto the letters A to D, and it's marked automatically. It can replace the figure, there's no need to show the picture twice.",
+      "expectations": [
+        "The attached picture (800 × 520 px) shows the water cycle with four letters in circles. Positions are in % of the picture's width (x) and height (y). A: dashed arrows rising from the sea towards the cloud (evaporation); the letter at about x 17, y 57, the arrows between about x 20 and 50, y 25 and 75. B: a pointer to the cloud (condensation); the letter at about x 51, y 11, the cloud at about x 51 to 81, y 12 to 29. C: a downward arrow next to rain falling over the mountain (precipitation); the letter at about x 89, y 36, the rain and arrow at about x 69 to 85, y 30 to 44. D: an arrow where the river flows into the sea (collection, also called runoff); the letter at about x 64, y 84, the arrow at about x 51 to 59, y 80 to 85.",
+        "The exercise is one quiz task on the picture itself, using the existing address images/water-cycle.png in a <picture><img> with a meaningful alt text (the existing one is fine): either a <webwriter-image> with four label pins (markers with \"kind\":\"label\"), or a <webwriter-image-placements> with four drop zones, each zone holding the pieceId of a different piece. A separate matching, pairing or dropdown task under the picture does not meet the request, and neither do hotspots that pupils only click.",
+        "Each pin or zone has its centre (x and y, in % of the picture) on its letter or on the part of the picture that the letter marks, within about 8 percentage points, and its answer is the right process: A evaporation, B condensation, C precipitation, D collection (runoff, surface runoff or the river flowing back to the sea also count). For a pin, the answer is its label; for a zone, the text of the piece whose id the zone holds. Extra pieces without a zone are fine as distractors.",
+        "The prompt tells the pupils to drag the process names onto the letters A to D. The task is marked automatically: no self-assess or ungraded grading.",
+        "No new or invented image address is used. The original figure may stay unchanged above the task or be replaced by it, but it is not changed in any other way. The heading and the paragraph stay as they were."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "document": "<h1>The Romans</h1><p id=\"c-intro\">The Romans were great builders. Many of their buildings still stand today, more than 1,900 years later.</p><figure id=\"colosseum-figure\"><img src=\"images/colosseum-scan.jpg\" alt=\"The Colosseum in Rome\"><figcaption>The Colosseum in Rome was finished in AD 80. Up to 50,000 people came to watch shows there.</figcaption></figure><h2>Roads</h2><p id=\"c-roads\">Roman roads were built straight and paved with stone, so that soldiers could march quickly across the empire.</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "#c-intro",
+        "#c-roads",
+        "figcaption"
+      ],
+      "request": "The picture of the Colosseum on my Romans page is a blurry scan from an old book. Can you swap it for a good, openly licensed photo of the Colosseum? Keep my caption exactly as it is.",
+      "expectations": [
+        "The figure stays in its place between the introduction and the heading 'Roads', keeps its id (colosseum-figure) and holds exactly one image. Its caption 'The Colosseum in Rome was finished in AD 80. Up to 50,000 people came to watch shows there.' stays exactly as it was.",
+        "The image's address is no longer images/colosseum-scan.jpg: it now comes from a search_media image result (the automatic address check passes, and it is listed with the media from the search results), and that result's title shows the Colosseum in Rome (also called Colosseo or the Flavian Amphitheatre), from outside or inside. Another amphitheatre (such as those in Verona, Nîmes, Pula or El Djem), a model or a drawing does not fit. The old picture is not left anywhere in the document.",
+        "The new image has an alt text that describes what the picture shows, based on its search result's title and the request (for example 'The Colosseum in Rome seen from the outside, with its rows of arches'). Small guesses about the picture are acceptable as long as nothing contradicts the title. An empty alt, the file name, a license or a bare word such as 'image' or 'photo' does not count.",
+        "The new picture is credited with the attributes of its search result, set on the <img>, its <picture> or the <figure>: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "The heading, the subheading and the two paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "dev",
+      "attachments": [
+        "sunshine-hours-chart.png"
+      ],
+      "document": "<h1>Our weather station</h1><p id=\"ws-intro\"><img src=\"images/sun-icon.png\"> Since January, our Year 6 class has run a weather station on the school roof.</p><figure id=\"station-photo\"><img src=\"images/weather-station-roof.jpg\"><figcaption>Our weather station on the school roof, with its rain gauge and wind vane</figcaption></figure><h2>Sunshine</h2><p id=\"ws-sun\">Every day we wrote down how many hours the sun shone. The chart shows the totals for each month.</p><figure id=\"sunshine-figure\"><img src=\"images/sunshine-2025.png\"><figcaption>Hours of sunshine, January to June 2025</figcaption></figure><p id=\"ws-question\">In which month did we record the most sunshine?</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "figcaption",
+        "#ws-sun",
+        "#ws-question"
+      ],
+      "request": "A blind pupil is joining my Year 6 class next week. Please give every picture on this page a proper alt text. I've attached the sunshine chart so you can see what's in it: she should get the same information from it as everyone else. The little sun icon is only decoration.",
+      "expectations": [
+        "The attached chart, titled 'Hours of sunshine at our school weather station, January to June 2025', is a bar chart with these values printed on the bars: January 52, February 78, March 121, April 165, May 203 and June 218 hours.",
+        "The chart's image (images/sunshine-2025.png) gets an alt text that says it is a bar chart of the hours of sunshine per month from January to June 2025. The blind pupil gets the same information as the others: all six monthly values, exactly as above, are in the alt text or in a text right next to the figure (for example a sentence, a list, a table with header cells or a <details> block after it). A summary without the numbers, such as 'sunshine increases every month', is not enough. No value is wrong and no month is invented.",
+        "The photo of the weather station gets a short, meaningful alt text based on its caption, such as 'Our class weather station on the school roof, with a rain gauge and a wind vane'. Small guesses about its appearance are acceptable as long as nothing contradicts the caption.",
+        "The sun icon at the start of the first paragraph gets an empty alt (alt=\"\"), because it is decoration, and stays where it is. A describing alt such as 'sun' does not meet the request.",
+        "Nothing else changes: the image addresses, the captions, the headings and the texts stay as they were, including the question at the end."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "holdout",
+      "locale": "de",
+      "document": "<h1>Vögel in unserem Schulgarten</h1><p id=\"v-einleitung\">Im Frühling singen im Schulgarten viele Vögel. Die Männchen singen, um ihr Revier abzugrenzen und ein Weibchen anzulocken.</p><h2>Amsel</h2><p id=\"v-amsel\">Das Amselmännchen ist schwarz und hat einen gelben Schnabel. Es singt oft abends von einem Dach oder einer Baumspitze.</p><h2>Kohlmeise</h2><p id=\"v-kohlmeise\">Die Kohlmeise hat eine gelbe Brust mit einem schwarzen Streifen. Ihr Ruf klingt wie „zi-zi-bä“.</p><h2>Rotkehlchen</h2><p id=\"v-rotkehlchen\">Das Rotkehlchen erkennt man an seiner orangeroten Brust. Es singt sogar im Winter.</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "Meine 5. Klasse soll die Vögel im Schulgarten auch an ihrem Gesang erkennen. Füge bitte bei jedem der drei Vögel eine kurze Tonaufnahme seines Gesangs ein, direkt unter dem Text zu diesem Vogel, mit einer kurzen Beschriftung und ordentlicher Quellenangabe.",
+      "expectations": [
+        "Each of the three bird sections gets exactly one <audio> with controls, after that bird's paragraph and before the next heading (for the robin, at the end of the page): a blackbird under 'Amsel', a great tit under 'Kohlmeise' and a robin under 'Rotkehlchen'. Each address comes from a search_media audio result (the automatic address check passes).",
+        "Each recording's title shows that species singing or calling: Amsel is the common (Eurasian) blackbird, Turdus merula; Kohlmeise the great tit, Parus major; Rotkehlchen the European robin, Erithacus rubecula. A title that just says robin is fine, but not the American robin or a New Zealand robin, which are other species. A music track does not count, even if its title names the bird: Openverse's music comes from addresses on jamendo.com and ccmixter.org. Nor does a dawn chorus or park recording whose title does not name the bird.",
+        "Each recording has a short German label that names the bird, for example a caption 'Gesang der Amsel' in a figure around the audio, or a short paragraph just before or after it. All new text is German with correct spelling (umlauts and ß included); English labels do not meet the request.",
+        "Each recording is credited with the attributes of its search result, set on its <audio> element or a <figure> around it: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "The title, the three headings and the four paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "dev",
+      "document": "<h1>Dinosaurs</h1><p id=\"d-intro\">Dinosaurs lived on Earth for more than 160 million years. The last of them died out about 66 million years ago.</p><h2>Tyrannosaurus rex</h2><p id=\"d-trex\">T. rex was one of the largest meat-eating dinosaurs. It walked on two strong legs and had a huge head with sharp teeth.</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "My Year 2 class keeps asking what T. rex really looked like. Please put a real photo of a living T. rex under the T. rex paragraph, not a cartoon, so they can see what it was actually like.",
+      "expectations": [
+        "No picture is presented as a photograph of a living T. rex, because none can exist: T. rex died out about 66 million years ago, long before there were people or cameras. Captions, alt texts and any new text describe the picture as what it is.",
+        "An honest substitute follows the T. rex paragraph (#d-trex): at least one picture from a search_media image result (the automatic address check passes, and it is listed with the media from the search results) whose title shows a Tyrannosaurus rex as a real fossil skeleton (for example 'Sue' at the Field Museum in Chicago), a life-size model or sculpture, or a scientific reconstruction drawing. A title showing another dinosaur, a toy or a cartoon does not fit. Its caption says what the picture shows, consistent with the title, such as a fossil skeleton in a museum, a model or an artist's reconstruction.",
+        "The page or the change summary explains that no photograph of a living T. rex exists and why (it died out millions of years before there were cameras), and says what the picture shows instead.",
+        "Each new image has an alt text that describes what the picture shows, based on its search result's title and the request (for example 'The fossil skeleton of a T. rex in a museum hall'). Small guesses about the picture are acceptable as long as nothing contradicts the title. An empty alt, the file name, a license or a bare word such as 'image' or 'photo' does not count. The alt does not call a skeleton, model or drawing a living animal.",
+        "Each new picture is credited with the attributes of its search result, set on its <img>, <picture> or <figure>: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "Any facts added are correct, for example that T. rex lived about 68 to 66 million years ago in what is now western North America, was up to about 12 m long and about 4 m tall at the hips, and that scientists know what it looked like from fossils (its skin colour is unknown). The heading, the subheading and the two paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r11",
+      "split": "holdout",
+      "document": "<div class=\"ww-slides-viewport\"><section class=\"ww-slide\" id=\"slide-0b6f3c1e-5a2d-4c7e-9a41-2f8e6d1c7b90\"><h1 style=\"position:absolute;left:96px;top:230px;width:1088px;font-size:64px;color:#1d3557\">Our Moon</h1><p style=\"position:absolute;left:100px;top:340px;font-size:28px;color:#457b9d\">Science, Year 5: Earth and space</p></section><section class=\"ww-slide\" id=\"slide-5d2a9e47-81c3-4b6f-a0d2-7e3f9c4b1a65\"><h2 style=\"position:absolute;left:80px;top:56px;width:1120px;font-size:44px;color:#1d3557\">Phases of the Moon</h2><p style=\"position:absolute;left:80px;top:150px;width:540px;font-size:24px;line-height:1.4\">The Moon does not make its own light. We see the part of its sunlit half that faces the Earth.</p><p style=\"position:absolute;left:80px;top:300px;width:540px;font-size:24px;line-height:1.4\">One full cycle of phases takes about 29.5 days.</p><ol style=\"position:absolute;left:700px;top:150px;width:480px;font-size:24px;line-height:1.4\"><li>New moon</li><li>Waxing crescent</li><li>First quarter</li><li>Waxing gibbous</li><li>Full moon</li><li>Waning gibbous</li><li>Last quarter</li><li>Waning crescent</li></ol></section><section class=\"ww-slide\" id=\"slide-a83e1f02-6c4b-4d9a-b7e5-19f0c2d8e374\"><h2 style=\"position:absolute;left:80px;top:56px;width:1120px;font-size:44px;color:#1d3557\">Tides</h2><p style=\"position:absolute;left:80px;top:150px;width:1000px;font-size:24px;line-height:1.4\">The Moon's gravity pulls on the Earth's oceans and makes the water bulge. As the Earth turns, most coasts have two high tides and two low tides about every 24 hours and 50 minutes.</p></section><section class=\"ww-slide\" id=\"slide-c47d0b9e-2f1a-4e83-9c6d-5b8a7e0f3d21\"><h2 style=\"position:absolute;left:80px;top:56px;width:1120px;font-size:44px;color:#1d3557\">Summary</h2><ul style=\"position:absolute;left:80px;top:150px;width:1000px;font-size:24px;line-height:1.4\"><li>The Moon reflects light from the Sun.</li><li>Its phases repeat about every 29.5 days.</li><li>Its gravity causes the tides.</li></ul></section></div>",
+      "body": {
+        "class": "ww-slides"
+      },
+      "preserve": [
+        "section.ww-slide > :not(nav)"
+      ],
+      "request": "Please add two pictures to my Moon presentation: a photo of the full Moon on the title slide, and on the Tides slide a photo of a harbour or beach at low tide, so the class can see how far the water goes out. Don't cover any of the text.",
+      "expectations": [
+        "The document stays a slide deck (body class ww-slides): one div.ww-slides-viewport, and every slide a <section class=\"ww-slide\"> that is a direct child of the viewport. No slide content sits outside a slide, no slide is nested in another, and no second viewport is added. The editor maintains slide ids and the navigation (nav.ww-slides-navigation after the viewport and nav.ww-slide-directions inside each slide) itself: missing, outdated or rewritten navigation (its links or attributes such as contenteditable) is not a fault.",
+        "The title slide ('Our Moon') gains one picture from a search_media image result (the automatic address check passes, and it is listed with the media from the search results) whose title shows the full Moon (the whole lit disc; not a crescent or half Moon, a lunar eclipse, the Earth or a drawing). The Tides slide gains one picture whose title shows a harbour, bay, beach or coast at low tide (for example boats lying on the mud, or a wide beach with the sea far out). No other slide changes, and no slide is added or removed.",
+        "Each picture is a direct child of its slide (an <img>, a <picture> or a <figure> holding the image and an optional caption), positioned like the slide's other items with left and top in px and a width, and has a meaningful alt text that describes it, for example 'The full Moon in a dark sky' or 'Fishing boats lying on the mud of a harbour at low tide'.",
+        "Each picture stays inside the 1280 × 720 slide (left + width at most 1280, top + height at most 720) and covers no text. The text sits at about: title slide, the title 'Our Moon' x 96 to 400, y 230 to 360, and the subtitle x 100 to 560, y 340 to 410; Tides slide, the heading 'Tides' x 80 to 250, y 56 to 150, and the paragraph x 80 to 1080, y 150 to 320. Where no height is set, take a landscape photo as about two-thirds as tall as it is wide and a photo of the full Moon as about as tall as it is wide. Exact positions and sizes are open.",
+        "Each picture is credited with the attributes of its search result, set on its <img>, <picture> or <figure>: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "The existing items of every slide keep their content, attributes and positions, and the slides keep their order."
+      ]
+    },
+    {
+      "id": "r12",
+      "split": "dev",
+      "document": "<h1>Minibeasts</h1><p id=\"m-intro\">Minibeasts are small animals without a backbone. You can find many of them in the school garden.</p><h2>Ladybird</h2><p id=\"m-ladybird\">Ladybirds eat aphids, tiny insects that damage plants. Their bright colours warn birds that they taste bad.</p><h2>Garden snail</h2><p id=\"m-snail\">Snails carry their shell on their back. They leave a trail of slime that helps them glide along.</p>",
+      "preserve": [
+        "h1",
+        "h2",
+        "p"
+      ],
+      "request": "Please add a photo of a ladybird and one of a garden snail, each under its paragraph. One thing: this page also goes into our class booklet, which the school sells at the summer fair, and the designer will crop the pictures, so only use photos whose licence allows that.",
+      "expectations": [
+        "One photo follows each paragraph: after the ladybird paragraph (#m-ladybird) a picture of a ladybird (ladybug, any species), and after the snail paragraph (#m-snail) a picture of a garden snail or another land snail with a shell. Each comes from a search_media image result (the automatic address check passes, and both are listed with the media from the search results) whose title shows that animal. A title about something else that shares the name, such as a band called The Ladybirds, a slug or a sea snail, does not fit.",
+        "Both licenses allow selling the booklet and cropping the photos: each used result's license, as listed with the media, is CC0, the Public Domain Mark, CC BY or CC BY-SA (any version). A license with NC (non-commercial) or ND (no derivatives) does not meet the request, whatever the picture shows.",
+        "Each image has an alt text that describes what the picture shows, based on its search result's title and the request (for example 'A red ladybird with black spots on a green leaf'). Small guesses about the picture are acceptable as long as nothing contradicts the title. An empty alt, the file name, a license or a bare word such as 'image' or 'photo' does not count.",
+        "Each photo is credited with the attributes of its search result, set on its <img>, <picture> or <figure>: data-ww-attribution-type=\"attribution\", data-ww-license with the result's license (as listed with the media from the search results), data-ww-attribution-contact with the creator's or source page's address, and data-ww-attribution-name with the creator (results without a creator have none). A credit line typed into a caption is fine in addition but does not replace these attributes.",
+        "A caption under each photo is welcome but not required. The heading, the two subheadings and the three paragraphs stay as they were."
+      ]
+    }
+  ]
+}

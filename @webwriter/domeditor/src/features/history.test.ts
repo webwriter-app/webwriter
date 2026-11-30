@@ -446,6 +446,9 @@ describe("collaborative version history", () => {
     await mutationsDelivered()
     const snapshot = await history.actions.prepareVersionSave({type: "prepareVersionSave"})
     expect(snapshot.source).toContain("First change")
+    // The saved document carries its card (document-card.ts): the miniature first in its head.
+    expect(snapshot.source).toMatch(/<head>(?:<meta charset[^>]*>)?(?:<title>[^<]*<\/title>)?<meta property="og:type" content="article">/)
+    expect(snapshot.source).toMatch(/<meta property="schema:thumbnailUrl" content="data:image\/svg\+xml,[^"]*">(?![\s\S]*<script[\s\S]*schema:thumbnailUrl)/)
     document.querySelector("p")!.textContent = "While saving"
     await mutationsDelivered()
     const later = history.actions.getVersionHistory({type: "getVersionHistory"}).checkpoints[0].id

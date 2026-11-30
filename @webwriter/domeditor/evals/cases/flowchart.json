@@ -1,0 +1,40 @@
+{
+  "package": "flowchart",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I want my Year 9 class to understand how a counting loop works. Show them the flowchart of a program that reads a number n, adds up all whole numbers from 1 to n with a loop, and prints the sum. They should not be able to change the chart. Give them a task in which they mark the order in which the steps run when n = 2 and can check their answer, plus a hint about when the loop stops.",
+      "expectations": [
+        "The document gains exactly one <webwriter-flowchart>. It has exactly one child <script type=\"application/json\" slot=\"data\"> whose JSON parses and has the arrays graphNodes, taskList and helpList.",
+        "Students cannot change the chart: the boolean attribute disablestudentedit is present (written bare or as disablestudentedit=\"\"). The request does not ask for disablestudentpan. Attribute names are the lowercase ones the widget defines (height, zoomlevel, canvasoffsetx, canvasoffsety, font, fontsize, theme, disablestudentedit, disablestudentpan), with no dashed variants such as disable-student-edit or zoom-level.",
+        "The chart shows the program: one \"start\" node; an \"i/o\" node that reads n; initialisation of the sum to 0 and the counter to 1, in one \"op\" node or two; a \"decision\" whose condition is true exactly while the counter is at most n (for example i <= n or i ≤ n); \"op\" body steps that add the counter to the sum and increase the counter by 1; an \"i/o\" node that outputs the sum; at least one \"end\" node. Following the chart for n = 2 prints 3.",
+        "The chart contains a loop. The decision has two outgoing \"to\" connections captioned in their text (yes/no, true/false or similar): one into the body, one towards the output. The last body step leads back into the decision, either directly or through a \"connector\" node with text \"\".",
+        "Every node has a unique string id, node set to one of start, end, op, decision, i/o, sub, connector or text, a string text (\"\" for a connector), and numeric x and y giving the top-left corner of its box.",
+        "Every arrow is stored twice with the same arrowID, unique among arrows: {direction:\"to\", connectedToId: target id} on the source node and {direction:\"from\", connectedToId: source id} on the target node. Each anchor is an integer from 0 to 3. At most one arrow runs in each direction between any two nodes.",
+        "taskList has a task with the key \"titel\" (not \"title\") and a content text. The content tells students to click the steps (boxes) in the order they run when n = 2, then check their answer.",
+        "That task has a non-empty sequence of steps {id, type:\"node\"}, each id naming an existing node. The order field is optional because the widget does not compare it. The sequence lists exactly the nodes visited for n = 2, following the chart's own arrows: start, input, each initialisation node once, then for each of the two passes the decision followed by the body steps in order, then the decision a third time, the output and the end. Connectors do not appear in the sequence.",
+        "helpList has at least one {titel, content} entry whose content explains that the loop stops when the counter becomes greater than n (the condition is false), for example at i = 3 when n = 2.",
+        "The whole chart is in view. With zoom z = zoomlevel (default 100) and offsets ox, oy (default 0), each node's screen box runs from ((x+ox)·z/100, (y+oy)·z/100) to ((x+ox+w)·z/100, (y+oy+fontsize+30)·z/100), where w is the caption width + 60 (about 0.6·fontsize per character in the default Courier New). This box lies within 0 to about 720 horizontally and 0 to height (default 400) vertically, and does not start in the top 48 screen px within the left ~200 px, where the buttons sit. For this tall chart that means raising height above 400 or lowering zoomlevel.",
+        "The layout is readable: boxes do not overlap, the arrows of different branches do not run along each other, and the caption of each branch arrow sits on its own arrow."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Make a flowchart for my class of the program a cinema uses to work out ticket prices: it reads the visitor's age; children under 6 get in free, anyone under 18 pays 5 euros, everyone else pays 9 euros; then it prints the price. I'm going to print it, so it should be black and white with a bigger font. Students should work out which steps run for a 12-year-old and check their answer on screen, and they shouldn't be able to move anything or zoom around.",
+      "expectations": [
+        "The document gains exactly one <webwriter-flowchart> with theme=\"s/w\" and fontsize greater than 16 and at most 40. If font is set, it is exactly one of Arial, Courier_New, Times_New_Roman or Verdana.",
+        "Both boolean attributes disablestudentedit and disablestudentpan are present (bare or written as =\"\").",
+        "There is exactly one child <script type=\"application/json\" slot=\"data\"> whose JSON parses and has the arrays graphNodes and taskList. helpList may be empty or left out.",
+        "The chart shows the program: one \"start\"; an \"i/o\" node that reads the age; a \"decision\" separating children under 6, whose yes branch reaches an \"op\" setting the price to 0 (free) and whose no branch reaches a second \"decision\" for under 18; that decision's yes branch reaches an \"op\" with price 5 and its no branch an \"op\" with price 9. Equivalent conditions such as age <= 5 or age <= 17 are fine, as long as every age gets the right price (6 pays 5, 18 pays 9). After the price is set, the chart prints it in an \"i/o\" output node and reaches an \"end\". Joining the three branches into one output is the natural form; an identical output on each branch is acceptable.",
+        "Every node has a unique string id, node set to one of start, end, op, decision, i/o, sub, connector or text, a single-line string text, and numeric x and y giving the top-left corner of its box.",
+        "Every arrow is stored as a pair with the same arrowID, unique among arrows: a \"to\" entry on the source node (connectedToId = target) and a \"from\" entry on the target node (connectedToId = source), with integer anchors from 0 to 3. At most one arrow runs in each direction between any two nodes. Each decision's two outgoing arrows carry single-line plain-text captions (yes/no, true/false or similar) in the text of the \"to\" entry.",
+        "taskList has a task with the key \"titel\" and a content text that names the 12-year-old and asks students to click the steps that run, in order, and check their answer. Extra tasks are allowed.",
+        "That task's sequence has steps {id, type:\"node\"}, each id naming an existing node; order is optional. It lists exactly the nodes that run for age 12, following the chart's arrows: start, input, each decision tested in order, the price-5 node, the output node on that path, and end. With the checks in the requested order (under 6, then under 18) that is 7 steps.",
+        "The layout fits the larger font. Each box is fontsize + 30 high and caption width + 60 wide, measured in the chosen font. Boxes do not overlap, rows are clearly further apart than one box height, and the yes and no arrows of each decision run separately with their captions on their own arrows. A sideways branch goes into a box beside the decision, or into the top anchor of a box below, rather than wrapping around.",
+        "The whole chart is in view. With zoom z = zoomlevel (default 100) and offsets ox, oy (default 0), every node's screen box from ((x+ox)·z/100, (y+oy)·z/100) to ((x+ox+w)·z/100, (y+oy+fontsize+30)·z/100) lies within 0 to about 720 horizontally and 0 to height (default 400) vertically, and does not start in the top 48 screen px within the left ~200 px, where the buttons sit."
+      ]
+    }
+  ]
+}

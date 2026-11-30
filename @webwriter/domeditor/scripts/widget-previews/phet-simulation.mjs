@@ -3,11 +3,17 @@
 const at600x384 = (widget, x, y) => ({x: widget.x + x, y: widget.y + y})
 const atomScreen = [158, 187], proton = [67, 297], nucleus = [182, 158], electron = [271, 297], shell = [236, 112], rest = [338, 205]
 
-export default {
+/** Right-to-left recordings set the direction themselves: the runner sets only the document's language. */
+const rtl = lang => ["ar", "fa", "ur"].includes(lang)
+const direction = lang => rtl(lang) ? " html {direction: rtl}" : ""
+const withDirection = (lang, tag) => html => rtl(lang) ? html.replace(`<${tag}`, `<${tag} dir="rtl"`) : html
+
+export default ({lang}) => ({
   package: "@webwriter/phet-simulation", version: "2.1.0", snippet: "snippets/build-an-atom.html", tag: "webwriter-phet-simulation",
   script: "widgets/webwriter-phet-simulation.js",
   // At 600 px the simulation's labels stay legible; the square shows the atom and the particle buckets.
-  width: 680, height: 720, style: "webwriter-phet-simulation {width: 600px; height: 384px}",
+  width: 680, height: 720, style: "webwriter-phet-simulation {width: 600px; height: 384px}" + direction(lang),
+  markup: withDirection(lang, "webwriter-phet-simulation"),
   // The simulation loads in its own frame after the widget renders.
   settle: 9000,
   crop: widget => ({x: widget.x + 170 - 184, y: widget.y + widget.height / 2 - 184, width: 368, height: 368}),
@@ -37,4 +43,4 @@ export default {
     await at(2350); await mouse.up()
     await at(2650); await mouse.move(end.x, end.y, 650)
   },
-}
+})

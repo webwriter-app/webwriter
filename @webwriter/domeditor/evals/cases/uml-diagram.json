@@ -1,0 +1,44 @@
+{
+  "package": "uml-diagram",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 11 computer science class I need a modelling exercise about a school. Give the students a starting class diagram: an abstract class Person (private name: String, private birthDate: Date), Student (private studentId: int) and Teacher (private subject: String), both already inheriting from Person, plus a class School (private name: String). The students should add a Classroom class and the missing relations themselves. They should only work on a class diagram, only have normal and abstract classes and the relation types association, inheritance, composition and aggregation available, and get a warning for every UML mistake. If they mess up, resetting should bring back my starting diagram.",
+      "expectations": [
+        "Exactly one <webwriter-uml-diagram>; diagram-type is absent or \"class-diagram\".",
+        "It has exactly one direct child <script type=\"application/json\" slot=\"data\"> holding a valid JSON object.",
+        "Only the class diagram is available: globalSettings.objectDiagramEnabled and globalSettings.sequenceDiagramEnabled are false; classDiagramEnabled is true or omitted.",
+        "Every UML mistake is warned about: globalSettings.validationMode is \"all\", or \"custom\" with no check... flag in classSettings set to false (all class check flags default to true).",
+        "Reset returns to the starting diagram: globalSettings.useCheckpoint is true or omitted (not false), and the starting diagram is stored in classDiagramData.",
+        "Only normal and abstract classes can be created: classSettings sets interfaceExists, enumExists, parameterizedExists, recordExists, dataTypeExists and annotationExists to false; objectExists is false or omitted; standardExists and abstractExists are true or omitted. associationClassExists has no effect and may have any value.",
+        "Only association, inheritance, composition and aggregation can be drawn: classSettings sets realizationExists and dependencyExists to false; inheritanceExists, compositionExists and aggregationExists are true or omitted; at least one of associationExists, associationBidirectionalExists and associationUndirectedExists is true or omitted (which association variants to offer is open).",
+        "classDiagramData is an object, or a JSON string of one, of the form {\"drawflow\":{\"Home\":{\"data\":{...}}}} with exactly four class nodes and no proxy nodes. Each node has a numeric id equal to its key, numeric pos_x/pos_y that keep the boxes apart without overlap (the docs suggest columns about 380 px and rows about 330 px apart), and data with type, name and the arrays attributes, methods and enumValues ([] where empty). name/class/html/typenode, inputs, objectName and associatedConnectionId are optional.",
+        "The classes are: Person with data.type \"abstract\" and attributes name: String and birthDate: Date; Student (type \"standard\") with studentId: int; Teacher (\"standard\") with subject: String; School (\"standard\") with name: String. Each attribute has visibility \"private\" and the given name and type. isStatic, isFinal and isParam are false or omitted. There are no other attributes or methods.",
+        "Student and Teacher each inherit from Person. Each holds, in one of its outputs ports (e.g. output_1), a connection {node: Person's id as a string or number, output: a port name of the form input_N, data.connectionType: \"inheritance\"}. The widget draws the inheritance head at the connection's target, so these connections must be stored on the subclasses. A connection stored on Person and pointing to a subclass is wrong.",
+        "There is no other relation, no Classroom class and no composition or aggregation, because the students add those.",
+        "The starting diagram passes the checks itself: class names start uppercase, attribute names start lowercase, names contain no spaces, and every attribute has a type."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Make a sequence diagram my students can study and extend, showing a cash withdrawal at an ATM. The customer Ana inserts her card and enters her PIN at the ATM, the ATM asks the bank to verify the PIN, and the bank answers. If the PIN is valid, the ATM gives out the cash; otherwise it shows an error message to Ana. Students should only see the sequence diagram, should only be able to add synchronous messages, replies and alternative fragments, and should be warned when names break the usual conventions.",
+      "expectations": [
+        "Exactly one <webwriter-uml-diagram> with diagram-type=\"sequence-diagram\". The attribute is needed because the default tab is the class diagram, which stays shown even when it is disabled.",
+        "It has exactly one direct child <script type=\"application/json\" slot=\"data\"> holding a valid JSON object.",
+        "Only the sequence diagram is visible: globalSettings.classDiagramEnabled and objectDiagramEnabled are false; sequenceDiagramEnabled is true or omitted.",
+        "Naming conventions are checked: globalSettings.validationMode is \"all\", or \"custom\" with sequenceSettings.checkForFirstLetterOfObject, checkForFirstLetterOfClass and checkForFirstLetterOfMessages true or omitted (they default to true).",
+        "Students can only add sync messages, replies and alt fragments: sequenceSettings sets asynchronousMessageExists, createMessageExists, destroyMessageExists, foundMessageExists, lostMessageExists, optionalFragmentExists and loopFragmentExists to false; synchronousMessageExists, replyMessageExists and alternativeFragmentExists are true or omitted. The activation and icon-picker settings are open.",
+        "sequenceModelData has the arrays lifelines, messages and fragments. The lifelines include Ana (the customer), the ATM and the bank. Each has a unique string id, a name, a className, y 40 and a numeric length of at least 120. icon, if set, is one of the listed values (e.g. user for Ana). activations, if present, are {id, y, length >= 15}.",
+        "The names pass the checks themselves: lifeline names start lowercase with no spaces (e.g. ana), class names start uppercase with no spaces (e.g. Customer, ATM, Bank), non-reply message names start lowercase, and assignments contain no spaces.",
+        "Messages are objects {id, type, sourceId, targetId, y, name}, with assignment optional. sourceId and targetId reference lifeline ids, and type is only \"sync\" or \"reply\".",
+        "The interaction, by increasing y: sync messages from Ana to the ATM cover both inserting the card and entering the PIN (e.g. insertCard() and enterPin(pin)); a sync message from the ATM to the bank asks it to verify the PIN (e.g. verifyPin(pin)); then a cash-dispensing message from the ATM to Ana in the valid branch and an error message from the ATM to Ana (sync or reply) in the else branch.",
+        "On every path through the diagram the bank replies to the verify call exactly once (bank to ATM), before the cash or error message. Either one reply sits above the alt, or each operand starts with its own reply (then the fragment spans the bank). There is no second reply and no reply without a call to answer.",
+        "Every message's y lies between its lifelines' y + 100 and y + length - 20 (140 to length + 20 for lifelines at y 40).",
+        "fragments holds one alt fragment {id, type: \"alt\", startLifelineId, endLifelineId, y, operands}. startLifelineId and endLifelineId reference the leftmost and rightmost lifelines it spans, and that span covers at least the ATM and Ana. Its y is below the verify call (and below the bank's reply when the reply is outside the alt) and above the first conditional message.",
+        "The alt has two operands {id, guard, height >= 30}. The first guard is a bracketed condition for a valid PIN (e.g. \"[pin valid]\"); the second is the else case (\"[else]\" or a bracketed equivalent such as \"[pin invalid]\"). The cash message's y lies within [y, y + first height] and the error message's y within [y + first height, y + first height + second height]."
+      ]
+    }
+  ]
+}

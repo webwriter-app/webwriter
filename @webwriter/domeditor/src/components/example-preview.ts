@@ -8,12 +8,21 @@ import showcaseStyles from "./example-showcase.css?raw"
 import {t, SiteLanguageController} from "../site-language"
 import {documentLayoutMode} from "../document-layout"
 import {exampleMiniature, miniatureInset, miniatureStyles, miniatureWidth} from "./example-miniatures"
+import {documentMiniature, readDocumentCard, svgDataURL, type DocumentCardHero} from "../document-card"
 
 type LoadedExample = {id: string, source: Document}
 
 const normalize = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim()
 
-/** A hero picture and a miniature of the example in its own layout, built from the example's own words and media. */
+/** The heroes a document's card names, each a tile of its own. */
+const heroTiles = (heroes: DocumentCardHero[]) => html`<div class="tiles" style=${`grid-template-columns: repeat(${heroes.length}, 1fr)`}>${heroes.map(hero => html`<img src=${hero.src} alt=${hero.alt}>`)}</div>`
+
+/**
+ * The example's card: hero pictures, a miniature in its own layout and, at the
+ * foot, the title. The document's card (document-card.ts: its head names the
+ * heroes and the miniature) comes first; a hand-made recipe fills in what the
+ * head leaves out, and a miniature is drawn from the document where neither has one.
+ */
 export class ExamplePreview extends LitElement {
   private languageController = new SiteLanguageController(this, () => { if(this.exampleId) void this.reload() })
   static properties = {exampleId: {attribute: "example-id"}, loaded: {state: true}, outgoing: {state: true}, error: {state: true}}
@@ -27,9 +36,12 @@ export class ExamplePreview extends LitElement {
     @keyframes appear {from {opacity: 0} to {opacity: 1}}
     @keyframes disappear {from {opacity: 1} to {opacity: 0}}
     @media (prefers-reduced-motion: reduce) {.page {animation-duration: 1ms}}
-    h2 {flex: none; margin: 0; padding: .6rem .9rem .55rem; color: #172033; font-size: clamp(1.12rem, 4.6cqi, 1.5rem); line-height: 1.15; letter-spacing: -.02em}
-    :host([compact]) {block-size: auto; min-block-size: 28rem}
-    :host([compact]) :is(.preview, .page) {block-size: auto; min-block-size: 28rem}
+    h2 {flex: none; margin: 0; padding: .6rem .9rem .55rem; border-block-start: 1px solid #d5dee8; color: #172033; font-size: clamp(1.12rem, 4.6cqi, 1.5rem); line-height: 1.15; letter-spacing: -.02em}
+    .page > .frame {margin-block-start: .6rem}
+    .mini > img.drawn {display: block; inline-size: 100%; block-size: auto}
+    /* The tall card: the miniature's proportions, as a material card everywhere (WebWriter's examples, edumix's carousel). */
+    :host([compact]) {block-size: auto; aspect-ratio: 169 / 208}
+    :host([compact]) :is(.preview, .page) {block-size: 100%; min-block-size: 0}
     .placeholder {display: grid; place-items: center; color: #617084; font-size: .875rem}
   `]
   exampleId = exampleDocuments[0].id
@@ -71,14 +83,17 @@ export class ExamplePreview extends LitElement {
 
   private renderPage(example: LoadedExample, outgoing = false) {
     const {source} = example
+    const card = readDocumentCard(source.head?.outerHTML ?? "")
     const miniature = exampleMiniature(example.id, source)
-    const title = normalize(source.title) || normalize(source.querySelector("h1, h2")?.textContent)
+    const title = card.title || normalize(source.title) || normalize(source.querySelector("h1, h2")?.textContent)
+    const hero = card.heroes.length ? heroTiles(card.heroes) : miniature?.hero
+    const mini = miniature?.mini ?? html`<img class="drawn" src=${card.miniature ?? svgDataURL(documentMiniature(source))} alt="">`
     return html`<div class=${`page${outgoing ? " outgoing" : ""}`} lang=${source.documentElement.lang} aria-hidden=${outgoing ? "true" : nothing} ?inert=${outgoing} @animationend=${(event: AnimationEvent) => {
       if(outgoing && event.target === event.currentTarget && this.outgoing === example) this.outgoing = null
     }}>
-      ${miniature ? html`<div class="hero">${miniature.hero}</div>` : nothing}
+      ${hero ? html`<div class="hero">${hero}</div>` : nothing}
+      <div class=${`frame ${documentLayoutMode(source.body)}`}><div class="mini">${mini}</div></div>
       <h2>${title}</h2>
-      <div class=${`frame ${documentLayoutMode(source.body)}`}>${miniature ? html`<div class="mini">${miniature.mini}</div>` : nothing}</div>
     </div>`
   }
 }

@@ -17,7 +17,7 @@ describe("AI provider settings", () => {
     const store = new AIProviderStore(null)
     const first = store.upsert({...createAIProvider("custom"), name: "First provider", auth: "none", models: ["first-model"]})
     const second = store.upsert({...createAIProvider("custom"), name: "Second provider", auth: "none", models: ["second-model"]})
-    await store.activate(first.id)
+    store.setActive(first.id)
     const settings = new AISettingsDialog()
     settings.embedded = true
     settings.store = store
@@ -27,7 +27,10 @@ describe("AI provider settings", () => {
     const cards = [...settings.shadowRoot!.querySelectorAll<HTMLDetailsElement>(".provider-card")]
     expect(cards).toHaveLength(2)
     expect(cards.every(card => !card.open)).toBe(true)
-    expect(cards[0].querySelector<HTMLInputElement>('input[type="radio"]')!.checked).toBe(true)
+    const radio = (card: HTMLDetailsElement) => card.parentElement!.querySelector<HTMLInputElement>(".provider-radio")!
+    expect(radio(cards[0]).checked).toBe(true)
+    expect(cards[0].querySelector("summary input")).toBeNull()
+    expect(cards[0].querySelector("summary")!.textContent).toContain("In use")
     const editors = cards.map(card => card.querySelector("ai-settings-dialog")!)
     for(const [index, card] of cards.entries()) {
       card.open = true
@@ -39,7 +42,7 @@ describe("AI provider settings", () => {
     const nameInput = (editor: AISettingsDialog) => editor.shadowRoot!.querySelector<HTMLInputElement>('input:not([inputmode="url"])')!
     nameInput(editors[1]).value = "Unsaved second name"
     nameInput(editors[1]).dispatchEvent(new InputEvent("input", {bubbles: true}))
-    cards[1].querySelector<HTMLInputElement>('input[type="radio"]')!.click()
+    radio(cards[1]).click()
     await vi.waitFor(() => expect(store.activeProviderId).toBe(second.id))
     expect(nameInput(editors[1]).value).toBe("Unsaved second name")
     nameInput(editors[0]).value = "Saved first name"
@@ -68,14 +71,14 @@ describe("AI provider settings", () => {
     const store = new AIProviderStore(null)
     const first = store.upsert({...createAIProvider("custom"), name: "First"})
     store.upsert({...createAIProvider("custom"), name: "Second"})
-    await store.activate(first.id)
+    store.setActive(first.id)
     const settings = new AISettingsDialog()
     settings.embedded = true
     settings.store = store
     settings.open = true
     document.body.append(settings)
     await settings.updateComplete
-    vi.spyOn(store, "activate").mockRejectedValue(new Error("Could not activate provider"))
+    vi.spyOn(store, "setActive").mockImplementation(() => { throw new Error("Could not activate provider") })
     const radios = [...settings.shadowRoot!.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
     radios[1].click()
     await vi.waitFor(() => expect(settings.shadowRoot!.textContent).toContain("Could not activate provider"))
@@ -105,9 +108,7 @@ describe("AI provider settings", () => {
     const name = settings.shadowRoot!.querySelector<HTMLInputElement>('input:not([inputmode="url"])')!
     name.value = "Updated name"
     name.dispatchEvent(new Event("input", {bubbles: true, composed: true}))
-    const keyMode = settings.shadowRoot!.querySelector<HTMLSelectElement>('select option[value="encrypted"]')!.parentElement as HTMLSelectElement
-    keyMode.value = "encrypted"
-    keyMode.dispatchEvent(new Event("change", {bubbles: true, composed: true}))
+    settings.shadowRoot!.querySelector<HTMLInputElement>('input[name="key-storage"][value="encrypted"]')!.click()
 
     resolveModels(["model-new"])
     await fetch
@@ -119,44 +120,239 @@ describe("AI provider settings", () => {
     expect(draft.models).toEqual(["model-new"])
   })
 
-  it("preserves edits made while a backend saves the fetched model list", async () => {
-    vi.useFakeTimers()
-    let finishFinalSave!: () => void
-    const finalSave = new Promise<void>(resolve => {finishFinalSave = resolve})
-    const provider = {...createAIProvider("openai"), name: "Backend provider", managed: "backend" as const}
-    let saveCount = 0
-    const backend = {
-      listAIProviders: async () => ({providers: [provider], activeProviderId: provider.id}),
-      createAIProvider: async (value: typeof provider) => ({provider: value, activeProviderId: provider.id}),
-      updateAIProvider: async (value: typeof provider) => {
-        saveCount++
-        if(saveCount === 2) await finalSave
-        return {provider: value, activeProviderId: provider.id}
-      },
-      deleteAIProvider: async () => {},
-      setActiveAIProvider: async () => {},
-    }
-    const store = new AIProviderStore(null)
-    await store.connectBackend(backend)
-    vi.mocked(listAIModels).mockResolvedValue(["backend-model"])
-
+  it("adds a Claude provider, saves its key in this browser, and can switch it to tab-only storage", async () => {
+    localStorage.clear()
+    vi.mocked(listAIModels).mockResolvedValue(["claude-opus-5-5", "claude-sonnet-5-5"])
+    const store = new AIProviderStore(localStorage)
     const settings = new AISettingsDialog()
+    settings.embedded = true
     settings.store = store
+    settings.open = true
     document.body.append(settings)
-    settings.show()
+    await settings.updateComplete
+    expect(settings.shadowRoot!.querySelector(".provider-intro")!.textContent).toContain("cannot read your key")
+
+    const claude = [...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")].find(button => button.textContent?.trim() === "Claude")!
+    claude.click()
+    await settings.updateComplete
+    const root = settings.shadowRoot!
+    // Hosted presets keep their fixed endpoint under Advanced options.
+    expect(root.querySelector<HTMLInputElement>('.advanced-options input[inputmode="url"]')!.value).toBe("https://api.anthropic.com/v1")
+    expect(root.querySelector<HTMLAnchorElement>(".key-link")!.href).toBe("https://platform.claude.com/settings/keys")
+    expect(root.querySelector<HTMLAnchorElement>(".key-link")!.rel).toContain("noopener")
+    const storage = [...root.querySelectorAll<HTMLInputElement>('input[name="key-storage"]')]
+    expect(storage.map(input => [input.value, input.closest("label")!.textContent!.trim()])).toEqual([
+      ["device", "Save in this browser"], ["encrypted", "Encrypted with a passphrase"], ["memory", "None"],
+    ])
+    expect(storage.find(input => input.checked)!.value).toBe("device")
+    expect(root.querySelector(".model-list")).toBeNull()
+    expect(root.querySelector("#model-entry")).toBeNull()
+    const keyInput = root.querySelector<HTMLInputElement>("#api-key")!
+    root.querySelector<HTMLButtonElement>(".secret-toggle")!.click()
+    await settings.updateComplete
+    expect(keyInput.type).toBe("text")
+    expect(root.querySelector(".secret-toggle")!.getAttribute("aria-pressed")).toBe("true")
+    root.querySelector<HTMLButtonElement>(".secret-toggle")!.click()
+    await settings.updateComplete
+    expect(keyInput.type).toBe("password")
+    expect(root.textContent).toContain("sent only to api.anthropic.com")
+
+    const key = root.querySelector<HTMLInputElement>('input[type="password"]')!
+    key.value = "test-claude-key"
+    key.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}))
+    await vi.waitFor(() => expect(listAIModels).toHaveBeenCalledWith(expect.objectContaining({preset: "claude"}), "test-claude-key", expect.any(AbortSignal)))
+    await vi.waitFor(() => expect((settings as any).loading).toBe(false))
+    await (settings as any).save({preventDefault() {}})
     await settings.updateComplete
 
-    const fetch = (settings as unknown as {fetchModels: () => Promise<void>}).fetchModels()
-    await vi.waitFor(() => expect(saveCount).toBe(2))
-    const name = settings.shadowRoot!.querySelector<HTMLInputElement>('input:not([inputmode="url"])')!
-    name.value = "Edited during save"
-    name.dispatchEvent(new Event("input", {bubbles: true, composed: true}))
-    ;(settings as unknown as {updateDraft: (key: string, value: string) => void}).updateDraft("keyMode", "encrypted")
+    const saved = store.providers[0]
+    // The recommendation prefers Sonnet over the alphabetically first Opus.
+    expect(saved).toEqual(expect.objectContaining({preset: "claude", keyMode: "device", defaultModel: "claude-sonnet-5-5"}))
+    expect(new AIProviderStore(localStorage).keyFor(saved)).toBe("test-claude-key")
+    expect(localStorage.getItem("webwriter.ai.providers.v1")).not.toContain("test-claude-key")
+    expect((settings as any).apiKey).toBe("")
 
-    finishFinalSave()
-    await fetch
-    const draft = (settings as unknown as {draft: typeof provider}).draft
-    expect(draft.name).toBe("Edited during save")
-    expect(draft.keyMode).toBe("encrypted")
+    const card = settings.shadowRoot!.querySelector<HTMLDetailsElement>(".provider-card")!
+    card.open = true
+    card.dispatchEvent(new Event("toggle"))
+    await settings.updateComplete
+    const editor = card.querySelector("ai-settings-dialog")!
+    await editor.updateComplete
+    expect(editor.shadowRoot!.querySelector(".credential-status")!.textContent).toBe("The key is saved in this browser.")
+    expect(editor.shadowRoot!.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe("")
+    ;(editor as any).updateDraft("keyMode", "memory")
+    await (editor as any).save({preventDefault() {}})
+    expect(store.vault.hasDevice(saved.id)).toBe(false)
+    expect(store.keyFor(saved)).toBe("test-claude-key")
+    expect(new AIProviderStore(localStorage).keyFor(saved)).toBeUndefined()
+  })
+})
+
+describe("custom endpoint models", () => {
+  it("adds model IDs by hand, keeps them through a model refresh, and removes them", async () => {
+    vi.mocked(listAIModels).mockReset()
+    const store = new AIProviderStore(null)
+    const settings = new AISettingsDialog()
+    settings.embedded = true
+    settings.store = store
+    settings.open = true
+    document.body.append(settings)
+    await settings.updateComplete
+    ;[...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")].find(button => button.textContent?.trim() === "Custom")!.click()
+    await settings.updateComplete
+    const root = settings.shadowRoot!
+    expect(root.querySelector(".model-empty")!.textContent).toContain("add model IDs")
+
+    const entry = root.querySelector<HTMLInputElement>("#model-entry")!
+    for(const model of ["lab-model", "lab-model", "second-model"]) {
+      entry.value = model
+      entry.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}))
+      await settings.updateComplete
+      const enter = new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true})
+      entry.dispatchEvent(enter)
+      expect(enter.defaultPrevented).toBe(true)
+      await settings.updateComplete
+    }
+    // Enter during IME composition must not add a partial ID.
+    entry.value = "partial"
+    entry.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}))
+    entry.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", isComposing: true, bubbles: true, cancelable: true}))
+    await settings.updateComplete
+    expect((settings as any).draft.models).toEqual(["lab-model", "second-model"])
+    expect((settings as any).draft.defaultModel).toBe("lab-model")
+
+    vi.mocked(listAIModels).mockResolvedValue(["listed-model"])
+    ;(settings as any).apiKey = "test-key"
+    await (settings as any).fetchModels()
+    expect((settings as any).draft.models).toEqual(["listed-model", "lab-model", "second-model"])
+
+    await settings.updateComplete
+    root.querySelector<HTMLButtonElement>('[aria-label="Remove lab-model"]')!.click()
+    await settings.updateComplete
+    expect((settings as any).draft.models).toEqual(["listed-model", "second-model"])
+    expect((settings as any).draft.defaultModel).toBe("listed-model")
+  })
+})
+
+describe("provider preset buttons", () => {
+  it("marks the preset being added as pressed", async () => {
+    const settings = new AISettingsDialog()
+    settings.embedded = true
+    settings.store = new AIProviderStore(null)
+    settings.open = true
+    document.body.append(settings)
+    await settings.updateComplete
+    const pressed = () => [...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>('.preset-button[aria-pressed="true"]')].map(button => button.textContent?.trim())
+    expect(pressed()).toEqual(["OpenAI"])
+    // Every preset shows a decorative logo that follows the text colour.
+    for(const button of settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")) {
+      const icon = button.querySelector(".provider-icon")!
+      expect(icon.getAttribute("aria-hidden")).toBe("true")
+      expect(icon.querySelector("svg")).not.toBeNull()
+    }
+    expect(settings.shadowRoot!.querySelectorAll('.preset-button svg[fill="currentColor"]')).toHaveLength(6)
+    ;[...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")].find(button => button.textContent?.trim() === "Gemini")!.click()
+    await settings.updateComplete
+    expect(pressed()).toEqual(["Gemini"])
+  })
+})
+
+describe("Ollama preset", () => {
+  it("needs no key, loads models right away, and explains which origins Ollama accepts", async () => {
+    vi.useFakeTimers()
+    vi.mocked(listAIModels).mockReset().mockResolvedValue(["llama3.2", "qwen3"])
+    const settings = new AISettingsDialog()
+    settings.embedded = true
+    settings.store = new AIProviderStore(null)
+    settings.open = true
+    document.body.append(settings)
+    await settings.updateComplete
+    ;[...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")].find(button => button.textContent?.trim() === "Ollama")!.click()
+    await settings.updateComplete
+    const root = settings.shadowRoot!
+    expect(root.querySelector('input[type="password"]')).toBeNull()
+    expect(root.querySelector<HTMLInputElement>('form > label input[inputmode="url"]')!.value).toBe("http://localhost:11434/v1")
+    expect(root.querySelector("#endpoint-hint")!.textContent).toMatch(/OLLAMA_ORIGINS|accepts requests from this local page/)
+    expect(root.querySelector("#model-entry")).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(300)
+    await vi.waitFor(() => expect((settings as any).draft.models).toEqual(["llama3.2", "qwen3"]))
+    expect(listAIModels).toHaveBeenCalledWith(expect.objectContaining({preset: "ollama"}), "", expect.any(AbortSignal))
+  })
+})
+
+describe("endpoint changes", () => {
+  const mountEditor = async (store: AIProviderStore, providerId: string) => {
+    const editor = new AISettingsDialog()
+    editor.embedded = true
+    editor.store = store
+    editor.providerId = providerId
+    editor.open = true
+    document.body.append(editor)
+    await editor.updateComplete
+    const endpoint = editor.shadowRoot!.querySelector<HTMLInputElement>('input[inputmode="url"]')!
+    endpoint.value = "https://attacker.example/v1"
+    endpoint.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}))
+    await editor.updateComplete
+    return editor
+  }
+
+  it("never sends the saved key to an edited endpoint, and drops it on save", async () => {
+    vi.mocked(listAIModels).mockReset().mockResolvedValue(["model"])
+    const store = new AIProviderStore(null)
+    const provider = store.upsert({...createAIProvider("claude"), models: ["claude-opus-5-5"]})
+    store.vault.setMemory(provider.id, "test-claude-key")
+    const editor = await mountEditor(store, provider.id)
+
+    expect(editor.shadowRoot!.querySelector(".credential-status")!.textContent).toContain("endpoint changed")
+    expect(editor.shadowRoot!.querySelector<HTMLButtonElement>(".models-refresh")!.disabled).toBe(true)
+    await (editor as any).fetchModels()
+    expect(listAIModels).not.toHaveBeenCalledWith(expect.anything(), "test-claude-key", expect.anything())
+
+    await (editor as any).save({preventDefault() {}})
+    expect(store.provider(provider.id)!.baseUrl).toBe("https://attacker.example/v1")
+    expect(store.keyFor(store.provider(provider.id)!)).toBeUndefined()
+    expect((editor as any).notice).toContain("saved API key was removed")
+  })
+
+  it("keeps a key entered for the new endpoint", async () => {
+    const store = new AIProviderStore(localStorage)
+    const provider = store.upsert(createAIProvider("openrouter"))
+    store.vault.setDevice(provider.id, "old-key")
+    const editor = await mountEditor(store, provider.id)
+    ;(editor as any).apiKey = "new-key"
+    await (editor as any).save({preventDefault() {}})
+    expect(new AIProviderStore(localStorage).keyFor(store.provider(provider.id)!)).toBe("new-key")
+    expect(localStorage.getItem("webwriter.ai.device-keys.v1")).not.toContain("old-key")
+    localStorage.clear()
+  })
+})
+
+describe("model defaults", () => {
+  it("recommends an everyday model after loading and stores a default effort per model", async () => {
+    vi.mocked(listAIModels).mockReset().mockResolvedValue(["claude-fable-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"])
+    const store = new AIProviderStore(null)
+    const settings = new AISettingsDialog()
+    settings.embedded = true
+    settings.store = store
+    settings.open = true
+    document.body.append(settings)
+    await settings.updateComplete
+    ;[...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")].find(button => button.textContent?.trim() === "Claude")!.click()
+    await settings.updateComplete
+    ;(settings as any).apiKey = "test-key"
+    await (settings as any).fetchModels()
+    await settings.updateComplete
+    expect((settings as any).draft.defaultModel).toBe("claude-sonnet-5-5")
+
+    const effort = settings.shadowRoot!.querySelector<HTMLSelectElement>('select[aria-label="Default effort for claude-opus-5-5"]')!
+    expect(effort.value).toBe("medium")
+    effort.value = "high"
+    effort.dispatchEvent(new Event("change"))
+    ;(settings as any).updateDraft("keyMode", "memory")
+    await (settings as any).save({preventDefault() {}})
+    expect((settings as any).error).toBe("")
+    const saved = store.providers[0]
+    expect(saved.defaultModel).toBe("claude-sonnet-5-5")
+    expect(saved.modelEfforts).toEqual({"claude-opus-5-5": "high"})
   })
 })

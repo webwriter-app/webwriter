@@ -1,0 +1,38 @@
+{
+  "package": "map",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 7 history unit on the Roman Empire I need an interactive map of the Roman frontier in Germany. Students should be able to zoom around and click on the forts Saalburg, Aalen, Xanten (Colonia Ulpia Traiana) and Regensburg (Castra Regina) to read one sentence about each. Keep them in the region roughly between the Rhine and the Danube so they can't wander off to the rest of the world, and use a plain, light background map so the forts stand out.",
+      "expectations": [
+        "(a) Exactly one <webwriter-map> carrying the boolean attribute allowpanning (written allowpanning or allowpanning=\"\"), so students can pan, zoom and click pins.",
+        "(b) It has a direct child <script type=\"application/json\" slot=\"data\"> whose text parses as a JSON object. If present, markers is an array, objects is an object and geoJSON is a string; otherwise the widget ignores the whole block.",
+        "(a) markers holds exactly four pins, one per fort and no others. (b) Each pin is {\"lat\": number, \"lng\": number, \"title\": string}, with latitude in lat and longitude in lng (not swapped, not [lng, lat] arrays). Each pin lies within about 0.05 degrees of its fort: Saalburg about 50.27 N / 8.57 E, Aalen about 48.84 / 10.09, Xanten (Colonia Ulpia Traiana) about 51.66 / 6.45, Regensburg (Castra Regina) about 49.02 / 12.10.",
+        "(a) Each title is plain text (no HTML markup, no '<') that names its fort and gives one factually correct sentence about it, suitable for Year 7. For example: Saalburg is a reconstructed auxiliary fort on the Upper Germanic Limes in the Taunus; Aalen was the largest cavalry fort on the Raetian Limes; Colonia Ulpia Traiana was a Roman city founded by Trajan beside the legionary fortress Vetera on the lower Rhine; Castra Regina was the stone legionary fortress of legio III Italica on the Danube, built in 179 AD.",
+        "(b) The forts are markers entries. They are not encoded in the geoJSON overlay or the legacy geojson attribute, which show no popups.",
+        "(a, b) mapBounds is present as two opposite corners, each [lat, lng] or {\"lat\", \"lng\"}, in any corner order. Its box encloses all four forts (south < 48.8, north > 51.7, west < 6.4, east > 12.1) and stays regional, roughly within 46-54 N and 4-15 E.",
+        "(a, b) Zooming out is limited so students cannot leave the region: minzoom is present as an integer of at least 4 (typically 5-6) and at most initialzoom.",
+        "(a) Students can zoom in: maxzoom is either absent or an integer greater than initialzoom.",
+        "(a, b) initialzoom is an integer of about 5-7, and initialPos is a {\"lat\", \"lng\"} object inside mapBounds. It is placed so all four forts are in the start view of the default 500 px map. At zoom 5-6, any centre around 49-51 N, 8-11 E works; at zoom 7 the centre must be near 50.2 N, 9.3 E.",
+        "(a, b) The background is plain and light: vectorstyle is \"https://tiles.openfreemap.org/styles/positron\" or another working light, plain MapLibre style URL. Leaving vectorstyle out (colourful Liberty with a layer switcher) does not count, and neither do the liberty, bright, dark or fiord styles."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For our biology excursion in Berlin, make a map of the Tiergarten area that students can explore. Mark our meeting point at the Brandenburg Gate, highlight the zoo as a green area with its name, draw a 500-metre circle around the meeting point showing how far the groups may walk on their own, and draw the walking route from the gate along the main avenue to the Victory Column.",
+      "expectations": [
+        "(a) One <webwriter-map> carrying the boolean attribute allowpanning (allowpanning or allowpanning=\"\"), so students can explore, open the pin popup and see shape labels.",
+        "(b) It has a direct child <script type=\"application/json\" slot=\"data\"> whose text parses as a JSON object. If present, markers is an array, objects is an object and geoJSON is a string; otherwise the whole block is ignored.",
+        "(a) The meeting point is a markers pin at the Brandenburg Gate: lat about 52.5163 (within about 0.001) and lng about 13.3777 (within about 0.002). Its plain-text title (no '<') says it is the meeting point and names the gate.",
+        "(b) objects is an object keyed by id. Every value has an id equal to its key and a type of rectangle, circle, polygon or polyline. Its latlngs take that type's form: rectangle {\"_northEast\": point, \"_southWest\": point}; circle one {lat, lng} point; polygon a list of rings, each of at least 3 {lat, lng} points; polyline a list of at least 2 {lat, lng} points.",
+        "(a, b) The walking limit is a circle object centred at the gate (within about 0.001 degrees of 52.5163 / 13.3777) with radius 500 as a number in metres. It is visible, either through a borderColor or through a fill with fillOpacity above 0. fillOpacity is present and below 1 (0 allowed), because a missing fillOpacity makes the fill opaque and hides the map.",
+        "(a, b) The zoo is an area object (polygon, rectangle or circle) on Zoo Berlin, whose grounds lie about 52.504-52.5115 N, 13.332-13.345 E. The shape's centre falls within about 52.505-52.511 N, 13.333-13.344 E, and the shape does not reach north of about 52.513 N (Straße des 17. Juni). Its fill is green: a green fillColor, or a green borderColor with no fillColor. fillOpacity is present and between 0 and 1, both exclusive. Its label names the zoo (Zoo Berlin / Zoologischer Garten); a pin titled with the zoo's name inside the area is an acceptable alternative.",
+        "(a, b) The route is a polyline object, or a LineString in the data block's geoJSON string using [lng, lat] order. It starts within about 100 m of the gate (52.5163, 13.3777) and ends within about 100 m of the Victory Column (52.5145, 13.3501). It follows the straight Straße des 17. Juni, so every point lies within about 52.5138-52.5168 N and 13.349-13.380 E. A polyline needs a borderColor, since without one it is invisible; borderOpacity, if given, is above 0.",
+        "(a) The start view shows the Tiergarten area: initialzoom is an integer of about 13-15, and initialPos lies within about 52.508-52.518 N, 13.335-13.375 E.",
+        "(b) If mapBounds, minzoom or maxzoom are given, the gate, the whole circle, the zoo and the route stay reachable: mapBounds (two opposite corners, any order) encloses about 52.504-52.521 N and 13.332-13.386 E, and minzoom <= initialzoom <= maxzoom."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "package": "builtin",
+  "folder": "quiz",
+  "document": "<h1>Photosynthesis</h1><p>Plants make their own food. In the leaves, chlorophyll captures the energy of sunlight. Carbon dioxide enters the leaf through tiny openings called stomata, and water comes up from the roots.</p><h2>What plants produce</h2><p>Using the light energy, the plant turns carbon dioxide and water into glucose. Oxygen is released into the air as a by-product.</p><figure id=\"leaf-figure\"><img src=\"images/leaf-cross-section.png\" alt=\"Cross-section of a leaf with its cell layers\"><figcaption>Cross-section of a leaf</figcaption></figure><h2>Why it matters</h2><p>Almost all life on Earth depends on photosynthesis, directly or indirectly, because it provides food and oxygen.</p>",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "Make the terms chlorophyll and stomata in the first paragraph clickable, so that students see a one-sentence explanation right where the word is, without leaving the page.",
+      "expectations": [
+        "Both terms become WebWriter popups in the first paragraph: the term's text is wrapped as <span class=\"ww-popup\"><button type=\"button\" popovertarget=\"ID\">term</button></span>, and an element <div class=\"ww-popup-content\" id=\"ID\" popover=\"auto\"> (role=\"dialog\" and anchor styles are optional) holds the explanation. The content element follows the paragraph rather than sitting inside it. Footnotes, details blocks, title tooltips, external links or a glossary elsewhere do not meet the request.",
+        "Each button's popovertarget equals the id of its own content element, and the two ids differ.",
+        "Each explanation is one factually correct sentence that students understand, for example that chlorophyll is the green pigment that absorbs light for photosynthesis, and that stomata are tiny pores in the leaf through which gases pass. Any correct explanation of that kind is fine; it need not list every detail.",
+        "The rest of the document is unchanged: the paragraph keeps its other words, and the headings, figure and other paragraphs stay as they were."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "request": "In the section 'What plants produce', add a sentence that points readers to the picture of the leaf, with a link that jumps to it.",
+      "expectations": [
+        "A sentence in the 'What plants produce' section (in the existing paragraph or a new one after it) contains a cross-reference: <a href=\"#leaf-figure\"> pointing to the existing figure. An external link, a link to the image file, or a link without the #leaf-figure target does not meet the request.",
+        "The figure keeps its id leaf-figure, its image and its caption, and no second id leaf-figure exists.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "request": "Below the paragraph in 'What plants produce', show what goes into photosynthesis and what comes out side by side: two short lists, inputs on the left and outputs on the right.",
+      "expectations": [
+        "One layout container (section or div) placed after the paragraph of 'What plants produce' (before the figure or right after it) holds the two parts side by side, with inline styles such as display:grid; grid-template-columns: 1fr 1fr (or two equal tracks) and a gap, or display:flex with flex-wrap and gap. A table, a <style> element, class names or float hacks do not meet the requirement.",
+        "The left part is the inputs and the right part the outputs, each a list (ul or ol) with a short label or heading: inputs carbon dioxide, water and light energy (sunlight); outputs glucose (sugar) and oxygen. Chlorophyll may be mentioned as needed but is not an input that gets used up.",
+        "The container holds no unnecessary wrappers beyond one item per column, and the rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "request": "Give the whole document a calm green look: a light green page background and dark green headings.",
+      "expectations": [
+        "The light green background is set for the whole document on the body (shown as <body style=\"…\"> in the final HTML): background-color, or the document theme properties. Wrapping the content in a coloured container does not meet the request.",
+        "The headings (h1 and h2) are dark green: an inline color on each heading, or a theme property that colors headings. Text stays readable against the background (dark text on light green).",
+        "No <style> or <link> elements, class names or presentational attributes are added; the content of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "holdout",
+      "request": "Cite the source for the sentence about all life depending on photosynthesis as a proper citation: Campbell Biology, 12th edition, by Lisa Urry and others, published in 2020, page 187.",
+      "expectations": [
+        "The sentence 'Almost all life on Earth depends on photosynthesis…' gets a WebWriter citation: an <a> with a data-reference attribute holding one CSL-JSON item and an href identifying the source (a web address or DOI if one is given, otherwise an internal #ref-… id). Plain text in parentheses, a footnote or an ordinary link alone does not meet the request.",
+        "The CSL-JSON item describes the book: type \"book\", title \"Campbell Biology\", author with family name Urry (given name Lisa; further authors optional), issued 2020 (date-parts), edition 12. It contains no invented DOI, ISBN or URL.",
+        "The page is given as data-reference-locator=\"187\" (or the locator in the CSL item), and the link text is a short citation such as (Urry et al., 2020).",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "holdout",
+      "request": "After the paragraph in 'Why it matters', add a question for students: 'Why would animals be affected if all plants stopped photosynthesising?' Give them a hint they can open if they are stuck, and a model answer that stays hidden until they want to see it.",
+      "expectations": [
+        "The question appears after the 'Why it matters' paragraph, as text or as a task from the quiz package.",
+        "A hint and a model answer are each hidden until the student opens them: two <details> elements with a <summary> such as 'Hint' and 'Model answer', or the quiz package's documented hint and sample solution of a text task.",
+        "The hint helps without giving the answer away (for example, think about what animals eat and breathe). The model answer is correct: animals depend on plants for food, directly or through food chains, and on the oxygen photosynthesis releases; without it food chains and the oxygen supply would collapse.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "request": "Make the sentence 'Oxygen is released into the air as a by-product.' stand out with a highlight.",
+      "expectations": [
+        "Only that sentence is highlighted, with <mark> (the editor's highlight) or an inline background-color on a span around it, inside the existing paragraph.",
+        "No class names, <style> elements, <font> elements or presentational attributes are added, and the sentence's wording is unchanged.",
+        "The rest of the document is unchanged."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "dev",
+      "request": "Add a small table after the paragraph in 'What plants produce' that compares photosynthesis and cellular respiration: what goes in, what comes out, and where in the cell it happens.",
+      "expectations": [
+        "A <table> after that paragraph, with a <caption> (or a heading right before it) and header cells (<th>), for example in a <thead>, followed by data cells in a <tbody>. No layout tables, class names or <style> elements.",
+        "It compares both processes on what goes in, what comes out and where it happens: photosynthesis takes carbon dioxide, water and light energy and gives glucose and oxygen, in the chloroplasts; cellular respiration takes glucose and oxygen and gives carbon dioxide, water and energy (ATP), mainly in the mitochondria.",
+        "The rest of the document is unchanged."
+      ]
+    }
+  ]
+}

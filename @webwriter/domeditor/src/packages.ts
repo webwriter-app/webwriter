@@ -251,6 +251,9 @@ export type CompatibleSnippet = PackageMember & {
 }
 
 export const PACKAGE_DOCUMENTATION_MAX_BYTES = 1_000_000
+/** Manifests copy inherited members into every class, so a package with many
+ * widgets on one base class easily exceeds the documentation limit. */
+export const CUSTOM_ELEMENTS_MANIFEST_MAX_BYTES = 8_000_000
 export const PACKAGE_DOCUMENTATION_MAX_LINES = 200
 export const PACKAGE_DOCUMENTATION_MAX_CHARS = 20_000
 
@@ -591,6 +594,16 @@ const packagePath = (path: string) => {
 
 const packageListingPath = (path: string) => path.replace(/^\/|^\.\//, "")
 
+/** The package-relative path of a package's custom elements manifest: its
+ * `customElements` field or `./custom-elements.json` export, as written by
+ * `@webwriter/build document`. */
+export function customElementsManifestPath(manifest?: Pick<WebWriterPackageManifest, "customElements" | "exports">) {
+  const path = typeof manifest?.customElements === "string" && manifest.customElements.trim()
+    ? manifest.customElements.trim()
+    : resolvePackageExport(manifest?.exports?.["./custom-elements.json"])
+  return path ? packageListingPath(path) : undefined
+}
+
 /** Resolves the browser-facing target of a conditional package export. */
 export function resolvePackageExport(target: PackageExportTarget | undefined): string | undefined {
   if(typeof target === "string") return target
@@ -924,6 +937,7 @@ function summaryPackage(summary: NpmSearchPackage): WebWriterPackage {
 export class WebWriterPackageRegistry {
   private readonly packageCache = new Map<string, Promise<WebWriterPackage>>()
   private readonly snippetCache = new Map<string, Promise<string>>()
+  private readonly elementsManifestCache = new Map<string, Promise<unknown>>()
   private readonly documentationCache = new Map<string, {path: string, markdown: string}>()
 
   constructor(
@@ -1062,6 +1076,27 @@ export class WebWriterPackageRegistry {
           : `Package documentation could not be fetched: ${error instanceof Error ? error.message : String(error)}`,
       }
     }
+  }
+
+  /** The parsed custom elements manifest of an exact package version, or
+   * undefined for a package without one. */
+  async readCustomElementsManifest(pkg: Pick<WebWriterPackage, "name" | "version" | "manifest">, signal?: AbortSignal) {
+    const path = customElementsManifestPath(pkg.manifest)
+    if(!path) return undefined
+    const url = packageCdnUrl(pkg.name, pkg.version, path)
+    let request = this.elementsManifestCache.get(url)
+    if(!request) {
+      request = fetchNpmFile(url, {}, this.fetcher).then(async response => {
+        if(response.status === 404) return undefined
+        if(!response.ok) throw new Error(`Custom elements manifest download failed (${response.status})`)
+        return JSON.parse(await boundedResponseText(response, CUSTOM_ELEMENTS_MANIFEST_MAX_BYTES)) as unknown
+      })
+      this.elementsManifestCache.set(url, request)
+      request.catch(() => this.elementsManifestCache.delete(url))
+    }
+    const manifest = await request
+    throwIfAborted(signal)
+    return manifest
   }
 
   /** Downloads a snippet, translated to `locale` (the document language). */

@@ -103,20 +103,6 @@ export const aiChatStyles = css`
       box-shadow: 0 0 0 1px #3977c7;
     }
 
-    .ai-chat-panel[data-cloud-disabled] {
-      border-color: #c8d2df;
-      box-shadow: none;
-      opacity: .55;
-      filter: grayscale(1);
-      cursor: not-allowed;
-    }
-
-    .ai-chat-panel[data-cloud-disabled] .ai-chat-brand-button {
-      color: #3977c7;
-      background: transparent;
-      cursor: not-allowed;
-    }
-
     .ai-chat-panel[hidden] {
       display: none;
     }
@@ -358,6 +344,61 @@ export const aiChatStyles = css`
       text-align: center;
     }
 
+    .ai-chat-empty p {
+      max-width: 22rem;
+      margin: 0 0 0.6rem;
+    }
+
+    .ai-chat-empty:has(.ai-prompt-chips) {
+      align-content: center;
+      gap: 0;
+    }
+
+    .ai-prompt-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.35rem;
+    }
+
+    .ai-chat-messages > .ai-prompt-chips,
+    #ai-stock-prompts .ai-prompt-chips {
+      justify-content: flex-start;
+    }
+
+    .ai-prompt-chip {
+      box-sizing: border-box;
+      max-width: 100%;
+      padding: 0.25rem 0.6rem;
+      border: 1px solid #bdd5ef;
+      border-radius: 999px;
+      color: #163f70;
+      background: #ffffff;
+      font: inherit;
+      font-size: 0.72rem;
+      line-height: 1.3;
+      text-align: start;
+      cursor: pointer;
+    }
+
+    .ai-prompt-chip:hover {
+      background: #eaf3fd;
+    }
+
+    .ai-prompt-chip:focus-visible {
+      outline: 2px solid #3977c7;
+      outline-offset: 1px;
+    }
+
+    .ai-prompt-chips[data-kind="next"] .ai-prompt-chip {
+      border-style: dashed;
+    }
+
+    .ai-composer-prompts[aria-expanded="true"] {
+      color: #1e4f87;
+      background: #e8eef5;
+    }
+
     .ai-chat-message {
       box-sizing: border-box;
       max-width: 85%;
@@ -526,6 +567,19 @@ export const aiChatStyles = css`
       font-size: 0.68rem;
     }
     .ai-chat-working [title] {cursor: help;}
+    .ai-install-progress {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      align-self: stretch;
+    }
+    .ai-install-progress span { flex: 1 1 auto; min-width: 0; }
+    .ai-edit-note {
+      flex: 1 1 100%;
+      color: #64748b;
+      font-size: 0.68rem;
+      text-align: end;
+    }
 
     .ai-prompt-review-actions {
       box-sizing: border-box;

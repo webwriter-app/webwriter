@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import {describe, expect, it, vi} from "vitest"
-import {aiProposalSummary, completeAIConversation, listAIModels, requestsReadOnlyAI} from "./ai-client"
+import {aiNextPrompt, aiProposalSummary, completeAIConversation, listAIModels, normalizeAIToolArguments, requestsReadOnlyAI, withAttachmentFiles} from "./ai-client"
 import {aiTools} from "./ai-tools"
 import {createAIProvider} from "./ai-provider"
 
@@ -83,10 +83,14 @@ describe("OpenAI-compatible AI client", () => {
     expect(body.stream).toBe(true)
     expect(body.messages[0].content).toContain("Prefer a suitable available widget over a static SVG or image")
     expect(body.messages[0].content).toContain("use an automaton widget for an automaton")
-    expect(body.messages[0].content).toContain("Always read the exact package README")
+    expect(body.messages[0].content).toContain("read its package with read_widget_reference")
     expect(body.messages[0].content).toContain("inserting an empty widget does not fulfill")
+    // Learning material becomes interactive without the user asking for widgets.
+    expect(body.messages[0].content).toContain("create it for interactive use in this editor even if widgets are not mentioned")
+    expect(body.messages[0].content).toContain("Do not use blank lines, written answer keys")
     expect(aiTools.map(tool => tool.function.name)).toEqual([
-      "read_editor_capabilities", "read_current_document", "read_current_selection", "inspect_elements", "list_widgets", "read_widget_documentation", "queue_document_change",
+      "read_editor_capabilities", "read_current_document", "read_current_selection", "inspect_elements", "list_widgets",
+      "search_media", "read_widget_reference", "install_widget_packages", "read_widget_documentation", "queue_document_change",
     ])
   })
 
@@ -176,21 +180,82 @@ describe("OpenAI-compatible AI client", () => {
     expect((fetch.mock.calls[0][1] as RequestInit).headers).not.toHaveProperty("Authorization")
   })
 
-  it("uses a backend inference URL without exposing the upstream credential", async () => {
-    const provider = {
-      ...createAIProvider("openai"),
-      managed: "backend" as const,
-      inferenceUrl: "http://localhost:1234/api/inference/providers/openai",
-      credentialStatus: "available" as const,
-    }
-    const fetch = vi.fn().mockResolvedValue(response({data: []}))
+  it("calls Claude directly with its key header and Anthropic's browser opt-in", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({data: [{id: "claude-opus-5-5"}, {id: "claude-sonnet-5-5"}]}))
 
-    await listAIModels(provider, undefined, undefined, fetch)
+    await expect(listAIModels(createAIProvider("claude"), "test-key", undefined, fetch)).resolves.toEqual(["claude-opus-5-5", "claude-sonnet-5-5"])
 
-    expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:1234/api/inference/providers/openai/models",
-      expect.objectContaining({headers: expect.not.objectContaining({Authorization: expect.anything()})}),
-    )
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe("https://api.anthropic.com/v1/models")
+    expect(init.headers).toEqual(expect.objectContaining({
+      "x-api-key": "test-key",
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    }))
+    expect(init.headers).not.toHaveProperty("Authorization")
+    expect(init).toEqual(expect.objectContaining({credentials: "omit", referrerPolicy: "no-referrer"}))
+  })
+
+  it("lists Gemini models by the IDs its chat endpoint expects and reports wrapped errors", async () => {
+    const provider = createAIProvider("gemini")
+    const fetch = vi.fn().mockResolvedValue(response({data: [{id: "models/gemini-flash-latest"}, {id: "models/gemini-pro-latest"}]}))
+
+    await expect(listAIModels(provider, "test-key", undefined, fetch)).resolves.toEqual(["gemini-flash-latest", "gemini-pro-latest"])
+    expect(fetch).toHaveBeenCalledWith("https://generativelanguage.googleapis.com/v1beta/openai/models",
+      expect.objectContaining({headers: expect.objectContaining({Authorization: "Bearer test-key"})}))
+
+    fetch.mockResolvedValue(response([{error: {code: 400, message: "Please pass a valid API key", status: "INVALID_ARGUMENT"}}], 400))
+    await expect(completeAIConversation({provider, model: "gemini-flash-latest", effort: "low", readOnly: true,
+      messages: [{role: "user", content: "Explain only"}], apiKey: "test-key", fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .rejects.toThrow(/^Please pass a valid API key$/)
+  })
+
+  it("retries without reasoning effort when a provider rejects it as an unknown field", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({object: "error", message: {detail: [{type: "extra_forbidden", loc: ["body", "reasoning_effort"], msg: "Extra inputs are not permitted"}]}}, 422))
+      .mockResolvedValueOnce(response({choices: [{message: {content: "Explained."}}]}))
+
+    await expect(completeAIConversation({provider: createAIProvider("mistral"), apiKey: "test-key", model: "mistral-medium-latest",
+      effort: "high", readOnly: true, messages: [{role: "user", content: "Explain only"}], fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .resolves.toBe("Explained.")
+
+    const bodies = fetch.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))
+    expect(fetch.mock.calls[0][0]).toBe("https://api.mistral.ai/v1/chat/completions")
+    expect(bodies[0].reasoning_effort).toBe("high")
+    expect(bodies[1]).not.toHaveProperty("reasoning_effort")
+  })
+
+  it("keeps tools on reasoning models that accept them only without reasoning", async () => {
+    const message = "Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({error: {message, type: "invalid_request_error", param: "reasoning_effort"}}, 400))
+      .mockResolvedValue(response({choices: [{message: {content: "Explained."}}]}))
+
+    // An OpenAI-compatible endpoint other than OpenAI's own, which the editor reaches through chat completions.
+    const provider = {...createAIProvider("custom"), baseUrl: "https://compatible.example/v1", auth: "bearer" as const}
+    await expect(completeAIConversation({provider, apiKey: "test-key", model: "gpt-6-luna",
+      effort: "medium", readOnly: true, messages: [{role: "user", content: "Explain only"}], fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .resolves.toBe("Explained.")
+
+    const bodies = fetch.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))
+    expect(bodies.map(body => body.reasoning_effort)).toEqual(["medium", "none"])
+    expect(bodies.every(body => body.tools?.length)).toBe(true)
+  })
+
+  it("sends OpenAI's own models through the Responses API with tools and reasoning", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({output: [{type: "message", content: [{type: "output_text", text: "Explained."}]}]}))
+    await expect(completeAIConversation({provider: createAIProvider("openai"), apiKey: "test-key", model: "gpt-6-luna",
+      effort: "medium", readOnly: true, messages: [{role: "user", content: "Explain only"}], fetch, toolHandler: vi.fn().mockResolvedValue({})}))
+      .resolves.toBe("Explained.")
+    const [url, init] = fetch.mock.calls[0]
+    expect(String(url)).toMatch(/\/responses$/)
+    expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({model: "gpt-6-luna", store: false, reasoning: {effort: "medium"}, tools: expect.any(Array)})
+  })
+
+  it("refuses to call a keyed provider without the user's key", async () => {
+    const fetch = vi.fn()
+    await expect(listAIModels(createAIProvider("deepseek"), undefined, undefined, fetch)).rejects.toThrow(/^This provider's API key is locked or missing/)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it("executes document tool calls and returns their output to the model", async () => {
@@ -221,7 +286,7 @@ describe("OpenAI-compatible AI client", () => {
     expect(secondBody.messages.find((message: any) => message.role === "assistant")).not.toHaveProperty("reasoning_content")
   })
 
-  it("sends image, text, and binary attachments as compatible content parts", async () => {
+  it("sends image, text and PDF attachments as content parts the provider reads", async () => {
     const provider = {...createAIProvider("ollama"), models: ["vision"], defaultModel: "vision"}
     const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "Done"}}]}))
 
@@ -241,6 +306,7 @@ describe("OpenAI-compatible AI client", () => {
       }],
       toolHandler: vi.fn(),
       fetch,
+      readPdfText: async () => ({text: "Page 1\nThe paper.", pages: 1}),
     })
 
     const body = JSON.parse((fetch.mock.calls[0][1] as RequestInit).body as string)
@@ -248,7 +314,7 @@ describe("OpenAI-compatible AI client", () => {
     expect(content).toEqual(expect.arrayContaining([
       {type: "image_url", image_url: {url: "data:image/png;base64,AQID"}},
       expect.objectContaining({type: "text", text: expect.stringContaining("notes.txt")}),
-      {type: "file", file: {filename: "paper.pdf", file_data: "data:application/pdf;base64,AQID"}},
+      expect.objectContaining({type: "text", text: expect.stringContaining("Text read from the PDF paper.pdf")}),
     ]))
   })
 
@@ -280,7 +346,7 @@ describe("OpenAI-compatible AI client", () => {
       .mockResolvedValueOnce(response({choices: [{message: repair}]}))
       .mockResolvedValueOnce(response({choices: [{message: {tool_calls: [{
         id: "edit", type: "function", function: {name: "queue_document_change", arguments: JSON.stringify({
-          summary: "Add a poem.", operations: [{type: "replace_document", target: "body", html: "<p>A little poem.</p>"}],
+          summary: "Add a poem.", operations: [{type: "replace_document", target: "body", html: "<p>A little poem.</p>", rewrite: true}],
         })},
       }]}}]}))
     const toolHandler = vi.fn(async call => call.name === "queue_document_change"
@@ -304,7 +370,7 @@ describe("OpenAI-compatible AI client", () => {
       .mockResolvedValueOnce(response({choices: [{message: {content: "What style would you like?"}}]}))
       .mockResolvedValueOnce(response({choices: [{message: {tool_calls: [
         {id: "read", function: {name: "read_current_document", arguments: "{}"}},
-        {id: "edit", function: {name: "queue_document_change", arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "replace_document", target: "body", html: "<h1>Hello</h1>"}]})}},
+        {id: "edit", function: {name: "queue_document_change", arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "replace_document", target: "body", html: "<h1>Hello</h1>", rewrite: true}]})}},
       ]}}]}))
     const toolHandler = vi.fn(async call => call.name.startsWith("read_") ? {html: "", target: "body"} : {status: "queued"})
     await expect(completeAIConversation({
@@ -313,7 +379,7 @@ describe("OpenAI-compatible AI client", () => {
     })).resolves.toBe("Queued: Add a heading.")
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(JSON.parse(fetch.mock.calls[1][1].body).messages).toContainEqual(expect.objectContaining({
-      role: "system", content: expect.stringContaining("No document change was queued"),
+      role: "user", content: expect.stringContaining("No document change was queued"),
     }))
   })
 
@@ -329,6 +395,128 @@ describe("OpenAI-compatible AI client", () => {
     expect(item.properties).toHaveProperty("target")
     expect(item.properties).toHaveProperty("html")
     expect(proposal.description).toContain("insert_html(target, position, html)")
+  })
+
+  describe("attached files in a change", () => {
+    const messages = [{role: "user" as const, content: "Use my photo", attachments: [
+      {name: "Fox photo.png", kind: "image" as const, mimeType: "image/png", size: 4, data: "data:image/png;base64,Zm94"},
+      {name: "notes.pdf", kind: "file" as const, mimeType: "application/pdf", size: 4, data: "data:application/pdf;base64,cGRm"},
+    ]}]
+
+    it("puts in the data of files the change names with attachment:", () => {
+      expect(withAttachmentFiles([
+        {type: "insert_html", target: "body", position: "append", html: '<figure><img src="attachment:Fox%20photo.png" alt="A fox"></figure><a href=\'attachment:NOTES.pdf\' download="notes.pdf">Notes</a>'},
+        {type: "set_attributes", target: "img", attributes: {src: "attachment:Fox photo.png", alt: "attachment: a fox"}},
+      ], messages)).toEqual([
+        {type: "insert_html", target: "body", position: "append", html: '<figure><img src="data:image/png;base64,Zm94" alt="A fox"></figure><a href=\'data:application/pdf;base64,cGRm\' download="notes.pdf">Notes</a>'},
+        {type: "set_attributes", target: "img", attributes: {src: "data:image/png;base64,Zm94", alt: "attachment: a fox"}},
+      ])
+    })
+
+    it("names the attached files when a reference matches none", () => {
+      expect(() => withAttachmentFiles([{type: "insert_html", html: '<img src="attachment:cat.png" alt="">'}], messages)).toThrow('Attached files: "Fox photo.png", "notes.pdf"')
+      expect(() => withAttachmentFiles([{type: "insert_html", html: '<img src="attachment:cat.png" alt="">'}], [])).toThrow("No files are attached")
+    })
+
+    it("tells the model each attached image's name", async () => {
+      const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "A fox."}}]}))
+      await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages, readOnly: true, fetch, toolHandler: vi.fn().mockResolvedValue({})})
+      const content = JSON.parse(fetch.mock.calls[0][1].body).messages.find((message: {role: string}) => message.role === "user").content
+      expect(content[1]).toEqual({type: "text", text: '\n\n<attachment name="Fox photo.png" kind="image">'})
+      expect(content[2]).toMatchObject({type: "image_url"})
+    })
+  })
+
+  describe("check round", () => {
+    const tool = (name: string, args: unknown) => response({choices: [{message: {tool_calls: [{id: `${name}-call`, function: {name, arguments: JSON.stringify(args)}}]}}]})
+    const change = {summary: "Rename the slide.", operations: [{type: "replace_html", target: "slide", html: "<section><h2>Eclipses</h2></section>"}]}
+    const lastToolMessage = (init: RequestInit) => JSON.parse(JSON.parse(String(init.body)).messages.at(-1).content)
+    const editor = (findings: string[]) => vi.fn(async (call: {name: string}) => call.name === "check_document_change" ? {status: "checked", findings}
+      : call.name === "queue_document_change" ? {status: "queued"} : {target: "slide", tagName: "section", html: "<section><h2>Tides</h2></section>", truncated: false})
+
+    it("returns the findings once, then queues the change sent again", async () => {
+      let check: any
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(tool("read_current_document", {target: "slide"}))
+        .mockResolvedValueOnce(tool("queue_document_change", change))
+        .mockImplementationOnce(async (_url, init) => {
+          check = lastToolMessage(init)
+          return tool("queue_document_change", change)
+        })
+      const toolHandler = editor(["Removes the heading “Tides”."])
+      const result = await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler})
+      expect(result).toBe("Queued: Rename the slide.")
+      expect(check).toMatchObject({status: "check", findings: ["Removes the heading “Tides”."], next: expect.stringContaining("call queue_document_change again")})
+      expect(check).not.toHaveProperty("review")
+      const queued = toolHandler.mock.calls.filter(([call]) => call.name === "queue_document_change")
+      expect(queued).toHaveLength(1)
+      expect((queued[0][0] as any).arguments.operations).toEqual(change.operations)
+    })
+
+    it("queues a change without findings directly unless the review is on", async () => {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(tool("read_current_document", {target: "slide"}))
+        .mockResolvedValueOnce(tool("queue_document_change", change))
+      const toolHandler = editor([])
+      await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler})).resolves.toBe("Queued: Rename the slide.")
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(toolHandler.mock.calls.map(([call]) => call.name)).toContain("check_document_change")
+    })
+
+    it("asks for one review with the checklist and queues a corrected change without a second check", async () => {
+      let check: any
+      const corrected = {...change, operations: [{type: "insert_html", target: "slide", position: "after", html: "<section><h2>Eclipses</h2></section>"}]}
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(tool("read_current_document", {target: "slide"}))
+        .mockResolvedValueOnce(tool("queue_document_change", change))
+        .mockImplementationOnce(async (_url, init) => {
+          check = lastToolMessage(init)
+          return tool("queue_document_change", corrected)
+        })
+      const toolHandler = editor([])
+      await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler, review: true}))
+        .resolves.toBe("Queued: Rename the slide.")
+      expect(check).toMatchObject({status: "check", review: expect.arrayContaining([expect.stringContaining("answer keys")])})
+      expect(check).not.toHaveProperty("findings")
+      expect(toolHandler.mock.calls.filter(([call]) => call.name === "check_document_change")).toHaveLength(1)
+      const queued = toolHandler.mock.calls.filter(([call]) => call.name === "queue_document_change")
+      expect((queued[0][0] as any).arguments.operations).toEqual(corrected.operations)
+    })
+
+    it("reminds a model that answers in chat after the check to queue the change", async () => {
+      let reminder = ""
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(tool("read_current_document", {target: "slide"}))
+        .mockResolvedValueOnce(tool("queue_document_change", change))
+        .mockResolvedValueOnce(response({choices: [{message: {content: "The change looks right."}}]}))
+        .mockImplementationOnce(async (_url, init) => {
+          reminder = JSON.parse(String(init.body)).messages.at(-1).content
+          return tool("queue_document_change", change)
+        })
+      const toolHandler = editor(["Removes the heading “Tides”."])
+      await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler})).resolves.toBe("Queued: Rename the slide.")
+      expect(reminder).toContain("The checked change is not queued yet")
+    })
+
+    it("returns the editor's refusal of an invalid change as an error, before any check round", async () => {
+      let answer: any
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(tool("read_current_document", {target: "slide"}))
+        .mockResolvedValueOnce(tool("queue_document_change", change))
+        .mockImplementationOnce(async (_url, init) => {
+          answer = lastToolMessage(init)
+          return tool("queue_document_change", change)
+        })
+      const toolHandler = vi.fn(async (call: {name: string}) => {
+        if(call.name === "check_document_change") {
+          if(!answer) throw new Error("Operations overlap")
+          return {status: "checked", findings: []}
+        }
+        return call.name === "queue_document_change" ? {status: "queued"} : {target: "slide", html: "", truncated: false}
+      })
+      await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler})).resolves.toBe("Queued: Rename the slide.")
+      expect(answer).toMatchObject({status: "error", message: "Operations overlap"})
+    })
   })
 
   it.each([
@@ -364,7 +552,7 @@ describe("OpenAI-compatible AI client", () => {
 
   it("does not count a failed or unread proposal as success", async () => {
     const fetch = vi.fn().mockImplementation(async () => response({choices: [{message: {tool_calls: [
-      {id: "edit", function: {name: "queue_document_change", arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "replace_document", target: "body", html: "<h1>Hello</h1>"}]})}},
+      {id: "edit", function: {name: "queue_document_change", arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "replace_document", target: "body", html: "<h1>Hello</h1>", rewrite: true}]})}},
     ]}}]}))
     const toolHandler = vi.fn()
     await expect(completeAIConversation({
@@ -447,4 +635,112 @@ describe("OpenAI-compatible AI client", () => {
     expect(requestsReadOnlyAI("Improve the introduction but don't change the title.")).toBe(false)
     expect(requestsReadOnlyAI("Restyle this without changing the content.")).toBe(false)
   })
+
+  it("repairs array arguments that a model sent as JSON text", () => {
+    const operations = [{type: "insert_html", target: "t/1", position: "append", html: `<p>Say "hi" \\ [now]</p>`}]
+    const text = JSON.stringify(operations)
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "Add it.", operations: text}).operations).toEqual(operations)
+    // Stray closing brackets after a complete array are tolerated, nothing else is.
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "Add it.", operations: `${text}}]`}).operations).toEqual(operations)
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "Add it.", operations: `${text} trailing`}).operations).toBe(`${text} trailing`)
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "[not an array]", operations: "[{broken"}).summary).toBe("[not an array]")
+    expect(normalizeAIToolArguments("inspect_elements", {targets: "[\"a\",\"b\"]"}).targets).toEqual(["a", "b"])
+  })
+
+  it("ties package installs to the turn and requires fresh reads after the editor reloads", async () => {
+    const call = (id: string, name: string, args: Record<string, unknown>) => response({choices: [{message: {content: null,
+      tool_calls: [{id, type: "function", function: {name, arguments: JSON.stringify(args)}}]}}]})
+    const queue = (target: string) => ({summary: "Add a simulation.", operations: [{type: "insert_html", target, position: "append", html: "<p>Sim</p>"}]})
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(call("c1", "read_current_document", {}))
+      .mockResolvedValueOnce(call("c2", "install_widget_packages", {packages: [{packageName: "@webwriter/simulation"}]}))
+      .mockResolvedValueOnce(call("c3", "queue_document_change", queue("before/1")))
+      .mockResolvedValueOnce(call("c4", "read_current_document", {}))
+      .mockResolvedValueOnce(call("c5", "queue_document_change", queue("after/1")))
+    let reads = 0
+    const toolHandler = vi.fn(async (tool: {name: string}) => tool.name === "read_current_document"
+      ? {target: ++reads === 1 ? "before/1" : "after/1", tagName: "body", html: "<p></p>"}
+      : tool.name === "install_widget_packages" ? {status: "installed"} : tool.name === "queue_document_change" ? {status: "queued"} : {})
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", fetch, toolHandler,
+      messages: [{role: "user", content: "Make a worksheet"}]})).resolves.toBe("Queued: Add a simulation.")
+    const calls = toolHandler.mock.calls.map(([tool]) => tool as {id: string, name: string, arguments: {operations?: {target: string}[]}})
+    const installCall = calls.find(tool => tool.name === "install_widget_packages")!
+    const queued = calls.filter(tool => tool.name === "queue_document_change")
+    // The install and the proposal share the turn's ID prefix.
+    expect(installCall.id.split("/")[0]).toBe(queued[0].id.split("/")[0])
+    // The proposal with a pre-install target never reached the editor.
+    expect(queued.map(tool => tool.arguments.operations![0].target)).toEqual(["after/1"])
+    const repair = JSON.parse(fetch.mock.calls[3][1].body).messages.at(-1)
+    expect(repair).toMatchObject({role: "tool", content: expect.stringContaining("has not been completely read")})
+  })
+
+  it("does not install packages in an explicitly read-only turn", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({choices: [{message: {content: null, tool_calls: [{id: "c1", type: "function",
+        function: {name: "install_widget_packages", arguments: JSON.stringify({packages: [{packageName: "@webwriter/simulation"}]})}}]}}]}))
+      .mockResolvedValueOnce(response({choices: [{message: {content: "Explained."}}]}))
+    const toolHandler = vi.fn().mockResolvedValue({})
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", readOnly: true, fetch, toolHandler,
+      messages: [{role: "user", content: "Explain only"}]})).resolves.toBe("Explained.")
+    expect(toolHandler.mock.calls.map(([tool]) => (tool as {name: string}).name)).toEqual(["read_editor_capabilities"])
+    expect(JSON.parse(fetch.mock.calls[0][1].body).tools.map((tool: {function: {name: string}}) => tool.function.name)).not.toContain("install_widget_packages")
+  })
+})
+
+it("keeps a suggested next prompt as one plain line and drops unusable ones", () => {
+  expect(aiNextPrompt("  Add a quiz\n on the terms ")).toBe("Add a quiz on the terms")
+  for(const value of [undefined, 3, "", "ok", "Use <b>bold</b>", "Run `code`", "x".repeat(201)]) expect(aiNextPrompt(value)).toBeUndefined()
+})
+
+describe("whole-document rewrites and PDFs", () => {
+  it("refuses a whole-document rewrite the model has not confirmed", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({choices: [{message: {tool_calls: [
+        {id: "read", function: {name: "read_current_document", arguments: "{}"}},
+        {id: "edit", function: {name: "queue_document_change", arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "replace_document", target: "body", html: "<h1>Hello</h1>"}]})}},
+      ]}}]}))
+      .mockResolvedValueOnce(response({choices: [{message: {tool_calls: [
+        {id: "edit-2", function: {name: "queue_document_change", arguments: JSON.stringify({summary: "Add a heading", operations: [{type: "insert_html", target: "body", position: "prepend", html: "<h1>Hello</h1>"}]})}},
+      ]}}]}))
+    const toolHandler = vi.fn(async (call: {name: string}) => call.name.startsWith("read_") ? {html: "<p>Keep</p>", target: "body"} : {status: "queued"})
+    await expect(completeAIConversation({provider: {...createAIProvider("ollama"), customInstructions: ""}, model: "test", effort: "low",
+      messages: [{role: "user", content: "Add a heading"}], toolHandler, fetch})).resolves.toBe("Queued: Add a heading.")
+    expect(JSON.parse(fetch.mock.calls[1][1].body).messages).toContainEqual(expect.objectContaining({role: "tool", content: expect.stringContaining("replace_document rewrites the whole document")}))
+    expect(toolHandler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
+  })
+
+  const pdf = {id: "a", name: "worksheet.pdf", mimeType: "application/pdf", size: 4, kind: "file" as const, data: "data:application/pdf;base64,JVBERg=="}
+
+  it("sends a PDF's text to providers that cannot read PDFs", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "Explained."}}]}))
+    const readPdfText = vi.fn().mockResolvedValue({text: "Page 1\nWork out 10% of 250.", pages: 1})
+    await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", readOnly: true, fetch, toolHandler: vi.fn().mockResolvedValue({}),
+      readPdfText, messages: [{role: "user", content: "Explain only", attachments: [pdf]}]})
+    expect(readPdfText).toHaveBeenCalledWith(pdf.data, expect.any(AbortSignal))
+    const parts = JSON.parse(fetch.mock.calls[0][1].body).messages.find((message: {role: string}) => message.role === "user").content
+    expect(parts).toContainEqual({type: "text", text: expect.stringContaining("Text read from the PDF worksheet.pdf (1 page")})
+    expect(JSON.stringify(parts)).not.toContain("JVBERg==")
+  })
+
+  it("says so when a PDF has no text, and gives OpenAI the PDF itself", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "Explained."}}]}))
+    await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", readOnly: true, fetch, toolHandler: vi.fn().mockResolvedValue({}),
+      readPdfText: vi.fn().mockResolvedValue({text: " ", pages: 2}), messages: [{role: "user", content: "Explain only", attachments: [{...pdf, name: "scan.pdf"}]}]})
+    expect(fetch.mock.calls[0][1].body).toContain("has no text that could be read")
+    const openai = vi.fn().mockResolvedValue(response({output: [{type: "message", content: [{type: "output_text", text: "Explained."}]}]}))
+    const readPdfText = vi.fn()
+    await completeAIConversation({provider: createAIProvider("openai"), apiKey: "key", model: "gpt-6-luna", effort: "low", readOnly: true, fetch: openai, toolHandler: vi.fn().mockResolvedValue({}),
+      readPdfText, messages: [{role: "user", content: "Explain only", attachments: [{...pdf, name: "openai.pdf"}]}]})
+    expect(readPdfText).not.toHaveBeenCalled()
+    expect(openai.mock.calls[0][1].body).toContain("input_file")
+  })
+})
+
+it("recognizes German requests for an explanation only, but not German editing requests", () => {
+  for(const prompt of ["Bitte nur erklären, nichts ändern.", "Erkläre mir nur, was die Aorta ist.", "Was bedeutet das? Ohne etwas zu ändern.", "Ändere nichts, ich will nur verstehen.", "Keine Änderungen bitte, nur eine Erklärung."]) {
+    expect(requestsReadOnlyAI(prompt), prompt).toBe(true)
+  }
+  for(const prompt of ["Erkläre die Photosynthese in einem neuen Absatz.", "Ändere die Überschrift.", "Füge eine Tabelle hinzu, damit sich nichts verschiebt."]) {
+    expect(requestsReadOnlyAI(prompt), prompt).toBe(false)
+  }
 })

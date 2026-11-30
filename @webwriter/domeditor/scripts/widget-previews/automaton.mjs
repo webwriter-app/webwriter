@@ -2,8 +2,12 @@
 const node = label => `element => element.localName === "ww-node" && element.textContent.trim() === ${JSON.stringify(label)}`
 const tooltipButton = label => `element => element.localName === "sl-button" && element.closest("sl-tooltip")?.content === ${JSON.stringify(label)}`
 
-export default {
+// Right-to-left languages set the widget's direction, as an author would; the runner sets only the language.
+const rightToLeft = lang => ["ar", "fa", "ur"].includes(lang)
+
+export default ({lang}) => ({
   package: "@webwriter/automaton", version: "4.1.1", snippet: "snippets/nfa-simple.html", tag: "webwriter-automaton",
+  markup: html => rightToLeft(lang) ? html.replace(/<webwriter-automaton\b/, '<webwriter-automaton dir="rtl"') : html,
   // A square widget keeps its whole interface inside the card at a legible scale.
   width: 425, style: "webwriter-automaton {height: 360px}",
   async edit({at, mouse, locate}) {
@@ -38,4 +42,4 @@ export default {
     }
     await at(4300); await mouse.move(start.x + 30, start.y + 45, 450)
   },
-}
+})

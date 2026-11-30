@@ -1,0 +1,46 @@
+{
+  "package": "epidemic-sim",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "For my Year 10 biology class I want students to investigate how isolating sick people flattens the curve of a flu-like illness in a town of about 400 people. People catch it and only become contagious two days later, then stay contagious for about a week. Students should be able to switch isolation on and off and change how many of the infected get isolated and for how long. Everything else should stay fixed so the comparison is fair.",
+      "expectations": [
+        "(a) The page contains exactly one <webwriter-epidemic-sim>. Other teaching text around it is allowed.",
+        "(a) The model has a non-contagious latent phase: model-type=\"seir\", or \"seird\". If model-type is sir, sirs or sird, or missing (the default is sir), the attempt is wrong.",
+        "(a) incubation-duration=\"48\" (2 days × 24 frames). The value is in frames, so \"2\" is wrong. 48 is not on the step grid, but the value is kept because learners do not control it.",
+        "(a) recovery-duration is about one week in frames: 168, with 144–192 (6–8 days) acceptable. A value given in days, such as \"7\", is wrong.",
+        "(a) population=\"400\".",
+        "(a) Learners can switch isolation on and off: allow-quarantine-enabled-control is present (bare or =\"\").",
+        "(a) Learners can change the share isolated and the length of isolation: allow-quarantine-probability-control and allow-quarantine-duration-control are both present.",
+        "(a) Everything else stays fixed: there is no other allow-…-control attribute (model type, incubation, recovery, population, speed, radius, infection probability, simulation duration, hotspots or communities).",
+        "(b) quarantine-enabled may be present (bare) or absent, because learners have the switch either way. A boolean attribute is on whenever it is present, even with the value \"false\", so a feature meant to be off must be absent and never written =\"false\".",
+        "(b) Any starting values for the learner-controlled sliders lie on the slider grid. quarantine-duration, if set, is a multiple of 30 from 30 to 2400. quarantine-probability, if set, is a decimal from 0.01 to 1. All numbers are plain decimals.",
+        "(b) simulation-duration is raised from the default 1440 (60 days), preferably to the maximum 8544, so that flattened, longer waves are not cut off.",
+        "(a) Any text on the page matches the configuration and the widget. It describes 2 days of exposure without being contagious followed by about 7 contagious days, and in seir isolation time counts from exposure. It asks learners only for settings the controls can reach: isolation length in 1.25-day steps (1.25, 2.5, 3.75 … days) and isolation share from 1 % to 100 % (0 % is not possible)."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Build a simulation for my geography lesson on how crowded places spread a disease through a town. Put three gathering places on the map, already switched on: one big market in the middle and two smaller schools in opposite corners. Deaths should be counted, with about 3% of the sick dying, and the illness should last 10 days. Students should be able to change how often people go to the gathering places and how long they stay, and to turn the gathering places off to compare.",
+      "expectations": [
+        "(a) The page contains exactly one <webwriter-epidemic-sim>, and deaths are counted: model-type=\"sird\" (or \"seird\").",
+        "(a) mortality-probability=\"0.03\".",
+        "(a) The illness lasts 10 days: recovery-duration=\"240\" (10 × 24 frames). With seird, either recovery-duration=\"240\" or incubation-duration + recovery-duration = 240 is acceptable. A value given in days, such as \"10\", is wrong.",
+        "(a) The gathering places are switched on at the start: hotspots-enabled is present (bare or =\"\").",
+        "(a) Learners can change how often people visit, how long they stay, and turn the places off: allow-hotspot-visit-probability-control, allow-hotspot-stay-duration-control and allow-hotspots-enabled-control are all present.",
+        "(b) There is a direct child <script type=\"application/json\" slot=\"data\"> holding valid JSON with \"version\": 1 and a \"hotspots\" array of exactly 3 objects. Each object has a numeric \"id\", unique among the three, and a \"rect\" object with numeric x, y, width and height in map units.",
+        "(b) Each rect lies inside the 600 × 360 map (x ≥ 0, y ≥ 0, x + width ≤ 600, y + height ≤ 360), with sides from 30 to 130. The widget clamps values outside this range, which would move or resize a place.",
+        "(a) Exactly one hotspot is the market. Its center is near the map center (center x roughly 240–360, center y roughly 130–230), and it is clearly larger than each of the other two.",
+        "(a) The other two hotspots are the schools. Each is smaller than the market, and they sit in opposite corners. Either one has x + width ≤ 150 and y + height ≤ 120 while the other has x ≥ 450 and y ≥ 240, or one has x ≥ 450 and y + height ≤ 120 while the other has x + width ≤ 150 and y ≥ 240.",
+        "(b) quarantine-enabled is absent. With quarantine on, people move only up to x = 436, so a school in a right-hand corner would be pushed out of its corner.",
+        "(b) communities-enabled is absent. Communities limit each hotspot to the people of its own cell, so the market would no longer serve the whole town.",
+        "(b) No snapshots are authored: the \"snapshots\" key is absent or an empty array.",
+        "(b) Starting values for the learner-controlled sliders, if set, lie on their grid. hotspot-stay-duration is a multiple of 30 from 30 to 1800, and hotspot-visit-probability is a decimal from 0.001 to 0.2. A boolean attribute is on whenever it is present, so no feature meant to be off is written =\"false\".",
+        "(b) simulation-duration is raised from the default 1440 (60 days), preferably to 8544, so that the slower runs with gathering places off can finish.",
+        "(a) Any text on the page describes the setup correctly: 10-day illness, about 3 % deaths, a Dead curve, and the map labels H1–H3 in array order."
+      ]
+    }
+  ]
+}

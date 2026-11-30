@@ -18,6 +18,7 @@ import {adoptStylesheet, authoredClassValue, createStylesheet} from "../utility"
 import {elementAttributeEditability, isUnsafeElementAttributeValue, setElementAttributeValue} from "../element-attributes"
 
 import {isInsideEditorOnlyNode} from "../editor-artifacts"
+import {isDerivedCardElement} from "../document-card"
 import {trackPresentationStyles} from "../presentation-state.js"
 const textContentElements = new Set(["script", "style", "title", "noscript", "template"])
 
@@ -324,7 +325,8 @@ export class HeadFeature extends EditorFeature {
   }
 
   private authoredElements() {
-    return Array.from(document.head.children).filter(element => !isEditorOnly(element))
+    // The card's pictures and miniature are written anew on every save (document-card.ts), not edited here.
+    return Array.from(document.head.children).filter(element => !isEditorOnly(element) && !isDerivedCardElement(element))
   }
 
   private elementId(element: Element) {

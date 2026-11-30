@@ -28,6 +28,65 @@ const aiElementTarget = (editor: DOMEditor, selector: string) => (
   editor.getActionHandler("inspectAIElements")({type: "inspectAIElements", selector}) as {elements: {target: string}[]}
 ).elements[0].target
 
+describe("the AI's view of the selection", () => {
+  it("names selected text in the capabilities overview and nothing for a caret", async () => {
+    await withAIEditor("<h2>Heart</h2><p>The heart has four chambers. Special cells start each beat.</p>", editor => {
+      const state = editor.features.state.actions
+      const text = document.querySelector("p")!.firstChild as Text
+      const start = text.data.indexOf("Special")
+      document.getSelection()!.setBaseAndExtent(text, start, text, text.data.length)
+      expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities"})).toMatchObject({selectedText: {text: "Special cells start each beat.", note: expect.stringContaining("read_current_selection")}})
+      document.getSelection()!.collapse(text, 3)
+      expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities"})).not.toHaveProperty("selectedText")
+    })
+  })
+})
+
+describe("checking AI operations before they are queued", () => {
+  it("validates like a preview, reports what the change removes and leaves the document untouched", async () => {
+    await withAIEditor('<section class="ww-slide"><h2>Tides</h2><p>The Moon pulls.</p></section><p>Summary</p>', editor => {
+      const state = editor.features.state.actions
+      const slide = aiElementTarget(editor, "section")
+      const before = editor.toHTML(true)
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "replace_html", target: slide, html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
+        .toEqual({status: "checked", findings: ["Removes the heading “Tides”."]})
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "insert_html", target: slide, position: "after", html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
+        .toEqual({status: "checked", findings: []})
+      expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [
+        {type: "remove", target: slide}, {type: "set_text", target: aiElementTarget(editor, "section p"), text: "Gone"},
+      ]})).toThrow("Operations overlap")
+      expect(editor.toHTML(true)).toBe(before)
+      expect(editor.isEditingLocked).toBe(false)
+      // The checked target IDs still work for the preview that follows.
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "after-check", summary: "Add a slide", operations: [{type: "insert_html", target: slide, position: "after", html: "<p>Eclipses</p>"}]}))
+        .toMatchObject({status: "previewing"})
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "after-check"})
+    })
+  })
+
+  it("reports changes outside the selected text that the turn read", async () => {
+    await withAIEditor("<h2>Heart</h2><p>The heart has four chambers. Special cells start each beat.</p>", editor => {
+      const state = editor.features.state.actions
+      const text = document.querySelector("p")!.firstChild as Text
+      const start = text.data.indexOf("Special")
+      document.getSelection()!.setBaseAndExtent(text, start, text, text.data.length)
+      const {selectionId} = state.readAISelection({type: "readAISelection"}) as {selectionId: string}
+      const paragraph = aiElementTarget(editor, "p"), heading = aiElementTarget(editor, "h2")
+      const operations: AIChangeOperation[] = [
+        {type: "replace_html", target: paragraph, html: "<p>The heart is a pump. Some cells give each beat its signal.</p>"},
+        {type: "set_text", target: heading, text: "The heart"},
+      ]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations, selectionIds: [selectionId]}).findings).toEqual([
+        "Renames the heading “Heart” to “The heart”.",
+        expect.stringContaining("Changes the text around the selected text in <p>"),
+        "Changes <h2> “Heart”, which lies outside the selected text.",
+      ])
+      // Without a selection read in this turn, the request is not about one.
+      expect(state.checkAIOperations({type: "checkAIOperations", operations}).findings).toEqual(["Renames the heading “Heart” to “The heart”."])
+    })
+  })
+})
+
 describe("document state operation boundaries", () => {
   it.each(["document", "selection", "operations"])("preserves another owner's editing lock when a %s preview is rejected", async scope => {
     await withAIEditor("<p>Before</p><aside>Keep</aside>", editor => {
@@ -485,6 +544,8 @@ describe("Focused AI proposals", () => {
           if(call.name === "read_editor_capabilities") return state.readAIEditorCapabilities({type: "readAIEditorCapabilities"})
           if(call.name === "inspect_elements") return state.inspectAIElements({...call.arguments, type: "inspectAIElements"})
           if(call.name === "list_widgets") return {members: [], total: 0}
+          // The client checks each change first; the check refuses the invalid one as the preview would.
+          if(call.name === "check_document_change") return state.checkAIOperations({type: "checkAIOperations", operations: call.arguments.operations as AIChangeOperation[]})
           if(call.name !== "queue_document_change") throw new Error("Unexpected tool")
           const result = state.previewAIOperations({type: "previewAIOperations", editId: call.id, summary: call.arguments.summary as string, operations: call.arguments.operations as AIChangeOperation[]})
           expect(result.status).toBe("previewing")
@@ -627,7 +688,7 @@ describe("StateFeature", () => {
       const oldest = state.readAIDocument({type: "readAIDocument"}).target
       let newest = oldest
       for(let index = 0; index < 1000; index++) newest = state.readAIDocument({type: "readAIDocument"}).target
-      expect(() => state.readAIDocument({type: "readAIDocument", target: oldest})).toThrow("target changed")
+      expect(() => state.readAIDocument({type: "readAIDocument", target: oldest})).toThrow("Unknown target")
       expect(state.readAIDocument({type: "readAIDocument", target: newest})).toMatchObject({html: "<p>Keep</p>"})
       expect(editor.toHTML(true)).toBe("<p>Keep</p>")
     })
@@ -760,7 +821,7 @@ describe("StateFeature", () => {
         : kind === "text" ? [{type: "set_text", target: widget, text: "New"}]
         : [{type: "insert_html", target: widget, position: "prepend", html: "<p>New</p>"}]
       const before = editor.toHTML(true)
-      expect(() => editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "widget-guard", summary: "Invalid", operations})).toThrow(kind === "prepend" ? "atomic" : kind === "text" ? "text-only" : "README")
+      expect(() => editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "widget-guard", summary: "Invalid", operations})).toThrow(kind === "prepend" ? "atomic" : kind === "text" ? "text-only" : "read_widget_reference")
       expect(editor.toHTML(true)).toBe(before)
       expect(editor.isEditingLocked).toBe(false)
     })
@@ -928,17 +989,20 @@ describe("StateFeature", () => {
 
   it("reads paginated DOM targets without losing valid elements, comments, or authored attributes", () => {
     document.body.innerHTML = '<hgroup><h1>Title</h1></hgroup><!--keep--><dialog open><p>Body</p></dialog>'
+    document.documentElement.lang = "en-GB"
     const editor = new DOMEditor()
     const read = editor.getActionHandler("readAIDocument")
     const first = read({type: "readAIDocument", limit: 12}) as any
     const second = read({type: "readAIDocument", offset: first.nextOffset}) as any
     expect(first.truncated).toBe(true)
-    expect(first).toMatchObject({nodeType: Node.ELEMENT_NODE, tagName: "body", htmlScope: "contents"})
+    expect(first).toMatchObject({nodeType: Node.ELEMENT_NODE, tagName: "body", htmlScope: "contents", language: "en-GB"})
     expect(first.html + second.html).toBe(editor.toHTML(true))
     const outline = read({type: "readAIDocument", mode: "outline", limit: 1}) as any
     expect(outline.nodes[0].tagName).toBe("hgroup")
     expect(read({type: "readAIDocument", target: outline.nodes[0].target})).toMatchObject({html: '<hgroup><h1 id="title">Title</h1></hgroup>', truncated: false, tagName: "hgroup", htmlScope: "node"})
     expect(() => read({type: "readAIDocument", offset: -1})).toThrow()
+    document.documentElement.removeAttribute("lang")
+    expect(read({type: "readAIDocument"})).not.toHaveProperty("language")
     editor.destroy()
   })
 
@@ -1693,5 +1757,96 @@ it("rejects combining a nested move and layout conversion", async () => {
       ],
     })).toThrow(/overlap/)
     expect(editor.toHTML(true)).toBe(before)
+  })
+})
+
+describe("AI proposals stay within what authors can set", () => {
+  const bodyTarget = (editor: DOMEditor) => (editor.features.state.actions.readAIDocument({type: "readAIDocument"}) as {target: string}).target
+
+  it("offers the authoring guide in the capabilities overview", async () => {
+    await withAIEditor("<p>Text</p>", editor => {
+      const overview = editor.getActionHandler("readAIEditorCapabilities")({type: "readAIEditorCapabilities"}) as {authoring: {links: string[], elements: string[]}}
+      expect(overview.authoring.links.join("\n")).toContain("ww-popup")
+      expect(overview.authoring.elements.join("\n")).toContain("<details>")
+    })
+  })
+
+  it("inserts a popup in the shape the Popup control makes", async () => {
+    await withAIEditor("<p>Plants make sugar.</p>", editor => {
+      const state = editor.features.state.actions
+      state.previewAIOperations({type: "previewAIOperations", editId: "popup", summary: "Explain a term", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
+        html: `<p>It is called <span class="ww-popup"><button type="button" popovertarget="popup-ps" style="anchor-name: --popup-ps">photosynthesis</button></span>.</p><div class="ww-popup-content" id="popup-ps" role="dialog" popover="auto" style="position-anchor: --popup-ps"><p>Making sugar from light.</p></div>`}]})
+      expect(document.querySelector(".ww-popup button[popovertarget='popup-ps']")?.textContent).toBe("photosynthesis")
+      expect(document.querySelector("#popup-ps[popover]")).not.toBeNull()
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "popup"})
+    })
+  })
+
+  it("sends back invented classes and properties but keeps what the document uses", async () => {
+    await withAIEditor(`<aside class="note" style="--accent: teal">Old</aside><p>Text</p>`, editor => {
+      const state = editor.features.state.actions
+      const before = editor.toHTML(true)
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "class", summary: "Add a note", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
+        html: `<p class="callout" style="font-variant: small-caps">New</p>`}]})).toThrow(/class="callout"[\s\S]*style "font-variant"/)
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "styles", summary: "Color it", operations: [
+        {type: "set_styles", target: aiElementTarget(editor, "p"), styles: {"--brand": "red"}}]})).toThrow(/style "--brand"/)
+      expect(editor.toHTML(true)).toBe(before)
+      state.previewAIOperations({type: "previewAIOperations", editId: "kept", summary: "Add a note", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
+        html: `<aside class="note ww-float-right" style="--accent: teal; border: 1px solid">New</aside>`}]})
+      expect(document.querySelectorAll("aside.note")).toHaveLength(2)
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "kept"})
+    })
+  })
+})
+
+describe("AI document reads", () => {
+  it("reads the whole body for an empty target or BODY, and explains an unknown target", async () => {
+    await withAIEditor("<p>Text</p>", editor => {
+      const state = editor.features.state.actions
+      for(const target of ["", "BODY", "body"]) {
+        expect(state.readAIDocument({type: "readAIDocument", target})).toMatchObject({tagName: "body", html: "<p>Text</p>"})
+      }
+      expect(() => state.readAIDocument({type: "readAIDocument", target: "made-up"})).toThrow(/Unknown target "made-up".*omit target/)
+    })
+  })
+})
+
+describe("AI proposal feedback", () => {
+  const bodyTarget = (editor: DOMEditor) => (editor.features.state.actions.readAIDocument({type: "readAIDocument"}) as {target: string}).target
+
+  it("names what the active-content filter removes and keeps blocks out of paragraphs", async () => {
+    await withAIEditor("<p id=\"lines\">One<br>Two</p>", editor => {
+      const state = editor.features.state.actions
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "active", summary: "Add", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
+        html: `<nav contenteditable="false"><a href="#lines" onclick="go()">Go</a></nav>`}]})).toThrow(/contenteditable on <nav>, onclick on <a>/)
+      const paragraph = aiElementTarget(editor, "#lines")
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "block", summary: "List", operations: [{type: "insert_html", target: paragraph, position: "append",
+        html: "<ol><li>Three</li></ol>"}]})).toThrow(/<ol> cannot go inside <p>.*replace_html/)
+    })
+  })
+
+  it("explains overlapping operations and accepts a change of the body's styles", async () => {
+    await withAIEditor("<section><p>Text</p></section>", editor => {
+      const state = editor.features.state.actions
+      const section = aiElementTarget(editor, "section"), paragraph = aiElementTarget(editor, "p")
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "overlap", summary: "Edit", operations: [
+        {type: "replace_html", target: section, html: "<section><p>New</p></section>"}, {type: "set_text", target: paragraph, text: "Other"}]})).toThrow(/targets <p>, which an earlier operation/)
+      state.previewAIOperations({type: "previewAIOperations", editId: "theme", summary: "Color the page", operations: [{type: "set_styles", target: bodyTarget(editor), styles: {"background-color": "#eef6ff"}}]})
+      expect(document.body.style.backgroundColor).not.toBe("")
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "theme"})
+    })
+  })
+})
+
+describe("AI formulas", () => {
+  it("inserts MathML content even where the parser keeps it in the HTML namespace", async () => {
+    await withAIEditor("<p>Area</p>", editor => {
+      const state = editor.features.state.actions
+      const body = (state.readAIDocument({type: "readAIDocument"}) as {target: string}).target
+      state.previewAIOperations({type: "previewAIOperations", editId: "formula", summary: "Add a formula", operations: [{type: "insert_html", target: body, position: "append",
+        html: `<p><math display="block"><mrow><mi>A</mi><mo>=</mo><mfrac><mrow><mi>a</mi><mi>h</mi></mrow><mn>2</mn></mfrac></mrow></math></p>`}]})
+      expect(document.querySelector("math mfrac mn")?.textContent).toBe("2")
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "formula"})
+    })
   })
 })

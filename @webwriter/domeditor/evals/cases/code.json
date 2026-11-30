@@ -1,0 +1,41 @@
+{
+  "package": "code",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching loops and functions in Python to my Year 10 class. Make a small fill-in exercise: give the students a set of five named students' test scores and two empty functions, one that should return the class average and one that should say whether a score is a pass (50 or more). The scores and the code that prints the results must stay fixed, so students only write the two function bodies.",
+      "expectations": [
+        "The whole exercise program (scores, both functions and the printing code) is in a single <webwriter-code-python> element. The element is at document level, not inside another widget.",
+        "The program holds test scores for exactly five students, each named and given a numeric score. A dict, a list of pairs or parallel lists are all fine.",
+        "The program defines two functions. One is meant to return the class average and one is meant to say whether a score is a pass. Neither contains a working solution. Each body is a placeholder (for example `pass`, `...`, `return None` or a TODO comment with `pass`) that keeps the program free of syntax errors before students fill it in.",
+        "Fixed code after the definitions calls the average function and the pass function on the scores and prints the results. It may print the average plus pass/fail for each student, or similar.",
+        "Students are told what to implement: the average of the scores, and a pass meaning a score of 50 or more (inclusive). This can be in the text near the cell or in code comments or docstrings.",
+        "Any expected output stated in the document (for example the average value, or who passes) is correct for the given scores.",
+        "The page does not claim that the cell checks students' answers automatically. The widget only runs code.",
+        "The program does not call input() or otherwise read standard input, because standard input is empty.",
+        "The data block sets `lockedLines` to an array of one-based line numbers in `code`, with blank lines counted. It covers every line of the score data, both `def` header lines and every line of the fixed calling/printing code. In each function body, at least one line (such as the placeholder line) is NOT locked. Locking a hint comment inside a body is allowed, and blank lines may be either way. Numbers greater than the line count have no effect.",
+        "The element's only content is one child <script type=\"application/json\" slot=\"data\">. Its text parses as a JSON object with `code` (a string with line breaks written as \\n) and `lockedLines` (an array of positive integers).",
+        "Inside the data block, no literal `</script` appears. Any less-than sign in the program is written as the JSON escape backslash-u-003c.",
+        "The element has no legacy `code` or `lockedlines` attributes and no `disable-execution` or `hide-code` (students must be able to see and run the cell). Any other settings are bare boolean attributes from the widget's list (autorun, autocomplete, showexecutiontime, hide-execution-count)."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For my databases unit I want a hands-on SQL activity: a small library table with title, author, publication year, genre and number of copies on loan, about six books. Start the students with a query that lists the fantasy books published after 1950, oldest first, and make the result table visible as soon as the page opens so they can then change the query and run it again.",
+      "expectations": [
+        "Exactly one <webwriter-code-sql> element holds the activity, at document level and not inside another widget.",
+        "The element has the boolean `autorun` attribute, bare or autorun=\"\", so the result table shows when the page opens. It has neither `disable-execution` (which also blocks autorun) nor `hide-code`.",
+        "The element's only content is one child <script type=\"application/json\" slot=\"data\">. Its text parses as a JSON object with a string `code`, with line breaks written as \\n.",
+        "Every run starts with an empty SQLite database, so `code` itself does all of these in order: CREATE TABLE for one table of books; INSERT of the rows; then the SELECT. The table is not assumed to exist already.",
+        "The table has five columns: title, author, publication year, genre and number of copies on loan. Column names are free, and year and copies are integer-valued.",
+        "The INSERTs add about six books (five to seven rows). At least two are fantasy books published after 1950, so the ordering is visible. At least one row is excluded by the filter: a fantasy book from 1950 or earlier, or a book of another genre.",
+        "If real books are used, their authors, publication years and genres are correct.",
+        "The SELECT reads from that table and selects at least the title (or *). Its WHERE clause keeps only rows whose genre equals the fantasy value used in the INSERTs, matching spelling and case exactly, AND whose year is greater than 1950 (`> 1950` or the equivalent `>= 1951`). It ends with ORDER BY on the year column, ascending (ASC or no direction, never DESC).",
+        "SQL text literals are single-quoted. Inside the data block, no literal `</script` appears, and any less-than sign (such as in `<=`) is written as the JSON escape backslash-u-003c.",
+        "Students can change the query: if `lockedLines` is present, it is an array of one-based line numbers, and none of the SELECT statement's lines are locked. Locking the CREATE/INSERT lines is allowed but not required."
+      ]
+    }
+  ]
+}

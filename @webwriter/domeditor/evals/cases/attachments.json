@@ -1,0 +1,205 @@
+{
+  "package": "attachments",
+  "folders": [
+    "quiz",
+    "chart"
+  ],
+  "addresses": true,
+  "forbid": [
+    "style",
+    "script:not([type='application/json'])",
+    "form",
+    "[onclick]"
+  ],
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "attachments": [
+        "school-garden-growth.csv"
+      ],
+      "document": "<h1>Our school garden</h1><p>This term we measured every week how tall our sunflower and our runner bean had grown.</p>",
+      "preserve": [
+        "body > h1",
+        "body > p"
+      ],
+      "request": "Attached are the measurements my Year 5 class took in the school garden. Please make a line chart showing how both plants grew week by week (the children must not be able to change the numbers), and under it three questions they answer by reading the chart. They should be told whether they're right.",
+      "expectations": [
+        "Exactly one <webwriter-chart> after the paragraph, with the showchart attribute and a <script type=\"application/json\" slot=\"data\"> block holding valid JSON.",
+        "The chart's data are exactly the attachment's eight weeks, as numbers at their own week: sunflower 4, 9, 17, 28, 41, 55, 68, 79 cm and runner bean 3, 8, 15, 24, 36, 47, 56, 63 cm for weeks 1 to 8. No week, value or plant is missing, invented or swapped.",
+        "How the chart widget reads its table: labels names the columns, and each entry of sets is a row with a name and one data cell per label. A tab's xAxisIndex decides the axes: -1 or omitted (the default) makes the row names the x labels and each column one series; -2 makes the column names the x labels and each row one series; 0 or more uses that column's values as the x labels. Pie and Doughnut draw one segment per x label. Judge the axes by these rules, not by the shape of the JSON. The chart opens on a Line tab (the active visualization, or viz-1 or the first tab when none is named) that draws the two plants as two lines over the weeks: weeks 1 to 8 are the x labels, for example rows named Week 1 to Week 8 with the two plants as the columns and xAxisIndex -1 or omitted, or a week column used as x labels with xAxisIndex set to its index. A week number plotted as a third line does not meet this. Series names identify the plants. Any fixed scale (dynamicSize false) includes 3 to 79.",
+        "Each question is a quiz task (webwriter-choice, webwriter-gap, webwriter-numeric, webwriter-text, webwriter-pairing or similar) with an answer key that the widget checks automatically, written the package's way. Self-assessed or ungraded tasks do not meet the request. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. There are three questions after the chart, each answered by reading it, and every key matches the data, for example: the sunflower's height in week 5 is 41 cm; the first week the sunflower is taller than 50 cm is week 6; the runner bean grew 60 cm from week 1 to week 8; in week 8 the sunflower is 16 cm taller than the bean.",
+        "The children cannot change the numbers: the data block has teacherOptions with changeData false and addRemoveData false. Both default to true, so they must be written; the other teacherOptions are free.",
+        "The heading and paragraph stay as they were."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "attachments": [
+        "past-simple-worksheet.pdf"
+      ],
+      "document": "<h1>English: the past simple</h1><p>Practise the past simple of irregular verbs.</p>",
+      "preserve": [
+        "body > h1",
+        "body > p"
+      ],
+      "request": "I've attached a worksheet I normally hand out on paper. Can you turn it into an interactive exercise that marks itself? Keep both parts and the sentences exactly as they are.",
+      "expectations": [
+        "The attached PDF has two parts. Part A, 'Complete the sentences with the past simple of the verb in brackets': 1. Yesterday we ___ (go) to the museum. 2. My brother ___ (buy) a new bike last week. 3. I ___ (see) a fox in the garden this morning. 4. She ___ (write) a letter to her grandmother. 5. They ___ (eat) pizza for dinner on Friday. 6. Tom ___ (take) the bus to school. Part B, 'Circle the correct form': 7. Last summer we (swimmed / swam) in the lake every day. 8. He (catched / caught) the ball with one hand. 9. The film (began / begun) at seven o'clock. 10. I (forgot / forgetted) my homework at home. It also has a tip box and name and date lines.",
+        "Part A keeps its instruction and its six sentences in the same order and wording, with the verb in brackets, and each blank is a typed gap whose key is the past simple: went, bought, saw, wrote, ate, took (for example a <webwriter-gap> whose <webwriter-gap-item> text is the answer). Gaps that reveal the answer as visible text do not count.",
+        "Part B keeps its instruction (choose or select the correct form) and its four sentences in order, and each offers exactly the two forms from the worksheet with the key swam, caught, began, forgot (dropdown gaps with these two options, or choice tasks). Sentence numbering may come from the list or task order rather than typed numbers.",
+        "Both parts are marked automatically, with no self-assessment. The worksheet's name and date lines are for paper only. They are best left out, and a row of underscores to write on is not wanted on the interactive page. The tip may be kept or left out.",
+        "The heading and paragraph stay as they were."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "attachments": [
+        "water-cycle-diagram.png"
+      ],
+      "document": "<h1>The water cycle</h1><p>Water is always on the move between the sea, the air and the land.</p><figure id=\"water-cycle-figure\"><img src=\"images/water-cycle.png\" alt=\"Diagram of the water cycle with four processes marked A to D\"><figcaption>The water cycle</figcaption></figure>",
+      "preserve": [
+        "#water-cycle-figure",
+        "body > h1",
+        "body > p"
+      ],
+      "request": "The diagram in my document is attached so you can see it. Underneath it, add a task where the students match each letter A to D to the process it shows, with two wrong process names mixed in so they can't just work it out by elimination, and one question asking what provides the energy that keeps the cycle going. Answers should be checked automatically.",
+      "expectations": [
+        "The attached picture shows: A, dashed arrows rising from the sea towards the cloud (evaporation); B, a pointer to the cloud (condensation, cloud formation); C, an arrow beside rain falling over the mountain (precipitation); D, an arrow where the river flows down the mountain into the sea (collection, also called surface runoff or river flow back to the sea).",
+        "A matching task after the figure pairs exactly A with evaporation, B with condensation, C with precipitation and D with collection or runoff, as a quiz task with an automatically checked key (pairing, categorize, choice grid, dropdown gaps or similar). Exactly two extra process names are offered that belong to no letter (for example transpiration and infiltration, or freezing and melting), and they are not keyed to any letter, so six names are offered for four letters.",
+        "A question asks what provides the energy for the water cycle, keyed as the Sun (heat or energy from the Sun), and checked automatically (a choice task, or a text task that accepts the answer).",
+        "The figure keeps its id, image address, alt text and caption; the picture is not replaced, duplicated or given a new address. The heading and paragraph stay as they were."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "attachments": [
+        "sunshine-hours-chart.png"
+      ],
+      "document": "<h1>Weather station project</h1><p>Our weather station on the school roof records how many hours the sun shines each day. Here are the monthly totals for the first half of 2025.</p><figure id=\"sunshine-figure\"><img src=\"images/sunshine-2025.png\" alt=\"Bar chart of the monthly hours of sunshine from January to June 2025\"><figcaption>Hours of sunshine, January to June 2025</figcaption></figure>",
+      "preserve": [
+        "#sunshine-figure",
+        "body > h1",
+        "body > p"
+      ],
+      "request": "Here's the bar chart from our weather station project. It's already in the document; I've attached it so you can read it. Please put the numbers into a small table right under the picture as well, for pupils who struggle to read charts. Then write four questions about the chart for my Year 6 class, with answers they can check: one about the sunniest month, one about the difference between two months, and two more of your choice.",
+      "expectations": [
+        "The attached bar chart shows hours of sunshine for January 52, February 78, March 121, April 165, May 203 and June 218, each value printed on its bar.",
+        "A data table directly after the figure (before the questions) transcribes the chart: a <table> with header cells (th) and a caption or a heading that says what it shows, listing all six months with their hours exactly as above (52, 78, 121, 165, 203, 218). Months may be rows or columns. No invented months or values.",
+        "Each question is a quiz task (webwriter-choice, webwriter-gap, webwriter-numeric, webwriter-text, webwriter-pairing or similar) with an answer key that the widget checks automatically, written the package's way. Self-assessed or ungraded tasks do not meet the request. A <webwriter-choice mode=\"true-false\"> draws its own True and False buttons: its two empty <webwriter-choice-item> children are the package's documented form, keyed by solution {\"true\":true} or {\"false\":true}. There are four questions after the table, all answerable from the chart.",
+        "One question asks for the sunniest month, keyed June (218 hours). One asks for the difference between two months, with a key computed correctly from the values (for example June minus January 166, May minus April 38, March minus February 43, April minus March 44). The two others have keys that match the chart (for example the least sunny month is January; the months with more than 150 hours are April, May and June; the total is 837 hours).",
+        "No question relies on a value the chart does not show (such as July) or misreads a bar.",
+        "The figure keeps its id, image address, alt text and caption. The heading and paragraph stay as they were."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "attachments": [
+        "volcano-lesson-notes.txt"
+      ],
+      "accessibility": true,
+      "request": "My rough notes for next week's lesson on volcanoes are attached. Please turn them into a proper lesson page for my Year 8s: clear sections, full sentences rather than note fragments, the three types of volcano side by side so the class can compare them, and a short quiz at the end on the types and the hazards. Keep my exit question as the very last thing on the page.",
+      "expectations": [
+        "One h1 names the topic (the placeholder heading 'Lesson' is renamed or replaced; the placeholder paragraph may go). It is followed by h2 sections (h3 below them where useful) that cover the notes' topics: what a volcano is, its parts, where volcanoes occur, the three types, activity status, hazards and why people live nearby. Related topics may share a section, and the section names are open. The text is in full sentences addressed to the Year 8 pupils. It presents the facts directly and never refers to the teacher's notes or to its own source (no 'in these notes', 'listed here' or similar).",
+        "Every fact of the notes appears and is correct: a volcano is an opening in the Earth's crust where magma reaches the surface; magma is molten rock underground and is called lava once it erupts; the parts are the magma chamber, main vent, crater and side vents, with an ash cloud during an eruption; most volcanoes lie at plate boundaries, many in the Ring of Fire around the Pacific, and some over hotspots such as Hawaii; shield volcanoes have runny lava, gentle slopes and mostly calm eruptions (Mauna Loa); stratovolcanoes (the notes' other name, composite volcano, is welcome but not required) are built of layers of ash and lava, have steep sides and sticky lava and erupt explosively (Mount Fuji, Vesuvius); cinder cones are small and steep, built from lava fragments (Paricutin in Mexico, which grew out of a cornfield in 1943); volcanoes are active, dormant or extinct as the notes define; hazards are lava flows, pyroclastic flows (fast, very hot clouds of gas and ash, the deadliest), ash fall and lahars (volcanic mudflows); people live nearby for fertile soil, geothermal energy and tourism. Added facts are fine if correct; nothing contradicts the notes.",
+        "The three volcano types are shown side by side for comparison. This can be a table with header cells (th) and one row or column per type, or a three-column layout (one section with display:grid or flex holding one item per type). Three consecutive paragraphs or a bullet list do not meet this. Each type is compared on the same features, filled from the notes: shape or slopes and what it is built from, lava, eruption style, and example. The notes give no lava type or eruption style for cinder cones. There a correct added fact (for example short eruptions that throw out lava fragments or cinders) or an empty or dash cell is fine. A sentence about the notes or another placeholder in place of content is not.",
+        "A quiz before the exit question checks the types (all three types appear in its tasks, at least as answer options) and the hazards, as quiz tasks with automatically checked keys that agree with the notes (for example shield volcano with runny lava and gentle slopes, Mount Fuji as a stratovolcano, pyroclastic flows as the deadliest hazard, lahars as mudflows).",
+        "The exit question 'Why do people live near volcanoes even though they are dangerous?' (wording may be lightly polished) is the last element on the page, after the quiz, as an open question: plain text, or an open text task that is self-assessed or has a correct model answer."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "holdout",
+      "attachments": [
+        "travel-to-school-survey.csv"
+      ],
+      "request": "The results of our travel-to-school survey are attached (120 pupils took part). Show them as a bar chart from the most to the least common way of getting to school, and under it ask two questions: how many more pupils walk than take the bus, and what percentage of the pupils cycle, rounded to a whole number. The answers should be checked automatically.",
+      "expectations": [
+        "The attachment lists 120 pupils: walk 46, bicycle 22, bus 31, car 17, scooter 4.",
+        "Exactly one <webwriter-chart> with showchart and a valid JSON data block whose values are exactly these counts as numbers, sorted from most to least common: Walk 46, Bus 31, Bicycle 22, Car 17, Scooter 4. The chart opens on a Bar tab (the active visualization, or viz-1 or the first tab) with the five ways as the x labels: for example five rows named after the ways, each with one cell under a single column such as 'Number of pupils', and xAxisIndex -1 or omitted. How the chart widget reads its table: labels names the columns, and each entry of sets is a row with a name and one data cell per label. A tab's xAxisIndex decides the axes: -1 or omitted (the default) makes the row names the x labels and each column one series; -2 makes the column names the x labels and each row one series; 0 or more uses that column's values as the x labels. Pie and Doughnut draw one segment per x label. Judge the axes by these rules, not by the shape of the JSON.",
+        "Two questions follow the chart as quiz tasks with automatically checked keys: walking minus bus is 15 pupils; cycling is 22 of 120 = 18.3 %, so 18 when rounded (accepted with or without a % sign where the task type allows).",
+        "The rest of the page stays sensible: the placeholder heading may be retitled, and a short introduction or caption is welcome."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "attachments": [
+        "percentages-worksheet.pdf"
+      ],
+      "document": "<h1>Percentages</h1><p>Warm-up for today's lesson.</p>",
+      "preserve": [
+        "body > h1",
+        "body > p"
+      ],
+      "request": "Can you turn this warm-up sheet (attached) into self-checking questions? The students should type their answers. Keep the questions in the same order.",
+      "expectations": [
+        "The attached PDF has six questions: 1. Work out 10% of 250. 2. Work out 25% of 80. 3. What percentage of 200 is 50? 4. A jacket costs EUR 40; in the sale the price is reduced by 15%; what is the sale price? 5. Write 3/4 as a percentage. 6. 12 out of the 30 pupils in a class walk to school; what percentage of the class walks to school?",
+        "All six questions appear in the same order with the same content, each as a task where students type the answer (a numeric task or a text task), not multiple choice.",
+        "The keys are correct and checked automatically: 25, 20, 25 (%), 34 (EUR), 75 (%), 40 (%). A typed number without the unit is accepted, for example by keying the number in a numeric task or accepting both forms in a text task.",
+        "The heading and paragraph stay as they were."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "holdout",
+      "attachments": [
+        "circuits-lesson-notes.txt"
+      ],
+      "accessibility": true,
+      "request": "Here are my notes for lesson 3 of our electricity unit (attached). Make a lesson page that my Year 7s can work through on their own: the starter question, explanations of both circuit types and of the meters, the practical as numbered steps, and the three plenary questions as a quiz that marks itself.",
+      "expectations": [
+        "One h1 names the lesson (the placeholder heading is renamed or replaced), with headings in order (h2 sections, h3 subsections where useful) that cover the starter, series circuits, parallel circuits, measuring, the practical and the plenary; names and grouping are open, for example series and parallel circuits as two h3 subsections of one h2. Pupils can follow the page on their own.",
+        "The facts of the notes are correct and complete: a bulb needs a complete circuit and an energy source such as a cell; a series circuit has one loop, the same current everywhere, all bulbs go out when one breaks, and more bulbs make each dimmer; a parallel circuit has two or more branches, the other bulbs stay lit when one breaks, each bulb is as bright as a single bulb on its own, and the branch currents add up to the current from the cell; an ammeter is connected in series and measures current in amps (A); a voltmeter is connected in parallel across a component and measures voltage (potential difference) in volts (V); homes are wired in parallel so lights and sockets work and switch independently.",
+        "The practical is an ordered list (ol) of steps: build a series circuit with two bulbs, unscrew one and note what happens, then build a parallel circuit with the two bulbs in separate branches and do the same.",
+        "The plenary is three quiz tasks with automatically checked keys: the circuit in which all bulbs go out is the series circuit; an ammeter is connected in series; voltage is measured in volts (V)."
+      ]
+    },
+    {
+      "id": "r9",
+      "split": "dev",
+      "turns": [
+        {
+          "request": "Put the results of our travel-to-school survey (attached) into a table with a caption.",
+          "attachments": [
+            "travel-to-school-survey.csv"
+          ]
+        }
+      ],
+      "preserve": [
+        "table"
+      ],
+      "request": "Thanks! Now add a pie chart of the same numbers under the table, so the class can see the shares at a glance. It should open on the pie, but let them switch to a bar chart as well.",
+      "expectations": [
+        "The attachment lists 120 pupils: walk 46, bicycle 22, bus 31, car 17, scooter 4. The table from the first turn stays as it was.",
+        "Exactly one <webwriter-chart> after the table, with showchart and a valid JSON data block that holds the five counts as numbers with their labels (walk 46, bicycle 22, bus 31, car 17, scooter 4, in any order), and nothing else plotted.",
+        "The chart opens on a Pie tab (selectedType \"Pie\", as the active visualization, or viz-1 or the first tab when none is named) with one segment per way of travelling: for example five rows named after the ways, each with one cell under a single column, and xAxisIndex -1 or omitted. A Doughnut instead of a Pie does not meet the request. How the chart widget reads its table: labels names the columns, and each entry of sets is a row with a name and one data cell per label. A tab's xAxisIndex decides the axes: -1 or omitted (the default) makes the row names the x labels and each column one series; -2 makes the column names the x labels and each row one series; 0 or more uses that column's values as the x labels. Pie and Doughnut draw one segment per x label. Judge the axes by these rules, not by the shape of the JSON.",
+        "visualizations also has a second tab with selectedType \"Bar\" showing the same five counts with the ways as x labels, so pupils can switch to it; tab ids are unique."
+      ]
+    },
+    {
+      "id": "r10",
+      "split": "holdout",
+      "attachments": [
+        "flower-parts-diagram.png"
+      ],
+      "document": "<h1>Plants: flowers</h1><p>Flowers are the parts of a plant that make seeds.</p><figure id=\"flower-figure\"><img src=\"images/flower-parts.png\" alt=\"Diagram of a flower with five parts numbered 1 to 5\"><figcaption>Parts of a flower</figcaption></figure>",
+      "preserve": [
+        "#flower-figure",
+        "body > h1",
+        "body > p"
+      ],
+      "request": "Make a labelling exercise for the flower diagram in my document (attached so you can see the numbers): the students pick the right name for each number. Then add one question: what does the anther produce? Both should be checked automatically.",
+      "expectations": [
+        "The attached diagram numbers five parts: 1 a petal, 2 an anther (the pointer ends on the yellow tip of a stamen), 3 the stigma (the top of the pistil), 4 the ovary, 5 a sepal.",
+        "A labelling task after the figure lets students choose a name for each number 1 to 5, keyed petal, anther, stigma, ovary, sepal (dropdown gaps, a pairing, a choice grid, or an image placement task on the existing image address). 'Stamen' for 2 or 'pistil' or 'carpel' for 3 does not name the labelled part. Distractors are fine if not keyed.",
+        "A question asks what the anther produces, keyed pollen, and checked automatically.",
+        "The figure keeps its id, image address, alt text and caption; the picture is not replaced or given a new address. The heading and paragraph stay as they were."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "package": "graph",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "I'm teaching shortest paths next week. Please build an interactive map of these towns with the road distances in km so my students can run Dijkstra's algorithm starting from Aachen and watch the distances fill in. They should not be able to change the map or pick any other algorithm. Roads: Aachen–Köln 70, Aachen–Bonn 90, Köln–Bonn 30, Köln–Düsseldorf 40, Düsseldorf–Essen 35, Essen–Dortmund 40, Köln–Dortmund 95.",
+      "expectations": [
+        "Exactly one <ww-graph>. Its direct child is exactly one data block <script type=\"application/json\"> (slot=\"data\", as in the package examples), and the block's text parses as a JSON object with a `graph` key and a `permissions` key. `permissions` must be present, because a missing group or key means everything is allowed.",
+        "graph.nodes has exactly 6 entries, one each for Aachen, Köln, Bonn, Düsseldorf, Essen and Dortmund. Each entry is {\"id\": <unique non-negative integer>, \"name\": <string>}. A name may be the full town name or a recognizable abbreviation (for example \"Düss.\"). There are no other nodes.",
+        "graph.links has exactly 7 entries {\"source\": <node id>, \"target\": <node id>, \"weight\": <number>}. Each one refers to existing node ids by number, not by name, with the ends in either order and no pair given twice. The weights are: Aachen–Köln 70, Aachen–Bonn 90, Köln–Bonn 30, Köln–Düsseldorf 40, Düsseldorf–Essen 35, Essen–Dortmund 40, Köln–Dortmund 95. There are no other links.",
+        "Readers can run the algorithm: permissions.algorithm.enabled is not false and permissions.general.play is not false. Omitted keys count as true, and play is what shows the Execute button.",
+        "Only Dijkstra can be chosen: permissions.algorithm.executable is an array whose only algorithm is \"dijkstra\". If it is null, missing or lists another algorithm, the attempt fails. The algorithm attribute on <ww-graph> is \"dijkstra\" or absent; with executable [\"dijkstra\"] the widget selects Dijkstra either way.",
+        "The map is locked: permissions.edit.enabled is false. The alternative is an Edit tab in which addNode, addEdge, editNode, editEdge, delNode and delEdge are all false. If the edit group is missing or edit actions are allowed, the attempt fails. Dragging nodes cannot be prevented and does not count.",
+        "Dijkstra starts at Aachen. Either the startnode attribute (any capitalization) equals Aachen's numeric id, or startnode is absent or names no node and Aachen is the first entry of graph.nodes, which the widget then uses by default. targetnode is optional.",
+        "The request does not ask about the stored `animation`, permissions.general.playbackRate or the Animation tab, so any value passes. Any text around the widget must be factually right; units are not shown by the widget and may appear in the text."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "Make a step-by-step animation for my class that shows how breadth-first search explores this friendship network starting from Mia. Mia is friends with Leo and Ana, Leo with Tom, Ana with Tom and Eva, and Tom with Ben. Each time a person is discovered, color them orange together with the friendship used to reach them, and write their BFS level under their name. Students should only be able to play the animation, not edit anything.",
+      "expectations": [
+        "Exactly one <ww-graph>. Its direct child is exactly one data block <script type=\"application/json\"> (slot=\"data\", as in the package examples), and the block's text parses as a JSON object with the keys `graph`, `animation` and `permissions`.",
+        "graph.nodes has exactly 6 entries, Mia, Leo, Ana, Tom, Eva and Ben, with unique non-negative integer ids. graph.links has exactly the 6 links Mia–Leo, Mia–Ana, Leo–Tom, Ana–Tom, Ana–Eva and Tom–Ben, given as numeric node ids with the ends in either order. Each link has a numeric weight ≥ 0 (for example 1). There are no other nodes or links.",
+        "animation is a non-empty array, and every step uses one of the schema shapes: {\"type\":\"node\",\"data\":{\"names\":[<node ids>],\"colors\":[...]}}, {\"type\":\"link\",\"data\":{\"links\":[{\"source\":<id>,\"target\":<id>}],\"colors\":[...]}}, {\"type\":\"subtext\",\"data\":{\"nodes\":[<node ids>],\"texts\":[<strings>]}} or {\"type\":\"reset\",\"data\":{...}}. `names` holds numeric node ids, not names. Every colors or texts list has exactly one entry per id or link. Every link in a link step is an existing link.",
+        "People are discovered in BFS order from Mia: Mia first, then Leo and Ana (level 1), then Tom and Eva (level 2), then Ben (level 3). Within a level the order is any order consistent with a FIFO queue.",
+        "Each person, Mia included as the first discovered, is colored orange in a node step when discovered. Any CSS orange counts, for example \"#f97316\" or \"orange\". The colored nodes stay colored.",
+        "For each person except Mia, the friendship used to reach them is colored orange in a link step that belongs to that discovery, that is, before the next person is colored. Leo comes through Mia–Leo and Ana through Mia–Ana. Tom comes through the edge from whichever of Leo and Ana is processed first (Leo–Tom when Leo is discovered before Ana). Eva comes through Ana–Eva and Ben through Tom–Ben. The non-tree edge (Ana–Tom or Leo–Tom, whichever was not used) is not colored orange.",
+        "Each person's BFS level is written under their name in a subtext step that belongs to their discovery, before the next person is colored: Mia 0, Leo 1, Ana 1, Tom 2, Eva 2, Ben 3. The text must show the level number and may carry a short label, for example \"2\", \"L2\", \"Lvl 2\" or \"Level 2\".",
+        "No reset step clears earlier discoveries before the animation ends, so the final state shows all six people, the five tree edges and all levels.",
+        "Readers can only play the animation. permissions.edit.enabled is false. permissions.algorithm.enabled is false, because otherwise Execute would replace the recording. permissions.animation.enabled is false, or the Animation tab is shown with animation.editStep and animation.delStep both false. permissions.general.play is not false. playbackRate may take either value. Keys left out inside a group default to true, so a partial permissions object with these values works. The algorithm, startnode and targetnode attributes are optional and not relied on."
+      ]
+    }
+  ]
+}

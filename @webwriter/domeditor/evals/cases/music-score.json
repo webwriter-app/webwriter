@@ -1,0 +1,54 @@
+{
+  "package": "music-score",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "request": "My Year 5 recorder group is learning \"Hot Cross Buns\". Please put the tune into today's lesson page with the words under the notes, so the children can listen to it and follow along. It should be in G major at a slow tempo, and the children should not be able to change it.",
+      "expectations": [
+        "The page gets exactly one <webwriter-music-score> holding 'Hot Cross Buns'. A heading or instructions around it are optional.",
+        "Readers cannot change the score: the boolean attribute no-reader-editing is present, with any value or none.",
+        "The tune is shown as standard staff notation: type is absent or \"standard\".",
+        "The widget has exactly one direct child <script type=\"application/xml\" slot=\"data\" data-music-score>.",
+        "That script holds a well-formed MusicXML <score-partwise> document. The XML declaration and DOCTYPE are optional. Malformed XML makes the widget show a read error instead of the score.",
+        "There is no data-music-score-labels script, or one that follows schemas/score-labels.schema.json.",
+        "There is one part: the <score-part id> matches the <part id>.",
+        "The clef is treble: <clef><sign>G</sign><line>2</line></clef>, or no clef, which the widget reads as treble.",
+        "The key is G major: <key><fifths>1</fifths></key> in the first <attributes>, with mode major or no mode.",
+        "The tempo is slow, at most about 90 quarter notes per minute (for example 60-80).",
+        "The tempo is set in a <direction> in the first measure, by <sound tempo=\"N\"/> and/or a <metronome>. A <sound tempo> placed directly in <measure> outside a <direction> is ignored, and the score then plays at 120.",
+        "Any instrument is acceptable. Recorder is <midi-program>75</midi-program>, counted from 1, under a <score-instrument>/<midi-instrument> pair with the same id. Without a <score-instrument> the part plays piano.",
+        "The melody uses only B, A and G, written B4 A4 G4 or consistently an octave higher.",
+        "The notes run in this order: B A G | B A G | G G G G A A A A | B A G.",
+        "In each 'Hot cross buns' the first two notes are equal and the third is twice as long. In 4/4 that is quarter, quarter, half, filling one bar.",
+        "'One a penny, two a penny' is eight notes, written either as eight eighth notes in one 4/4 bar (the traditional four-bar tune) or as quarter notes over two bars, G G G G | A A A A (the common five-bar version for beginners). Another meter is acceptable if these proportions hold.",
+        "Every measure is filled exactly: the <duration> values of each voice, counted in <divisions> per quarter note, add up to its time signature.",
+        "The words appear under the notes as <lyric> elements with <text>, one syllable per note, all in the same verse.",
+        "The syllables are: Hot cross buns / Hot cross buns / One a pen-ny two a pen-ny / Hot cross buns. Capitalization does not matter.",
+        "Each 'penny' is sung over two notes and shown hyphenated: syllabic begin then end, or an equivalent visible hyphen."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "holdout",
+      "request": "For my Year 9 band unit I need a basic rock drum beat the class can play along with: two bars in 4/4 at 100 BPM, bass drum on beats 1 and 3, snare on beats 2 and 4, and a closed hi-hat on every eighth note. Show it as drum tab.",
+      "expectations": [
+        "The page gets one <webwriter-music-score> with type=\"drum-tab\".",
+        "The widget has exactly one direct child <script type=\"application/xml\" slot=\"data\" data-music-score> holding a well-formed MusicXML <score-partwise> document.",
+        "There is one drum part, and its first <attributes> has <clef><sign>percussion</sign></clef>. Without the percussion clef the staff is not a percussion staff: the drum tab falls back to standard notation and a notice appears.",
+        "Every note is <unpitched> with <display-step> and <display-octave>. No note on the drum staff uses <pitch>.",
+        "Every note's <instrument id> names a <score-instrument> whose matching <midi-instrument> has <midi-unpitched>.",
+        "<midi-unpitched> is the General MIDI drum number plus 1: bass drum 36 or 37 (GM 35/36), snare 39 or 41 (GM 38/40), closed hi-hat 43 (GM 42). Without <midi-unpitched> the hit has no correct sound.",
+        "No <midi-program> or MIDI channel is required: the percussion part plays on the drum channel by itself.",
+        "There are exactly two measures, both in 4/4: <time><beats>4</beats><beat-type>4</beat-type></time>.",
+        "The tempo is 100 quarter notes per minute, set in a <direction> in the first measure by <sound tempo=\"100\"/> and/or a <metronome> with quarter = 100.",
+        "In each measure, every voice adds up to exactly four quarter notes of <duration>, counted in <divisions>.",
+        "In each measure the closed hi-hat plays on all eight eighth-note positions.",
+        "The bass drum plays only on eighths 1 and 5 (beats 1 and 3), and the snare only on eighths 3 and 7 (beats 2 and 4). There are no other drum hits.",
+        "Hits that sound together are stacked with <chord/> in one voice, or written as separate voices after <backup>, for example hi-hat eighths in one voice and kick and snare quarters with rests in another.",
+        "Kick, snare and hi-hat each have their own display position (conventionally kick E4 or F4, snare C5, hi-hat G5), so they land on different drum-tab lines. Two sounds at the same display position share one line.",
+        "An x notehead for the hi-hat is optional."
+      ]
+    }
+  ]
+}
