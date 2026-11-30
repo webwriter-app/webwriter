@@ -15,6 +15,7 @@ import {hydrateWidgetGroupings} from "../widget-grouping-dom"
 import {safeCssColor} from "../css-color"
 import {isAuthoredContentEditableMutation, isEditorOnlyNode, isInsideEditorOnlyNode} from "../editor-artifacts"
 import {inlineMediaHTML} from "../serialization-primitives"
+import {withDocumentCard} from "../document-card"
 
 // Older checkpoints store plain HTML. New checkpoints keep large, unchanged
 // data URLs once in the shared document, independently of checkpoint count.
@@ -125,7 +126,9 @@ export class HistoryFeature extends EditorFeature {
       this.#preparedSaves.set(checkpoint.id, checkpoint)
       // serializeHTML clones synchronously before bundling offline assets.
       // Capture both snapshots in this action, before another edit can arrive.
-      return {checkpointId: checkpoint.id, source: await this.editor.serializeHTML(offline)}
+      const source = this.editor.serializeHTML(offline)
+      // Every saved document carries its card first in its head (document-card.ts).
+      return {checkpointId: checkpoint.id, source: await withDocumentCard(await source, document)}
     },
     recordVersionSave: ({checkpointId}: {type: "recordVersionSave", checkpointId: string}) =>
       this.#recordVersion(checkpointId),

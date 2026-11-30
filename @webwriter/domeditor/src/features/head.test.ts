@@ -35,6 +35,22 @@ describe("document head editing", () => {
     expect(document.head.querySelector("style")).toBeNull()
   })
 
+  it("leaves the card's pictures and miniature out of the head panel: every save writes them anew", () => {
+    const hero = document.createElement("meta")
+    hero.setAttribute("property", "og:image")
+    hero.setAttribute("content", "https://example.org/a.jpg")
+    const miniature = document.createElement("meta")
+    miniature.setAttribute("property", "schema:thumbnailUrl")
+    miniature.setAttribute("content", "data:image/svg+xml,x")
+    const keywords = document.createElement("meta")
+    keywords.setAttribute("name", "keywords")
+    keywords.setAttribute("content", "leaf")
+    document.head.append(hero, miniature, keywords)
+    const elements = editor.features.head.state().elements
+    expect(elements.some(element => element.attributes.some(attribute => attribute.value === "og:image" || attribute.value === "schema:thumbnailUrl"))).toBe(false)
+    expect(elements.some(element => element.attributes.some(attribute => attribute.value === "keywords"))).toBe(true)
+  })
+
   it("maps the common form fields onto standard authored HTML", () => {
     const set = editor.features.head.actions.setDocumentHeadField
     set({type: "setDocumentHeadField", field: "title", value: "Lesson"})
@@ -190,8 +206,8 @@ describe("document head editing", () => {
 
   it("excludes editor resources while preserving arbitrary authored head elements and attributes", () => {
     const authored = document.createElement("meta")
-    authored.setAttribute("property", "og:image")
-    authored.setAttribute("content", "cover.png")
+    authored.setAttribute("property", "og:site_name")
+    authored.setAttribute("content", "Cover")
     const editorOnly = document.createElement("script")
     editorOnly.setAttribute("data-webwriter-editor-only", "")
     document.head.append(authored, editorOnly)
@@ -201,8 +217,8 @@ describe("document head editing", () => {
     expect(state.elements).toHaveLength(1)
     expect(state.elements[0]).toMatchObject({tagName: "meta", label: "Metadata"})
     expect(state.elements[0].attributes).toEqual([
-      {name: "property", value: "og:image"},
-      {name: "content", value: "cover.png"},
+      {name: "property", value: "og:site_name"},
+      {name: "content", value: "Cover"},
     ])
     expect(editor.doc.headElement?.toString()).not.toContain("data-webwriter-editor-only")
   })
