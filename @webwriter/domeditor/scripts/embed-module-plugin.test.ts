@@ -1,5 +1,10 @@
+// @vitest-environment node
+import {mkdtemp, realpath, rm, writeFile} from 'node:fs/promises'
 import {createServer as createHTTPServer} from 'node:http'
 import type {AddressInfo} from 'node:net'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {build, type Rollup} from 'vite'
 import {describe, expect, it} from 'vitest'
 import {embedModulePlugin, entryFileNames} from './embed-module-plugin.mjs'
 
@@ -7,6 +12,25 @@ describe('embedModulePlugin', () => {
   it('names the embed entry stably and hashes every other entry', () => {
     expect(entryFileNames({name: 'embed/dom-editor'})).toBe('embed/dom-editor.js')
     expect(entryFileNames({name: 'editor-entry'})).toBe('assets/[name]-[hash].js')
+  })
+
+  it('keeps the embed entry\'s exports in a build, where an app build drops them otherwise', async () => {
+    // The real path: macOS's temp folder is a symlink, which the bundler would see as outside the root.
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'embed-module-')))
+    try {
+      await writeFile(join(root, 'entry.js'), 'export const ready = Promise.resolve("editor")\n')
+      await writeFile(join(root, 'index.html'), '<!doctype html><p>app</p>\n')
+      const result = await build({root, configFile: false, logLevel: 'silent', plugins: [embedModulePlugin()], build: {
+        write: false,
+        rollupOptions: {input: {index: join(root, 'index.html'), 'embed/dom-editor': join(root, 'entry.js')}, output: {entryFileNames}},
+      }})
+      const outputs = (Array.isArray(result) ? result : [result]) as Rollup.RollupOutput[]
+      const embed = outputs.flatMap(output => output.output).find(file => file.fileName === 'embed/dom-editor.js')
+      expect(embed?.type === 'chunk' ? embed.exports : []).toEqual(['ready'])
+    }
+    finally {
+      await rm(root, {recursive: true, force: true})
+    }
   })
 
   it('answers the stable address on the development server with the source entry, for any origin', async () => {
