@@ -1,8 +1,8 @@
 /**
  * The stable address other pages import WebWriter's editor from
  * (src/embed-entry.ts): `<WebWriter>/embed/dom-editor.js`. A build writes the
- * entry there unhashed; the development server answers it with a module that
- * re-exports the source entry.
+ * entry there unhashed, its exports (`ready`) kept; the development server
+ * answers it with a module that re-exports the source entry.
  */
 export const embedModuleName = "embed/dom-editor"
 
@@ -13,6 +13,10 @@ export function embedModulePlugin({entry = "src/embed-entry.ts"} = {}) {
   let base = "/"
   return {
     name: "embed-module",
+    // An app build drops its entries' exports (Vite: preserveEntrySignatures false), and with
+    // them the embed entry's `ready`: a page would then create <dom-editor> before it exists.
+    // Entries keep the exports they have; the HTML entries have none.
+    config() { return {build: {rollupOptions: {preserveEntrySignatures: "exports-only"}}} },
     configResolved(config) { base = config.base },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
