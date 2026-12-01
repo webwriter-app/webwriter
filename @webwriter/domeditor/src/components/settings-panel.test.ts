@@ -17,6 +17,7 @@ import {
 import {excludedMarkNames} from "../marks"
 import {AppRibbon} from "./ribbon"
 import {SettingsPanel} from "./settings-panel"
+import {appIconUrl} from "../ribbon-icons"
 import type {RibbonMenu} from "./ribbon-menu"
 import {openCloudSignInWindow, startCloudSignIn} from "../cloud-sign-in"
 
@@ -1024,7 +1025,9 @@ it("reveals the selected provider form, clears credentials when switching or can
   const choices = root.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Provider type"] button')
   expect(choices).toHaveLength(2)
   expect(root.querySelector(".new-provider")).toBeNull()
-  expect(root.querySelector<HTMLImageElement>(".cloud-service-header img")!.getAttribute("src")).toBe("/assets/app-icon-transparent.svg")
+  // Absolute, from WebWriter's own origin, so it also loads when another page embeds the editor.
+  expect(root.querySelector<HTMLImageElement>(".cloud-service-header img")!.getAttribute("src")).toBe(appIconUrl)
+  expect(appIconUrl).toMatch(/^[a-z]+:\/\/.*\/assets\/app-icon-transparent\.svg$/)
   const remove = root.querySelector<HTMLButtonElement>(".cloud-remove")!
   expect(remove.textContent).toBe("×")
   expect(remove.getAttribute("aria-label")).toBe("Remove edumix.eu")
