@@ -1032,15 +1032,15 @@ describe("isElementSelection", () => {
     expect($.selectedElement).toBeUndefined()
     expect($.isTextSelection).toBe(true)
   })
-  it("does not classify a selected section wrapper as an element", () => {
-    setBody("<section><p>hello</p></section>")
-    $.selectElement(document.querySelector("section")!)
+  it("does not classify a selected quote wrapper as an element", () => {
+    setBody("<blockquote><p>hello</p></blockquote>")
+    $.selectElement(document.querySelector("blockquote")!)
     expect($.isElementSelection).toBe(false)
     expect($.selectedElement).toBeUndefined()
   })
-  it.each(["<p><b>hello</b></p>", "<p><section>hello</section></p>"])("still classifies positioned mark or section nodes as selected elements (%s)", html => {
+  it.each(["<p><b>hello</b></p>", "<blockquote>hello</blockquote>"])("still classifies positioned mark or quote nodes as selected elements (%s)", html => {
     setBody(html)
-    const selected = document.querySelector("b, section")!
+    const selected = document.querySelector("b, blockquote")!
     $.selectElement(selected)
     const getComputedStyle = vi.spyOn(window, "getComputedStyle").mockReturnValue({position: "absolute", float: "none"} as CSSStyleDeclaration)
     try {
@@ -1107,9 +1107,9 @@ describe("isTextSelection", () => {
     expect($.isTextSelection).toBe(true)
     expect($.isGapSelection).toBe(false)
   })
-  it("treats an inline-like section around text as transparent", () => {
-    setBody("<section>hello</section>")
-    $.selectElement(document.querySelector("section")!)
+  it("treats a quote around text as transparent", () => {
+    setBody("<blockquote>hello</blockquote>")
+    $.selectElement(document.querySelector("blockquote")!)
     expect($.isTextSelection).toBe(true)
   })
   it.each([
@@ -1120,7 +1120,7 @@ describe("isTextSelection", () => {
     ['hello<br is="break-widget">world', false],
     ['hello<inline-widget></inline-widget>world', false],
     ['hello<svg><text>world</text></svg>', false],
-    ['<section>hello</section><span>world</span>', true],
+    ['<blockquote>hello</blockquote><span>world</span>', true],
   ])("classifies selected descendants without changing their structure: %s", (html, expected) => {
     setBody(`<div>${html}</div>`)
     const container = document.querySelector("div")!
@@ -1136,13 +1136,13 @@ describe("isTextSelection", () => {
   })
   it("classifies a range among many siblings from the content between its boundaries", () => {
     const far = Array.from({length: 40}, (_, index) => `<p class="far"><inline-widget></inline-widget>far ${index}</p>`).join("")
-    setBody(`${far}bare <b>bold <i>nested</i></b><!--keep--> text<section>inline <u>section</u></section>tail<p id="block">block</p>${far}`)
+    setBody(`${far}bare <b>bold <i>nested</i></b><!--keep--> text<blockquote>inline <u>quote</u></blockquote>tail<p id="block">block</p>${far}`)
     const outside = new Set<Node>(document.querySelectorAll(".far, .far *"))
-    const start = document.querySelector("b")!.previousSibling!, tail = document.querySelector("section")!.nextSibling!
+    const start = document.querySelector("b")!.previousSibling!, tail = document.querySelector("blockquote")!.nextSibling!
     const block = document.querySelector("#block")!
     const intersectsNode = vi.spyOn(Range.prototype, "intersectsNode")
     try {
-      // Text, marks and a transparent section directly in the long parent.
+      // Text, marks and a transparent quote directly in the long parent.
       $.selectRange(start, 2, tail, 2)
       expect($.isTextSelection).toBe(true)
       $.selectRange(tail, 2, start, 2)
@@ -1535,9 +1535,9 @@ describe("nodesBetween", () => {
     $.selectRange(firstText(), 0, firstText(document.body.lastElementChild), 1)
     expect($.nodesBetween).toEqual([document.body.firstElementChild, document.body.lastElementChild])
   })
-  it("returns section contents instead of selected section wrappers", () => {
-    setBody("<section><p>one</p><p>two</p></section>")
-    $.selectElement(document.querySelector("section")!)
+  it("returns quote contents instead of selected quote wrappers", () => {
+    setBody("<blockquote><p>one</p><p>two</p></blockquote>")
+    $.selectElement(document.querySelector("blockquote")!)
     expect($.nodesBetween).toEqual(Array.from(document.querySelectorAll("p")))
   })
   it("omits positioned elements and their descendants from a broad range", () => {
@@ -1910,27 +1910,27 @@ describe("getContainer()", () => {
     expect(getContainer(document.querySelector("span")!.firstChild!)).toBe(document.querySelector("p"))
     expect(getContainer(document.querySelector("b")!)).toBe(document.querySelector("p"))
   })
-  it("keeps positioned marks and sections as editing-flow boundaries", () => {
-    setBody('<p><b>hello</b></p><section>separate flow</section>')
+  it("keeps positioned marks and quotes as editing-flow boundaries", () => {
+    setBody('<p><b>hello</b></p><blockquote>separate flow</blockquote>')
     const mark = document.querySelector("b")!
-    const section = document.querySelector("section")!
+    const quote = document.querySelector("blockquote")!
     const getComputedStyle = vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({
       position: "absolute", float: "none",
     }) as CSSStyleDeclaration)
     try {
       expect(getContainer(mark.firstChild!)).toBe(mark)
-      expect(getContainer(section)).toBe(section)
+      expect(getContainer(quote)).toBe(quote)
       expect(getComputedStyle).toHaveBeenCalledTimes(2)
     }
     finally {
       getComputedStyle.mockRestore()
     }
   })
-  it("skips stacked section wrappers around structural and inline content", () => {
-    setBody("<section><article><p>hello</p></article></section><aside>inline</aside>")
+  it("skips stacked quote and figure wrappers around structural and inline content", () => {
+    setBody('<blockquote><figure><p>hello</p></figure></blockquote><blockquote id="inline">inline</blockquote>')
     expect(getContainer(document.querySelector("p")!.firstChild!)).toBe(document.querySelector("p"))
-    expect(getContainer(document.querySelector("article")!)).toBe(document.body)
-    expect(getContainer(document.querySelector("aside")!.firstChild!)).toBe(document.body)
+    expect(getContainer(document.querySelector("figure")!)).toBe(document.body)
+    expect(getContainer(document.querySelector("#inline")!.firstChild!)).toBe(document.body)
   })
 })
 

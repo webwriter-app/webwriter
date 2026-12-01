@@ -56,7 +56,8 @@ describe("generated document permalinks", () => {
   })
 
   it("retargets references through generated-ID collisions and leaves authored references alone", () => {
-    document.body.innerHTML = '<h1>First</h1><h2>Second</h2><p><a href="#second">generated</a><a href="#taken">authored</a></p><div id="taken"></div>'
+    // The authored target is a paragraph: the editor flattens generic wrappers such as <div> on load.
+    document.body.innerHTML = '<h1>First</h1><h2>Second</h2><p><a href="#second">generated</a><a href="#taken">authored</a></p><p id="taken">Target</p>'
     editor = new DOMEditor()
     const heading = document.querySelector("h2")!
     const generatedLink = document.querySelector<HTMLAnchorElement>('a[href="#second"]')!

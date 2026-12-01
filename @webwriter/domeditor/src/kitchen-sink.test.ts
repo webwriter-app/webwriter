@@ -29,7 +29,8 @@ describe("Kitchen Sink example", () => {
     }
     expect(doc.querySelector('link[rel="stylesheet"]')?.getAttribute("href")).toBe("../src/document-floats.css")
     expect(source).not.toContain("ww-column-")
-    expect(doc.querySelector("pre, main, nav, search, address, blockquote, figure, article, aside, header, footer")).toBeNull()
+    // Quotes and figures are insertion types; the other section elements are not.
+    expect(doc.querySelector("pre, main, nav, search, address, section, article, aside, header, footer")).toBeNull()
     expect(doc.querySelector("script")).toBeNull()
     expect(source).not.toContain("◆")
     expect(doc.querySelector("#sample-math + .sample-empty math")?.getAttribute("xmlns")).toBe("http://www.w3.org/1998/Math/MathML")
