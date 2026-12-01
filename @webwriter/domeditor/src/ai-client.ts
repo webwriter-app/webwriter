@@ -118,18 +118,25 @@ export function aiProposalSummary(value: unknown) {
   return /[.!。！]$/.test(summary) ? summary : `${summary}.`
 }
 
-const endpoint = (provider: AIProviderConfig, path: string) =>
-  `${provider.baseUrl.replace(/\/$/, "")}/${path.replace(/^\//, "")}`
+const managed = (provider: AIProviderConfig) => provider.managed === "backend"
+
+/** A managed provider's requests go to its endpoint on the cloud service, never to its upstream. */
+const endpoint = (provider: AIProviderConfig, path: string) => {
+  if(managed(provider) && !provider.inferenceUrl) throw new Error(`The cloud service gave no endpoint for ${provider.name}.`)
+  return `${(managed(provider) ? provider.inferenceUrl! : provider.baseUrl).replace(/\/$/, "")}/${path.replace(/^\//, "")}`
+}
 
 /** Requests go from the application window straight to the provider with the
- * user's own key; the key never reaches the editor frame or a WebWriter server. */
+ * user's own key; the key never reaches the editor frame or a WebWriter server.
+ * A managed provider's go to the cloud service without a key: the fetch from
+ * AIProviderStore.fetchFor adds the service's token, and the service holds the key. */
 const headersFor = (provider: AIProviderConfig, apiKey?: string) => {
   const headers: Record<string, string> = {
     Accept: "application/json",
     "Content-Type": "application/json",
-    ...aiProviderRequestHeaders(provider),
+    ...managed(provider) ? {} : aiProviderRequestHeaders(provider),
   }
-  if(provider.auth !== "none") {
+  if(!managed(provider) && provider.auth !== "none") {
     if(!apiKey) throw new Error("This provider's API key is locked or missing. Open AI settings to enter or unlock it.")
     if(provider.auth === "bearer") headers.Authorization = `Bearer ${apiKey}`
     else headers[provider.auth] = apiKey
@@ -302,8 +309,12 @@ const messageContent = (message: AIConversationMessage) => {
   return parts
 }
 
+/** OpenAI's own API, reached directly: it alone takes the Responses API (and PDFs through it). Cloud
+ * services forward chat completions only, also to OpenAI, so a managed provider never counts. */
+const openAIResponses = (provider: AIProviderConfig) => provider.preset === "openai" && !managed(provider)
+
 /** Only OpenAI's own API takes PDFs (through the Responses API); other providers get the PDF's text. */
-const providerReadsPDF = (provider: AIProviderConfig) => provider.preset === "openai"
+const providerReadsPDF = openAIResponses
 const pdfTexts = new Map<string, Promise<AIAttachment>>()
 
 /** A PDF attachment as a text attachment with the text pdf.js reads from it, or a note when it has none. */
@@ -453,7 +464,7 @@ const requestCompletion = async (
   }
   if(compatibility.reasoningEffort) body.reasoning_effort = compatibility.effort ?? options.effort
   // OpenAI's reasoning models take function tools with reasoning only through the Responses API.
-  if(options.provider.preset === "openai") {
+  if(openAIResponses(options.provider)) {
     return chatCompletionFromResponse(await requestJSON(options.provider, options.apiKey, "responses", {
       method: "POST", body: JSON.stringify(responsesRequest(body)), signal: options.signal,
     }, options.fetch))

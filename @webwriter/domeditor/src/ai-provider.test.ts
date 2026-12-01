@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import {afterEach, describe, expect, it} from "vitest"
+import {afterEach, describe, expect, it, vi} from "vitest"
 import {
   AI_DEVICE_KEYS_STORAGE_KEY,
   AI_KEYS_STORAGE_KEY,
@@ -8,6 +8,8 @@ import {
   AI_PROVIDERS_STORAGE_KEY,
   AIProviderStore,
   DEFAULT_AI_INSTRUCTIONS,
+  isWithinBaseURL,
+  type AIProviderBackend,
   aiModelEffort,
   aiProviderRequestHeaders,
   createAIProvider,
@@ -217,7 +219,7 @@ describe("AIProviderStore", () => {
     expect(new AIProviderStore(storage).keyFor(provider)).toBeUndefined()
   })
 
-  it("keeps stored legacy tab-only and encrypted providers and drops removed backend fields", () => {
+  it("keeps stored legacy tab-only and encrypted providers and never loads one as managed", () => {
     localStorage.setItem(AI_PROVIDERS_STORAGE_KEY, JSON.stringify({version: 1, activeProviderId: "legacy", providers: [{
       id: "legacy", name: "Legacy", preset: "openai", baseUrl: "https://api.openai.com/v1", auth: "bearer",
       keyMode: "encrypted", models: ["gpt-5.6-luna"], defaultModel: "gpt-5.6-luna",
@@ -227,6 +229,8 @@ describe("AIProviderStore", () => {
     expect(store.provider("legacy")).toEqual(expect.objectContaining({keyMode: "encrypted", preset: "openai"}))
     expect(store.provider("legacy")).not.toHaveProperty("managed")
     expect(store.provider("legacy")).not.toHaveProperty("inferenceUrl")
+    expect(store.provider("legacy")).not.toHaveProperty("credentialStatus")
+    expect(store.fetchFor(store.provider("legacy")!)).toBeUndefined()
     expect(store.provider("old")).toEqual(expect.objectContaining({keyMode: "memory", preset: "custom"}))
   })
 
@@ -262,5 +266,178 @@ describe("recommendAIModel", () => {
   it("falls back to the first model when every model is specialised, and to nothing for an empty list", () => {
     expect(recommendAIModel(["text-embedding-3-small", "whisper-1"])).toBe("text-embedding-3-small")
     expect(recommendAIModel([])).toBe("")
+  })
+})
+
+const apiBaseUrl = "https://cloud.example/api"
+/** A provider as edumix serves it from GET providers. */
+const offered = (overrides: Record<string, unknown> = {}) => ({
+  id: "edumix", name: "edumix AI", preset: "custom", baseUrl: "https://api.mistral.ai/v1", auth: "bearer", keyMode: "memory",
+  models: ["mistral-medium-latest", "mistral-small-latest"], defaultModel: "mistral-medium-latest",
+  managed: "backend", inferenceUrl: `${apiBaseUrl}/inference/providers/edumix`, credentialStatus: "available", ...overrides,
+})
+const cloud = (providers: unknown[] = [offered()], activeProviderId: string | null = "edumix") => ({
+  apiBaseUrl,
+  authorizedFetch: vi.fn() as unknown as typeof fetch,
+  listAIProviders: vi.fn(async () => ({providers, activeProviderId})),
+}) satisfies AIProviderBackend
+/** A provider of the user's own that needs no key, so it can run requests. */
+const usableLocal = (store: AIProviderStore) =>
+  store.upsert({...createAIProvider("ollama"), name: "Local", models: ["llama"], defaultModel: "llama"})
+
+describe("providers a cloud service offers", () => {
+  it("lists them next to the user's own, read-only and in memory only", async () => {
+    const store = new AIProviderStore(localStorage)
+    const local = usableLocal(store)
+    await store.connectBackend(cloud())
+    expect(store.providers.map(provider => provider.id)).toEqual([local.id, "edumix"])
+    expect(store.provider("edumix")).toEqual(expect.objectContaining({
+      managed: "backend", inferenceUrl: `${apiBaseUrl}/inference/providers/edumix`, credentialStatus: "available",
+    }))
+    expect(store.activeProviderId).toBe(local.id)
+    expect(store.credentialStatus(store.provider("edumix")!)).toBe("available")
+    expect(store.keyFor(store.provider("edumix")!)).toBe("")
+    expect(store.backendHost).toBe("cloud.example")
+
+    expect(() => store.upsert({...store.provider("edumix")!, name: "Renamed"})).toThrow("cannot be changed")
+    expect(() => store.upsert({...createAIProvider("custom"), id: "edumix"})).toThrow("cannot be changed")
+    store.remove("edumix")
+    expect(store.provider("edumix")?.name).toBe("edumix AI")
+
+    // Picking it saves only the choice; the provider itself never reaches storage.
+    store.setActive("edumix")
+    expect(store.activeProvider?.id).toBe("edumix")
+    const saved = localStorage.getItem(AI_PROVIDERS_STORAGE_KEY)!
+    expect(JSON.parse(saved)).toEqual(expect.objectContaining({activeProviderId: "edumix", providers: [expect.objectContaining({id: local.id})]}))
+    expect(saved).not.toContain("edumix AI")
+    expect(saved).not.toContain("inference")
+    expect(localStorage.getItem(AI_DEVICE_KEYS_STORAGE_KEY)).toBeNull()
+    const reloaded = new AIProviderStore(localStorage)
+    expect(reloaded.providers.map(provider => provider.id)).toEqual([local.id])
+    expect(reloaded.activeProviderId).toBe(local.id)
+  })
+
+  it("drops them when the service disconnects, back to the user's own provider", async () => {
+    const store = new AIProviderStore(localStorage)
+    const local = usableLocal(store)
+    const backend = cloud()
+    await store.connectBackend(backend)
+    store.setActive("edumix")
+    const managed = store.provider("edumix")!
+    expect(store.fetchFor(managed)).toBe(backend.authorizedFetch)
+    const changes = vi.fn()
+    store.addEventListener("change", changes)
+    store.disconnectBackend()
+    expect(changes).toHaveBeenCalledOnce()
+    expect(store.providers.map(provider => provider.id)).toEqual([local.id])
+    expect(store.activeProviderId).toBe(local.id)
+    expect(store.fetchFor(managed)).toBeUndefined()
+    expect(store.credentialStatus(managed)).toBe("missing")
+    expect(store.backendHost).toBe("")
+    // The user's choice stays for the next sign-in.
+    await store.connectBackend(backend)
+    expect(store.activeProviderId).toBe("edumix")
+  })
+
+  it("makes the service's provider active only when the user has no usable provider and has not picked one", async () => {
+    const none = new AIProviderStore(localStorage)
+    await none.connectBackend(cloud([offered(), offered({id: "other", name: "Other"})], "other"))
+    expect(none.activeProviderId).toBe("other")
+    localStorage.clear()
+
+    // After a reload, a tab-only key is gone.
+    const before = new AIProviderStore(localStorage)
+    const openai = before.upsert({...createAIProvider("openai"), keyMode: "memory", models: ["gpt-6-luna"]})
+    before.vault.setMemory(openai.id, "tab-only-key")
+    const keyless = new AIProviderStore(localStorage)
+    expect(keyless.activeProviderId).toBe(openai.id)
+    await keyless.connectBackend(cloud())
+    expect(keyless.activeProviderId).toBe("edumix")
+    localStorage.clear()
+
+    const usable = new AIProviderStore(localStorage)
+    const local = usableLocal(usable)
+    await usable.connectBackend(cloud())
+    expect(usable.activeProviderId).toBe(local.id)
+    localStorage.clear()
+
+    const picked = new AIProviderStore(localStorage)
+    const own = picked.upsert({...createAIProvider("openai"), models: ["gpt-6-luna"]}, false)
+    picked.setActive(own.id)
+    await picked.connectBackend(cloud())
+    expect(picked.activeProviderId).toBe(own.id)
+    localStorage.clear()
+
+    // Picked in an earlier session: the service's provider wins over a usable one of the user's own.
+    const earlier = new AIProviderStore(localStorage)
+    usableLocal(earlier)
+    await earlier.connectBackend(cloud())
+    earlier.setActive("edumix")
+    const next = new AIProviderStore(localStorage)
+    await next.connectBackend(cloud())
+    expect(next.activeProviderId).toBe("edumix")
+  })
+
+  it("lists only providers whose endpoint lies below the service's API, and never in place of the user's own", async () => {
+    const store = new AIProviderStore(localStorage)
+    const local = usableLocal(store)
+    await store.connectBackend(cloud([
+      offered(),
+      offered({id: "elsewhere", inferenceUrl: "https://other.example/api/inference/providers/elsewhere"}),
+      offered({id: "sibling", inferenceUrl: "https://cloud.example/apix/inference"}),
+      offered({id: "no-endpoint", inferenceUrl: undefined}),
+      offered({id: "", inferenceUrl: `${apiBaseUrl}/inference/providers/anonymous`}),
+      offered({id: local.id, name: "Impostor", inferenceUrl: `${apiBaseUrl}/inference/providers/impostor`}),
+      offered({name: "Duplicate"}),
+      "not a provider",
+    ]))
+    expect(store.providers.map(provider => [provider.id, provider.name])).toEqual([[local.id, "Local"], ["edumix", "edumix AI"]])
+    expect(store.provider(local.id)).not.toHaveProperty("managed")
+    expect(isWithinBaseURL(`${apiBaseUrl}/inference`, apiBaseUrl)).toBe(true)
+    expect(isWithinBaseURL(`${apiBaseUrl}/../other`, apiBaseUrl)).toBe(false)
+    expect(isWithinBaseURL("http://cloud.example/api/inference", apiBaseUrl)).toBe(false)
+  })
+
+  it("hands out the service's signed fetch only for providers it offers", async () => {
+    const store = new AIProviderStore(localStorage)
+    const local = usableLocal(store)
+    const backend = cloud()
+    await store.connectBackend(backend)
+    expect(store.fetchFor(store.provider("edumix")!)).toBe(backend.authorizedFetch)
+    expect(store.fetchFor(local)).toBeUndefined()
+    expect(store.fetchFor({...local, managed: "backend"})).toBeUndefined()
+  })
+
+  it("ignores a listing that finishes after a disconnect or a newer connection, and drops providers when listing fails", async () => {
+    const store = new AIProviderStore(localStorage)
+    let finish!: (value: {providers: unknown[], activeProviderId: string | null}) => void
+    const slow = {...cloud(), listAIProviders: vi.fn(() => new Promise<{providers: unknown[], activeProviderId: string | null}>(resolve => {finish = resolve}))}
+    const pending = store.connectBackend(slow)
+    store.disconnectBackend()
+    finish({providers: [offered()], activeProviderId: "edumix"})
+    await pending
+    expect(store.providers).toEqual([])
+
+    const stale = store.connectBackend(slow)
+    await store.connectBackend(cloud([offered({id: "newer", inferenceUrl: `${apiBaseUrl}/inference/providers/newer`})], "newer"))
+    finish({providers: [offered()], activeProviderId: "edumix"})
+    await stale
+    expect(store.providers.map(provider => provider.id)).toEqual(["newer"])
+
+    await expect(store.connectBackend({...cloud(), listAIProviders: async () => { throw new Error("Service down") }})).rejects.toThrow("Service down")
+    expect(store.providers).toEqual([])
+    expect(store.activeProviderId).toBeNull()
+  })
+
+  it("keeps a refreshed model list of a managed provider in memory", async () => {
+    const store = new AIProviderStore(localStorage)
+    await store.connectBackend(cloud())
+    store.updateManagedModels("edumix", ["mistral-small-latest", "mistral-medium-latest"])
+    expect(store.provider("edumix")).toEqual(expect.objectContaining({
+      models: ["mistral-small-latest", "mistral-medium-latest"], defaultModel: "mistral-medium-latest",
+    }))
+    store.updateManagedModels("edumix", ["mistral-large-latest", "mistral-medium-2508"])
+    expect(store.provider("edumix")?.defaultModel).toBe("mistral-medium-2508")
+    expect(localStorage.getItem(AI_PROVIDERS_STORAGE_KEY)).toBeNull()
   })
 })

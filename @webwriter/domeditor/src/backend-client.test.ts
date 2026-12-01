@@ -237,6 +237,44 @@ describe("authenticated cloud services", () => {
     expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer new-token")
   })
 
+  it("lists the AI providers the service offers, and nothing else of its provider API", async () => {
+    const provider = {id: "edumix", name: "edumix AI", managed: "backend", inferenceUrl: `${cloudSession.apiBaseUrl}/inference/providers/edumix`}
+    const fetch = vi.fn().mockResolvedValueOnce(response({providers: [provider], activeProviderId: "edumix"}))
+      .mockResolvedValueOnce(response({providers: "none", activeProviderId: 7}))
+    const client = new BackendClient({...cloudSession, capabilities: ["documents", "providers"]}, fetch, "token")
+    await expect(client.listAIProviders()).resolves.toEqual({providers: [provider], activeProviderId: "edumix"})
+    expect(fetch.mock.calls[0][0]).toBe(`${cloudSession.apiBaseUrl}/providers`)
+    expect(fetch.mock.calls[0][1]).toEqual(expect.objectContaining({credentials: "omit", redirect: "error"}))
+    expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer token")
+    await expect(client.listAIProviders()).resolves.toEqual({providers: [], activeProviderId: null})
+    expect(client).not.toHaveProperty("createAIProvider")
+    expect(client).not.toHaveProperty("deleteAIProvider")
+  })
+
+  it("signs proxied AI requests on its own API and never forwards the token elsewhere", async () => {
+    const fetch = vi.fn().mockImplementation(async () => response({data: []}))
+    const unauthorized = vi.fn()
+    const client = new BackendClient(cloudSession, fetch, "token", unauthorized)
+    await client.authorizedFetch(`${cloudSession.apiBaseUrl}/inference/providers/edumix/models`, {headers: {Accept: "application/json"}, credentials: "omit"})
+    const own = fetch.mock.calls[0][1] as RequestInit
+    expect(new Headers(own.headers).get("Authorization")).toBe("Bearer token")
+    expect(new Headers(own.headers).get("Accept")).toBe("application/json")
+    expect(own.credentials).toBe("omit")
+    for(const url of ["https://api.mistral.ai/v1/models", "https://cloud.example/apix/models", "https://cloud.example/other/models", "http://cloud.example/api/models"]) {
+      await client.authorizedFetch(url, {headers: {Authorization: "Bearer upstream-key"}})
+      expect(new Headers((fetch.mock.lastCall![1] as RequestInit).headers).get("Authorization")).toBe("Bearer upstream-key")
+      await client.authorizedFetch(url)
+      expect(new Headers((fetch.mock.lastCall![1] as RequestInit).headers).has("Authorization")).toBe(false)
+    }
+    // An expired session ends like any other request of the service; an upstream's 401 does not.
+    fetch.mockResolvedValue(new Response("Expired", {status: 401}))
+    await client.authorizedFetch("https://api.mistral.ai/v1/models")
+    expect(unauthorized).not.toHaveBeenCalled()
+    await expect(client.authorizedFetch(`${cloudSession.apiBaseUrl}/inference/providers/edumix/chat/completions`, {method: "POST"}))
+      .resolves.toHaveProperty("status", 401)
+    expect(unauthorized).toHaveBeenCalledOnce()
+  })
+
   it("sends bearer authorization for documents and flags 401 even without JSON", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response("Expired", {status: 401}))
     const unauthorized = vi.fn()

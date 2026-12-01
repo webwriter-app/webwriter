@@ -41,6 +41,7 @@ Saving is WebWriter's Save (button or Ctrl/Cmd+S), or the page's own `await edit
 ## What embedded mode changes
 
 - No document from the page's address (`?open=`, `?example=`, live sessions), no sign-in to a cloud service, no rewriting of the address.
+- So there are no AI providers from a cloud service either (`providers` in `cloud-service-contract.md`): the AI uses only providers the user sets up with their own key in Settings → AI, and those, keys included, are saved in the page's origin, since the editor's UI runs in the page.
 - No `beforeunload` prompt: the page decides what happens to unsaved changes (`dirty-change`).
 - No document recovery, recovered live replays or local packages (those live in WebWriter's own origin and its service worker).
 - Keyboard shortcuts only for keys pressed inside the element.

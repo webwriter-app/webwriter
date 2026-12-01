@@ -3,7 +3,8 @@ import {describe, expect, it, vi} from "vitest"
 import aiGuidance from "@webwriter/guidance/ai-guidance.json"
 import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, requestsReadOnlyAI, withAttachmentFiles} from "./ai-client"
 import {aiTools} from "./ai-tools"
-import {createAIProvider} from "./ai-provider"
+import {createAIProvider, normalizeAIProvider, type AIProviderConfig} from "./ai-provider"
+import {BackendClient, type BackendSession} from "./backend-client"
 
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status,
@@ -747,4 +748,68 @@ it("recognizes German requests for an explanation only, but not German editing r
   for(const prompt of ["Erkläre die Photosynthese in einem neuen Absatz.", "Ändere die Überschrift.", "Füge eine Tabelle hinzu, damit sich nichts verschiebt."]) {
     expect(requestsReadOnlyAI(prompt), prompt).toBe(false)
   }
+})
+
+describe("providers a cloud service offers", () => {
+  const session: BackendSession = {
+    kind: "webwriter-cloud-service", version: 1, authentication: "bearer", user: {id: "ada", name: "Ada"},
+    apiBaseUrl: "https://cloud.example/api", collaborationUrl: "wss://cloud.example", adminUrl: "https://cloud.example/admin",
+    capabilities: ["documents", "providers", "inference"],
+  }
+  const inferenceUrl = "https://cloud.example/api/inference/providers/edumix"
+  /** The service forwards to OpenAI here, which it reaches through chat completions only. */
+  const managed = (overrides: Partial<AIProviderConfig> = {}) => normalizeAIProvider({
+    ...createAIProvider("openai"), id: "edumix", name: "edumix AI", models: ["gpt-6-luna"], defaultModel: "gpt-6-luna",
+    managed: "backend", inferenceUrl, credentialStatus: "available", ...overrides,
+  })
+  const headers = (fetch: ReturnType<typeof vi.fn>, call = 0) => new Headers((fetch.mock.calls[call][1] as RequestInit).headers)
+
+  it("lists models at the service's endpoint with its token and no key", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({data: [{id: "gpt-6-luna"}]}))
+    const client = new BackendClient(session, fetch, "service-token")
+    await expect(listAIModels(managed(), "never-sent", undefined, client.authorizedFetch)).resolves.toEqual(["gpt-6-luna"])
+    expect(fetch.mock.calls[0][0]).toBe(`${inferenceUrl}/models`)
+    expect(headers(fetch).get("Authorization")).toBe("Bearer service-token")
+    expect([...headers(fetch).values()].join(" ")).not.toContain("never-sent")
+    expect(fetch.mock.calls[0][1]).toEqual(expect.objectContaining({credentials: "omit", redirect: "error"}))
+  })
+
+  it("sends chats to the service's chat completions, never the Responses API, without upstream headers", async () => {
+    const fetch = vi.fn().mockImplementation(async () => response({choices: [{message: {content: "Explained."}}]}))
+    const client = new BackendClient(session, fetch, "service-token")
+    for(const provider of [managed(), managed({preset: "claude", baseUrl: "https://api.anthropic.com/v1", auth: "x-api-key"})]) {
+      fetch.mockClear()
+      await expect(completeAIConversation({provider, apiKey: "never-sent", model: "gpt-6-luna", effort: "medium", readOnly: true,
+        messages: [{role: "user", content: "Explain only"}], fetch: client.authorizedFetch, toolHandler: vi.fn().mockResolvedValue({})}))
+        .resolves.toBe("Explained.")
+      expect(fetch.mock.calls[0][0]).toBe(`${inferenceUrl}/chat/completions`)
+      expect(JSON.parse((fetch.mock.calls[0][1] as RequestInit).body as string)).toEqual(expect.objectContaining({
+        model: "gpt-6-luna", messages: expect.any(Array), tools: expect.any(Array),
+      }))
+      const sent = headers(fetch)
+      expect(sent.get("Authorization")).toBe("Bearer service-token")
+      expect(sent.has("x-api-key")).toBe(false)
+      expect(sent.has("anthropic-dangerous-direct-browser-access")).toBe(false)
+    }
+  })
+
+  it("gives a managed provider PDF text rather than the file the Responses API would take", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "Read."}}]}))
+    const readPdfText = vi.fn().mockResolvedValue({text: "Page text", pages: 1})
+    await completeAIConversation({provider: managed(), model: "gpt-6-luna", effort: "low", readOnly: true, fetch, readPdfText,
+      messages: [{role: "user", content: "Explain only", attachments: [{id: "a", name: "managed.pdf", mimeType: "application/pdf", size: 9, kind: "file", data: "data:application/pdf;base64,JVBERi0x"}]}],
+      toolHandler: vi.fn().mockResolvedValue({})})
+    expect(readPdfText).toHaveBeenCalledOnce()
+    expect(fetch.mock.calls[0][0]).toBe(`${inferenceUrl}/chat/completions`)
+  })
+
+  it("refuses a managed provider without the service's endpoint, and keeps own-key providers on their API", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({data: []}))
+    await expect(listAIModels({...managed(), inferenceUrl: undefined}, undefined, undefined, fetch)).rejects.toThrow("gave no endpoint")
+    expect(fetch).not.toHaveBeenCalled()
+    const client = new BackendClient(session, fetch, "service-token")
+    await listAIModels(createAIProvider("openai"), "user-key", undefined, client.authorizedFetch)
+    expect(fetch.mock.calls[0][0]).toBe("https://api.openai.com/v1/models")
+    expect(headers(fetch).get("Authorization")).toBe("Bearer user-key")
+  })
 })

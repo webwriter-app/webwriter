@@ -1387,6 +1387,7 @@ export class AppRibbon extends EditingControls {
   cloudSessionWarning = ""
 
   private readonly aiProviderStore = new AIProviderStore()
+  private aiBackendSequence = 0
 
 
   aiChatOpen = false
@@ -1495,6 +1496,20 @@ export class AppRibbon extends EditingControls {
     if(this.aiModel !== previousModel || this.aiEffort === this.appliedAIEffortDefault) this.aiEffort = defaultEffort
     this.appliedAIEffortDefault = defaultEffort
     this.aiError = ""
+  }
+
+  /** Lists the AI providers a signed-in cloud service offers (capability `providers`) next to the
+   * user's own, and drops them when its session ends. */
+  private connectAIBackend = async (client: BackendClient | null) => {
+    const sequence = ++this.aiBackendSequence
+    try {
+      if(client?.session.capabilities.includes("providers")) await this.aiProviderStore.connectBackend(client)
+      else this.aiProviderStore.disconnectBackend()
+    }
+    catch(error) {
+      if(sequence !== this.aiBackendSequence || this.aiUnavailable) return
+      this.aiError = `Could not load the cloud service's AI providers. ${error instanceof Error ? error.message : String(error)}`
+    }
   }
 
   private schedulePreviewTransitionEnd() {
@@ -2334,12 +2349,16 @@ export class AppRibbon extends EditingControls {
       this.showAISettings()
       return
     }
+    // A cloud service's provider needs no key here: the service holds it and signs its requests.
+    const managed = provider.managed === "backend"
     const apiKey = this.aiProviderStore.keyFor(provider)
-    if(provider.auth !== "none" && !apiKey) {
+    if(managed ? this.aiProviderStore.credentialStatus(provider) === "missing" : provider.auth !== "none" && !apiKey) {
       if(queued) this.clearQueuedAIPrompts()
-      this.updateAIChat(chatId, {error: this.aiProviderStore.credentialStatus(provider) === "locked"
-        ? "Unlock this provider's encrypted API key in AI settings."
-        : "Enter an API key for this provider in AI settings."})
+      this.updateAIChat(chatId, {error: managed
+        ? `The cloud service cannot run ${provider.name} right now. Choose another provider in AI settings, or try again later.`
+        : this.aiProviderStore.credentialStatus(provider) === "locked"
+          ? "Unlock this provider's encrypted API key in AI settings."
+          : "Enter an API key for this provider in AI settings."})
       this.aiChatOpen = true
       this.showAISettings()
       return
@@ -2367,6 +2386,7 @@ export class AppRibbon extends EditingControls {
       const response = await completeAIConversation({
         provider,
         apiKey,
+        fetch: this.aiProviderStore.fetchFor(provider),
         model: this.aiModel,
         effort: this.aiEffort,
         messages: this.conversationFor(chatId),
@@ -2497,6 +2517,7 @@ export class AppRibbon extends EditingControls {
       catch { /* The reply remains available in browsers without popovers. */ }
     }
     if(changed.has("aiChatOpen")) this.dispatchEvent(new CustomEvent("ai-toolbox-change", {detail: {open: this.aiChatOpen}, bubbles: true, composed: true}))
+    if(changed.has("backendClient")) void this.connectAIBackend(this.backendClient)
     if(changed.has("previewActive") && changed.get("previewActive") !== undefined) {
       this.schedulePreviewTransitionEnd()
     }

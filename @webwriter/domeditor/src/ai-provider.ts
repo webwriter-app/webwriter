@@ -19,9 +19,18 @@ export type AIProviderConfig = {
   customInstructions?: string
   /** Effort the AI bar starts with for a model; absent models use DEFAULT_AI_EFFORT. */
   modelEfforts?: Record<string, AIEffort>
+  /** Offered by the signed-in cloud service (AIProviderStore.connectBackend): read-only, kept in
+   * memory only, and run by the service with its own key. */
+  managed?: "backend"
+  /** A managed provider's endpoint on the cloud service's API, which forwards to `baseUrl`. */
+  inferenceUrl?: string
+  /** Whether the cloud service has a key for a managed provider. */
+  credentialStatus?: AIProviderCredentialStatus
 }
 
 export type AIProviderCredentialStatus = "not-required" | "available" | "locked" | "missing"
+const isCredentialStatus = (value: unknown): value is AIProviderCredentialStatus =>
+  value === "not-required" || value === "available" || value === "locked" || value === "missing"
 
 type PersistedProviders = {
   version: 1
@@ -82,6 +91,17 @@ const keyMode = (value: unknown): AIKeyMode => value === "device" || value === "
 export function aiEndpointOrigin(baseUrl: string) {
   try { return new URL(baseUrl).origin }
   catch { return "" }
+}
+
+/** Whether `url` lies below `baseUrl` (same origin, path within it): where a cloud service's
+ * token may go (BackendClient.authorizedFetch) and where its managed providers must point. */
+export function isWithinBaseURL(url: string, baseUrl: string) {
+  try {
+    const target = new URL(url)
+    const base = new URL(`${baseUrl.replace(/\/+$/, "")}/`)
+    return target.origin === base.origin && `${target.pathname}/`.startsWith(base.pathname)
+  }
+  catch { return false }
 }
 
 /** Headers a provider needs beyond authentication for direct browser requests. */
@@ -174,6 +194,12 @@ export const normalizeAIProvider = (value: AIProviderConfig): AIProviderConfig =
   const customInstructions = value.customInstructions?.trim()
   const modelEfforts = Object.fromEntries(Object.entries(isRecord(value.modelEfforts) ? value.modelEfforts : {})
     .filter(([model, effort]) => models.includes(model) && isAIEffort(effort) && effort !== DEFAULT_AI_EFFORT))
+  // Only providers a cloud service offers carry its endpoint and credential status.
+  const managed = value.managed === "backend"
+  const inferenceUrl = managed && typeof value.inferenceUrl === "string" && value.inferenceUrl.trim()
+    ? validBaseUrl(value.inferenceUrl.trim())
+    : undefined
+  const credentialStatus = managed && isCredentialStatus(value.credentialStatus) ? value.credentialStatus : undefined
   return {
     id,
     name,
@@ -187,6 +213,9 @@ export const normalizeAIProvider = (value: AIProviderConfig): AIProviderConfig =
     defaultModel,
     ...(customInstructions ? {customInstructions} : {}),
     ...(Object.keys(modelEfforts).length ? {modelEfforts} : {}),
+    ...(managed ? {managed: "backend" as const} : {}),
+    ...(inferenceUrl ? {inferenceUrl} : {}),
+    ...(credentialStatus ? {credentialStatus} : {}),
   }
 }
 
@@ -427,10 +456,50 @@ export class AIKeyVault {
   }
 }
 
+/** A provider a cloud service offers, or null when it is unusable: it needs an ID and an endpoint. */
+const offeredProvider = (value: unknown): AIProviderConfig | null => {
+  if(!isRecord(value) || typeof value.id !== "string" || !value.id.trim()) return null
+  const provider = storedProvider(value)
+  if(!provider) return null
+  try {
+    const managed = normalizeAIProvider({
+      ...provider,
+      managed: "backend",
+      inferenceUrl: typeof value.inferenceUrl === "string" ? value.inferenceUrl : undefined,
+      credentialStatus: isCredentialStatus(value.credentialStatus) ? value.credentialStatus : undefined,
+    })
+    return managed.inferenceUrl ? managed : null
+  }
+  catch {
+    return null
+  }
+}
+
+/** What AIProviderStore.connectBackend needs from a signed-in cloud service (BackendClient). */
+export type AIProviderBackend = {
+  readonly apiBaseUrl: string
+  listAIProviders(): Promise<{providers: unknown[], activeProviderId: string | null}>
+  /** Signs requests to the service's own API (BackendClient.authorizedFetch). */
+  readonly authorizedFetch: typeof globalThis.fetch
+}
+
+/**
+ * The user's own providers, saved in this browser, and the providers the signed-in cloud
+ * service offers (`managed: "backend"`). Those are read-only and kept in memory only: they are
+ * never written to storage, their requests go to the service, which holds their key, and they
+ * are gone when the service disconnects.
+ */
 export class AIProviderStore extends EventTarget {
   readonly vault: AIKeyVault
   private providerList: AIProviderConfig[] = []
   private selectedProviderId: string | null = null
+  /** The user's last choice, which is saved; it may name a managed provider of an earlier sign-in. */
+  private chosenProviderId: string | null = null
+  /** Whether the user picked a provider since the page loaded. */
+  private chosenInSession = false
+  private managedList: AIProviderConfig[] = []
+  private backend: AIProviderBackend | null = null
+  private backendSequence = 0
 
   constructor(private readonly storage: Storage | null = safeLocalStorage()) {
     super()
@@ -441,11 +510,13 @@ export class AIProviderStore extends EventTarget {
   private load() {
     const parsed = parseStorage<unknown>(this.storage, AI_PROVIDERS_STORAGE_KEY, {})
     if(!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.providers)) return
+    // Stored providers are always the user's own, whatever they claim.
     this.providerList = parsed.providers.flatMap(provider => {
       const normalized = storedProvider(provider)
       return normalized ? [normalized] : []
     })
     const active = typeof parsed.activeProviderId === "string" ? parsed.activeProviderId : null
+    this.chosenProviderId = active
     this.selectedProviderId = this.providerList.some(provider => provider.id === active)
       ? active
       : this.providerList[0]?.id ?? null
@@ -454,7 +525,7 @@ export class AIProviderStore extends EventTarget {
   private persist() {
     const value: PersistedProviders = {
       version: 1,
-      activeProviderId: this.selectedProviderId,
+      activeProviderId: this.chosenProviderId,
       providers: this.providerList,
     }
     writeStorage(this.storage, AI_PROVIDERS_STORAGE_KEY, value)
@@ -464,8 +535,9 @@ export class AIProviderStore extends EventTarget {
     this.dispatchEvent(new Event("change"))
   }
 
+  /** The user's own providers, then the cloud service's. */
   get providers() {
-    return this.providerList.map(provider => ({...provider, models: [...provider.models]}))
+    return [...this.providerList, ...this.managedList].map(provider => ({...provider, models: [...provider.models]}))
   }
 
   get activeProviderId() {
@@ -473,33 +545,129 @@ export class AIProviderStore extends EventTarget {
   }
 
   get activeProvider() {
-    return this.providerList.find(provider => provider.id === this.selectedProviderId)
+    return this.selectedProviderId === null ? undefined : this.provider(this.selectedProviderId)
   }
 
   provider(providerId: string) {
-    return this.providerList.find(provider => provider.id === providerId)
+    return this.providerList.find(provider => provider.id === providerId) ?? this.managedProvider(providerId)
+  }
+
+  private managedProvider(providerId: string) {
+    return this.managedList.find(provider => provider.id === providerId)
+  }
+
+  /** The host of the signed-in cloud service whose providers are listed, if any. */
+  get backendHost() {
+    if(!this.backend) return ""
+    try { return new URL(this.backend.apiBaseUrl).host }
+    catch { return "" }
+  }
+
+  /**
+   * Lists the cloud service's providers next to the user's own. The service's active provider
+   * becomes active when the user has no usable provider of their own and has not picked one;
+   * a provider the user picked, also a managed one of an earlier sign-in, stays active.
+   */
+  async connectBackend(backend: AIProviderBackend) {
+    const sequence = ++this.backendSequence
+    if(this.backend !== backend) this.dropBackend()
+    let collection: Awaited<ReturnType<AIProviderBackend["listAIProviders"]>>
+    try {
+      collection = await backend.listAIProviders()
+    }
+    catch(error) {
+      if(sequence === this.backendSequence) this.dropBackend()
+      throw error
+    }
+    if(sequence !== this.backendSequence) return
+    const offered = new Map<string, AIProviderConfig>()
+    for(const value of Array.isArray(collection?.providers) ? collection.providers : []) {
+      const provider = offeredProvider(value)
+      // Requests may only go to the service's own API, where its token signs them, and a
+      // provider of the user's own is never replaced.
+      if(!provider || !isWithinBaseURL(provider.inferenceUrl!, backend.apiBaseUrl) || offered.has(provider.id)
+        || this.providerList.some(candidate => candidate.id === provider.id)) continue
+      offered.set(provider.id, provider)
+    }
+    this.backend = backend
+    this.managedList = [...offered.values()]
+    const serviceActive = typeof collection?.activeProviderId === "string" ? collection.activeProviderId : null
+    const isManaged = (id: string | null): id is string => id !== null && offered.has(id)
+    const local = this.providerList.find(provider => provider.id === this.selectedProviderId)
+    this.selectedProviderId = isManaged(this.chosenProviderId) ? this.chosenProviderId
+      : local && (this.chosenInSession || this.usable(local)) ? local.id
+      : isManaged(serviceActive) ? serviceActive
+      : this.managedList[0]?.id ?? local?.id ?? this.providerList[0]?.id ?? null
+    this.notify()
+  }
+
+  /** Drops the cloud service's providers, when the service signs out or its session ends. */
+  disconnectBackend() {
+    this.backendSequence++
+    this.dropBackend()
+  }
+
+  private dropBackend() {
+    if(!this.backend && !this.managedList.length) return
+    const managedSelected = this.managedList.some(provider => provider.id === this.selectedProviderId)
+    this.backend = null
+    this.managedList = []
+    if(managedSelected) {
+      this.selectedProviderId = this.providerList.some(provider => provider.id === this.chosenProviderId)
+        ? this.chosenProviderId
+        : this.providerList[0]?.id ?? null
+    }
+    this.notify()
+  }
+
+  /** Whether a provider of the user's own can run requests now. */
+  private usable(provider: AIProviderConfig) {
+    const status = this.credentialStatus(provider)
+    return provider.models.length > 0 && (status === "available" || status === "not-required")
+  }
+
+  /** A refreshed model list of a managed provider, kept in memory like the provider. */
+  updateManagedModels(providerId: string, models: string[]) {
+    const current = this.managedProvider(providerId)
+    if(!current) return
+    const updated = normalizeAIProvider({
+      ...current,
+      models,
+      defaultModel: models.includes(current.defaultModel) ? current.defaultModel : recommendAIModel(models),
+    })
+    this.managedList = this.managedList.map(provider => provider.id === providerId ? updated : provider)
+    this.notify()
   }
 
   /** Saving a provider with a different endpoint origin forgets its key, so a
    * key entered for one host is never sent to another. */
   upsert(provider: AIProviderConfig, activate = true) {
     const normalized = normalizeAIProvider(provider)
+    if(normalized.managed || this.managedProvider(normalized.id)) {
+      throw new TypeError("The cloud service provides this provider; it cannot be changed here.")
+    }
     const previous = this.provider(normalized.id)
     const previousList = this.providerList
     const previousSelected = this.selectedProviderId
+    const previousChosen = this.chosenProviderId
     const index = this.providerList.findIndex(candidate => candidate.id === normalized.id)
     this.providerList = index < 0
       ? [...this.providerList, normalized]
       : this.providerList.map(candidate => candidate.id === normalized.id ? normalized : candidate)
-    if(activate || !this.selectedProviderId) this.selectedProviderId = normalized.id
+    if(activate || !this.selectedProviderId) {
+      this.selectedProviderId = normalized.id
+      this.chosenProviderId = normalized.id
+    }
     try {
       this.persist()
     }
     catch(error) {
       this.providerList = previousList
       this.selectedProviderId = previousSelected
+      this.chosenProviderId = previousChosen
       throw error
     }
+    if(activate) this.chosenInSession = true
     try {
       if(previous && aiEndpointOrigin(previous.baseUrl) !== aiEndpointOrigin(normalized.baseUrl)) this.vault.remove(normalized.id)
     }
@@ -514,42 +682,65 @@ export class AIProviderStore extends EventTarget {
     this.vault.remove(providerId)
     const previousList = this.providerList
     const previousSelected = this.selectedProviderId
+    const previousChosen = this.chosenProviderId
     this.providerList = this.providerList.filter(provider => provider.id !== providerId)
-    if(this.selectedProviderId === providerId) this.selectedProviderId = this.providerList[0]?.id ?? null
+    if(this.selectedProviderId === providerId) {
+      this.selectedProviderId = this.providerList[0]?.id ?? this.managedList[0]?.id ?? null
+    }
+    if(this.chosenProviderId === providerId) this.chosenProviderId = this.selectedProviderId
     try {
       this.persist()
     }
     catch(error) {
       this.providerList = previousList
       this.selectedProviderId = previousSelected
+      this.chosenProviderId = previousChosen
       this.notify()
       throw error
     }
     this.notify()
   }
 
+  /** The user picks a provider, their own or the cloud service's. */
   setActive(providerId: string) {
-    if(!this.providerList.some(provider => provider.id === providerId)) return
+    if(!this.provider(providerId)) return
     const previousSelected = this.selectedProviderId
+    const previousChosen = this.chosenProviderId
     this.selectedProviderId = providerId
+    this.chosenProviderId = providerId
     try {
       this.persist()
     }
     catch(error) {
       this.selectedProviderId = previousSelected
+      this.chosenProviderId = previousChosen
       throw error
     }
+    this.chosenInSession = true
     this.notify()
   }
 
+  /** A managed provider's status comes from the cloud service; one it no longer offers is missing. */
   credentialStatus(provider: AIProviderConfig): AIProviderCredentialStatus {
+    if(provider.managed === "backend") {
+      const offered = this.managedProvider(provider.id)
+      return offered ? offered.credentialStatus ?? "available" : "missing"
+    }
     if(provider.auth === "none") return "not-required"
     if(this.vault.get(provider.id)) return "available"
     if(this.vault.hasEncrypted(provider.id)) return "locked"
     return "missing"
   }
 
+  /** The user's key for a provider; managed providers need none in the browser. */
   keyFor(provider: AIProviderConfig) {
+    if(provider.managed === "backend") return ""
     return provider.auth === "none" ? "" : this.vault.get(provider.id)
+  }
+
+  /** The fetch for a provider's AI requests: a managed provider's go through the signed-in
+   * cloud service, which adds its token (BackendClient.authorizedFetch). */
+  fetchFor(provider: AIProviderConfig): typeof globalThis.fetch | undefined {
+    return provider.managed === "backend" && this.managedProvider(provider.id) ? this.backend?.authorizedFetch : undefined
   }
 }
