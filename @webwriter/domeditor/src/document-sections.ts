@@ -1,5 +1,6 @@
 import {documentLayoutMode, layoutAllowsPrimitive, layoutContainer, layoutContainerOf, layoutPrimitive, type LayoutContainer} from "./document-layout"
 import {hasViewportDocumentRole} from "./document-template"
+import {ownsDistributionInstruction} from "./distribution-dom"
 
 const htmlNamespace = "http://www.w3.org/1999/xhtml"
 export const documentSectionNames = ["div", "section", "article", "aside", "header", "footer", "main", "nav", "search", "address"] as const
@@ -13,7 +14,9 @@ function isPopupContainer(element: Element) {
 }
 
 /** Unwrap generic sections without rewriting the surviving nodes. Widget
- * internals stay opaque. Template contents have no document layout context. */
+ * internals stay opaque. Template contents have no document layout context.
+ * A section with its own reader policy stays: the policy covers its subtree,
+ * and unwrapping would hand it to the parent. */
 export function flattenDocumentSections(root: Element | DocumentFragment, context: Element | null = root.nodeType === 1 ? root as Element : null) {
   let changed = false
   const visit = (container: ParentNode, parent: LayoutContainer | "document" | null) => {
@@ -30,7 +33,8 @@ export function flattenDocumentSections(root: Element | DocumentFragment, contex
       const primitive = layoutPrimitive(element)
       const role = primitive && parent !== "document" && layoutAllowsPrimitive(parent, primitive) ? primitive : undefined
       const viewport = parent === "document" && hasViewportDocumentRole(element)
-      if(!role && !viewport && isDocumentSectionName(element.localName) && !isPopupContainer(element)) {
+      if(!role && !viewport && isDocumentSectionName(element.localName) && !isPopupContainer(element)
+        && !ownsDistributionInstruction(element)) {
         visit(element, parent)
         const host = element.parentElement as (Element & {moveBefore?: (node: Node, before: Node | null) => void}) | null
         while(element.firstChild) {
