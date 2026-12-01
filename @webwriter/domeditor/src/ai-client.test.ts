@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {describe, expect, it, vi} from "vitest"
-import {aiNextPrompt, aiProposalSummary, completeAIConversation, listAIModels, normalizeAIToolArguments, requestsReadOnlyAI, withAttachmentFiles} from "./ai-client"
+import aiGuidance from "@webwriter/guidance/ai-guidance.json"
+import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, requestsReadOnlyAI, withAttachmentFiles} from "./ai-client"
 import {aiTools} from "./ai-tools"
 import {createAIProvider} from "./ai-provider"
 
@@ -88,6 +89,9 @@ describe("OpenAI-compatible AI client", () => {
     // Learning material becomes interactive without the user asking for widgets.
     expect(body.messages[0].content).toContain("create it for interactive use in this editor even if widgets are not mentioned")
     expect(body.messages[0].content).toContain("Do not use blank lines, written answer keys")
+    // The learning-material guidance and the review list are the ones Edumix's lesson composer gets too.
+    for(const rule of aiGuidance.learningMaterial) expect(body.messages[0].content).toContain(rule)
+    expect(aiReviewChecklist).toEqual(aiGuidance.review)
     expect(aiTools.map(tool => tool.function.name)).toEqual([
       "read_editor_capabilities", "read_current_document", "read_current_selection", "inspect_elements", "list_widgets",
       "search_media", "read_widget_reference", "install_widget_packages", "read_widget_documentation", "queue_document_change",
