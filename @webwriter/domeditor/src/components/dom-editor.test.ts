@@ -13622,6 +13622,49 @@ describe("an editor another page embeds (embed-entry.ts)", () => {
     expect(start).toHaveBeenCalledOnce()
   })
 
+  it("offers the page's AI service with the tokens the page hands over, renews them, and serves only the AI", async () => {
+    const api = "https://edumix.example/webwriter/api"
+    const session = {kind: "webwriter-cloud-service", version: 1, authentication: "bearer", user: {id: "ada", name: "Ada"},
+      apiBaseUrl: api, collaborationUrl: "wss://edumix.example", adminUrl: "https://edumix.example/profile",
+      capabilities: ["documents", "providers", "inference"]}
+    const json = (value: unknown) => new Response(JSON.stringify(value), {headers: {"content-type": "application/json"}})
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => String(input) === `${api}/session` ? json(session) : json({providers: [], activeProviderId: null}))
+    vi.stubGlobal("fetch", fetcher)
+    const token = vi.fn()
+      .mockResolvedValueOnce({accessToken: "first", expiresAt: Date.now() + 3_600_000})
+      .mockResolvedValueOnce({accessToken: "second", expiresAt: Date.now() + 7_200_000})
+      .mockRejectedValueOnce(new Error("signed out"))
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.aiService = {url: api, token} })
+    const host = editor as any
+    await vi.waitFor(() => expect(host.embeddedAIClient).not.toBeNull())
+    await editor.updateComplete
+    const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
+    expect(ribbon.aiBackendClient).toBe(host.embeddedAIClient)
+    // Only the AI: the cloud button and documents stay the page's.
+    expect(ribbon.backendClient).toBeNull()
+    const sessionCall = fetcher.mock.calls.find(([url]) => String(url) === `${api}/session`) as unknown as [string, RequestInit]
+    expect(new Headers(sessionCall[1].headers).get("Authorization")).toBe("Bearer first")
+
+    // The service turns a token down: the page hands over a fresh one for the same connection.
+    const client = host.embeddedAIClient
+    await host.renewEmbeddedAIToken(client, host.embeddedAISequence)
+    fetcher.mockClear()
+    await client.authorizedFetch(`${api}/inference/providers/edumix/models`)
+    expect(new Headers((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("Authorization")).toBe("Bearer second")
+    expect(host.embeddedAIClient).toBe(client)
+    // Nobody signed in on the page any more: the service's providers go.
+    await host.renewEmbeddedAIToken(client, host.embeddedAISequence)
+    expect(host.embeddedAIClient).toBeNull()
+  })
+
+  it("takes no AI service while it is not embedded", async () => {
+    const token = vi.fn().mockResolvedValue({accessToken: "t"})
+    const {editor} = await mountEditor(editor => { editor.aiService = {url: "https://edumix.example/webwriter/api", token} })
+    await editor.updateComplete
+    expect(token).not.toHaveBeenCalled()
+    expect((editor as any).embeddedAIClient).toBeNull()
+  })
+
   it("opens in Preview when the page asks, as the Preview button does", async () => {
     const {editor} = await mountEditor(editor => { editor.embedded = true })
     const host = editor as any

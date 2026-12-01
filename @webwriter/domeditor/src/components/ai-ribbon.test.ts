@@ -1181,6 +1181,20 @@ describe("AI providers of a cloud service", () => {
     expect(store.activeProvider).toBeUndefined()
   })
 
+  it("lists them from the page's AI service when embedded, without touching the cloud button", async () => {
+    const ribbon = await mountRibbon()
+    const store = (ribbon as unknown as {aiProviderStore: AIProviderStore}).aiProviderStore
+    const fetch = service()
+    ribbon.aiBackendClient = new BackendClient(session, fetch as typeof globalThis.fetch, "page-token")
+    await vi.waitFor(() => expect(store.activeProviderId).toBe("edumix"))
+    expect(store.activeProvider?.managed).toBe("backend")
+    expect(ribbon.backendClient).toBeNull()
+    expect(new Headers((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("Authorization")).toBe("Bearer page-token")
+    ribbon.aiBackendClient = null
+    await ribbon.updateComplete
+    await vi.waitFor(() => expect(store.providers).toEqual([]))
+  })
+
   it("does not ask a service without the providers capability", async () => {
     const ribbon = await mountRibbon()
     const store = (ribbon as unknown as {aiProviderStore: AIProviderStore}).aiProviderStore
