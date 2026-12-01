@@ -46,6 +46,10 @@ function watchInputs(pluginContext, result, projectRoot) {
 
 const readerBuildOptions = addWatchFile => ({
   charset: "utf8",
+  // Resolve extensionless imports as Vite does, .js before .ts. Packages such as
+  // @webwriter/graphic ship both, and esbuild's own order would bundle the .ts
+  // copy beside the .js one their package exports resolve to.
+  resolveExtensions: [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"],
   define: {"import.meta.env.MODE": '"reader"', "import.meta.env.BASE_URL": '"./"'},
   tsconfigRaw: {compilerOptions: {experimentalDecorators: true, useDefineForClassFields: false}},
   plugins: [{name: "reader-raw-assets", setup(build) {
