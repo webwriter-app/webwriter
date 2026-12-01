@@ -2845,16 +2845,16 @@ describe("media editing", () => {
   })
 
   it("converts selected media to a figure without replacing an existing semantic ancestor", () => {
-    document.body.innerHTML = '<article data-origin="remote"><picture><img src="diagram.png" alt="Diagram"></picture><p>Explanation</p></article>'
+    document.body.innerHTML = '<blockquote data-origin="remote"><picture><img src="diagram.png" alt="Diagram"></picture><p>Explanation</p></blockquote>'
     const image = document.querySelector("picture")!
     $.selectElement(image)
     editor.features.selection.processSelection()
 
     expect(editor.features.media.actions.wrapMediaInFigure({type: "wrapMediaInFigure"})).toBe(true)
 
-    expect(editor.toHTML(true)).toBe('<article data-origin="remote"><figure id="figure"><picture><img src="diagram.png" alt="Diagram"></picture></figure><p>Explanation</p></article>')
+    expect(editor.toHTML(true)).toBe('<blockquote data-origin="remote"><figure id="figure"><picture><img src="diagram.png" alt="Diagram"></picture></figure><p>Explanation</p></blockquote>')
     expect($.selectedElement).toBe(image.closest("figure"))
-    // Caption controls target the top-level article, rather than its nested figure.
+    // Caption controls target the top-level quote, rather than its nested figure.
     expect(editor.features.manipulation.getFigureState()).toBeNull()
     expect(editor.features.media.actions.wrapMediaInFigure({type: "wrapMediaInFigure"})).toBe(false)
     expect(document.querySelectorAll("figure")).toHaveLength(1)

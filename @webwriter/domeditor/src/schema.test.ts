@@ -644,12 +644,12 @@ describe("ensureStaticContent()", () => {
   })
 
   it("keeps an existing static element and selection intact", () => {
-    document.body.innerHTML = "<section><p>Keep</p></section>"
+    document.body.innerHTML = "<blockquote><p>Keep</p></blockquote>"
     const paragraph = document.querySelector("p")!
     $.move(paragraph, 0)
     expect(editor.schema.ensureStaticContent(document.body)).toBeNull()
     expect($.anchor).toBe(paragraph)
-    expectBodyToBe("<section><p>Keep</p></section>")
+    expectBodyToBe("<blockquote><p>Keep</p></blockquote>")
   })
 
   it("preserves text and comments when adding the default element", () => {
@@ -1840,9 +1840,9 @@ describe("Schema methods", () => {
       expectBodyToBe("<ul><li>x</li></ul>")
     })
     it("fixes descendants when deep", () => {
-      document.body.innerHTML = "<div><ul>x</ul></div>"
-      schema.checkAndCorrect(document.querySelector("div")!, true)
-      expectBodyToBe("<div><ul><li>x</li></ul></div>")
+      document.body.innerHTML = "<blockquote><ul>x</ul></blockquote>"
+      schema.checkAndCorrect(document.querySelector("blockquote")!, true)
+      expectBodyToBe("<blockquote><ul><li>x</li></ul></blockquote>")
     })
     it("ignores non-element roots", () => {
       expect(() => schema.checkAndCorrect(text())).not.toThrow()

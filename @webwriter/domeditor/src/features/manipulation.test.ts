@@ -12,7 +12,7 @@ import { DOMEditor } from "../domeditor"
 import {sharedDOMBody} from "../domdoc"
 import { $, cloneWithoutEditorMarkers, getInertDocument } from "../utility"
 import {excludedMarkNames} from "../marks"
-import {sectionNames} from "../sections"
+import {documentSectionNames} from "../document-sections"
 import {mathElement} from "../math"
 import {graphicShapeDragType} from "../graphic"
 import {elementAttributeState} from "../element-attributes"
@@ -2008,34 +2008,35 @@ beforeEach(async () => {
 
 afterEach(() => editor.destroy())
 
-describe("legacy column groups are preserved as authored DOM", () => {
+describe("legacy column groups", () => {
   const groupHTML = '<div class="ww-column-group"><p class="ww-column-left">left</p><p class="ww-column-right">right</p></div><p>outside</p>'
   const mutationsDelivered = () => new Promise<void>(resolve => setTimeout(resolve))
 
-  it("preserves the group after a remote child removal", async () => {
+  it("flattens the group and shares its children as siblings", async () => {
     document.body.innerHTML = groupHTML
     $.move(document.body.lastElementChild!.firstChild!, 1)
     await mutationsDelivered()
     editor.doc.syncFromDOM()
     const remote = new Y.Doc()
     Y.applyUpdate(remote, Y.encodeStateAsUpdate(editor.doc.doc))
-    const group = sharedDOMBody(remote).get(0) as Y.XmlElement
-    remote.transact(() => group.delete(1, 1))
+    const body = sharedDOMBody(remote)
+    remote.transact(() => body.delete(1, 1))
     Y.applyUpdate(editor.doc.doc, Y.encodeStateAsUpdate(remote, Y.encodeStateVector(editor.doc.doc)), "remote-client")
     await mutationsDelivered()
     document.dispatchEvent(new Event("selectionchange"))
-    expect(document.querySelector(".ww-column-group")?.children).toHaveLength(1)
+    expect(document.querySelector(".ww-column-group")).toBeNull()
+    expectBodyToBe('<p class="ww-column-left">left</p><p>outside</p>')
     remote.destroy()
   })
 
-  it("preserves the group after a local child removal", async () => {
+  it("keeps the remaining content after a local child removal", async () => {
     document.body.innerHTML = groupHTML
     $.move(document.body.lastElementChild!.firstChild!, 1)
     await mutationsDelivered()
     document.querySelector(".ww-column-right")!.remove()
     await mutationsDelivered()
-    expect(document.querySelector(".ww-column-group")?.children).toHaveLength(1)
-    expectBodyToBe('<div class="ww-column-group"><p class="ww-column-left">left</p></div><p>outside</p>')
+    expect(document.querySelector(".ww-column-group")).toBeNull()
+    expectBodyToBe('<p class="ww-column-left">left</p><p>outside</p>')
   })
 })
 
@@ -2380,23 +2381,6 @@ describe("widget-safe validation and transfer", () => {
     expect(document.querySelector("manipulation-probe-widget")).toBe(widget)
     expect(widget.shadowRoot).toBe(shadow)
     expect(Array.from(document.querySelectorAll("p"), p => p.textContent)).toEqual(["be", "fore", "after"])
-  })
-
-  it("validates section wrapping and replacement while moving the original widget", () => {
-    const {widget} = content()
-    $.selectElement(widget)
-    constructed.mockClear()
-    adopted.mockClear()
-
-    expect(editor.features.manipulation.toggleSection()).toBe(true)
-    expect(widget.parentElement!.localName).toBe("section")
-    $.selectElement(widget)
-    expect(editor.features.manipulation.setSectionType("article")).toBe(true)
-
-    expect(widget.parentElement!.localName).toBe("article")
-    expect(widget.ownerDocument).toBe(document)
-    expect(constructed).not.toHaveBeenCalled()
-    expect(adopted).not.toHaveBeenCalled()
   })
 
   it.each(["copy", "cut"] as const)("serializes %s without initializing a temporary widget", async operation => {
@@ -3673,144 +3657,29 @@ describe("document template protection", () => {
   })
 })
 
-describe("sections", () => {
-  it("wraps the current structural element in a section by default", () => {
+describe("semantic wrapper insertion", () => {
+  it.each(["div", "section", "article", "aside", "header", "footer", "main", "nav", "search", "address"])(
+    "does not create a generic %s through the insertElement action", tag => {
+      document.body.innerHTML = "<p>hello</p>"
+      $.move(document.querySelector("p")!.firstChild!, 2)
+
+      editor.features.manipulation.actions.insertElement({type: "insertElement", tag})
+
+      expectBodyToBe("<p>hello</p>")
+    },
+  )
+
+  it.each(["blockquote", "figure"])("keeps the %s insertion action", tag => {
     document.body.innerHTML = "<p>hello</p>"
-    const text = document.querySelector("p")!.firstChild!
-    $.move(text, 2)
+    const paragraph = document.querySelector("p")!
+    $.move(paragraph.firstChild!, 2)
 
-    expect(editor.features.manipulation.actions.toggleSection({type: "toggleSection"})).toBe(true)
+    editor.features.manipulation.actions.insertElement({type: "insertElement", tag})
 
-    expectBodyToBe("<section><p>hello</p></section>")
-    expect($.anchor).toBe(text)
-    expect($.anchorOffset).toBe(2)
-  })
-
-  it("wraps the blocks of a range in a long parent, found from the range's boundaries", () => {
-    const blocks = (from: number, to: number) => Array.from({length: to - from}, (_, index) => `<p class="far">Block ${from + index}</p>`).join("")
-    // Bare text, a comment and a transparent wrapper with a widget lie in the range.
-    document.body.innerHTML = `${blocks(0, 30)}<p id="first">first</p>bare<!--keep--><div><h2>nested</h2><custom-card>card</custom-card></div><p id="last">last</p>${blocks(30, 60)}`
-    const first = document.querySelector("#first")!, last = document.querySelector("#last")!
-    const kept = [first.nextSibling!.nextSibling!, document.querySelector("div")!, document.querySelector("custom-card")!]
-    // The inner blocks of the transparent DIV have another parent than the
-    // paragraphs, so this range has no common list of targets to wrap.
-    $.selectRange(first.firstChild!, 2, last.firstChild!, 2)
-    expect(editor.features.manipulation.canSectionSelection()).toBe(false)
-    expect(editor.features.manipulation.actions.toggleSection({type: "toggleSection"})).toBe(false)
-    for(const backwards of [false, true]) {
-      if(backwards) $.selectRange(document.body, 32, first.firstChild!, 2)
-      else $.selectRange(first.firstChild!, 2, document.body, 32)
-      expect(editor.features.manipulation.canSectionSelection()).toBe(true)
-    }
-    expect(editor.features.manipulation.actions.toggleSection({type: "toggleSection"})).toBe(true)
-    const section = document.querySelector("section")!
-    expect(section.outerHTML).toBe('<section><p id="first">first</p></section>')
-    expect(section.previousElementSibling).toHaveClass("far")
-    expect(section.nextSibling?.textContent).toBe("bare")
-    expect(document.querySelectorAll(".far")).toHaveLength(60)
-    expect(kept.every(node => node.isConnected)).toBe(true)
-    expect(Array.from(kept[1].childNodes, node => node.nodeName)).toEqual(["H2", "CUSTOM-CARD"])
-  })
-
-  it("resolves the content of a selected figure among many siblings as section targets", () => {
-    const blocks = Array.from({length: 30}, (_, index) => `<p class="far">Block ${index}</p>`).join("")
-    document.body.innerHTML = `${blocks}<figure><img alt="x"><figcaption>Caption</figcaption></figure>${blocks}`
-    const figure = document.querySelector("figure")!
-    const far = new Set<Node>(document.querySelectorAll(".far"))
-    $.selectElement(figure)
-    const intersectsNode = vi.spyOn(Range.prototype, "intersectsNode")
-    try {
-      expect(editor.features.manipulation.canSectionSelection()).toBe(true)
-      expect(intersectsNode.mock.calls.some(([node]) => far.has(node))).toBe(false)
-    }
-    finally { intersectsNode.mockRestore() }
-    $.move(figure.previousElementSibling!.firstChild!, 0)
-    expect(editor.features.manipulation.canSectionSelection()).toBe(true)
-    document.getSelection()!.removeAllRanges()
-    expect(editor.features.manipulation.canSectionSelection()).toBe(false)
-  })
-
-  it("changes the active section type without rebuilding its contents or attributes", () => {
-    document.body.innerHTML = '<section class="authored"><p>hello</p></section>'
-    const text = document.querySelector("p")!.firstChild!
-    $.move(text, 2)
-
-    expect(editor.features.manipulation.actions.setSectionType({
-      type: "setSectionType",
-      section: "article",
-    })).toBe(true)
-
-    expectBodyToBe('<article class="authored"><p>hello</p></article>')
-    expect($.anchor).toBe(text)
-  })
-  it("does not copy editor marker classes when changing section type", () => {
-    document.body.innerHTML = '<section class="authored ◆stale-marker"><p>hello</p></section>'
-    const section = document.querySelector("section")!
-    const text = section.querySelector("p")!.firstChild!
-    $.move(text, 2)
-
-    expect(editor.features.manipulation.actions.setSectionType({
-      type: "setSectionType",
-      section: "article",
-    })).toBe(true)
-
-    const replacement = document.querySelector("article")!
-    expect(replacement).toHaveClass("authored")
-    expect(replacement).not.toHaveClass("◆stale-marker")
-  })
-
-  it("splits a section when only one of its elements is toggled off", () => {
-    document.body.innerHTML = "<section><p>one</p><p>two</p><p>three</p></section>"
-    const middle = document.querySelectorAll("p")[1]
-    $.move(middle.firstChild!, 1)
-
-    expect(editor.features.manipulation.actions.toggleSection({type: "toggleSection"})).toBe(true)
-
-    expectBodyToBe("<section><p>one</p></section><p>two</p><section><p>three</p></section>")
-    expect($.anchor).toBe(middle.firstChild)
-  })
-  it("does not copy editor marker classes to split section wrappers", () => {
-    document.body.innerHTML = '<section class="authored ◆stale-marker"><p>one</p><p>two</p><p>three</p></section>'
-    const middle = document.querySelectorAll("p")[1]
-    $.move(middle.firstChild!, 1)
-
-    expect(editor.features.manipulation.actions.toggleSection({type: "toggleSection"})).toBe(true)
-
-    const wrappers = document.querySelectorAll("section")
-    expect(wrappers).toHaveLength(2)
-    wrappers.forEach(wrapper => {
-      expect(wrapper).toHaveClass("authored")
-      expect(wrapper).not.toHaveClass("◆stale-marker")
-    })
-  })
-
-  it("stacks a default outer section around a breadcrumb-selected section", () => {
-    document.body.innerHTML = "<article><p>hello</p></article>"
-    $.move(document.querySelector("p")!.firstChild!, 2)
-    editor.features.selection.actions.selectSection({type: "selectSection", path: [0]})
-
-    expect(editor.features.manipulation.actions.addSection({type: "addSection"})).toBe(true)
-
-    expectBodyToBe("<section><article><p>hello</p></article></section>")
-    expect(editor.features.selection.selectedSectionElement?.localName).toBe("article")
-  })
-
-  it("edits and removes empty or inline section wrappers selected from the breadcrumb", () => {
-    document.body.innerHTML = "<section></section><article>inline</article>"
-    $.move(document.body.firstElementChild!)
-    editor.features.selection.actions.selectSection({type: "selectSection", path: [1]})
-
-    expect(editor.features.manipulation.actions.setSectionType({
-      type: "setSectionType",
-      section: "aside",
-    })).toBe(true)
-    expectBodyToBe("<section></section><aside>inline</aside>")
-
-    editor.features.selection.actions.selectSection({type: "selectSection", path: [0]})
-    expect(editor.features.manipulation.actions.removeSection({type: "removeSection"})).toBe(true)
-    expectBodyToBe("<aside>inline</aside>")
+    expectBodyToBe(tag === "figure" ? '<figure id="figure"><p>hello</p></figure>' : "<blockquote><p>hello</p></blockquote>")
   })
 })
+
 describe("Tab paragraph behavior", () => {
   it("indents the paragraph when Tab is pressed at its start", () => {
     document.body.innerHTML = "<p>text</p>"
@@ -5162,17 +5031,17 @@ describe("paste()", () => {
     expectBodyToBe("<p>existing</p><p>pasted</p>")
   })
 
-  it("keeps block HTML at the document root on native paste", () => {
+  it("unwraps generic sections at the document root on native paste", () => {
     document.body.replaceChildren()
     $.move(document.body)
     const clipboardData = new DataTransfer()
-    clipboardData.setData("text/html", "<h1>Heading</h1>")
+    clipboardData.setData("text/html", "<section><header><h1>Heading</h1></header><article><p>Body</p></article></section>")
     const event = new ClipboardEvent("paste", {bubbles: true, cancelable: true, clipboardData})
 
     document.dispatchEvent(event)
 
     expect(event.defaultPrevented).toBe(true)
-    expectBodyToBe('<h1 id="heading">Heading</h1>')
+    expectBodyToBe('<h1 id="heading">Heading</h1><p>Body</p>')
   })
 
   it("fills the DOM with correct HTML clipboard content", async () => {
@@ -6835,9 +6704,9 @@ describe("setStyle()", () => {
     expect(state.target?.localName).toBe("html")
     expect(state.inline["text-align"]).toEqual({value: "center", priority: ""})
   })
-  it("styles a section after it is explicitly selected from the breadcrumb", () => {
-    document.body.innerHTML = "<section><p>one</p></section>"
-    const section = document.querySelector("section")!
+  it("styles a quote after it is explicitly selected from the breadcrumb", () => {
+    document.body.innerHTML = "<blockquote><p>one</p></blockquote>"
+    const section = document.querySelector("blockquote")!
     $.move(document.querySelector("p")!.firstChild!, 1)
     editor.features.selection.actions.selectSection({type: "selectSection", path: [0]})
 
@@ -8274,8 +8143,8 @@ describe("unified content transfer", () => {
   }
 
   it.each(["move", "copy", "cancel"])("keeps the dragged widget in the breadcrumb until %s ends", ending => {
-    document.body.innerHTML = '<section><demo-widget>source<!--keep--></demo-widget></section><article><p>target</p></article>'
-    const source = document.querySelector("demo-widget")!, target = document.querySelector("article")!
+    document.body.innerHTML = '<blockquote><demo-widget>source<!--keep--></demo-widget></blockquote><blockquote><p>target</p></blockquote>'
+    const source = document.querySelector("demo-widget")!, target = document.querySelector("blockquote:last-child")!
     const {data, surface} = beginDrag(source)
     const post = vi.spyOn(editor, "postHostMessage")
     const latest = () => post.mock.calls.filter(([message]) => (message as {type: string}).type === selectionChangeEvent)
@@ -8293,8 +8162,8 @@ describe("unified content transfer", () => {
   })
 
   it("derives the dragged breadcrumb from the current DOM and releases disconnected sources", () => {
-    document.body.innerHTML = '<section><demo-widget>source</demo-widget></section><article><p>target</p></article>'
-    const source = document.querySelector("demo-widget")!, target = document.querySelector("article")!
+    document.body.innerHTML = '<blockquote><demo-widget>source</demo-widget></blockquote><blockquote><p>target</p></blockquote>'
+    const source = document.querySelector("demo-widget")!, target = document.querySelector("blockquote:last-child")!
     beginDrag(source)
     const post = vi.spyOn(editor, "postHostMessage")
     const latest = () => post.mock.calls.filter(([message]) => (message as {type: string}).type === selectionChangeEvent)
@@ -9403,7 +9272,7 @@ describe("unified content transfer", () => {
     expect(fragment.firstElementChild?.outerHTML).toBe('<div is="custom-quiz" contenteditable="plaintext-only"><span><section>Widget layout</section></span></div>')
   })
 
-  it.each(sectionNames)("unwraps external <%s> sections while preserving non-section content", name => {
+  it.each(documentSectionNames)("unwraps external <%s> sections while preserving non-section content", name => {
     const {fragment} = editor.parseHTMLFragment(`<${name} id="wrapper"><p>first</p><!--keep--><p><strong>second</strong></p></${name}>`, true)
     const container = document.createElement("div")
     container.append(fragment)
@@ -9591,9 +9460,9 @@ describe("unified content transfer", () => {
     expect(editor.toHTML(true)).not.toContain("◆")
   })
 
-  it("retains sections in explicit HTML edits and internal node drops", () => {
+  it("unwraps explicit generic sections and preserves widget internals on node drops", () => {
     const {fragment} = editor.parseHTMLFragment('<div><section><p>authored</p></section></div>')
-    expect(fragment.firstElementChild?.outerHTML).toBe('<div><section><p>authored</p></section></div>')
+    expect(fragment.firstElementChild?.outerHTML).toBe('<p>authored</p>')
     document.body.innerHTML = '<test-widget><div><section>authored</section></div></test-widget><p>target</p>'
     const widget = document.body.firstElementChild!
     const {data} = beginDrag(widget)
@@ -9754,11 +9623,11 @@ describe("unified content transfer", () => {
     else expect(document.body.firstElementChild).toBe(source)
   })
 
-  it("treats spoofed editor data as an external drop", () => {
+  it("unwraps generic sections in an external drop with spoofed editor data", () => {
     document.body.innerHTML = ""
     const data = new DataTransfer()
     data.setData("application/x-webwriter-node", "untrusted")
-    data.setData("text/html", '<p class="external" style="color:red"><strong>safe</strong><script>bad()</script></p>')
+    data.setData("text/html", '<main><div><p class="external" style="color:red"><strong>safe</strong><script>bad()</script></p></div></main>')
     dropAt(data, document.body, 0)
     expectBodyToBe("<p><b>safe</b></p>")
   })
@@ -10213,15 +10082,6 @@ describe("independent positioned flows", () => {
     expect(document.querySelectorAll("h2")).toHaveLength(2)
     expect(floating.firstElementChild!.localName).toBe("p")
     expect(floating.textContent).toBe("floating")
-  })
-
-  it("wraps a section around flow siblings without moving a positioned sibling", () => {
-    document.body.innerHTML = '<p>before</p><aside style="position: fixed">floating</aside><p>after</p>'
-    const floating = document.querySelector("aside")!
-    $.selectRange(document.body.firstElementChild!.firstChild!, 0, document.body.lastElementChild!.firstChild!, 5)
-    expect(editor.features.manipulation.toggleSection()).toBe(true)
-    expect(floating.parentElement).toBe(document.body)
-    expect(document.querySelector("section")!.textContent).toBe("beforeafter")
   })
 
   it("replaces a native text range while preserving its positioned subtree", () => {

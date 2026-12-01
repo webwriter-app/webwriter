@@ -408,6 +408,7 @@ export class DomEditor extends LitElement {
   static properties = {
     embedded: {type: Boolean, reflect: true},
     closeLabel: {type: String, attribute: "close-label"},
+    previewLocked: {type: Boolean, attribute: "preview-locked"},
     selectionPath: {attribute: false, state: true},
     unavailableInsertions: {state: true},
     documentRootHovered: {state: true},
@@ -421,9 +422,7 @@ export class DomEditor extends LitElement {
     svgText: {attribute: false, state: true},
     canMark: {attribute: false, state: true},
     canRemoveMarks: {attribute: false, state: true},
-    canSection: {attribute: false, state: true},
     sectionType: {attribute: false, state: true},
-    sectionActive: {attribute: false, state: true},
     sectionSelected: {attribute: false, state: true},
     layoutSelection: {attribute: false, state: true},
     layoutError: {attribute: false, state: true},
@@ -628,9 +627,7 @@ export class DomEditor extends LitElement {
   private canMark = false
   private spatialMarkSelection: string | undefined
   private canRemoveMarks = false
-  private canSection = false
-  private sectionType: SectionName = "section"
-  private sectionActive = false
+  private sectionType: SectionName | null = null
   private sectionSelected = false
   private layoutSelection: LayoutSelectionState | null = null
   private layoutError = ""
@@ -772,8 +769,13 @@ export class DomEditor extends LitElement {
   embedded = false
   /** Embedded: saves the document for the host page. */
   saveHandler: EmbeddedSave | null = null
-  /** Embedded: the label of a close button beside Preview, which fires `close`; none without it. */
+  /** Embedded: the label of the back button before WebWriter's icon, which fires `close`; none without it. */
   closeLabel = ""
+  /**
+   * Embedded: the preview cannot be left — the page shows the document to read it only (after
+   * `showPreview`), so there is no Preview button and no way back to editing.
+   */
+  previewLocked = false
   /** Embedded: the first editor frame waits for the host's document. */
   private embeddedStartup: {ready: Promise<void>, start: () => void} | null = null
   private documentLayoutsDismissed = false
@@ -3595,6 +3597,7 @@ export class DomEditor extends LitElement {
   }
 
   private async exitPreview(focusDocument = true) {
+    if(this.embedded && this.previewLocked) return false
     if(!this.previewActive || this.previewTransition) return
     const session = this.liveSession
     if(session?.role === "host" && session.status !== "stopped" && !await this.confirmLiveSessionStop(session)) return
@@ -5416,6 +5419,16 @@ export class DomEditor extends LitElement {
   }
 
   /**
+   * Embedded: saves the document through `saveHandler`, as WebWriter's Save does (the page saves
+   * on its own, say before it closes the editor). Resolves to whether the document is saved now.
+   */
+  async save() {
+    if(!this.embedded) return false
+    await this.saveDocument()
+    return !this.fileDirty
+  }
+
+  /**
    * Shows the document as its readers see it, as the Preview button does (the
    * embedding page opens a document to read it first). The reader leaves it
    * with the same button to edit. Resolves to whether the preview shows.
@@ -6272,18 +6285,6 @@ export class DomEditor extends LitElement {
         void this.execute({type: "setDocumentTemplate", template}).finally(() => this.focusEditor())
       }
       else this.focusEditor()
-      return
-    }
-    if(label === "toggle-section") {
-      void this.execute({type: "toggleSection", section: this.sectionType}).finally(() => this.focusEditor())
-      return
-    }
-    if(label === "section-add") {
-      void this.execute({type: "addSection", section: "section"}).finally(() => this.focusEditor())
-      return
-    }
-    if(label === "section-remove") {
-      void this.execute({type: "removeSection"}).finally(() => this.focusEditor())
       return
     }
     if(label === "increaseFontSize" || label === "decreaseFontSize") {
@@ -7403,15 +7404,6 @@ export class DomEditor extends LitElement {
       type: "setHeadingGroupLevel",
       level: level as HeadingGroupSelectionState["heading"],
     }).finally(() => this.focusEditor())
-  }
-
-  private handleSectionTypeChange = (event: Event) => {
-    const section = (event as CustomEvent<{section?: unknown}>).detail?.section
-    if(!isSectionName(section)) {
-      this.focusEditor()
-      return
-    }
-    void this.execute({type: "setSectionType", section}).finally(() => this.focusEditor())
   }
 
   private handleProofreadingAction = (event: Event) => {
@@ -9721,11 +9713,7 @@ export class DomEditor extends LitElement {
       this.documentLayout = {...(event.data.detail.documentLayout ?? defaultDocumentLayoutState())}
       this.documentLayoutError = ""
       this.selectedSectionPath = selectedSection ? [...selectedSection.path] : null
-      this.sectionActive = selectedSection !== undefined || activeSection !== undefined
-      this.sectionType = selectedSection?.type ?? activeSection?.type ?? "section"
-      this.canSection = event.data.detail.canSection === true
-        || this.sectionSelected
-        || Boolean(path.at(-1)?.path.length)
+      this.sectionType = selectedSection?.type ?? activeSection?.type ?? null
       this.nodeSelection = event.data.detail.nodeSelected === true || event.data.detail.capture === true
       this.captureSelection = event.data.detail.capture === true
       this.selectionGap = selectionGap
@@ -9784,7 +9772,6 @@ export class DomEditor extends LitElement {
         detail: {
           path,
           unavailableInsertions: unavailable,
-          ...(event.data.detail.canSection === true ? {canSection: true} : {}),
           ...(event.data.detail.inserted === true ? {inserted: true} : {}),
           ...(this.nodeSelection ? {nodeSelected: true} : {}),
           ...(this.captureSelection ? {capture: true} : {}),
@@ -10194,9 +10181,7 @@ export class DomEditor extends LitElement {
     this.spatialMarkSelection = undefined
     this.canRemoveMarks = false
     this.widgetMarks = null
-    this.canSection = false
-    this.sectionType = "section"
-    this.sectionActive = false
+    this.sectionType = null
     this.sectionSelected = false
     this.layoutSelection = null
     this.layoutError = ""
@@ -10274,9 +10259,7 @@ export class DomEditor extends LitElement {
       svgText: this.svgText,
       canMark: this.canMark,
       canRemoveMarks: this.canRemoveMarks,
-      canSection: this.canSection,
       sectionType: this.sectionType,
-      sectionActive: this.sectionActive,
       sectionSelected: this.sectionSelected,
       layout: this.layoutSelection,
       layoutError: this.layoutError,
@@ -10327,7 +10310,6 @@ export class DomEditor extends LitElement {
         void this.execute({type: "hoverInsertion", hovered, ...(detail?.tag ? {tag: detail.tag} : {})}).catch(() => {})
       },
       "ribbon-combobox-change": this.handleRibbonComboboxChange.bind(this),
-      "section-type-change": this.handleSectionTypeChange.bind(this),
       "mark-attribute-change": this.handleMarkAttributeChange.bind(this),
       "ruby-action": this.handleRubyAction.bind(this),
       "list-attribute-change": this.handleListAttributeChange.bind(this),
@@ -10425,6 +10407,7 @@ export class DomEditor extends LitElement {
           ${bindEditingUI(this.editingUIProperties, this.editingUIListeners)}
           ?embedded=${this.embedded}
           .closeLabel=${this.embedded ? this.closeLabel : ""}
+          ?preview-locked=${this.embedded && this.previewLocked}
           .fullscreenControls=${this.fullscreenEditing}
           .fullscreenToolbox=${this.fullscreenEditing ? this.renderRoot.querySelector<DomEditorToolbox>("dom-editor-toolbox") : null}
           ?inert=${this.htmlPending}

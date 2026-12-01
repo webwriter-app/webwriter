@@ -19,9 +19,11 @@ export function isSoleDocumentContent(element: ReadableElement) {
 }
 
 export function isViewportDocument(element: ReadableElement) {
-  return element.parentElement === element.ownerDocument.body
-    && Boolean(element.getAttribute("role")?.toLowerCase().split(/\s+/).includes("document"))
+  return element.parentElement === element.ownerDocument.body && hasViewportDocumentRole(element)
 }
+
+export const hasViewportDocumentRole = (element: ReadableElement) =>
+  Boolean(element.getAttribute("role")?.toLowerCase().split(/\s+/).includes("document"))
 
 export function viewportStyleDisabled(name: string) {
   return /^(?:border(?:-|$)|margin(?:-|$)|(?:min-|max-)?(?:width|height|inline-size|block-size)$|box-shadow$)/.test(name)

@@ -3,6 +3,8 @@ import { $, cloneInert, getContainer, getIndexBefore, getInertDocument, isConten
 import {isWidgetDataContainer} from "./active-content"
 import {normalizeTableStructure} from "./table"
 import {popupElementRole} from "./element-names"
+import {layoutContainerOf} from "./document-layout"
+import {allowsLayoutChildren} from "./layout-schema"
 
 /** Defers to the parent's content rule ("transparent" content model, e.g. <a>, <ins>, <slot>), optionally restricted by an own selector. */
 export type ContentRuleTransparent = {
@@ -801,8 +803,15 @@ export class Schema {
   /** Shares the destination's ancestor checks across a batch of candidates. */
   placementCheck(container: Node | string | null, checkNewSubtree = true) {
     const excluded = this.#excludedDescendants(container)
-    return (content: readonly Node[]) => (!excluded.length && !checkNewSubtree)
-      || content.every(node => this.#allowsDescendants(node, excluded, checkNewSubtree))
+    const parent = typeof container === "string" ? this.#nodes[container]
+      : container instanceof Element ? container : container?.parentElement
+    return (content: readonly Node[]) => (!(parent instanceof Element) || allowsLayoutChildren(parent, content, false))
+      && ((!excluded.length && !checkNewSubtree) || content.every(node => this.#allowsDescendants(node, excluded, checkNewSubtree)))
+  }
+
+  /** Checks the layout after a proposed replacement, insertion, move or removal. */
+  allowsLayoutChange(parent: Element, children: readonly Node[]) {
+    return allowsLayoutChildren(parent, children)
   }
 
   /** Whether `content` (default: the node's current children) is valid for the node (given as node or type key). Each node is validated against a shared cloned rule (see isNodeValid), and the rule's minimum must be satisfied. Non-element nodes are always valid.. */
@@ -810,6 +819,7 @@ export class Schema {
     let nodeToCheck = typeof node === "string"? this.create(node, getInertDocument()): node
     
     if(!(nodeToCheck instanceof Element)) return true;
+    if(!this.#repairingContent && !this.allowsLayoutChange(nodeToCheck, content ?? Array.from(nodeToCheck.childNodes))) return false
     if(!this.#repairingContent && (nodeToCheck.matches("p:not([is]), caption:not([is]), figcaption:not([is])")
       || nodeToCheck.namespaceURI === document.documentElement.namespaceURI && nodeToCheck.closest("caption:not([is]), figcaption:not([is])"))
       && !(content ?? Array.from(nodeToCheck.childNodes)).every(isParagraphContent)) return false
@@ -828,6 +838,10 @@ export class Schema {
       const meaningful = contentToCheck.filter(child => child instanceof Element || child instanceof Text && child.data.trim())
       if(meaningful[0] !== captions[0] && meaningful.at(-1) !== captions[0]) return false
     }
+    // The live layout determines these containers' children. Cards continue
+    // to use the native article content rule for ordinary editing within them.
+    const layout = !this.#repairingContent && layoutContainerOf(nodeToCheck)
+    if(layout && layout !== "card") return true
     if(!rule && contentToCheck.length) return false
     else if(!rule) return true
     if(rule && "transparent" in rule) {

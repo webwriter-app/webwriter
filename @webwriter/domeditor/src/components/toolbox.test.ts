@@ -1273,7 +1273,7 @@ describe("toolbox", () => {
     expect(toolbox.shadowRoot!.querySelector('ribbon-drawer[label="Heading group"]')).not.toBeNull()
   })
 
-  it("exposes a selected block quotation citation in the section tools", async () => {
+  it("exposes a selected block quotation citation in the Quote tools", async () => {
     const toolbox = await mountToolbox()
     toolbox.activeTool = "Edit"
     toolbox.activeMenu = "Edit"

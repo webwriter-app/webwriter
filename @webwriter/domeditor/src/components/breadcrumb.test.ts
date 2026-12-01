@@ -213,9 +213,9 @@ describe("breadcrumb outline lookups", () => {
       ]
       breadcrumb.tree = {path: [], name: "Document", children: [
         {path: [1, 0, 4], name: "Popup", children: [{path: [7], name: "Popup Content", children: []}]},
-        {path: [3, 0], name: "List", sections: [{path: [3], type: "section", name: "Section"}], children: [
+        {path: [3, 0], name: "List", sections: [{path: [3], type: "blockquote", name: "Quote"}], children: [
           {path: [3, 0, 2], name: "List Item", children: []},
-          {path: [1, 0, 4], name: "Popup", sections: [{path: [9], type: "aside", name: "Aside"}], children: []},
+          {path: [1, 0, 4], name: "Popup", sections: [{path: [9], type: "figure", name: "Figure"}], children: []},
         ]},
       ]}
     })
@@ -230,7 +230,7 @@ describe("breadcrumb outline lookups", () => {
     })
     expect(toggles(breadcrumb)).toEqual(["Show Document tree"])
     breadcrumb.tree = {path: [], name: "Document", children: [{path: [0], name: "Quote",
-      sections: [{path: [0, 1], type: "footer", name: "Footer"}], children: [{path: [0, 0], name: "Paragraph", children: []}]}]}
+      sections: [{path: [0, 1], type: "figure", name: "Figure"}], children: [{path: [0, 0], name: "Paragraph", children: []}]}]}
     await breadcrumb.updateComplete
     expect(toggles(breadcrumb)).toEqual(["Show Document tree", "Show Quote tree"])
     expect(sections(breadcrumb)).toEqual(["0,1"])
@@ -240,12 +240,12 @@ describe("breadcrumb outline lookups", () => {
     const breadcrumb = await mount(breadcrumb => {
       breadcrumb.path = [
         {path: [], name: "Document"},
-        {path: [0], name: "Quote", sections: [{path: [0, 3], type: "header", name: "Header"}]},
+        {path: [0], name: "Quote", sections: [{path: [0, 3], type: "blockquote", name: "Quote"}]},
         {path: [0, 0], name: "Paragraph"},
       ]
       breadcrumb.pathItems = [
         {path: [], name: "", children: [{path: [0], name: "", children: []}]},
-        {path: [0], name: "", sections: [{path: [0, 3], type: "header", name: "Header"}, {path: [0, 1], type: "footer", name: "Footer"}],
+        {path: [0], name: "", sections: [{path: [0, 3], type: "blockquote", name: "Quote"}, {path: [0, 1], type: "figure", name: "Figure"}],
           children: [{path: [0, 0], name: "", children: []}]},
         {path: [0, 0], name: "", children: []},
       ]
@@ -367,14 +367,14 @@ describe("breadcrumb outline popup", () => {
     const breadcrumb = document.createElement("dom-editor-breadcrumb") as DomEditorBreadcrumb
     breadcrumb.path = [
       {path: [], name: "Document"},
-      {path: [0], name: "Repeated", sections: [{path: [0, 0], type: "section", name: "Section"}]},
+      {path: [0], name: "Repeated", sections: [{path: [0, 0], type: "blockquote", name: "Quote"}]},
       {path: [0, 0], name: "Repeated"},
     ]
     breadcrumb.tree = {
       path: [], name: "Document", children: [{path: [0], name: "Repeated", children: [
         {path: [0, 0], name: "Repeated", children: []},
         {path: [0, 1], name: "Repeated", children: []},
-      ], sections: [{path: [0, 2], type: "section", name: "Section"}]},
+      ], sections: [{path: [0, 2], type: "blockquote", name: "Quote"}]},
       {path: [1], name: "Other", children: []}],
     }
     document.body.append(breadcrumb)
@@ -403,7 +403,7 @@ describe("breadcrumb outline popup", () => {
     const root = menu.groups[0].buttons[0] as Exclude<typeof menu.groups[0]["buttons"][number], string>
     expect(root).toMatchObject({label: "Repeated", action: "outline:0"})
     expect(root.submenu).toEqual(expect.arrayContaining([
-      expect.objectContaining({label: "Section", action: "outline-section:0,2"}),
+      expect.objectContaining({label: "Quote", action: "outline-section:0,2"}),
       expect.objectContaining({label: "Repeated", action: "outline:0,0", submenu: []}),
     ]))
     expect(menu.groups[0].buttons[1]).toMatchObject({label: "Other", action: "outline:1"})

@@ -13,7 +13,9 @@ import {CanvasFeature} from "./features/canvas"
 import {isCanvasStartingView, type LoadSnapdom} from "./canvas-viewer.js"
 import {SlidesFeature} from "./features/slides"
 import {BoardFeature} from "./features/board"
-import {boardLayoutRole, documentLayoutMode, normalizePristineDocumentLayout, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "./document-layout"
+import {boardLayoutRole, documentLayoutMode, layoutContainerOf, normalizePristineDocumentLayout, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "./document-layout"
+import {flattenDocumentSections} from "./document-sections"
+import {repairLayout} from "./layout-schema"
 import { MediaFeature } from "./features/media"
 import { WidgetFeature } from "./features/widget"
 import { MigrationFeature } from "./features/migration"
@@ -608,6 +610,8 @@ export class DOMEditor {
       throw error
     }
     try {
+      flattenDocumentSections(document.body)
+      repairLayout(document.body)
       this.restoreMediaAssets(initialState?.assets ?? [])
       if(!initialYDoc) this.restoreMediaURLs(document)
       if(!options.reader) this.features.proofreading.setAccessibilityReviewEnabled(options.accessibilityReviewEnabled === true)
@@ -622,7 +626,27 @@ export class DOMEditor {
         childList: true, subtree: true, characterData: true, attributes: true,
       })
       if(!initialYDoc && !options.reader) this.#ensureDocumentContent()
-      const beforeSyncFromDOM = options.reader ? undefined : (local: boolean, records?: readonly MutationRecord[]) => {
+      const beforeSyncFromDOM = (local: boolean, records?: readonly MutationRecord[]) => {
+        const structureChanged = !records?.length || records.some(record => record.type === "childList" || record.type === "attributes"
+          && ["class", "is", "popover", "popovertarget", "role"].includes(record.attributeName ?? ""))
+        const layoutTextChanged = records?.some(record => {
+          if(record.type !== "characterData") return false
+          const container = layoutContainerOf(record.target.parentElement)
+          return container !== null && container !== "card"
+        })
+        if(structureChanged || layoutTextChanged) {
+          const selection = document.getSelection()
+          const anchor = selection?.anchorNode, focus = selection?.focusNode
+          const anchorOffset = selection?.anchorOffset ?? 0, focusOffset = selection?.focusOffset ?? 0
+          const flattened = structureChanged && flattenDocumentSections(document.body)
+          const repaired = repairLayout(document.body)
+          if((flattened || repaired) && selection && anchor?.isConnected && focus?.isConnected
+            && (selection.anchorNode !== anchor || selection.focusNode !== focus)) {
+            selection.setBaseAndExtent(anchor, Math.min(anchorOffset, anchor instanceof CharacterData ? anchor.length : anchor.childNodes.length),
+              focus, Math.min(focusOffset, focus instanceof CharacterData ? focus.length : focus.childNodes.length))
+          }
+        }
+        if(options.reader) return
         this.features.widget.flushMutations(local)
         // The repairs below each query the whole document. Typed text can only
         // empty or fill a disclosure or popup that contains it; it cannot move
@@ -1383,7 +1407,6 @@ export class DOMEditor {
       : null
     const widgetOptions = inDragSelection ? null : this.features.widget.getOptionsState(focusedWidget ? [...elements, focusedWidget] : elements)
     const widgetConversion = inDragSelection ? null : this.features.widget.getConversionState()
-    const canSection = this.features.manipulation.canSectionSelection()
     const selectedElementTypes = inDragSelection ? [] : this.features.manipulation.getSelectedElementTypes()
     const spatialSelection = this.features.mark.spatialSelectionKey
     const spatialSelectionChanged = spatialSelection !== this.#postedSpatialSelection
@@ -1398,7 +1421,6 @@ export class DOMEditor {
       ...(spatialSelection ? {spatialSelection} : {}),
       ...($.isMultiElementSelection && !inDragSelection ? {nodeSelected: true} : {}),
       documentLayout: this.getDocumentLayoutState(),
-      ...(canSection && path.at(-1)?.path.join(".") === this.pathToElement(root).join(".") ? {canSection: true} : {}),
       ...(inserted ? {inserted: true} : {}),
       ...($.isElementSelection && !selectedSection && !inDragSelection ? {nodeSelected: true} : {}),
       ...(this.features.selection.isCaptureSelection && !inDragSelection ? {capture: true} : {}),
@@ -2245,11 +2267,9 @@ export class DOMEditor {
     clearEditorArtifacts(node, this.ignoreAttrs, this.features.widget.isWidget)
   }
 
-  /** Sanitizes detached authored HTML and repairs it with the active schema
-   * before any part of it enters the live document. Transfers additionally
-   * strip styling, excluded marks, and section wrappers and canonize aliases; explicit HTML
-   * edits retain authored structure and styles. */
-  prepareHTMLFragment(fragment: DocumentFragment, transfer=false, repair=true) {
+  /** Sanitizes and flattens detached HTML before running structural import
+   * repair. Transfers additionally strip styling and excluded marks. */
+  prepareHTMLFragment(fragment: DocumentFragment, transfer=false, repair=true, context: Element | null = null) {
     hydrateWidgetGroupings(fragment)
     if(transfer) stripOfficeTablePlaceholders(fragment)
     // Convert PRE after transfer sanitization so its whitespace styles survive.
@@ -2261,6 +2281,7 @@ export class DOMEditor {
       unwrapUnsupportedElements: repair,
       ...(transfer ? {removeAttribute: (attribute: Attr) => ["style", "class"].includes(attribute.name.toLowerCase())} : {}),
     })
+    flattenDocumentSections(fragment, context)
     if(transfer) {
       stripExcludedMarks(fragment)
       this.canonizeTransferredContent(fragment)
@@ -2313,7 +2334,7 @@ export class DOMEditor {
           element.replaceWith(...Array.from(element.childNodes))
         }
       }
-      // Captions lose their figure context when section wrappers are removed.
+      // Captions lose their figure context when transferred figures are unwrapped.
       // Unwrap them too so schema repair does not recreate a figure around them.
       else if(isSectionElement(element) || element.localName === "figcaption") {
         element.replaceWith(...Array.from(element.childNodes))
@@ -2321,7 +2342,7 @@ export class DOMEditor {
     })
   }
 
-  parseHTMLFragment(html: string, transfer=false, repair=true) {
+  parseHTMLFragment(html: string, transfer=false, repair=true, context: Element | null = null) {
     const template = document.createElement("template")
     template.innerHTML = html
     // Browsers can prepend encoding metadata to clipboard HTML. Remove it
@@ -2337,7 +2358,7 @@ export class DOMEditor {
         repair = false
       }
     }
-    return {...this.prepareHTMLFragment(template.content, transfer, repair), clipboardLayout: clipboardHint?.getAttribute("data-layout") ?? null}
+    return {...this.prepareHTMLFragment(template.content, transfer, repair, context), clipboardLayout: clipboardHint?.getAttribute("data-layout") ?? null}
   }
 
 

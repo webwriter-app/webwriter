@@ -28,6 +28,26 @@ describe("AI authoring guide", () => {
     expect(guide.avoid.join(" ")).toContain("dialog")
   })
 
+  it("explains layout primitives and flattens general section tags", () => {
+    const guide = aiAuthoringGuide()
+    const layout = guide.layout.join(" ")
+    expect(layout).toContain("Document flow")
+    expect(layout).toContain("Flatten general section tags")
+    expect(layout).toContain("ww-canvas-starting-view")
+    expect(layout).toContain("ww-canvas")
+    expect(layout).toContain("ww-slides-viewport")
+    expect(layout).toContain("directly under body")
+    expect(layout).toContain("ww-slide")
+    expect(layout).toContain("ww-board-column")
+    expect(layout).toContain("ww-board-card")
+    expect(layout).toContain("ww-board-group")
+    expect(layout).toContain("direct body children")
+    expect(layout).not.toMatch(/grid-template-columns|display:grid|display:flex|column-count/)
+    expect(guide.links.join(" ")).toContain('<div class="ww-popup-content"')
+    expect(guide.elements.join(" ")).toContain("<blockquote>")
+    expect(guide.elements.join(" ")).toContain("<figure>")
+  })
+
   it("accepts the Style drawer's properties, their shorthands and theme properties", () => {
     for(const name of ["color", "grid-template-columns", "border", "border-left", "background", "text-decoration", "columns", "--ww-font-family", "--ww-theme-accent-2"]) {
       expect(authorSettableStyleProperty(name), name).toBe(true)

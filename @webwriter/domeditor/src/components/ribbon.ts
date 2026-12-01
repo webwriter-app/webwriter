@@ -186,6 +186,7 @@ export class AppRibbon extends EditingControls {
     fileDirty: {type: Boolean, attribute: "file-dirty"},
     embedded: {type: Boolean},
     closeLabel: {type: String, attribute: "close-label"},
+    previewLocked: {type: Boolean, attribute: "preview-locked"},
     previewActive: {type: Boolean, attribute: "preview-active"},
     previewTransitioning: {type: Boolean, attribute: "preview-transition", reflect: true},
     liveSessionActive: {type: Boolean, attribute: "live-session-active"},
@@ -501,6 +502,8 @@ export class AppRibbon extends EditingControls {
     ${aiChatStyles}
 
     @container ribbon (max-width: 42rem) {
+      .embedded-back {padding-inline: .5rem}
+      .embedded-back-label {display: none}
       .tabs {min-width: 0}
       .tabs > ribbon-tab[label="File"] {min-width: 0; --file-label-min-width: 0px}
     }
@@ -777,12 +780,17 @@ export class AppRibbon extends EditingControls {
     }
 
     .preview-button {position: relative}
-    /* Embedded: closes the editor in the page around it, at the very end of the row. */
-    .embedded-close {box-sizing: border-box; display: flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 40px; height: 40px; margin-inline-start: 4px; padding: 0; border: 1px solid transparent; border-radius: 0.35rem; color: #5e6977; background: transparent; cursor: pointer}
-    .embedded-close:hover {color: var(--ribbon-control-color, #1e4f87); background: var(--ribbon-area-background)}
-    .embedded-close:focus-visible {outline: 2px solid var(--ribbon-control-color, #1e4f87); outline-offset: -2px}
-    .embedded-close-icon {display: inline-flex}
-    .embedded-close-icon svg {width: 1.1rem; height: 1.1rem}
+    /* Embedded: back to the page around the editor, a large button before WebWriter's icon, in the
+       page's colour where it names one (--embedded-back-background, inherited into the shadow). */
+    .embedded-back {box-sizing: border-box; display: flex; flex: 0 0 auto; align-items: center; gap: .35rem; height: 32px; margin-inline: 6px 0; padding: 0 .8rem 0 .55rem; border: none; border-radius: .45rem; background: var(--embedded-back-background, var(--ribbon-control-color, #1e4f87)); color: white; font: 600 .875rem/1 system-ui, sans-serif; white-space: nowrap; cursor: pointer; transition: filter .12s, transform .12s}
+    .embedded-back:hover {filter: brightness(1.15)}
+    .embedded-back:active {filter: brightness(.9); transform: scale(.97)}
+    .embedded-back:focus-visible {outline: 2px solid var(--embedded-back-background, var(--ribbon-control-color, #1e4f87)); outline-offset: 2px}
+    .embedded-back-icon {display: inline-flex}
+    .embedded-back-icon svg {width: 1rem; height: 1rem}
+    .ribbon-top[data-embedded-back] .brand {padding-inline-start: 8px}
+    /* The AI bar gives the back button its room. */
+    .ribbon-top[data-embedded-back] .ai-bar-slot {flex-basis: 440px; max-width: 440px}
     .preview-recovery-alert {position: absolute; top: 1px; right: 1px; display: grid; place-items: center; width: .8rem; height: .8rem; border: 1px solid white; border-radius: 50%; background: #3977c7; color: white; font: bold .6rem/1 system-ui, sans-serif}
     .recovery-popover {box-sizing: border-box; position: fixed; inset: auto; margin: 0; width: min(21rem, calc(100vw - 1rem)); max-width: none; padding: .7rem .8rem; border: 1px solid #a9cce8; border-radius: .45rem; background: #edf5fc; color: #263f55; box-shadow: 0 4px 16px rgb(31 52 72 / 20%); font: .75rem/1.4 system-ui, sans-serif; overflow: visible}
     .recovery-popover[data-fallback] {display: block; z-index: 10000}
@@ -1325,6 +1333,8 @@ export class AppRibbon extends EditingControls {
 
   /** Embedded: a close button with this label, beside Preview, asks the page to close the editor (`close`). */
   closeLabel = ""
+  /** Embedded: a preview to read only (`<dom-editor>`'s `previewLocked`): no Preview button. */
+  previewLocked = false
 
   previewActive = false
 
@@ -3770,7 +3780,6 @@ export class AppRibbon extends EditingControls {
         menu: this.activeMenu,
         surface: "ribbon",
         paragraphSelected: this.paragraphSelected,
-        sectionSelected: this.sectionSelected,
         layout: this.layout?.kind,
         layoutItem: this.layout?.item,
         headingGroup: Boolean(this.headingGroup),
@@ -3779,7 +3788,6 @@ export class AppRibbon extends EditingControls {
         dialog: Boolean(this.dialog),
         graphic: Boolean(this.graphic?.active),
         disclosure: this.elementAttributes?.localName === "details",
-        figure: Boolean(this.figure),
         widget: Boolean(this.widgetOptions),
       })
       return this.activeMenu === "Edit" && this.widgetConversion && !groups.some(group => group.label === "Widget")
@@ -4141,7 +4149,14 @@ export class AppRibbon extends EditingControls {
         @ribbon-icon-hover=${this.handleRibbonIconHover}
         @ribbon-drawer-state-change=${this.handleRibbonDrawerState}
       >
-        <div class="ribbon-top" ?data-app-menu-tab=${this.heightConstrained && this.menuOpen}>
+        <div class="ribbon-top" ?data-app-menu-tab=${this.heightConstrained && this.menuOpen} ?data-embedded-back=${this.embedded && !!this.closeLabel}>
+          ${this.embedded && this.closeLabel ? html`<button
+            class="embedded-back"
+            part="embedded-back"
+            type="button"
+            title=${this.closeLabel}
+            @click=${this.requestClose}
+          ><span class="embedded-back-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="M10 3 5 8l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="embedded-back-label">${this.closeLabel}</span></button>` : nothing}
           <button
             class="brand"
             type="button"
@@ -4240,7 +4255,7 @@ export class AppRibbon extends EditingControls {
                 </button>
               </div>
             `}
-            ${this.fullscreenControls ? this.fullscreenToolbox?.renderToolTabs(true) ?? nothing : html`
+            ${this.fullscreenControls ? this.fullscreenToolbox?.renderToolTabs(true) ?? nothing : this.previewLocked ? nothing : html`
             <button
               class="preview-button"
               type="button"
@@ -4255,13 +4270,6 @@ export class AppRibbon extends EditingControls {
               <span class="preview-icon" aria-hidden="true">${ribbonIcon("Preview")}</span>
               ${this.recoveredReplay ? html`<span class="preview-recovery-alert" aria-hidden="true">!</span>` : nothing}
             </button>`}
-            ${this.embedded && this.closeLabel ? html`<button
-              class="embedded-close"
-              type="button"
-              aria-label=${this.closeLabel}
-              title=${this.closeLabel}
-              @click=${this.requestClose}
-            ><span class="embedded-close-icon" aria-hidden="true">${ribbonIcon("Reject")}</span></button>` : nothing}
 
           </div>
         </div>

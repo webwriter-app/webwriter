@@ -2,7 +2,8 @@ import {clearPresentationState, presentationStateElements, setPresentationState}
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, atomicEditingContainer, clearEditorMarkerClasses, createAnchorPositioner, createStylesheet, isAppendixInteraction, isCaretAtBoundary, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, setPart} from "../utility"
 import {getDocumentRoot} from "../document-template"
-import {boardClass, boardColumns, boardColumnSelector, boardStyles, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup} from "../document-layout"
+import {boardClass, boardColumns, boardColumnSelector, boardStyles, createLayoutPrimitive, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup} from "../document-layout"
+import {flattenDocumentSections} from "../document-sections"
 import {attributionAttributes} from "../attribution.js"
 import {isAuthoredMutation} from "../editor-artifacts"
 
@@ -84,14 +85,13 @@ export class BoardFeature extends EditorFeature {
   }
 
   private createColumn() {
-    const column = document.createElement("section"), heading = document.createElement("h2")
-    column.className = "ww-board-column"
-    column.append(heading)
+    const column = createLayoutPrimitive(document, "column")
+    column.append(document.createElement("h2"))
     return column
   }
   private createCard(nodes: Node[] = [document.createElement("p")]) {
-    const card = document.createElement("article")
-    card.className = "ww-board-card"; card.append(...nodes)
+    const card = createLayoutPrimitive(document, "card")
+    card.append(...nodes)
     this.ensureCardContent(card)
     return card
   }
@@ -120,17 +120,9 @@ export class BoardFeature extends EditorFeature {
     return Array.from(element.attributes).every(attribute => attribute.name === "class")
       && Array.from(element.classList).every(value => value === name || value.startsWith("◆"))
   }
-  private unwrap(element: HTMLElement, name: string) {
-    if(this.plainWrapper(element, name)) element.replaceWith(...element.childNodes)
-    else {
-      element.classList.remove(name)
-      if(!element.classList.length) element.removeAttribute("class")
-    }
-  }
-  /** Flatten only recognized board wrappers; preserve all authored nodes and attributes within them. */
+  /** The content that remains when the board layout is removed. */
   documentContent() {
-    const content = (node: Node): Node[] => (isBoardGroup(node) && this.plainWrapper(node, "ww-board-group")
-      || isBoardColumn(node) && this.plainWrapper(node, "ww-board-column") || isBoardCard(node) && this.plainWrapper(node, "ww-board-card"))
+    const content = (node: Node): Node[] => (isBoardGroup(node) || isBoardColumn(node) || isBoardCard(node)) && !node.hasAttribute("popover")
       ? Array.from(node.childNodes).flatMap(content) : [node]
     return Array.from(document.body.childNodes).flatMap(content)
   }
@@ -170,17 +162,15 @@ export class BoardFeature extends EditorFeature {
           for(const heading of column.querySelectorAll(":scope > h2")) {
             if(this.emptyHeading(heading)) heading.remove()
           }
-          for(const card of this.cards(column)) this.unwrap(card, "ww-board-card")
-          this.unwrap(column, "ww-board-column")
         }
         for(const group of groups) {
           for(const heading of group.querySelectorAll(":scope > h2")) {
             if(this.emptyHeading(heading)) heading.remove()
           }
-          this.unwrap(group, "ww-board-group")
         }
         document.body.classList.remove(boardClass)
         if(!document.body.classList.length) document.body.removeAttribute("class")
+        flattenDocumentSections(document.body)
       }
     }
     finally { end() }
@@ -244,8 +234,8 @@ export class BoardFeature extends EditorFeature {
     return this.edit(() => {
       const parent = column.parentElement!, owner = isBoardGroup(parent) ? parent : column
       if(mode === "new") {
-        const group = document.createElement("section"), heading = document.createElement("h2")
-        group.className = "ww-board-group"; group.append(heading)
+        const group = createLayoutPrimitive(document, "group"), heading = document.createElement("h2")
+        group.append(heading)
         owner.after(group); group.append(column); this.removeEmptyGroup(parent)
         return heading
       }
@@ -314,10 +304,12 @@ export class BoardFeature extends EditorFeature {
     const scope = this.editingScope(selection.anchorNode)!, offset = previous.childNodes.length, end = this.editor.doc.beginUndoGroup()
     try {
       const parent = source.parentElement
-      previous.append(...Array.from(source.childNodes))
+      const heading = acrossColumns ? source.querySelector(":scope > h2:not([is])") : null
+      const content = Array.from(source.childNodes).filter(node => node !== heading || !this.emptyHeading(heading))
+      previous.append(...content.map(node => node === heading ? this.createCard([node]) : node))
       source.remove()
       if(acrossColumns) this.removeEmptyGroup(parent)
-      if(acrossColumns) $.move(scope)
+      if(acrossColumns) $.move(scope.isConnected ? scope : previous.firstElementChild ?? previous)
       else $.move(previous, offset)
       this.editor.features.selection.processSelection()
     }

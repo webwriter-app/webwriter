@@ -5,9 +5,10 @@ const labels = (surface: "ribbon" | "toolbox", context: Record<string, boolean> 
   contextDrawerPolicy({menu: "Edit", surface, ...(surface === "toolbox" ? {activeTool: "Edit" as const} : {}), ...context}).map(group => group.label)
 
 describe("context drawer policy", () => {
-  it("keeps paragraph and section contexts ahead of overlapping contexts", () => {
+  it("keeps existing contextual controls without creating Section or quote drawers", () => {
     expect(labels("ribbon", {paragraphSelected: true, media: true})).toEqual(["Media"])
-    expect(labels("toolbox", {sectionSelected: true, headingGroup: true, table: true})).toEqual(["Section"])
+    expect(labels("toolbox", {headingGroup: true, table: true})).toEqual(["Heading group"])
+    expect(labels("ribbon")).not.toContain("Quote")
   })
 
   it("keeps specialized media, dialog, table, list, and disclosure drawers distinct", () => {
@@ -18,14 +19,16 @@ describe("context drawer policy", () => {
     expect(labels("toolbox", {disclosure: true})).toEqual([])
   })
 
-  it("retains media controls for a figure selected through the media context", () => {
-    expect(labels("ribbon", {media: true, figure: true})).toEqual(["Media"])
-    expect(labels("toolbox", {media: true, figure: true})).toEqual(["Media"])
+  it("retains media controls without a separate Figure drawer", () => {
+    expect(labels("ribbon", {media: true})).toEqual(["Media"])
+    expect(labels("toolbox", {media: true})).toEqual(["Media"])
+    expect(labels("ribbon")).not.toContain("Figure")
   })
 
   it("has no generic Attributes drawer", () => {
     expect(labels("toolbox")).toEqual([])
     expect(labels("ribbon")).not.toContain("Attributes")
+    expect(labels("ribbon")).not.toContain("Section")
   })
 
   it("keeps Comments in Review while Versions use the bottom pane", () => {

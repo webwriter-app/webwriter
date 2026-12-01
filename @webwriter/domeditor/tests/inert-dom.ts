@@ -117,17 +117,15 @@ else {
     const result = editor.getActionHandler("beginHTMLSelectionEdit")({type: "beginHTMLSelectionEdit"})
     assert(result.html.includes("<inert-audit-widget"), "HTML source lost widget")
   })
-  await check("Section wrapping and replacement", mixed, selectWidget, editor => {
+  await check("Flattening nested sections preserves live widgets", mixed, selectWidget, editor => {
     const original = document.querySelector("inert-audit-widget")!
-    assert(editor.features.manipulation.toggleSection(), "Section wrap failed")
-    $.selectElement(original)
-    assert(editor.features.manipulation.setSectionType("article"), "Section replacement failed")
-    assert(original.parentElement?.localName === "article", "Widget was replaced")
-  })
-  await check("Partial section unwrapping preserves sibling widgets", `<section>${widgetHTML}<p>middle</p>${widgetHTML}</section>`, () => $.selectElement(document.querySelector("p")!), editor => {
-    const originals = Array.from(document.querySelectorAll("inert-audit-widget"))
-    assert(editor.features.manipulation.toggleSection(), "Partial unwrap failed")
-    assert(originals.every(widget => widget.isConnected && widget.parentElement?.localName === "section"), "Sibling widget was replaced")
+    const wrapper = document.createElement("section"), nested = document.createElement("div")
+    wrapper.append(nested)
+    original.before(wrapper)
+    nested.append(original)
+    editor.doc.syncFromDOM()
+    assert(!wrapper.isConnected && !nested.isConnected, "Section wrappers were retained")
+    assert(original.parentElement === document.body && original.shadowRoot, "Widget identity changed")
   })
   await check("Media fallback state", `<video>${widgetHTML}</video>`, () => $.selectElement(document.querySelector("video")!), editor => editor.features.media.getState())
   await check("Comment range comparison", mixed, editor => {

@@ -1,21 +1,7 @@
 import {getElementPresentation} from "./element-names"
 
-/** Semantic container types exposed by the Section control. They are
- * transparent to ordinary document selection, much like inline marks. */
-export const sectionNames = [
-  "section",
-  "div",
-  "blockquote",
-  "figure",
-  "article",
-  "aside",
-  "header",
-  "footer",
-  "main",
-  "nav",
-  "search",
-  "address",
-] as const
+/** Quote and figure wrappers are transparent to ordinary document selection. */
+export const sectionNames = ["blockquote", "figure"] as const
 
 export type SectionName = typeof sectionNames[number]
 export type SectionElement = Element & {readonly localName: SectionName}
@@ -29,7 +15,7 @@ export type SectionOption = {
 export const sectionOptions: readonly SectionOption[] = sectionNames.map(value => {
   const presentation = getElementPresentation(value)
   return {
-    label: value === "div" ? "Division" : presentation.name,
+    label: presentation.name,
     value,
     icon: presentation.icon,
   }

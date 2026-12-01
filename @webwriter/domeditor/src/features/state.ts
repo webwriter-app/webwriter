@@ -8,7 +8,7 @@ import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, rem
 import {aiPage, validateAIChangeOperations, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
-import {validateAIFragmentStructure} from "../ai-content"
+import {flattenDocumentSections, isDocumentSectionName} from "../document-sections"
 import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty} from "../ai-authoring"
 import {aiChangeFindings} from "../ai-change-checks"
 
@@ -178,6 +178,30 @@ export class StateFeature extends EditorFeature {
     return range
   }
 
+  private assertLayoutChildren(parent: Element, children: readonly Node[]) {
+    if(!this.editor.schema.allowsLayoutChange(parent, children)) {
+      throw new Error("The change would break the document layout. Use the layout's container elements and keep their required children.")
+    }
+  }
+
+  private assertLayoutReplacement(range: Range, nodes: readonly Node[], moved?: Node) {
+    const parent = range.startContainer
+    if(parent === range.endContainer && parent instanceof Element) {
+      const children = Array.from(parent.childNodes)
+      this.assertLayoutChildren(parent, [
+        ...children.slice(0, range.startOffset).filter(child => child !== moved),
+        ...nodes,
+        ...children.slice(range.endOffset).filter(child => child !== moved),
+      ])
+    }
+    else if(!this.editor.features.board.allowsSelection(range) || !this.editor.features.slides.allowsSelection(range)) {
+      throw new Error("Select content within one layout item before replacing it.")
+    }
+    if(moved?.parentElement && moved.parentElement !== parent) {
+      this.assertLayoutChildren(moved.parentElement, Array.from(moved.parentElement.childNodes).filter(child => child !== moved))
+    }
+  }
+
   private aiFragment(html: string, range: Range, availableWidgets: string[]) {
     const context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement!
     const inert = getInertDocument(context)
@@ -193,6 +217,7 @@ export class StateFeature extends EditorFeature {
       const items = [...new Set(removedItems)]
       throw new Error(`The proposed HTML contains unsupported active content or editor attributes: ${items.slice(0, 6).join(", ")}${items.length > 6 ? ", …" : ""}. Remove them and retry`)
     }
+    flattenDocumentSections(fragment, context)
     // A paragraph, heading or caption holds only text and inline elements; blocks inside it would break apart.
     const phrasingHost = context.closest("p, h1, h2, h3, h4, h5, h6, pre, dt")
     const block = phrasingHost && fragment.querySelector("p, div, section, article, aside, header, footer, nav, main, ul, ol, table, figure, blockquote, details, pre, hr, h1, h2, h3, h4, h5, h6")
@@ -207,7 +232,8 @@ export class StateFeature extends EditorFeature {
           if(element.localName.includes("-")) {
             if(!availableWidgets.includes(element.localName) || !customElements.get(element.localName)) throw new Error(`Widget ${element.localName} is unavailable or undocumented in this turn; read its package with read_widget_reference first (list_widgets finds the package), or use native HTML`)
           }
-          else if(!widgetContract && !aiHTMLInsertion(element.localName) && !aiPopupToggle(element)) throw new Error(`AI insertion of <${element.localName}> is unavailable; read editor capabilities and choose a supported element`)
+          // The section tags that survived flattening are layout or popup parts.
+          else if(!widgetContract && !aiHTMLInsertion(element.localName) && !aiPopupToggle(element) && !isDocumentSectionName(element.localName)) throw new Error(`AI insertion of <${element.localName}> is unavailable; read editor capabilities and choose a supported element`)
         }
         const publicContent = widgetContract || availableWidgets.includes(element.localName)
         if(element.localName === "template") visit((element as HTMLTemplateElement).content, publicContent)
@@ -215,7 +241,6 @@ export class StateFeature extends EditorFeature {
       }
     }
     visit(fragment)
-    validateAIFragmentStructure(fragment, existing)
     const problems = aiAuthoringProblems(fragment, authoredVocabulary(document.body))
     if(problems.length) throw authoringError(problems)
     return fragment
@@ -247,6 +272,7 @@ export class StateFeature extends EditorFeature {
           if([...invalidated].some(node => node.contains(endpoint))) throw new Error("Operations overlap the saved selection")
         }
         const fragment = this.aiFragment(operation.html, range, availableWidgets)
+        this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
         saved.identity.forEach(node => invalidated.add(node))
         const fallback = range.commonAncestorContainer
         targets.add(fallback)
@@ -254,6 +280,7 @@ export class StateFeature extends EditorFeature {
           if(!range.startContainer.isConnected || !range.endContainer.isConnected
             || [...saved.identity].some(node => !node.isConnected) || this.serializeHTMLRange(range) !== saved.html) throw new Error("An earlier operation changed the saved selection; combine the overlapping changes")
           const nodes = Array.from(fragment.childNodes)
+          this.assertLayoutReplacement(range, nodes)
           range.deleteContents()
           range.insertNode(fragment)
           nodes.forEach(node => targets.add(node))
@@ -263,7 +290,13 @@ export class StateFeature extends EditorFeature {
       if(operation.type === "set_text") {
         if(typeof operation.text !== "string" || operation.text.length > maximumAIHTMLLength) throw new TypeError("Provide bounded replacement text")
         if(target === document.body || target instanceof Element && (target.children.length || atomicEditingContainer(target, this.editor.schema))) throw new Error("set_text needs a text node or a text-only native element")
-        return () => { target.textContent = operation.text }
+        const checkText = () => {
+          const text = document.createTextNode(operation.text)
+          if(target instanceof Element) this.assertLayoutChildren(target, [text])
+          else if(target.parentElement) this.assertLayoutChildren(target.parentElement, Array.from(target.parentElement.childNodes, child => child === target ? text : child))
+        }
+        checkText()
+        return () => { checkText(); target.textContent = operation.text }
       }
       if(operation.type === "set_attributes") {
         if(!(target instanceof Element) || !operation.attributes || typeof operation.attributes !== "object" || Array.isArray(operation.attributes)) throw new TypeError("Provide an element and authored attributes")
@@ -295,18 +328,23 @@ export class StateFeature extends EditorFeature {
       }
       if(operation.type === "remove") {
         if(target === document.body) throw new Error("Cannot remove the document body")
+        const checkRemoval = () => {
+          if(target.parentElement) this.assertLayoutChildren(target.parentElement, Array.from(target.parentElement.childNodes).filter(child => child !== target))
+        }
+        checkRemoval()
         invalidated.add(target)
         targets.add(target.parentNode!)
-        return () => target.parentNode!.removeChild(target)
+        return () => { checkRemoval(); target.parentNode!.removeChild(target) }
       }
       if(operation.type === "move") {
         if(target === document.body) throw new Error("Cannot move the document body")
         const destination = resolve(operation.destination)
         if(target === destination || target.contains(destination)) throw new Error("Cannot move a node into itself")
-        this.aiInsertionRange(destination, operation.position)
+        this.assertLayoutReplacement(this.aiInsertionRange(destination, operation.position), [target], target)
         invalidated.add(target)
         return () => {
           const current = this.aiInsertionRange(destination, operation.position)
+          this.assertLayoutReplacement(current, [target], target)
           current.insertNode(target)
         }
       }
@@ -328,12 +366,14 @@ export class StateFeature extends EditorFeature {
         source = operation.html
       }
       const fragment = this.aiFragment(source, range, availableWidgets)
+      this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
       return () => {
         const nodes = Array.from(fragment.childNodes)
         const current = operation.type === "insert_html"
           ? this.aiInsertionRange(target, operation.position) : document.createRange()
         if(operation.type === "replace_document") current.selectNodeContents(target)
         else if(operation.type === "replace_html") current.selectNode(target)
+        this.assertLayoutReplacement(current, nodes)
         current.deleteContents()
         current.insertNode(fragment)
         nodes.forEach(node => targets.add(node))
@@ -487,10 +527,12 @@ export class StateFeature extends EditorFeature {
     }
     // Source edits must not normalize valid authored content into the import
     // schema. Reject unsafe replacements before touching the current range.
-    const {fragment, removedUnsafeItems} = this.editor.parseHTMLFragment(checkedAIHTML(html), false, false)
+    const context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
+    const {fragment, removedUnsafeItems} = this.editor.parseHTMLFragment(checkedAIHTML(html), false, false, context)
     if(removedUnsafeItems) throw new Error("Remove unsafe HTML or unsupported website sources before applying. The document has not been changed.")
     if(!fragment.hasChildNodes()) fragment.append(this.editor.schema.create())
     const nodes = Array.from(fragment.childNodes)
+    this.assertLayoutReplacement(range, nodes)
     this.clearHTMLSelectionPending()
     try {
       range.deleteContents()
@@ -527,8 +569,9 @@ export class StateFeature extends EditorFeature {
     const inert = getInertDocument()
     const incoming = inert.createDocumentFragment()
     incoming.append(...Array.from(parsed.body.childNodes, node => inert.importNode(node, true)))
-    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(incoming)
+    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(incoming, false, true, document.body)
     const nodes = Array.from(fragment.childNodes)
+    this.assertLayoutChildren(document.body, nodes)
     document.body.replaceChildren(...nodes)
     const selection = document.getSelection()
     selection?.removeAllRanges()
@@ -546,9 +589,11 @@ export class StateFeature extends EditorFeature {
     }
     const template = document.createElement("template")
     template.innerHTML = checkedAIHTML(html)
-    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(template.content)
     const range = selection.getRangeAt(0)
+    const context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
+    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(template.content, false, true, context)
     const nodes = Array.from(fragment.childNodes)
+    this.assertLayoutReplacement(range, nodes)
     const last = fragment.lastChild
     const fallbackTarget = range.startContainer instanceof Element
       ? range.startContainer

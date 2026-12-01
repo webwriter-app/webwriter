@@ -617,9 +617,9 @@ describe("DOMEditor stylesheets", () => {
   })
 
   it("preserves authored contenteditable values on ordinary and custom elements", () => {
-    document.body.innerHTML = '<section contenteditable="false" spellcheck="true"><demo-widget contenteditable="false" spellcheck="true"></demo-widget></section>'
+    document.body.innerHTML = '<blockquote contenteditable="false" spellcheck="true"><demo-widget contenteditable="false" spellcheck="true"></demo-widget></blockquote>'
 
-    expect(editor.toHTML(true)).toBe('<section contenteditable="false" spellcheck="true"><demo-widget contenteditable="false" spellcheck="true"></demo-widget></section>')
+    expect(editor.toHTML(true)).toBe('<blockquote contenteditable="false" spellcheck="true"><demo-widget contenteditable="false" spellcheck="true"></demo-widget></blockquote>')
     document.body.replaceChildren()
   })
 
@@ -633,21 +633,21 @@ describe("DOMEditor stylesheets", () => {
   })
 
   it("preserves absent and explicit editing attributes on arbitrary DOM insertions", async () => {
-    document.body.innerHTML = '<section><p>Keep</p></section>'
-    const section = document.querySelector("section")!
-    section.insertAdjacentHTML("beforeend", '<demo-widget contenteditable="false"><span contenteditable="false">Keep</span><nested-widget></nested-widget></demo-widget><div is="custom-widget"></div>')
+    document.body.innerHTML = '<blockquote><p>Keep</p></blockquote>'
+    const blockquote = document.querySelector("blockquote")!
+    blockquote.insertAdjacentHTML("beforeend", '<demo-widget contenteditable="false"><span contenteditable="false">Keep</span><nested-widget></nested-widget></demo-widget><div is="custom-widget"></div>')
     await new Promise(resolve => setTimeout(resolve, 0))
-    const widget = section.querySelector("demo-widget")!
+    const widget = blockquote.querySelector("demo-widget")!
     const shadow = widget.attachShadow({mode: "open"})
     shadow.innerHTML = '<private-widget contenteditable="false"></private-widget>'
     const removed = document.createElement("removed-widget")
-    section.append(removed)
+    blockquote.append(removed)
     removed.remove()
 
     expect(widget).toHaveAttribute("contenteditable", "false")
-    expect(section.querySelector("nested-widget")).not.toHaveAttribute("contenteditable")
-    expect(section.querySelector("[is]")).not.toHaveAttribute("contenteditable")
-    expect(section.querySelector("span")).toHaveAttribute("contenteditable", "false")
+    expect(blockquote.querySelector("nested-widget")).not.toHaveAttribute("contenteditable")
+    expect(blockquote.querySelector("[is]")).not.toHaveAttribute("contenteditable")
+    expect(blockquote.querySelector("span")).toHaveAttribute("contenteditable", "false")
     expect(shadow.firstElementChild).toHaveAttribute("contenteditable", "false")
     expect(removed).not.toHaveAttribute("contenteditable")
 
@@ -980,16 +980,16 @@ describe("breadcrumb positioning", () => {
     try {
       const before = editor.toHTML(true)
       $.selectElement(document.querySelector("picture")!)
-      expect(detail().selectedElementTypes?.filter(group => group.element.name === "Popup").map(group => group.element.path)).toEqual([[2, 0], [2, 1]])
+      expect(detail().selectedElementTypes?.filter(group => group.element.name === "Popup").map(group => group.element.path)).toEqual([[2], [3]])
       editor.features.selection.actions.selectElementTypes({type: "selectElementTypes", selectionTypes: [
-        {localName: "div", namespaceURI: "http://www.w3.org/1999/xhtml", path: [2, 1]},
+        {localName: "div", namespaceURI: "http://www.w3.org/1999/xhtml", path: [3]},
       ]})
       expect($.selectedElement).toBe(document.getElementById("two"))
-      expect(detail().element).toMatchObject({name: "Popup", path: [2, 1]})
+      expect(detail().element).toMatchObject({name: "Popup", path: [3]})
       expect(editor.features.manipulation.getStyleState().target?.popupRole).toBe("content")
       $.move(document.querySelector("#two p")!.firstChild!, 1)
       expect(detail().path.map(item => [item.name, item.path])).toEqual([
-        ["Document", []], ["Image", [0, 0]], ["Popup", [2, 1]], ["Paragraph", [2, 1, 0]],
+        ["Document", []], ["Image", [0]], ["Popup", [3]], ["Paragraph", [3, 0]],
       ])
       expect(editor.toHTML(true)).toBe(before)
       document.querySelector("map")!.remove()
@@ -1145,9 +1145,9 @@ describe("breadcrumb positioning", () => {
     finally { editor.destroy(); postMessage.mockRestore(); document.body.replaceChildren() }
   })
 
-  it("omits figure wrappers from the breadcrumb while retaining captions, media, and outer sections", () => {
+  it("omits figure wrappers from the breadcrumb while retaining captions, media, and quote metadata", () => {
     document.body.className = ""
-    document.body.innerHTML = '<section><figure><img src="image.png"><figcaption>Caption</figcaption></figure><figure></figure></section>'
+    document.body.innerHTML = '<blockquote><figure><img src="image.png"><figcaption>Caption</figcaption></figure><figure></figure></blockquote>'
     const editor = new DOMEditor()
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => undefined)
     const readPath = () => {
@@ -1159,7 +1159,7 @@ describe("breadcrumb positioning", () => {
       $.move(document.querySelector("figcaption")!.firstChild!, 2)
       const caption = readPath()
       expect(caption.map(item => item.name)).toEqual(["Document", "Image"])
-      expect(caption.flatMap(item => item.sections ?? []).map(section => section.type)).toEqual(["section"])
+      expect(caption.flatMap(item => item.sections ?? []).map(section => section.type)).toEqual(["blockquote"])
       expect(caption.at(-1)?.path).toEqual([0, 0])
       $.selectElement(document.querySelector("img")!)
       const image = readPath()
@@ -1225,7 +1225,7 @@ describe("breadcrumb positioning", () => {
   }
 
   it.each(["absolute", "fixed"])("finds the actual %s anchor across irregular and custom-element nesting", position => {
-    withSelection(`<div style="transform: translateX(0)">text<!--keep--><custom-wrapper><span><p id="target" style="position: ${position}">Text</p></span></custom-wrapper></div>`, (editor, readPath) => {
+    withSelection(`<blockquote style="transform: translateX(0)">text<!--keep--><custom-wrapper><span><p id="target" style="position: ${position}">Text</p></span></custom-wrapper></blockquote>`, (editor, readPath) => {
       const authoredHTML = editor.toHTML(true)
       const path = readPath()
       expect(path.flatMap(item => item.sections ?? []).find(section => section.path.join() === "0")?.positionAnchor).toBe(true)
@@ -1246,8 +1246,8 @@ describe("breadcrumb positioning", () => {
     })
   })
 
-  it.each(["img", "figure", "div", "custom-widget"])("marks a filled %s without reporting viewport positioning as authored placement", tag => {
-    const content = tag === "figure" ? '<img>' : tag === "div" ? '<p>Inside</p>' : ''
+  it.each(["img", "figure", "blockquote", "custom-widget"])("marks a filled %s without reporting viewport positioning as authored placement", tag => {
+    const content = tag === "figure" ? '<img>' : tag === "blockquote" ? '<p>Inside</p>' : ''
     withSelection(`<${tag} id="target" role="document" style="position:absolute;float:left">${content}</${tag}>`, (_editor, readPath) => {
       const path = readPath()
       expect(path.at(-1)).toMatchObject({path: [0], fillViewport: true})
@@ -1300,7 +1300,7 @@ describe("breadcrumb positioning", () => {
   })
 
   it.each(["relative", "sticky"])("marks the %s element's own normal-flow anchor", position => {
-    withSelection(`<div><p id="target" style="position: ${position}; top: 8px">Text</p></div>`, (_editor, readPath) => {
+    withSelection(`<blockquote><p id="target" style="position: ${position}; top: 8px">Text</p></blockquote>`, (_editor, readPath) => {
       const path = readPath()
       expect(path.at(-1)).toMatchObject({position, positionAnchor: true})
       expect(path.slice(0, -1).every(item => !item.positionAnchor)).toBe(true)
@@ -1308,7 +1308,7 @@ describe("breadcrumb positioning", () => {
   })
 
   it.each(["", "inset: auto", "inset: 0", "top: 0px; right: auto; bottom: 0%; left: -0px"])("omits relative positioning without an offset: %s", offsets => {
-    withSelection(`<section style="position: relative"><span style="position: relative"><custom-widget id="target" style="position: relative; ${offsets}">Text</custom-widget></span></section>`, (editor, readPath) => {
+    withSelection(`<blockquote style="position: relative"><span style="position: relative"><custom-widget id="target" style="position: relative; ${offsets}">Text</custom-widget></span></blockquote>`, (editor, readPath) => {
       const authoredHTML = editor.toHTML(true)
       const path = readPath()
       expect(path.map(item => item.path)).toEqual([[], [0, 0, 0]])
@@ -1330,15 +1330,15 @@ describe("breadcrumb positioning", () => {
   })
 
   it("keeps a relative element without an offset as an absolute child's anchor", () => {
-    withSelection('<section style="position: relative; inset: 0"><p id="target" style="position: absolute">Text</p></section>', (_editor, readPath) => {
+    withSelection('<blockquote style="position: relative; inset: 0"><p id="target" style="position: absolute">Text</p></blockquote>', (_editor, readPath) => {
       const section = readPath().at(-1)?.sections?.[0]
       expect(section?.position).toBeUndefined()
       expect(section?.positionAnchor).toBe(true)
     })
   })
 
-  it("keeps anchors on section labels and exposes otherwise hidden inline anchors", () => {
-    withSelection('<section style="position: relative"><span style="transform: translateX(0)"><p id="target" style="position: absolute">Text</p></span></section>', (_editor, readPath) => {
+  it("keeps anchors on quote labels and exposes otherwise hidden inline anchors", () => {
+    withSelection('<blockquote style="position: relative"><span style="transform: translateX(0)"><p id="target" style="position: absolute">Text</p></span></blockquote>', (_editor, readPath) => {
       const path = readPath()
       expect(path[1]).toMatchObject({
         path: [0, 0], positionAnchor: true,
@@ -1351,7 +1351,7 @@ describe("breadcrumb positioning", () => {
   })
 
   it("recomputes positioning after style changes and removal of the selected element", () => {
-    withSelection('<div style="position: relative"><p id="target" style="position: absolute">Text</p></div>', (_editor, readPath) => {
+    withSelection('<blockquote style="position: relative"><p id="target" style="position: absolute">Text</p></blockquote>', (_editor, readPath) => {
       expect(readPath()[1].sections?.[0].positionAnchor).toBe(true)
       const target = document.getElementById("target")!
       target.style.position = "fixed"

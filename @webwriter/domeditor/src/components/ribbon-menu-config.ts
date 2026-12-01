@@ -4,7 +4,6 @@ import {mathStructureOptions} from "../math"
 import {
   headingInsertionTags,
   insertionMenuItems,
-  sectionInsertionTags,
 } from "./insertion-menu"
 import {type RibbonMenuButton, type RibbonMenuGroup} from "./ribbon-menu"
 import {elementStyleCategories} from "../element-styles"
@@ -111,10 +110,6 @@ export const listInsertionOptions: RibbonMenuButton[] = [
   {label: "No marker", action: "list-style:ul:none", icon: "ListNoMarker"},
 ]
 
-const groupedMediaInsertionTags = new Set<string>([
-  ...sectionInsertionTags,
-])
-
 const insertionMenuButtons = (sections: readonly InsertionSection[]) => insertionMenuItems
   .filter(item => (sections as readonly string[]).includes(item.section))
   .flatMap<RibbonMenuButton>(item => {
@@ -144,10 +139,6 @@ const insertionMenuButtons = (sections: readonly InsertionSection[]) => insertio
       } satisfies RibbonMenuButton]
     }
     if(item.section === "Text" && headingInsertionTags.includes(item.tag as typeof headingInsertionTags[number])) return []
-    if(item.section === "Media" && item.tag === "section") {
-      return [{label: item.name, action: `element:${item.tag}`, icon: item.icon ?? item.name}]
-    }
-    if(item.section === "Media" && groupedMediaInsertionTags.has(item.tag)) return []
     if(item.section === "Media" && item.tag === "svg") {
       return [{label: item.name, action: `element:${item.tag}`, icon: "Graphic", submenu: groupedGraphicShapeButtons}]
     }
@@ -221,7 +212,6 @@ export const menuGroups: Record<RibbonMenuName, RibbonMenuGroup[]> = {
       label: "Document",
       buttons: [],
     },
-    {label: "Section", buttons: []},
     {label: "Heading group", buttons: []},
     {label: "List", buttons: []},
     {label: "Media", buttons: []},
@@ -251,7 +241,6 @@ export type ContextDrawerPolicy = {
   activeTool?: "Edit" | "Style" | "Review"
   documentSelected?: boolean
   paragraphSelected?: boolean
-  sectionSelected?: boolean
   layout?: "grid" | "flex" | "columns"
   layoutItem?: boolean
   headingGroup?: boolean
@@ -261,7 +250,6 @@ export type ContextDrawerPolicy = {
   table?: boolean
   graphic?: boolean
   disclosure?: boolean
-  figure?: boolean
   math?: boolean
   widget?: boolean
   startPackages?: RibbonMenuGroup
@@ -270,7 +258,6 @@ export type ContextDrawerPolicy = {
 const contextDrawerLabels = {
   documentSelected: "Document",
   paragraphSelected: "Paragraph",
-  sectionSelected: "Section",
   headingGroup: "Heading group",
   orderedList: "List",
   disclosure: "Disclosure",
@@ -278,17 +265,16 @@ const contextDrawerLabels = {
   table: "Layout",
   media: "Media",
   dialog: "Dialog",
-  figure: "Section",
   widget: "Widget",
 } as const
 
 // The ribbon and toolbox intentionally prioritize overlapping selections differently.
 const ribbonContextPriority = [
-  "paragraphSelected", "widget", "media", "dialog", "graphic", "headingGroup", "orderedList", "disclosure", "figure",
+  "paragraphSelected", "widget", "media", "dialog", "graphic", "headingGroup", "orderedList", "disclosure",
 ] as const satisfies readonly (keyof typeof contextDrawerLabels)[]
 const toolboxContextPriority = [
-  "documentSelected", "paragraphSelected", "widget", "sectionSelected", "headingGroup", "orderedList", "disclosure",
-  "graphic", "table", "media", "dialog", "figure",
+  "documentSelected", "paragraphSelected", "widget", "headingGroup", "orderedList", "disclosure",
+  "graphic", "table", "media", "dialog",
 ] as const satisfies readonly (keyof typeof contextDrawerLabels)[]
 
 /** Selects specialized edit drawers in their established priority order. */

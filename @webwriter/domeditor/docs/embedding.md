@@ -25,7 +25,7 @@ editor.saveHandler = async ({content, format}) => {
 editor.addEventListener("dirty-change", event => {
   // event.detail.dirty: unsaved changes or not (also `editor.dirty`)
 })
-editor.closeLabel = "Back to the lesson" // optional: a close button at the end of the top row
+editor.closeLabel = "Back to Edumix" // optional: a back button before WebWriter's icon
 editor.addEventListener("close", () => {
   // the close button was pressed: close the editor (ask first if `editor.dirty`)
 })
@@ -34,7 +34,9 @@ await editor.loadDocument(html, {name: "Fractions"}) // false if it could not be
 await editor.showPreview() // optional: open it in Preview, to read first; Preview's button switches to editing
 ```
 
-Saving is WebWriter's Save (button or Ctrl/Cmd+S). Errors are also dispatched as `file-error` events.
+Saving is WebWriter's Save (button or Ctrl/Cmd+S), or the page's own `await editor.save()` (say before it closes the editor), which resolves to whether the document is saved now. Errors are also dispatched as `file-error` events.
+
+`editor.previewLocked = true` keeps a document the page opened with `showPreview()` to read only: there is no Preview button and no way back to editing.
 
 ## What embedded mode changes
 
@@ -43,7 +45,7 @@ Saving is WebWriter's Save (button or Ctrl/Cmd+S). Errors are also dispatched as
 - No document recovery, recovered live replays or local packages (those live in WebWriter's own origin and its service worker).
 - Keyboard shortcuts only for keys pressed inside the element.
 - The File menu offers only Save and Print; the file name is the page's and read-only; no storage location, sharing or live-session controls.
-- With `closeLabel`, a close button (×) ends the top row, beside Preview, and fires `close`.
+- With `closeLabel`, a large back button labelled with it starts the top row, before WebWriter's icon (the AI bar narrower for it; icon only on a narrow row), and fires `close`. There is no close button at the end of the row. The page may colour it: `dom-editor { --embedded-back-background: … }` (WebWriter's control blue otherwise). The button is the shadow part `embedded-back`, so the page can tell a press on it (in `event.composedPath()`) from other presses in the editor.
 
 ## Origins
 

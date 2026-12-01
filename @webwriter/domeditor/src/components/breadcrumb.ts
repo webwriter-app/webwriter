@@ -862,7 +862,7 @@ export class DomEditorBreadcrumb extends LitElement {
   private renderSections(item: SelectionPathItem) {
     if(!item.sections?.length) return ""
     return html`
-      <span class="item-sections" aria-label="Sections">
+      <span class="item-sections" aria-label="Quotes and figures">
         ${item.sections.map(section => html`
           <button
             class=${`section-item${this.isSectionSelected(section) ? " section-selected" : ""}`}

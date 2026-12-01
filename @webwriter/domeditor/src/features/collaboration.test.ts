@@ -228,20 +228,20 @@ describe("DOMEditor collaboration wiring", () => {
     expect(editor.toHTML(true)).toBe('<figure id="figure"><picture><img src="diagram.png" alt="Diagram"></picture><figcaption></figcaption></figure>')
   })
 
-  it("synchronizes section wrappers and includes them in undo and redo", async () => {
+  it("keeps blockquote structure through collaboration undo and redo", async () => {
     const paragraph = document.querySelector("p")!
-    $.move(paragraph.firstChild!, 2)
 
-    editor.features.manipulation.actions.toggleSection({type: "toggleSection"})
+    paragraph.replaceWith(Object.assign(document.createElement("blockquote"), {innerHTML: "<p>Hello</p>"}))
+    editor.doc.syncFromDOM()
     await mutationsDelivered()
 
-    expect(editor.toHTML(true)).toBe("<section><p>Hello</p></section>")
-    expect(editor.doc.body.toString()).toContain("<section><p>Hello</p></section>")
+    expect(editor.toHTML(true)).toBe("<blockquote><p>Hello</p></blockquote>")
+    expect(editor.doc.body.toString()).toContain("<blockquote><p>Hello</p></blockquote>")
 
     editor.features.history.actions.undo({type: "undo"})
     expect(editor.toHTML(true)).toBe("<p>Hello</p>")
     editor.features.history.actions.redo({type: "redo"})
-    expect(editor.toHTML(true)).toBe("<section><p>Hello</p></section>")
+    expect(editor.toHTML(true)).toBe("<blockquote><p>Hello</p></blockquote>")
   })
 
   it("synchronizes in-document comments and includes them in undo and redo", async () => {

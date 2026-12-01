@@ -49,6 +49,20 @@ afterEach(() => {
 })
 
 describe("canvas document layout", () => {
+  it("repairs loose native text as a Canvas item before synchronizing", () => {
+    document.body.innerHTML = "<p>Original</p>"
+    expect(editor.setDocumentLayout("canvas", "document")).toBe(true)
+    const original = document.body.firstElementChild
+    const text = document.createTextNode("Loose text")
+    document.body.append(text)
+    editor.doc.syncFromDOM()
+
+    expect(document.body.firstElementChild).toBe(original)
+    expect(document.body.lastElementChild?.outerHTML).toBe("<p>Loose text</p>")
+    expect(document.body.lastElementChild?.firstChild).toBe(text)
+    expect(editor.doc.body.toString()).toContain("<p>Loose text</p>")
+  })
+
   it.each((["canvas", "slides"] as const).flatMap(mode => ["command", "double-click", "paste"].map(operation => ({mode, operation}))))("starts new $mode items in front through $operation and undoes placement with insertion", async ({mode, operation}) => {
     document.body.innerHTML = '<p id="front" style="z-index:40">Front</p><!--keep--><custom-card style="z-index:7"><p>Private</p></custom-card>'
     expect(editor.setDocumentLayout(mode, "document")).toBe(true)
@@ -282,7 +296,7 @@ describe("canvas document layout", () => {
 
   it("inherits native details backgrounds in editing and saved canvas layouts", () => {
     document.body.style.backgroundColor = "rgb(240, 248, 255)"
-    document.body.innerHTML = '<details><summary>Closed</summary></details><article style="background-color: rgb(232, 240, 254)"><details open><summary>Nested</summary><p>Content</p></details></article><details style="background-color: pink"><summary>Authored</summary></details><details is="custom-details" style="background-color: rgb(255, 228, 225)"><summary>Widget</summary></details>'
+    document.body.innerHTML = '<details><summary>Closed</summary></details><figure style="background-color: rgb(232, 240, 254)"><details open><summary>Nested</summary><p>Content</p></details></figure><details style="background-color: pink"><summary>Authored</summary></details><details is="custom-details" style="background-color: rgb(255, 228, 225)"><summary>Widget</summary></details>'
     expect(editor.setDocumentLayout("canvas", "document")).toBe(true)
     const [closed, nested, authored, widget] = document.querySelectorAll("details")
     const check = () => {
@@ -460,7 +474,7 @@ describe("canvas document layout", () => {
   })
 
   it("uses an arrow on the canvas background and native cursors on its items", () => {
-    document.body.innerHTML = '<p>Canvas text</p><div style="cursor: crosshair">Custom cursor</div>'
+    document.body.innerHTML = '<p>Canvas text</p><figure style="cursor: crosshair">Custom cursor</figure>'
     const style = document.createElement("style")
     style.textContent = editorStyleString
     document.head.append(style)
@@ -469,7 +483,7 @@ describe("canvas document layout", () => {
     expect(getComputedStyle(document.body).cursor).toBe("default")
     // Native-browser coverage checks the low-specificity item reset; Happy
     // DOM incorrectly lets the inherited BODY cursor override :where().
-    expect(getComputedStyle(document.querySelector("div")!).cursor).toBe("crosshair")
+    expect(getComputedStyle(document.querySelector("figure")!).cursor).toBe("crosshair")
     const cursorRules = (cursor: string) => document.adoptedStyleSheets.flatMap(sheet =>
       Array.from(sheet.cssRules).flatMap(rule => "cssRules" in rule ? Array.from((rule as CSSGroupingRule).cssRules) : [rule])
     ).find(rule => rule instanceof CSSStyleRule && rule.style.cursor === cursor) as CSSStyleRule
@@ -583,9 +597,9 @@ describe("canvas document layout", () => {
   })
 
   it("preserves nodes, comments, custom elements, SVG, and nested layout while converting", () => {
-    document.body.innerHTML = '<custom-card id="card" data-authored="yes"><p>Nested custom</p></custom-card><svg id="shape" viewBox="0 0 20 20"><g><path d="M0 0"></path></g></svg><section id="layout" style="display:grid;grid-template-columns:1fr 1fr"><div><p>Nested layout</p></div></section><!--keep-->'
+    document.body.innerHTML = '<custom-card id="card" data-authored="yes"><p>Nested custom</p></custom-card><svg id="shape" viewBox="0 0 20 20"><g><path d="M0 0"></path></g></svg><figure id="layout" style="display:grid;grid-template-columns:1fr 1fr"><blockquote><p>Nested layout</p></blockquote></figure><!--keep-->'
     editor.doc.syncFromDOM()
-    const section = document.querySelector("section")!
+    const figure = document.querySelector("figure")!
     const custom = document.querySelector("custom-card")!
     const nested = custom.querySelector("p")!
     const svg = document.querySelector("svg")!
@@ -594,14 +608,14 @@ describe("canvas document layout", () => {
     mockGeometry(document.body, makeRect(10, 20, 800, 600))
     mockGeometry(custom, makeRect(40, 70, 200, 100))
     mockGeometry(svg, makeRect(300, 70, 40, 30))
-    mockGeometry(section, makeRect(40, 70, 500, 300))
+    mockGeometry(figure, makeRect(40, 70, 500, 300))
 
     expect(editor.features.canvas.actions.setDocumentLayout({
       type: "setDocumentLayout", mode: "canvas", expectedMode: "document",
     })).toBe(true)
 
     expect(Array.from(document.body.childNodes)).toEqual(nodes)
-    expect(document.querySelector("section")).toBe(section)
+    expect(document.querySelector("figure")).toBe(figure)
     expect(document.querySelector("custom-card")).toBe(custom)
     expect(custom.querySelector("p")).toBe(nested)
     expect(document.querySelector("svg")).toBe(svg)
@@ -612,7 +626,7 @@ describe("canvas document layout", () => {
   })
 
   it("uses a geometry snapshot for deterministic placement", () => {
-    document.body.innerHTML = '<div id="one" style="width:200px;margin-left:5px;margin-top:7px;color:red">One</div><svg id="two" width="40" height="30"></svg><!--keep-->'
+    document.body.innerHTML = '<figure id="one" style="width:200px;margin-left:5px;margin-top:7px;color:red">One</figure><svg id="two" width="40" height="30"></svg><!--keep-->'
     editor.doc.syncFromDOM()
     const one = document.querySelector<HTMLElement>("#one")!
     const two = document.querySelector<SVGSVGElement>("#two")!
@@ -888,12 +902,12 @@ describe("canvas document layout", () => {
   })
 
   it("only creates a paragraph when a double click is outside existing canvas items", () => {
-    document.body.innerHTML = "<section><p>Existing text</p></section><custom-widget></custom-widget>"
+    document.body.innerHTML = "<figure><p>Existing text</p></figure><custom-widget></custom-widget>"
     editor.doc.syncFromDOM()
     expect(editor.features.canvas.convert("canvas")).toBe(true)
-    const section = document.querySelector("section")!, widget = document.querySelector("custom-widget")!
+    const figure = document.querySelector("figure")!, widget = document.querySelector("custom-widget")!
     const slot = editor.appendix.querySelector("slot")!
-    mockGeometry(section, makeRect(20, 30, 200, 100))
+    mockGeometry(figure, makeRect(20, 30, 200, 100))
     mockGeometry(widget, makeRect(300, 30, 100, 100))
     const doubleClick = (target: Element, x: number, y: number) => {
       const event = new MouseEvent("dblclick", {bubbles: true, cancelable: true, composed: true, button: 0, clientX: x, clientY: y})
@@ -901,7 +915,7 @@ describe("canvas document layout", () => {
       return event
     }
 
-    expect(doubleClick(section.querySelector("p")!, 40, 50).defaultPrevented).toBe(false)
+    expect(doubleClick(figure.querySelector("p")!, 40, 50).defaultPrevented).toBe(false)
     expect(doubleClick(document.body, 40, 50).defaultPrevented).toBe(false)
     expect(doubleClick(slot, 350, 50).defaultPrevented).toBe(false)
     expect(document.body.children.length).toBe(2)
@@ -1116,12 +1130,12 @@ describe("canvas document layout", () => {
     ["body", () => document.body],
     ["camera slot", () => editor.appendix.querySelector("slot")!],
   ] as const)("drags text inside a canvas item when pointer events reach the %s", (_name, target) => {
-    document.body.innerHTML = "<section><p>Existing text</p></section><section><p>Other text</p></section>"
+    document.body.innerHTML = "<figure><p>Existing text</p></figure><figure><p>Other text</p></figure>"
     editor.doc.syncFromDOM()
     expect(editor.features.canvas.convert("canvas")).toBe(true)
-    const [section, other] = Array.from(document.querySelectorAll("section"))
-    const text = section.querySelector("p")!.firstChild!, otherText = other.querySelector("p")!.firstChild!
-    mockGeometry(section, makeRect(20, 30, 200, 100))
+    const [figure, other] = Array.from(document.querySelectorAll("figure"))
+    const text = figure.querySelector("p")!.firstChild!, otherText = other.querySelector("p")!.firstChild!
+    mockGeometry(figure, makeRect(20, 30, 200, 100))
     mockGeometry(other, makeRect(300, 30, 200, 100))
     $.selectRange(document.body, 0)
     expect($.isEmptyDocumentSelection).toBe(true)
@@ -1139,7 +1153,7 @@ describe("canvas document layout", () => {
     expect(document.getSelection()?.toString()).toBe("xist")
     pointFromCoords.mockReturnValue({node: otherText, offset: 5})
     document.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, cancelable: true, buttons: 1, pointerId: 7, clientX: 350, clientY: 50}))
-    expect(section.contains(document.getSelection()?.focusNode ?? null)).toBe(true)
+    expect(figure.contains(document.getSelection()?.focusNode ?? null)).toBe(true)
     document.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, pointerId: 7, clientX: 350, clientY: 50}))
     expect(document.body.children).toHaveLength(2)
   })
@@ -1276,11 +1290,11 @@ describe("canvas document layout", () => {
   })
 
   it("only removes visited direct plain paragraphs and preserves irregular authored content", () => {
-    document.body.innerHTML = "<p></p><section><p></p></section><!--keep--><unknown-widget></unknown-widget><p></p>"
+    document.body.innerHTML = "<p></p><figure><p></p></figure><!--keep--><unknown-widget></unknown-widget><p></p>"
     editor.doc.syncFromDOM()
     editor.features.canvas.actions.setDocumentLayout({type: "setDocumentLayout", mode: "canvas", expectedMode: "document"})
     const direct = document.body.firstElementChild!
-    const nested = document.querySelector("section p")!
+    const nested = document.querySelector("figure p")!
     const widget = document.querySelector("unknown-widget")!
     const unvisited = document.body.lastElementChild!
 
