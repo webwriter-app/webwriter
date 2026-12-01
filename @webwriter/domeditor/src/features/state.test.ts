@@ -17,11 +17,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const withAIEditor = async (html: string, run: (editor: DOMEditor) => void | Promise<void>) => {
+const withAIEditor = async (html: string, run: (editor: DOMEditor) => void | Promise<void>, layoutClass = "") => {
+  document.body.className = layoutClass
   document.body.innerHTML = html
   const editor = new DOMEditor()
   try { await run(editor) }
-  finally { editor.destroy() }
+  finally { editor.destroy(); document.body.removeAttribute("class") }
 }
 
 const aiElementTarget = (editor: DOMEditor, selector: string) => (
@@ -44,12 +45,12 @@ describe("the AI's view of the selection", () => {
 
 describe("checking AI operations before they are queued", () => {
   it("validates like a preview, reports what the change removes and leaves the document untouched", async () => {
-    await withAIEditor('<section class="ww-slide"><h2>Tides</h2><p>The Moon pulls.</p></section><p>Summary</p>', editor => {
+    await withAIEditor('<div class="ww-slides-viewport"><section class="ww-slide"><h2>Tides</h2><p>The Moon pulls.</p></section><section class="ww-slide"><p>Another slide</p></section></div>', editor => {
       const state = editor.features.state.actions
       const slide = aiElementTarget(editor, "section")
       const before = editor.toHTML(true)
       expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "replace_html", target: slide, html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
-        .toEqual({status: "checked", findings: ["Removes the heading “Tides”."]})
+        .toMatchObject({status: "checked", findings: expect.arrayContaining(["Removes the heading “Tides”."])})
       expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "insert_html", target: slide, position: "after", html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
         .toEqual({status: "checked", findings: []})
       expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [
@@ -58,10 +59,29 @@ describe("checking AI operations before they are queued", () => {
       expect(editor.toHTML(true)).toBe(before)
       expect(editor.isEditingLocked).toBe(false)
       // The checked target IDs still work for the preview that follows.
-      expect(state.previewAIOperations({type: "previewAIOperations", editId: "after-check", summary: "Add a slide", operations: [{type: "insert_html", target: slide, position: "after", html: "<p>Eclipses</p>"}]}))
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "after-check", summary: "Add a slide", operations: [{type: "insert_html", target: slide, position: "after", html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
         .toMatchObject({status: "previewing"})
+      expect(document.querySelectorAll(".ww-slides-viewport > section.ww-slide")).toHaveLength(3)
       state.rejectAIEdit({type: "rejectAIEdit", editId: "after-check"})
-    })
+    }, "ww-slides")
+  })
+
+  it("rejects edits that would break a layout before opening a preview", async () => {
+    await withAIEditor('<div class="ww-slides-viewport"><section class="ww-slide"><p>Keep</p></section></div>', editor => {
+      const state = editor.features.state.actions
+      const before = editor.toHTML(true)
+      const body = state.readAIDocument({type: "readAIDocument"}).target
+      const slide = aiElementTarget(editor, ".ww-slide"), paragraph = aiElementTarget(editor, "p")
+      const operations: AIChangeOperation[] = [
+        {type: "insert_html", target: body, position: "append", html: "<p>Loose text</p>"},
+        {type: "move", target: paragraph, destination: body, position: "append"},
+        {type: "remove", target: slide},
+        {type: "set_attributes", target: slide, attributes: {class: "plain"}},
+      ]
+      for(const operation of operations) expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [operation]})).toThrow(/layout/i)
+      expect(editor.toHTML(true)).toBe(before)
+      expect(editor.isEditingLocked).toBe(false)
+    }, "ww-slides")
   })
 
   it("reports changes outside the selected text that the turn read", async () => {
@@ -88,8 +108,29 @@ describe("checking AI operations before they are queued", () => {
 })
 
 describe("document state operation boundaries", () => {
+  it("flattens direct DOM changes and sections from collaboration before saving", async () => {
+    await withAIEditor("<p>Before</p>", editor => {
+      const wrapper = document.createElement("aside")
+      const local = document.createElement("p")
+      local.textContent = "Local"
+      wrapper.append(local)
+      document.body.append(wrapper)
+      editor.doc.syncFromDOM()
+      expect(local.parentElement).toBe(document.body)
+
+      const remote = new Y.XmlElement("main")
+      const paragraph = new Y.XmlElement("p")
+      paragraph.insert(0, [new Y.XmlText("Remote")])
+      remote.insert(0, [paragraph])
+      editor.doc.doc.transact(() => editor.doc.body.insert(editor.doc.body.length, [remote]), "remote-client")
+
+      expect(editor.toHTML(true)).toBe("<p>Before</p><p>Local</p><p>Remote</p>")
+      expect(editor.doc.body.toString()).not.toMatch(/<aside|<main/)
+    })
+  })
+
   it.each(["document", "selection", "operations"])("preserves another owner's editing lock when a %s preview is rejected", async scope => {
-    await withAIEditor("<p>Before</p><aside>Keep</aside>", editor => {
+    await withAIEditor("<p>Before</p><blockquote>Keep</blockquote>", editor => {
       const state = editor.features.state.actions
       const text = document.querySelector("p")!.firstChild!
       document.getSelection()!.setBaseAndExtent(text, 0, text, 6)
@@ -103,13 +144,13 @@ describe("document state operation boundaries", () => {
           : state.previewAIOperations({type: "previewAIOperations", editId: "locked", summary: "Revise", operations: [{type: "set_text", target, text: "After"}]})
       expect(preview).toThrow("currently locked")
       expect(editor.hasEditingLock(owner)).toBe(true)
-      expect(editor.toHTML(true)).toBe("<p>Before</p><aside>Keep</aside>")
+      expect(editor.toHTML(true)).toBe("<p>Before</p><blockquote>Keep</blockquote>")
       expect(editor.appendix.querySelector(".◆ai-review-toolbar")).toBeNull()
       editor.unlockEditing(owner)
       expect(preview()).toMatchObject({status: "previewing"})
       state.rejectAIEdit({type: "rejectAIEdit", editId: "locked"})
       expect(editor.isEditingLocked).toBe(false)
-      expect(editor.toHTML(true)).toBe("<p>Before</p><aside>Keep</aside>")
+      expect(editor.toHTML(true)).toBe("<p>Before</p><blockquote>Keep</blockquote>")
     })
   })
 
@@ -127,7 +168,7 @@ describe("document state operation boundaries", () => {
   })
 
   it("distinguishes an exact native element selection from a text range", async () => {
-    await withAIEditor("<p>Hello</p><aside>Keep</aside>", editor => {
+    await withAIEditor("<p>Hello</p><blockquote>Keep</blockquote>", editor => {
       const paragraph = document.querySelector("p")!
       editor.features.selection.selectElement(paragraph)
       expect(editor.features.state.actions.readAISelection({type: "readAISelection"})).toMatchObject({kind: "element", html: "<p>Hello</p>", collapsed: false})
@@ -158,10 +199,10 @@ describe("document state operation boundaries", () => {
   it.each(["smooth", "instant"] as const)("locates and accepts a reviewed element with %s scrolling", async behavior => {
     vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]})
     try {
-      await withAIEditor(behavior === "instant" ? '<p style="--ww-ui-transition:none">Before</p><aside>Keep</aside>' : "<p>Before</p><aside>Keep</aside>", editor => {
+      await withAIEditor(behavior === "instant" ? '<p style="--ww-ui-transition:none">Before</p><blockquote>Keep</blockquote>' : "<p>Before</p><blockquote>Keep</blockquote>", editor => {
         const state = editor.features.state.actions
         const paragraph = document.querySelector("p")!
-        const aside = document.querySelector("aside")!
+        const blockquote = document.querySelector("blockquote")!
         const scroll = vi.spyOn(paragraph, "scrollIntoView").mockImplementation(() => {})
         state.previewAIOperations({type: "previewAIOperations", editId: "review-location", summary: "Revise text", operations: [
           {type: "set_text", target: aiElementTarget(editor, "p"), text: "After"},
@@ -188,7 +229,7 @@ describe("document state operation boundaries", () => {
         expect(hasPresentationState(paragraph, "ai-preview-pulse")).toBe(false)
         expect(state.acceptAIEdit({type: "acceptAIEdit", editId: "review-location"})).toMatchObject({status: "applied"})
         expect(document.querySelector("p")).toBe(paragraph)
-        expect(document.querySelector("aside")).toBe(aside)
+        expect(document.querySelector("blockquote")).toBe(blockquote)
         expect(hasPresentationState(paragraph, marker)).toBe(true)
         expect(hasPresentationState(paragraph, "ai-preview-change")).toBe(false)
         expect(editor.toHTML(true)).not.toContain("◆")
@@ -205,14 +246,14 @@ describe("document state operation boundaries", () => {
         if(this.isConnected && value === "Remove") this.remove()
       }
     })
-    await withAIEditor('<state-removing-widget title="Before"></state-removing-widget><aside>Keep</aside>', editor => {
+    await withAIEditor('<state-removing-widget title="Before"></state-removing-widget><blockquote>Keep</blockquote>', editor => {
       const state = editor.features.state.actions
       const target = aiElementTarget(editor, "state-removing-widget")
       expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "widget-concurrent", summary: "Configure", availableWidgets: ["state-removing-widget"], operations: [
         {type: "set_attributes", target, attributes: {title: "Remove"}},
         {type: "set_styles", target, styles: {color: "red"}},
       ]})).toThrow("style target is unavailable")
-      expect(editor.toHTML(true)).toBe('<state-removing-widget title="Before"></state-removing-widget><aside>Keep</aside>')
+      expect(editor.toHTML(true)).toBe('<state-removing-widget title="Before"></state-removing-widget><blockquote>Keep</blockquote>')
       expect(editor.isEditingLocked).toBe(false)
       expect(editor.appendix.querySelector(".◆ai-review-toolbar")).toBeNull()
       expect((presentationStateElements(document, "ai-preview-change")[0] ?? null)).toBeNull()
@@ -222,11 +263,11 @@ describe("document state operation boundaries", () => {
   it.each([
     {path: [0], expected: "<p>First</p>"},
     {path: [0, 0], expected: "<p>First</p>"},
-    {path: [], expected: "<p>First</p><!--keep--><aside>Other</aside>"},
-    {path: [99], expected: "<p>First</p><!--keep--><aside>Other</aside>"},
-    {path: [0, 0, 0], expected: "<p>First</p><!--keep--><aside>Other</aside>"},
+    {path: [], expected: "<p>First</p><!--keep--><blockquote>Other</blockquote>"},
+    {path: [99], expected: "<p>First</p><!--keep--><blockquote>Other</blockquote>"},
+    {path: [0, 0, 0], expected: "<p>First</p><!--keep--><blockquote>Other</blockquote>"},
   ])("opens HTML from fallback path $path when native selection is absent", async ({path, expected}) => {
-    await withAIEditor("<p>First</p><!--keep--><aside>Other</aside>", editor => {
+    await withAIEditor("<p>First</p><!--keep--><blockquote>Other</blockquote>", editor => {
       editor.features.selection.disable()
       document.getSelection()!.removeAllRanges()
       const nodes = Array.from(document.body.childNodes)
@@ -234,7 +275,7 @@ describe("document state operation boundaries", () => {
       expect(state.beginHTMLSelectionEdit({type: "beginHTMLSelectionEdit", path})).toEqual({html: expected})
       state.setHTMLSelectionEditPending({type: "setHTMLSelectionEditPending", pending: true})
       expect(editor.isEditingLocked).toBe(true)
-      expect(editor.toHTML(true)).toBe("<p>First</p><!--keep--><aside>Other</aside>")
+      expect(editor.toHTML(true)).toBe("<p>First</p><!--keep--><blockquote>Other</blockquote>")
       state.discardHTMLSelectionEdit({type: "discardHTMLSelectionEdit"})
       expect(Array.from(document.body.childNodes)).toEqual(nodes)
       expect(editor.isEditingLocked).toBe(false)
@@ -243,7 +284,7 @@ describe("document state operation boundaries", () => {
   })
 
   it("keeps a pending HTML selection and its lock when a second edit is refused", async () => {
-    await withAIEditor("<p>Keep</p><aside>Other</aside>", editor => {
+    await withAIEditor("<p>Keep</p><blockquote>Other</blockquote>", editor => {
       const state = editor.features.state.actions
       const paragraph = document.querySelector("p")!
       document.getSelection()!.setPosition(paragraph.firstChild!, 2)
@@ -254,7 +295,7 @@ describe("document state operation boundaries", () => {
       expect(editor.features.state.isHTMLSelectionEditPending).toBe(true)
       expect(editor.isEditingLocked).toBe(true)
       expect(hasPresentationState(paragraph, "html-source-pending")).toBe(true)
-      expect(editor.toHTML(true)).toBe("<p>Keep</p><aside>Other</aside>")
+      expect(editor.toHTML(true)).toBe("<p>Keep</p><blockquote>Other</blockquote>")
 
       state.discardHTMLSelectionEdit({type: "discardHTMLSelectionEdit"})
       expect(editor.isEditingLocked).toBe(false)
@@ -263,7 +304,7 @@ describe("document state operation boundaries", () => {
   })
 
   it("marks the body for a comment-only pending range and restores the exact range on discard", async () => {
-    await withAIEditor("<p>Keep</p><!--note--><aside>Other</aside>", editor => {
+    await withAIEditor("<p>Keep</p><!--note--><blockquote>Other</blockquote>", editor => {
       editor.features.selection.disable()
       const selection = document.getSelection()!
       const comment = document.body.childNodes[1]
@@ -275,8 +316,8 @@ describe("document state operation boundaries", () => {
       expect(state.beginHTMLSelectionEdit({type: "beginHTMLSelectionEdit"})).toEqual({html: "<!--note-->"})
       state.setHTMLSelectionEditPending({type: "setHTMLSelectionEditPending", pending: true})
       expect(hasPresentationState(document.body, "html-source-pending")).toBe(true)
-      expect(editor.toHTML(true)).toBe("<p>Keep</p><!--note--><aside>Other</aside>")
-      selection.setPosition(document.querySelector("aside")!.firstChild!, 2)
+      expect(editor.toHTML(true)).toBe("<p>Keep</p><!--note--><blockquote>Other</blockquote>")
+      selection.setPosition(document.querySelector("blockquote")!.firstChild!, 2)
       state.discardHTMLSelectionEdit({type: "discardHTMLSelectionEdit"})
       expect(selection.getRangeAt(0).startContainer).toBe(document.body)
       expect(selection.getRangeAt(0).startOffset).toBe(1)
@@ -287,26 +328,26 @@ describe("document state operation boundaries", () => {
   })
 
   it("marks each intersected body child for a pending range across independent flows", async () => {
-    await withAIEditor("<section><p>First</p></section><!--keep--><aside>Other</aside><p>Outside</p>", editor => {
+    await withAIEditor("<figure id=\"figure\"><p>First</p></figure><!--keep--><blockquote>Other</blockquote><p>Outside</p>", editor => {
       editor.features.selection.disable()
-      const section = document.querySelector("section")!
-      const aside = document.querySelector("aside")!
+      const figure = document.querySelector("figure")!
+      const blockquote = document.querySelector("blockquote")!
       const outside = document.body.lastElementChild!
-      document.getSelection()!.setBaseAndExtent(section.querySelector("p")!.firstChild!, 2, aside.firstChild!, 3)
+      document.getSelection()!.setBaseAndExtent(figure.querySelector("p")!.firstChild!, 2, blockquote.firstChild!, 3)
       const state = editor.features.state.actions
       state.beginHTMLSelectionEdit({type: "beginHTMLSelectionEdit"})
       state.setHTMLSelectionEditPending({type: "setHTMLSelectionEditPending", pending: true})
-      expect(hasPresentationState(section, "html-source-pending")).toBe(true)
-      expect(hasPresentationState(aside, "html-source-pending")).toBe(true)
+      expect(hasPresentationState(figure, "html-source-pending")).toBe(true)
+      expect(hasPresentationState(blockquote, "html-source-pending")).toBe(true)
       expect(hasPresentationState(outside, "html-source-pending")).toBe(false)
       state.discardHTMLSelectionEdit({type: "discardHTMLSelectionEdit"})
       expect((presentationStateElements(document, "html-source-pending")[0] ?? null)).toBeNull()
-      expect(editor.toHTML(true)).toBe("<section><p>First</p></section><!--keep--><aside>Other</aside><p>Outside</p>")
+      expect(editor.toHTML(true)).toBe("<figure id=\"figure\"><p>First</p></figure><!--keep--><blockquote>Other</blockquote><p>Outside</p>")
     })
   })
 
   it("releases review presentation after a pending HTML application fails during synchronization", async () => {
-    await withAIEditor("<p>Before</p><aside>Keep</aside>", editor => {
+    await withAIEditor("<p>Before</p><blockquote>Keep</blockquote>", editor => {
       const state = editor.features.state.actions
       document.getSelection()!.setPosition(document.querySelector("p")!.firstChild!, 2)
       state.beginHTMLSelectionEdit({type: "beginHTMLSelectionEdit"})
@@ -332,7 +373,7 @@ describe("document state operation boundaries", () => {
       expect(hasPresentationState(document.documentElement, "html-source-review-active")).toBe(false)
       editor.doc.syncFromDOM()
       expect(editor.doc.body.toString()).toContain("After")
-      expect(document.querySelector("aside")!.textContent).toBe("Keep")
+      expect(document.querySelector("blockquote")!.textContent).toBe("Keep")
     })
   })
 
@@ -396,25 +437,25 @@ describe("document state operation boundaries", () => {
   })
 
   it("rejects a saved selection overlapping an earlier removal during preparation", async () => {
-    await withAIEditor("<section><p>Hello</p></section><aside>Keep</aside>", editor => {
+    await withAIEditor("<figure id=\"figure\"><p>Hello</p></figure><blockquote>Keep</blockquote>", editor => {
       const state = editor.features.state.actions
-      const section = document.querySelector("section")!
-      const text = section.querySelector("p")!.firstChild!
+      const figure = document.querySelector("figure")!
+      const text = figure.querySelector("p")!.firstChild!
       document.getSelection()!.setBaseAndExtent(text, 1, text, 4)
       const selectionId = state.readAISelection({type: "readAISelection"}).selectionId!
       expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "removed-selection", summary: "Invalid", operations: [
-        {type: "remove", target: aiElementTarget(editor, "section")},
+        {type: "remove", target: aiElementTarget(editor, "figure")},
         {type: "replace_selection", selectionId, html: "New"},
       ]})).toThrow("overlap the saved selection")
-      expect(document.querySelector("section")).toBe(section)
+      expect(document.querySelector("figure")).toBe(figure)
       expect(document.getSelection()!.toString()).toBe("ell")
-      expect(editor.toHTML(true)).toBe("<section><p>Hello</p></section><aside>Keep</aside>")
+      expect(editor.toHTML(true)).toBe("<figure id=\"figure\"><p>Hello</p></figure><blockquote>Keep</blockquote>")
       expect(editor.isEditingLocked).toBe(false)
     })
   })
 
   it.each(["removed", "replaced", "edited"])("rejects a saved selection whose content was %s by direct DOM editing", async mutation => {
-    await withAIEditor("<p>Hello</p><aside>Keep</aside>", editor => {
+    await withAIEditor("<p>Hello</p><blockquote>Keep</blockquote>", editor => {
       const state = editor.features.state.actions
       const paragraph = document.querySelector("p")!
       const text = paragraph.firstChild!
@@ -433,7 +474,7 @@ describe("document state operation boundaries", () => {
   })
 
   it("allows documented widget attributes and styles while keeping its light DOM intact", async () => {
-    await withAIEditor('<state-config-widget title="Old"><p>Owned</p></state-config-widget><aside>Keep</aside>', editor => {
+    await withAIEditor('<state-config-widget title="Old"><p>Owned</p></state-config-widget><blockquote>Keep</blockquote>', editor => {
       const state = editor.features.state.actions
       const widget = document.querySelector("state-config-widget")!
       const child = widget.firstChild
@@ -492,10 +533,10 @@ describe("document state operation boundaries", () => {
 
 describe("Focused AI proposals", () => {
   it("reviews authored attribute changes while preserving surrounding document nodes", async () => {
-    await withAIEditor('<p title="Old" lang="en">Keep</p><!--retain--><aside>Other</aside>', async editor => {
+    await withAIEditor('<p title="Old" lang="en">Keep</p><!--retain--><blockquote>Other</blockquote>', async editor => {
       const paragraph = document.querySelector("p")!
       const comment = paragraph.nextSibling
-      const aside = document.querySelector("aside")
+      const blockquote = document.querySelector("blockquote")
       const state = editor.features.state.actions
       state.previewAIOperations({type: "previewAIOperations", editId: "attributes", summary: "Describe the paragraph", operations: [
         {type: "set_attributes", target: aiElementTarget(editor, "p"), attributes: {title: "New", lang: null, "aria-label": "Description"}},
@@ -509,15 +550,14 @@ describe("Focused AI proposals", () => {
       state.acceptAIEdit({type: "acceptAIEdit", editId: "attributes"})
       expect(document.querySelector("p")).toBe(paragraph)
       expect(paragraph.nextSibling).toBe(comment)
-      expect(document.querySelector("aside")).toBe(aside)
-      expect(editor.toHTML(true)).toBe('<p title="New" aria-label="Description">Keep</p><!--retain--><aside>Other</aside>')
+      expect(document.querySelector("blockquote")).toBe(blockquote)
+      expect(editor.toHTML(true)).toBe('<p title="New" aria-label="Description">Keep</p><!--retain--><blockquote>Other</blockquote>')
       expect((presentationStateElements(document, "ai-preview-change")[0] ?? null)).toBeNull()
       expect(editor.appendix.querySelector(".◆ai-review-toolbar")).toBeNull()
     })
   })
 
   it.each([
-    {prompt: "Can you improve this?", invalid: "<section><h2>Practice</h2><p>Try it</p></section>", diagnostic: "unnecessary", html: "<h2>Practice</h2><p>Try it</p>", summary: "Add a short practice activity."},
     {prompt: "Add a hologram widget", invalid: "<invented-hologram></invented-hologram>", diagnostic: "unavailable", html: "<details><summary>Explore the idea</summary><p>Compare what you observe.</p></details>", summary: "Add a native interactive activity because the requested widget is unavailable."},
   ])("repairs a proposal for '$prompt' privately and queues a real document change", async ({prompt, invalid, diagnostic, html, summary}) => {
     await withAIEditor("<p>Existing introduction</p><!--preserve-->", async editor => {
@@ -563,14 +603,19 @@ describe("Focused AI proposals", () => {
     })
   })
 
-  it("preserves existing wrappers and unfamiliar widgets while validating newly proposed structure", async () => {
+  it("flattens proposed sections while preserving existing unfamiliar widgets", async () => {
     await withAIEditor('<section><p>Before</p><authored-widget answer="7"></authored-widget></section>', editor => {
-      const target = aiElementTarget(editor, "section")
-      editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "authored", summary: "Revise the paragraph.", operations: [
-        {type: "replace_html", target, html: '<section><p>After</p><authored-widget answer="7"></authored-widget></section>'},
+      const target = aiElementTarget(editor, "p")
+      const widget = document.querySelector("authored-widget")
+      const state = editor.features.state.actions
+      state.previewAIOperations({type: "previewAIOperations", editId: "authored", summary: "Revise the paragraph.", operations: [
+        {type: "replace_html", target, html: '<section style="display:grid"><div><p>After</p></div></section>'},
       ]})
-      expect(document.querySelectorAll("section")).toHaveLength(1)
-      expect(document.querySelector("authored-widget")?.getAttribute("answer")).toBe("7")
+      expect(document.body.firstElementChild?.outerHTML).toBe("<p>After</p>")
+      expect(document.querySelector("authored-widget")).toBe(widget)
+      expect(widget?.getAttribute("answer")).toBe("7")
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "authored"})
+      expect(editor.toHTML(true)).toBe('<p>After</p><authored-widget answer="7"></authored-widget>')
     })
   })
 
@@ -597,7 +642,7 @@ describe("Focused AI proposals", () => {
       expect(editor.doc.body.toString()).toContain("Before")
       expect(document.querySelector("unknown-widget")).toBe(widget)
       expect(paragraph.nextSibling).toBe(comment)
-      const remote = new Y.XmlElement("aside")
+      const remote = new Y.XmlElement("blockquote")
       remote.insert(0, [new Y.XmlText("Remote")])
       editor.doc.doc.transact(() => editor.doc.body.insert(editor.doc.body.length, [remote]), "remote-client")
       editor.getActionHandler("acceptAIEdit")({type: "acceptAIEdit", editId: "focused"})
@@ -612,28 +657,28 @@ describe("Focused AI proposals", () => {
   })
 
   it("keeps a saved range attached to its original content when the user moves the caret", async () => {
-    await withAIEditor('<p>Hello world</p><aside>Elsewhere</aside>', editor => {
-      const text = document.querySelector("p")!.firstChild!, aside = document.querySelector("aside")!.firstChild!
+    await withAIEditor('<p>Hello world</p><blockquote>Elsewhere</blockquote>', editor => {
+      const text = document.querySelector("p")!.firstChild!, blockquote = document.querySelector("blockquote")!.firstChild!
       document.getSelection()!.setBaseAndExtent(text, 6, text, 11)
       const {selectionId} = editor.getActionHandler("readAISelection")({type: "readAISelection"}) as {selectionId: string}
-      document.getSelection()!.setPosition(aside, 3)
+      document.getSelection()!.setPosition(blockquote, 3)
       editor.getActionHandler("previewAIOperations")({type: "previewAIOperations", editId: "range", summary: "Emphasize the greeting", operations: [
         {type: "replace_selection", selectionId, html: "<strong>WebWriter</strong>"},
       ]})
-      expect(editor.toHTML(true)).toBe("<p>Hello <strong>WebWriter</strong></p><aside>Elsewhere</aside>")
+      expect(editor.toHTML(true)).toBe("<p>Hello <strong>WebWriter</strong></p><blockquote>Elsewhere</blockquote>")
       editor.getActionHandler("rejectAIEdit")({type: "rejectAIEdit", editId: "range"})
-      expect(editor.toHTML(true)).toBe("<p>Hello world</p><aside>Elsewhere</aside>")
+      expect(editor.toHTML(true)).toBe("<p>Hello world</p><blockquote>Elsewhere</blockquote>")
     })
   })
 
   it("rejects replaced targets, incomplete reads, and invalid batches before changing content", async () => {
-    await withAIEditor("<p>Before</p><aside>Keep</aside>", editor => {
+    await withAIEditor("<p>Before</p><blockquote>Keep</blockquote>", editor => {
       const target = aiElementTarget(editor, "p")
       const preview = editor.getActionHandler("previewAIOperations")
       expect(() => preview({type: "previewAIOperations", editId: "invalid", summary: "Edit", operations: [
         {type: "set_text", target, text: "After"}, {type: "set_attributes", target, attributes: {onclick: "unsafe()"}},
       ]})).toThrow()
-      expect(editor.toHTML(true)).toBe("<p>Before</p><aside>Keep</aside>")
+      expect(editor.toHTML(true)).toBe("<p>Before</p><blockquote>Keep</blockquote>")
       const incomplete = editor.getActionHandler("readAIDocument")({type: "readAIDocument", limit: 2}) as {target: string}
       expect(() => preview({type: "previewAIOperations", editId: "incomplete", summary: "Edit", operations: [{type: "replace_document", target: incomplete.target, html: "<p>After</p>"}]})).toThrow("incomplete")
       document.querySelector("p")!.outerHTML = "<p>Replacement</p>"
@@ -798,7 +843,7 @@ describe("StateFeature", () => {
     {name: "customized built-in", operation: (_body: string, paragraph: string) => ({type: "insert_html", target: paragraph, position: "after", html: '<p is="custom-paragraph">New</p>'}), error: "Customized built-in"},
     {name: "unsupported insertion", operation: (_body: string, paragraph: string) => ({type: "insert_html", target: paragraph, position: "after", html: '<object data="example"></object>'}), error: "unsupported active content"},
   ])("rejects $name before starting a review", async ({operation, error}) => {
-    await withAIEditor('<p class="authored">Before</p><!--keep--><aside>Stable</aside>', editor => {
+    await withAIEditor('<p class="authored">Before</p><!--keep--><blockquote>Stable</blockquote>', editor => {
       const state = editor.features.state.actions
       const body = state.readAIDocument({type: "readAIDocument"}).target
       const paragraph = aiElementTarget(editor, "p")
@@ -828,7 +873,7 @@ describe("StateFeature", () => {
   })
 
   it("rejects an overlapping saved selection batch and restores observation after rollback", async () => {
-    await withAIEditor("<p>Hello world</p><aside>Keep</aside>", editor => {
+    await withAIEditor("<p>Hello world</p><blockquote>Keep</blockquote>", editor => {
       const state = editor.features.state.actions
       const paragraph = document.querySelector("p")!
       const target = aiElementTarget(editor, "p")
@@ -838,7 +883,7 @@ describe("StateFeature", () => {
         {type: "set_text", target, text: "Changed"},
         {type: "replace_selection", selectionId, html: "<strong>Hello</strong>"},
       ]})).toThrow("earlier operation")
-      expect(editor.toHTML(true)).toBe("<p>Hello world</p><aside>Keep</aside>")
+      expect(editor.toHTML(true)).toBe("<p>Hello world</p><blockquote>Keep</blockquote>")
       expect(editor.isEditingLocked).toBe(false)
       paragraph.setAttribute("title", "Later")
       editor.doc.syncFromDOM()
@@ -847,9 +892,9 @@ describe("StateFeature", () => {
   })
 
   it("rejects stale targets that move inside an atomic widget without changing their parent", async () => {
-    await withAIEditor('<section><p>Public</p></section><guard-widget></guard-widget>', editor => {
+    await withAIEditor('<figure><p>Public</p></figure><guard-widget></guard-widget>', editor => {
       const target = aiElementTarget(editor, "p")
-      document.querySelector("guard-widget")!.append(document.querySelector("section")!)
+      document.querySelector("guard-widget")!.append(document.querySelector("figure")!)
       const authored = editor.toHTML(true)
       expect(() => editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "now-private", summary: "Invalid", operations: [{type: "set_text", target, text: "Changed"}]})).toThrow("Widget internals are atomic")
       expect(editor.toHTML(true)).toBe(authored)
@@ -857,14 +902,14 @@ describe("StateFeature", () => {
   })
 
   it("rejects overlapping removed targets without mutating any authored node", async () => {
-    await withAIEditor('<section><p>Keep</p></section><aside>Stable</aside>', editor => {
-      const section = aiElementTarget(editor, "section"), paragraph = aiElementTarget(editor, "p")
+    await withAIEditor('<figure id="figure"><p>Keep</p></figure><blockquote>Stable</blockquote>', editor => {
+      const figure = aiElementTarget(editor, "figure"), paragraph = aiElementTarget(editor, "p")
       const nodes = Array.from(document.body.childNodes)
       expect(() => editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "removed-child", summary: "Invalid", operations: [
-        {type: "remove", target: section}, {type: "set_text", target: paragraph, text: "Changed"},
+        {type: "remove", target: figure}, {type: "set_text", target: paragraph, text: "Changed"},
       ]})).toThrow("overlap")
       expect(Array.from(document.body.childNodes)).toEqual(nodes)
-      expect(editor.toHTML(true)).toBe('<section><p>Keep</p></section><aside>Stable</aside>')
+      expect(editor.toHTML(true)).toBe('<figure id="figure"><p>Keep</p></figure><blockquote>Stable</blockquote>')
     })
   })
 
@@ -1007,18 +1052,18 @@ describe("StateFeature", () => {
   })
 
   it("inspects exact targets independently of the selection and excludes widget internals", () => {
-    document.body.innerHTML = '<p style="text-align: right">Selected</p><aside class="authored ◆hover" style="text-align: left">Target</aside><read-probe><p>Private</p></read-probe>'
+    document.body.innerHTML = '<p style="text-align: right">Selected</p><blockquote class="authored ◆hover" style="text-align: left">Target</blockquote><read-probe><p>Private</p></read-probe>'
     const editor = new DOMEditor()
     const text = document.querySelector("p")!.firstChild!
     document.getSelection()!.setBaseAndExtent(text, 0, text, 8)
     const inspect = editor.getActionHandler("inspectAIElements")
-    const result = inspect({type: "inspectAIElements", selector: "aside", properties: ["text-align"]}) as any
+    const result = inspect({type: "inspectAIElements", selector: "blockquote", properties: ["text-align"]}) as any
     expect(result.elements[0].style.inline["text-align"].value).toBe("left")
     expect(result.elements[0].attributes.class).toBe("authored")
     const all = inspect({type: "inspectAIElements", selector: "p"}) as any
     expect(all.elements).toHaveLength(1)
     const ref = result.elements[0].target
-    document.querySelector("aside")!.remove()
+    document.querySelector("blockquote")!.remove()
     expect(() => inspect({type: "inspectAIElements", targets: [ref]})).toThrow("target changed")
     editor.destroy()
   })
@@ -1245,7 +1290,7 @@ describe("StateFeature", () => {
 
     expect(result.status).toBe("applied")
     expect(result.removedUnsafeItems).toBeGreaterThan(0)
-    expect(editor.toHTML(true)).toBe('<main style="color: red"><h1 id="after">After</h1><a>Link</a></main>')
+    expect(editor.toHTML(true)).toBe('<h1 id="after">After</h1><a>Link</a>')
     editor.destroy()
   })
 
@@ -1360,7 +1405,7 @@ describe("StateFeature", () => {
   })
 
   it("uses a capture-selected widget as the HTML root despite a stale native caret", () => {
-    document.body.innerHTML = '<p></p><section><ww-graph nodes="3"></ww-graph></section>'
+    document.body.innerHTML = '<p></p><figure><ww-graph nodes="3"></ww-graph></figure>'
     const editor = new DOMEditor()
     const widget = document.querySelector("ww-graph")!
     // Focus inside a widget captures it while the native caret stays behind.
@@ -1380,28 +1425,28 @@ describe("StateFeature", () => {
       type: "applyHTMLSelectionEdit",
       html: '<ww-graph nodes="4"></ww-graph>',
     })
-    expect(editor.toHTML(true)).toBe('<p></p><section><ww-graph nodes="4"></ww-graph></section>')
+    expect(editor.toHTML(true)).toBe('<p></p><figure id="figure"><ww-graph nodes="4"></ww-graph></figure>')
     editor.destroy()
   })
 
-  it("uses a selected section as the HTML root although the native caret stays inside it", () => {
-    document.body.innerHTML = "<p>Before</p><section><h2>Title</h2><p>Body</p></section>"
+  it("uses a selected figure as the HTML root although the native caret stays inside it", () => {
+    document.body.innerHTML = "<p>Before</p><figure><h2>Title</h2><p>Body</p></figure>"
     const editor = new DOMEditor()
-    const section = document.querySelector("section")!
-    document.getSelection()!.setPosition(section.querySelector("p")!.firstChild!, 2)
-    expect(editor.features.selection.selectSectionElement(section)).toBe(true)
+    const figure = document.querySelector("figure")!
+    document.getSelection()!.setPosition(figure.querySelector("p")!.firstChild!, 2)
+    expect(editor.features.selection.selectSectionElement(figure)).toBe(true)
 
     const result = editor.getActionHandler("beginHTMLSelectionEdit")({
       type: "beginHTMLSelectionEdit",
     }) as {html: string}
 
-    expect(result.html).toBe('<section><h2 id="title">Title</h2><p>Body</p></section>')
+    expect(result.html).toBe('<figure id="figure"><h2 id="title">Title</h2><p>Body</p></figure>')
     editor.getActionHandler("discardHTMLSelectionEdit")({type: "discardHTMLSelectionEdit"})
     editor.destroy()
   })
 
   it("uses the host selection path when focus leaves only an empty body selection", () => {
-    document.body.innerHTML = "<p>First</p><section><p>Selected</p></section>"
+    document.body.innerHTML = "<p>First</p><figure id=\"figure\"><p>Selected</p></figure>"
     const editor = new DOMEditor()
     document.getSelection()!.setPosition(document.body, 0)
 
@@ -1410,7 +1455,7 @@ describe("StateFeature", () => {
       path: [1],
     }) as {html: string}
 
-    expect(result.html).toBe("<section><p>Selected</p></section>")
+    expect(result.html).toBe("<figure id=\"figure\"><p>Selected</p></figure>")
     editor.getActionHandler("discardHTMLSelectionEdit")({type: "discardHTMLSelectionEdit"})
     editor.destroy()
   })
@@ -1462,7 +1507,7 @@ describe("StateFeature", () => {
 
     expect(result.status).toBe("applied")
     expect(result.removedUnsafeItems).toBe(0)
-    expect(editor.toHTML(true)).toBe('<section style="color: red"><p>After</p></section>')
+    expect(editor.toHTML(true)).toBe("<p>After</p>")
     expect((presentationStateElements(document, "html-source-pending")[0] ?? null)).toBeNull()
     expect(editor.isEditingLocked).toBe(false)
     editor.destroy()
@@ -1470,12 +1515,12 @@ describe("StateFeature", () => {
 
   it("preserves a cropped captioned figure, HTTPS embed and unfamiliar authored content during a source edit", async () => {
     const html = '<figure id="photo" style="float:left"><picture><img src="https://example.test/photo.png" style="object-view-box:inset(0% 0% 0% 15%)"></picture><figcaption>Before</figcaption><!--keep--></figure><iframe src="https://example.test/lesson" sandbox="allow-scripts"></iframe><custom-lesson arbitrary="keep"><section><p>Widget content</p></section></custom-lesson>'
-    await withAIEditor(html + '<aside>Unrelated</aside>', editor => {
+    await withAIEditor(html + '<blockquote>Unrelated</blockquote>', editor => {
       editor.features.selection.disable()
-      const aside = document.querySelector("aside")!
+      const blockquote = document.querySelector("blockquote")!
       const range = document.createRange()
       range.setStart(document.body, 0)
-      range.setEndBefore(aside)
+      range.setEndBefore(blockquote)
       document.getSelection()!.removeAllRanges()
       document.getSelection()!.addRange(range)
       editor.doc.syncFromDOM()
@@ -1484,11 +1529,11 @@ describe("StateFeature", () => {
       state.beginHTMLSelectionEdit({type: "beginHTMLSelectionEdit"})
       state.setHTMLSelectionEditPending({type: "setHTMLSelectionEditPending", pending: true})
       expect(state.applyHTMLSelectionEdit({type: "applyHTMLSelectionEdit", html: html.replace("Before", "After")})).toMatchObject({status: "applied", removedUnsafeItems: 0})
-      expect(editor.toHTML(true)).toBe(html.replace("Before", "After") + '<aside>Unrelated</aside>')
-      expect(document.querySelector("aside")).toBe(aside)
+      expect(editor.toHTML(true)).toBe(html.replace("Before", "After") + '<blockquote>Unrelated</blockquote>')
+      expect(document.querySelector("blockquote")).toBe(blockquote)
       expect(editor.doc.body.toString()).not.toContain("◆")
       editor.doc.undo()
-      expect(editor.toHTML(true)).toBe(html + '<aside>Unrelated</aside>')
+      expect(editor.toHTML(true)).toBe(html + '<blockquote>Unrelated</blockquote>')
       editor.doc.redo()
       expect(document.querySelector("figcaption")!.textContent).toBe("After")
       expect(document.querySelectorAll("img, iframe")).toHaveLength(2)
@@ -1531,7 +1576,7 @@ describe("StateFeature", () => {
   })
 
   it("rejects applying a pending edit after the selected node is replaced", () => {
-    document.body.innerHTML = "<p>Keep</p><aside>Elsewhere</aside>"
+    document.body.innerHTML = "<p>Keep</p><blockquote>Elsewhere</blockquote>"
     const editor = new DOMEditor()
     const paragraph = document.querySelector("p")!
     document.getSelection()!.setPosition(paragraph.firstChild!, 2)
@@ -1548,7 +1593,7 @@ describe("StateFeature", () => {
     })
 
     expect(apply).toThrow("The selected content changed before the HTML could be applied")
-    expect(editor.toHTML(true)).toBe("<p></p><aside>Elsewhere</aside>")
+    expect(editor.toHTML(true)).toBe("<p></p><blockquote>Elsewhere</blockquote>")
     expect(editor.features.state.isHTMLSelectionEditPending).toBe(true)
     expect(editor.isEditingLocked).toBe(true)
     editor.getActionHandler("discardHTMLSelectionEdit")({type: "discardHTMLSelectionEdit"})
@@ -1557,7 +1602,7 @@ describe("StateFeature", () => {
   })
 
   it("allows unrelated edits while a pending HTML selection waits", () => {
-    document.body.innerHTML = "<p>Keep</p><aside>Elsewhere</aside>"
+    document.body.innerHTML = "<p>Keep</p><blockquote>Elsewhere</blockquote>"
     const editor = new DOMEditor()
     const paragraph = document.querySelector("p")!
     document.getSelection()!.setPosition(paragraph.firstChild!, 2)
@@ -1566,7 +1611,7 @@ describe("StateFeature", () => {
       type: "setHTMLSelectionEditPending",
       pending: true,
     })
-    document.querySelector("aside")!.textContent = "Updated"
+    document.querySelector("blockquote")!.textContent = "Updated"
 
     const result = editor.getActionHandler("applyHTMLSelectionEdit")({
       type: "applyHTMLSelectionEdit",
@@ -1574,7 +1619,7 @@ describe("StateFeature", () => {
     }) as {status: string}
 
     expect(result.status).toBe("applied")
-    expect(editor.toHTML(true)).toBe("<p>Changed</p><aside>Updated</aside>")
+    expect(editor.toHTML(true)).toBe("<p>Changed</p><blockquote>Updated</blockquote>")
     editor.destroy()
   })
 
@@ -1666,17 +1711,17 @@ describe("StateFeature", () => {
       type: "previewAIDocument",
       editId: "edit-accept",
       summary: "Replace the paragraph",
-      html: "<main>After</main>",
+      html: "<main><p>After</p></main>",
     })
     editor.getActionHandler("acceptAIEdit")({type: "acceptAIEdit", editId: "edit-accept"})
 
-    expect(editor.toHTML(true)).toBe("<main>After</main>")
+    expect(editor.toHTML(true)).toBe("<p>After</p>")
     expect((presentationStateElements(document, "ai-preview-change")[0] ?? null)).toBeNull()
     expect(presentationStateElements(document, "ai-edit-1")).toHaveLength(1)
 
-    const aside = document.createElement("aside")
-    aside.textContent = "Later local edit"
-    document.body.append(aside)
+    const blockquote = document.createElement("blockquote")
+    blockquote.textContent = "Later local edit"
+    document.body.append(blockquote)
     await new Promise<void>(resolve => queueMicrotask(resolve))
 
     const undone = editor.getActionHandler("undoAIEdit")({
@@ -1686,7 +1731,7 @@ describe("StateFeature", () => {
 
     expect(undone.status).toBe("undone")
     expect(editor.toHTML(true)).toContain("<p>Before</p>")
-    expect(editor.toHTML(true)).toContain("<aside>Later local edit</aside>")
+    expect(editor.toHTML(true)).toContain("<blockquote>Later local edit</blockquote>")
     editor.destroy()
   })
 
@@ -1712,25 +1757,21 @@ describe("StateFeature", () => {
 })
 
 describe("AI document operations preserve authored layout DOM", () => {
-  it("allows nested authored grid/flex markup and nested moves", async () => {
-    await withAIEditor('<section style="display:grid"><p>existing</p></section><article><div><p>nested</p></div></article>', editor => {
-      const nested = aiElementTarget(editor, "article div")
-      const existing = aiElementTarget(editor, "body > section")
+  it("flattens grid and flex wrappers and still supports nested moves", async () => {
+    await withAIEditor('<p>Existing</p><blockquote><p>Nested</p></blockquote>', editor => {
+      const nested = aiElementTarget(editor, "blockquote")
+      const existing = aiElementTarget(editor, "body > p")
       editor.getActionHandler("previewAIOperations")({type: "previewAIOperations", editId: "nested", summary: "Arrange content", operations: [
         {type: "insert_html", target: nested, position: "append", html: '<section style="display:grid"><p>Grid</p></section><div style="display:flex"><p>Flex</p></div>'},
         {type: "move", target: existing, destination: nested, position: "append"},
       ]})
-      const nestedElement = document.querySelector("article div")!
-      expect(nestedElement.querySelector('section[style="display:grid"] p')?.textContent).toBe("Grid")
-      expect(nestedElement.querySelector('div[style="display:flex"] p')?.textContent).toBe("Flex")
-      expect(Array.from(document.querySelectorAll("p"), paragraph => paragraph.textContent)).toContain("existing")
-      expect(nestedElement.textContent).toContain("existing")
+      expect(document.querySelector("blockquote")?.innerHTML).toBe("<p>Nested</p><p>Grid</p><p>Flex</p><p>Existing</p>")
     })
   })
 
   it.each(["insert_layout", "set_layout"] as const)("rejects the removed AI %s operation", async type => {
-    await withAIEditor("<section><p>Existing</p></section>", editor => {
-      const target = aiElementTarget(editor, "section")
+    await withAIEditor("<p>Existing</p>", editor => {
+      const target = aiElementTarget(editor, "p")
       const operation = (type === "insert_layout"
         ? {type, target, position: "after", preset: "two-columns"}
         : {type, target, preset: "two-columns"}) as unknown as AIChangeOperation
@@ -1747,8 +1788,8 @@ describe("AI document operations preserve authored layout DOM", () => {
 })
 
 it("rejects combining a nested move and layout conversion", async () => {
-  await withAIEditor('<section><p>source</p></section><article><p>destination</p></article>', editor => {
-    const target = aiElementTarget(editor, "section"), destination = aiElementTarget(editor, "article")
+  await withAIEditor('<figure><p>source</p></figure><blockquote><p>destination</p></blockquote>', editor => {
+    const target = aiElementTarget(editor, "figure"), destination = aiElementTarget(editor, "blockquote")
     const before = editor.toHTML(true)
     expect(() => editor.getActionHandler("previewAIOperations")({
       type: "previewAIOperations", editId: "moved-layout", summary: "Move and lay out", operations: [
@@ -1783,7 +1824,7 @@ describe("AI proposals stay within what authors can set", () => {
   })
 
   it("sends back invented classes and properties but keeps what the document uses", async () => {
-    await withAIEditor(`<aside class="note" style="--accent: teal">Old</aside><p>Text</p>`, editor => {
+    await withAIEditor(`<blockquote class="note" style="--accent: teal">Old</blockquote><p>Text</p>`, editor => {
       const state = editor.features.state.actions
       const before = editor.toHTML(true)
       expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "class", summary: "Add a note", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
@@ -1792,8 +1833,8 @@ describe("AI proposals stay within what authors can set", () => {
         {type: "set_styles", target: aiElementTarget(editor, "p"), styles: {"--brand": "red"}}]})).toThrow(/style "--brand"/)
       expect(editor.toHTML(true)).toBe(before)
       state.previewAIOperations({type: "previewAIOperations", editId: "kept", summary: "Add a note", operations: [{type: "insert_html", target: bodyTarget(editor), position: "append",
-        html: `<aside class="note ww-float-right" style="--accent: teal; border: 1px solid">New</aside>`}]})
-      expect(document.querySelectorAll("aside.note")).toHaveLength(2)
+        html: `<blockquote class="note ww-float-right" style="--accent: teal; border: 1px solid">New</blockquote>`}]})
+      expect(document.querySelectorAll("blockquote.note")).toHaveLength(2)
       state.rejectAIEdit({type: "rejectAIEdit", editId: "kept"})
     })
   })
@@ -1826,11 +1867,11 @@ describe("AI proposal feedback", () => {
   })
 
   it("explains overlapping operations and accepts a change of the body's styles", async () => {
-    await withAIEditor("<section><p>Text</p></section>", editor => {
+    await withAIEditor("<figure><p>Text</p></figure>", editor => {
       const state = editor.features.state.actions
-      const section = aiElementTarget(editor, "section"), paragraph = aiElementTarget(editor, "p")
+      const figure = aiElementTarget(editor, "figure"), paragraph = aiElementTarget(editor, "p")
       expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "overlap", summary: "Edit", operations: [
-        {type: "replace_html", target: section, html: "<section><p>New</p></section>"}, {type: "set_text", target: paragraph, text: "Other"}]})).toThrow(/targets <p>, which an earlier operation/)
+        {type: "replace_html", target: figure, html: "<figure><p>New</p></figure>"}, {type: "set_text", target: paragraph, text: "Other"}]})).toThrow(/targets <p>, which an earlier operation/)
       state.previewAIOperations({type: "previewAIOperations", editId: "theme", summary: "Color the page", operations: [{type: "set_styles", target: bodyTarget(editor), styles: {"background-color": "#eef6ff"}}]})
       expect(document.body.style.backgroundColor).not.toBe("")
       state.rejectAIEdit({type: "rejectAIEdit", editId: "theme"})

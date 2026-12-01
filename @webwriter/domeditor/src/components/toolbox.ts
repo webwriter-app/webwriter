@@ -937,7 +937,7 @@ export class DomEditorToolbox extends EditingControls {
 
   private get editTypeLabel() {
     if(this.documentSelected) return "Document"
-    if(this.sectionSelected) return getSectionOption(this.sectionType).label
+    if(this.sectionSelected && this.sectionType) return getSectionOption(this.sectionType).label
     if(!this.elementSelected) return null
     if(this.selectedElementTypes.length) return this.selectedElementTypes.reduce((inner, group) =>
       (group.element.path?.length ?? -1) > (inner.element.path?.length ?? -1) ? group : inner).element.name
@@ -951,7 +951,6 @@ export class DomEditorToolbox extends EditingControls {
       surface: "toolbox",
       activeTool: this.activeTool ?? undefined,
       documentSelected: this.documentSelected,
-      sectionSelected: this.sectionSelected && this.sectionType !== "figure",
       layout: this.layout?.kind,
       layoutItem: this.layout?.item,
       math: this.math?.active,
@@ -962,7 +961,6 @@ export class DomEditorToolbox extends EditingControls {
       table: Boolean(this.table?.active),
       graphic: Boolean(this.graphic?.active),
       disclosure: this.elementAttributes?.localName === "details",
-      figure: false,
       widget: Boolean(this.widgetOptions),
     })
   }
@@ -1456,7 +1454,7 @@ export class DomEditorToolbox extends EditingControls {
       </div>`
     }
     if(this.listType === "ol") return this.renderListControls()
-    if(this.sectionSelected && this.sectionType !== "figure") return html`<div class="specialized-commands">${this.renderSectionControls()}</div>`
+    if(this.sectionSelected && this.sectionType === "blockquote") return html`<div class="specialized-commands">${this.renderQuoteControls()}</div>`
     return nothing
   }
 

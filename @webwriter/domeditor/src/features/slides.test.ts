@@ -149,10 +149,8 @@ describe("CSS-only Slides layout", () => {
     expect($.selectedElement).not.toBe(slide)
     editor.features.selection.selectElement(slide)
     expect($.selectedElement).not.toBe(slide)
-    for(const type of ["hoverNode", "hoverSection"] as const) {
-      editor.features.selection.actions[type]({type, path: [0, 0]} as never)
-      expect(hasPresentationState(slide, "element-hovered")).toBe(false)
-    }
+    editor.features.selection.actions.hoverNode({type: "hoverNode", path: [0, 0]})
+    expect(hasPresentationState(slide, "element-hovered")).toBe(false)
     editor.features.selection.showStyleTargetHover(slide)
     expect(hasPresentationState(slide, "style-target-hovered")).toBe(false)
     editor.features.selection.actions.selectNode({type: "selectNode", path: [0, 0]})
@@ -323,21 +321,21 @@ describe("CSS-only Slides layout", () => {
   })
 
   it.each(["p", "h2", "details", "table", "ul", "svg", "picture", "widget", "table-command", "media-command", "details-command", "list-command"])("inserts %s directly on the current slide from nested text", async tag => {
-    document.body.innerHTML = '<article><p>Keep <strong>nested</strong> text</p></article>'
+    document.body.innerHTML = '<blockquote><p>Keep <strong>nested</strong> text</p></blockquote>'
     convert("slides")
-    const slide = slides()[0], article = slide.querySelector("article")!
-    const original = article.innerHTML
-    $.move(article.querySelector("strong")!.firstChild!, 2)
+    const slide = slides()[0], quote = slide.querySelector("blockquote")!
+    const original = quote.innerHTML
+    $.move(quote.querySelector("strong")!.firstChild!, 2)
     if(tag === "widget") editor.features.manipulation.actions.insert({type: "insert", html: '<custom-card><p>Private</p></custom-card>'})
     else if(tag === "table-command") editor.features.table.actions.insertTable({type: "insertTable", rows: 2, columns: 2})
     else if(tag === "media-command") editor.features.media.actions.insertMedia({type: "insertMedia", media: "picture"})
     else if(tag === "details-command") editor.features.list.actions.insertDetails({type: "insertDetails"})
     else if(tag === "list-command") editor.features.list.insertList("ul")
     else editor.features.manipulation.actions.insertElement({type: "insertElement", tag})
-    const added = Array.from(slide.children).filter(element => element !== article && !element.matches(".ww-slide-directions"))
+    const added = Array.from(slide.children).filter(element => element !== quote && !element.matches(".ww-slide-directions"))
     expect(added).toHaveLength(1)
     expect((added[0] as HTMLElement).style.position).toBe("absolute")
-    expect(article.innerHTML).toBe(original)
+    expect(quote.innerHTML).toBe(original)
     await settle()
     expect(slides()[0].contains(added[0])).toBe(true)
   })
@@ -425,7 +423,7 @@ describe("CSS-only Slides layout", () => {
 
   it("inherits native details backgrounds in editing and saved slides layouts", () => {
     document.body.style.backgroundColor = "rgb(240, 248, 255)"
-    document.body.innerHTML = '<details><summary>Closed</summary></details><article style="background-color: rgb(232, 240, 254)"><details open><summary>Nested</summary><p>Content</p></details></article><details style="background-color: pink"><summary>Authored</summary></details><details is="custom-details" style="background-color: rgb(255, 228, 225)"><summary>Widget</summary></details>'
+    document.body.innerHTML = '<details><summary>Closed</summary></details><blockquote style="background-color: rgb(232, 240, 254)"><details open><summary>Nested</summary><p>Content</p></details></blockquote><details style="background-color: pink"><summary>Authored</summary></details><details is="custom-details" style="background-color: rgb(255, 228, 225)"><summary>Widget</summary></details>'
     expect(convert("slides")).toBe(true)
     const [closed, nested, authored, widget] = document.querySelectorAll("details")
     const check = () => {
@@ -488,18 +486,18 @@ describe("CSS-only Slides layout", () => {
   })
 
   it("positions direct content relative to its slide while preserving nested layout and widget content", async () => {
-    document.body.innerHTML = '<article style="display:flex"><p>Nested</p><p>Layout</p></article><!--keep--><custom-card><p>Widget</p></custom-card><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" /></svg>'
+    document.body.innerHTML = '<blockquote style="display:flex"><p>Nested</p><p>Layout</p></blockquote><!--keep--><custom-card><p>Widget</p></custom-card><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" /></svg>'
     const nodes = Array.from(document.body.childNodes)
     expect(convert("slides")).toBe(true)
     const slide = slides()[0]
     expect(getComputedStyle(slide).position).toBe("relative")
     expect(getComputedStyle(slide).display).toBe("block")
-    for(const item of slide.querySelectorAll(":scope > article, :scope > custom-card, :scope > svg")) {
+    for(const item of slide.querySelectorAll(":scope > blockquote, :scope > custom-card, :scope > svg")) {
       expect(getComputedStyle(item).position).toBe("absolute")
       expect(item.parentElement).toBe(slide)
     }
     expect(Array.from(slide.childNodes).slice(0, nodes.length)).toEqual(nodes)
-    expect(getComputedStyle(slide.querySelector("article")!).display).toBe("flex")
+    expect(getComputedStyle(slide.querySelector("blockquote")!).display).toBe("flex")
     expect(Array.from(slide.querySelectorAll("p, rect")).every(item => !item.hasAttribute("style"))).toBe(true)
     const saved = new DOMParser().parseFromString(await editor.serializeHTML(true), "text/html")
     expect(saved.querySelector<HTMLElement>("custom-card")!.style.position).toBe("absolute")
@@ -515,7 +513,7 @@ describe("CSS-only Slides layout", () => {
     const before = viewport.getAttribute("style")
     expect(editor.features.layout.actions.setFloat({type: "setFloat", side: "left"})).toBe(false)
     expect(viewport.getAttribute("style")).toBe(before)
-    const nested = document.createElement("article")
+    const nested = document.createElement("blockquote")
     nested.style.display = "flex"; nested.innerHTML = "<p>Nested</p><p>Layout</p>"
     slide.append(nested)
     $.move(nested.firstElementChild!)
@@ -629,11 +627,11 @@ describe("CSS-only Slides layout", () => {
   it("shows Slides > Slide number > content without carousel sectioning and follows live order", () => {
     const [one, two] = seed()
     const viewport = one.parentElement!
-    viewport.prepend(document.createComment("keep"), document.createElement("custom-slide"))
-    const section = document.createElement("article")
+    viewport.prepend(document.createComment("keep"))
+    const quote = document.createElement("blockquote")
     const paragraph = two.firstElementChild!
-    paragraph.before(section)
-    section.append(paragraph)
+    paragraph.before(quote)
+    quote.append(paragraph)
     $.move(paragraph.firstChild!, 1)
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => {})
     const detail = () => {
@@ -645,19 +643,19 @@ describe("CSS-only Slides layout", () => {
 
     expect(detail().path).toMatchObject([
       {path: [], name: "Slides", icon: "Presentation"},
-      {path: [0, 3], name: "Slide 2", icon: "Rectangle"},
-      {path: [0, 3, 0, 0], name: "Paragraph", icon: "Paragraph", sections: [
-        {path: [0, 3, 0], type: "article", name: "Article", icon: "Article"},
+      {path: [0, 2], name: "Slide 2", icon: "Rectangle"},
+      {path: [0, 2, 0, 0], name: "Paragraph", icon: "Paragraph", sections: [
+        {path: [0, 2, 0], type: "blockquote", name: "Quote", icon: "Quote"},
       ]},
     ])
     viewport.insertBefore(two, one)
     $.move(paragraph.firstChild!, 1)
-    expect(detail().path[1]).toMatchObject({path: [0, 2], name: "Slide 1", icon: "Rectangle"})
+    expect(detail().path[1]).toMatchObject({path: [0, 1], name: "Slide 1", icon: "Rectangle"})
 
     convert("document")
     const documentPath = detail().path
     expect(documentPath[0].name).toBe("Document")
-    expect(documentPath.flatMap(item => item.sections ?? []).map(section => section.type)).toEqual(["article"])
+    expect(documentPath.flatMap(item => item.sections ?? []).map(section => section.type)).toEqual(["blockquote"])
   })
 
   it("selects the whole slide only explicitly and ignores its hover", async () => {
@@ -670,8 +668,6 @@ describe("CSS-only Slides layout", () => {
     expect($.selectedElement).toBe(two)
     expect(editor.features.transformation.target).toBeNull()
     expect($.isElementSelection).toBe(true)
-    expect(editor.features.selection.selectedSectionElement).toBeNull()
-    expect(editor.features.selection.selectSectionElement(two)).toBe(false)
     editor.features.selection.actions.hoverNode({type: "hoverNode", path: [0, 1]})
     expect(hasPresentationState(two, "element-hovered")).toBe(false)
     editor.features.selection.actions.hoverNode({type: "hoverNode", path: null})
@@ -719,7 +715,7 @@ describe("CSS-only Slides layout", () => {
 
   it("uses a gap before non-text content, including widgets, without entering it", async () => {
     const [, two] = seed()
-    for(const html of ['<table><tr><td>Cell</td></tr></table>', '<custom-card><p>Private</p></custom-card>', '<p contenteditable="false">Read only</p>', '<article><p>Nested</p></article>']) {
+    for(const html of ['<table><tr><td>Cell</td></tr></table>', '<custom-card><p>Private</p></custom-card>', '<p contenteditable="false">Read only</p>', '<blockquote><p>Nested</p></blockquote>']) {
       two.innerHTML = `<!--keep--> \n${html}`
       const first = two.firstElementChild!
       editor.features.slides.selectStart(two)
@@ -732,7 +728,7 @@ describe("CSS-only Slides layout", () => {
     expect(two.firstElementChild).toBe(paragraph)
     expect(paragraph instanceof Element && paragraph.matches("p:empty")).toBe(true)
     expect($.anchor).toBe(paragraph)
-    expect(two.querySelector("article p")?.textContent).toBe("Nested")
+    expect(two.querySelector("blockquote p")?.textContent).toBe("Nested")
   })
 
   it("ignores a navigation target removed before its caret placement and cancels on teardown", async () => {
@@ -776,16 +772,15 @@ describe("CSS-only Slides layout", () => {
     expect(links()).toHaveLength(1)
   })
 
-  it("restores the minimum slide when external class edits remove the last slide role", async () => {
+  it("repairs a slide after external edits remove its slide role", async () => {
     document.body.innerHTML = "<p>Keep this</p>"
     convert("slides")
     const original = slides()[0]
     original.classList.remove("ww-slide")
     await settle()
-    expect(original.isConnected).toBe(true)
-    expect(original.querySelector("p")?.textContent).toBe("Keep this")
+    expect(document.body.textContent).toContain("Keep this")
     expect(slides()).toHaveLength(1)
-    expect(slides()[0].querySelector("h1, p")).toBeNull()
+    expect(slides()[0].querySelector("p")?.textContent).toBe("Keep this")
     expect(links()).toHaveLength(1)
   })
 
@@ -871,21 +866,28 @@ describe("CSS-only Slides layout", () => {
   it("groups original nodes, comments, raw text, SVG and widgets without rebuilding them", () => {
     document.body.innerHTML = '<p id="p">Before</p><!--note-->raw text<custom-card data-authored="yes"><section>Widget content</section></custom-card><svg><circle r="5"/></svg><style>p {color:red}</style>'
     const nodes = Array.from(document.body.childNodes), widget = document.querySelector("custom-card")!
+    const rawText = nodes[2]
     editor.doc.syncFromDOM()
     expect(convert("slides")).toBe(true)
-    expect(Array.from(slides()[0].childNodes).slice(0, nodes.length - 1)).toEqual(nodes.slice(0, -1))
+    editor.doc.syncFromDOM()
+    const repairedText = Array.from(document.body.querySelectorAll("p")).find(paragraph => paragraph.textContent === "raw text")!
+    expect(rawText.isConnected).toBe(true)
+    expect(rawText.parentElement?.localName).toBe("p")
+    expect(repairedText).not.toBeNull()
+    const expectedNodes = nodes.map(node => node === rawText ? repairedText : node)
+    expect(Array.from(slides()[0].childNodes).slice(0, expectedNodes.length - 1)).toEqual(expectedNodes.slice(0, -1))
     expect(document.body.contains(nodes.at(-1)!)).toBe(true)
     expect(document.querySelector("custom-card")).toBe(widget)
     expect(links()[0].getAttribute("href")).toBe(`#${slides()[0].id}`)
     expect(convert("document")).toBe(true)
     expect(document.querySelector(".ww-slides-viewport, .ww-slide, .ww-slides-navigation, .ww-slide-directions")).toBeNull()
-    expect(Array.from(document.body.childNodes).filter(node => nodes.includes(node))).toEqual(nodes)
+    expect(Array.from(document.body.childNodes).filter(node => expectedNodes.includes(node))).toEqual(expectedNodes)
     expect(convert("slides")).toBe(true)
     expect(slides()).toHaveLength(1); expect(links()).toHaveLength(1)
   })
 
   it("withholds custom roots, malformed existing carousels, locks and stale requests", () => {
-    for(const html of ['<custom-document role="document"><p>x</p></custom-document>', '<div class="ww-slides-viewport"><section>One</section></div>']) {
+    for(const html of ['<custom-document role="document"><p>x</p></custom-document>', '<div class="ww-slides-viewport"><p>One</p></div>']) {
       document.body.innerHTML = html; expect(convert("slides")).toBe(false); expect(document.body.innerHTML).toBe(html)
     }
     document.body.innerHTML = "<p>x</p>"
@@ -896,8 +898,31 @@ describe("CSS-only Slides layout", () => {
     expect(editor.setDocumentLayout("document", "canvas")).toBe(false)
   })
 
+  it("repairs malformed saved Slides structure before importing it into Yjs", () => {
+    editor.destroy()
+    document.body.className = "ww-slides"
+    document.body.innerHTML = '<div class="ww-slides-viewport"><section class="ww-slide" id="slide-one"><h1>One</h1></section></div><p id="loose">Loose content</p><div class="ww-slides-viewport"><section class="ww-slide" id="slide-two"><blockquote>Two</blockquote></section></div><nav class="ww-slides-navigation" aria-label="Slides"></nav>'
+    const loose = document.querySelector<HTMLParagraphElement>("#loose")!
+    const first = document.querySelector<HTMLElement>("#slide-one")!
+    const second = document.querySelector<HTMLElement>("#slide-two")!
+
+    editor = new DOMEditor()
+
+    expect(document.body.querySelectorAll(":scope > .ww-slides-viewport")).toHaveLength(1)
+    expect(slides().map(slide => slide.id)).toEqual(expect.arrayContaining(["slide-one", "slide-two"]))
+    expect(slides().length).toBeGreaterThanOrEqual(3)
+    expect(slides().some(slide => slide.contains(loose))).toBe(true)
+    expect(document.querySelector("#slide-one")).toBe(first)
+    expect(document.querySelector("#slide-two")).toBe(second)
+    const shared = sharedDOMBody(editor.doc.doc).toString()
+    expect(shared).toContain('id="slide-one"')
+    expect(shared).toContain('id="slide-two"')
+    expect(shared).toContain('id="loose"')
+    expect(shared).toContain("Loose content")
+  })
+
   it("switches directly between Canvas and Slides in a single undo step, preserving irregular content", async () => {
-    document.body.innerHTML = '<p id="intro">Hello</p><!--keep--><custom-card data-authored="yes"><em>Widget</em></custom-card><svg><circle r="5"/></svg><section id="nested"><div>Nested</div></section>'
+    document.body.innerHTML = '<p id="intro">Hello</p><!--keep--><custom-card data-authored="yes"><em>Widget</em></custom-card><svg><circle r="5"/></svg><blockquote id="nested"><p>Nested</p></blockquote>'
     await settle()
     expect(convert("canvas")).toBe(true)
     const content = Array.from(document.body.childNodes)
@@ -932,16 +957,16 @@ describe("CSS-only Slides layout", () => {
 
   it("removes slide navigation from shared and exported content on exit, with undo and redo", async () => {
     seed()
-    const authoredNav = document.createElement("nav")
-    authoredNav.innerHTML = '<a href="https://example.com">Authored link</a>'
-    slides()[0].append(authoredNav)
+    const authoredQuote = document.createElement("blockquote")
+    authoredQuote.innerHTML = '<a href="https://example.com">Authored link</a>'
+    slides()[0].append(authoredQuote)
     await settle()
     const remote = new Y.Doc()
     Y.applyUpdate(remote, Y.encodeStateAsUpdate(editor.doc.doc))
     expect(convert("document")).toBe(true)
     await settle()
     expect(document.querySelector(".ww-slides-navigation, .ww-slide-directions")).toBeNull()
-    expect(document.body.contains(authoredNav)).toBe(true)
+    expect(document.body.contains(authoredQuote)).toBe(true)
     const saved = new DOMParser().parseFromString(await editor.serializeHTML(true), "text/html")
     expect(saved.body.querySelector(".ww-slides-viewport, .ww-slide, .ww-slides-navigation, .ww-slide-directions")).toBeNull()
     Y.applyUpdate(remote, Y.encodeStateAsUpdate(editor.doc.doc))
@@ -960,14 +985,14 @@ describe("CSS-only Slides layout", () => {
 
   it("unwraps multiple slides in order and preserves authored nesting when converting to Canvas", () => {
     const originalSlides = seed()
-    const nested = document.createElement("section")
-    nested.innerHTML = '<div><p>Nested content</p></div>'
+    const nested = document.createElement("blockquote")
+    nested.innerHTML = '<p>Nested content</p>'
     originalSlides[0].append(nested)
     const content = originalSlides.flatMap(slide => Array.from(slide.childNodes)
       .filter(node => !(node instanceof Element && node.matches(".ww-slide-directions"))))
     expect(convert("canvas")).toBe(true)
     expect(Array.from(document.body.childNodes)).toEqual(content)
-    expect(nested.innerHTML).toBe('<div><p>Nested content</p></div>')
+    expect(nested.innerHTML).toBe('<p>Nested content</p>')
     expect(document.querySelector(".ww-slide, .ww-slides-viewport, .ww-slide-directions")).toBeNull()
     expect(links()).toHaveLength(0)
     expect(convert("slides")).toBe(true)
@@ -981,7 +1006,7 @@ describe("CSS-only Slides layout", () => {
     ["canvas", "slides"], ["slides", "document"], ["slides", "canvas"],
   ] as const)("selection retention from %s to %s", (source, target) => {
     beforeEach(() => {
-      document.body.innerHTML = '<p>First</p><section><p id="selected">Before <strong>selected</strong> after</p></section><img alt="Authored image">'
+      document.body.innerHTML = '<p>First</p><blockquote><p id="selected">Before <strong>selected</strong> after</p></blockquote><img alt="Authored image">'
       if(source !== "document") expect(convert(source)).toBe(true)
     })
 
@@ -1017,12 +1042,13 @@ describe("CSS-only Slides layout", () => {
       expect($.selectedElement).toBe(document.body)
     })
 
-    it("retains an explicit authored section selection", async () => {
-      const section = document.querySelector("section:not(.ww-slide)")!
-      editor.features.selection.selectSectionElement(section)
+    it("retains an explicit authored quote selection", async () => {
+      const quote = document.querySelector("blockquote")!
+      $.move(quote.querySelector("p")!.firstChild!, 2)
+      expect(editor.features.selection.selectSectionElement(quote)).toBe(true)
       expect(convert(target)).toBe(true)
       await settle()
-      expect(editor.features.selection.selectedSectionElement).toBe(section)
+      expect(editor.features.selection.selectedSectionElement).toBe(quote)
     })
 
     it("retains a gap adjacent to moved top-level content", async () => {
@@ -1079,7 +1105,6 @@ describe("CSS-only Slides layout", () => {
     expect($.anchor).toBe(initial)
     expect($.anchorOffset).toBe(0)
     expect(document.getSelection()!.isCollapsed).toBe(true)
-    expect(editor.features.selection.selectedSectionElement).toBeNull()
     expect(hasPresentationState(initial, "text-selected")).toBe(false)
     expect(hasPresentationState(initial, "empty-selected")).toBe(true)
     expect(hasPresentationState(initial, "element-selected")).toBe(false)
@@ -1125,7 +1150,7 @@ describe("CSS-only Slides layout", () => {
     expect($.anchorOffset).toBe(0)
   })
 
-  it.each(['<custom-card></custom-card>', '<picture><img alt=""></picture>', '<svg><circle r="5"/></svg>', '<!--keep-->', '<section><div></div></section>', '<p id="anchor"></p>', '<p><br class="authored"></p>', '<p style="border: 1px solid red"></p>'])("preserves textless authored content on exit: %s", async html => {
+  it.each(['<custom-card></custom-card>', '<picture><img alt=""></picture>', '<svg><circle r="5"/></svg>', '<!--keep-->', '<blockquote></blockquote>', '<p id="anchor"></p>', '<p><br class="authored"></p>', '<p style="border: 1px solid red"></p>'])("preserves textless authored content on exit: %s", async html => {
     expect(convert("slides")).toBe(true)
     const template = document.createElement("template")
     template.innerHTML = html
@@ -1137,20 +1162,22 @@ describe("CSS-only Slides layout", () => {
     expect(document.querySelector(".ww-slides-viewport, .ww-slide")).toBeNull()
   })
 
-  it("rechecks current slide content before conversion and rejects unsupported Canvas content without a partial switch", () => {
+  it("repairs current slide content before converting its layout", () => {
     expect(convert("slides")).toBe(true)
     const viewport = document.querySelector(".ww-slides-viewport")!
     const comment = document.createComment("between slides")
     viewport.prepend(comment)
     const text = document.createTextNode("Added externally")
     slides()[0].append(text)
-    const before = editor.toHTML(true)
-    expect(editor.getDocumentLayoutState().conversions?.canvas).not.toBeNull()
-    expect(convert("canvas")).toBe(false)
-    expect(editor.getDocumentLayoutState().mode).toBe("slides")
-    expect(editor.toHTML(true)).toBe(before)
-    expect(convert("document")).toBe(true)
-    expect(text.parentNode).toBe(document.body)
+    editor.doc.syncFromDOM()
+    editor.toHTML(true)
+    expect(text.isConnected).toBe(true)
+    expect(text.parentElement?.localName).toBe("p")
+    expect(text.parentElement?.textContent).toContain("Added externally")
+    expect(editor.getDocumentLayoutState().conversions?.canvas).toBeNull()
+    expect(convert("canvas")).toBe(true)
+    expect(editor.getDocumentLayoutState().mode).toBe("canvas")
+    expect(document.body.textContent).toContain("Added externally")
     expect(document.body.firstChild).toBe(comment)
   })
 

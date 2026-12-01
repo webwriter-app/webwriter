@@ -72,10 +72,35 @@ All paths are relative to `apiBaseUrl` and accept bearer authorization:
 
 A summary has `id`, `title`, `format` (`html` or `offline`), `createdAt` and
 `updatedAt` (ISO timestamps). A document additionally has `content` (HTML).
-IDs are URL-encoded. WebWriter no longer uses `providers` or `inference` from
-a service: AI providers are bring-your-own-key in the browser, so a service may
-omit these capabilities. Collaboration uses the existing Yjs protocol.
+IDs are URL-encoded. Collaboration uses the existing Yjs protocol.
 This contract does not yet define authenticated WebSocket admission.
+
+## AI providers (optional)
+
+Users bring their own key for AI providers in the browser. With the `providers`
+capability, a service can also offer providers it runs itself on its own key,
+as edumix does. WebWriter lists them next to the user's own, read-only: the user
+can pick one, but not change or delete it. They stay in memory while the
+session lasts, never in browser storage, and disappear when it ends.
+
+| Request | Response |
+| --- | --- |
+| `GET providers` | `{ "providers": [provider, …], "activeProviderId": id or null }` |
+| `GET <inferenceUrl>/models` | OpenAI's model list, `{ "data": [{ "id": "…" }, …] }` |
+| `POST <inferenceUrl>/chat/completions` | OpenAI's chat completions, streamed or not |
+
+A provider has WebWriter's provider fields (`id`, `name`, `preset`, `baseUrl`,
+`auth`, `models`, `defaultModel`) plus `managed: "backend"`, `inferenceUrl` and
+`credentialStatus` (`available` or `missing`). `baseUrl` names the upstream and
+is never called. `inferenceUrl` must lie below `apiBaseUrl`, for example
+`<apiBaseUrl>/inference/providers/<id>`; WebWriter ignores other providers and
+those whose `id` is one of the user's own. Its requests carry the session's
+bearer token (only below `apiBaseUrl`, never to an upstream) and no API key, and
+always use chat completions, never OpenAI's Responses API, whatever the
+upstream. A 401 ends the session as for documents. The service's
+`activeProviderId` becomes active when the user has no usable provider of their
+own and has not picked one. WebWriter never creates, changes, deletes or
+activates providers on the service.
 
 ## Browser persistence
 

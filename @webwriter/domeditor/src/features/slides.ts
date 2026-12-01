@@ -3,7 +3,9 @@ import {EditorFeature, type DocumentListenerMap} from "."
 import {canvasControlsStyles, canvasIcons, groupCanvasZoomPresets, updateCanvasZoomControls, type CanvasNavigation} from "../canvas-viewer.js"
 import {$, clearInlinePlacement, createAnchorPositioner, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, uiMotionDisabled} from "../utility"
 import {getDocumentRoot} from "../document-template"
-import {documentLayoutMode, resetEmptyLayoutContent, isSlide, slideLayoutRole, slidesClass, slidesStyles, slideFragmentStyles, slideWidth, slideHeight} from "../document-layout"
+import {createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, isSlide, slideLayoutRole, slidesClass, slidesStyles, slideFragmentStyles, slideWidth, slideHeight} from "../document-layout"
+import {flattenDocumentSections} from "../document-sections"
+import {repairLayout} from "../layout-schema"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {TouchPinch} from "../touch-pinch.js"
 
@@ -118,27 +120,23 @@ export class SlidesFeature extends EditorFeature {
   }
 
   private createSlide() {
-    const slide = document.createElement("section")
-    slide.className = "ww-slide"; slide.tabIndex = -1
-    return slide
+    return createLayoutPrimitive(document, "slide")
   }
 
   /** Keep a navigable carousel even when it has no authored slide content. */
   ensureContent() {
     if(!this.active) return null
-    let viewport = this.viewport(), nav = this.navigation()
-    if(!viewport) {
-      viewport = document.createElement("div"); viewport.className = "ww-slides-viewport"
-      document.body.insertBefore(viewport, nav)
+    let updateNavigation = false
+    if(!this.viewport() || !this.slides().length) {
+      flattenDocumentSections(document.body)
+      updateNavigation = repairLayout(document.body)
     }
-    let updateNavigation = !nav
+    const viewport = this.viewport()!
+    let nav = this.navigation()
     if(!nav) {
-      nav = document.createElement("nav"); nav.className = "ww-slides-navigation"
+      nav = createLayoutPrimitive(document, "slideNavigation")
       nav.contentEditable = "false"; nav.setAttribute("aria-label", "Slides")
       viewport.after(nav)
-    }
-    if(!this.slides().length) {
-      viewport.append(this.createSlide())
       updateNavigation = true
     }
     const selection = document.getSelection()
@@ -245,7 +243,7 @@ export class SlidesFeature extends EditorFeature {
       nav.append(link)
       let directions = slide.querySelector<HTMLElement>(":scope > nav.ww-slide-directions")
       if(!directions) {
-        directions = document.createElement("nav"); directions.className = "ww-slide-directions"
+        directions = createLayoutPrimitive(document, "slideDirections")
         directions.contentEditable = "false"; directions.setAttribute("aria-label", "Slide navigation")
         slide.append(directions)
       }
@@ -292,9 +290,8 @@ export class SlidesFeature extends EditorFeature {
         this.ensureStyles()
         if(!this.viewport()) {
           const content = Array.from(document.body.childNodes).filter(node => !(node instanceof Element && node.matches("style,script,link,meta,template")))
-          const viewport = document.createElement("div"), nav = document.createElement("nav")
-          viewport.className = "ww-slides-viewport"
-          nav.className = "ww-slides-navigation"; nav.setAttribute("aria-label", "Slides"); nav.contentEditable = "false"
+          const viewport = createLayoutPrimitive(document, "viewport"), nav = createLayoutPrimitive(document, "slideNavigation")
+          nav.setAttribute("aria-label", "Slides"); nav.contentEditable = "false"
           document.body.insertBefore(viewport, content[0] ?? null)
           const slide = this.createSlide()
           viewport.append(slide)

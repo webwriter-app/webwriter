@@ -3,11 +3,11 @@ import { property, state } from "lit/decorators.js"
 import {fixedClientX, uiMotionDisabled} from "../utility"
 import { ribbonIcon } from "../ribbon-icons"
 import {packageCategoryLabel, packageNameLabel} from "../packages"
-import {groupInsertablesByCategory, insertSubmenuClickGrace, insertSubmenuHoverDelay, insertionMenuItems, sectionInsertionTags, type InsertionMenuItem} from "../insertion"
+import {groupInsertablesByCategory, insertSubmenuClickGrace, insertSubmenuHoverDelay, insertionMenuItems, type InsertionMenuItem} from "../insertion"
 export {
   deliberatelyUnsupportedInsertionTags, elementDragType, emptyElementHTML, headingInsertionTags,
   insertionMenuItems, nodeDragType, ribbonElementInsertionAction, ribbonElementTag,
-  ribbonInsertionAction, ribbonInsertionDragType, sectionInsertionTags, startElementDrag,
+  ribbonInsertionAction, ribbonInsertionDragType, startElementDrag,
   startRibbonInsertionDrag, type InsertionMenuItem,
 } from "../insertion"
 
@@ -121,8 +121,7 @@ export class InsertionMenu extends LitElement {
     const query = this.query.trim().toLowerCase()
     const locale = this.ownerDocument.documentElement.lang || this.ownerDocument.defaultView?.navigator.language || "en"
     const items: InsertionMenuItem[] = this.items ?? [
-      ...insertionMenuItems.filter(item => item.kind !== "html" && item.tag !== "pre"
-        && !sectionInsertionTags.some(tag => tag === item.tag)),
+      ...insertionMenuItems.filter(item => item.kind !== "html" && item.tag !== "pre"),
       ...(globalThis.DOMEDITOR_PACKAGE_ITEMS ?? []).map(({category, ...item}) =>
         ({...item, category: packageCategoryLabel(category, locale)})),
     ]

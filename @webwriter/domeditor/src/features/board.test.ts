@@ -98,7 +98,7 @@ describe("Board layout", () => {
   it("styles the selected card or embedded element without changing its column", () => {
     convert("board")
     const column = columns()[0], card = cards()[0]
-    card.innerHTML = '<!--keep--><div title="authored"><p>Text</p><img src="test.png"><custom-content><p>Private</p></custom-content></div>'
+    card.innerHTML = '<!--keep--><blockquote title="authored"><p>Text</p><img src="test.png"><custom-content><p>Private</p></custom-content></blockquote>'
     const elements = [column, column.querySelector("h2")!, card, card.querySelector("p")!, card.querySelector("img")!, card.querySelector("custom-content")!]
     const nodes = Array.from(column.querySelectorAll("*"))
     const manipulation = editor.features.manipulation
@@ -163,7 +163,9 @@ describe("Board layout", () => {
 
   it("creates a group with an editable heading from the column frame and retains authored content", async () => {
     convert("board"); const column = columns()[0], card = cards()[0]
-    column.append(document.createComment("keep"), document.createElement("custom-column-content"))
+    column.append(document.createComment("keep"))
+    const widget = document.createElement("custom-column-content")
+    card.append(widget)
     const children = Array.from(column.childNodes)
     $.move(column.querySelector("h2")!); editor.features.selection.processSelection(); board().refresh()
     const control = board().transformOverlay(column)!.querySelector<HTMLButtonElement>('[part~="transform-overlay-group"]')!
@@ -180,6 +182,7 @@ describe("Board layout", () => {
     expect(board().allowsSelection()).toBe(true)
     expect(columns()).toEqual([column]); expect(board().cards(column)).toEqual([card])
     expect(Array.from(column.childNodes)).toEqual(children)
+    expect(widget.parentElement).toBe(card)
     vi.spyOn(group, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 20, 484, 300))
     board().refresh()
     const addColumn = editor.appendix.querySelector<HTMLElement>('[part~="board-add-column"]')!
@@ -415,6 +418,16 @@ describe("Board layout", () => {
     expect(columns()).toHaveLength(1)
   })
 
+  it("keeps a generic paste out of the board root", () => {
+    convert("board")
+    expect(board().removeColumn(columns()[0])).toBe(true)
+    const data = new DataTransfer()
+    data.setData("text/html", "<p>Loose board content</p>")
+    document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+    editor.doc.syncFromDOM()
+    expect(document.body.children).toHaveLength(0)
+  })
+
   it.each([false, true])("keeps paragraphs in both cards when splitting at the card boundary (column=%s)", intoColumn => {
     convert("board")
     const card = cards()[0]
@@ -447,7 +460,7 @@ describe("Board layout", () => {
   it.each(["ctrlKey", "metaKey"] as const)("splits a card at the caret with %s+Enter, preserving nested content and widgets", async modifier => {
     convert("board")
     const column = columns()[0], card = cards()[0]
-    card.innerHTML = '<section data-authored="yes"><p>ab<em>cdef</em>gh</p><!--keep--><custom-split-widget data-authored="yes"></custom-split-widget></section>'
+    card.innerHTML = '<blockquote data-authored="yes"><p>ab<em>cdef</em>gh</p><!--keep--><custom-split-widget data-authored="yes"></custom-split-widget></blockquote>'
     const widget = card.querySelector("custom-split-widget")!
     $.move(card.querySelector("em")!.firstChild!, 2)
     const event = new KeyboardEvent("keydown", {key: "Enter", [modifier]: true, bubbles: true, cancelable: true})
@@ -456,7 +469,7 @@ describe("Board layout", () => {
     expect(board().cards(column)).toHaveLength(2)
     const next = board().cards(column)[1]
     expect(card.textContent).toBe("abcd"); expect(next.textContent).toBe("efgh")
-    expect(next.querySelector("section")?.getAttribute("data-authored")).toBe("yes")
+    expect(next.querySelector("blockquote")?.getAttribute("data-authored")).toBe("yes")
     expect(next.querySelector("custom-split-widget")).toBe(widget)
     expect(next.innerHTML).toContain("<!--keep-->")
     expect(board().containingCard($.anchor)).toBe(next)
@@ -468,15 +481,17 @@ describe("Board layout", () => {
     const column = columns()[0], card = cards()[0]
     card.innerHTML = '<p>LeftRight</p>'
     const comment = document.createComment("keep"), widget = document.createElement("custom-column-widget")
-    column.append(comment, widget); board().addCard(column)
+    column.append(comment); board().addCard(column)
     const later = board().cards(column)[1]
+    later.append(widget)
     $.move(card.querySelector("p")!.firstChild!, 4)
     card.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", shiftKey: true, [modifier]: true, bubbles: true, cancelable: true}))
     const next = columns()[1]
     expect(columns()).toHaveLength(2)
     expect(card.textContent).toBe("Left")
     expect(board().cards(next)[0].textContent).toBe("Right")
-    expect(Array.from(next.childNodes).slice(2)).toEqual([comment, widget, later])
+    expect(Array.from(next.childNodes).slice(2)).toEqual([comment, later])
+    expect(widget.parentElement).toBe(later)
     expect(board().containingColumn($.anchor)).toBe(next)
   })
 
@@ -498,11 +513,11 @@ describe("Board layout", () => {
   it.each(["ctrlKey", "metaKey"] as const)("joins backwards across cards with %s+Backspace, preserving irregular content", modifier => {
     convert("board")
     const column = columns()[0], previous = cards()[0]
-    previous.innerHTML = '<section><p>Before</p></section><!--previous-->'
+    previous.innerHTML = '<blockquote><p>Before</p></blockquote><!--previous-->'
     const between = document.createComment("between")
     column.append(between); board().addCard(column)
     const current = board().cards(column)[1]
-    current.innerHTML = '<!--keep--><custom-join-widget data-authored="yes"></custom-join-widget><section data-authored="yes"><p>After</p></section>'
+    current.innerHTML = '<!--keep--><custom-join-widget data-authored="yes"></custom-join-widget><blockquote data-authored="yes"><p>After</p></blockquote>'
     const content = Array.from(current.childNodes)
     const offset = previous.childNodes.length
     $.move(current.querySelector("p")!.firstChild!, 2)
@@ -525,16 +540,21 @@ describe("Board layout", () => {
     const current = columns()[1], heading = current.querySelector("h2")!
     heading.textContent = "After"
     const comment = document.createComment("keep"), widget = document.createElement("custom-column-widget")
-    current.append(comment, widget); board().addCard(current)
-    const content = Array.from(current.childNodes), movedCard = board().cards(current)[0]
+    current.append(comment); board().addCard(current)
+    const movedCard = board().cards(current)[0]
+    movedCard.append(widget)
     const offset = previous.childNodes.length
     $.move(movedCard.querySelector("p")!)
     const event = new KeyboardEvent("keydown", {key: "Backspace", shiftKey: true, [modifier]: true, bubbles: true, cancelable: true})
     movedCard.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
     expect(columns()).toEqual([previous])
-    expect(Array.from(previous.childNodes).slice(offset)).toEqual(content)
-    expect(board().cards(previous)).toEqual([originalCard, movedCard])
+    const headingCard = previous.childNodes[offset] as Element
+    expect(Array.from(previous.childNodes).slice(offset)).toEqual([headingCard, comment, movedCard])
+    expect(headingCard.firstElementChild).toBe(heading)
+    expect(widget.parentElement).toBe(movedCard)
+    expect(board().cards(previous)).toEqual([originalCard, headingCard, movedCard])
+    expect(previous.querySelectorAll(":scope > h2")).toHaveLength(1)
     expect(previous.querySelectorAll("h2")).toHaveLength(2)
     expect(board().containingColumn($.anchor)).toBe(previous)
     expect(board().allowsSelection()).toBe(true)
@@ -603,7 +623,7 @@ describe("Board layout", () => {
 
   it("posts columns and cards as selectable breadcrumb elements with live names and distinct icons", async () => {
     convert("board")
-    document.body.innerHTML = '<!--root--><section class="ww-board-column"><h2>Todo</h2><!--keep--><custom-card></custom-card><article class="ww-board-card"><section><p>Text</p></section></article><article class="ww-board-card"></article></section><section class="ww-board-column"></section>'
+    document.body.innerHTML = '<!--root--><section class="ww-board-column"><h2>Todo</h2><!--keep--><article class="ww-board-card"><section><p>Text</p></section><custom-card></custom-card></article><article class="ww-board-card"></article></section><section class="ww-board-column"></section>'
     await settle()
     const [column, otherColumn] = columns(), [card, otherCard] = board().cards(column)
     expect(getElementPresentation(column.querySelector("h2")!)).toEqual({name: "Column Heading", icon: "Heading"})
@@ -618,12 +638,10 @@ describe("Board layout", () => {
     expect(state().path).toEqual([
       {path: [], name: "Board", icon: "Columns"},
       {path: [1], name: "Column 1", icon: "BoardColumn"},
-      {path: [1, 3], name: "Card 1", icon: "BoardCard"},
-      {path: [1, 3, 0, 0], name: "Paragraph", icon: "Paragraph", sections: [
-        {path: [1, 3, 0], type: "section", name: "Section", icon: "Section"},
-      ]},
+      {path: [1, 2], name: "Card 1", icon: "BoardCard"},
+      {path: [1, 2, 0], name: "Paragraph", icon: "Paragraph"},
     ])
-    for(const [target, path] of [[card, [1, 3]], [column, [1]]] as const) {
+    for(const [target, path] of [[card, [1, 2]], [column, [1]]] as const) {
       editor.features.selection.actions.selectNode({type: "selectNode", path: [...path]})
       expect($.selectedElement).toBe(target)
       expect(state()).toMatchObject({nodeSelected: true, path: expect.arrayContaining([
@@ -633,7 +651,7 @@ describe("Board layout", () => {
     column.before(otherColumn); card.before(otherCard)
     expect(getElementPresentation(column)).toEqual({name: "Column 2", icon: "BoardColumn"})
     expect(getElementPresentation(card)).toEqual({name: "Card 2", icon: "BoardCard"})
-    expect(getElementPresentation(column.querySelector("section")!)).toEqual({name: "Section", icon: "Section"})
+    expect(column.querySelector("section")).toBeNull()
     const lookalike = document.createElement("article"); lookalike.className = "ww-board-card"
     card.append(lookalike)
     expect(getElementPresentation(lookalike)).toEqual({name: "Article", icon: "Article"})
@@ -779,7 +797,7 @@ describe("Board layout", () => {
   })
 
   it("preserves irregular nesting, comments, custom elements, attributes, SVG, and selection on conversion", () => {
-    document.body.innerHTML = '<p id="intro">Hello</p><!--keep--><custom-board-widget data-authored="yes"><em>Private</em></custom-board-widget><svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg><section id="nested"><div>Nested</div></section>'
+    document.body.innerHTML = '<p id="intro">Hello</p><!--keep--><custom-board-widget data-authored="yes"><em>Private</em></custom-board-widget><svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg><blockquote id="nested"><p>Nested</p></blockquote>'
     const content = Array.from(document.body.childNodes), text = content[0].firstChild!
     $.move(text, 2)
     expect(convert("board")).toBe(true)
@@ -807,21 +825,29 @@ describe("Board layout", () => {
     expect(board().cards(first)).toHaveLength(3)
   })
 
-  it("preserves authored attributes on board wrappers and empty authored headings within cards on exit", () => {
+  it("flattens former board wrappers and keeps their authored content on exit", () => {
     document.body.innerHTML = '<h2></h2><!--keep--><p>Content</p>'
     const content = Array.from(document.body.childNodes)
     convert("board")
     const column = columns()[0], card = cards()[0]
     column.id = "authored-column"; card.setAttribute("data-purpose", "authored")
     convert("document")
-    expect(document.getElementById("authored-column")).toBe(column)
-    expect(column.classList.contains("ww-board-column")).toBe(false)
-    expect(card.getAttribute("data-purpose")).toBe("authored")
-    expect(card.classList.contains("ww-board-card")).toBe(false)
-    expect(Array.from(card.childNodes)).toEqual(content)
+    expect(column.isConnected).toBe(false)
+    expect(card.isConnected).toBe(false)
+    expect(Array.from(document.body.childNodes)).toEqual(content)
   })
 
-  it("refreshes controls after remote insertion without normalizing unfamiliar column content", async () => {
+  it("checks the flattened board content before converting it to Canvas", () => {
+    convert("board")
+    const card = cards()[0]
+    card.setAttribute("data-purpose", "authored")
+    card.textContent = "Text without a canvas item"
+    expect(convert("canvas")).toBe(false)
+    expect(editor.getDocumentLayoutState().mode).toBe("board")
+    expect(card.textContent).toBe("Text without a canvas item")
+  })
+
+  it("repairs loose remote column content while preserving the widget and refreshing controls", async () => {
     convert("board"); await settle(); editor.doc.syncFromDOM()
     const remote = new Y.Doc(); Y.applyUpdate(remote, Y.encodeStateAsUpdate(editor.doc.doc))
     const column = new Y.XmlElement("section"), heading = new Y.XmlElement("h2"), widget = new Y.XmlElement("custom-card"), card = new Y.XmlElement("article")
@@ -830,9 +856,10 @@ describe("Board layout", () => {
     column.insert(0, [heading, widget, card]); sharedDOMBody(remote).push([column])
     Y.applyUpdate(editor.doc.doc, Y.encodeStateAsUpdate(remote), "remote-client"); await settle()
     expect(columns()).toHaveLength(2)
-    expect(columns()[1].querySelector("custom-card")?.getAttribute("data-authored")).toBe("yes")
-    expect(board().cards(columns()[1])).toHaveLength(1)
-    expect(board().cards(columns()[1])[0].innerHTML).toBe("<p></p>")
+    const repairedCards = board().cards(columns()[1])
+    expect(repairedCards).toHaveLength(2)
+    expect(repairedCards[0].querySelector("custom-card")?.getAttribute("data-authored")).toBe("yes")
+    expect(repairedCards[1].innerHTML).toBe("<p></p>")
     expect(editor.appendix.querySelector('[aria-label="Add card to column 2"]')).not.toBeNull()
     remote.destroy()
   })

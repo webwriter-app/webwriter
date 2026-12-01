@@ -160,7 +160,7 @@ describe("AI provider settings", () => {
     const key = root.querySelector<HTMLInputElement>('input[type="password"]')!
     key.value = "test-claude-key"
     key.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}))
-    await vi.waitFor(() => expect(listAIModels).toHaveBeenCalledWith(expect.objectContaining({preset: "claude"}), "test-claude-key", expect.any(AbortSignal)))
+    await vi.waitFor(() => expect(listAIModels).toHaveBeenCalledWith(expect.objectContaining({preset: "claude"}), "test-claude-key", expect.any(AbortSignal), undefined))
     await vi.waitFor(() => expect((settings as any).loading).toBe(false))
     await (settings as any).save({preventDefault() {}})
     await settings.updateComplete
@@ -276,7 +276,7 @@ describe("Ollama preset", () => {
     expect(root.querySelector("#model-entry")).not.toBeNull()
     await vi.advanceTimersByTimeAsync(300)
     await vi.waitFor(() => expect((settings as any).draft.models).toEqual(["llama3.2", "qwen3"]))
-    expect(listAIModels).toHaveBeenCalledWith(expect.objectContaining({preset: "ollama"}), "", expect.any(AbortSignal))
+    expect(listAIModels).toHaveBeenCalledWith(expect.objectContaining({preset: "ollama"}), "", expect.any(AbortSignal), undefined)
   })
 })
 
@@ -306,7 +306,7 @@ describe("endpoint changes", () => {
     expect(editor.shadowRoot!.querySelector(".credential-status")!.textContent).toContain("endpoint changed")
     expect(editor.shadowRoot!.querySelector<HTMLButtonElement>(".models-refresh")!.disabled).toBe(true)
     await (editor as any).fetchModels()
-    expect(listAIModels).not.toHaveBeenCalledWith(expect.anything(), "test-claude-key", expect.anything())
+    expect(vi.mocked(listAIModels).mock.calls.map(([, key]) => key)).not.toContain("test-claude-key")
 
     await (editor as any).save({preventDefault() {}})
     expect(store.provider(provider.id)!.baseUrl).toBe("https://attacker.example/v1")
@@ -354,5 +354,91 @@ describe("model defaults", () => {
     const saved = store.providers[0]
     expect(saved.defaultModel).toBe("claude-sonnet-5-5")
     expect(saved.modelEfforts).toEqual({"claude-opus-5-5": "high"})
+  })
+})
+
+describe("providers a cloud service offers", () => {
+  const apiBaseUrl = "https://cloud.example/api"
+  const connect = async (store: AIProviderStore) => {
+    const backend = {
+      apiBaseUrl,
+      authorizedFetch: vi.fn() as unknown as typeof fetch,
+      listAIProviders: async () => ({activeProviderId: "edumix", providers: [{
+        id: "edumix", name: "edumix AI", preset: "custom", baseUrl: "https://api.mistral.ai/v1", auth: "bearer", keyMode: "memory",
+        models: ["mistral-medium-latest", "mistral-small-latest"], defaultModel: "mistral-medium-latest",
+        managed: "backend", inferenceUrl: `${apiBaseUrl}/inference/providers/edumix`, credentialStatus: "available",
+      }]}),
+    }
+    await store.connectBackend(backend)
+    return backend
+  }
+
+  it("shows the service's provider read-only, selectable, and refreshes its models through the service", async () => {
+    vi.mocked(listAIModels).mockReset().mockResolvedValue(["mistral-large-latest", "mistral-medium-latest"])
+    const store = new AIProviderStore(localStorage)
+    const own = store.upsert({...createAIProvider("ollama"), name: "Own provider", models: ["llama"]})
+    const backend = await connect(store)
+    const settings = new AISettingsDialog()
+    settings.embedded = true
+    settings.store = store
+    settings.open = true
+    document.body.append(settings)
+    await settings.updateComplete
+    const root = settings.shadowRoot!
+    expect(root.querySelector(".provider-intro")!.textContent).toContain("Providers from cloud.example run on the service's key")
+    const cards = [...root.querySelectorAll<HTMLDetailsElement>(".provider-card")]
+    expect(cards.map(card => card.querySelector(".provider-card-name")!.textContent)).toEqual(["Own provider", "edumix AI"])
+    expect(cards[1].querySelector(".provider-badge.managed")!.textContent).toBe("Cloud service")
+    expect(cards[0].querySelector(".provider-badge.managed")).toBeNull()
+
+    cards[1].open = true
+    cards[1].dispatchEvent(new Event("toggle"))
+    await settings.updateComplete
+    const editor = cards[1].querySelector("ai-settings-dialog")!
+    await editor.updateComplete
+    const view = editor.shadowRoot!
+    expect(view.querySelector(".managed-provider")!.textContent).toContain("Provided by cloud.example")
+    // No key, endpoint, name, instructions, model edits or deletion.
+    for(const selector of ["form", "input", "textarea", ".model-effort", ".model-remove", "#model-entry"]) {
+      expect(view.querySelector(selector), selector).toBeNull()
+    }
+    expect([...view.querySelectorAll("button")].map(button => button.textContent!.trim())).not.toContain("Delete provider")
+    const stars = [...view.querySelectorAll<HTMLButtonElement>(".model-default")]
+    expect(stars.map(star => [star.getAttribute("aria-pressed"), star.disabled])).toEqual([["true", true], ["false", true]])
+
+    view.querySelector<HTMLButtonElement>(".models-refresh")!.click()
+    await vi.waitFor(() => expect(store.provider("edumix")!.models).toEqual(["mistral-large-latest", "mistral-medium-latest"]))
+    expect(listAIModels).toHaveBeenCalledWith(expect.objectContaining({id: "edumix", managed: "backend"}), undefined, expect.any(AbortSignal), backend.authorizedFetch)
+    expect(store.provider("edumix")!.defaultModel).toBe("mistral-medium-latest")
+    expect(localStorage.getItem("webwriter.ai.providers.v1")).not.toContain("edumix")
+
+    cards[1].parentElement!.querySelector<HTMLInputElement>(".provider-radio")!.click()
+    await vi.waitFor(() => expect(store.activeProviderId).toBe("edumix"))
+
+    store.disconnectBackend()
+    await settings.updateComplete
+    expect([...root.querySelectorAll(".provider-card-name")].map(name => name.textContent)).toEqual(["Own provider"])
+    expect(store.activeProviderId).toBe(own.id)
+    localStorage.clear()
+  })
+
+  it("shows when the service cannot run its provider", async () => {
+    const store = new AIProviderStore(null)
+    await store.connectBackend({
+      apiBaseUrl,
+      authorizedFetch: vi.fn() as unknown as typeof fetch,
+      listAIProviders: async () => ({activeProviderId: "edumix", providers: [{
+        id: "edumix", name: "edumix AI", baseUrl: "https://api.mistral.ai/v1", models: ["m"], defaultModel: "m",
+        managed: "backend", inferenceUrl: `${apiBaseUrl}/inference/providers/edumix`, credentialStatus: "missing",
+      }]}),
+    })
+    const editor = new AISettingsDialog()
+    editor.embedded = true
+    editor.store = store
+    editor.providerId = "edumix"
+    editor.open = true
+    document.body.append(editor)
+    await editor.updateComplete
+    expect(editor.shadowRoot!.querySelector(".managed-provider [role=status]")!.textContent).toContain("cloud.example cannot run this provider right now")
   })
 })

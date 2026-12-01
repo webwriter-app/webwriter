@@ -1,4 +1,5 @@
 import {cloudOIDC, cloudServiceURL, cloudServiceExpired, tokenExpiresAt, type CloudOIDC, type CloudService} from "./cloud-services"
+import {isWithinBaseURL} from "./ai-provider"
 
 export type BackendSession = {
   kind: "webwriter-dev-server" | "webwriter-cloud-service"
@@ -63,6 +64,21 @@ export class BackendClient {
   /** A renewed token for the same signed-in user (cloud-sign-in.ts); the connection stays. */
   setAccessToken(accessToken: string) {
     this.accessToken = accessToken
+  }
+
+  /**
+   * Fetch for requests this service proxies, such as the AI requests of the providers it offers
+   * (AIProviderStore.fetchFor). Only requests below `apiBaseUrl` carry the bearer token, so it
+   * never reaches an upstream provider; a 401 there ends the session like any other request.
+   */
+  readonly authorizedFetch: typeof globalThis.fetch = async (input, init = {}) => {
+    const url = input instanceof Request ? input.url : String(input)
+    const own = isWithinBaseURL(url, this.apiBaseUrl)
+    const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
+    if(own && this.accessToken) headers.set("Authorization", `Bearer ${this.accessToken}`)
+    const response = await this.fetchImplementation.call(globalThis, input, {...init, headers})
+    if(own && this.accessToken && response.status === 401) this.onUnauthorized?.()
+    return response
   }
 
   private async request<T>(path: string, init: RequestInit = {}) {
@@ -146,6 +162,17 @@ export class BackendClient {
     return await this.request<{url: string}>(`live-sessions/${encodeURIComponent(id)}`, {
       method: "PUT", body: JSON.stringify({token, hostKey, html}),
     })
+  }
+
+  /** The AI providers this service offers (capability `providers`), read-only; AIProviderStore
+   * checks each one before listing it. */
+  async listAIProviders() {
+    const value = await this.request<unknown>("providers")
+    const collection = isRecord(value) ? value : {}
+    return {
+      providers: Array.isArray(collection.providers) ? collection.providers as unknown[] : [],
+      activeProviderId: typeof collection.activeProviderId === "string" ? collection.activeProviderId : null,
+    }
   }
 }
 

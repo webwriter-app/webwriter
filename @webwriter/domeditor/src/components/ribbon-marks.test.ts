@@ -648,7 +648,7 @@ describe("mark ribbon controls", () => {
     expect(Array.from(ribbon.shadowRoot!.querySelectorAll(".ribbon-content > ribbon-drawer"))
       .map(drawer => drawer.getAttribute("label")))
       .toEqual([
-        "Marks", "Document", "Section", "Layout", "Borders", "Background",
+        "Marks", "Document", "Layout", "Borders", "Background",
         "Comments", "Review", "View",
       ])
 

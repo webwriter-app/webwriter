@@ -1,6 +1,7 @@
 import {aiProviderRequestHeaders, type AIProviderConfig} from "./ai-provider"
 import {aiTools, aiToolDefinitions, isAIEditTool, isAIModelTool, isAIReadTool, validateAIChangeOperations, type AIDocumentToolName} from "./ai-tools"
 import {chatCompletionFromResponse, responsesRequest} from "./ai-responses"
+import aiGuidance from "@webwriter/guidance/ai-guidance.json"
 export type {AIDocumentToolName} from "./ai-tools"
 
 export type {AIEffort} from "./ai-provider"
@@ -72,14 +73,11 @@ const boundedAIWork = async <T>(work: (signal: AbortSignal) => Promise<T>, signa
 
 type APIMessage = Record<string, unknown>
 
-/** What the model checks its change against in the check round when options.review is on. */
-export const aiReviewChecklist = [
-  "Every part of the request is done, and nothing it asks for is missing.",
-  "Facts, numbers, dates, translations, answer keys and solutions are correct.",
-  "No title, hint, prompt or feedback gives away an answer that learners should find themselves.",
-  "Text for learners is in the document's language, unless the request asks for another.",
-  "Content the request does not mention stays as it was.",
-]
+/**
+ * What the model checks its change against in the check round when options.review is on. Shared with
+ * Edumix's lesson composer through @webwriter/guidance, like the learning-material guidance below.
+ */
+export const aiReviewChecklist: readonly string[] = aiGuidance.review
 
 type APIError = {
   status: number
@@ -91,7 +89,9 @@ const systemPrompt = `You are WebWriter's document assistant. Every default turn
 const structureInstructions = `Prefer focused operations on existing targets. Write headings, paragraphs, lists, tables, media, and widgets as direct siblings. Organize topics with headings, without section/article/main/div wrappers. Use a section only when necessary for a real layout such as grid or flex; reuse an existing suitable container first. Prefer one layout container with direct children. An item group is justified only when multiple content nodes must act as one layout item. Apply typography, color, and spacing to existing elements without new wrappers. Preserve required list/table/figure structure, documented widget light DOM, and existing authored wrappers. Do not flatten existing content unless requested.
 Examples: ordinary content is <h2>Topic</h2><p>Explanation</p>, followed directly by the available widget. A two-column comparison can use <section style="display:grid;grid-template-columns:1fr 1fr;gap:1rem"><p>First option</p><p>Second option</p></section>. For content that an available widget can represent, check list_widgets before drawing a static graphic. Prefer a suitable available widget over a static SVG or image; for example, use an automaton widget for an automaton. Honor an explicit request for a static representation. If a keyword search finds nothing, inspect the broader widget catalog before concluding no suitable widget exists. Before writing or configuring a widget, read its package with read_widget_reference and copy the structure, attribute encoding and answer-key format of its examples while replacing their content; use read_widget_documentation only for details the reference lacks. Installed widgets in the editor capabilities overview are ready to use; catalog packages there need install_widget_packages first, after reading their reference. Published packages and their documentation are accessible. Populate the widget with the requested content using its documented attribute encoding and light DOM. An array or object property type does not imply a JSON attribute format; follow the README serialization rules; inserting an empty widget does not fulfill a request for a configured example. For an automaton accepting ab*, include an initial state with an a-transition to an accepting state that has a b-loop, expressed in the widget's documented format. If the widget requires a complete DFA, include the rejecting sink and all remaining transitions as documented. Never invent widget tags or public APIs. If no README exists, use only initialization formats verified by editing metadata; otherwise choose a supported fallback. If a requested widget is unavailable, make a useful change with supported native elements or an available documented widget and briefly summarize the substitution. Use replace_document only for an explicit whole-document rewrite or an empty document; otherwise keep changes local.`
 
-const learningMaterialInstructions = `Learning material: when the request is for a worksheet, exercise sheet, quiz, test, homework, lesson, or other material that learners work through, create it for interactive use in this editor even if widgets are not mentioned. Structure it as a title, a short goal or introduction, the explanation learners need (with a fitting widget such as an organizer, map, simulation or lab when the overview offers one), and then the exercises. Write each exercise as an interactive task from the available task widgets, choosing the type that fits the question (single or multiple choice, true/false, gap text, ordering, pairing, categorizing, numeric, short or long text, marking, drawing) and encoding its correct answer exactly as the reference examples do. Do not use blank lines, written answer keys, or plain question lists for exercises that a task widget can check. Vary the task types, progress from recall to application, and add hints or feedback where they help learners. When the package offers a task results widget, place one after the tasks. Compare every package in the widget overview, installed and catalog, with the topic: when its description or member labels relate to the topic or its exercises (for example geometry for a theorem about triangles, a map for places, a periodic table for chemical elements, a simulation for a physics law), read its reference together with the task reference and include a fitting widget from it, configured with the topic's content. Install a catalog package only when it clearly serves the material; install everything needed in one install_widget_packages call, then read the document again before proposing. Put the whole worksheet, including every widget, into one proposal instead of leaving parts for later. Honor explicit requests for printable or static material.`
+// The learning-material guidance is shared with Edumix's lesson composer (@webwriter/guidance); what follows it
+// applies that guidance to this editor's widgets and tools.
+const learningMaterialInstructions = `Learning material: ${aiGuidance.learningMaterial.join(" ")} When the request is for learning material, create it for interactive use in this editor even if widgets are not mentioned. Support the explanation with a fitting widget such as an organizer, map, simulation or lab when the overview offers one. Write each exercise with the available task widgets, encoding its correct answer exactly as the reference examples do. When the package offers a task results widget, place one after the tasks. Compare every package in the widget overview, installed and catalog, with the topic: when its description or member labels relate to the topic or its exercises (for example geometry for a theorem about triangles, a map for places, a periodic table for chemical elements, a simulation for a physics law), read its reference together with the task reference and include a fitting widget from it, configured with the topic's content. Install a catalog package only when it clearly serves the material; install everything needed in one install_widget_packages call, then read the document again before proposing. Put the whole worksheet, including every widget, into one proposal instead of leaving parts for later.`
 
 // German: "nur erklären", "erkläre mir nur", "ohne etwas zu ändern", "ändere nichts", "keine Änderungen". A plain
 // "Erkläre …" asks for an explanation in the document, so it stays an editing turn.
@@ -118,18 +118,25 @@ export function aiProposalSummary(value: unknown) {
   return /[.!。！]$/.test(summary) ? summary : `${summary}.`
 }
 
-const endpoint = (provider: AIProviderConfig, path: string) =>
-  `${provider.baseUrl.replace(/\/$/, "")}/${path.replace(/^\//, "")}`
+const managed = (provider: AIProviderConfig) => provider.managed === "backend"
+
+/** A managed provider's requests go to its endpoint on the cloud service, never to its upstream. */
+const endpoint = (provider: AIProviderConfig, path: string) => {
+  if(managed(provider) && !provider.inferenceUrl) throw new Error(`The cloud service gave no endpoint for ${provider.name}.`)
+  return `${(managed(provider) ? provider.inferenceUrl! : provider.baseUrl).replace(/\/$/, "")}/${path.replace(/^\//, "")}`
+}
 
 /** Requests go from the application window straight to the provider with the
- * user's own key; the key never reaches the editor frame or a WebWriter server. */
+ * user's own key; the key never reaches the editor frame or a WebWriter server.
+ * A managed provider's go to the cloud service without a key: the fetch from
+ * AIProviderStore.fetchFor adds the service's token, and the service holds the key. */
 const headersFor = (provider: AIProviderConfig, apiKey?: string) => {
   const headers: Record<string, string> = {
     Accept: "application/json",
     "Content-Type": "application/json",
-    ...aiProviderRequestHeaders(provider),
+    ...managed(provider) ? {} : aiProviderRequestHeaders(provider),
   }
-  if(provider.auth !== "none") {
+  if(!managed(provider) && provider.auth !== "none") {
     if(!apiKey) throw new Error("This provider's API key is locked or missing. Open AI settings to enter or unlock it.")
     if(provider.auth === "bearer") headers.Authorization = `Bearer ${apiKey}`
     else headers[provider.auth] = apiKey
@@ -302,8 +309,12 @@ const messageContent = (message: AIConversationMessage) => {
   return parts
 }
 
+/** OpenAI's own API, reached directly: it alone takes the Responses API (and PDFs through it). Cloud
+ * services forward chat completions only, also to OpenAI, so a managed provider never counts. */
+const openAIResponses = (provider: AIProviderConfig) => provider.preset === "openai" && !managed(provider)
+
 /** Only OpenAI's own API takes PDFs (through the Responses API); other providers get the PDF's text. */
-const providerReadsPDF = (provider: AIProviderConfig) => provider.preset === "openai"
+const providerReadsPDF = openAIResponses
 const pdfTexts = new Map<string, Promise<AIAttachment>>()
 
 /** A PDF attachment as a text attachment with the text pdf.js reads from it, or a note when it has none. */
@@ -453,7 +464,7 @@ const requestCompletion = async (
   }
   if(compatibility.reasoningEffort) body.reasoning_effort = compatibility.effort ?? options.effort
   // OpenAI's reasoning models take function tools with reasoning only through the Responses API.
-  if(options.provider.preset === "openai") {
+  if(openAIResponses(options.provider)) {
     return chatCompletionFromResponse(await requestJSON(options.provider, options.apiKey, "responses", {
       method: "POST", body: JSON.stringify(responsesRequest(body)), signal: options.signal,
     }, options.fetch))

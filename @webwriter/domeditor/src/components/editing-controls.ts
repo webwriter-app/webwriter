@@ -85,7 +85,7 @@ import {
 import type {MathSelectionState} from "../math"
 import type {WebWriterPackage} from "../packages"
 import {ribbonIcon} from "../ribbon-icons"
-import {sectionOptions, type SectionName} from "../sections"
+import type {SectionName} from "../sections"
 import type {TableSelectionState} from "../table"
 import {isOnApple} from "../utility"
 import {editingControlStyles} from "./editing-controls.styles"
@@ -128,9 +128,7 @@ export abstract class EditingControls extends LitElement {
     svgText: {type: Boolean, attribute: false},
     canMark: {type: Boolean, attribute: "can-mark"},
     canRemoveMarks: {type: Boolean, attribute: "can-remove-marks"},
-    canSection: {type: Boolean, attribute: "can-section"},
     sectionType: {type: String, attribute: "section-type"},
-    sectionActive: {type: Boolean, attribute: "section-active"},
     sectionSelected: {type: Boolean, attribute: "section-selected"},
     marks: {attribute: false},
     popupActive: {type: Boolean, attribute: false},
@@ -180,11 +178,7 @@ export abstract class EditingControls extends LitElement {
 
   canRemoveMarks = false
 
-  canSection = false
-
-  sectionType: SectionName = "section"
-
-  sectionActive = false
+  sectionType: SectionName | null = null
 
   sectionSelected = false
 
@@ -656,15 +650,6 @@ export abstract class EditingControls extends LitElement {
     `
   }
 
-  protected dispatchSectionType(event: Event) {
-    const section = (event.currentTarget as HTMLSelectElement).value as SectionName
-    this.dispatchEvent(new CustomEvent("section-type-change", {
-      detail: {section},
-      bubbles: true,
-      composed: true,
-    }))
-  }
-
   protected get useStyleCombobox() { return false }
 
   protected renderOptionSelect(label: string, value: string, options: readonly {value: string, label: string}[],
@@ -678,52 +663,18 @@ export abstract class EditingControls extends LitElement {
     </select>`
   }
 
-  protected renderSectionTypeSelect(label = "Section type") {
-    return html`
-      <label class="mark-attribute section-type-select">
-        <span>${label}</span>
-        ${this.renderOptionSelect(label, this.sectionType, sectionOptions, !this.canSection, section =>
-          this.dispatchEvent(new CustomEvent("section-type-change", {detail: {section}, bubbles: true, composed: true})))}
+  protected renderQuoteControls() {
+    return this.elementAttributes?.localName === "blockquote" ? html`
+      <label class="mark-attribute">
+        <span>Citation</span>
+        <input
+          inputmode="url"
+          placeholder="https://…"
+          .value=${this.elementAttributes.attributes.cite ?? ""}
+          @change=${(event: Event) => this.dispatchSelectedElementAttribute("cite", normalizeURLInput((event.currentTarget as HTMLInputElement).value))}
+        />
       </label>
-    `
-  }
-
-  protected renderSectionControls() {
-    return html`
-        ${this.renderSectionTypeSelect()}
-        <ribbon-button
-          label="Add outer section"
-          action="section-add"
-          icon="Plus"
-          ?disabled=${!this.sectionSelected}
-        ></ribbon-button>
-        <ribbon-button
-          label="Remove section"
-          action="section-remove"
-          icon="RemoveMarks"
-          ?disabled=${!this.sectionSelected}
-        ></ribbon-button>
-        ${this.sectionType === "blockquote" && this.elementAttributes?.localName === "blockquote" ? html`
-          <label class="mark-attribute">
-            <span>Citation</span>
-            <input
-              inputmode="url"
-              placeholder="https://…"
-              .value=${this.elementAttributes.attributes.cite ?? ""}
-              @change=${(event: Event) => this.dispatchSelectedElementAttribute("cite", normalizeURLInput((event.currentTarget as HTMLInputElement).value))}
-            />
-          </label>
-        ` : ""}
-        ${this.sectionType === "figure" && this.figure ? this.renderFigureCaptionControls() : ""}
-    `
-  }
-
-  protected renderSectionDrawer() {
-    return html`
-      <ribbon-drawer label="Section" icon="Section" layout="section">
-        ${this.renderSectionControls()}
-      </ribbon-drawer>
-    `
+    ` : nothing
   }
 
   protected renderFigureCaptionControls() {
@@ -2421,7 +2372,6 @@ export abstract class EditingControls extends LitElement {
     if(styleCategory) return this.renderElementStyleDrawer(styleCategory)
     if(drawer.label === "Versions") return this.renderHistoryVersionsDrawer()
     if(drawer.label === "Marks") return this.renderMarkDrawer()
-    if(drawer.label === "Section") return this.renderSectionDrawer()
     if(drawer.label === "Heading group") return this.renderHeadingGroupDrawer()
     if(drawer.label === "List") return this.renderListDrawer()
     if(drawer.label === "Widget") return this.renderWidgetOptionsDrawer()

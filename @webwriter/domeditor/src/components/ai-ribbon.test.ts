@@ -3,6 +3,7 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import {AppRibbon} from "./ribbon"
 import {DomEditorToolbox} from "./toolbox"
 import {AI_KEYS_STORAGE_KEY, AI_PROVIDERS_STORAGE_KEY, createAIProvider, type AIProviderStore} from "../ai-provider"
+import {BackendClient, type BackendSession} from "../backend-client"
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -1135,5 +1136,58 @@ describe("AI prompt suggestions", () => {
     chat.querySelector<HTMLButtonElement>('.ai-prompt-chips[data-kind="next"] .ai-prompt-chip')!.click()
     await ribbon.updateComplete
     expect(chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!.value).toBe("Add a quiz on the key terms")
+  })
+})
+
+describe("AI providers of a cloud service", () => {
+  const session: BackendSession = {
+    kind: "webwriter-cloud-service", version: 1, authentication: "bearer", user: {id: "ada", name: "Ada"},
+    apiBaseUrl: "https://cloud.example/api", collaborationUrl: "wss://cloud.example", adminUrl: "https://cloud.example/admin",
+    capabilities: ["documents", "providers", "inference"],
+  }
+  const inferenceUrl = "https://cloud.example/api/inference/providers/edumix"
+  const service = () => vi.fn(async (input: RequestInfo | URL) => String(input) === "https://cloud.example/api/providers"
+    ? new Response(JSON.stringify({activeProviderId: "edumix", providers: [{
+      id: "edumix", name: "edumix AI", preset: "custom", baseUrl: "https://api.mistral.ai/v1", auth: "bearer", keyMode: "memory",
+      models: ["mistral-medium-latest"], defaultModel: "mistral-medium-latest",
+      managed: "backend", inferenceUrl, credentialStatus: "available",
+    }]}), {headers: {"content-type": "application/json"}})
+    : assistantResponse("Explained by the service."))
+
+  it("lists them while the service's session lasts and sends their requests through it with its token", async () => {
+    const ribbon = await mountRibbon()
+    ribbon.aiDocumentToolHandler = async () => ({html: "", text: "", target: "body"})
+    const store = (ribbon as unknown as {aiProviderStore: AIProviderStore}).aiProviderStore
+    const fetch = service()
+    ribbon.backendClient = new BackendClient(session, fetch as typeof globalThis.fetch, "service-token")
+    await vi.waitFor(() => expect(store.activeProviderId).toBe("edumix"))
+    await ribbon.updateComplete
+    const input = ribbon.shadowRoot!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
+    input.value = "Explain only"
+    input.dispatchEvent(new InputEvent("input", {bubbles: true, composed: true}))
+    await ribbon.updateComplete
+    ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".ai-prompt-submit")!.click()
+    await vi.waitFor(() => expect(ribbon.shadowRoot!.querySelector(".ai-bar-reply-content")?.textContent).toBe("Explained by the service."))
+    const [url, init] = fetch.mock.calls[1] as unknown as [string, RequestInit]
+    expect(url).toBe(`${inferenceUrl}/chat/completions`)
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer service-token")
+    expect(JSON.parse(init.body as string)).toEqual(expect.objectContaining({model: "mistral-medium-latest"}))
+    expect(localStorage.getItem(AI_PROVIDERS_STORAGE_KEY) ?? "").not.toContain("edumix")
+
+    // Signing out (or an expired session) drops them.
+    ribbon.backendClient = null
+    await ribbon.updateComplete
+    await vi.waitFor(() => expect(store.providers).toEqual([]))
+    expect(store.activeProvider).toBeUndefined()
+  })
+
+  it("does not ask a service without the providers capability", async () => {
+    const ribbon = await mountRibbon()
+    const store = (ribbon as unknown as {aiProviderStore: AIProviderStore}).aiProviderStore
+    const fetch = service()
+    ribbon.backendClient = new BackendClient({...session, capabilities: ["documents"]}, fetch as typeof globalThis.fetch, "service-token")
+    await ribbon.updateComplete
+    expect(fetch).not.toHaveBeenCalled()
+    expect(store.providers).toEqual([])
   })
 })

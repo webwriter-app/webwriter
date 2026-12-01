@@ -14,6 +14,8 @@ import {ensureAuthoredElementIds} from "./authored-identities"
 import {prepareWidgetGroupingsForSerialization} from "./widget-grouping-dom"
 import {sandboxScriptHash} from "../../widget/sandbox.js"
 import {prepareWebsiteFrames} from "./website-sandbox"
+import {flattenDocumentSections} from "./document-sections"
+import {repairLayout} from "./layout-schema"
 
 type FrameDocumentOptions = {
   bridgeNonce: string
@@ -164,6 +166,8 @@ export function editorFrameHTML(documentHTML: string | null, options: EditorFram
   }
 
   const parsed = new DOMParser().parseFromString(documentHTML, "text/html")
+  flattenDocumentSections(parsed.body)
+  repairLayout(parsed.body)
   restoreOriginalResourceURLs(parsed)
   upgradeBundledDocumentThemes(parsed)
   applyIframeSandboxPolicy(parsed, [options.hostOrigin, entryURL.origin])

@@ -17,7 +17,7 @@ node evals/dashboard.mjs
 
 - `run.mjs` starts one vitest process per case file. `--packages` names case files, and `--requests` takes request ids.
 - Larger models need `--allow-expensive`.
-- Runs use the review in the check round, as the editor does: before a change is queued, the model checks it once against the request and a short list (`aiReviewChecklist` in `src/ai-client.ts`). `--review false` turns it off; the editor's findings about removed content and edits outside a selection still come back in a check round. Records note `review: true`, and `run.json` says which way a run went. Runs made before the check round was added (2026-11-29) had none.
+- Runs use the review in the check round, as the editor does: before a change is queued, the model checks it once against the request and a short list (`aiReviewChecklist` in `src/ai-client.ts`, the `review` list of `@webwriter/guidance/ai-guidance.json`). `--review false` turns it off; the editor's findings about removed content and edits outside a selection still come back in a check round. Records note `review: true`, and `run.json` says which way a run went. Runs made before the check round was added (2026-11-29) had none.
 - `widgets` defaults to `../../../widgets/submodules`; `EVAL_WIDGETS_DIR` changes it.
 - Run records go to `evals/runs/`, which is not committed.
 

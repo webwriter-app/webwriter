@@ -1,0 +1,17 @@
+{
+  "learningMaterial": [
+    "Learning material is anything learners work through: a worksheet, exercise sheet, quiz, test, homework or lesson.",
+    "Structure it as a title, a short goal or introduction, the explanation learners need, and then the exercises.",
+    "Make each exercise an interactive task that checks its answer, of the type that fits the question: single or multiple choice, true/false, gap text, ordering, pairing, categorizing, numeric, short or long text, marking or drawing.",
+    "Do not use blank lines, written answer keys, or plain question lists for exercises that an interactive task can check.",
+    "Vary the task types, progress from recall to application, and add hints or feedback where they help learners.",
+    "Honor explicit requests for printable or static material."
+  ],
+  "review": [
+    "Every part of the request is done, and nothing it asks for is missing.",
+    "Facts, numbers, dates, translations, answer keys and solutions are correct.",
+    "No title, hint, prompt or feedback gives away an answer that learners should find themselves.",
+    "Text for learners is in the document's language, unless the request asks for another.",
+    "Content the request does not mention stays as it was."
+  ]
+}

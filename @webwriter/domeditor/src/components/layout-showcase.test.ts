@@ -123,6 +123,15 @@ it("provides a rich-text edit and embedded, accessible media for every localized
         expect(sentence.parentElement, path).toBe(source.body)
         expect(source.body.querySelector("article, section"), path).toBeNull()
       }
+      if(mode === "canvas") {
+        expect(source.body.querySelector("section, div, article, aside, header, footer, main, nav, search, address"), path).toBeNull()
+        expect([...source.body.children].map(element => element.localName), path).toEqual(["h1", "h2", "p", "h2", "webwriter-flowchart", "p"])
+        for(const element of source.body.children) {
+          expect(element.parentElement, path).toBe(source.body)
+          expect(element.getAttribute("style"), path).toMatch(/(?:^|;)\s*left:\s*\d+px(?:;|$)/)
+          expect(element.getAttribute("style"), path).toMatch(/(?:^|;)\s*top:\s*\d+px(?:;|$)/)
+        }
+      }
       if(mode === "slides") {
         const slide = source.querySelector(".ww-slides-viewport > .ww-slide")!
         expect(slide, path).not.toBeNull()

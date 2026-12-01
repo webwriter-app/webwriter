@@ -563,7 +563,6 @@ export type SelectionChangeDetail = {
   /** The live document selection accepts ordinary text keyboard input. */
   textKeyboard?: boolean
   /** True when a structural selection can be wrapped even if its common path is BODY. */
-  canSection?: boolean
   /** True only for the selection update emitted by a local insertion command. */
   inserted?: boolean
   /** True when the current selection is an element/node selection. */
@@ -1045,7 +1044,7 @@ export function isSelectionChangeMessage(value: unknown): value is SelectionChan
   const detail = value.detail
   return Array.isArray(detail.path) && detail.path.every(isSelectionPathItem)
     && isOptional(detail.unavailableInsertions, items => Array.isArray(items) && items.every(isString))
-    && [detail.nodeSelected, detail.capture, detail.inserted, detail.canSection, detail.textKeyboard].every(isOptionalBoolean)
+    && [detail.nodeSelected, detail.capture, detail.inserted, detail.textKeyboard].every(isOptionalBoolean)
     && isOptional(detail.spatialSelection, isString)
     && (detail.distribution === undefined || detail.distribution === null || isDistributionSelection(detail.distribution))
     && (detail.distributionGeneral === undefined || detail.distributionGeneral === null || isDistributionSelection(detail.distributionGeneral))

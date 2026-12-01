@@ -501,12 +501,6 @@ export class SelectionFeature extends EditorFeature {
     this.#selectedSectionRange = null
   }
 
-  replaceSelectedSection(previous: Element, replacement: Element) {
-    if(this.#selectedSection === previous && isSectionElement(replacement)) {
-      this.#selectedSection = replacement
-    }
-  }
-
   selectSectionElement(section: Element) {
     if(!this.editor.allows("select", section) || !section.isConnected || !getDocumentRoot().contains(section) || !isSectionElement(section) || slideLayoutRole(section) || boardLayoutRole(section)) return false
     this.#releaseCaptureSelection()

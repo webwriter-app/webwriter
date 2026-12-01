@@ -37,8 +37,8 @@ function slideDeck() {
   const [sourceSlide, targetSlide] = slides()
   sourceSlide.querySelectorAll("h1, p").forEach(element => element.remove())
   targetSlide.querySelectorAll("h1, p").forEach(element => element.remove())
-  sourceSlide.insertAdjacentHTML("beforeend", '<article style="position:absolute;left:40px;top:70px;width:120px;height:80px"><custom-card title="authored"><!--inside--><b>Canvas item</b></custom-card></article>')
-  const source = sourceSlide.querySelector<HTMLElement>("article")!
+  sourceSlide.insertAdjacentHTML("beforeend", '<figure style="position:absolute;left:40px;top:70px;width:120px;height:80px"><custom-card title="authored"><!--inside--><b>Canvas item</b></custom-card></figure>')
+  const source = sourceSlide.querySelector<HTMLElement>("figure")!
   return {sourceSlide, targetSlide, source}
 }
 
@@ -46,8 +46,8 @@ function canvasDeck() {
   document.body.innerHTML = "<p>Seed</p>"
   expect(editor.setDocumentLayout("canvas", "document")).toBe(true)
   document.body.replaceChildren()
-  document.body.insertAdjacentHTML("beforeend", '<article style="position:absolute;left:40px;top:70px;width:120px;height:80px"><custom-card title="authored"><!--inside--><b>Canvas item</b></custom-card></article>')
-  return {sourceRoot: document.body, source: document.body.querySelector<HTMLElement>("article")!}
+  document.body.insertAdjacentHTML("beforeend", '<figure style="position:absolute;left:40px;top:70px;width:120px;height:80px"><custom-card title="authored"><!--inside--><b>Canvas item</b></custom-card></figure>')
+  return {sourceRoot: document.body, source: document.body.querySelector<HTMLElement>("figure")!}
 }
 
 function clipboardHTML(element: Element) {
@@ -131,7 +131,7 @@ describe("file attachments on paste and drop", () => {
 
 describe("pasting positioned layout items", () => {
   it.each(["canvas", "slides"] as const)("pastes %s items above existing peers while retaining internal paint order", mode => {
-    document.body.innerHTML = '<section style="z-index:8">High</section><aside style="z-index:-3">Low</aside><article style="z-index:25">Existing front</article>'
+    document.body.innerHTML = '<blockquote style="z-index:8">High</blockquote><figure style="z-index:-3">Low</figure><figure style="z-index:25">Existing front</figure>'
     expect(editor.setDocumentLayout(mode, "document")).toBe(true)
     const root = mode === "canvas" ? document.body : slides()[0]
     const [high, low, front] = positioned(root)
@@ -269,8 +269,8 @@ describe("pasting positioned layout items", () => {
 
   it("retains authored right, bottom, and calc positioning when offsetting a copy", () => {
     const {source} = canvasDeck()
-    source.outerHTML = '<article style="position:absolute;right:calc(50% - 20px);bottom:30px"><b>Right anchored</b></article>'
-    const original = document.body.querySelector<HTMLElement>("article")!
+    source.outerHTML = '<figure style="position:absolute;right:calc(50% - 20px);bottom:30px"><b>Right anchored</b></figure>'
+    const original = document.body.querySelector<HTMLElement>("figure")!
     $.selectElement(original)
     const html = editor.serializeClipboardFragment($.copy()).clipboardHTML
 
@@ -303,7 +303,7 @@ describe("pasting positioned layout items", () => {
   })
 
   it("copies and offsets every member of a multi-item selection as one positioned group", () => {
-    document.body.innerHTML = '<section style="position:absolute;left:10px;top:20px"><custom-card><!--first--></custom-card></section><aside style="position:absolute;left:150px;top:220px"><!--second--><b>Two</b></aside>'
+    document.body.innerHTML = '<figure style="position:absolute;left:10px;top:20px"><custom-card><!--first--></custom-card></figure><blockquote style="position:absolute;left:150px;top:220px"><!--second--><b>Two</b></blockquote>'
     expect(editor.setDocumentLayout("canvas", "document")).toBe(true)
     const [first, second] = Array.from(document.body.children) as HTMLElement[]
     Object.assign(first.style, {left: "10px", top: "20px"})

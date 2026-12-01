@@ -22,6 +22,18 @@ const previewOptions = (changes: Partial<PreviewFrameOptions> = {}): PreviewFram
 })
 const parse = (source: string) => new DOMParser().parseFromString(source, "text/html")
 
+it("repairs an imported board while preserving authored card and widget content", () => {
+  const source = '<body class="ww-board"><p>Loose note</p><!--keep--><section class="ww-board-column">'
+    + '<article class="ww-board-card" id="saved"><test-widget value="7"><div>Private</div></test-widget></article></section></body>'
+  const board = parse(editorFrameHTML(source, editorOptions({executeScripts: false}))).body
+
+  const [recovered, original] = Array.from(board.children)
+  expect(recovered.matches("section.ww-board-column")).toBe(true)
+  expect(recovered.querySelector("h2 + article.ww-board-card > p")?.textContent).toBe("Loose note")
+  expect(recovered.nextSibling?.nodeType).toBe(Node.COMMENT_NODE)
+  expect(original.querySelector("h2 + article.ww-board-card#saved > test-widget[value='7'] > div")?.textContent).toBe("Private")
+})
+
 it.each([null, '<script id="webwriter-package-importmap" type="importmap">{"imports":{"saved":"./saved.js"}}</script><p>Content</p>'])
   ("writes a trusted package import map before editor modules (%s)", source => {
     const importMap = {imports: {widget: "https://cdn.example/widget.js"}}
@@ -69,7 +81,8 @@ describe("local live preview bundles", () => {
       expect(frames[1].getAttribute("sandbox")).toBe("allow-scripts")
       expect(frames[2].getAttribute("sandbox")).toBe("allow-scripts")
       expect(frames[3].getAttribute("sandbox")).toBe("allow-scripts")
-      expect(preview.querySelector("section")?.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
+      expect(preview.querySelector("section")).toBeNull()
+      expect(preview.body.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
       source = preview
     }
   })
@@ -181,7 +194,8 @@ describe("isolated frame documents", () => {
       source = parse(previewFrameHTML(source, previewOptions()))
       expect(source.querySelector("iframe")?.getAttribute("src")).toBe(src)
       expect(source.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts")
-      expect(source.querySelector("section")?.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
+      expect(source.querySelector("section")).toBeNull()
+      expect(source.body.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
       expect(source.querySelector<HTMLMetaElement>('meta[http-equiv="Content-Security-Policy"]')!.content).toContain("frame-src https: blob: data:;")
     }
   })

@@ -1,6 +1,5 @@
 import {getElementPresentation} from "./element-names"
 import {formElementTypes} from "./form"
-import {sectionNames} from "./sections"
 import {isGraphicShapeType} from "./graphic"
 import {mathStructureOptions} from "./math"
 
@@ -61,13 +60,13 @@ const insertionMenuItem = (
 }
 
 export const headingInsertionTags = ["h2", "h3", "h4", "h5", "h6", "hr"] as const
-export const sectionInsertionTags = sectionNames.filter(tag => tag !== "section")
 export const deliberatelyUnsupportedInsertionTags = ["canvas", "template", "slot", "dialog", "hgroup", "dl", ...formElementTypes] as const
 
 export const insertionMenuItems: InsertionMenuItem[] = [
   insertionMenuItem("Text", "p"),
   insertionMenuItem("Text", "h1"),
   ...headingInsertionTags.map(tag => insertionMenuItem("Text", tag)),
+  insertionMenuItem("Text", "blockquote"),
   insertionMenuItem("Lists", "ul"),
   insertionMenuItem("Lists", "ol"),
   insertionMenuItem("Lists", "details"),
@@ -78,8 +77,7 @@ export const insertionMenuItems: InsertionMenuItem[] = [
   insertionMenuItem("Media", "iframe"),
   insertionMenuItem("Media", "video"),
   insertionMenuItem("Media", "math"),
-  insertionMenuItem("Media", "section"),
-  ...sectionInsertionTags.map(tag => insertionMenuItem("Media", tag, tag === "div" ? "Division" : undefined)),
+  insertionMenuItem("Media", "figure"),
 ]
 
 /** Returns valid empty-element markup using the browser's HTML serializer. */
@@ -142,7 +140,6 @@ export function ribbonElementTag(label: string, action = label) {
   if(action === "toggle-list:ul") return "ul"
   if(action === "toggle-list:ol") return "ol"
   if(action === "insert-details") return "details"
-  if(action === "toggle-section") return "section"
   return insertionMenuItems.find(item => (item.name === action || item.name === label) && item.tag)?.tag ?? null
 }
 

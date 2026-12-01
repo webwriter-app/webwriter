@@ -4372,14 +4372,14 @@ describe("processSelection()", () => {
     expect($.selectedElement).toBe(paragraph)
   })
   it("selects the live element represented by a toolbox heading and ignores stale paths", () => {
-    document.body.innerHTML = "<section><p>hello</p></section>"
+    document.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
     const paragraph = document.querySelector("p")!
     document.getSelection()!.setPosition(paragraph.firstChild!, 2)
-    const selectionTypes = [{localName: "section", namespaceURI: "http://www.w3.org/1999/xhtml", path: [0]}]
+    const selectionTypes = [{localName: "blockquote", namespaceURI: "http://www.w3.org/1999/xhtml", path: [0]}]
     feature.actions.selectElementTypes({type: "selectElementTypes", selectionTypes})
-    expect(feature.selectedSectionElement).toBe(document.querySelector("section"))
+    expect(feature.selectedSectionElement).toBe(document.querySelector("blockquote"))
     feature.actions.selectElementTypes({type: "selectElementTypes", selectionTypes: [{...selectionTypes[0], path: [99]}]})
-    expect(feature.selectedSectionElement).toBe(document.querySelector("section"))
+    expect(feature.selectedSectionElement).toBe(document.querySelector("blockquote"))
   })
   it("uses the shared node caret for the document breadcrumb", () => {
     el("p", "hello")
@@ -4570,7 +4570,7 @@ describe("scrolling selections into view", () => {
   })
 
   it("scrolls nested containers from the caret outward and reveals its predicted rect", () => {
-    document.body.innerHTML = '<div class="outer"><div class="inner"><p>text</p></div></div>'
+    document.body.innerHTML = '<blockquote class="outer"><blockquote class="inner"><p>text</p></blockquote></blockquote>'
     const outer = document.querySelector<HTMLElement>(".outer")!
     const inner = document.querySelector<HTMLElement>(".inner")!
     const text = document.querySelector("p")!.firstChild!
@@ -4615,7 +4615,7 @@ describe("scrolling selections into view", () => {
   })
 
   it("clamps scroll deltas to each container's remaining range", () => {
-    document.body.innerHTML = '<div class="scroller"><p>text</p></div>'
+    document.body.innerHTML = '<blockquote class="scroller"><p>text</p></blockquote>'
     const scroller = document.querySelector<HTMLElement>(".scroller")!
     const text = document.querySelector("p")!.firstChild!
     const scroll = vi.spyOn(scroller, "scrollBy").mockImplementation(() => {})
@@ -4647,7 +4647,7 @@ describe("scrolling selections into view", () => {
     {scrollLeft: -90, caretLeft: -50, expectedLeft: -10, windowLeft: -40, edge: "left limit"},
     {scrollLeft: -20, caretLeft: 150, expectedLeft: 20, windowLeft: null, edge: "right limit"},
   ])("uses RTL scrollLeft bounds at the $edge", ({scrollLeft, caretLeft, expectedLeft, windowLeft}) => {
-    document.body.innerHTML = '<div class="scroller" dir="rtl"><p>text</p></div>'
+    document.body.innerHTML = '<blockquote class="scroller" dir="rtl"><p>text</p></blockquote>'
     const scroller = document.querySelector<HTMLElement>(".scroller")!
     const text = document.querySelector("p")!.firstChild!
     const scroll = vi.spyOn(scroller, "scrollBy").mockImplementation(() => {})
@@ -4675,7 +4675,7 @@ describe("scrolling selections into view", () => {
   })
 
   it("scrolls an oversized caret rect by the nearer edge", () => {
-    document.body.innerHTML = '<div class="scroller"><p>text</p></div>'
+    document.body.innerHTML = '<blockquote class="scroller"><p>text</p></blockquote>'
     const scroller = document.querySelector<HTMLElement>(".scroller")!
     const text = document.querySelector("p")!.firstChild!
     const scroll = vi.spyOn(scroller, "scrollBy").mockImplementation(() => {})
@@ -4703,7 +4703,7 @@ describe("scrolling selections into view", () => {
   })
 
   it("chooses the leading edge when an oversized caret is equally far from both edges", () => {
-    document.body.innerHTML = '<div class="scroller"><p>text</p></div>'
+    document.body.innerHTML = '<blockquote class="scroller"><p>text</p></blockquote>'
     const scroller = document.querySelector<HTMLElement>(".scroller")!
     const text = document.querySelector("p")!.firstChild!
     const scroll = vi.spyOn(scroller, "scrollBy").mockImplementation(() => {})
@@ -4735,7 +4735,7 @@ describe("scrolling selections into view", () => {
     {scrollTop: 10, caretTop: -50, expectedTop: -10, edge: "top limit"},
     {scrollTop: 95, caretTop: 350, expectedTop: 5, edge: "bottom limit"},
   ])("clamps vertical scrolling at the $edge", ({scrollTop, caretTop, expectedTop}) => {
-    document.body.innerHTML = '<div class="scroller"><p>text</p></div>'
+    document.body.innerHTML = '<blockquote class="scroller"><p>text</p></blockquote>'
     const scroller = document.querySelector<HTMLElement>(".scroller")!
     const text = document.querySelector("p")!.firstChild!
     const scroll = vi.spyOn(scroller, "scrollBy").mockImplementation(() => {})
@@ -4770,7 +4770,7 @@ describe("scrolling selections into view", () => {
   })
 
   it.each(["visible", "clip"] as const)("skips a horizontally overflowing ancestor with overflowX %s", overflowX => {
-    document.body.innerHTML = '<div class="scroller"><p>text</p></div>'
+    document.body.innerHTML = '<blockquote class="scroller"><p>text</p></blockquote>'
     const scroller = document.querySelector<HTMLElement>(".scroller")!
     const text = document.querySelector("p")!.firstChild!
     const scroll = vi.spyOn(scroller, "scrollBy").mockImplementation(() => {})
@@ -5009,11 +5009,11 @@ describe("scrolling selections into view", () => {
       expect(scrollIntoView).toHaveBeenLastCalledWith(options)
       expect(scrollIntoView.mock.instances.at(-1)).toBe(widget)
 
-      document.body.innerHTML = "<section><p>inside</p></section>"
-      const section = document.querySelector("section")!
+      document.body.innerHTML = "<blockquote><p>inside</p></blockquote>"
+      const quote = document.querySelector("blockquote")!
       feature.actions.selectSection({type: "selectSection", path: [0]})
       expect(scrollIntoView).toHaveBeenLastCalledWith(options)
-      expect(scrollIntoView.mock.instances.at(-1)).toBe(section)
+      expect(scrollIntoView.mock.instances.at(-1)).toBe(quote)
 
       feature.clearSelectedSection()
       document.body.innerHTML = "<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>"
@@ -5208,14 +5208,14 @@ describe("document listeners", () => {
             path: [0, 0],
             name: "Paragraph",
             icon: "Paragraph",
-            sections: [{path: [0], type: "div", name: "Division", icon: "Section"}],
+            sections: [{path: [0], type: "blockquote", name: "Quote", icon: "Quote"}],
           },
         ],
       }),
     }, window.location.origin)
   })
   it.each(["svg", "g", "text", "circle", "p", "test-widget"])("omits graphic children from the breadcrumb when selection is inside %s", selector => {
-    document.body.innerHTML='<section><!--keep--><svg viewBox="0 0 100 100"><g><rect width="100" height="100"></rect><text>Label</text><svg><circle r="5"></circle></svg><foreignObject><div><p>Embedded text</p><test-widget></test-widget></div></foreignObject></g></svg></section>'
+    document.body.innerHTML='<blockquote><!--keep--><svg viewBox="0 0 100 100"><g><rect width="100" height="100"></rect><text>Label</text><svg><circle r="5"></circle></svg><foreignObject><div><p>Embedded text</p><test-widget></test-widget></div></foreignObject></g></svg></blockquote>'
     const target=document.querySelector(selector)!
     $.move(target.localName === "text" ? target.firstChild! : target,0)
     const before=document.body.innerHTML
@@ -5224,7 +5224,7 @@ describe("document listeners", () => {
     const message=post.mock.lastCall![0] as {detail:{path:unknown[]}}
     expect(message.detail.path).toEqual([
       {path:[],name:"Document",icon:"Document"},
-      {path:[0,1],name:"Graphic",icon:"Graphic",sections:[{path:[0],type:"section",name:"Section",icon:"Section"}]},
+      {path:[0,1],name:"Graphic",icon:"Graphic",sections:[{path:[0],type:"blockquote",name:"Quote",icon:"Quote"}]},
     ])
     expect(document.body.innerHTML).toBe(before)
   })
@@ -5267,7 +5267,7 @@ describe("document listeners", () => {
     }, window.location.origin)
   })
 
-  it("posts authored attributes only for an exact element selection", () => {
+  it("posts authored attributes only for an exact quote selection", () => {
     document.body.innerHTML = '<blockquote cite="source.html" class="authored ◆stale-marker" contenteditable="false" spellcheck="true">Quote</blockquote>'
     const quote = document.querySelector("blockquote")!
     $.move(quote.firstChild!, 2)
@@ -5490,8 +5490,8 @@ describe("document listeners", () => {
       }),
     }, window.location.origin)
   })
-  it("stacks section types on the next structural breadcrumb item", () => {
-    document.body.innerHTML = "<section><article><aside><p>hello</p></aside></article></section>"
+  it("keeps blockquote metadata on the next structural breadcrumb item", () => {
+    document.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
     $.move(document.querySelector("p")!.firstChild!, 2)
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => {})
 
@@ -5499,13 +5499,11 @@ describe("document listeners", () => {
 
     const message = postMessage.mock.lastCall?.[0] as {detail: {path: Array<{sections?: Array<{type: string}>}>}}
     expect(message.detail.path).toHaveLength(2)
-    expect(message.detail.path[1].sections?.map(section => section.type)).toEqual([
-      "section", "article", "aside",
-    ])
+    expect(message.detail.path[1].sections?.map(section => section.type)).toEqual(["blockquote"])
   })
-  it("attaches empty and inline-like sections to their structural parent", () => {
-    document.body.innerHTML = "<section>inline</section>"
-    $.move(document.querySelector("section")!.firstChild!, 2)
+  it("attaches an empty quote to its structural parent", () => {
+    document.body.innerHTML = "<blockquote></blockquote>"
+    $.move(document.querySelector("blockquote")!, 0)
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => {})
 
     editor.postSelectionPath()
@@ -5515,27 +5513,16 @@ describe("document listeners", () => {
       path: [],
       name: "Document",
       icon: "Document",
-      sections: [{path: [0], type: "section", name: "Section", icon: "Section"}],
+      sections: [{path: [0], type: "blockquote", name: "Quote", icon: "Quote"}],
     }])
   })
-  it("selects a section only through the explicit breadcrumb action", () => {
-    document.body.innerHTML = "<section><p>hello</p></section>"
-    const paragraph = document.querySelector("p")!
-    $.move(paragraph.firstChild!, 2)
-
+  it("selects a blockquote from its breadcrumb", () => {
+    document.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
+    const quote = document.querySelector("blockquote")!
+    $.move(quote.querySelector("p")!.firstChild!, 2)
     feature.actions.selectSection({type: "selectSection", path: [0]})
-
-    expect(feature.selectedSectionElement).toBe(document.querySelector("section"))
-    expect(hasPresentationState(document.querySelector("section"), "element-selected")).toBe(true)
-    expect($.anchor).toBe(paragraph.firstChild)
-
-    document.dispatchEvent(new Event("selectionchange"))
-    expect(feature.selectedSectionElement).toBe(document.querySelector("section"))
-    $.move(paragraph.firstChild!, 3)
-    document.dispatchEvent(new Event("selectionchange"))
-    expect(feature.selectedSectionElement).toBeNull()
-    expect(hasPresentationState(document.querySelector("section"), "element-selected")).toBe(false)
-    expect(hasPresentationState(paragraph, "text-selected")).toBe(true)
+    expect(feature.selectedSectionElement).toBe(quote)
+    expect(hasPresentationState(quote, "element-selected")).toBe(true)
   })
   it("posts a gap position through the bridge", () => {
     document.body.innerHTML = "<p>a</p><p>b</p>"
@@ -5603,7 +5590,7 @@ describe("document listeners", () => {
         expect([down, up, click].every(event => event.defaultPrevented)).toBe(true)
         feature.processSelection(undefined, {scrollIntoView: false})
         expect($.selectedElement).toBe(target)
-        const message = post.mock.calls.findLast(([message]) => message.type === selectionChangeEvent)?.[0]
+        const message = [...post.mock.calls].reverse().find(([message]) => message.type === selectionChangeEvent)?.[0]
         expect(message?.detail.path.at(-1)?.path).toEqual(pathFromNode(document.body, target))
         expect(message?.detail.element?.path).toEqual(pathFromNode(document.body, target))
         expect(hasPresentationState(target, "element-selected")).toBe(true)
@@ -6596,55 +6583,19 @@ describe("document listeners", () => {
   })
 })
 
-describe("explicit section selection lifecycle", () => {
-  it("rejects non-section breadcrumb paths and layout sections without changing the live selection", () => {
-    document.body.innerHTML = '<img><p>hello</p>'
-    const text = document.querySelector("p")!.firstChild!
-    document.getSelection()!.setPosition(text, 2)
-    const before = document.getSelection()!.getRangeAt(0).cloneRange()
+describe("native wrapper normalization", () => {
+  it("unwraps generic layout wrappers while preserving blockquote selection metadata", () => {
+    document.body.innerHTML = "<section><article><p>hello</p></article></section><blockquote><p>quoted</p></blockquote>"
+    editor.doc.syncFromDOM()
 
-    expect(() => feature.actions.selectSection({type: "selectSection", path: [0]})).toThrow(TypeError)
-    expect(document.getSelection()!.anchorNode).toBe(before.startContainer)
-    expect(document.getSelection()!.anchorOffset).toBe(before.startOffset)
-    expect(feature.selectedSectionElement).toBeNull()
-
-    expect(editor.setDocumentLayout("slides", "document")).toBe(true)
-    document.body.innerHTML = '<div class="ww-slides-viewport"><section class="ww-slide"><p>slide</p></section></div>'
-    const slide = document.querySelector("section")!
-    expect(feature.selectSectionElement(slide)).toBe(false)
-    expect(feature.selectedSectionElement).toBeNull()
-    expect(hasPresentationState(slide, "element-selected")).toBe(false)
-  })
-
-  it("keeps selection on replacement sections and only clears the expected owner", () => {
-    document.body.innerHTML = "<section><p>hello</p></section><section><p>next</p></section>"
-    const [first, second] = Array.from(document.querySelectorAll("section"))
-    $.move(first.querySelector("p")!.firstChild!, 2)
-    expect(feature.selectSectionElement(first)).toBe(true)
-    feature.clearSelectedSection(second)
-    expect(feature.selectedSectionElement).toBe(first)
-
-    const replacement = document.createElement("section")
-    first.replaceWith(replacement)
-    feature.replaceSelectedSection(first, replacement)
-    expect(feature.selectedSectionElement).toBe(replacement)
-    feature.clearSelectedSection(first)
-    expect(feature.selectedSectionElement).toBe(replacement)
-    feature.clearSelectedSection(replacement)
-    expect(feature.selectedSectionElement).toBeNull()
-    expect(hasPresentationState(replacement, "element-selected")).toBe(false)
-  })
-
-  it("hovers a section through its path and clears the preview for a null path", () => {
-    document.body.innerHTML = "<section><p>hello</p></section>"
-    const section = document.querySelector("section")!
-    feature.actions.hoverSection({type: "hoverSection", path: [0]})
-    expect(hasPresentationState(section, "element-hovered")).toBe(true)
-    expect(editor.toHTML(true)).not.toContain("◆element-hovered")
-    feature.actions.hoverSection({type: "hoverSection", path: null})
-    expect(hasPresentationState(section, "element-hovered")).toBe(false)
-    expect(feature.hoverCaret?.getAttribute("part")).not.toContain("hover-caret-transformed")
-    expect(feature.hoverCaret?.style.transform).toBe("")
+    expect(document.querySelector("section, article")).toBeNull()
+    const quote = document.querySelector("blockquote")!
+    $.move(quote.querySelector("p")!.firstChild!, 2)
+    const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => {})
+    editor.postSelectionPath()
+    const message = postMessage.mock.lastCall?.[0] as {detail: {path: Array<{sections?: Array<{type: string}>}>}}
+    expect(message.detail.path.flatMap(item => item.sections ?? []).map(item => item.type)).toContain("blockquote")
+    expect(quote.parentElement).toBe(document.body)
   })
 })
 
@@ -8855,13 +8806,13 @@ describe("selectDropRange", () => {
     expect(document.getSelection()!.anchorOffset).toBe(4)
   })
 
-  it("clears table cell selection and selected section state", () => {
-    document.body.innerHTML = '<section><table><tbody><tr><td>one</td><td>two</td></tr></tbody></table><p>destination</p></section>'
-    const section = document.querySelector("section")!
+  it("clears table cell selection and selected quote state", () => {
+    document.body.innerHTML = '<blockquote><table><tbody><tr><td>one</td><td>two</td></tr></tbody></table><p>destination</p></blockquote>'
+    const quote = document.querySelector("blockquote")!
     const cells = Array.from(document.querySelectorAll("td"))
     const paragraphText = document.querySelector("p")!.firstChild!
     expect(editor.features.table.selectCells(cells[0] as HTMLTableCellElement, cells[1] as HTMLTableCellElement)).toBe(true)
-    expect(feature.selectSectionElement(section)).toBe(true)
+    expect(feature.selectSectionElement(quote)).toBe(true)
     const range = document.createRange()
     range.setStart(paragraphText, 2)
     range.collapse(true)

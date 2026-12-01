@@ -17,6 +17,8 @@ import {
 
 import {formElementTypes} from "./form"
 
+const restrictedSections = ["address", "article", "aside", "div", "footer", "header", "main", "nav", "search", "section"] as const
+
 const sorted = (values: Iterable<string>) => [...values].sort()
 
 describe("HTML Living Standard capability coverage", () => {
@@ -31,12 +33,12 @@ describe("HTML Living Standard capability coverage", () => {
   })
 
   it("keeps the reviewed support totals and remaining gaps explicit", () => {
-    expect(htmlElementSupportCounts()).toEqual({full: 85, partial: 11, none: 20})
+    expect(htmlElementSupportCounts()).toEqual({full: 75, partial: 21, none: 20})
     expect(sorted(Object.entries(htmlElementCapabilities)
       .filter(([, capability]) => capability.support === "partial")
       .map(([name]) => name))).toEqual(sorted([
       "canvas", "iframe", "link", "math", "noscript", "object", "picture", "slot", "source", "template",
-      "autonomous-custom-elements",
+      "autonomous-custom-elements", ...restrictedSections,
     ]))
     expect(sorted(Object.entries(htmlElementCapabilities)
       .filter(([, capability]) => capability.support === "none")
@@ -68,7 +70,7 @@ describe("HTML Living Standard capability coverage", () => {
       .filter(([, capability]) => capability.intentionallyRestricted)
       .map(([name]) => name))).toEqual(sorted([
       "script", "style", "canvas", "template", "noscript", "slot", "iframe", "link",
-      "autonomous-custom-elements", "dialog", "hgroup", "dl", "pre", "col", "colgroup", ...formElementTypes,
+      "autonomous-custom-elements", "dialog", "hgroup", "dl", "pre", "col", "colgroup", ...formElementTypes, ...restrictedSections,
     ]))
   })
 

@@ -51,18 +51,22 @@ describe("the ribbon of an editor another page embeds", () => {
     expect(host.querySelector("[layout='learners'], [layout='sharing-preview']")).toBeNull()
   })
 
-  it("ends the top row with a close button beside Preview, which asks the page to close the editor", async () => {
+  it("starts the top row with a back button before WebWriter's icon, which asks the page to close the editor", async () => {
     const ribbon = new AppRibbon()
     ribbon.embedded = true
-    ribbon.closeLabel = "Back to the lesson"
+    ribbon.closeLabel = "Back to Edumix"
     document.body.append(ribbon)
     await ribbon.updateComplete
-    const close = ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".embedded-close")!
-    expect(close.getAttribute("aria-label")).toBe("Back to the lesson")
-    expect(close.previousElementSibling?.classList).toContain("preview-button")
-    expect(close.nextElementSibling).toBeNull()
-    // WebWriter's own icon stays where it is.
-    expect(ribbon.shadowRoot!.querySelector(".brand")).not.toBeNull()
+    const close = ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".embedded-back")!
+    expect(close.getAttribute("part")).toBe("embedded-back")
+    expect(close.textContent?.trim()).toBe("Back to Edumix")
+    expect(close.previousElementSibling).toBeNull()
+    expect(close.nextElementSibling?.classList).toContain("brand")
+    // In the page's colour where it names one.
+    expect(String((ribbon.constructor as typeof AppRibbon & {styles: unknown}).styles)).toContain("--embedded-back-background")
+    // The row knows it has one (the AI bar gives it room), and no × ends it.
+    expect(ribbon.shadowRoot!.querySelector(".ribbon-top")!.hasAttribute("data-embedded-back")).toBe(true)
+    expect(ribbon.shadowRoot!.querySelector(".embedded-close")).toBeNull()
 
     const heard: Event[] = []
     document.body.addEventListener("close", event => heard.push(event))
@@ -71,14 +75,27 @@ describe("the ribbon of an editor another page embeds", () => {
     expect(heard[0]!.composed).toBe(true)
   })
 
-  it("has no close button without a close label, or outside a page that embeds it", async () => {
+  it("has no Preview button in a locked preview (a document to read only)", async () => {
+    const ribbon = new AppRibbon()
+    ribbon.embedded = true
+    document.body.append(ribbon)
+    await ribbon.updateComplete
+    expect(ribbon.shadowRoot!.querySelector(".preview-button")).not.toBeNull()
+    ribbon.previewLocked = true
+    await ribbon.updateComplete
+    expect(ribbon.shadowRoot!.querySelector(".preview-button")).toBeNull()
+    ribbon.remove()
+  })
+
+  it("has no back button without a close label, or outside a page that embeds it", async () => {
     for(const [embedded, closeLabel] of [[true, ""], [false, "Close"]] as const) {
       const ribbon = new AppRibbon()
       ribbon.embedded = embedded
       ribbon.closeLabel = closeLabel
       document.body.append(ribbon)
       await ribbon.updateComplete
-      expect(ribbon.shadowRoot!.querySelector(".embedded-close")).toBeNull()
+      expect(ribbon.shadowRoot!.querySelector(".embedded-back")).toBeNull()
+      expect(ribbon.shadowRoot!.querySelector(".ribbon-top")!.hasAttribute("data-embedded-back")).toBe(false)
       ribbon.remove()
     }
   })

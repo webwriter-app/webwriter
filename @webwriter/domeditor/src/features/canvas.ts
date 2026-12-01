@@ -4,7 +4,7 @@ import {isAuthoredMutation} from "../editor-artifacts"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, clearInlinePlacement, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
 import {getDocumentRoot} from "../document-template"
-import {canvasClass, canvasStyles, documentLayoutMode, resetEmptyLayoutContent, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
+import {canvasClass, canvasStyles, createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
 
 type Item = HTMLElement | SVGSVGElement
 type Point = {x: number, y: number}
@@ -155,10 +155,9 @@ export class CanvasFeature extends EditorFeature {
     if(!this.active || !this.viewer || this.editor.isEditingLocked
       || !this.editor.allows(existing ? "style" : "insert", existing ?? document.body)) return false
     const origin = this.clientPoint(0, 0)
-    const frame = existing ?? document.createElement("div")
+    const frame = existing ?? createLayoutPrimitive(document, "startingView")
     const end = this.editor.doc.beginUndoGroup()
     try {
-      frame.classList.add("ww-canvas-starting-view")
       frame.setAttribute("aria-label", "Starting view")
       this.writeStartingView(frame, {...origin, width: window.innerWidth / this.zoom, height: window.innerHeight / this.zoom})
       if(!frame.parentElement) document.body.append(frame)
@@ -189,7 +188,7 @@ export class CanvasFeature extends EditorFeature {
     return true
   }
 
-  private writeStartingView(frame: HTMLDivElement, {x, y, width, height}: CanvasStartingViewBounds) {
+  private writeStartingView(frame: HTMLElement, {x, y, width, height}: CanvasStartingViewBounds) {
     clearInlinePlacement(frame)
     Object.assign(frame.style, {position: "absolute", left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px`,
       right: "auto", bottom: "auto", minWidth: "0", minHeight: "0", maxWidth: "none", maxHeight: "none",

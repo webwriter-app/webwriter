@@ -243,7 +243,7 @@ export class AISettingsDialog extends LitElement {
     }
     .close svg { display: block; width: 1.1rem; height: 1.1rem; }
 
-    form {
+    form, .managed-provider {
       display: grid;
       gap: 0.85rem;
       padding: 1rem;
@@ -557,7 +557,7 @@ export class AISettingsDialog extends LitElement {
     :host([embedded]) .content { overflow: visible; scrollbar-gutter: auto; border: 1px solid #c4ccd6; border-radius: .45rem; background: #f8fbff; }
     :host([embedded]) .content-header { position: static; padding: .75rem .75rem 0; border: 0; background: transparent; }
     :host([embedded]) .content-header h2 { font-size: .75rem; }
-    :host([embedded]) form { padding: .75rem; gap: .75rem; }
+    :host([embedded]) :is(form, .managed-provider) { padding: .75rem; gap: .75rem; }
     :host([embedded]) label { font-size: .72rem; }
     :host([embedded]) input, :host([embedded]) select, :host([embedded]) textarea { min-height: 2rem; padding: .4rem; border-color: #c4ccd6; border-radius: .35rem; font-size: .75rem; }
     :host([embedded]) .dialog-button { min-height: 2rem; padding: .4rem .65rem; border-color: #c4ccd6; border-radius: .35rem; background: #f7f8fa; font-size: .72rem; font-weight: 600; }
@@ -590,6 +590,8 @@ export class AISettingsDialog extends LitElement {
     .provider-card-header { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .75rem .75rem .75rem 2.1rem; color: inherit; font-size: .72rem; font-weight: 600; cursor: pointer; border-radius: .45rem; }
     .provider-card-name { min-width: 0; overflow-wrap: anywhere; }
     .provider-badge { flex: 0 0 auto; padding: .05rem .4rem; border-radius: 999px; color: #1e4f87; background: #dbeafe; font-size: .65rem; font-weight: 600; }
+    .provider-badge.managed { color: #334155; background: #e2e8f0; }
+    .managed-provider > p { margin: 0; }
     /* Disclosure markers sit right before their label and rotate for the open state. */
     .provider-card-header, .advanced-options summary { list-style: none; }
     :is(.provider-card-header, .advanced-options summary)::-webkit-details-marker { display: none; }
@@ -667,6 +669,12 @@ export class AISettingsDialog extends LitElement {
   private subscribedStore: AIProviderStore | null = null
   private readonly handleStoreChange = () => {
     const provider = this.draft ? this.store?.provider(this.draft.id) : undefined
+    // A cloud service's provider is gone once the service disconnects.
+    if(this.draft?.managed && !provider && !this.providerId) {
+      this.initializeDraft()
+      this.requestUpdate()
+      return
+    }
     if(provider && provider !== this.storedProvider) this.draft = cloneProvider(provider)
     this.storedProvider = provider
     this.requestUpdate()
@@ -800,6 +808,8 @@ export class AISettingsDialog extends LitElement {
   private canFetchModels() {
     const draft = this.draft
     if(!draft || !this.store || !draft.name.trim()) return false
+    // A cloud service's provider lists its models through the signed-in service.
+    if(draft.managed) return Boolean(this.store.fetchFor(draft))
     try {
       const url = new URL(normalizeURLInput(draft.baseUrl))
       if(url.protocol !== "http:" && url.protocol !== "https:") return false
@@ -814,6 +824,7 @@ export class AISettingsDialog extends LitElement {
 
   private modelFetchSignature() {
     if(!this.canFetchModels() || !this.draft || !this.store) return ""
+    if(this.draft.managed) return [this.draft.id, this.draft.inferenceUrl, "backend"].join("\u0000")
     const credential = this.draft.auth === "none"
       ? "none"
       : this.apiKey.trim() || this.savedKeyFor(this.draft) || ""
@@ -873,6 +884,8 @@ export class AISettingsDialog extends LitElement {
 
   private renderModelCard(model: string) {
     const isDefault = this.draft?.defaultModel === model
+    // A cloud service's provider is read-only: its default shows, nothing changes.
+    const readOnly = Boolean(this.draft?.managed)
     const star = html`
       <button
         class="model-default"
@@ -880,7 +893,7 @@ export class AISettingsDialog extends LitElement {
         aria-label=${isDefault ? `${model} is the default model` : `Set ${model} as default model`}
         title=${isDefault ? "Default model" : "Set as default model"}
         aria-pressed=${isDefault}
-        ?disabled=${this.loading}
+        ?disabled=${this.loading || readOnly}
         @click=${(event: MouseEvent) => {
           event.preventDefault()
           event.stopPropagation()
@@ -888,11 +901,11 @@ export class AISettingsDialog extends LitElement {
         }}
       ><span class="model-default-icon" aria-hidden="true">${ribbonIcon("Star")}</span></button>
     `
-    const remove = this.draft && !this.hostedPreset(this.draft) ? html`
+    const remove = this.draft && !readOnly && !this.hostedPreset(this.draft) ? html`
       <button class="model-remove" type="button" aria-label=${`Remove ${model}`} title="Remove model"
         ?disabled=${this.loading} @click=${() => this.removeModel(model)}
       ><span class="model-default-icon" aria-hidden="true">${ribbonIcon("Reject")}</span></button>` : nothing
-    const effort = html`
+    const effort = readOnly ? nothing : html`
       <select class="model-effort" aria-label=${`Default effort for ${model}`} title="Default effort"
         .value=${live(aiModelEffort(this.draft!, model))} ?disabled=${this.loading}
         @change=${(event: Event) => this.setModelEffort(model, (event.currentTarget as HTMLSelectElement).value as AIEffort)}>
@@ -998,7 +1011,7 @@ export class AISettingsDialog extends LitElement {
 
   private save = async (event: SubmitEvent) => {
     event.preventDefault()
-    if(!this.draft || !this.store || this.loading) return
+    if(!this.draft || !this.store || this.loading || this.draft.managed) return
     this.resetAutoFetch()
     this.loading = true
     this.error = ""
@@ -1071,8 +1084,15 @@ export class AISettingsDialog extends LitElement {
     this.notice = ""
     try {
       const source = normalizeAIProvider({...draftAtStart, baseUrl: normalizeURLInput(draftAtStart.baseUrl)})
-      const models = await listAIModels(source, this.apiKey.trim() || this.savedKeyFor(source), controller.signal)
+      const models = await listAIModels(source, source.managed ? undefined : this.apiKey.trim() || this.savedKeyFor(source),
+        controller.signal, this.store.fetchFor(source))
       if(sequence !== this.modelFetchSequence || controller.signal.aborted || !this.open) return
+      if(source.managed) {
+        // Kept in memory with the provider; there is nothing to save.
+        this.store.updateManagedModels(source.id, models)
+        this.notice = `${models.length} model${models.length === 1 ? "" : "s"} loaded.`
+        return
+      }
       const currentDraft = this.draft?.id === draftAtStart.id ? this.draft : draftAtStart
       // Custom endpoints keep model IDs the user entered by hand.
       if(!this.hostedPreset(source)) models.push(...currentDraft.models.filter(model => !models.includes(model)))
@@ -1105,7 +1125,7 @@ export class AISettingsDialog extends LitElement {
   }
 
   private removeProvider = async () => {
-    if(!this.draft || !this.store?.provider(this.draft.id)) return
+    if(!this.draft || this.draft.managed || !this.store?.provider(this.draft.id)) return
     if(!this.pendingDelete) {
       this.pendingDelete = true
       return
@@ -1179,8 +1199,43 @@ export class AISettingsDialog extends LitElement {
     return `The key stays in this browser until you delete the provider. Documents and widgets cannot read it, and it is sent only to ${host || "this provider"}.`
   }
 
+  /** A cloud service's provider: read-only, with no key, endpoint or deletion. */
+  private renderManagedProvider() {
+    const draft = this.draft!
+    const host = this.store?.backendHost || "your cloud service"
+    return html`
+      <div class="managed-provider">
+        <p class="hint">Provided by ${host}. The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.</p>
+        ${this.store?.credentialStatus(draft) === "missing"
+          ? html`<p class="feedback error" role="status">${host} cannot run this provider right now. Choose another provider, or try again later.</p>`
+          : nothing}
+        <section class="models-section" aria-labelledby="models-title">
+          <div class="models-header">
+            <span id="models-title">Models</span>
+            <button class="models-refresh" type="button" aria-label="Refresh models"
+              title=${this.loading ? "Loading models…" : "Refresh models"}
+              ?disabled=${this.loading || !this.canFetchModels()} ?data-loading=${this.loading}
+              @click=${this.fetchModels}
+            ><span class="models-refresh-icon" aria-hidden="true">${ribbonIcon("Refresh")}</span></button>
+          </div>
+          ${draft.models.length ? html`
+            <div class="model-list" role="list" aria-label="Available models">
+              ${draft.models.map(model => this.renderModelCard(model))}
+            </div>
+          ` : html`<p class="model-empty">The cloud service lists no models for this provider.</p>`}
+        </section>
+        ${this.error ? html`<p class="feedback error" role="alert">${this.error}</p>` : nothing}
+        ${this.notice ? html`<p class="feedback notice" role="status">${this.notice}</p>` : nothing}
+        ${this.embedded ? nothing : html`<div class="actions">
+          <button class="dialog-button" type="button" @click=${this.close}>Close</button>
+        </div>`}
+      </div>
+    `
+  }
+
   private renderProviderForm() {
     if(!this.draft) return nothing
+    if(this.draft.managed) return this.renderManagedProvider()
     const existing = Boolean(this.store?.provider(this.draft.id))
     const encryptedStored = Boolean(this.store?.vault.hasEncrypted(this.draft.id))
     const modelFetchReady = this.canFetchModels()
@@ -1329,7 +1384,8 @@ export class AISettingsDialog extends LitElement {
     const providers = this.store?.providers ?? []
     return html`<section class="provider-cards" aria-labelledby="ai-settings-title">
       <h2 id="ai-settings-title">AI providers</h2>
-      <p class="hint provider-intro">Use your own API key. The editor sends AI requests straight from this browser to the provider; documents and widgets cannot read your key.</p>
+      <p class="hint provider-intro">Use your own API key. The editor sends AI requests straight from this browser to the provider; documents and widgets cannot read your key.${
+        providers.some(provider => provider.managed) ? ` Providers from ${this.store?.backendHost || "your cloud service"} run on the service's key instead.` : ""}</p>
       <div>
         <div class="providers" aria-label="Configured providers">
           ${repeat(providers.filter(provider => !(this.loading && provider.id === this.draft?.id)), provider => provider.id, provider => html`
@@ -1349,6 +1405,7 @@ export class AISettingsDialog extends LitElement {
               <summary class="provider-card-header">
                 ${providerLogo(provider.preset)}
                 <span class="provider-card-name">${provider.name}</span>
+                ${provider.managed ? html`<span class="provider-badge managed">Cloud service</span>` : nothing}
                 ${this.store?.activeProviderId === provider.id ? html`<span class="provider-badge">In use</span>` : nothing}
               </summary>
               <ai-settings-dialog embedded .providerId=${provider.id} .store=${this.store}
@@ -1392,7 +1449,7 @@ export class AISettingsDialog extends LitElement {
           </aside>
           <main class="content">
             <header class="content-header">
-              <h2>${existing ? `Edit ${this.draft.name}` : `Add ${this.draft.name}`}</h2>
+              <h2>${this.draft.managed ? this.draft.name : existing ? `Edit ${this.draft.name}` : `Add ${this.draft.name}`}</h2>
               ${this.embedded ? nothing : html`<button class="close" type="button" aria-label="Close AI settings" title="Close AI settings" @click=${this.close}>${ribbonIcon("Reject")}</button>`}
             </header>
             ${this.renderProviderForm()}

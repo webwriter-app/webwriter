@@ -522,7 +522,7 @@ describe("incremental frame replica", () => {
 
     // The selected item gains a child and an empty section.
     const item = source.querySelector("li")!
-    item.append(source.createElement("p"), source.createElement("aside"))
+    item.append(source.createElement("p"), source.createElement("blockquote"))
     await publish()
     expect(breadcrumb.pathItems).not.toBe(items)
     expect(toggles()).toEqual(["Show Document tree", "Show List tree", "Show List Item tree"])
@@ -541,7 +541,7 @@ describe("incremental frame replica", () => {
     await breadcrumb.updateComplete
     expect(breadcrumb.treeOpen).toBe(true)
     expect(breadcrumb.tree!.children.map(child => child.name)).toEqual(["Paragraph", "List", "Paragraph", "Paragraph"])
-    expect(breadcrumb.tree!.children[1].children[0].sections).toEqual([expect.objectContaining({path: [1, 0, 0], type: "aside"})])
+    expect(breadcrumb.tree!.children[1].children[0].sections).toEqual([expect.objectContaining({path: [1, 0, 0], type: "blockquote"})])
     const menu = breadcrumb.shadowRoot!.querySelector<RibbonMenu>("#document-tree")!
     expect(menu.groups[0].buttons.map(button => typeof button === "string" ? button : button.action))
       .toEqual(["outline:0,0", "outline:1", "outline:2", "outline:3"])
@@ -10168,7 +10168,7 @@ describe("DomEditor.execute()", () => {
 
   it("renders the current selection path received from the editor bridge", async () => {
     const {editor, iframe, editorWindow} = await mountEditor()
-    iframe.contentDocument!.body.innerHTML = "<section><span></span><p></p></section>"
+    iframe.contentDocument!.body.innerHTML = "<blockquote><span></span><p></p></blockquote>"
 
     window.dispatchEvent(new MessageEvent("message", {
       data: {
@@ -10181,7 +10181,7 @@ describe("DomEditor.execute()", () => {
               path: [0, 1],
               name: "Paragraph",
               icon: "Paragraph",
-              sections: [{path: [0], type: "section", name: "Section", icon: "Section"}],
+              sections: [{path: [0], type: "blockquote", name: "Quote", icon: "Quote"}],
             },
           ],
         },
@@ -10204,13 +10204,13 @@ describe("DomEditor.execute()", () => {
     expect(buttons[1].parentElement?.nextElementSibling).toBeNull()
     expect(breadcrumb.shadowRoot!.querySelectorAll(".breadcrumb-list .item-icon svg")).toHaveLength(2)
     const section = breadcrumb.shadowRoot!.querySelector<HTMLButtonElement>('.section-item[data-section-path="0"]')!
-    expect(section.textContent).toBe("Section")
+    expect(section.textContent).toBe("Quote")
     expect(getComputedStyle(section).fontSize).toBe("8px")
   })
 
   it("updates superscript positioning icons in breadcrumbs, sections, and the selected tree path", async () => {
     const {editor, iframe, editorWindow} = await mountEditor()
-    iframe.contentDocument!.body.innerHTML = "<section><p>Text</p></section>"
+    iframe.contentDocument!.body.innerHTML = "<blockquote><p>Text</p></blockquote>"
     const breadcrumb = editor.shadowRoot!.querySelector<DomEditorBreadcrumb>("dom-editor-breadcrumb")!
     const sendPosition = async (position?: "absolute" | "fixed" | "relative" | "sticky", mode: "document" | "canvas" | "slides" = "document") => {
       window.dispatchEvent(new MessageEvent("message", {
@@ -10218,7 +10218,7 @@ describe("DomEditor.execute()", () => {
           {path: [], name: "Document", positionAnchor: position === "absolute" || position === "fixed"},
           {path: [0, 0], name: "Paragraph", position,
             positionAnchor: position === "relative" || position === "sticky",
-            sections: [{path: [0], type: "section", name: "Section", positionAnchor: position === "absolute"}]},
+            sections: [{path: [0], type: "blockquote", name: "Quote", positionAnchor: position === "absolute"}]},
         ], documentLayout: {mode, canConvert: true, zoom: 100}}},
         source: editorWindow,
       }))
@@ -10942,14 +10942,14 @@ describe("DomEditor.execute()", () => {
 
   it("selects a breadcrumb section without opening its toolbox", async () => {
     const {editor, iframe, editorWindow} = await mountEditor()
-    iframe.contentDocument!.body.innerHTML = "<section><p>hello</p></section>"
+    iframe.contentDocument!.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
     const path = [
       {path: [], name: "Document", icon: "Document"},
       {
         path: [0, 0],
         name: "Paragraph",
         icon: "Paragraph",
-        sections: [{path: [0], type: "section" as const, name: "Section", icon: "Section"}],
+        sections: [{path: [0], type: "blockquote" as const, name: "Quote", icon: "Quote"}],
       },
     ]
     window.dispatchEvent(new MessageEvent("message", {
@@ -10968,7 +10968,7 @@ describe("DomEditor.execute()", () => {
     window.dispatchEvent(new MessageEvent("message", {
       data: {
         type: selectionChangeEvent,
-        detail: {path, section: {path: [0], type: "section"}},
+        detail: {path, section: {path: [0], type: "blockquote"}},
       },
       source: editorWindow,
     }))
@@ -10979,7 +10979,7 @@ describe("DomEditor.execute()", () => {
 
     expect(breadcrumb.shadowRoot!.querySelector('.section-item[aria-pressed="true"]')).not.toBeNull()
     expect(toolbox.activeTool).toBeNull()
-    expect(toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[data-tool="Edit"]')!.getAttribute("aria-label")).toBe("Edit Section")
+    expect(toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[data-tool="Edit"]')!.getAttribute("aria-label")).toBe("Edit Quote")
   })
 
   it("renders package widget names and icons in breadcrumbs and the document tree", async () => {
@@ -11190,19 +11190,19 @@ describe("DomEditor.execute()", () => {
   it("treats graphics as outline leaves while preserving surrounding authored paths", async () => {
     const {editor, iframe} = await mountEditor()
     const body=iframe.contentDocument!.body
-    body.innerHTML='<section><!--keep--><figure><svg viewBox="0 0 100 100"><title>Drawing</title><defs><linearGradient id="paint"></linearGradient></defs><g><rect width="100" height="100"></rect><text>Label</text><svg><circle r="5"></circle></svg><foreignObject><div><p>Embedded text</p><test-widget></test-widget></div></foreignObject></g></svg><figcaption>Caption</figcaption></figure><p>After</p></section>'
+    body.innerHTML='<blockquote><!--keep--><figure><svg viewBox="0 0 100 100"><title>Drawing</title><defs><linearGradient id="paint"></linearGradient></defs><g><rect width="100" height="100"></rect><text>Label</text><svg><circle r="5"></circle></svg><foreignObject><div><p>Embedded text</p><test-widget></test-widget></div></foreignObject></g></svg><figcaption>Caption</figcaption></figure><p>After</p></blockquote>'
     const before=body.innerHTML
     const tree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(tree.children).toEqual([
-      {path:[0,1],name:"Graphic",icon:"Graphic",children:[],sections:[{path:[0],type:"section",name:"Section",icon:"Section"}]},
-      {path:[0,2],name:"Paragraph",icon:"Paragraph",children:[],sections:[{path:[0],type:"section",name:"Section",icon:"Section"}]},
+      {path:[0,1],name:"Graphic",icon:"Graphic",children:[],sections:[{path:[0],type:"blockquote",name:"Quote",icon:"Quote"}]},
+      {path:[0,2],name:"Paragraph",icon:"Paragraph",children:[],sections:[{path:[0],type:"blockquote",name:"Quote",icon:"Quote"}]},
     ])
     expect(body.innerHTML).toBe(before)
   })
 
   it("preserves section, figure, and mark semantics in outline tree data", async () => {
     const {editor, iframe} = await mountEditor()
-    iframe.contentDocument!.body.innerHTML = "<div><p><b>hello</b><img></p><section></section><figure><img><figcaption>Caption</figcaption></figure></div>"
+    iframe.contentDocument!.body.innerHTML = "<blockquote><p><b>hello</b><img></p><blockquote></blockquote><figure><img><figcaption>Caption</figcaption></figure></blockquote>"
     const tree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(tree.children.map(item => ({path: item.path, name: item.name}))).toEqual([
       {path: [0, 0], name: "Paragraph"}, {path: [0, 2], name: "Image"},
@@ -11220,12 +11220,12 @@ describe("DomEditor.execute()", () => {
     ]})
 
     body.className = "ww-slides"
-    body.innerHTML = '<div class="ww-slides-viewport"><!--keep--><section class="ww-slide"><p>One</p></section><section class="ww-slide"><article><p>Two</p></article></section><section class="ww-slide"></section></div><nav class="ww-slides-navigation"><a>1</a><a>2</a><a>3</a></nav>'
+    body.innerHTML = '<div class="ww-slides-viewport"><!--keep--><section class="ww-slide"><p>One</p></section><section class="ww-slide"><blockquote><p>Two</p></blockquote></section><section class="ww-slide"></section></div><nav class="ww-slides-navigation"><a>1</a><a>2</a><a>3</a></nav>'
     const slidesTree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(slidesTree).toEqual({path: [], name: "Slides", icon: "Presentation", children: [
       {path: [0, 1], name: "Slide 1", icon: "Rectangle", children: [{path: [0, 1, 0], name: "Paragraph", icon: "Paragraph", children: []}]},
       {path: [0, 2], name: "Slide 2", icon: "Rectangle", children: [{path: [0, 2, 0, 0], name: "Paragraph", icon: "Paragraph", children: [], sections: [
-        {path: [0, 2, 0], type: "article", name: "Article", icon: "Article"},
+        {path: [0, 2, 0], type: "blockquote", name: "Quote", icon: "Quote"},
       ]}]},
       {path: [0, 3], name: "Slide 3", icon: "Rectangle", children: []},
     ]})
@@ -11235,11 +11235,11 @@ describe("DomEditor.execute()", () => {
     const {editor, iframe} = await mountEditor()
     const body = iframe.contentDocument!.body
     body.className = "ww-canvas"
-    body.innerHTML = '<!--keep--><div class="ww-canvas-starting-view"></div><p>Before</p><div class="ww-canvas-starting-view"></div><test-widget></test-widget><p>After</p><div class="ww-canvas-starting-view" is="custom-start-view"><p>Custom</p></div><section><div class="ww-canvas-starting-view"><p>Nested</p></div></section>'
+    body.innerHTML = '<!--keep--><div class="ww-canvas-starting-view"></div><p>Before</p><div class="ww-canvas-starting-view"></div><test-widget></test-widget><p>After</p><div class="ww-canvas-starting-view" is="custom-start-view"><p>Custom</p></div><blockquote><p>Nested</p></blockquote>'
     const before = body.innerHTML
     const tree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
-    expect(tree.children.map(item => item.path)).toEqual([[2], [4], [5], [6, 0], [7, 0, 0]])
-    expect(tree.children.map(item => item.name)).toEqual(["Paragraph", "Widget", "Paragraph", "Paragraph", "Paragraph"])
+    expect(tree.children.map(item => item.path)).toEqual([[2], [4], [5], [6], [7, 0]])
+    expect(tree.children.map(item => item.name)).toEqual(["Paragraph", "Widget", "Paragraph", "Section", "Paragraph"])
     expect(tree.sections).toBeUndefined()
     expect(body.innerHTML).toBe(before)
   })
@@ -11248,7 +11248,7 @@ describe("DomEditor.execute()", () => {
     const {editor, iframe} = await mountEditor()
     const body = iframe.contentDocument!.body
     body.className = "ww-board"
-    body.innerHTML = '<section class="ww-board-column"><h2>Backlog</h2><!--keep--><article class="ww-board-card"><p>First</p><section><custom-widget>Widget</custom-widget></section></article><article class="ww-board-card"><p>Second</p></article></section><section class="ww-board-column"><h2>Done</h2><article class="ww-board-card"><p>Third</p></article></section>'
+    body.innerHTML = '<section class="ww-board-column"><h2>Backlog</h2><!--keep--><article class="ww-board-card"><p>First</p><blockquote><custom-widget>Widget</custom-widget></blockquote></article><article class="ww-board-card"><p>Second</p></article></section><section class="ww-board-column"><h2>Done</h2><article class="ww-board-card"><p>Third</p></article></section>'
     const tree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(tree).toEqual({path: [], name: "Board", icon: "Columns", children: [
       {path: [0], name: "Column 1", icon: "BoardColumn", children: [
@@ -11256,7 +11256,7 @@ describe("DomEditor.execute()", () => {
         {path: [0, 2], name: "Card 1", icon: "BoardCard", children: [
           {path: [0, 2, 0], name: "Paragraph", icon: "Paragraph", children: []},
           {path: [0, 2, 1, 0], name: "Widget", icon: "Packages", children: [], sections: [
-            {path: [0, 2, 1], type: "section", name: "Section", icon: "Section"},
+            {path: [0, 2, 1], type: "blockquote", name: "Quote", icon: "Quote"},
           ]},
         ]},
         {path: [0, 3], name: "Card 2", icon: "BoardCard", children: [
@@ -11275,13 +11275,13 @@ describe("DomEditor.execute()", () => {
   it("projects hotspot popups under images using their actual authored paths", async () => {
     const {editor, iframe} = await mountEditor()
     const body = iframe.contentDocument!.body
-    body.innerHTML = '<figure><picture><img usemap="#plan"></picture><figcaption>Plan</figcaption></figure><map name="plan"><span><!--keep--><area popovertarget="one"><area interestfor="two"><area popovertarget="one"></span></map><section><div id="one" popover><p>One</p></div><span id="two" popover>Two</span></section>'
+    body.innerHTML = '<figure><picture><img usemap="#plan"></picture><figcaption>Plan</figcaption></figure><map name="plan"><span><!--keep--><area popovertarget="one"><area interestfor="two"><area popovertarget="one"></span></map><div id="one" popover><p>One</p></div><span id="two" popover>Two</span>'
     const before = body.innerHTML
     const tree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(tree.children).toHaveLength(1)
     expect(tree.children[0]).toMatchObject({name: "Image", path: [0], children: [
-      {name: "Popup", icon: "Popup", path: [2, 0], children: [{name: "Paragraph", path: [2, 0, 0]}]},
-      {name: "Popup", icon: "Popup", path: [2, 1], children: []},
+      {name: "Popup", icon: "Popup", path: [2], children: [{name: "Paragraph", path: [2, 0]}]},
+      {name: "Popup", icon: "Popup", path: [3], children: []},
     ]})
     expect(body.innerHTML).toBe(before)
   })
@@ -11336,10 +11336,10 @@ describe("DomEditor.execute()", () => {
 
   it("opens the outline from a breadcrumb separator and preserves the full path", async () => {
     const {editor, iframe, editorWindow} = await mountEditor()
-    iframe.contentDocument!.body.innerHTML = "<section><ul><li><p></p></li></ul><aside></aside></section>"
+    iframe.contentDocument!.body.innerHTML = "<blockquote><ul><li><p></p></li></ul><blockquote></blockquote></blockquote>"
     window.dispatchEvent(new MessageEvent("message", {data: {type: selectionChangeEvent, detail: {path: [
       {path: [], name: "Document", icon: "Document"},
-      {path: [0, 0], name: "List", icon: "List", sections: [{path: [0], type: "section", name: "Section", icon: "Section"}]},
+      {path: [0, 0], name: "List", icon: "List", sections: [{path: [0], type: "blockquote", name: "Quote", icon: "Quote"}]},
       {path: [0, 0, 0], name: "List Item", icon: "Lists"},
       {path: [0, 0, 0, 0], name: "Paragraph", icon: "Paragraph"},
     ]}}, source: editorWindow}))
@@ -11479,7 +11479,7 @@ describe("DomEditor.execute()", () => {
         type: selectionChangeEvent,
         detail: {path: [
           {path: [], name: "Document"},
-          {path: [0, 0], name: "Paragraph", sections: [{path: [0], type: "section", name: "Section"}]},
+          {path: [0, 0], name: "Paragraph", sections: [{path: [0], type: "blockquote", name: "Quote"}]},
         ]},
       },
       source: editorWindow,
@@ -12790,25 +12790,18 @@ describe("DomEditor.execute()", () => {
     expect(execute).toHaveBeenLastCalledWith({type: "insertElement", tag: "hr"})
   })
 
-  it("applies or changes a section type without form insertion", async () => {
+  it("removes Section actions and leaves the existing ribbon drawer set", async () => {
     const {editor} = await mountEditor()
     const execute = vi.spyOn(editor, "execute").mockResolvedValue(undefined)
     const ribbon = editor.shadowRoot!.querySelector("app-ribbon")!
-    expect(ribbon.shadowRoot!.querySelector('ribbon-button[label="Form"]')).toBeNull()
-    ribbon.canSection = true
-    ribbon.dispatchEvent(new CustomEvent("ribbon-button-click", {detail: {label: "toggle-section"}, bubbles: true, composed: true}))
-    expect(execute).toHaveBeenCalledWith({type: "toggleSection", section: "section"})
-    ribbon.activeMenu = "Edit"
-    ribbon.sectionSelected = true
-    await ribbon.updateComplete
-    const sectionType = ribbon.shadowRoot!.querySelector<HTMLSelectElement>('ribbon-drawer[label="Section"] select')!
-    sectionType.value = "address"
-    sectionType.dispatchEvent(new Event("change", {bubbles: true, composed: true}))
-    expect(execute).toHaveBeenLastCalledWith({type: "setSectionType", section: "address"})
+    for(const label of ["toggle-section", "section-add", "section-remove", "element:section"]) {
+      ribbon.dispatchEvent(new CustomEvent("ribbon-button-click", {detail: {label}, bubbles: true, composed: true}))
+    }
+    expect(execute).not.toHaveBeenCalled()
 
-    sectionType.value = "figure"
-    sectionType.dispatchEvent(new Event("change", {bubbles: true, composed: true}))
-    expect(execute).toHaveBeenLastCalledWith({type: "setSectionType", section: "figure"})
+    ribbon.activeMenu = "Edit"
+    await ribbon.updateComplete
+    expect(ribbon.shadowRoot!.querySelector('ribbon-drawer:is([label="Section"], [label="Quote"], [label="Figure"])')).toBeNull()
   })
 
   it("does not offer HTML insertion", async () => {
@@ -13655,6 +13648,35 @@ describe("an editor another page embeds (embed-entry.ts)", () => {
     host.updateDocumentURL("local:other")
     expect(replace).not.toHaveBeenCalled()
     expect(location.href).toBe(address)
+  })
+
+  it("saves for the page on demand and says whether the document is saved now", async () => {
+    const saveHandler = vi.fn().mockResolvedValue(undefined)
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.saveHandler = saveHandler })
+    const host = editor as any
+    mockSaveSnapshot(editor, "<p>Edited</p>")
+    host.fileDirty = true
+    expect(await editor.save()).toBe(true)
+    expect(saveHandler).toHaveBeenCalledExactlyOnceWith({content: "<p>Edited</p>", format: "html"})
+    expect(editor.dirty).toBe(false)
+
+    saveHandler.mockRejectedValueOnce(new Error("Someone else saved this material."))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    host.fileDirty = true
+    expect(await editor.save()).toBe(false)
+    expect(editor.dirty).toBe(true)
+    // Outside a page that embeds it there is nothing to save to.
+    const {editor: own} = await mountEditor()
+    expect(await own.save()).toBe(false)
+  })
+
+  it("keeps a locked preview: no Preview button, and the preview cannot be left", async () => {
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.previewLocked = true })
+    const host = editor as any
+    expect(editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!.previewLocked).toBe(true)
+    host.previewActive = true
+    expect(await host.exitPreview()).toBe(false)
+    expect(host.previewActive).toBe(true)
   })
 
   it("keeps the changes unsaved and says why when the page cannot save", async () => {

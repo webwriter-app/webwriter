@@ -2294,9 +2294,17 @@ export class MediaFeature extends EditorFeature {
     },
     wrapMediaInFigure: ({}: {type: "wrapMediaInFigure"}) => {
       const selected = this.selectedMedia()
-      if(!selected || selected.closest("figure")) return false
-      const wrapped = this.editor.features.manipulation.addSection("figure")
-      if(!wrapped || !selected.isConnected) return false
+      const parent = selected?.parentElement
+      if(!selected?.isConnected || !parent || selected.closest("figure") || !$.includesNode(selected)) return false
+      const children = Array.from(parent.childNodes)
+      const candidate = getInertDocument(parent).createElement("figure")
+      candidate.append(cloneWithoutEditorMarkers(selected, true, {inert: true}))
+      children.splice(children.indexOf(selected), 1, candidate)
+      if(!this.editor.schema.isContentValid(candidate) || !this.editor.schema.isContentValid(parent, children)) return false
+
+      const figure = document.createElement("figure")
+      selected.before(figure)
+      figure.append(selected)
       $.selectElement(selected)
       this.editor.features.selection.processSelection()
       this.refresh()

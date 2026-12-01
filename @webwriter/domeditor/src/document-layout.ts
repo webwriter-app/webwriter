@@ -1,5 +1,5 @@
 import {descendantElements, hasClass, type ReadableElement, type ReadableNode} from "./dom-readers"
-import {getDocumentRoot} from "./document-template"
+import {getDocumentRoot, isViewportDocument} from "./document-template"
 import {boardPrintContentStyles} from "./document-layout-print.js"
 
 export type DocumentLayoutMode = "document" | "canvas" | "slides" | "board"
@@ -11,8 +11,8 @@ export type DocumentLayoutState = {
 /** Document lanes stop at flow children; nested content keeps its local layout. */
 export function isDocumentFlowChild(element: Element) {
   const parent = element.parentElement, body = element.ownerDocument.body
-  return Boolean(parent && body && (parent === body || parent.parentElement === body
-    && parent.namespaceURI === "http://www.w3.org/1999/xhtml" && parent.matches(":is(main, article, section):not([is])")))
+  return Boolean(parent && body && (parent === body || isViewportDocument(parent)
+    && parent.namespaceURI === "http://www.w3.org/1999/xhtml" && !parent.localName.includes("-") && !parent.hasAttribute("is")))
 }
 
 /** Placement values emitted when converting a fresh empty document. */
@@ -120,17 +120,83 @@ ${boardColumnSelector(" > article.ww-board-card:not([is]) > :last-child")} { mar
 `
 
 const nativeLayoutElement = (element: ReadableElement, name: string, className: string) => {
-  if(element.nodeType !== 1 || element.namespaceURI !== "http://www.w3.org/1999/xhtml") return false
+  if(element.nodeType !== 1 || element.localName !== name || element.namespaceURI !== "http://www.w3.org/1999/xhtml") return false
   const matches = (element as ReadableElement & {matches?: Element["matches"]}).matches
   return matches ? matches.call(element, `${name}.${className}:not([is])`)
     : element.localName === name && hasClass(element, className) && !element.hasAttribute("is")
+}
+
+const layoutPrimitives = {
+  group: ["section", "ww-board-group"],
+  column: ["section", "ww-board-column"],
+  card: ["article", "ww-board-card"],
+  viewport: ["div", "ww-slides-viewport"],
+  slide: ["section", "ww-slide"],
+  slideNavigation: ["nav", "ww-slides-navigation"],
+  slideDirections: ["nav", "ww-slide-directions"],
+  startingView: ["div", "ww-canvas-starting-view"],
+} as const
+
+type LayoutPrimitive = keyof typeof layoutPrimitives
+const layoutPrimitiveRoles = Object.keys(layoutPrimitives) as LayoutPrimitive[]
+export type LayoutContainer = Exclude<DocumentLayoutMode, "document"> | "group" | "column" | "card" | "viewport" | "slide"
+
+const layoutPrimitiveParents: Record<LayoutPrimitive, readonly LayoutContainer[]> = {
+  group: ["board"], column: ["board", "group"], card: ["column"],
+  viewport: ["slides"], slide: ["viewport"], slideNavigation: ["slides"], slideDirections: ["slide"],
+  startingView: ["canvas"],
+}
+
+function matchesPrimitive(element: ReadableElement, role: LayoutPrimitive) {
+  const [tag, className] = layoutPrimitives[role]
+  return nativeLayoutElement(element, tag, className)
+}
+
+export function layoutPrimitive(element: ReadableNode | null): LayoutPrimitive | undefined {
+  if(element?.nodeType !== 1 || !(element as ReadableElement).hasAttribute("class")) return
+  return layoutPrimitiveRoles.find(role => matchesPrimitive(element as ReadableElement, role))
+}
+
+export function layoutAllowsPrimitive(parent: LayoutContainer | null, role: LayoutPrimitive) {
+  return parent !== null && layoutPrimitiveParents[role].includes(parent)
+}
+
+export function layoutContainer(role: LayoutPrimitive | undefined): LayoutContainer | null {
+  return role === "group" || role === "column" || role === "card" || role === "viewport" || role === "slide" ? role : null
+}
+
+export function createLayoutPrimitive<Role extends LayoutPrimitive>(doc: Document, role: Role) {
+  const element = doc.createElement(layoutPrimitives[role][0])
+  element.className = layoutPrimitives[role][1]
+  if(role === "slide") element.tabIndex = -1
+  return element
+}
+
+/** Layout commands own the classes that give native elements structural roles. */
+export function preservesLayoutClasses(element: Element, value: string | null) {
+  if(element.namespaceURI !== "http://www.w3.org/1999/xhtml" || element.hasAttribute("is")) return true
+  const protectedClasses = element.localName === "body" ? [canvasClass, slidesClass, boardClass]
+    : layoutPrimitiveRoles.flatMap(role => layoutPrimitives[role][0] === element.localName ? [layoutPrimitives[role][1]] : [])
+  const next = new Set(value?.split(/\s+/))
+  return protectedClasses.every(name => element.classList.contains(name) === next.has(name))
+}
+
+/** Finds the active layout container for a live destination. */
+export function layoutContainerOf(element: Element | null): LayoutContainer | null {
+  if(!element) return null
+  if(element === element.ownerDocument.body) {
+    const mode = documentLayoutMode(element as HTMLElement)
+    return mode === "document" ? null : mode
+  }
+  const role = layoutPrimitive(element)
+  return role && layoutAllowsPrimitive(layoutContainerOf(element.parentElement), role) ? layoutContainer(role) : null
 }
 
 export function isBoardGroup<T extends ReadableNode>(node: T | null): node is T & (T extends Node ? HTMLElement : ReadableElement & {readonly namespaceURI: "http://www.w3.org/1999/xhtml"})
 export function isBoardGroup(node: Node | null): node is HTMLElement
 export function isBoardGroup(node: ReadableNode | null): node is ReadableElement {
   const element = node as ReadableElement | null
-  return Boolean(element && nativeLayoutElement(element, "section", "ww-board-group")
+  return Boolean(element && matchesPrimitive(element, "group")
     && element.parentElement === element.ownerDocument.body && documentLayoutMode(element.ownerDocument.body) === "board")
 }
 
@@ -138,7 +204,7 @@ export function isBoardColumn<T extends ReadableNode>(node: T | null): node is T
 export function isBoardColumn(node: Node | null): node is HTMLElement
 export function isBoardColumn(node: ReadableNode | null): node is ReadableElement {
   const element = node as ReadableElement | null
-  return Boolean(element && nativeLayoutElement(element, "section", "ww-board-column")
+  return Boolean(element && matchesPrimitive(element, "column")
     && (element.parentElement === element.ownerDocument.body || isBoardGroup(element.parentElement))
     && documentLayoutMode(element.ownerDocument.body) === "board")
 }
@@ -156,7 +222,7 @@ export function isBoardCard<T extends ReadableNode>(node: T | null): node is T &
 export function isBoardCard(node: Node | null): node is HTMLElement
 export function isBoardCard(node: ReadableNode | null): node is ReadableElement {
   const element = node as ReadableElement | null
-  return Boolean(element && nativeLayoutElement(element, "article", "ww-board-card") && isBoardColumn(element.parentElement))
+  return Boolean(element && matchesPrimitive(element, "card") && isBoardColumn(element.parentElement))
 }
 
 export function boardLayoutRole(node: ReadableNode | null): "column" | "card" | "group" | null {
@@ -294,8 +360,8 @@ export function isSlide<T extends ReadableNode>(node: T | null): node is T & (T 
 export function isSlide(node: Node | null): node is HTMLElement
 export function isSlide(node: ReadableNode | null): node is ReadableElement {
   const element = node as ReadableElement | null
-  return Boolean(element && nativeLayoutElement(element, "section", "ww-slide")
-    && element.parentElement && nativeLayoutElement(element.parentElement, "div", "ww-slides-viewport")
+  return Boolean(element && matchesPrimitive(element, "slide")
+    && element.parentElement && matchesPrimitive(element.parentElement, "viewport")
     && element.parentElement.parentElement === element.ownerDocument.body)
 }
 
@@ -306,9 +372,9 @@ export function slideLayoutRole(element: ReadableElement): "root" | "viewport" |
   if(!body || documentLayoutMode(body) !== "slides") return null
   if(element === body) return "root"
   if(isSlide(element)) return "slide"
-  if(element.parentElement === body && nativeLayoutElement(element, "div", "ww-slides-viewport")) return "viewport"
-  if(nativeLayoutElement(element, "nav", "ww-slides-navigation") && element.parentElement === body
-    || nativeLayoutElement(element, "nav", "ww-slide-directions") && isSlide(element.parentElement)) return "navigation"
+  if(element.parentElement === body && matchesPrimitive(element, "viewport")) return "viewport"
+  if(matchesPrimitive(element, "slideNavigation") && element.parentElement === body
+    || matchesPrimitive(element, "slideDirections") && isSlide(element.parentElement)) return "navigation"
   return null
 }
 
