@@ -223,6 +223,7 @@ export class AppRibbon extends EditingControls {
     aiDocumentToolHandler: {attribute: false},
     aiEditReviewHandler: {attribute: false},
     backendClient: {attribute: false},
+    aiBackendClient: {attribute: false},
     backendState: {type: String, attribute: "backend-state"},
     cloudSessionWarning: {type: String},
   }
@@ -1382,6 +1383,11 @@ export class AppRibbon extends EditingControls {
   private aiInstallProgress = ""
 
   backendClient: BackendClient | null = null
+  /**
+   * Embedded: a cloud service the page signed in to for its AI providers only (`<dom-editor>`'s
+   * `aiService`); the signed-in `backendClient` wins when there is one.
+   */
+  aiBackendClient: BackendClient | null = null
 
   backendState: "probing" | "connected" | "unavailable" = "probing"
   cloudSessionWarning = ""
@@ -2517,7 +2523,7 @@ export class AppRibbon extends EditingControls {
       catch { /* The reply remains available in browsers without popovers. */ }
     }
     if(changed.has("aiChatOpen")) this.dispatchEvent(new CustomEvent("ai-toolbox-change", {detail: {open: this.aiChatOpen}, bubbles: true, composed: true}))
-    if(changed.has("backendClient")) void this.connectAIBackend(this.backendClient)
+    if(changed.has("backendClient") || changed.has("aiBackendClient")) void this.connectAIBackend(this.backendClient ?? this.aiBackendClient)
     if(changed.has("previewActive") && changed.get("previewActive") !== undefined) {
       this.schedulePreviewTransitionEnd()
     }

@@ -224,7 +224,7 @@ describe("distribution reader runtime", () => {
   })
 
   it("uses the same Enter and Delete paths as authoring, with full descendant overrides", async () => {
-    const {context} = setup('<section><p id="restricted">Private</p><p id="text">Before</p></section>', ["edit", "delete"], [at("restricted", emptyDistributionConfig())])
+    const {context} = setup('<p id="restricted">Private</p><p id="text">Before</p>', ["edit", "delete"], [at("restricted", emptyDistributionConfig())])
     const paragraph = document.querySelector<HTMLParagraphElement>("#text")!
     await waitForReady(context, paragraph)
     $.move(paragraph.firstChild!, 3)
@@ -232,8 +232,8 @@ describe("distribution reader runtime", () => {
     const immediate = context.editor!.toHTML(true, false)
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     expect(context.editor!.toHTML(true, false)).toBe(immediate)
-    expect(document.querySelectorAll("section > p")).toHaveLength(3)
-    const last = document.querySelector("section")!.lastElementChild!
+    expect(document.querySelectorAll("body > p")).toHaveLength(3)
+    const last = Array.from(document.querySelectorAll("body > p")).at(-1)!
     context.editor!.features.selection.selectElement(last)
     last.dispatchEvent(new KeyboardEvent("keydown", {key: "Delete", bubbles: true, cancelable: true}))
     await new Promise<void>(resolve => setTimeout(resolve, 0))

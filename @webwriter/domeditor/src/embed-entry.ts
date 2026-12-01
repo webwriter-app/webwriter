@@ -20,10 +20,10 @@
  * frames stay on WebWriter's editor origin, and they serve the page only when
  * it is the edumix this deployment is configured for (frame-origins.ts).
  */
-import type {DomEditor, EmbeddedSave} from "./components/dom-editor"
+import type {DomEditor, EmbeddedAIService, EmbeddedSave} from "./components/dom-editor"
 import {embedFromApp} from "./frame-origins"
 
-export type {DomEditor, EmbeddedSave}
+export type {DomEditor, EmbeddedAIService, EmbeddedSave}
 
 /** WebWriter's own application: where this module, its settings and its frames come from. */
 const app = new URL(import.meta.env.BASE_URL, import.meta.url)

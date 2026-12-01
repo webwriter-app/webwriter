@@ -105,6 +105,15 @@ export function keepDistributionInstructionLast(element: Element) {
   if(node && node !== owner.lastChild) owner.append(node)
 }
 
+const distributionCommentPattern = new RegExp(`^\\?${distributionTarget}(?:\\s|\\?|$)`)
+
+/** Whether the element carries its own policy, as an instruction or as the
+ * comment HTML parses one into. Neither decodes nor validates the policy. */
+export function ownsDistributionInstruction(element: Element): boolean {
+  return Array.from(content(element).childNodes).some(node => isDistributionPI(node)
+    || node.nodeType === 8 && distributionCommentPattern.test((node as Comment).data))
+}
+
 export function isDistributionPI(node: Node | null): node is ProcessingInstruction {
   return node?.nodeType === 7 && (node as ProcessingInstruction).target === distributionTarget
 }

@@ -47,7 +47,8 @@ describe("shared sandbox bootstrap authorization", () => {
   })
 
   it("retains the hash across repeated preview preparation with fresh script nonces", () => {
-    let root = parse(editorFrameHTML('<article><!--keep--><p>Content</p></article>', editorOptions()))
+    // Generic wrappers such as <article> are flattened on load; a quote keeps its own.
+    let root = parse(editorFrameHTML('<blockquote><!--keep--><p>Content</p></blockquote>', editorOptions()))
     let previousNonce = bridgeNonce
     for(let pass = 0; pass < 3; pass++) {
       root = parse(previewFrameHTML(root, previewOptions()))
@@ -59,7 +60,7 @@ describe("shared sandbox bootstrap authorization", () => {
       expect(nonce).not.toBe(previousNonce)
       expect(nonce).not.toBe(bridgeNonce)
       expect(root.querySelector('meta[name="webwriter-preview-bridge"]')?.getAttribute("data-nonce")).toBe(bridgeNonce)
-      expect(root.querySelector("article")?.innerHTML).toBe("<!--keep--><p>Content</p>")
+      expect(root.querySelector("blockquote")?.innerHTML).toBe("<!--keep--><p>Content</p>")
       previousNonce = nonce
     }
   })

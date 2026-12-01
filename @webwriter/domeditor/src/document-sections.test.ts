@@ -2,6 +2,8 @@
 import {describe, expect, it} from "vitest"
 import {flattenDocumentSections} from "./document-sections"
 import {popupContentForToggle} from "./element-names"
+import {hydrateDistributionInstructions, localDistributionInstruction} from "./distribution-dom"
+import {emptyDistributionConfig, encodeDistributionConfig} from "./distribution.js"
 
 const body = (html: string) => new DOMParser().parseFromString(html, "text/html").body
 
@@ -57,6 +59,20 @@ describe("flattening document sections", () => {
     expect(template.innerHTML).toBe('<section class="ww-slide"><p>Slide</p></section>')
     flattenDocumentSections(template.content, body(""))
     expect(template.innerHTML).toBe("<p>Slide</p>")
+  })
+
+  it("keeps sections that carry their own reader policy, parsed or hydrated", () => {
+    const policy = `<?ww-distribute ${encodeDistributionConfig({...emptyDistributionConfig(), permissions: ["edit"]})}?>`
+    for(const hydrate of [false, true]) {
+      const root = body(`<div><section id="private"><p>Private</p>${policy}</section><article><p>Open</p></article></div>`)
+      if(hydrate) hydrateDistributionInstructions(root)
+      flattenDocumentSections(root)
+      const section = root.querySelector(":scope > section#private")!
+      expect(section.querySelector(":scope > p")?.textContent).toBe("Private")
+      expect(localDistributionInstruction(section)?.config.permissions).toEqual(["edit"])
+      expect(localDistributionInstruction(root)).toBeUndefined()
+      expect(root.querySelector("div, article")).toBeNull()
+    }
   })
 
   it("preserves popover targets, quotes, figures and opaque widget internals", () => {

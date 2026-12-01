@@ -38,10 +38,19 @@ Saving is WebWriter's Save (button or Ctrl/Cmd+S), or the page's own `await edit
 
 `editor.previewLocked = true` keeps a document the page opened with `showPreview()` to read only: there is no Preview button and no way back to editing.
 
+`editor.aiService = {url, token}` offers a cloud service's AI providers next to the user's own (`providers` in `cloud-service-contract.md`), such as Edumix's. `url` is the service's API base, which its `GET {url}/session` must name as `apiBaseUrl`; `token()` resolves to `{accessToken, expiresAt?}` (epoch ms) for the signed-in user. The editor calls it again a minute before the token expires and after the service answers 401; a rejection means nobody is signed in, and the service's providers go. The connection serves only the AI: the cloud button, documents and storage stay as the page has them. Set it to `null` when the user signs out.
+
+```js
+editor.aiService = {
+  url: "https://edumix.example/webwriter/api",
+  token: async () => (await fetch("/webwriter/api/token", {method: "POST"})).json(),
+}
+```
+
 ## What embedded mode changes
 
 - No document from the page's address (`?open=`, `?example=`, live sessions), no sign-in to a cloud service, no rewriting of the address.
-- So there are no AI providers from a cloud service either (`providers` in `cloud-service-contract.md`): the AI uses only providers the user sets up with their own key in Settings → AI, and those, keys included, are saved in the page's origin, since the editor's UI runs in the page.
+- So a cloud service's AI providers come only through `aiService` (above). Providers the user sets up with their own key in Settings → AI are saved, keys included, in the page's origin, since the editor's UI runs in the page.
 - No `beforeunload` prompt: the page decides what happens to unsaved changes (`dirty-change`).
 - No document recovery, recovered live replays or local packages (those live in WebWriter's own origin and its service worker).
 - Keyboard shortcuts only for keys pressed inside the element.

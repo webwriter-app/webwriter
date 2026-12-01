@@ -18,7 +18,8 @@ const fullscreen = (element: Element | null) => {
 const settle = async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve)) }
 
 beforeEach(() => {
-  document.body.innerHTML = '<section id="fullscreen"><section id="nested"><p>Keep this text</p></section></section><p>Outside</p>'
+  // Nested quotes, since the editor flattens generic <section> wrappers on load.
+  document.body.innerHTML = '<blockquote id="fullscreen"><blockquote id="nested"><p>Keep this text</p></blockquote></blockquote><p>Outside</p>'
   document.getSelection()?.removeAllRanges()
   fullscreenElement = null
   previousFullscreen = Object.getOwnPropertyDescriptor(document, "fullscreenElement")

@@ -401,6 +401,17 @@ type LiveSessionIdentity = {
 /** Embedded (embed-entry.ts): how the host page saves the document. Resolves once saved, rejects with why not. */
 export type EmbeddedSave = (document: {content: string, format: FileFormat}) => Promise<void>
 
+/**
+ * Embedded (embed-entry.ts): a cloud service whose AI providers the editor offers next to the
+ * user's own, such as Edumix's. `url` is the service's API base (its `/session` must name the
+ * same); `token` hands over a bearer token for the signed-in user — called again before the
+ * token expires and after the service turns one down. A rejection means nobody is signed in.
+ */
+export type EmbeddedAIService = {
+  url: string
+  token: () => Promise<{accessToken: string, expiresAt?: number}>
+}
+
 /** The iframe-backed editor element. The iframe gets its own document and
  * runs the editor module there, keeping editor styles, selection and DOM
  * mutations isolated from the host document. */
@@ -409,6 +420,8 @@ export class DomEditor extends LitElement {
     embedded: {type: Boolean, reflect: true},
     closeLabel: {type: String, attribute: "close-label"},
     previewLocked: {type: Boolean, attribute: "preview-locked"},
+    aiService: {attribute: false},
+    embeddedAIClient: {attribute: false, state: true},
     selectionPath: {attribute: false, state: true},
     unavailableInsertions: {state: true},
     documentRootHovered: {state: true},
@@ -776,6 +789,15 @@ export class DomEditor extends LitElement {
    * `showPreview`), so there is no Preview button and no way back to editing.
    */
   previewLocked = false
+  /**
+   * Embedded: the page's AI service (`EmbeddedAIService`). The editor signs in to it with the
+   * tokens it hands over, only to offer its AI providers; documents and sign-in stay the page's.
+   */
+  aiService: EmbeddedAIService | null = null
+  /** Embedded: the connection to `aiService`, for the AI providers only. */
+  private embeddedAIClient: BackendClient | null = null
+  private embeddedAISequence = 0
+  private embeddedAIRenewal: ReturnType<typeof setTimeout> | undefined
   /** Embedded: the first editor frame waits for the host's document. */
   private embeddedStartup: {ready: Promise<void>, start: () => void} | null = null
   private documentLayoutsDismissed = false
@@ -2251,6 +2273,60 @@ export class DomEditor extends LitElement {
       persistAppSettings(this.settings)
     }
     catch { /* Discovery must not interrupt the selected provider. */ }
+  }
+
+  /**
+   * Embedded: signs in to the page's AI service (`aiService`) with the token it hands over. The
+   * connection serves the ribbon's AI providers only (`aiBackendClient`); the cloud button,
+   * documents and storage stay as the page has them. Without a service, or once it fails, the
+   * service's providers go.
+   */
+  private async connectEmbeddedAIService() {
+    const sequence = ++this.embeddedAISequence
+    clearTimeout(this.embeddedAIRenewal)
+    const service = this.embedded ? this.aiService : null
+    if(!service) {
+      this.embeddedAIClient = null
+      return
+    }
+    try {
+      const first = await service.token()
+      if(sequence !== this.embeddedAISequence) return
+      const {session} = await connectCloudService({id: "embedded-ai-service", type: "url", url: service.url, username: "",
+        accessToken: first.accessToken, ...(first.expiresAt ? {expiresAt: first.expiresAt} : {})})
+      if(sequence !== this.embeddedAISequence) return
+      const client: BackendClient = new BackendClient(session, undefined, first.accessToken,
+        () => void this.renewEmbeddedAIToken(client, sequence))
+      this.embeddedAIClient = client
+      this.scheduleEmbeddedAIRenewal(client, sequence, first.expiresAt)
+    }
+    catch(error) {
+      if(sequence !== this.embeddedAISequence) return
+      this.embeddedAIClient = null
+      console.warn("WebWriter: the page's AI service is not available.", error)
+    }
+  }
+
+  /** Embedded: a fresh token from the page for the same connection; none (signed out) drops it. */
+  private async renewEmbeddedAIToken(client: BackendClient, sequence: number) {
+    if(sequence !== this.embeddedAISequence || !this.aiService) return
+    try {
+      const next = await this.aiService.token()
+      if(sequence !== this.embeddedAISequence) return
+      client.setAccessToken(next.accessToken)
+      this.scheduleEmbeddedAIRenewal(client, sequence, next.expiresAt)
+    }
+    catch {
+      if(sequence === this.embeddedAISequence) this.embeddedAIClient = null
+    }
+  }
+
+  /** Embedded: renews the page's token a minute before it expires. */
+  private scheduleEmbeddedAIRenewal(client: BackendClient, sequence: number, expiresAt?: number) {
+    clearTimeout(this.embeddedAIRenewal)
+    if(!expiresAt) return
+    this.embeddedAIRenewal = setTimeout(() => void this.renewEmbeddedAIToken(client, sequence),
+      Math.max(0, expiresAt - Date.now() - 60_000))
   }
 
   private loginToBackend = async (apiBaseUrl?: unknown, discoverAdditional = false) => {
@@ -8379,6 +8455,7 @@ export class DomEditor extends LitElement {
 
   protected updated(changed: PropertyValues) {
     super.updated(changed)
+    if(changed.has("aiService") || changed.has("embedded")) void this.connectEmbeddedAIService()
     if(this.embedded && changed.has("fileDirty")) {
       this.dispatchEvent(new CustomEvent<{dirty: boolean}>("dirty-change", {detail: {dirty: this.fileDirty}}))
     }
@@ -10052,6 +10129,8 @@ export class DomEditor extends LitElement {
   }
 
   disconnectedCallback() {
+    this.embeddedAISequence++
+    clearTimeout(this.embeddedAIRenewal)
     this.ownerDocument.removeEventListener("fullscreenchange", this.handleFullscreenChange)
     this.clearFullscreenControls()
     this.removeEventListener("focusin", this.handleHostInputFocus)
@@ -10459,6 +10538,7 @@ export class DomEditor extends LitElement {
           .editingSnippetId=${this.editingSnippetId}
           @ribbon-label-change=${this.handleSnippetNameChange}
           .backendClient=${this.backendClient}
+          .aiBackendClient=${this.embeddedAIClient}
           .backendState=${this.backendState}
           .cloudSessionWarning=${this.cloudSessionWarning}
           .aiDocumentToolHandler=${this.handleAIDocumentTool}
