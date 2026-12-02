@@ -249,6 +249,30 @@ describe("shared UI anchor positioning", () => {
     expect(sheets()).toEqual(initialSheets)
   })
 
+  it("releases a binding when its target is removed", async () => {
+    document.body.innerHTML = "<button></button><div></div>"
+    const control = document.querySelector("button")!
+    const target = document.querySelector("div")!
+    const initialSheets = sheets()
+    const ui = positioner()
+    ui.bind(control, target)
+    ui.refresh()
+    const css = source(sheets().at(-1)!)
+    const index = anchorIndex(css)!
+    expect(presentationStateElements(document, `anchor-control-${index}`)).toContain(control)
+    expect(presentationStateElements(document, `anchor-target-${index}`)).toContain(target)
+
+    target.remove()
+    await Promise.resolve()
+    ui.refresh()
+
+    expect(presentationStateElements(document, `anchor-control-${index}`)).toEqual([])
+    expect(presentationStateElements(document, `anchor-target-${index}`)).toEqual([])
+    expect(control.className).toBe("")
+    expect(target.className).toBe("")
+    expect(sheets()).toEqual(initialSheets)
+  })
+
   it("forwards shadow target parts through nested hosts and restores authored tokens", () => {
     document.body.innerHTML = '<button></button><x-outer exportparts="outer:renamed"></x-outer>'
     const outerHost = document.querySelector("x-outer")!

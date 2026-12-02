@@ -1,4 +1,4 @@
-import {deleteDocumentRecovery, listDocumentBlobAssets, listDocumentRecoveries, readDocumentBlobAssets, readDocumentRecovery, readDocumentRecoverySnapshot, writeDocumentBlobAssets, writeDocumentRecovery} from "../src/document-recovery"
+import {deleteDocumentRecovery, listDocumentBlobAssets, listDocumentRecoveries, markDocumentRecoveryDiscarded, readDocumentBlobAssets, readDocumentRecovery, readDocumentRecoverySnapshot, writeDocumentBlobAssets, writeDocumentRecovery} from "../src/document-recovery"
 
 async function seedLegacyRecoveries(id: string, html: string) {
   return new Promise<boolean>((resolve, reject) => {
@@ -31,6 +31,7 @@ export async function checkDocumentRecovery() {
   const first = {id, documentKey: "source:local:" + id, title: "First recovery", updatedAt: 1}
   const second = {id: id + "-second", documentKey: "source:local:" + id + "-second", title: "Second recovery", updatedAt: 2}
   const replacement = {...first, id: id + "-replacement", updatedAt: 4}
+  const discarded = {...first, id: id + "-discarded", title: "Discarded recovery"}
   const image = "data:image/png;base64,AQID"
   const audio = "data:audio/mpeg;base64,BAUG"
   const video = "data:video/mp4;base64,BwgJ"
@@ -46,6 +47,12 @@ export async function checkDocumentRecovery() {
       if(adopted?.replacedIds.join(",") !== id + "-latest") throw new Error("A known document source did not replace its legacy checkpoint")
       await deleteDocumentRecovery(replacement.id)
     }
+    const pending = writeDocumentRecovery(discarded, "<p>Pending checkpoint</p>")
+    markDocumentRecoveryDiscarded(discarded.id)
+    if(await pending !== null || (await listDocumentRecoveries()).some(record => record.id === discarded.id)) {
+      throw new Error("A discarded pending checkpoint recreated a recovery draft")
+    }
+
     await writeDocumentRecovery(first, html)
     await writeDocumentRecovery(second, html)
     const metadata = (await listDocumentRecoveries()).filter(item => item.id === first.id || item.id === second.id)
@@ -88,7 +95,7 @@ export async function checkDocumentRecovery() {
     await checkBinaryRecovery(id)
   }
   finally {
-    await Promise.all([first.id, second.id, replacement.id, ...(seeded ? [id + "-old", id + "-latest", id + "-unidentified"] : [])]
+    await Promise.all([first.id, second.id, replacement.id, discarded.id, ...(seeded ? [id + "-old", id + "-latest", id + "-unidentified"] : [])]
       .map(draftId => deleteDocumentRecovery(draftId)))
   }
 }

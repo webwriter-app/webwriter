@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import {afterEach, describe, expect, it, vi} from "vitest"
-import {createURLDigestMemo, deleteDocumentRecovery, listDocumentRecoveries, readDocumentRecovery, writeDocumentRecovery} from "./document-recovery"
+import {createURLDigestMemo, deleteDocumentRecovery, discardedDocumentRecoveryIds, listDocumentRecoveries,
+  markDocumentRecoveryDiscarded, readDocumentRecovery, writeDocumentRecovery} from "./document-recovery"
 
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  localStorage.clear()
 })
 
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
@@ -75,6 +77,29 @@ describe("inline media digest memo", () => {
 })
 
 describe("document recovery storage", () => {
+  it("refuses to reopen a discarded draft before opening IndexedDB", async () => {
+    const open = vi.fn()
+    vi.stubGlobal("indexedDB", {open})
+    localStorage.setItem("other-application-state", "1")
+    markDocumentRecoveryDiscarded("draft")
+
+    expect(discardedDocumentRecoveryIds()).toEqual(new Set(["draft"]))
+    await expect(readDocumentRecovery("draft")).rejects.toThrow("Document recovery was discarded")
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it("closes a recovery database that opens after an upgrade was blocked", async () => {
+    const close = vi.fn()
+    const request: {result: {close: () => void}, onblocked?: () => void, onsuccess?: () => void} = {result: {close}}
+    vi.stubGlobal("indexedDB", {open: () => request})
+
+    const recoveries = listDocumentRecoveries()
+    request.onblocked!()
+    await expect(recoveries).rejects.toThrow("Document recovery storage is blocked")
+    request.onsuccess!()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   it("requires IndexedDB instead of reporting a write as saved when unavailable", async() => {
     vi.stubGlobal("indexedDB", undefined)
     const record = {id: "draft", title: "Draft", updatedAt: 1}

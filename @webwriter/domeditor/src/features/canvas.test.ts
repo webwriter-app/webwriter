@@ -129,7 +129,7 @@ describe("canvas document layout", () => {
     expect(saved).not.toMatch(/part="canvas-starting-view"|◆/)
   })
 
-  it("moves the starting view frame with live panning and saves moves and resizes as separate undoable edits", async () => {
+  it("moves and resizes the starting view with undo and cancels stale gestures", async () => {
     editor.options.loadCanvasSnapdom = () => vi.fn(async () => ({toPng: async () => ({src: "data:image/png,preview"})})) as unknown as typeof import("@zumer/snapdom").snapdom
     document.body.innerHTML = "<p>Keep</p>"
     const canvas = editor.features.canvas
@@ -198,6 +198,19 @@ describe("canvas document layout", () => {
     pointer("pointerup", 27, 24, corner)
     expect([frame.style.left, frame.style.top, frame.style.width, frame.style.height]).toEqual(["100px", "80px", "430px", "260px"])
     editor.doc.undo()
+    expect(frame.getAttribute("style")).toBe(original)
+
+    pointer("pointerdown", 20, 20)
+    pointer("pointermove", 22, 23)
+    vi.spyOn(edge, "hasPointerCapture").mockReturnValue(true)
+    const release = vi.spyOn(edge, "releasePointerCapture").mockImplementation(() => {})
+    const replacement = frame.cloneNode() as HTMLDivElement
+    replacement.style.left = "170px"
+    frame.replaceWith(replacement)
+    pointer("pointermove", 28, 29)
+    pointer("pointerup", 28, 29)
+    expect(release).toHaveBeenCalledWith(1)
+    expect(replacement.style.left).toBe("170px")
     expect(frame.getAttribute("style")).toBe(original)
     canvas.disable()
     expect(outline.isConnected).toBe(false)

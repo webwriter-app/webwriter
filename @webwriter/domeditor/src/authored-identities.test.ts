@@ -48,6 +48,49 @@ describe("authored element identities", () => {
     expect(template.content.querySelector("use")?.getAttribute("href")).toBe(`#${copiedShape.id}`)
   })
 
+  it("preserves an SVG subtree's authored IDs when replacing that subtree", () => {
+    document.body.innerHTML = '<svg id="graphic"><path id="shape" d="old"/><use href="#shape"/></svg>'
+    const original = document.querySelector("svg")!
+    const replacement = original.cloneNode(true) as SVGSVGElement
+    replacement.querySelector("path")!.setAttribute("d", "new")
+
+    remapPastedAuthoredIds(replacement, document, original)
+    original.replaceWith(replacement)
+
+    expect(replacement.id).toBe("graphic")
+    expect(replacement.querySelector("path")?.id).toBe("shape")
+    expect(replacement.querySelector("use")?.getAttribute("href")).toBe("#shape")
+    expect(document.querySelectorAll("#graphic")).toHaveLength(1)
+  })
+
+  it("rewrites references inside a target when its ID collides with an outside ID", () => {
+    document.body.innerHTML = '<dialog id="shared"></dialog><button aria-controls="shared">Open</button><svg id="shared"><use href="#shared"/></svg>'
+    const dialog = document.querySelector("dialog")!
+    const control = document.querySelector("button")!
+    const graphic = document.querySelector("svg")!
+
+    ensureAuthoredElementIds(graphic)
+
+    expect(dialog.id).toBe("shared")
+    expect(control.getAttribute("aria-controls")).toBe("shared")
+    expect(graphic.id).not.toBe("shared")
+    expect(graphic.querySelector("use")?.getAttribute("href")).toBe(`#${graphic.id}`)
+  })
+
+  it("preserves references inside a widget while repairing a duplicate figure ID", () => {
+    document.body.innerHTML = '<dialog id="shared"></dialog><figure id="shared">'
+      + '<lesson-widget aria-describedby="shared"><button type="button" aria-controls="shared">Open</button></lesson-widget>'
+      + '<figcaption aria-labelledby="shared">Caption</figcaption></figure>'
+    const figure = document.querySelector("figure")!
+
+    ensureAuthoredElementIds(figure)
+
+    expect(figure.id).not.toBe("shared")
+    expect(figure.querySelector("figcaption")?.getAttribute("aria-labelledby")).toBe(figure.id)
+    expect(figure.querySelector("lesson-widget")?.getAttribute("aria-describedby")).toBe(figure.id)
+    expect(figure.querySelector("button")?.getAttribute("aria-controls")).toBe("shared")
+  })
+
   it("rebases copied signal links only for declared effect attributes and sources in the fragment", () => {
     customElements.define("copy-effect-target", class extends HTMLElement {
       static effects = {effect: {connect() {}}, secondary: {connect() {}}}

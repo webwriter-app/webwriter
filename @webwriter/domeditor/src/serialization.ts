@@ -1,6 +1,6 @@
 import appIconSource from "../static-assets/assets/app-icon-transparent.svg?raw"
 import canvasSnapdomSource from "virtual:canvas-snapdom-source"
-import {attributionAttributes} from "./attribution.js"
+import {attributionSelector} from "./attribution.js"
 import listMarkerStyleSource from "./document-list-markers.css?raw"
 import referenceFormatterSource from "virtual:reference-formatter-source"
 import {collectReferences} from "./document-viewer.js"
@@ -98,7 +98,7 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     script.textContent = readerRuntimeSources.figure.replace(/<\/script/gi, "<\\/script")
     head.append(script)
   }
-  if(body.querySelector(Object.values(attributionAttributes).map(name => `[${name}]`).join(","))) {
+  if(body.querySelector(attributionSelector)) {
     const script = owner.createElement("script")
     script.id = "webwriter-attribution-reader"
     script.type = "module"

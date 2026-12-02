@@ -162,18 +162,22 @@ export default defineConfig(({mode}) => {
       include: ["onnxruntime-web/wasm", "axe-core"],
     },
     test: {
-      exclude: [...configDefaults.exclude, "**/dist/**"],
+      // Hidden tooling directories can contain complete worktrees with stale tests.
+      exclude: [...configDefaults.exclude, "**/dist/**", "**/.*/**"],
       coverage: {
         provider: "v8",
-        include: ["src/**/*.ts"],
-        exclude: ["src/**/*.test.ts", "src/**/*.d.ts"],
+        include: ["src/**/*.{js,ts}"],
+        exclude: ["src/**/*.{test,spec,test-utils}.{js,ts}", "src/**/*.d.ts"],
+        reportOnFailure: true,
         reporter: ["text", "html", "json", "json-summary"],
         reportsDirectory: "./coverage",
         thresholds: {
-          statements: 87.18,
-          branches: 81.75,
-          functions: 89.5,
-          lines: 90.85,
+          "src/**/*.ts": {
+            statements: 87.18,
+            branches: 81.75,
+            functions: 89.5,
+            lines: 90.85,
+          },
         },
       },
       execArgv: ["--max-old-space-size=8192"],

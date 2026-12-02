@@ -1,10 +1,10 @@
 import {clearPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
-import {$, atomicEditingContainer, clearEditorMarkerClasses, createAnchorPositioner, createStylesheet, isAppendixInteraction, isCaretAtBoundary, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, setPart} from "../utility"
+import {$, atomicEditingContainer, clearEditorMarkerClasses, createAnchorPositioner, createStylesheet, isAppendixInteraction, isCaretAtBoundary, isFormControlInteraction, isWidgetShadowInteraction, setPart} from "../utility"
 import {getDocumentRoot} from "../document-template"
 import {boardClass, boardColumns, boardColumnSelector, boardStyles, createLayoutPrimitive, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup} from "../document-layout"
-import {flattenDocumentSections} from "../document-sections"
-import {attributionAttributes} from "../attribution.js"
+import {flattenDocumentSections, retainsDocumentSection} from "../document-sections"
+import {attributionSelector} from "../attribution.js"
 import {isAuthoredMutation} from "../editor-artifacts"
 
 /** Authored sections and articles own the board; editing controls stay in the appendix. */
@@ -122,9 +122,14 @@ export class BoardFeature extends EditorFeature {
   }
   /** The content that remains when the board layout is removed. */
   documentContent() {
-    const content = (node: Node): Node[] => (isBoardGroup(node) || isBoardColumn(node) || isBoardCard(node)) && !node.hasAttribute("popover")
+    const content = (node: Node): Node[] => (isBoardGroup(node) || isBoardColumn(node) || isBoardCard(node)) && !retainsDocumentSection(node)
       ? Array.from(node.childNodes).flatMap(content) : [node]
     return Array.from(document.body.childNodes).flatMap(content)
+  }
+  private releaseRetainedWrapper(element: HTMLElement, layoutClass: string) {
+    if(!retainsDocumentSection(element)) return
+    element.classList.remove(layoutClass)
+    if(!element.classList.length) element.removeAttribute("class")
   }
   exitConversionReason() {
     return this.conversionState().exitReason
@@ -134,9 +139,8 @@ export class BoardFeature extends EditorFeature {
     this.noteMutations(this.observer?.takeRecords() ?? [])
     if(this.observer && this.conversionStateCache) return this.conversionStateCache
     const content = this.documentContent()
-    const selector = Object.values(attributionAttributes).map(name => `[${name}]`).join(",")
     const exitReason = content.some(node => node instanceof Element
-      && Number(node.matches(selector)) + node.querySelectorAll(selector).length > 1)
+      && Number(node.matches(attributionSelector)) + node.querySelectorAll(attributionSelector).length > 1)
       ? "Remove overlapping board attributions before changing layouts." : null
     return this.conversionStateCache = {exitReason, canvasCanConvert: this.editor.features.canvas.canConvertContent(content)}
   }
@@ -162,11 +166,14 @@ export class BoardFeature extends EditorFeature {
           for(const heading of column.querySelectorAll(":scope > h2")) {
             if(this.emptyHeading(heading)) heading.remove()
           }
+          for(const card of this.cards(column)) this.releaseRetainedWrapper(card, "ww-board-card")
+          this.releaseRetainedWrapper(column, "ww-board-column")
         }
         for(const group of groups) {
           for(const heading of group.querySelectorAll(":scope > h2")) {
             if(this.emptyHeading(heading)) heading.remove()
           }
+          this.releaseRetainedWrapper(group, "ww-board-group")
         }
         document.body.classList.remove(boardClass)
         if(!document.body.classList.length) document.body.removeAttribute("class")

@@ -1845,13 +1845,6 @@ export class DomEditor extends LitElement {
     return value && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value) ? value : null
   }
 
-  private liveSessionShareLink(sessionId: string, token: string) {
-    const url = new URL(location.href)
-    url.searchParams.set(liveSessionParameter, sessionId)
-    url.searchParams.set(liveSessionTokenParameter, token)
-    return liveLearnerURL(url, editorFrameOrigin(), import.meta.env.BASE_URL, this.backendSession?.collaborationUrl).href
-  }
-
   private learnerIdentity(sessionId: string): LiveSessionIdentity {
     return liveSessionLearnerIdentity(sessionId, this.username)
   }

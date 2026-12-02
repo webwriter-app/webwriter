@@ -1,4 +1,5 @@
 export const attributionAttributes: Readonly<Record<"name" | "year" | "license" | "contact" | "type", string>>
+export const attributionSelector: string
 export type AttributionValues = Record<keyof typeof attributionAttributes, string>
 export interface AttributionController {
   element: HTMLElement

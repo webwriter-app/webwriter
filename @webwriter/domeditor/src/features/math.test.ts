@@ -1044,7 +1044,7 @@ describe("DOM MathML editing", () => {
     }
   })
 
-  it.each(["p", "section", "td", "body"].flatMap(tag =>
+  it.each(["p", "blockquote", "td", "body"].flatMap(tag =>
     ["inline", "block"].flatMap(display =>
       ["only", "first", "last", "middle", "adjacent", "whitespace"].map(surroundings => ({tag, display, surroundings}))
     )
@@ -1331,21 +1331,21 @@ describe("DOM MathML editing", () => {
   it.each(["element", "capture"] as const)("replaces a %s-selected element with an editable block formula", selection => {
     for(const tag of ["p", "img", "opaque-widget"]) {
       const html = tag === "img" ? '<img src="original.png">' : `<${tag}>original</${tag}>`
-      document.body.innerHTML = `<section><p>before</p><!--keep-->${html}<p>after</p></section>`
-      const section = document.querySelector("section")!
-      const target = section.children[1]
-      const before = section.firstChild, comment = before!.nextSibling, after = section.lastChild
+      document.body.innerHTML = `<blockquote><p>before</p><!--keep-->${html}<p>after</p></blockquote>`
+      const quote = document.querySelector("blockquote")!
+      const target = quote.children[1]
+      const before = quote.firstChild, comment = before!.nextSibling, after = quote.lastChild
       if(selection === "capture") editor.features.selection.captureElement(target)
       else editor.features.selection.selectElement(target)
       expect(editor.features.math.actions.insertMath({type: "insertMath"})).toBe(true)
-      const math = section.children[1]
+      const math = quote.children[1]
       expect(math.localName).toBe("math")
       expect(math.namespaceURI).toBe(MATH_NAMESPACE)
       expect(math.getAttribute("display")).toBe("block")
       expect(target.isConnected).toBe(false)
-      expect(section.firstChild).toBe(before)
+      expect(quote.firstChild).toBe(before)
       expect(before!.nextSibling).toBe(comment)
-      expect(section.lastChild).toBe(after)
+      expect(quote.lastChild).toBe(after)
       expect(target.className).not.toContain("◆")
       expect(editor.features.selection.captureSelectedElement).toBe(math)
       expect(command("text:x")).toBe(true)

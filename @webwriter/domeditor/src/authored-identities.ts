@@ -62,10 +62,9 @@ function needsAuthoredId(element: Element) {
   if(element.namespaceURI === "http://www.w3.org/2000/svg") return element.localName === "svg" || isSVGContentElement(element)
   if(element.namespaceURI !== "http://www.w3.org/1999/xhtml" || isWidgetBoundary(element)) return false
   if(element.localName === "dialog" || element.hasAttribute("popover")) return true
-  if(element.localName === "figure" && !element.hasAttribute("is")) {
+  if(element.localName === "figure") {
     const children = Array.from(element.children)
-    return children.filter(child => child.localName === "figcaption").length === 1
-      && children.filter(child => child.localName !== "figcaption").length === 1
+    return children.length === 2 && children.filter(child => child.localName === "figcaption").length === 1
       && !Array.from(element.childNodes).some(node => node.nodeType === 3 && node.textContent?.trim())
   }
   return false
@@ -162,7 +161,7 @@ export function ensureAuthoredElementIds(root: ParentNode) {
       // Repair references contained in the same target subtree; external references
       // to a duplicated ID remain bound to the first authored occurrence.
       const replacements = new Map([[oldId, id]])
-      for(const descendant of [element, ...element.querySelectorAll("*")]) rewriteReferences(descendant, replacements)
+      for(const descendant of elementsIn(element)) if(!inWidget(descendant)) rewriteReferences(descendant, replacements)
     }
   }
 }

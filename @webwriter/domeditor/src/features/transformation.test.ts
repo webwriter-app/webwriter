@@ -185,9 +185,9 @@ it("anchors ordinary flow frames and retains measured geometry during transforma
 })
 
 it.each(["left", "right"])("connects a %s float to the opposite edge of its live flow anchor", async side => {
-  document.body.innerHTML = `<main><p id="before">Before</p><aside style="float:${side}">Selected float</aside>
-    <!-- Keep this comment --><aside class="ww-float-left">Another float</aside><p id="after">After</p></main>`
-  const target = document.querySelector("aside")!
+  document.body.innerHTML = `<blockquote><p id="before">Before</p><blockquote style="float:${side}">Selected float</blockquote>
+    <!-- Keep this comment --><blockquote class="ww-float-left">Another float</blockquote><p id="after">After</p></blockquote>`
+  const target = document.querySelector<HTMLQuoteElement>("blockquote blockquote")!
   const before = document.querySelector<HTMLElement>("#before")!
   const after = document.querySelector<HTMLElement>("#after")!
   const floatLeft = side === "left" ? 40 : 710
@@ -212,8 +212,8 @@ it.each(["left", "right"])("connects a %s float to the opposite edge of its live
 })
 
 it("refreshes a pinned float's anchor on scroll and hides it when the float collapses into flow", () => {
-  document.body.innerHTML = '<aside class="ww-float-left" style="position:sticky">Float</aside><p>Prose</p>'
-  const target = document.querySelector("aside")!
+  document.body.innerHTML = '<blockquote class="ww-float-left" style="position:sticky">Float</blockquote><p>Prose</p>'
+  const target = document.querySelector("blockquote")!
   const prose = document.querySelector("p")!
   mockRect(target, {left: 25, top: 16})
   mockRect(prose, {left: 150, top: 120, width: 500})
@@ -229,8 +229,8 @@ it("refreshes a pinned float's anchor on scroll and hides it when the float coll
 })
 
 it("switches an idle selection between anchored and masked outlines as a sticky float overlaps it", () => {
-  document.body.innerHTML = '<aside style="float:left;position:sticky">Pinned</aside><p>Selected</p>'
-  const pin = document.querySelector("aside")!
+  document.body.innerHTML = '<blockquote style="float:left;position:sticky">Pinned</blockquote><p>Selected</p>'
+  const pin = document.querySelector("blockquote")!
   const target = document.querySelector("p")!
   mockRect(target, {left: 0, top: 240, width: 400, height: 150})
   vi.spyOn(pin, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 16, 100, 120))
@@ -1807,7 +1807,7 @@ describe("selection-owned transformation", () => {
   it.each(["p", "demo-widget", "svg"])("element-selects a %s with the Move affordance without moving it", async tag => {
     const target = tag === "svg" ? append(document.createElementNS("http://www.w3.org/2000/svg", "svg")) : targetElement(tag)
     target.innerHTML = tag === "svg" ? '<g><circle r="5"/></g><!--keep-->' : "before<!--keep--><b>target</b><i>after</i>"
-    const section = document.createElement("section")
+    const section = document.createElement("blockquote")
     target.replaceWith(section)
     section.append(target)
     const children = Array.from(target.childNodes)
@@ -1974,7 +1974,7 @@ describe("selection-owned transformation", () => {
     const target = targetElement("demo-widget")
     target.innerHTML = "before<!--keep--><b>target</b><i>after</i>"
     const children = Array.from(target.childNodes)
-    const section = document.createElement("section")
+    const section = document.createElement("blockquote")
     target.replaceWith(section)
     section.append(target)
     mockRect(target)
@@ -2099,8 +2099,8 @@ describe("selection-owned transformation", () => {
     })
 
     function item() {
-      document.body.innerHTML = "<article><p>Hello <em>world</em></p><p></p><hr><table><tr><td>A</td><td>B</td></tr></table><ul></ul><demo-widget></demo-widget></article>"
-      const article = document.querySelector("article")!
+      document.body.innerHTML = "<blockquote><p>Hello <em>world</em></p><p></p><hr><table><tr><td>A</td><td>B</td></tr></table><ul></ul><demo-widget></demo-widget></blockquote>"
+      const article = document.querySelector("blockquote")!
       expect(editor.setDocumentLayout(mode, "document")).toBe(true)
       // These rect mocks model unscaled CSS pixels. Zoom has separate coverage.
       if(mode === "slides") editor.features.slides.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
@@ -2555,7 +2555,7 @@ describe("transform controls and geometry", () => {
     })
 
     it("falls back to offset dimensions for a rect scaled by an ancestor", () => {
-      const ancestor = document.createElement("section")
+      const ancestor = document.createElement("blockquote")
       ancestor.style.transform = "scale(2)"
       const target = document.createElement("demo-widget")
       target.style.width = "100%"
@@ -2613,7 +2613,7 @@ describe("transform controls and geometry", () => {
     }
 
     const setup = (height: number, floatSide: "left" | "right" = "right") => {
-      const float = document.createElement("aside")
+      const float = document.createElement("blockquote")
       float.style.float = floatSide
       float.style.margin = "5px"
       document.body.append(float)
@@ -2740,7 +2740,7 @@ describe("transform controls and geometry", () => {
   }
 
   it.each(["absolute", "fixed"])("places the %s anchor at the positioning ancestor's top-left corner", position => {
-    const ancestor = append(document.createElement("section"))
+    const ancestor = append(document.createElement("blockquote"))
     ancestor.style.cssText = "position: relative; display: block; transform: scale(2)"
     mockRect(ancestor, {left: 30, top: 40})
     const wrapper = ancestor.appendChild(document.createElement("span"))
@@ -2772,7 +2772,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("updates the anchor when the positioning ancestor moves or is replaced", () => {
-    const ancestor = append(document.createElement("section"))
+    const ancestor = append(document.createElement("blockquote"))
     ancestor.style.position = "relative"
     mockRect(ancestor, {left: 30, top: 40})
     const target = ancestor.appendChild(document.createElement("p"))
@@ -2785,7 +2785,7 @@ describe("transform controls and geometry", () => {
     feature.updateInfo()
     expectAnchorAt(30, 20)
 
-    const replacement = append(document.createElement("section"))
+    const replacement = append(document.createElement("blockquote"))
     replacement.style.position = "relative"
     mockRect(replacement, {left: 70, top: 80})
     replacement.append(target)
@@ -2931,7 +2931,7 @@ describe("transform controls and geometry", () => {
   it.each(["resize", "rotate"] as const)("groups a paused %s gesture into one exact undo item", async mode => {
     if(mode === "rotate") document.body.classList.add("ww-canvas")
     const target = targetElement("demo-widget")
-    const sibling = targetElement("aside")
+    const sibling = targetElement("blockquote")
     sibling.setAttribute("data-neighbor", "keep")
     Object.assign(target.style, {position: "absolute", width: "100px", height: "50px", left: "0px", top: "0px"})
     mockRect(target)
@@ -3063,7 +3063,7 @@ describe("transform controls and geometry", () => {
   it.each(["canvas", "slides"])("preserves explicit %s layers throughout dragging and subsequent move starts", mode => {
     document.body.replaceChildren()
     document.body.className = `ww-${mode}`
-    const first = targetElement(), second = targetElement("section")
+    const first = targetElement(), second = targetElement("blockquote")
     if(mode === "slides") {
       const viewport = document.createElement("div"), slide = document.createElement("section")
       viewport.className = "ww-slides-viewport"; slide.className = "ww-slide"
@@ -3280,7 +3280,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("keeps the iframe transformation frame at the same size across website zoom levels", () => {
-    document.body.innerHTML = '<section style="scale: 1.5"><iframe title="Activity" style="width: 320px; height: 180px; box-sizing: border-box"></iframe></section>'
+    document.body.innerHTML = '<blockquote style="scale: 1.5"><iframe title="Activity" style="width: 320px; height: 180px; box-sizing: border-box"></iframe></blockquote>'
     const target = document.querySelector("iframe")!
     vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 120, 480, 270))
     captureNode(target)
@@ -3296,7 +3296,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("refreshes measured iframe frames and selection outlines after a non-bubbling scroll", () => {
-    document.body.innerHTML = '<section style="overflow: auto"><iframe title="Activity" style="width: 320px; height: 180px; zoom: 1.25"></iframe></section>'
+    document.body.innerHTML = '<blockquote style="overflow: auto"><iframe title="Activity" style="width: 320px; height: 180px; zoom: 1.25"></iframe></blockquote>'
     const target = document.querySelector<HTMLIFrameElement>("iframe")!
     let rect = new DOMRect(100, 120, 400, 225)
     vi.spyOn(target, "getBoundingClientRect").mockImplementation(() => rect)
@@ -3436,7 +3436,7 @@ describe("transform controls and geometry", () => {
 
   it.each([false, true])("clamps the figure to its child's bounds and box chrome (captioned=%s)", captioned => {
     document.body.innerHTML = `<figure style="box-sizing:border-box; padding:10px; border:2px solid">
-      <div style="min-width:120px; max-width:260px; min-height:50px; max-height:140px; margin:4px; padding:3px; border:1px solid"></div>
+      <blockquote style="min-width:120px; max-width:260px; min-height:50px; max-height:140px; margin:4px; padding:3px; border:1px solid"></blockquote>
       ${captioned ? "<figcaption>Caption</figcaption>" : ""}</figure>`
     const figure = document.querySelector("figure")!, child = figure.firstElementChild as HTMLElement
     const original = child.getAttribute("style")
@@ -3609,7 +3609,7 @@ describe("transform controls and geometry", () => {
     {modifiers: {ctrlKey: true}, width: "130px", left: "0px", scale: ""},
     {modifiers: {shiftKey: true}, width: "110px", left: "0px", scale: ""},
   ])("preserves resize modifiers at edges: $modifiers", ({modifiers, width, left, scale}) => {
-    const target = targetElement("div")
+    const target = targetElement("blockquote")
     Object.assign(target.style, {position: "absolute", width: "100px", height: "50px", left: "0px", top: "0px"})
     mockRect(target)
     selectNode(target)
@@ -3713,7 +3713,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("resizes a float's preferred width and restores it on cancellation and undo", async () => {
-    const target = targetElement("aside")
+    const target = targetElement("blockquote")
     target.style.width = "100px"
     editor.features.manipulation.setFloat(target, "far-right")
     mockRect(target)
@@ -3740,10 +3740,10 @@ describe("transform controls and geometry", () => {
     expect(resized).toContain("--ww-float-size: 140px")
     editor.doc.undo()
     await mutationsDelivered()
-    expect(document.querySelector("aside")!.getAttribute("style")).toBe(initial)
+    expect(document.querySelector("blockquote")!.getAttribute("style")).toBe(initial)
     editor.doc.redo()
     await mutationsDelivered()
-    expect(document.querySelector("aside")!.getAttribute("style")).toBe(resized)
+    expect(document.querySelector("blockquote")!.getAttribute("style")).toBe(resized)
   })
 
   it("retains a concurrent maximum while restoring other gesture-owned properties", () => {
@@ -4340,7 +4340,7 @@ describe("drop, cancellation, and document ownership", () => {
 
   it.each(["absolute", "fixed"])("skips %s elements and their descendants as flow drop anchors", position => {
     const target = targetElement()
-    const floating = targetElement("div")
+    const floating = targetElement("blockquote")
     floating.style.position = position
     const child = floating.appendChild(document.createElement("span"))
     const dropTarget = targetElement()

@@ -5137,8 +5137,8 @@ await check("attribution is limited to top-level elements and follows nesting", 
     const editor = view.editor!, doc = frame.contentDocument!
     const data = {name: "Ada", year: "2026", license: "MIT", contact: "mailto:ada@example.com"}
     for(const existing of [false, true]) {
-      doc.body.innerHTML = '<section><p>Nested element</p></section><p style="min-height:160px">Licensed element</p>'
-      const top = doc.querySelector("section")!, nested = top.firstElementChild!, source = doc.body.lastElementChild!
+      doc.body.innerHTML = '<figure><p>Nested element</p></figure><p style="min-height:160px">Licensed element</p>'
+      const top = doc.querySelector("figure")!, nested = top.firstElementChild!, source = doc.body.lastElementChild!
       for(const [key, value] of Object.entries(data)) source.setAttribute(attributionAttributes[key as keyof typeof data], value)
       if(existing) top.setAttribute(attributionAttributes.license, "CC0-1.0")
       editor.doc.syncFromDOM()
@@ -5157,7 +5157,7 @@ await check("attribution is limited to top-level elements and follows nesting", 
       if(!existing) {
         const add = editor.appendix.querySelector<HTMLButtonElement>(".copyright")!
         assert(add.parentElement === editor.features.transformation.overlay && !add.hidden,
-          "top-level section has no attribution affordance in its transform frame")
+          "top-level figure has no attribution affordance in its transform frame")
         add.click()
         assert(!ui.querySelector<HTMLElement>(".popup")!.hidden, "top-level section cannot open attribution")
         ui.querySelector<HTMLButtonElement>(".close")!.click()
@@ -5174,7 +5174,7 @@ await check("attribution is limited to top-level elements and follows nesting", 
       editor.doc.undo()
       assert(doc.body.lastElementChild!.getAttribute(attributionAttributes.license) === "MIT", "undo did not restore the attribution to its original element")
       editor.doc.redo()
-      assert(doc.querySelector("section")!.getAttribute(attributionAttributes.license) === (existing ? "CC0-1.0" : "MIT"), "redo lost the top-level attribution")
+      assert(doc.querySelector("figure")!.getAttribute(attributionAttributes.license) === (existing ? "CC0-1.0" : "MIT"), "redo lost the top-level attribution")
     }
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
@@ -6631,7 +6631,8 @@ await check("table insertion controls follow rotated edges and preview lines", a
 })
 
 await check("selection feature treats custom element as atomic", async () => {
-  const widget = fixture.querySelector("native-audit-widget")!
+  const widget = document.querySelector("native-audit-widget")!
+  assert(widget, "fixture widget did not survive document initialization")
   $.selectElement(widget)
   editor.features.selection.processSelection()
   assert($.isElementSelection && $.selectedElement === widget, "selection feature did not select the widget host")
@@ -6640,7 +6641,7 @@ await check("selection feature treats custom element as atomic", async () => {
   assert(widget.getAttribute("contenteditable") === "false", "editor changed authored widget editability")
   const paragraph = document.createElement("p")
   paragraph.innerHTML = '<b>before</b><native-audit-widget></native-audit-widget><video></video><i>after</i>'
-  fixture.append(paragraph)
+  document.body.append(paragraph)
   try {
     const button = widget.shadowRoot!.querySelector("button")!
     editor.features.selection.captureElement(widget)
@@ -10974,13 +10975,14 @@ await check("wrapped attribution keeps two text columns and moves contact to the
       figure.className = "ww-float-right"
       figure.setAttribute("data-ww-attribution-name", "A long figure attribution naming the original author and illustration team")
       figure.setAttribute("data-ww-attribution-contact", "https://example.com/figure")
-      const content = doc.createElement("div"), caption = doc.createElement("figcaption")
+      const content = doc.createElement("p"), caption = doc.createElement("figcaption")
       content.style.height = "160px"
+      content.style.margin = "0"
       content.textContent = "Captioned figure"
       caption.textContent = "Keep this caption"
       figure.append(content, caption)
       doc.body.append(figure)
-      const following = doc.createElement("aside")
+      const following = doc.createElement("p")
       following.className = "ww-float-right"
       following.style.minHeight = "80px"
       following.textContent = "Following float"
@@ -10994,7 +10996,8 @@ await check("wrapped attribution keeps two text columns and moves contact to the
         const noteBox = label.getBoundingClientRect(), box = figure.getBoundingClientRect()
         assert(view.getComputedStyle(label).writingMode === "horizontal-tb" && view.getComputedStyle(label).textAlign === "right", "captioned credit is not right aligned horizontally")
         assert(Math.abs(noteBox.right - box.right) < 1, "captioned credit is not at the right edge")
-        assert(position === "above" ? Math.abs(noteBox.top - box.bottom - 2) < 1 : Math.abs(noteBox.bottom + 2 - box.top) < 1, "float credit did not move opposite the current caption")
+        assert(position === "above" ? Math.abs(noteBox.top - box.bottom - 2) < 1 : Math.abs(noteBox.bottom + 2 - box.top) < 1,
+          `float credit did not move opposite the ${position} caption (editing: ${editing})`)
         const previous = elements[0].getBoundingClientRect()
         assert(box.top - previous.bottom >= 17, "captioned float lost its minimum vertical clearance")
         if(position !== "above") assert(noteBox.top >= previous.bottom, "horizontal attribution overlaps the preceding float")

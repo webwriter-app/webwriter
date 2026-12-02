@@ -118,6 +118,33 @@ describe("temporary details disclosure", () => {
   })
 })
 
+it("restores authored select defaults after a peer reconciliation", () => {
+  const {root, shared} = createShared('<select size="1"><option disabled value="disabled">Disabled</option><optgroup disabled><option value="group">Group</option></optgroup><option value="enabled">Enabled</option><option selected value="preferred">Preferred</option></select><select multiple><option selected value="one">One</option><option selected value="two">Two</option><option value="three">Three</option></select>')
+  const [single, multiple] = Array.from(root.querySelectorAll("select"))
+  // Supply the reflected size property for Happy DOM.
+  single.size = 1
+  single.options[0].selected = true
+  multiple.options[0].selected = true
+  multiple.options[1].selected = false
+  multiple.options[2].selected = false
+  expect(Array.from(single.selectedOptions, option => option.value)).toEqual(["disabled"])
+  expect(Array.from(multiple.selectedOptions, option => option.value)).toEqual(["one"])
+
+  const peer = cloneShared(shared)
+  const peerSingle = peer.shared.body.get(0) as Y.XmlElement
+  const peerMultiple = peer.shared.body.get(1) as Y.XmlElement
+  peer.shared.doc.transact(() => {
+    ;(peerSingle.get(3) as Y.XmlElement).removeAttribute("selected")
+    ;(peerMultiple.get(0) as Y.XmlElement).removeAttribute("selected")
+    ;(peerMultiple.get(2) as Y.XmlElement).setAttribute("selected", "")
+  }, "peer-client")
+  const update = Y.encodeStateAsUpdate(peer.shared.doc, Y.encodeStateVector(shared.doc))
+  Y.applyUpdate(shared.doc, update, "remote-peer")
+
+  expect(Array.from(single.selectedOptions, option => option.value)).toEqual(["enabled"])
+  expect(Array.from(multiple.selectedOptions, option => option.value)).toEqual(["two", "three"])
+})
+
 it("does not reapply identical live selection endpoints and still restores a changed selection", () => {
   const {root, shared} = createShared("<p>Selected text</p>")
   document.body.append(root)
@@ -485,6 +512,38 @@ afterEach(() => {
 })
 
 describe("authored presentation identities", () => {
+  it("shares a figure ID and its new caption in a single undo step", async () => {
+    const {owner, shared} = createDocumentShared("", '<dialog id="authored"></dialog><figure><img alt="Diagram"></figure>', "", undefined, false, true)
+    const peer = cloneDocumentShared(shared)
+    const figure = owner.querySelector("figure")!
+    const peerFigure = peer.owner.querySelector("figure")!
+    const syncPeer = () => Y.applyUpdate(peer.shared.doc, Y.encodeStateAsUpdate(shared.doc), "remote")
+    expect(figure.id).toBe("")
+    figure.insertAdjacentHTML("beforeend", "<figcaption>Diagram</figcaption>")
+    await mutationsDelivered()
+
+    const id = figure.id
+    expect(id).toBeTruthy()
+    syncPeer()
+    expect(peerFigure.id).toBe(id)
+    expect(peerFigure.querySelector("figcaption")?.textContent).toBe("Diagram")
+    expect(peer.shared.canUndo).toBe(false)
+
+    shared.undo()
+    syncPeer()
+    expect(figure.id).toBe("")
+    expect(peerFigure.id).toBe("")
+    expect(peerFigure.querySelector("figcaption")).toBeNull()
+    expect(shared.canUndo).toBe(false)
+
+    shared.redo()
+    syncPeer()
+    expect(figure.id).toBe(id)
+    expect(peerFigure.id).toBe(id)
+    expect(peerFigure.querySelector("figcaption")?.textContent).toBe("Diagram")
+    expect(peer.owner.querySelector("dialog")?.id).toBe("authored")
+  })
+
   it("derives IDs for imports and older collaborators and mirrors them to a live reader", () => {
     const author = createDocumentShared("", '<dialog></dialog>', "", undefined, false, true)
     const oldClient = cloneDocumentShared(author.shared)

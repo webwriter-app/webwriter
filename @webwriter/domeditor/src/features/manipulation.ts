@@ -7,7 +7,7 @@ import {boxStylePresetPadding, themeAccentProperties} from "../css-color"
 import {isTokenDimension, tokenize} from "@csstools/css-tokenizer"
 import {mediaElementSelector, isMediaType, isWebMediaType, isWebsiteType, mediaDefaultHTML} from "../media"
 import {MATH_NAMESPACE} from "../math"
-import {attributionAttributes} from "../attribution.js"
+import {attributionAttributes, attributionSelector} from "../attribution.js"
 import {captionedFigureContent} from "../figure-layout.js"
 import {SVG_NAMESPACE, graphicShapeDragType, readGraphicShapeDrag, isGraphicShapeType, graphicContainerForNode} from "../graphic"
 import {boardLayoutRole, documentLayoutMode, isBoardCard, isDocumentFlowChild, isSlide, layoutContainerOf, preservesLayoutClasses, slideLayoutRole} from "../document-layout"
@@ -29,7 +29,7 @@ import {
   type PackageInsertionSelection,
   type RibbonDropPosition,
 } from "../editor-bridge"
-import {alignmentFromStyles, floatSideFromStyles, type FloatSide, paragraphStylePropertyNameSet, specializedElementStyle} from "../element-styles"
+import {alignmentFromStyles, authoredFloatSelector, floatSideFromStyles, type FloatSide, paragraphStylePropertyNameSet, specializedElementStyle} from "../element-styles"
 import {isSectionElement, isSectionName} from "../sections"
 import {getDocumentRoot, isDocumentRoot, isViewportDocument, viewportStyleDisabled} from "../document-template"
 import {authoredDetailsOpen, isAuthoredMutation, isHTMLDetailsElement} from "../editor-artifacts"
@@ -827,8 +827,7 @@ export class ManipulationFeature extends EditorFeature {
   /** Whether the document has a side column (used by resize controls). */
   floatColumnSide(): "left" | "right" | null {
     let right = false
-    for(const element of getDocumentRoot().querySelectorAll<HTMLElement | SVGElement>(
-      '.ww-float-left, .ww-float-right, [style*="float: left"], [style*="float:left"], [style*="float: right"], [style*="float:right"]')) {
+    for(const element of getDocumentRoot().querySelectorAll<HTMLElement | SVGElement>(authoredFloatSelector)) {
       if(!isDocumentFlowChild(element) || this.floatContainer(element) !== element) continue
       const side = floatSideFromStyles(getComputedStyle(element).float, element.style, element.classList)
       if(side === "far-left") return "left"
@@ -1196,7 +1195,7 @@ export class ManipulationFeature extends EditorFeature {
       // document's floats stay the same: find them once, not once per parent.
       let floats = shared ? measurements.floats : undefined
       if(!floats) {
-        const elements = Array.from(document.body.querySelectorAll<HTMLElement>('.ww-float-left, .ww-float-right, [style*="float: left"], [style*="float:left"], [style*="float: right"], [style*="float:right"]'))
+        const elements = Array.from(document.body.querySelectorAll<HTMLElement>(authoredFloatSelector))
           .filter(element => element !== source && isDocumentFlowChild(element))
         floats = {elements, sides: elements.map(element => floatSideFromStyles(getComputedStyle(element).float, element.style, element.classList))}
         if(shared) measurements.floats = floats
@@ -5249,7 +5248,7 @@ export class ManipulationFeature extends EditorFeature {
         || $.anchorContainer?.closest("caption, figcaption")
         || this.widgetEditingScope($.anchor)
         || $.anchorContainer?.matches("h1, h2, h3, h4, h5, h6")
-        || $.anchorContainer?.closest(Object.values(attributionAttributes).map(name => `[${name}]`).join(",")))) {
+        || $.anchorContainer?.closest(attributionSelector))) {
         ev.preventDefault()
         const split = this.widgetSplitMode($.anchor)
         if(split === "line") this.insertBreak("br")

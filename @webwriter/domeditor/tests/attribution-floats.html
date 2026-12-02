@@ -19,8 +19,9 @@
       for(const element of document.querySelectorAll("aside")) {
         const figure = document.createElement("figure")
         for(const attribute of element.attributes) figure.setAttribute(attribute.name, attribute.value)
-        const content = document.createElement("div")
+        const content = document.createElement("p")
         content.style.height = "240px"
+        content.style.margin = "0"
         content.textContent = element.textContent
         const caption = document.createElement("figcaption")
         caption.textContent = element.id === "left" ? "Caption below" : "Caption above"

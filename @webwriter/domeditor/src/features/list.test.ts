@@ -266,7 +266,7 @@ describe("semantic list editing", () => {
   })
 
   it("changes list type while preserving irregular DOM, widgets, attributes, and selection", () => {
-    document.body.innerHTML = '<ul id="items" class="authored" style="list-style-type: square; color: red"><!--keep--><li>A<my-widget></my-widget></li><div>unfamiliar</div><li><ul><li>nested</li></ul></li></ul>'
+    document.body.innerHTML = '<ul id="items" class="authored" style="list-style-type: square; color: red"><!--keep--><li>A<my-widget></my-widget></li><blockquote>unfamiliar</blockquote><li><ul><li>nested</li></ul></li></ul>'
     const list = document.body.firstElementChild!
     const text = list.querySelector("li")!.firstChild!
     const children = Array.from(list.childNodes)
@@ -913,17 +913,17 @@ describe("semantic list editing", () => {
   })
 
   it("resolves selections inside wrapped nested lists without moving their ancestor item", () => {
-    document.body.innerHTML = '<ul><li>A<div title="keep"><ul><li>B</li><li>C</li></ul></div></li><li>D</li></ul>'
-    const list = document.querySelector("div ul")!, ancestor = document.querySelector("body > ul > li")!
+    document.body.innerHTML = '<ul><li>A<blockquote title="keep"><ul><li>B</li><li>C</li></ul></blockquote></li><li>D</li></ul>'
+    const list = document.querySelector("blockquote ul")!, ancestor = document.querySelector("body > ul > li")!
     $.selectRange(list.querySelector("li + li")!.firstChild!, 0, list.querySelector("li + li")!.firstChild!, 1)
     keydown("Tab")
     expect(list.querySelector("li > ul > li")?.textContent).toBe("C")
     expect(ancestor.parentElement).toBe(document.querySelector("body > ul"))
-    expect(document.querySelector("div")?.getAttribute("title")).toBe("keep")
+    expect(document.querySelector("blockquote")?.getAttribute("title")).toBe("keep")
     keydown("Tab", {shiftKey: true})
     keydown("Tab", {shiftKey: true})
     expect(Array.from(document.querySelector("body > ul")!.children, item => item.textContent)).toEqual(["AB", "C", "D"])
-    expect(document.querySelector("div")?.getAttribute("title")).toBe("keep")
+    expect(document.querySelector("blockquote")?.getAttribute("title")).toBe("keep")
   })
 
   it("preserves disjoint element selections while indenting their owning items", () => {
@@ -1085,7 +1085,7 @@ describe("semantic list editing", () => {
   })
 
   it("outdents the final empty item of a mixed-type nested list without removing its neighbors", () => {
-    document.body.innerHTML = '<ol><li>A<div><ul class="authored"><li>B</li><!--keep--><li><p><!--empty--><span><br></span></p></li></ul></div></li><li>C</li></ol>'
+    document.body.innerHTML = '<ol><li>A<blockquote><ul class="authored"><li>B</li><!--keep--><li><p><!--empty--><span><br></span></p></li></ul></blockquote></li><li>C</li></ol>'
     const inner = document.querySelector("ul")!
     const empty = inner.lastElementChild!
     const span = empty.querySelector("span")!
@@ -1093,7 +1093,7 @@ describe("semantic list editing", () => {
 
     keydown("Backspace")
 
-    expect(cleanHTML()).toBe('<ol><li>A<div><ul class="authored"><li>B</li><!--keep--></ul></div></li><li><p><!--empty--><span><br></span></p></li><li>C</li></ol>')
+    expect(cleanHTML()).toBe('<ol><li>A<blockquote><ul class="authored"><li>B</li><!--keep--></ul></blockquote></li><li><p><!--empty--><span><br></span></p></li><li>C</li></ol>')
     expect($.anchor).toBe(span)
     expect(document.querySelector("ul")).toBe(inner)
     expect(editor.features.list.isVirtualSelection).toBe(false)
@@ -1615,7 +1615,7 @@ describe("semantic list editing", () => {
   })
 
   it("edits native ordered-list and direct item numbering without normalizing the list", () => {
-    document.body.innerHTML = '<ol data-origin="remote"><li>A</li><li><span>B</span></li><div>preserve</div></ol>'
+    document.body.innerHTML = '<ol data-origin="remote"><li>A</li><li><span>B</span></li><blockquote>preserve</blockquote></ol>'
     const text = document.querySelector("span")!.firstChild!
     $.move(text, 1)
 
@@ -1624,7 +1624,7 @@ describe("semantic list editing", () => {
     editor.features.list.setOrderedListAttribute("type", "I")
     editor.features.list.setOrderedListItemValue("9")
 
-    expect(cleanHTML()).toBe('<ol data-origin="remote" start="4" reversed="" type="I"><li>A</li><li value="9"><span>B</span></li><div>preserve</div></ol>')
+    expect(cleanHTML()).toBe('<ol data-origin="remote" start="4" reversed="" type="I"><li>A</li><li value="9"><span>B</span></li><blockquote>preserve</blockquote></ol>')
     expect(editor.features.list.getState()).toEqual({
       type: "ol",
       style: "",
@@ -1636,7 +1636,7 @@ describe("semantic list editing", () => {
     editor.features.list.setOrderedListAttribute("type", null)
     editor.features.list.setOrderedListItemValue(null)
 
-    expect(cleanHTML()).toBe('<ol data-origin="remote"><li>A</li><li><span>B</span></li><div>preserve</div></ol>')
+    expect(cleanHTML()).toBe('<ol data-origin="remote"><li>A</li><li><span>B</span></li><blockquote>preserve</blockquote></ol>')
   })
 
   it("does not expose or change an outer item override from a nested ordered list", () => {
@@ -2524,8 +2524,8 @@ describe("semantic list editing", () => {
 
 
 it("excludes positioned blocks and their text descendants from list wrapping", () => {
-  document.body.innerHTML = '<p>before</p><aside style="position: fixed"><p>floating</p></aside><p>after</p>'
-  const floating = document.querySelector("aside")!
+  document.body.innerHTML = '<p>before</p><blockquote style="position: fixed"><p>floating</p></blockquote><p>after</p>'
+  const floating = document.querySelector("blockquote")!
   $.selectRange(document.body, 0, document.body, 3)
   editor.features.list.toggleList("ul")
   expect(floating.parentElement).toBe(document.body)
@@ -2534,8 +2534,8 @@ it("excludes positioned blocks and their text descendants from list wrapping", (
 })
 
 it("wraps text blocks selected entirely inside a positioned editing flow", () => {
-  document.body.innerHTML = '<p>before</p><aside style="position: fixed"><p>floating</p></aside><p>after</p>'
-  const floating = document.querySelector("aside")!
+  document.body.innerHTML = '<p>before</p><blockquote style="position: fixed"><p>floating</p></blockquote><p>after</p>'
+  const floating = document.querySelector("blockquote")!
   const before = document.body.firstElementChild
   const paragraph = floating.querySelector("p")!
   const after = document.body.lastElementChild

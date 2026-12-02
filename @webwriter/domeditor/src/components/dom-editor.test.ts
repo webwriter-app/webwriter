@@ -60,6 +60,7 @@ vi.mock("../live-session-recovery", () => ({
   deleteRecoveredSession: vi.fn(async () => {}),
 }))
 import {LocalPackageWorkerClient} from "../local-package-worker-client"
+import {editorFrameOrigin} from "../frame-origins"
 import {LiveSession} from "../live-session"
 import {distributionTarget, emptyDistributionConfig, encodeDistributionConfig} from "../distribution.js"
 import {readDistributionConfigs} from "../distribution-dom"
@@ -135,7 +136,7 @@ const demoPackage: WebWriterPackage = {
     kind: "snippet",
     label: "Demo Snippet",
     insertable: true,
-    htmlUrl: "https://cdn.jsdelivr.net/npm/@webwriter/demo@1.0.0/dist/demo.html",
+    htmlUrl: `data:text/html,${encodeURIComponent("<p>Package snippet</p>")}`,
   }],
 }
 
@@ -905,7 +906,7 @@ describe("DomEditor document loading", () => {
     const editor = new DomEditor()
     const host = editor as any
     mountedEditors.add(editor)
-    const source = '<section><!--keep--><demo-widget data-answer="42"></demo-widget><p>Linked lesson</p></section>'
+    const source = '<figure><!--keep--><demo-widget data-answer="42"></demo-widget><p>Linked lesson</p></figure>'
     const file = new File([source], "Lesson.html")
     const read = vi.spyOn(file, "text")
     const handle = {name: file.name, getFile: vi.fn().mockResolvedValue(file), createWritable: vi.fn(), queryPermission: vi.fn().mockResolvedValue("granted")}
@@ -4019,7 +4020,9 @@ describe("DomEditor ribbon drag relay", () => {
 
 describe("DomEditor breadcrumb visibility", () => {
   it.each(["checks", "versions", "math", "shape", "link"])("collapses the docked toolbox while %s is open and restores it on close", async surface => {
-    const {editor} = await mountEditor()
+    const {editor} = await mountEditor(editor => {
+      if(surface === "checks") vi.spyOn(editor as any, "restoreLocalPackages").mockResolvedValue(undefined)
+    })
     const host = editor as any
     vi.spyOn(editor, "execute").mockResolvedValue(emptyVersionHistoryState())
     vi.spyOn(host, "focusEditor").mockImplementation(() => {})
@@ -4241,7 +4244,9 @@ describe("Develop local packages", () => {
   })
 
   it("retains developer sources but only shows installed packages in the ribbon", async () => {
-    const {editor} = await mountEditor()
+    const {editor} = await mountEditor(editor => {
+      vi.spyOn(editor as any, "restoreLocalPackages").mockResolvedValue(undefined)
+    })
     const host = editor as any
     const local = {...demoPackage, developerSource: {kind: "local", path: "demo-folder"}, members: []}
     host.localPackages = [local]
@@ -9079,9 +9084,10 @@ describe("DomEditor.execute()", () => {
   it.each(["share", "preview", "return to editing", "file", "compact file", "new shortcut"])("requires confirmation to stop a live session through %s", async action => {
     const {editor} = await mountEditor(editor => Object.assign(editor, {backendState: "connected"}))
     const host = editor as any
-    await host.enterPreview()
-    await host.toggleLiveSession(new CustomEvent("live-session-toggle", {detail: {enabled: true}}))
-    const session = host.liveSession as LiveSession
+    const session = new LiveSession({id: `confirm-stop-${action.replaceAll(" ", "-")}`, role: "host", baseHTML: "<p>Preview</p>"})
+    host.previewActive = true
+    host.resetLivePlayback()
+    host.connectLiveSession(session, "host")
     const focusEditor = vi.spyOn(host, "focusEditor")
     const newDocument = vi.spyOn(host, "newDocument").mockResolvedValue(undefined)
     const learner = new LiveSession({id: session.id, role: "learner"})
@@ -9832,18 +9838,29 @@ describe("DomEditor.execute()", () => {
     iframe.contentDocument!.body.innerHTML = '<webwriter-demo></webwriter-demo>'
     await host.enterPreview()
     const publishLiveSession = vi.fn()
+    const previousURL = location.href, previousState = history.state
+    history.replaceState({}, "", "/editor/?other=keep&liveSession=old&liveToken=old&liveServer=wss%3A%2F%2Fold.test#old-fragment")
     host.backendSession = {kind: "webwriter-dev-server", collaborationUrl: "ws://localhost:1234", user: {id: "host", name: "Host"}}
     host.backendClient = {apiBaseUrl: "http://localhost:1234/api", publishLiveSession}
-    await host.toggleLiveSession(new CustomEvent("live-session-toggle", {detail: {enabled: true}}))
-    expect(publishLiveSession).not.toHaveBeenCalled()
-    const session = host.liveSession as LiveSession
-    expect(session.baseHTML).toBeTruthy()
-    expect(session.previewDependencies?.packages[0].scripts[0]).toMatch(/^data:text\/javascript/)
-    const link = new URL(host.liveSessionLink)
-    expect(link.searchParams.get("liveSession")).toBe(session.id)
-    expect(link.searchParams.has("liveToken")).toBe(false)
-    expect(new URLSearchParams(link.hash.slice(1)).get("liveKey")).toMatch(/^[A-Za-z0-9_-]{87}$/)
-    host.disposeLiveSession()
+    try {
+      await host.toggleLiveSession(new CustomEvent("live-session-toggle", {detail: {enabled: true}}))
+      expect(publishLiveSession).not.toHaveBeenCalled()
+      const session = host.liveSession as LiveSession
+      expect(session.baseHTML).toBeTruthy()
+      expect(session.previewDependencies?.packages[0].scripts[0]).toMatch(/^data:text\/javascript/)
+      const link = new URL(host.liveSessionLink)
+      expect(link.pathname).toBe("/live/")
+      expect(link.origin).toBe(editorFrameOrigin())
+      expect([...link.searchParams].sort()).toEqual([["liveServer", "ws://localhost:1234"], ["liveSession", session.id]])
+      const fragment = new URLSearchParams(link.hash.slice(1))
+      expect([...fragment.keys()].sort()).toEqual(["liveKey", "liveSecret"])
+      expect(fragment.get("liveKey")).toMatch(/^[A-Za-z0-9_-]{87}$/)
+      expect(fragment.get("liveSecret")).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    }
+    finally {
+      host.disposeLiveSession()
+      history.replaceState(previousState, "", previousURL)
+    }
   })
 
   it("cancels live-session startup when preview ends while local widgets are bundling", async () => {
@@ -11075,7 +11092,7 @@ describe("DomEditor.execute()", () => {
     const body = iframe.contentDocument!.body
     body.innerHTML = '<table><caption>Caption</caption><colgroup><col></colgroup><!--keep--><thead><tr><th><p>Heading</p></th><th></th></tr></thead>'
       + '<tbody><tr><td></td><td><!--keep--><figure><img src="cell.png"><figcaption>Image caption</figcaption></figure><test-widget></test-widget></td></tr>'
-      + '<tr><td><table><tbody><tr><td><video></video></td></tr></tbody></table></td><td><section><p>Body</p></section></td></tr></tbody>'
+      + '<tr><td><table><tbody><tr><td><video></video></td></tr></tbody></table></td><td><p>Body</p></td></tr></tbody>'
       + '<tfoot><tr><td><audio></audio></td></tr></tfoot></table><p>After</p>'
     const before = body.innerHTML
     if(isolated) {
@@ -11091,7 +11108,7 @@ describe("DomEditor.execute()", () => {
       {name: "Image", path: [0, 4, 0, 1, 1]},
       {name: "Widget", path: [0, 4, 0, 1, 2]},
       {name: "Table", path: [0, 4, 1, 0, 0]},
-      {name: "Paragraph", path: [0, 4, 1, 1, 0, 0]},
+      {name: "Paragraph", path: [0, 4, 1, 1, 0]},
       {name: "Audio", path: [0, 5, 0, 0, 0]},
     ])
     expect(tree.children[0].children[3].children).toMatchObject([
@@ -13405,25 +13422,6 @@ describe("document collaboration menu", () => {
     expect(url.search).toBe("?other=a+b&open=https%3A%2F%2Fstorage.example%2Fapi%2Fdocuments%2Fnew%252Flesson")
     expect(url.hash).toBe("#part%20one")
     expect(history.state).toEqual({previous: true})
-    history.replaceState({}, "", "/")
-  })
-
-  it("shares a direct document link on the isolated origin with its collaboration endpoint", async () => {
-    const {editor} = await mountEditor()
-    history.replaceState({}, "", "/editor/?other=keep&session=collab&source=local&open=old#anchor")
-    ;(editor as any).backendSession = {collaborationUrl: "wss://collaboration.example/live"}
-    const link = new URL((editor as any).liveSessionShareLink("lesson-1", "a".repeat(32)))
-    expect(link.pathname).toBe("/live/")
-    expect(link.origin).not.toBe(location.origin)
-    expect(link.searchParams.has("other")).toBe(false)
-    expect(link.searchParams.get("liveSession")).toBe("lesson-1")
-    expect(link.searchParams.get("liveToken")).toBe("a".repeat(32))
-    expect(link.searchParams.get("liveServer")).toBe("wss://collaboration.example/live")
-    expect(link.searchParams.has("role")).toBe(false)
-    expect(link.searchParams.has("session")).toBe(false)
-    expect(link.searchParams.has("source")).toBe(false)
-    expect(link.searchParams.has("open")).toBe(false)
-    expect(link.hash).toBe("#anchor")
     history.replaceState({}, "", "/")
   })
 

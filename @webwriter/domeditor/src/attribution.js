@@ -7,6 +7,7 @@ export const attributionAttributes = {
   contact: "data-ww-attribution-contact",
   type: "data-ww-attribution-type",
 }
+export const attributionSelector = Object.values(attributionAttributes).map(name => `[${name}]`).join(",")
 
 /** Import-free so the same appendix UI can be embedded in saved HTML. */
 export function createAttributionController(doc, options = {}) {
@@ -34,7 +35,7 @@ export function createAttributionController(doc, options = {}) {
   }
   const eligible = element => {
     if(!authored(element)) return null
-    const candidate = editable() ? atomicTarget(element) : element.closest(selector)
+    const candidate = editable() ? atomicTarget(element) : element.closest(attributionSelector)
     return authored(candidate) && options.canAttribute?.(candidate) !== false ? candidate : null
   }
   const contactURL = (value, normalize = value => value) => {
@@ -214,7 +215,7 @@ export function createAttributionController(doc, options = {}) {
       root.classList.toggle("non-document-layout", !template && ["ww-canvas", "ww-slides", "ww-board"].filter(name => body.classList.contains(name)).length === 1)
       footnotes.replaceChildren()
     }
-    const credited = zoomOnly ? [] : body.querySelectorAll(selector)
+    const credited = zoomOnly ? [] : body.querySelectorAll(attributionSelector)
     if(!credited.length && !notes.size) return
     const bodyStyle = zoomOnly ? null : view.getComputedStyle(body)
     const singleRightGutter = bodyStyle && !root.classList.contains("non-document-layout")

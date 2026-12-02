@@ -530,17 +530,6 @@ const unionBounds = (bounds: Bounds[]) => {
   return {x, y, width: right - x, height: bottom - y}
 }
 
-const rotatedBounds = (bounds: Bounds, rotation: number) => {
-  if(!rotation) return {...bounds}
-  const center = {x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2}
-  return boundsForPoints([
-    {x: bounds.x, y: bounds.y},
-    {x: bounds.x + bounds.width, y: bounds.y},
-    {x: bounds.x + bounds.width, y: bounds.y + bounds.height},
-    {x: bounds.x, y: bounds.y + bounds.height},
-  ].map(point => rotateAround(point, center, rotation)))
-}
-
 const connectorMarkerUses = (graphic: SVGSVGElement, marker: Element) => {
   const attributes = ["marker-start", "marker-mid", "marker-end"]
   const reference = `url(#${marker.id})`

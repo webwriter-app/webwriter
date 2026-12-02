@@ -119,10 +119,6 @@ export class SlidesFeature extends EditorFeature {
         : [child]) : [node])
   }
 
-  private createSlide() {
-    return createLayoutPrimitive(document, "slide")
-  }
-
   /** Keep a navigable carousel even when it has no authored slide content. */
   ensureContent() {
     if(!this.active) return null
@@ -293,7 +289,7 @@ export class SlidesFeature extends EditorFeature {
           const viewport = createLayoutPrimitive(document, "viewport"), nav = createLayoutPrimitive(document, "slideNavigation")
           nav.setAttribute("aria-label", "Slides"); nav.contentEditable = "false"
           document.body.insertBefore(viewport, content[0] ?? null)
-          const slide = this.createSlide()
+          const slide = createLayoutPrimitive(document, "slide")
           viewport.append(slide)
           for(const node of content) if(node.parentNode === document.body) {
             // Discard only the unadorned initial paragraph, preserving authored attributes.
@@ -378,7 +374,7 @@ export class SlidesFeature extends EditorFeature {
     const end = this.editor.doc.beginUndoGroup()
     try {
       if(operation === "add") {
-        selected = this.createSlide()
+        selected = createLayoutPrimitive(document, "slide")
         if(current) current.after(selected)
         else viewport.append(selected)
       }

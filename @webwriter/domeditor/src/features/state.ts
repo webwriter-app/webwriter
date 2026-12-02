@@ -590,14 +590,11 @@ export class StateFeature extends EditorFeature {
     const template = document.createElement("template")
     template.innerHTML = checkedAIHTML(html)
     const range = selection.getRangeAt(0)
-    const context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
-    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(template.content, false, true, context)
+    const fallbackTarget = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
+    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(template.content, false, true, fallbackTarget)
     const nodes = Array.from(fragment.childNodes)
     this.assertLayoutReplacement(range, nodes)
     const last = fragment.lastChild
-    const fallbackTarget = range.startContainer instanceof Element
-      ? range.startContainer
-      : range.startContainer.parentElement
     range.deleteContents()
     range.insertNode(fragment)
     selection.removeAllRanges()

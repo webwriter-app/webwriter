@@ -37,9 +37,12 @@ export const heroMaxSide = 640
 // --- Reading -------------------------------------------------------------------------------
 
 const decodeEntities = (value: string) => value
-  .replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-  .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-  .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+  .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&#(?:(\d+)|x([0-9a-f]+));/gi, (_, decimal: string | undefined, hexadecimal: string | undefined) => {
+    const code = hexadecimal ? Number.parseInt(hexadecimal, 16) : Number(decimal)
+    if(code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD"
+    return String.fromCodePoint(code)
+  })
   .replace(/&amp;/g, "&")
 
 /** The attributes of one start tag, names lowercased, values decoded. */
@@ -197,7 +200,7 @@ const C = {
 const FONT = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
 const MONO = "ui-monospace, Menlo, Consolas, monospace"
 
-const xml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+const xml = (text: string) => escapeAttribute(text).replace(/'/g, "&#39;")
 const n = (value: number) => Number(value.toFixed(1))
 const clean = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim()
 

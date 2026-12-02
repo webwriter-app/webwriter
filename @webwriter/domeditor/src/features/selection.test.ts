@@ -39,18 +39,35 @@ function middleClick(target: EventTarget, options: MouseEventInit = {}) {
   return {down, up, click}
 }
 
+function press(key: string, init: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...init})
+  document.dispatchEvent(event)
+  return event
+}
+
+// Supply client rectangles for rendered text in Happy DOM.
+function renderTextRects() {
+  vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function(this: Range) {
+    return (/[^ \t\n\r\f]/.test(this.startContainer.textContent ?? "") ? [new DOMRect(0, 0, 10, 10)] : []) as unknown as DOMRectList
+  })
+}
+
 // Coordinate tests stub native hit testing. Real browser checks also cover
 // native painting, pointer capture, and live Range adjustment after mutations.
 beforeEach(() => {
   document.body.innerHTML = ""
+  document.body.removeAttribute("class")
+  document.body.removeAttribute("style")
   document.getSelection()?.removeAllRanges()
   editor = new DOMEditor()
   feature = editor.features.selection
   initialParagraph = document.body.firstElementChild
-  document.body.className = ""
 })
 
-afterEach(() => editor.destroy())
+afterEach(() => {
+  vi.restoreAllMocks()
+  editor.destroy()
+})
 
 function appendToBody(...nodes: Node[]) {
   if(initialParagraph?.parentElement === document.body) {
@@ -73,7 +90,7 @@ describe("fullscreen selection caret", () => {
     fullscreen: (element: Element | null) => void,
     scope: () => HTMLDialogElement | null, modal: Set<HTMLDialogElement>,
   }) => void | Promise<void>) {
-    document.body.innerHTML = '<section id="fullscreen-outer"><section id="fullscreen-inner"><p>First</p><hr><p>Second</p></section></section><p>Outside</p>'
+    document.body.innerHTML = '<blockquote id="fullscreen-outer"><blockquote id="fullscreen-inner"><p>First</p><hr><p>Second</p></blockquote></blockquote><p>Outside</p>'
     const outer = document.querySelector<HTMLElement>("#fullscreen-outer")!
     const inner = document.querySelector<HTMLElement>("#fullscreen-inner")!
     const first = inner.querySelector<HTMLElement>("p")!
@@ -1693,7 +1710,7 @@ describe("captioned element gap selection", () => {
   })
 
   it.each(["figure", "table"])("paints gaps and navigates out of a selected %s", tag => {
-    document.body.innerHTML = tag === "figure" ? '<section>before<figure><p>Body</p><figcaption>Label</figcaption></figure>after</section>' : '<section>before<table><caption>Label</caption><tbody><tr><td>Cell</td></tr></tbody></table>after</section>'
+    document.body.innerHTML = tag === "figure" ? '<blockquote>before<figure><p>Body</p><figcaption>Label</figcaption></figure>after</blockquote>' : '<blockquote>before<table><caption>Label</caption><tbody><tr><td>Cell</td></tr></tbody></table>after</blockquote>'
     const target = document.querySelector(tag)!
     for(const [key, placement] of [["ArrowUp", "before"], ["ArrowDown", "after"]] as const) {
       feature.selectElement(target)
@@ -1714,10 +1731,8 @@ describe.each(["canvas", "slides"] as const)("transformed hover outlines in %s",
     Object.assign(widget.style, {width: "160px", height: "80px", transformOrigin: "0 0"})
     widget.style.setProperty("rotate", "30deg")
     vi.spyOn(widget, "getBoundingClientRect").mockReturnValue(new DOMRect(60, 100, 178.56, 149.28))
-    const path: number[] = []
-    for(let node: Node = widget; node !== document.body; node = node.parentNode!) path.unshift(Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode))
     if(source === "pointer") widget.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}))
-    else if(source === "breadcrumb") feature.actions.hoverNode({type: "hoverNode", path})
+    else if(source === "breadcrumb") feature.actions.hoverNode({type: "hoverNode", path: pathFromNode(document.body, widget)})
     else feature.showStyleTargetHover(widget)
     const caret = feature.hoverCaret!
     const expectGeometry = () => {
@@ -1749,7 +1764,7 @@ describe.each(["canvas", "slides"] as const)("transformed hover outlines in %s",
   })
 
   it("suppresses hover on a selected root and restores it after deselection", async () => {
-    const item = el("section", "Content")
+    const item = el("p", "Content")
     const other = el("p", "Other content")
     expect(editor.setDocumentLayout(mode, "document")).toBe(true)
     feature.selectElement(item)
@@ -1776,9 +1791,7 @@ describe.each(["canvas", "slides"] as const)("transformed hover outlines in %s",
     const item = el("p", "Content") as HTMLElement
     expect(editor.setDocumentLayout(mode, "document")).toBe(true)
     item.style.setProperty("rotate", "45deg")
-    const path: number[] = []
-    for(let node: Node = item; node !== document.body; node = node.parentNode!) path.unshift(Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode))
-    feature.actions.hoverNode({type: "hoverNode", path})
+    feature.actions.hoverNode({type: "hoverNode", path: pathFromNode(document.body, item)})
     const caret = feature.hoverCaret!
     expect(caret.style.transform).not.toBe("")
     item.replaceWith(document.createElement("p"))
@@ -1797,13 +1810,20 @@ describe("document hover outlines around native floats", () => {
     vi.spyOn(element, "getBoundingClientRect").mockReturnValue(new DOMRect(x, y, width, height))
   const hover = (target: HTMLElement, source: "pointer" | "breadcrumb" = "pointer") => {
     if(source === "pointer") target.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}))
-    else {
-      const path: number[] = []
-      for(let node: Node = target; node !== document.body; node = node.parentNode!) path.unshift(Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode))
-      feature.actions.hoverNode({type: "hoverNode", path})
-    }
+    else feature.actions.hoverNode({type: "hoverNode", path: pathFromNode(document.body, target)})
     return feature.hoverCaret!
   }
+
+  it("hovers the breadcrumb's authored quote and clears its presentation on leaving", () => {
+    const quote = el("blockquote", "A quotation")
+    const authored = editor.toHTML(true)
+    feature.actions.hoverSection({type: "hoverSection", path: pathFromNode(document.body, quote)})
+    expect(hasPresentationState(quote, "element-hovered")).toBe(true)
+    expect(editor.toHTML(true)).toBe(authored)
+
+    feature.actions.hoverSection({type: "hoverSection", path: null})
+    expect(hasPresentationState(quote, "element-hovered")).toBe(false)
+  })
 
   it("reuses float candidates while reading live boxes and invalidates direct DOM changes before observer delivery", () => {
     const target = el("p", "text") as HTMLElement
@@ -1921,8 +1941,6 @@ describe("document hover outlines around native floats", () => {
     finally { clock.mockRestore(); style.remove() }
   })
 
-  afterEach(() => { vi.restoreAllMocks() })
-
   it.each(["left", "right"] as const)("cuts a %s float out of a sibling's hover outline", side => {
     const float = el("aside") as HTMLElement
     const target = el("p", "text") as HTMLElement
@@ -1966,7 +1984,7 @@ describe("document hover outlines around native floats", () => {
   })
 
   it("does not add float cutouts without overlap and refreshes them with live geometry", async () => {
-    const float = el("aside") as HTMLElement
+    const float = el("blockquote") as HTMLElement
     const target = el("p", "text") as HTMLElement
     float.style.float = "left"
     const floatRect = rect(float, 150, 0, 30, 30)
@@ -1987,7 +2005,7 @@ describe("document hover outlines around native floats", () => {
   })
 
   it("clears float outline state after a float is removed, the target changes, hover ends, or hover is disabled", async () => {
-    const float = el("aside") as HTMLElement
+    const float = el("blockquote") as HTMLElement
     const target = el("p", "text") as HTMLElement
     const next = el("p", "next") as HTMLElement
     float.style.float = "left"
@@ -2030,10 +2048,8 @@ describe("selected outlines around native floats", () => {
 
   const outline = () => feature.selectionCaret?.querySelector<SVGSVGElement>('[part~="selection-float-outline"]') ?? null
 
-  afterEach(() => { vi.restoreAllMocks() })
-
   it.each(["left", "right"] as const)("masks a %s float around a selected element", side => {
-    const float = el("aside") as HTMLElement
+    const float = el("blockquote") as HTMLElement
     const target = el("p", "selected") as HTMLElement
     float.style.float = side
     float.style.margin = "5px"
@@ -2061,9 +2077,9 @@ describe("selected outlines around native floats", () => {
   })
 
   it("masks multiple floats, refreshes live geometry, and leaves a floated selection's native outline intact", async () => {
-    const firstFloat = el("aside") as HTMLElement
+    const firstFloat = el("blockquote") as HTMLElement
     const target = el("p", "selected") as HTMLElement
-    const secondFloat = el("aside") as HTMLElement
+    const secondFloat = el("blockquote") as HTMLElement
     firstFloat.style.float = "left"
     secondFloat.style.float = "right"
     target.style.width = "100px"
@@ -2137,7 +2153,7 @@ describe("selected outlines around native floats", () => {
 
 describe("revealing selections inside details", () => {
   it.each(["element", "capture", "text"])("opens nested details for a %s selection without rebuilding content", kind => {
-    document.body.innerHTML = '<details><!--keep--><summary>Outer</summary><section><details><summary>Inner</summary><p>Body</p><test-widget></test-widget></details></section></details><details><summary>Other</summary></details>'
+    document.body.innerHTML = '<details><!--keep--><summary>Outer</summary><blockquote><details><summary>Inner</summary><p>Body</p><test-widget></test-widget></details></blockquote></details><details><summary>Other</summary></details>'
     const [outer, inner, other] = document.querySelectorAll("details")
     const paragraph = inner.querySelector("p")!
     const original = outer.innerHTML
@@ -2284,9 +2300,9 @@ it.each([false, true])("keeps graphic selection visible during passive geometry 
 describe.each(["Backward", "Forward"] as const)("captured element deletion (%s)", direction => {
   const key = direction === "Backward" ? "Backspace" : "Delete"
   it.each(["img", "picture", "audio", "video", "iframe", "embed", "object", "interactive-widget", "p", "svg"])("blocks deletion of captured %s until node-selected", tag => {
-    const section = el("section")
-    section.innerHTML = `<!--keep--><p>Before</p><${tag}></${tag}><p>After</p>`
-    const media = section.children[1]
+    const quote = el("blockquote")
+    quote.innerHTML = `<!--keep--><p>Before</p><${tag}></${tag}><p>After</p>`
+    const media = quote.children[1]
     if(tag === "picture") media.append(document.createElement("img"))
     const authored = editor.toHTML(true)
     feature.captureElement(media)
@@ -2305,8 +2321,8 @@ describe.each(["Backward", "Forward"] as const)("captured element deletion (%s)"
     feature.selectElement(media)
     document.body.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}))
     expect(media.isConnected).toBe(false)
-    expect(section.querySelectorAll("p")).toHaveLength(2)
-    expect(section.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
+    expect(quote.querySelectorAll("p")).toHaveLength(2)
+    expect(quote.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
   })
 
   it("preserves native deletion in media form controls", () => {
@@ -2673,8 +2689,6 @@ describe("canvas and slide box selection", () => {
     vi.spyOn(document, "getSelection").mockReturnValue(native)
     return () => ranges
   }
-
-  afterEach(() => vi.restoreAllMocks())
 
   function rect(element: Element, left: number, top: number, right: number, bottom: number) {
     vi.spyOn(element, "getBoundingClientRect").mockReturnValue(new DOMRect(left, top, right - left, bottom - top))
@@ -3682,7 +3696,7 @@ describe("processSelection()", () => {
     if(mode === "board") editor.setDocumentLayout("board", "document")
     const root = mode === "board" ? document.querySelector(".ww-board-card")! : document.body
     for(const html of ['<img>', '<picture><source srcset="image.png"><img></picture>', '<figure><picture><img></picture></figure>']) {
-      root.innerHTML = `<section><!--keep--><p>Hello <b>world</b>!</p>\n${html}<p>After</p></section>`
+      root.innerHTML = `<blockquote><!--keep--><p>Hello <b>world</b>!</p>\n${html}<p>After</p></blockquote>`
       const paragraph = root.querySelector("p")!
       const text = paragraph.firstChild!
       const media = root.querySelector("picture, img")!
@@ -3985,8 +3999,8 @@ describe("processSelection()", () => {
     document.body.style.cssText = ""
   })
   it("uses the padded content area of a nested gap's current parent", () => {
-    document.body.innerHTML = '<section><div style="padding: 0 24px; border: 3px solid"><!--keep--><p style="width: 200px; margin-inline: auto">Text</p></div></section>'
-    const parent = document.querySelector("div")!, paragraph = document.querySelector("p")!
+    document.body.innerHTML = '<blockquote><blockquote style="padding: 0 24px; border: 3px solid"><!--keep--><p style="width: 200px; margin-inline: auto">Text</p></blockquote></blockquote>'
+    const paragraph = document.querySelector("p")!, parent = paragraph.parentElement!
     vi.spyOn(parent, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 500, 200))
     vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(new DOMRect(250, 30, 200, 50))
     $.selectGap(paragraph)
@@ -4036,8 +4050,8 @@ describe("processSelection()", () => {
   })
 
   it("skips contents ancestors for unslotted gap geometry", () => {
-    document.body.innerHTML = '<section style="padding: 0 20px"><div style="display: contents"><p>Text</p></div></section>'
-    vi.spyOn(document.querySelector("section")!, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 500, 200))
+    document.body.innerHTML = '<blockquote style="padding: 0 20px"><blockquote style="display: contents"><p>Text</p></blockquote></blockquote>'
+    vi.spyOn(document.querySelector("blockquote")!, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 500, 200))
     $.selectGap(document.querySelector("p")!)
     feature.processSelection()
     expect(feature.gapCaret!.style.getPropertyValue("--gap-caret-inline-position"))
@@ -5186,7 +5200,7 @@ describe("document listeners", () => {
   })
 
   it("posts a user-facing selection path through the bridge", () => {
-    document.body.innerHTML = "<div><p>hello</p></div>"
+    document.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
     const paragraph = document.querySelector("p")!
     $.move(paragraph.firstChild!, 2)
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => {})
@@ -5463,7 +5477,7 @@ describe("document listeners", () => {
     expect(document.body.firstElementChild?.attributes).toHaveLength(0)
   })
   it("omits mark wrappers from the posted selection path", () => {
-    document.body.innerHTML = "<section><p><strong><span>hello</span></strong></p></section>"
+    document.body.innerHTML = "<blockquote><p><strong><span>hello</span></strong></p></blockquote>"
     $.move(document.querySelector("span")!.firstChild!, 2)
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => {})
 
@@ -5484,7 +5498,7 @@ describe("document listeners", () => {
             path: [0, 0],
             name: "Paragraph",
             icon: "Paragraph",
-            sections: [{path: [0], type: "section", name: "Section", icon: "Section"}],
+            sections: [{path: [0], type: "blockquote", name: "Quote", icon: "Quote"}],
           },
         ],
       }),
@@ -5579,10 +5593,10 @@ describe("document listeners", () => {
   })
 
   it("cycles the live authored path, marks each exact node, and wraps below Document", () => {
-    document.body.innerHTML = '<section><!--keep--><p>Before <span><strong>word</strong></span></p></section>'
+    document.body.innerHTML = '<blockquote><!--keep--><p>Before <span><strong>word</strong></span></p></blockquote>'
     const original = editor.toHTML(true)
     const leaf = document.querySelector("strong")!
-    const path = [leaf, leaf.parentElement!, document.querySelector("p")!, document.querySelector("section")!, leaf]
+    const path = [leaf, leaf.parentElement!, document.querySelector("p")!, document.querySelector("blockquote")!, leaf]
     const post = vi.spyOn(window, "postMessage").mockImplementation(() => {})
     try {
       for(const [index, target] of path.entries()) {
@@ -5605,9 +5619,9 @@ describe("document listeners", () => {
   })
 
   it("starts at a different leaf and follows new parents after a live DOM move", () => {
-    document.body.innerHTML = '<section><p><span>A</span><em>B</em></p></section><aside></aside>'
+    document.body.innerHTML = '<blockquote><p><span>A</span><em>B</em></p></blockquote><blockquote id="destination"></blockquote>'
     const first = document.querySelector("span")!, second = document.querySelector("em")!
-    const paragraph = document.querySelector("p")!, aside = document.querySelector("aside")!
+    const paragraph = document.querySelector("p")!, destination = document.querySelector("#destination")!
     middleClick(first)
     middleClick(first)
     expect($.selectedElement).toBe(paragraph)
@@ -5615,13 +5629,13 @@ describe("document listeners", () => {
     expect($.selectedElement).toBe(second)
     middleClick(second)
     expect($.selectedElement).toBe(paragraph)
-    aside.append(paragraph)
+    destination.append(paragraph)
     middleClick(second)
     expect($.selectedElement).toBe(second)
     middleClick(second)
     expect($.selectedElement).toBe(paragraph)
     middleClick(second)
-    expect($.selectedElement).toBe(aside)
+    expect($.selectedElement).toBe(destination)
   })
 
   it.each(["img", "figcaption", "br", "wbr", "rect"])("middle-click selects the exact authored <%s>", tag => {
@@ -6418,7 +6432,7 @@ describe("document listeners", () => {
     ["ArrowRight", false, 6], ["ArrowDown", false, 2],
     ["ArrowLeft", true, 0], ["ArrowUp", true, 2],
   ] as const)("extends %s from a neighboring paragraph while keeping its text anchor", (key, backward, offset) => {
-    document.body.innerHTML = '<section><p>before</p></section><!--keep--><section><video></video></section><p>after</p>'
+    document.body.innerHTML = '<blockquote><p>before</p></blockquote><!--keep--><blockquote><video></video></blockquote><p>after</p>'
     const video = document.querySelector("video")!
     const text = document.querySelectorAll("p")[backward ? 1 : 0].firstChild!
     $.move(text, offset)
@@ -6563,8 +6577,8 @@ describe("document listeners", () => {
   })
   it.each(["ctrlKey", "metaKey"])("includes floats on %s+A even when the caret is inside a float", modifier => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue(modifier === "metaKey" ? "MacIntel" : "Win32")
-    document.body.innerHTML = '<p>before</p><aside style="float: left"><p>floating</p><custom-widget style="float: right">nested</custom-widget></aside><hr style="float: right"><p>after</p>'
-    const float = document.querySelector("aside")!, widget = document.querySelector("custom-widget")!
+    document.body.innerHTML = '<p>before</p><blockquote style="float: left"><p>floating</p><custom-widget style="float: right">nested</custom-widget></blockquote><hr style="float: right"><p>after</p>'
+    const float = document.querySelector("blockquote")!, widget = document.querySelector("custom-widget")!
     const text = float.querySelector("p")!.firstChild!
     $.move(text, 2)
     const event = new KeyboardEvent("keydown", {key: "a", [modifier]: true, bubbles: true, cancelable: true})
@@ -6613,12 +6627,6 @@ it("selects a single canvas item from an existing group selection", () => {
 })
 
 describe("divider selection", () => {
-  const press = (key: string) => {
-    const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true})
-    document.dispatchEvent(event)
-    return event
-  }
-
   it("selects a clicked divider and cleans up its markers when selection changes", () => {
     document.body.innerHTML = '<p>before</p><hr title="break"><p>after</p>'
     const divider = document.querySelector("hr")!
@@ -6641,7 +6649,7 @@ describe("divider selection", () => {
 
   it.each([
     '<p>before</p>\n<!--break-->\n<hr>\n<p>after</p>',
-    '<section>before<!--break--><hr>after</section>',
+    '<blockquote>before<!--break--><hr>after</blockquote>',
     '<table><tbody><tr><td>before<hr>after</td></tr></tbody></table>',
     '<hr>',
   ])("navigates between both divider gaps and the element in %s", html => {
@@ -6683,7 +6691,7 @@ describe("divider selection", () => {
 })
 
 describe("selection invariants", () => {
-  it.each(["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "section"])("keeps the start of an empty canvas %s in text mode after Enter", tag => {
+  it.each(["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"])("keeps the start of an empty canvas %s in text mode after Enter", tag => {
     document.body.innerHTML = `<${tag} style="position:absolute;width:240px"></${tag}>`
     document.body.classList.add("ww-canvas")
     const root = document.body.firstElementChild!
@@ -7006,7 +7014,7 @@ describe("selection invariants", () => {
 
   describe("breadcrumb selection toggle", () => {
     it("selects a whole element and returns to a caret on the next toggle", () => {
-      document.body.innerHTML = "<section><!--keep--><p><em>Text</em></p><p>Next</p></section>"
+      document.body.innerHTML = "<blockquote><!--keep--><p><em>Text</em></p><p>Next</p></blockquote>"
       const element = document.querySelector("p")!
       $.move(element.querySelector("em")!.firstChild!, 1)
       const action = {type: "toggleNodeSelection" as const, path: [0, 1], targetId: elementAttributeTargetId(element)}
@@ -7036,9 +7044,9 @@ describe("selection invariants", () => {
 
   describe("touch uses shared pointer selection", () => {
     it.each(["<picture><img></picture>", "<video controls></video>", "<figure><picture><img></picture><figcaption>Label</figcaption></figure>"])("keeps margin taps around %s as gap selections", html => {
-      document.body.innerHTML = `<section><p>Before</p><!--keep-->${html}<p>After</p></section>`
+      document.body.innerHTML = `<blockquote><p>Before</p><!--keep-->${html}<p>After</p></blockquote>`
       editor.doc.syncFromDOM()
-      const section = document.querySelector("section")!, media = section.querySelector("picture, video")!
+      const section = document.querySelector("blockquote")!, media = section.querySelector("picture, video")!
       const target = media.closest("figure") ?? media
       const origin = media.querySelector("img") ?? media
       const index = Array.from(section.childNodes).indexOf(target)
@@ -7280,10 +7288,17 @@ describe("selection invariants", () => {
     afterEach(() => { document.body.className = "" })
 
     function roots(reverse = false, rotated = false) {
-      document.body.innerHTML = '<article><section><!--keep--><p>hello</p></section></article><article><p>neighbor</p></article>'
-      const [root, neighbor] = Array.from(document.querySelectorAll("article"))
+      if(mode === "canvas") {
+        document.body.className = "ww-canvas"
+        document.body.innerHTML = '<blockquote><!--keep--><p>hello</p></blockquote><blockquote><p>neighbor</p></blockquote>'
+      }
+      else {
+        document.body.className = "ww-slides"
+        document.body.innerHTML = '<div class="ww-slides-viewport"><section class="ww-slide"><blockquote><!--keep--><p>hello</p></blockquote></section><section class="ww-slide"><blockquote><p>neighbor</p></blockquote></section></div>'
+        editor.features.slides.ensureContent()
+      }
+      const [root, neighbor] = Array.from(document.querySelectorAll("blockquote"))
       if(reverse) root.before(neighbor)
-      expect(editor.setDocumentLayout(mode, "document")).toBe(true)
       Object.assign(root.style, {position: "absolute", left: "100px", top: "100px", width: "100px", height: "40px"})
       root.style.setProperty("rotate", rotated ? "90deg" : "0deg")
       const rect = rotated ? new DOMRect(130, 70, 40, 100) : new DOMRect(100, 100, 100, 40)
@@ -7348,7 +7363,7 @@ describe("selection invariants", () => {
 
     it("can select across positioned descendants within the same root", () => {
       const {root, text, hit} = roots()
-      root.querySelector("section")!.style.position = "absolute"
+      root.querySelector("p")!.style.position = "absolute"
       const tail = document.createElement("p")
       tail.textContent = "last"
       root.append(tail)
@@ -7364,7 +7379,7 @@ describe("selection invariants", () => {
 
     it("resolves positioned descendants when an overlapping root masks native hit testing", () => {
       const {root, neighbor, text, foreign, hit} = roots()
-      root.querySelector("section")!.style.position = "absolute"
+      root.querySelector("p")!.style.position = "absolute"
       pointer(root.querySelector("p")!, "pointerdown", 150, 120)
       hit.mockReturnValue({offsetNode: foreign, offset: 3} as unknown as CaretPosition)
       pointer(neighbor, "pointermove", 300, 120)
@@ -7375,7 +7390,7 @@ describe("selection invariants", () => {
   })
 
   it.each(["ul", "ol", "dl", "menu"])("clicks the outer gaps of a %s with text, parent, or missing native hits", tag => {
-    document.body.innerHTML = `<section>Before<!--keep--><${tag}><${tag === "dl" ? "dt" : "li"}>Item</${tag === "dl" ? "dt" : "li"}></${tag}>After</section>`
+    document.body.innerHTML = `<blockquote>Before<!--keep--><${tag}><${tag === "dl" ? "dt" : "li"}>Item</${tag === "dl" ? "dt" : "li"}></${tag}>After</blockquote>`
     const list = document.querySelector(tag)!, item = list.firstElementChild!
     const parent = list.parentElement!, index = Array.from(parent.childNodes).indexOf(list)
     vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 100, 180, 80))
@@ -7418,7 +7433,7 @@ describe("selection invariants", () => {
   })
 
   it.each(["before", "after"] as const)("clicks the gap %s a divider using native parent hit testing", placement => {
-    document.body.innerHTML = '<section>before<!--break--><hr>after</section>'
+    document.body.innerHTML = '<blockquote>before<!--break--><hr>after</blockquote>'
     const divider = document.querySelector("hr")!
     const parent = divider.parentElement!
     const index = Array.from(parent.childNodes).indexOf(divider)
@@ -7472,7 +7487,7 @@ describe("selection invariants", () => {
   it.each(["pointerup", "pointercancel", "lostpointercapture"])("preserves hover while holding and moving a captured pointer until %s", ending => {
     const paragraph = textDocument()
     hitTest()
-    const section = document.createElement("section")
+    const section = document.createElement("blockquote")
     paragraph.replaceWith(section)
     section.append(paragraph)
     pointer(paragraph, "pointerdown", 20, 25)
@@ -7503,8 +7518,8 @@ describe("selection invariants", () => {
   })
 
   it.each(["left", "right"] as const)("keeps the %s float cutout while extending a captured text selection", async side => {
-    document.body.innerHTML = '<aside></aside><p>hello<mark>world</mark></p><p>world</p>'
-    const float = document.querySelector("aside")! as HTMLElement
+    document.body.innerHTML = '<blockquote></blockquote><p>hello<mark>world</mark></p><p>world</p>'
+    const float = document.querySelector("blockquote")! as HTMLElement
     const paragraph = document.querySelector("p")! as HTMLElement
     const mark = paragraph.querySelector("mark")!
     const next = document.querySelectorAll("p")[1] as HTMLElement
@@ -7546,8 +7561,8 @@ describe("selection invariants", () => {
   })
 
   it.each(["pointerup", "pointercancel", "disable"] as const)("clears float hover after a captured drag ends by %s", ending => {
-    document.body.innerHTML = '<aside></aside><p>hello</p>'
-    const float = document.querySelector("aside")! as HTMLElement
+    document.body.innerHTML = '<blockquote></blockquote><p>hello</p>'
+    const float = document.querySelector("blockquote")! as HTMLElement
     const paragraph = document.querySelector("p")! as HTMLElement
     float.style.float = "left"
     vi.spyOn(float, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 40, 50))
@@ -7828,8 +7843,8 @@ describe("selection invariants", () => {
   })
 
   it.each(['<video controls></video>', '<figure><video controls></video></figure>', '<test-widget></test-widget>'])("clicks below a closed summary without revealing hidden content: %s", content => {
-    document.body.innerHTML = `<section><p>Before</p><!--keep--><details><summary>Summary</summary>${content}</details></section>`
-    const section = document.querySelector("section")!
+    document.body.innerHTML = `<blockquote><p>Before</p><!--keep--><details><summary>Summary</summary>${content}</details></blockquote>`
+    const section = document.querySelector("blockquote")!
     const details = document.querySelector("details")!
     const summary = details.querySelector("summary")!
     const hidden = details.lastElementChild!
@@ -8158,12 +8173,6 @@ describe("selection invariants", () => {
 })
 
 describe("block and contentful widget gaps", () => {
-  const press = (key: string) => {
-    const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true})
-    document.dispatchEvent(event)
-    return event
-  }
-
   const mountPages = (isolating = true) => {
     editor.schema.extendWidgets([
       {tagName: "gap-pages", editingConfig: {content: "gap-page+", isolating}},
@@ -8233,7 +8242,7 @@ describe("block and contentful widget gaps", () => {
   })
 
   it.each(["before", "after"] as const)("moves a native gap %s an empty paragraph into it", placement => {
-    document.body.innerHTML = '<section><p>First</p><!--keep--> <p><br></p> <!--keep--><p>Last</p></section>'
+    document.body.innerHTML = '<blockquote><p>First</p><!--keep--> <p><br></p> <!--keep--><p>Last</p></blockquote>'
     const paragraph = document.querySelectorAll("p")[1], parent = paragraph.parentElement!
     const index = Array.from(parent.childNodes).indexOf(paragraph)
     $.move(parent, index + (placement === "after" ? 1 : 0))
@@ -8285,8 +8294,8 @@ describe("block and contentful widget gaps", () => {
   it.each(["table", "content-widget", "blockquote", "h2"])("navigates above and below a %s", tag => {
     editor.schema.extendWidgets([{tagName: "content-widget", editingConfig: {content: "flow*"}}])
     const content = tag === "table" ? '<tbody><tr><td><b>First</b></td><td>Last</td></tr></tbody>' : '<b>First</b> Last'
-    document.body.innerHTML = `<section>Before<!--keep--><${tag}>${content}</${tag}><!--keep-->After</section>`
-    const element = document.querySelector(tag)!
+    document.body.innerHTML = `<blockquote>Before<!--keep--><${tag}>${content}</${tag}><!--keep-->After</blockquote>`
+    const element = document.body.firstElementChild!.firstElementChild!
     if(tag === "content-widget") editor.features.widget.refresh()
     const first = element.querySelector("b")!.firstChild!, last = tag === "table" ? element.querySelectorAll("td")[1].firstChild! : element.lastChild!
     for(const [key, text, offset, placement] of [["ArrowUp", first, 0, "before"], ["ArrowDown", last, -1, "after"]] as const) {
@@ -8301,15 +8310,15 @@ describe("block and contentful widget gaps", () => {
   })
 
   it.each(["before", "after"] as const)("resolves a mouse hit %s an uncaptioned table", placement => {
-    document.body.innerHTML = '<section>Before<!--keep--><table><tbody><tr><td>Cell</td></tr></tbody></table><!--keep-->After</section>'
+    document.body.innerHTML = '<blockquote>Before<!--keep--><table><tbody><tr><td>Cell</td></tr></tbody></table><!--keep-->After</blockquote>'
     const table = document.querySelector("table")!, text = table.querySelector("td")!.firstChild!
     vi.spyOn(table, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 100, 200, 100))
     const caret = Object.getOwnPropertyDescriptor(document, "caretPositionFromPoint")
     const elements = Object.getOwnPropertyDescriptor(document, "elementsFromPoint")
     Object.defineProperty(document, "caretPositionFromPoint", {configurable: true, value: () => ({offsetNode: text, offset: placement === "before" ? 0 : 4})})
-    Object.defineProperty(document, "elementsFromPoint", {configurable: true, value: () => [document.querySelector("section")!]})
+    Object.defineProperty(document, "elementsFromPoint", {configurable: true, value: () => [document.querySelector("blockquote")!]})
     try {
-      const point = $.pointFromCoords(50, placement === "before" ? 90 : 210, document.querySelector("section"), editor.schema)
+      const point = $.pointFromCoords(50, placement === "before" ? 90 : 210, document.querySelector("blockquote"), editor.schema)
       expect(point).toMatchObject({node: table.parentNode, offset: placement === "before" ? 2 : 3, overrideNative: true})
       $.selectRange(point!.node, point!.offset)
       feature.processSelection()
@@ -8394,11 +8403,6 @@ describe("block and contentful widget gaps", () => {
 })
 
 describe("list gap selection", () => {
-  const press = (key: string, init: KeyboardEventInit = {}) => {
-    const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...init})
-    document.dispatchEvent(event)
-    return event
-  }
   const mount = (tag: string) => {
     document.body.innerHTML = `<p>Before</p>\n<${tag}><!--keep--><${tag === "dl" ? "dt" : "li"}><b>First</b></${tag === "dl" ? "dt" : "li"}><${tag === "dl" ? "dd" : "li"}>Last</${tag === "dl" ? "dd" : "li"}></${tag}>\n<p>After</p>`
     return document.querySelector(tag)!
@@ -8431,7 +8435,7 @@ describe("list gap selection", () => {
     expect($.listGap).toEqual({element: list, placement: forward ? "before" : "after"})
   })
 
-  it.each(["section", "div", "li", "td"])("paints list gaps beside text and comments in a %s", tag => {
+  it.each(["blockquote", "li", "td"])("paints list gaps beside text and comments in a %s", tag => {
     document.body.innerHTML = `<${tag}>Before<!--keep--><ul><li>Item</li></ul>\n<!--keep too-->After</${tag}>`
     const list = document.querySelector("ul")!
     for(const placement of ["before", "after"] as const) {
@@ -8529,12 +8533,6 @@ describe("list gap selection", () => {
 })
 
 describe("disclosure gap navigation", () => {
-  const press = (key: string, init: KeyboardEventInit = {}) => {
-    const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...init})
-    document.dispatchEvent(event)
-    return event
-  }
-
   beforeEach(() => {
     document.body.innerHTML = '<p>Before</p>\n<details><summary><b>Heading</b></summary><p>Body</p></details>\n<p>After</p>'
   })
@@ -8576,7 +8574,7 @@ describe("disclosure gap navigation", () => {
     expect($.anchorOffset).toBe(4)
   })
 
-  it.each(["section", "div", "li", "td"])("paints details gaps among bare text in a %s", tag => {
+  it.each(["blockquote", "li", "td"])("paints details gaps among bare text in a %s", tag => {
     document.body.innerHTML = `<${tag}>Before<details><summary>Heading</summary></details>After</${tag}>`
     const details = document.querySelector("details")!
     for(const placement of ["before", "after"] as const) {
@@ -8827,15 +8825,10 @@ describe("selectDropRange", () => {
 })
 
 describe("selection paint rules", () => {
-  // Rendered text has client rects in a browser; happy-dom reports none.
-  const renderText = () => vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function(this: Range) {
-    return (/[^ \t\n\r\f]/.test(this.startContainer.textContent ?? "") ? [new DOMRect(0, 0, 10, 10)] : []) as unknown as DOMRectList
-  })
   const caretHosts = (state: string) => presentationStateElements(document, state)
-  afterEach(() => vi.restoreAllMocks())
 
-  it.each(["<p>text</p>", "<section><p>text</p></section>"])("suppresses the editable root's caret after a paragraph in %s", html => {
-    renderText()
+  it.each(["<p>text</p>", "<blockquote><p>text</p></blockquote>"])("suppresses the editable root's caret after a paragraph in %s", html => {
+    renderTextRects()
     document.body.innerHTML = html
     const paragraph = document.querySelector("p")!
     $.selectGap(paragraph, "after")
@@ -8855,7 +8848,7 @@ describe("selection paint rules", () => {
   })
 
   it("keeps caret paint installed while the same gap is processed again", () => {
-    renderText()
+    renderTextRects()
     document.body.innerHTML = "<p>before</p><ul><li>item</li></ul><p>after</p><p>far</p>"
     const list = document.querySelector("ul")!
     const [before, , after, far] = Array.from(document.body.children)
@@ -8891,7 +8884,7 @@ describe("selection paint rules", () => {
   })
 
   it("hides the native caret of a node selection around the selected node", () => {
-    renderText()
+    renderTextRects()
     document.body.innerHTML = "<p>zero</p><p>one</p><p>two</p><hr><p>three</p><p>four</p><p>five</p>"
     const [zero, one, two, rule, three, four, five] = Array.from(document.body.children)
     $.selectElement(rule)
@@ -8921,9 +8914,7 @@ describe("nativeCaretHosts()", () => {
   beforeEach(() => {
     // The editing frame is editable as a whole.
     document.body.contentEditable = "true"
-    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function(this: Range) {
-      return (/[^ \t\n\r\f]/.test(this.startContainer.textContent ?? "") ? [new DOMRect(0, 0, 10, 10)] : []) as unknown as DOMRectList
-    })
+    renderTextRects()
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -8940,7 +8931,7 @@ describe("nativeCaretHosts()", () => {
   })
 
   it("passes content that cannot hold a caret position", () => {
-    document.body.innerHTML = '<p>a</p><div></div><p style="display: none">hidden</p><p inert>inert</p><p style="visibility: hidden">ghost</p><!-- note --><p>b</p><p>c</p><p>d</p>'
+    document.body.innerHTML = '<p>a</p><blockquote></blockquote><p style="display: none">hidden</p><p inert>inert</p><p style="visibility: hidden">ghost</p><!-- note --><p>b</p><p>c</p><p>d</p>'
     const [a, empty, hidden, inert, ghost, b, c, d] = Array.from(document.body.children)
     const hosts = hostsAt(document.body, 1)
     expect(new Set(hosts)).toEqual(new Set([a, empty, inert, ghost, b, c]))
@@ -8949,7 +8940,7 @@ describe("nativeCaretHosts()", () => {
   })
 
   it("stops at atomic content and non-editable elements", () => {
-    document.body.innerHTML = '<p>a</p><hr><p>b</p><div contenteditable="false">fixed</div><p>c</p>'
+    document.body.innerHTML = '<p>a</p><hr><p>b</p><blockquote contenteditable="false">fixed</blockquote><p>c</p>'
     const [a, rule, b, fixed, c] = Array.from(document.body.children)
     expect(new Set(hostsAt(document.body, 1))).toEqual(new Set([a, rule, b]))
     expect(new Set(hostsAt(document.body, 3))).toEqual(new Set([b, rule, fixed, c]))
@@ -8962,8 +8953,8 @@ describe("nativeCaretHosts()", () => {
   })
 
   it("falls back to BODY when no caret position is near the boundary", () => {
-    document.body.innerHTML = "<section><div></div></section><p>after</p>"
-    const section = document.querySelector("section")!
+    document.body.innerHTML = "<blockquote><div></div></blockquote><p>after</p>"
+    const section = document.querySelector("blockquote")!
     expect(hostsAt(section, 1)).toEqual([document.body])
   })
 

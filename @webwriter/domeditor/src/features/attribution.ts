@@ -1,6 +1,6 @@
 import {normalizeURLInput} from "../url-input.js"
 import {EditorFeature, type DocumentListenerMap} from "."
-import {attributionAttributes, createAttributionController, type AttributionController, type AttributionValues} from "../attribution.js"
+import {attributionAttributes, attributionSelector, createAttributionController, type AttributionController, type AttributionValues} from "../attribution.js"
 import {creativeCommonsLicenses} from "../document-head"
 import {$, atomicEditingContainer, createAnchorPositioner, figureSelectionTarget} from "../utility"
 import {getDocumentRoot} from "../document-template"
@@ -79,7 +79,7 @@ export class AttributionFeature extends EditorFeature {
     const documentRoot = getDocumentRoot()
     const names = Object.values(attributionAttributes)
     const hasAttribution = (element: Element) => names.some(name => element.getAttribute(name)?.trim())
-    for(const element of documentRoot.querySelectorAll(names.map(name => `[${name}]`).join(","))) {
+    for(const element of documentRoot.querySelectorAll(attributionSelector)) {
       const root = this.root(element)
       if(!root.contains(element)) continue
       let top = element

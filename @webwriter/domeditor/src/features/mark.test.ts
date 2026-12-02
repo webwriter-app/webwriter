@@ -54,8 +54,8 @@ describe.each(["canvas", "slides"])("marks on %s element selections", mode => {
   })
 
   it("formats disjoint selections and skips atomic and noneditable subtrees", () => {
-    const root = content('<div><p><b>First</b></p><p>Before <demo-atomic>Private</demo-atomic> after</p>'
-      + '<p contenteditable="false">Protected</p></div><p>Gap</p><ul><li>Last <i>item</i></li></ul>')
+    const root = content('<blockquote><p><b>First</b></p><p>Before <demo-atomic>Private</demo-atomic> after</p>'
+      + '<p contenteditable="false">Protected</p></blockquote><p>Gap</p><ul><li>Last <i>item</i></li></ul>')
     const [first, gap, last] = [...root.children]
     const widget = first.querySelector("demo-atomic")
     $.selectElements([first, last])
@@ -533,15 +533,15 @@ describe("MarkFeature toggles", () => {
   })
 
   it("clears a selected mark wrapping whole blocks without rebuilding the blocks", () => {
-    const section = setContent('<section><a href="/link"><p>first</p><!--keep--><p><em>second</em></p></a><p><b>outside</b></p></section>')
-    const link = section.querySelector("a")!, paragraphs = Array.from(link.querySelectorAll("p")), comment = link.childNodes[1]
+    const quote = setContent('<blockquote><a href="/link"><p>first</p><!--keep--><p><em>second</em></p></a><p><b>outside</b></p></blockquote>')
+    const link = quote.querySelector("a")!, paragraphs = Array.from(link.querySelectorAll("p")), comment = link.childNodes[1]
     $.selectElement(link)
 
     expect(feature.removeMarks()).toBe(true)
 
-    expect(section.innerHTML).toBe('<p>first</p><!--keep--><p>second</p><p><b>outside</b></p>')
-    expect(paragraphs.every(paragraph => paragraph.parentElement === section)).toBe(true)
-    expect(comment.parentElement).toBe(section)
+    expect(quote.innerHTML).toBe('<p>first</p><!--keep--><p>second</p><p><b>outside</b></p>')
+    expect(paragraphs.every(paragraph => paragraph.parentElement === quote)).toBe(true)
+    expect(comment.parentElement).toBe(quote)
     expect(document.getSelection()?.toString()).toBe("firstsecond")
   })
 
@@ -558,7 +558,7 @@ describe("MarkFeature toggles", () => {
   })
 
   it("clears a breadcrumb-selected section instead of the previous text selection", () => {
-    const section = setContent('<section><h2><strong>Title</strong></h2><!--keep--><p><a href="/link"><em>Body</em></a></p></section><p><b>Outside</b></p>')
+    const section = setContent('<blockquote><h2><strong>Title</strong></h2><!--keep--><p><a href="/link"><em>Body</em></a></p></blockquote><p><b>Outside</b></p>')
     const outside = document.querySelector("body > p")!
     selectText(outside.querySelector("b")!.firstChild as Text)
     editor.features.selection.selectSectionElement(section)
@@ -672,7 +672,7 @@ describe("MarkFeature toggles", () => {
   })
 
   it("clears marks from selected text and images across blocks as one undoable edit", () => {
-    const section = setContent('<section><p><b>before<img alt="keep"><i>one</i></b></p><!--keep--><p><span style="color: red"><u>two</u><br>after</span></p></section>')
+    const section = setContent('<blockquote><p><b>before<img alt="keep"><i>one</i></b></p><!--keep--><p><span style="color: red"><u>two</u><br>after</span></p></blockquote>')
     const first = section.querySelector("b")!.firstChild!, last = section.querySelector("span")!.lastChild!
     const image = section.querySelector("img")!, lineBreak = section.querySelector("br")!
     editor.doc.syncFromDOM()
@@ -683,7 +683,7 @@ describe("MarkFeature toggles", () => {
 
     expect(feature.removeMarks()).toBe(true)
     editor.doc.syncFromDOM()
-    const cleared = '<section><p><b>bef</b>ore<img alt="keep">one</p><!--keep--><p>two<br>af<span style="color: red">ter</span></p></section>'
+    const cleared = '<blockquote><p><b>bef</b>ore<img alt="keep">one</p><!--keep--><p>two<br>af<span style="color: red">ter</span></p></blockquote>'
     expect(cleanHTML()).toBe(cleared)
     expect(section.querySelector("img")).toBe(image)
     expect(section.querySelector("br")).toBe(lineBreak)
@@ -737,17 +737,17 @@ describe("MarkFeature toggles", () => {
   })
 
   it.each(markNames)("toggles %s across all selected blocks", mark => {
-    setContent('<section><p>one</p><p>two</p></section>')
-    $.selectElement(document.querySelector("section")!)
+    setContent('<blockquote><p>one</p><p>two</p></blockquote>')
+    $.selectElement(document.querySelector("blockquote")!)
     expect(feature.toggleMark(mark)).toBe(true)
     expect(Array.from(document.querySelectorAll("p"), node => node.querySelector(mark)?.firstChild?.textContent)).toEqual(["one", "two"])
     expect(feature.toggleMark(mark)).toBe(true)
-    expect(cleanHTML()).toBe('<section><p>one</p><p>two</p></section>')
+    expect(cleanHTML()).toBe('<blockquote><p>one</p><p>two</p></blockquote>')
     expect(document.getSelection()!.toString()).toBe("onetwo")
   })
 
   it("formats every selected run when DOM normalization merges retained text nodes", () => {
-    const section = setContent('<section><p></p><p><b>last</b></p></section>')
+    const section = setContent('<blockquote><p></p><p><b>last</b></p></blockquote>')
     const paragraph = section.querySelector("p")!
     paragraph.append(document.createTextNode("first"), document.createTextNode("second"), document.createTextNode("third"))
     $.selectElement(section)
@@ -778,12 +778,12 @@ describe("MarkFeature toggles", () => {
   })
 
   it("marks the current text after selected containers are replaced externally", () => {
-    setContent('<section><p>old</p></section>')
-    $.selectElement(document.querySelector("section")!)
-    document.querySelector("section")!.innerHTML = '<h2>new</h2><p>text</p>'
-    $.selectElement(document.querySelector("section")!)
+    setContent('<blockquote><p>old</p></blockquote>')
+    $.selectElement(document.querySelector("blockquote")!)
+    document.querySelector("blockquote")!.innerHTML = '<h2>new</h2><p>text</p>'
+    $.selectElement(document.querySelector("blockquote")!)
     expect(feature.toggleMark("u")).toBe(true)
-    expect(cleanHTML()).toBe('<section><h2 id="new"><u>new</u></h2><p><u>text</u></p></section>')
+    expect(cleanHTML()).toBe('<blockquote><h2 id="new"><u>new</u></h2><p><u>text</u></p></blockquote>')
   })
 
   it("synchronizes cross-block formatting as one undoable edit", () => {
