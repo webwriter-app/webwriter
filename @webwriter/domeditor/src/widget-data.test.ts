@@ -115,6 +115,28 @@ afterEach(() => {
 })
 
 describe("mutation-driven widget data", () => {
+  it("binds and exports the first supported scoped block after an unsupported block", async () => {
+    const options = resolver()
+    const peer = create(html().replace("<script", '<script type="text/plain" slot="data">A note</script><script')
+      .replace("</data-widget>", '<script type="application/json" slot="data">{"other":true}</script></data-widget>'), options)
+    const [note, block, other] = Array.from(peer.widget().querySelectorAll("script"))
+    await tick()
+    expect(peer.shared.widgetData.isBlock(note)).toBe(false)
+    expect(peer.shared.widgetData.isBlock(block)).toBe(true)
+    expect(peer.shared.widgetData.isBlock(other)).toBe(false)
+    expect(block.dispatchEvent(new Event("datarequest", {bubbles: true, cancelable: true}))).toBe(false)
+    block.textContent = '{"a":2,"b":1}'
+    peer.shared.syncFromDOM()
+    await tick()
+    expect(options.docs.get("widget:individual:json")!.getMap("data").toJSON()).toEqual({value: {a: 2, b: 1}})
+    const clone = peer.root.cloneNode(true) as HTMLElement
+    peer.shared.widgetData.writeDefaults(clone)
+    const [savedNote, savedBlock, savedOther] = Array.from(clone.querySelectorAll("script"), script => script.textContent!)
+    expect(savedNote).toBe("A note")
+    expect(JSON.parse(savedBlock)).toEqual({a: 1, b: 1})
+    expect(JSON.parse(savedOther)).toEqual({other: true})
+  })
+
   it.each(["textContent", "characterData", "split text"])("only reads the edited block after %s writes", async change => {
     const connection = resolver()
     const peer = create(html() + html().replace('id="widget"', 'id="second"'), connection)

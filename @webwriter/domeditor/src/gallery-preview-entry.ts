@@ -1,8 +1,9 @@
 import "./preview-entry"
 import {cloneInert} from "./utility"
 import {clearEditorArtifacts, isAuthoredMutation, widgetLookupForTags} from "./editor-artifacts"
-import {reconcileExampleContent} from "./example-content"
+import {previewWidgetDataBlocks, reconcileExampleContent} from "./example-content"
 import {sanitizePackageSnippet} from "./packages"
+import {scopedWidgetDataBlock} from "./active-content"
 
 const bridge = document.querySelector<HTMLMetaElement>('meta[name="webwriter-preview-bridge"]')
 const hostOrigin = bridge?.getAttribute("data-host-origin")
@@ -222,15 +223,10 @@ function connectGalleryModes(post: (detail: object) => void, signal: AbortSignal
   const root = document.body
   const widgetLookup = widgetLookupForTags(tags)
   const dataSelector = 'script[slot="data"]:is([type="application/json"], [type="application/xml"]):not([src])'
-  const blocks = () => new Map([...root.querySelectorAll<HTMLScriptElement>(dataSelector)].flatMap((block, index) => {
-    const widget = block.parentElement
-    if(!widget || !widgetLookup(widget) || widget.querySelector(':scope > script[slot="data"]') !== block) return []
-    const shared = widget.getAttribute("shared")
-    const mode = shared === "group" ? "group" : shared === "" ? "all" : "individual"
-    return [[JSON.stringify([widget.localName, widget.id || index, shared]), {block, mode}] as const]
-  }))
+  const blocks = () => previewWidgetDataBlocks(root, dataSelector,
+    (widget, block) => widgetLookup(widget) && scopedWidgetDataBlock(widget) === block)
   let editing = false, shared = false, revision = 0
-  let controller: ReturnType<typeof import("../dev-server/live-example-editing").mount> | undefined
+  let controller: ReturnType<typeof import("./live-example-editing").mount> | undefined
   let lastHTML: string | undefined, lastEditableHTML: string | undefined
   let lastData = new Map<string, string>()
   const snapshot = () => {
@@ -304,7 +300,7 @@ function connectGalleryModes(post: (detail: object) => void, signal: AbortSignal
       }
       if(editing && !controller) {
         try {
-          const {mount} = await import("../dev-server/live-example-editing")
+          const {mount} = await import("./live-example-editing")
           if(signal.aborted || request !== revision || !editing) return
           controller = mount(root, widgetLookup)
         }

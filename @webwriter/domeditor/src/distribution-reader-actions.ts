@@ -1,28 +1,23 @@
 import {getContainer} from "./utility"
 import type {DistributionReaderContext} from "./distribution-reader"
+import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 
 /** New copies receive identities; references internal to a template follow those identities. */
-function copy(fragment: DocumentFragment): DocumentFragment {
+function copy(fragment: DocumentFragment, destination: Document): DocumentFragment {
   const clone = fragment.cloneNode(true) as DocumentFragment
   const ids = new Map<string, string>()
+  const occupied = new Set<string>()
   for(const child of clone.querySelectorAll("[id]")) if(child.id) {
-    const id = `ww${crypto.randomUUID()}`
+    let id: string
+    do { id = `ww${crypto.randomUUID()}` }
+    while(occupied.has(id) || destination.getElementById(id))
+    occupied.add(id)
     ids.set(child.id, id); child.id = id
   }
   for(const child of clone.querySelectorAll("*")) {
-    for(const name of ["for", "aria-labelledby", "aria-describedby", "headers"]) if(child.hasAttribute(name)) {
-      const attribute = child.getAttributeNode(name)!
-      const value = attribute.value.split(/\s+/).map(id => ids.get(id) ?? id).join(" ")
-      if(attribute.namespaceURI) child.setAttributeNS(attribute.namespaceURI, attribute.name, value)
-      else child.setAttribute(name, value)
-    }
-    for(const name of ["href", "xlink:href"]) {
-      const value = child.getAttribute(name)
-      if(value?.startsWith("#") && ids.has(value.slice(1))) {
-        const attribute = child.getAttributeNode(name)!
-        if(attribute.namespaceURI) child.setAttributeNS(attribute.namespaceURI, attribute.name, `#${ids.get(value.slice(1))}`)
-        else child.setAttribute(name, `#${ids.get(value.slice(1))}`)
-      }
+    for(const attribute of Array.from(child.attributes)) {
+      const value = rewriteAuthoredIdReference(attribute.name, attribute.value, ids)
+      if(value !== attribute.value) attribute.value = value
     }
   }
   return clone
@@ -55,7 +50,7 @@ export function installInsert(context: DistributionReaderContext) {
     if(target.localName.includes("-") || target.hasAttribute("is")) { context.message("Select an insertion container outside the widget."); return }
     const template = context.root.createElement("template")
     template.innerHTML = item.html
-    const nodes = Array.from(copy(template.content).childNodes)
+    const nodes = Array.from(copy(template.content, context.root).childNodes)
     context.mutate(() => target.append(...nodes), target)
   })
   context.controls.append(picker, insert)

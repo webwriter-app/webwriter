@@ -1,16 +1,19 @@
-import {css, html, noChange, nothing, type TemplateResult} from "lit"
+import {LitElement, css, html, noChange, nothing, type TemplateResult} from "lit"
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import type {DocumentRecovery} from "../document-recovery"
+import {emptyVersionHistoryState} from "../editor-bridge"
 import type {LocalPackageWarning} from "../local-package"
 import type {PackageTestResult, WebWriterPackage} from "../packages"
 import {ribbonIcon} from "../ribbon-icons"
-import {EditingControls} from "./editing-controls"
+import {editorInteractionStyles, localPackageCheckStyles, versionHistoryStyles} from "./editing-controls.styles"
+import {preserveEditorFocusOnPointerDown} from "./ribbon-input"
 import {popupAnchorCSS} from "./popup-position"
-import type {RibbonMenuGroup} from "./ribbon-menu"
+import {historyTimestamp, renderHistoryChange, renderHistoryEntry, renderHistoryPreviewClear, versionChanges, versionHistoryProperties} from "./version-history-controls"
 
-export class BottomDetailPanel extends EditingControls {
+export class BottomDetailPanel extends LitElement {
   static properties = {
-    ...EditingControls.properties,
+    ...versionHistoryProperties,
+    localPackages: {attribute: false},
     mode: {type: String, reflect: true},
     activeVersionId: {state: true},
     documentRecoveries: {attribute: false},
@@ -24,7 +27,9 @@ export class BottomDetailPanel extends EditingControls {
   }
 
   static styles = css`
-    ${EditingControls.styles}
+    ${editorInteractionStyles}
+    ${versionHistoryStyles}
+    ${localPackageCheckStyles}
     :host {box-sizing: border-box; display: grid; position: relative; grid-template-columns: 14rem minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 300px; min-width: 0; color: #2f3742; background: #e9e9e9; border-top: 1px solid #c8c8c8; font-family: system-ui, sans-serif}
     .version-sidebar {grid-column: 1; grid-row: 1 / -1; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid #c8c8c8}
     .version-list {display: grid; align-content: start; gap: .35rem; margin: 0; padding: .35rem; list-style: none; min-height: 0; overflow: auto; scrollbar-width: thin}
@@ -106,6 +111,10 @@ export class BottomDetailPanel extends EditingControls {
 
   mode: "versions" | "checks" | null = null
   private activeVersionId: string | null = null
+  historyState = emptyVersionHistoryState()
+  historyLoading = false
+  historyError = ""
+  localPackages: WebWriterPackage[] = []
   localPackagesLoading = false
   localPackageError = ""
   selectedLocalPackageName = ""
@@ -129,7 +138,7 @@ export class BottomDetailPanel extends EditingControls {
     }
   }
 
-  protected get currentMenuGroups(): RibbonMenuGroup[] { return [] }
+  private readonly handleRibbonPointerDown = (event: MouseEvent) => preserveEditorFocusOnPointerDown(this, event)
 
   private get selectedLocalPackage() {
     return this.localPackages.find(pkg => pkg.name === this.selectedLocalPackageName) ?? this.localPackages[0]
@@ -286,7 +295,7 @@ export class BottomDetailPanel extends EditingControls {
           aria-pressed=${selected} title=${record.title}>
           <span class="history-checkpoint-avatar" aria-hidden="true">${ribbonIcon("Restore")}</span>
           <span class="history-checkpoint-label">Recovery version</span>
-          <span class="history-checkpoint-meta">${this.historyTimestamp(record.updatedAt)}</span>
+          <span class="history-checkpoint-meta">${historyTimestamp(record.updatedAt)}</span>
         </button>
       </div>
     </li>`
@@ -314,8 +323,7 @@ export class BottomDetailPanel extends EditingControls {
     const recovery = this.documentRecoveries.find(record => record.id === this.activeVersionId)
       ?? (!versions.length ? this.documentRecoveries[0] : undefined)
     const active = versions.find(version => version.id === this.activeVersionId) ?? versions[0]
-    const checkpoints = new Map(this.historyState.checkpoints.map(checkpoint => [checkpoint.id, checkpoint]))
-    const changes = active ? this.historyChangeIds(active, checkpoints) : []
+    const changes = active ? versionChanges(this.historyState, active) : []
     return html`
       <aside class="version-sidebar" aria-label="Document versions">
         <ul class="version-list" @click=${(event: MouseEvent) => {
@@ -324,11 +332,11 @@ export class BottomDetailPanel extends EditingControls {
         }}>
           ${this.documentRecoveries.map(record => this.renderRecoveryVersion(record, record === recovery))}
           ${versions.map(version => html`<li ?data-active=${!recovery && version.id === active?.id}>
-            ${this.renderHistoryEntry(version, true, version.isCurrent, version.isUnsaved, !recovery && version.id === active?.id)}
+            ${renderHistoryEntry(this, version, true, version.isCurrent, version.isUnsaved, !recovery && version.id === active?.id)}
           </li>`)}
         </ul>
       </aside>
-      ${this.renderPanelHeader("Changes", "Close versions", this.renderHistoryPreviewClear())}
+      ${this.renderPanelHeader("Changes", "Close versions", renderHistoryPreviewClear(this))}
       <section class="panel-content version-changes" aria-label="Version changes">
         ${this.historyError ? html`<p class="version-empty" role="alert">${this.historyError}</p>` : nothing}
         ${this.historyLoading && !versions.length ? html`<p class="version-empty">Loading versions…</p>` : nothing}
@@ -340,10 +348,7 @@ export class BottomDetailPanel extends EditingControls {
             <button type="button" ?disabled=${this.documentRecoveryBusy}
               @click=${() => this.recoveryAction("discard-recovered-document", recovery.id)}>Discard</button>
           </div>` : changes.length ? html`<ul class="version-change-list" aria-label=${`Changes in ${active.label}`}>
-          ${changes.map(id => {
-            const checkpoint = checkpoints.get(id)!
-            return html`<li>${this.renderHistoryEntry(checkpoint, false, checkpoint.id === this.historyState.currentCheckpointId)}</li>`
-          })}
+          ${changes.map(checkpoint => html`<li>${renderHistoryChange(this, checkpoint)}</li>`)}
         </ul>` : html`<p class="version-empty">${active ? "No changes in this version" : "No versions yet"}</p>`}
       </section>
     `

@@ -29,6 +29,10 @@ import {
   mediaCaptureOptions,
   isImageMapHotspotShape,
   createImageMapPopoverController,
+  imageMapAreas,
+  imageMapFor,
+  imageMapForArea,
+  imagesForMap,
   imageMapHotspotBounds,
   imageMapHotspotShape,
   imageMapScale,
@@ -1411,7 +1415,7 @@ export class MediaFeature extends EditorFeature {
         const image = this.imageMapOverlayController?.image
         const map = this.imageMapOverlayController?.map
         if(!this.isEnabled || this.editor.isEditingLocked || !image?.isConnected || !map?.contains(area)
-          || this.associatedImageMap(image) !== map || !equalAttributes(area, expected)) return null
+          || imageMapFor(image) !== map || !equalAttributes(area, expected)) return null
         this.editor.features.selection.captureElement(mediaContainerForNode(image) ?? image)
         return pathFromNode(map, area)
       }
@@ -2160,7 +2164,7 @@ export class MediaFeature extends EditorFeature {
     addImageMap: ({shape}: {type: "addImageMap", shape?: ImageMapHotspotShape}) => {
       if(shape && !isImageMapHotspotShape(shape)) return false
       const image = this.selectedImage(true)
-      if(!image || this.associatedImageMap(image)) return false
+      if(!image || imageMapFor(image)) return false
       const authoredName = image.getAttribute("usemap")?.trim()
       const requestedName = authoredName?.startsWith("#") ? authoredName.slice(1).trim() : ""
       const name = requestedName || this.uniqueImageMapName()
@@ -2181,10 +2185,10 @@ export class MediaFeature extends EditorFeature {
     },
     removeImageMap: ({}: {type: "removeImageMap"}) => {
       const image = this.selectedImage(false)
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       if(!image || !map) return false
       image.removeAttribute("usemap")
-      const shared = this.imagesUsingMap(map).length > 0
+      const shared = imagesForMap(map).length > 0
       if(!shared) map.remove()
       this.finishImageMapChange()
       return {removedMap: !shared}
@@ -2192,7 +2196,7 @@ export class MediaFeature extends EditorFeature {
     startImageMapDrawing: ({shape}: {type: "startImageMapDrawing", shape: ImageMapHotspotShape}) => {
       if(!isImageMapHotspotShape(shape)) throw new TypeError(`Unsupported hotspot shape '${String(shape)}'`)
       const image = this.selectedImage(false)
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       if(!image || isEmptyMedia(mediaContainerForNode(image) ?? image)) return false
       if(!map) {
         const pending = document.createElement("map")
@@ -2238,12 +2242,12 @@ export class MediaFeature extends EditorFeature {
       const area = this.selectedImageMapArea(path, expected)
       if(!area) return false
       const image = this.selectedImage(false)
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       const id = area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")
       try { if(id) document.getElementById(id)?.hidePopover?.() } catch {}
       area.remove()
       if(map && !map.querySelector("area")) {
-        this.imagesUsingMap(map).forEach(image => image.removeAttribute("usemap"))
+        imagesForMap(map).forEach(image => image.removeAttribute("usemap"))
         // Removing the map must not discard unrelated authored children.
         map.replaceWith(...map.childNodes)
       }
@@ -2383,10 +2387,10 @@ export class MediaFeature extends EditorFeature {
     if(element.matches("picture, img")) {
       const image = this.imageForMedia(element, false)
       state.hasSource = Boolean(image && !isEmptyMedia(element))
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       state.imageMap = image && map ? {
         name: map.getAttribute("name") ?? "",
-        shared: this.imagesUsingMap(map).some(candidate => candidate !== image),
+        shared: imagesForMap(map).some(candidate => candidate !== image),
         areas: this.imageMapAreaState(map),
       } : null
     }
@@ -2561,22 +2565,7 @@ export class MediaFeature extends EditorFeature {
   hasImageMap(element: Element) {
     const media = element.matches("figure") ? Array.from(element.children).find(child => child.matches("img, picture")) : element
     const image = media?.matches("img, picture") ? this.imageForMedia(media, false) : null
-    return Boolean(image && this.associatedImageMap(image))
-  }
-
-  private associatedImageMap(image: HTMLImageElement) {
-    const usemap = image.getAttribute("usemap")?.trim()
-    if(!usemap?.startsWith("#") || usemap.length < 2) return null
-    const name = usemap.slice(1)
-    return Array.from(document.querySelectorAll<HTMLMapElement>("map[name]"))
-      .find(map => map.namespaceURI === htmlNamespace && map.getAttribute("name") === name) ?? null
-  }
-
-  private imagesUsingMap(map: HTMLMapElement) {
-    const name = map.getAttribute("name")
-    if(!name) return []
-    return Array.from(document.querySelectorAll<HTMLImageElement>("img[usemap]"))
-      .filter(image => image.namespaceURI === htmlNamespace && image.getAttribute("usemap")?.trim() === `#${name}`)
+    return Boolean(image && imageMapFor(image))
   }
 
   private uniqueImageMapName() {
@@ -2588,8 +2577,7 @@ export class MediaFeature extends EditorFeature {
   }
 
   private imageMapAreaState(map: HTMLMapElement): ImageMapAreaState[] {
-    return Array.from(map.querySelectorAll("area")).flatMap(area => {
-      if(area.namespaceURI !== htmlNamespace) return []
+    return imageMapAreas(map).flatMap(area => {
       const path = pathFromNode(map, area)
       return path ? [{path, attributes: stateAttributes(area)}] : []
     })
@@ -2600,11 +2588,10 @@ export class MediaFeature extends EditorFeature {
       || !expected || typeof expected !== "object" || Array.isArray(expected)
       || Object.entries(expected).some(([name, value]) => !name || typeof value !== "string")) return null
     const image = this.selectedImage(false)
-    const map = image ? this.associatedImageMap(image) : null
+    const map = image ? imageMapFor(image) : null
     const area = map ? nodeAtPath(map, path) : null
     return area instanceof Element
-      && area.namespaceURI === htmlNamespace
-      && area.localName === "area"
+      && imageMapForArea(area) === map
       && equalAttributes(area, expected)
       ? area as HTMLAreaElement
       : null
@@ -2612,8 +2599,8 @@ export class MediaFeature extends EditorFeature {
 
   private commitImageMapArea(session: ImageMapDrawingSession, coords: string) {
     if(!this.isEnabled || this.editor.isEditingLocked || !session.image.isConnected || (!session.newMap && (!session.map.isConnected
-      || this.associatedImageMap(session.image) !== session.map))
-      || session.newMap && (session.image.getAttribute("usemap") !== session.usemap || this.associatedImageMap(session.image))
+      || imageMapFor(session.image) !== session.map))
+      || session.newMap && (session.image.getAttribute("usemap") !== session.usemap || imageMapFor(session.image))
       || !isImageMapHotspotShape(session.shape)) return false
     if(session.newMap) {
       let anchor = mediaContainerForNode(session.image) ?? session.image
@@ -2733,7 +2720,7 @@ export class MediaFeature extends EditorFeature {
   private changeImageMapSource(element: Element, target: Element, change: (media: Element, image: Element) => void) {
     if(!(target instanceof HTMLImageElement)) return false
     this.pendingImageSources.delete(target)
-    const map = this.associatedImageMap(target)
+    const map = imageMapFor(target)
     const width = target.naturalWidth, height = target.naturalHeight
     if(!map || !width || !height || element.hasAttribute("is") || target.hasAttribute("is")
       || map.hasAttribute("is") || sourceEditingBlocked(map, this.editor.schema)) return false
@@ -2757,7 +2744,7 @@ export class MediaFeature extends EditorFeature {
       if(!this.isEnabled || this.editor.isEditingLocked || !document.body.contains(element)
         || mediaSourceTarget(element, false) !== target || sourceEditingBlocked(element, this.editor.schema)
         || this.sourceSnapshot(element) !== snapshot || target.currentSrc !== currentSrc
-        || this.associatedImageMap(target) !== map || !map.isConnected) return
+        || imageMapFor(target) !== map || !map.isConnected) return
       const end = this.editor.doc.beginUndoGroup()
       try {
         if(decoded && image.naturalWidth && image.naturalHeight) {
@@ -2775,7 +2762,7 @@ export class MediaFeature extends EditorFeature {
 
   private rescaleImageMap(image: HTMLImageElement, map: HTMLMapElement, x: number, y: number) {
     if(x === 1 && y === 1 || !map.querySelector("area[coords]")) return true
-    if(this.imagesUsingMap(map).length > 1) {
+    if(imagesForMap(map).length > 1) {
       // Copying a widget or active/foreign content requires its own contract.
       if(Array.from(map.querySelectorAll("*")).some(element => element.namespaceURI !== htmlNamespace
         || element.localName.includes("-") || element.hasAttribute("is") || element.matches("script, style"))) return false
@@ -3065,7 +3052,7 @@ export class MediaFeature extends EditorFeature {
     const selectedPopup = anchor?.closest("[popover]")
     const popupMedia = selectedPopup && imageMapPopupImage(selectedPopup)
     const popupImage = popupMedia ? this.imageForMedia(popupMedia, false) : null
-    const popupMap = popupImage && this.associatedImageMap(popupImage)
+    const popupMap = popupImage && imageMapFor(popupImage)
     const popupArea = popupMap && Array.from(popupMap.querySelectorAll("area")).find(area =>
       (area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")) === selectedPopup?.id
       && !sourceEditingBlocked(area, this.editor.schema))
@@ -3076,7 +3063,7 @@ export class MediaFeature extends EditorFeature {
     const selectedImage = selected?.matches("picture, img") ? this.imageForMedia(selected, false) : null
     const previous = this.imageMapOverlayController?.image
     const image = selectedImage ?? (previous && this.popoverController?.hasOpenFor(previous) ? previous : null)
-    const map = image ? this.associatedImageMap(image) : null
+    const map = image ? imageMapFor(image) : null
     const pendingDrawing = this.imageMapOverlayController?.isDrawing && image === this.imageMapOverlayController.image && !map
     if(image?.isConnected && map?.isConnected) this.imageMapOverlay.showFor(image, map,
       Boolean(this.editor.features.selection.captureSelectedElement) || Boolean(this.popoverController?.hasOpenFor(image)))

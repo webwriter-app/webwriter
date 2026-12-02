@@ -232,13 +232,15 @@ describe("insertion menu", () => {
     finally { scroll.mockRestore() }
   })
 
-  it("offers only generic Section and omits Preformatted Text and section variants", async () => {
+  it("offers Quote and Figure but omits generic Section, Preformatted Text and section variants", async () => {
     typeCommand()
     const menu = editor.features.insertion.menu
     await menu.updateComplete
     const tags = menu.filteredItems.map(item => item.tag)
-    expect(tags).toContain("section")
-    for(const tag of ["pre", "div", "blockquote", "figure", "article", "aside", "header", "footer", "main", "nav", "search", "address"]) {
+    expect(tags).toContain("blockquote")
+    expect(tags).toContain("figure")
+    expect(tags).not.toContain("section")
+    for(const tag of ["pre", "div", "article", "aside", "header", "footer", "main", "nav", "search", "address"]) {
       expect(tags).not.toContain(tag)
       menu.query = tag
       await menu.updateComplete
@@ -363,7 +365,7 @@ describe("insertion menu", () => {
   })
 
   it("moves the open command menu when its enclosing scroller moves", async () => {
-    document.body.innerHTML = "<section><p></p></section><aside></aside>"
+    document.body.innerHTML = '<blockquote><p></p></blockquote><blockquote id="unrelated"></blockquote>'
     const block = document.querySelector("p")!
     let bottom = 120
     vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => new DOMRect(40, bottom - 20, 120, 20))
@@ -374,7 +376,7 @@ describe("insertion menu", () => {
     expect(menu.style.top).toBe("126px")
 
     bottom = 60
-    document.querySelector("aside")!.dispatchEvent(new Event("scroll"))
+    document.querySelector("#unrelated")!.dispatchEvent(new Event("scroll"))
     expect(menu.style.top).toBe("126px")
     block.parentElement!.dispatchEvent(new Event("scroll"))
     expect(menu.open).toBe(true)

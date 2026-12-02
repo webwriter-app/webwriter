@@ -1,4 +1,8 @@
-import {resolveDeclarations, type LocalizedText} from "./index.js"
+import {resolveDeclarations} from "./index.js"
+import {localizedText} from "./locale.js"
+
+export {formatDuration as formatWidgetDuration, parseDuration as parseWidgetDuration} from "./duration.js"
+export {localizedText}
 
 /** JSON-compatible option value, as shown and edited by the options panel. */
 export type WidgetOptionValue = string | number | boolean | null | WidgetOptionValue[] | {[key: string]: WidgetOptionValue}
@@ -34,26 +38,6 @@ export function matchesWidgetFileFormat(file: File, format: string) {
   const key = format.toLowerCase()
   return key.startsWith(".") ? file.name.toLowerCase().endsWith(key)
     : file.type.split(";", 1)[0].trim().toLowerCase() === key
-}
-
-/** Durations use numeric seconds, independent of the displayed time fields. */
-export function formatWidgetDuration(value: number): string {
-  if(!Number.isFinite(value) || value < 0) return ""
-  const [whole, fraction = ""] = value.toFixed(9).split(".")
-  const seconds = Number(whole)
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor(seconds / 60) % 60
-  const suffix = fraction.replace(/0+$/, "")
-  return `${hours ? `${hours}:${String(minutes).padStart(2, "0")}` : minutes}:${String(seconds % 60).padStart(2, "0")}${suffix ? `.${suffix}` : ""}`
-}
-
-export function parseWidgetDuration(text: string): number | undefined {
-  const parts = text.trim().split(":")
-  if(parts.length > 3 || !parts.every((part, index) => (index === parts.length - 1 ? /^\d+(?:\.\d+)?$/ : /^\d+$/).test(part))) return undefined
-  const numbers = parts.map(Number)
-  if(numbers.slice(1).some(value => value >= 60)) return undefined
-  const value = numbers.reduce((total, part) => total * 60 + part, 0)
-  return Number.isFinite(value) ? value : undefined
 }
 
 type Availability = {
@@ -128,12 +112,9 @@ export type UnknownRecord = Record<string, unknown>
 export const isRecord = (value: unknown): value is UnknownRecord => !!value && typeof value === "object" && !Array.isArray(value)
 const optionalNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined
 const optionalString = (value: unknown) => typeof value === "string" ? value : undefined
-const text = (value: unknown, locale: string) => {
-  if(typeof value === "string") return value
-  if(!isRecord(value)) return undefined
-  const entries = Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")
-  return localizedText(Object.fromEntries(entries) as LocalizedText, locale)
-}
+const text = (value: unknown, locale: string) => typeof value === "string" || isRecord(value)
+  ? localizedText(value, locale)
+  : undefined
 
 const titleCase = (name: string) => name
   .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -288,16 +269,6 @@ export function widgetOptionAttributeValue(type: WidgetOptionType, value: Widget
   if(value === null || value === "") return null
   if(type === "object" || type === "array" || type === "select" && multiple) return JSON.stringify(value)
   return String(value)
-}
-
-export function localizedText(value: LocalizedText | undefined, locale: string) {
-  if(typeof value === "string") return value
-  if(!value) return
-  const normalizedLocale = locale.toLowerCase()
-  const exactKey = Object.keys(value).find(key => key.toLowerCase() === normalizedLocale)
-  const language = normalizedLocale.split("-")[0]
-  const languageKey = Object.keys(value).find(key => key.toLowerCase() === language)
-  return exactKey && value[exactKey] || languageKey && value[languageKey] || value._
 }
 
 /**

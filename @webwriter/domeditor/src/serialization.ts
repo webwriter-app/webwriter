@@ -14,7 +14,7 @@ import {readDistributionConfigs, visitSerializableElements} from "./distribution
 import {packageWidgetSchemaDefinitions, type WebWriterPackage} from "./packages"
 import type {IImportMap} from "@jspm/import-map"
 import {hasImportMapEntries, packageImportMapId, packageImportMapScript, packageModuleEntries} from "./package-dependencies"
-import {originalURLAttribute, originalPackageEntriesAttribute, offlineAssetsId, offlinePackageStyleAttribute, escapeHTMLAttribute, serializeDoctype, type HTMLDocumentParts} from "./serialization-primitives"
+import {originalURLAttribute, originalPackageEntriesAttribute, offlineAssetsId, offlinePackageStyleAttribute, type HTMLDocumentParts} from "./serialization-primitives"
 import {documentWidgetStyleSource} from "./document-themes"
 import {restoreWebsiteFrames} from "./website-sandbox"
 export {originalURLAttribute, originalPackageEntriesAttribute, offlinePackageStyleAttribute, escapeHTMLAttribute, serializeDoctype} from "./serialization-primitives"

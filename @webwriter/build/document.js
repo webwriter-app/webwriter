@@ -9,8 +9,9 @@ import { tmpdir } from 'os'
 import {JSDOM} from "jsdom"
 import {widgetExamples} from "./examples.js"
 import {inheritancePlugin, isPublic, lifecycleMethods} from "./manifest-plugin.js"
+import {editingConfigKey, mergeEditingConfig, resolveCustomElementsManifestPath, resolvePackageExport} from "./package-manifest.js"
 
-export {inheritancePlugin}
+export {editingConfigKey, inheritancePlugin, mergeEditingConfig}
 
 // Name and version of this package, for the signature line of a generated README.
 const selfPkg = JSON.parse(await fs.readFile(new URL("./package.json", import.meta.url), "utf8"))
@@ -32,7 +33,7 @@ export const isWidgetExport = name => name.startsWith("./widgets/") && !name.end
 export function widgetSources(pkgExports) {
   return Object.entries(pkgExports)
     .filter(([key]) => isWidgetExport(key) && !key.endsWith(".css"))
-    .map(([, target]) => typeof target === "string" ? target : target?.source ?? (typeof target?.default === "string" ? target.default : undefined))
+    .map(([, target]) => resolvePackageExport(target?.source) ?? resolvePackageExport(target))
     .filter(path => typeof path === "string" && !path.includes("*") && /\.[cm]?[jt]sx?$/.test(path))
     .map(path => path.replace(/^\.\//, ""))
     .filter((path, index, all) => all.indexOf(path) === index)
@@ -125,23 +126,6 @@ const isRecord = value => Boolean(value) && typeof value === "object" && !Array.
 /** Deprecated, or described as legacy or deprecated from its first word. Mentions further on are ordinary prose. */
 const isLegacy = declaration => Boolean(declaration?.deprecated) || /^\s*(legacy|deprecated)\b/i.test(declaration?.description ?? "")
 
-/** The key WebWriter uses for an editing config entry: `./widgets/ww-x.*` and `./widgets/ww-x.js` both become `./widgets/ww-x`. */
-export const editingConfigKey = name => name === "." ? name : `./${name.replace(/^\.?\/+/, "")}`.replace(/\.\*$/, "").replace(/\.(?:html?|m?js|css|ts)$/i, "")
-const mergeConfig = (base, override) => {
-  if(!isRecord(base) || !isRecord(override)) return override ?? base
-  const result = {...base}
-  for(const [key, value] of Object.entries(override)) result[key] = key in result ? mergeConfig(result[key], value) : value
-  return result
-}
-/** Editing config from both places, merged entry by entry as WebWriter does: package.json over editing-config.json. */
-export function mergeEditingConfig(external, inline) {
-  const normalized = config => {
-    const result = {}
-    for(const [key, value] of Object.entries(isRecord(config) ? config : {})) result[editingConfigKey(key)] = mergeConfig(result[editingConfigKey(key)], value)
-    return result
-  }
-  return mergeConfig(normalized(external), normalized(inline))
-}
 const configText = value => Array.isArray(value) ? value.map(configText).filter(Boolean).join(", ")
   : isRecord(value) ? typeof value._ === "string" ? value._ : "" : value == null ? "" : String(value)
 
@@ -229,7 +213,7 @@ function widgetSection(pkg, declaration, tag, shared = new Set()) {
 /** The file a package export of a widget points to, such as `dist/widgets/ww-x.js` for `./widgets/ww-x.*`. */
 function widgetFile(pkg, tag, extension) {
   const target = pkg?.exports?.[`./widgets/${tag}.${extension}`] ?? pkg?.exports?.[`./widgets/${tag}.*`]
-  const path = typeof target === "string" ? target : target?.default ?? target?.import ?? target?.browser
+  const path = resolvePackageExport(target)
   return typeof path === "string" ? path.replace("*", extension).replace(/^\.\//, "") : undefined
 }
 
@@ -361,7 +345,7 @@ async function readSnippets(pkg) {
   const snippets = []
   for(const [id, target] of Object.entries(pkg?.exports ?? {})) {
     if(!id.startsWith("./snippets/")) continue
-    const path = typeof target === "string" ? target : target?.default ?? target?.source
+    const path = resolvePackageExport(target) ?? resolvePackageExport(target?.source)
     if(typeof path !== "string" || path.includes("*")) continue
     try { snippets.push({label: snippetName(pkg, id), html: await fs.readFile(path, "utf8")}) }
     catch(error) { console.warn(`Could not read snippet ${id} (${error.message}); it is left out of the examples.`) }
@@ -371,7 +355,7 @@ async function readSnippets(pkg) {
 
 async function generateReadme() {
   const pkg = JSON.parse(await fs.readFile("package.json", "utf8"))
-  const manifestPath = pkg?.customElements ?? "custom-elements.json"
+  const manifestPath = resolveCustomElementsManifestPath(pkg) ?? "custom-elements.json"
   let manifest
   try {
     manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"))
@@ -384,9 +368,9 @@ async function generateReadme() {
   try { existing = await fs.readFile("README.md", "utf8") }
   catch {}
   // Editing config may live in its own exported file instead of package.json.
-  const externalConfig = pkg?.exports?.["./editing-config.json"]
+  const externalConfig = resolvePackageExport(pkg?.exports?.["./editing-config.json"])
   let external
-  if(typeof externalConfig === "string") {
+  if(externalConfig) {
     try { external = JSON.parse(await fs.readFile(externalConfig, "utf8")) }
     catch(error) { console.warn(`Could not read ${externalConfig} (${error.message}); the README leaves out its editing config.`) }
   }

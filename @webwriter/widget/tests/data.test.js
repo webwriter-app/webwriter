@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import {settled} from "./dom.js"
 
 const {JsonDataCore, fromDataURL, sameJson, toDataURL} = await import("../data.js")
-const {withWidgetRuntime} = await import("../index.js")
+const {isDataBlockType, withWidgetRuntime} = await import("../index.js")
 
 test("JSON values are compared whatever the order of their keys", () => {
   assert.equal(sameJson({a: 1, b: [1, {c: 2}]}, {b: [1, {c: 2}], a: 1}), true)
@@ -38,6 +38,33 @@ function widget(html = "") {
   document.body.append(host)
   return host
 }
+
+test("scoped data takes precedence over the first inert local block", () => {
+  const host = widget(`
+    <script type="text/javascript" slot="data"></script>
+    <script type="application/json" slot="data" src=""></script>
+    <div><script type="application/json" slot="data"></script></div>
+    <script id="local" type="text/plain">local data</script>
+    <script type="Application/JSON" slot="data">unscoped JSON</script>
+    <script id="scoped" type="application/xml" slot="data"><result/></script>
+    <script id="next-scoped" type="application/json" slot="data">{}</script>
+  `)
+  const svgScript = host.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "script")
+  svgScript.setAttribute("type", "application/json")
+  svgScript.setAttribute("slot", "data")
+  host.prepend(svgScript)
+  try {
+    assert.equal(isDataBlockType("Application/JSON; charset=utf-8"), true)
+    assert.equal(isDataBlockType("TEXT/JavaScript; charset=utf-8"), false)
+    assert.equal(host.widgetRuntime.dataBlock, host.querySelector("#scoped"))
+    host.querySelector("#scoped").remove()
+    const directJson = host.querySelector("#next-scoped")
+    assert.equal(host.widgetRuntime.dataBlock, directJson)
+    directJson.remove()
+    assert.equal(host.widgetRuntime.dataBlock, host.querySelector("#local"))
+  }
+  finally { host.remove() }
+})
 
 test("the helper reads the block through the widget runtime, over the defaults", async () => {
   const host = widget('<script type="application/json">{"count": 3, "kept": true}</script>')

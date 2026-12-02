@@ -35,9 +35,9 @@ describe("legacy editor URLs", () => {
 
 describe("liveLearnerURL", () => {
   it("routes to the dedicated origin and carries only learner parameters", () => {
-    const result = liveLearnerURL("https://app.test/nested/?liveSession=room&liveToken=secret&open=doc&session=other#step-2",
+    const result = liveLearnerURL("https://app.test/nested/?liveSession=room&liveToken=secret&liveServer=wss%3A%2F%2Fcollab.test&open=doc&session=other&share=old&source=local&role=host#step-2",
       "https://editor.test", "/nested/")
-    expect(result.href).toBe("https://editor.test/nested/live/?liveSession=room&liveToken=secret#step-2")
+    expect(result.href).toBe("https://editor.test/nested/live/?liveSession=room&liveToken=secret&liveServer=wss%3A%2F%2Fcollab.test#step-2")
   })
 
   it("overrides the server and preserves an existing liveServer otherwise", () => {

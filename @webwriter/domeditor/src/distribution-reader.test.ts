@@ -157,7 +157,8 @@ describe("distribution reader runtime", () => {
     const item = {
       id: "element:input",
       label: "Name field",
-      html: '<!--start--><label for="name">Name</label><input id="name" aria-describedby="help"><span id="help">Help</span><svg xmlns="http://www.w3.org/2000/svg"><use href="#help"></use></svg><!--end-->',
+      html: '<!--start--><label for="name">Name</label><input id="name" aria-describedby="help"><button popovertarget="help">Show</button>'
+        + '<span id="help" popover>Help</span><svg xmlns="http://www.w3.org/2000/svg"><use href="#help" fill="url(#help)"></use></svg><!--end-->',
     }
     const {context} = setup('<p id="container">Start</p>', undefined, [], [], undefined, item)
     const paragraph = document.querySelector<HTMLParagraphElement>("#container")!
@@ -170,6 +171,7 @@ describe("distribution reader runtime", () => {
 
     const labels = Array.from(paragraph.querySelectorAll("label"))
     const inputs = Array.from(paragraph.querySelectorAll("input"))
+    const invokers = Array.from(paragraph.querySelectorAll("button"))
     const helps = Array.from(paragraph.querySelectorAll("span"))
     expect(labels).toHaveLength(2)
     expect(inputs).toHaveLength(2)
@@ -178,7 +180,8 @@ describe("distribution reader runtime", () => {
     for(let index = 0; index < 2; index++) {
       expect(labels[index].htmlFor).toBe(inputs[index].id)
       expect(inputs[index].getAttribute("aria-describedby")).toBe(helps[index].id)
-      expect(paragraph.querySelector(`use[href="#${helps[index].id}"]`)).not.toBeNull()
+      expect(invokers[index].getAttribute("popovertarget")).toBe(helps[index].id)
+      expect(paragraph.querySelector(`use[href="#${helps[index].id}"]`)?.getAttribute("fill")).toBe(`url(#${helps[index].id})`)
     }
     expect(paragraph.childNodes[1]?.nodeType).toBe(Node.COMMENT_NODE)
     expect(paragraph.childNodes[2]?.nodeType).toBe(Node.ELEMENT_NODE)

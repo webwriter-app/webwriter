@@ -1,13 +1,15 @@
 import {batchPresentationStates, clearPresentationState, hasPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import {EditorFeature} from "."
+import {remapPastedAuthoredIds} from "../authored-identities"
 import {popupContentAncestor} from "../element-names"
 import {isAuthoredMutation} from "../editor-artifacts"
+import {clipboardText, clipboardTransferContent, writeClipboardTransfer} from "../clipboard"
 import type {Transaction} from "yjs"
 import {$, atomicEditingContainer, caretRect, fixedClientX, authoredClassValue, captureRangeIdentity, cloneWithoutEditorMarkers, createStylesheet, figureSelectionTarget, getInertDocument, isAppendixInteraction, isAtomicEditingElement, isOutOfFlow, modifierKeyDown, nodeEdgeRect, plainTextFromDOM, removeEditorMarker} from "../utility"
 import {
   buildTableMap,
-  normalizeTableStructure,
+  setTableRowGroups,
   setTableRowCellType,
   cellForNode,
   clearTableMarkers,
@@ -625,6 +627,11 @@ export class TableFeature extends EditorFeature {
     if(this.editor.features.manipulation.convertInsertion("table")) return
     const table = createTable(rows, columns)
     this.editor.features.manipulation.insert(table, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
+    return this.finishTableInsertion(table)
+  }
+
+  /** Lift a newly inserted table out of invalid parents, then select its first cell. */
+  finishTableInsertion(table: Element) {
     if(!table.isConnected) return false
     while(table.isConnected && table.parentElement && !this.editor.schema.isContentValid(table.parentElement)) {
       const parent = table.parentElement
@@ -702,7 +709,6 @@ export class TableFeature extends EditorFeature {
       if(crossing.some(placement => placement.column <= column && column < placement.column + placement.columnSpan)) continue
       row.append(newCellForRow(row, template?.[column]?.cell, parent.localName === "tfoot" ? undefined : "td"))
     }
-    normalizeTableStructure(table)
     map = this.normalizeTable(table)
     const rowIndex = map.rows.indexOf(row)
     const cells = map.placements.filter(placement => placement.row === rowIndex).map(({cell}) => cell)
@@ -882,7 +888,7 @@ export class TableFeature extends EditorFeature {
         anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
         focus: selection.focusNode, focusOffset: selection.focusOffset,
       } : null
-      const replacements = normalizeTableStructure(table, header, footer)
+      const replacements = setTableRowGroups(table, header, footer)
       if(anchor && focus) {
         const nextAnchor = replacements.get(anchor) ?? anchor
         const nextFocus = replacements.get(focus) ?? focus
@@ -1037,11 +1043,10 @@ export class TableFeature extends EditorFeature {
       })
       if(table) {
         const map = buildTableMap(table)
+        const contents = new Map(map.placements.map(({cell}) => [cell, Array.from(cell.childNodes)]))
         return map.matrix.map(row => Array.from({length: map.width}, (_, column) => {
           const cell = row[column]?.cell
-          return cell
-            ? Array.from(cell.childNodes).map(node => cloneWithoutEditorMarkers(node, true, {inert: true}))
-            : []
+          return cell ? contents.get(cell) ?? [] : []
         }))
       }
       if(fragment.childNodes.length) return wholeCells ? [[Array.from(fragment.childNodes)]] : null
@@ -1069,8 +1074,7 @@ export class TableFeature extends EditorFeature {
       map = this.normalizeTable(table)
       if(map.limited) return null
     }
-    normalizeTableStructure(table)
-    return buildTableMap(table)
+    return map
   }
 
   private pasteMatrix(matrix: Node[][][]) {
@@ -1090,13 +1094,42 @@ export class TableFeature extends EditorFeature {
     if(!sizedMap) return false
     map = sizedMap
     const changed = new Set<HTMLTableCellElement>()
-    for(let rowOffset = 0; rowOffset < targetRows; rowOffset++) {
-      for(let columnOffset = 0; columnOffset < targetColumns; columnOffset++) {
-        const target = map.matrix[rectangle.top + rowOffset]?.[rectangle.left + columnOffset]?.cell
-        const source = matrix[rowOffset % sourceRows]?.[columnOffset % sourceColumns] ?? []
-        if(!target || changed.has(target)) continue
-        target.replaceChildren(...source.map(node => cloneWithoutEditorMarkers(node, true)))
-        changed.add(target)
+    // Keep references across cells together while rebasing each repeated copy.
+    const inert = getInertDocument(table)
+    const staged = (source: Node[]) => source.map(node => cloneWithoutEditorMarkers(node, true, {inert: true}))
+    const remap = (fragment: DocumentFragment) => remapPastedAuthoredIds(fragment, table.ownerDocument, undefined, this.editor.features.widget.isWidget)
+    for(let top = 0; top < targetRows; top += sourceRows) {
+      for(let left = 0; left < targetColumns; left += sourceColumns) {
+        const fragment = inert.createDocumentFragment()
+        const placements: {target: HTMLTableCellElement, nodes: Node[]}[] = []
+        const seen = new Set<Node[]>()
+        const repeated: {target: HTMLTableCellElement, source: Node[]}[] = []
+        for(let row = top; row < Math.min(top + sourceRows, targetRows); row++) {
+          for(let column = left; column < Math.min(left + sourceColumns, targetColumns); column++) {
+            const target = map.matrix[rectangle.top + row]?.[rectangle.left + column]?.cell
+            if(!target || changed.has(target)) continue
+            changed.add(target)
+            const source = matrix[row - top]?.[column - left] ?? []
+            if(seen.has(source)) {
+              // A spanning source cell repeats in the grid. Rebase each
+              // extra copy independently after inserting the first one.
+              repeated.push({target, source})
+            }
+            else {
+              seen.add(source)
+              const nodes = staged(source)
+              fragment.append(...nodes)
+              placements.push({target, nodes})
+            }
+          }
+        }
+        remap(fragment)
+        for(const {target, nodes} of placements) target.replaceChildren(...nodes)
+        for(const {target, source} of repeated) {
+          fragment.append(...staged(source))
+          remap(fragment)
+          target.replaceChildren(fragment)
+        }
       }
     }
     const first = map.matrix[rectangle.top]?.[rectangle.left]?.cell
@@ -1139,14 +1172,9 @@ export class TableFeature extends EditorFeature {
       return currentIdentity.size === identity.size && [...identity].every(node => currentIdentity.has(node))
     }
     const items = await navigator.clipboard.read()
-    const htmlItem = items.find(item => item.types.includes("text/html"))
-    const textItem = items.find(item => item.types.includes("text/plain"))
-    let html = ""
-    if(htmlItem) {
-      html = await (await htmlItem.getType("text/html")).text()
-      if(!stillCurrent()) return false
-    }
-    const plain = textItem ? await (await textItem.getType("text/plain")).text() : ""
+    const html = await clipboardText(items, "text/html") ?? ""
+    if(!stillCurrent()) return false
+    const plain = await clipboardText(items, "text/plain") ?? ""
     if(!stillCurrent() || !html && !plain) return false
     const matrix = this.clipboardMatrix(html, plain, target)
     return matrix ? this.pasteMatrix(matrix) : insertContent?.(html, plain, stillCurrent) ?? false
@@ -1155,8 +1183,7 @@ export class TableFeature extends EditorFeature {
   handlePaste(event: ClipboardEvent | InputEvent, data: DataTransfer | null) {
     const target = this.pasteTargetCell
     if(!this.isEnabled || event.defaultPrevented || isAppendixInteraction(event) || !target || !data) return
-    const html = data.getData("text/html")
-    const plain = data.getData("text/plain")
+    const {html, text: plain} = clipboardTransferContent(data)
     if(!html && !plain) return
     const matrix = this.clipboardMatrix(html, plain, target)
     if(!matrix) return
@@ -1814,8 +1841,7 @@ export class TableFeature extends EditorFeature {
       if(!content) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      event.clipboardData?.setData("text/html", content.html)
-      event.clipboardData?.setData("text/plain", content.plain)
+      writeClipboardTransfer(event.clipboardData, content.html, content.plain)
     },
     cut: (event: ClipboardEvent) => {
       if(isAppendixInteraction(event)) return
@@ -1823,8 +1849,7 @@ export class TableFeature extends EditorFeature {
       if(!content) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      event.clipboardData?.setData("text/html", content.html)
-      event.clipboardData?.setData("text/plain", content.plain)
+      writeClipboardTransfer(event.clipboardData, content.html, content.plain)
       this.deleteSelection()
     },
   }

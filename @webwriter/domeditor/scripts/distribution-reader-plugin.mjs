@@ -122,7 +122,7 @@ export function distributionReaderPlugin() {
   const projectRoot = fileURLToPath(new URL("../", import.meta.url))
   const coreEntry = resolve(projectRoot, "src/distribution-reader.ts")
   const actionEntry = resolve(projectRoot, "src/distribution-reader-actions.ts")
-  const previewEntry = resolve(projectRoot, "dev-server/live-example-editing.ts")
+  const previewEntry = resolve(projectRoot, "src/live-example-editing.ts")
   return {
     name: "distribution-reader-sources",
     resolveId(source) {

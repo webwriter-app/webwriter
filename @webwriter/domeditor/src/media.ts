@@ -1,4 +1,5 @@
 import {clearPresentationState, hasPresentationState, presentationElementSelector, setPresentationState} from "./presentation-state.js"
+import {closestElement, containsElement, descendantElements, elementById, type ReadableElement} from "./dom-readers"
 export const mediaTypes = ["picture", "img", "audio", "video", "iframe", "embed", "object"] as const
 
 export type MediaType = typeof mediaTypes[number]
@@ -365,6 +366,53 @@ export function imageMapHotspotShape(area: HTMLAreaElement, width: number, heigh
 }
 
 /** Positions follow both image axes, while circle radii follow the smaller scale. */
+export const imageMapPopupAttributes = ["popovertarget", "interestfor"] as const
+type ImageMapPopupAttribute = typeof imageMapPopupAttributes[number]
+
+/** Image-map authoring and reader controls both stop at widget boundaries. */
+export function isNativeImageMapElement(element: ReadableElement) {
+  for(let current: ReadableElement | null = element; current; current = current.parentElement) {
+    if(current.namespaceURI !== "http://www.w3.org/1999/xhtml" || current.hasAttribute("is") || current.localName.includes("-")) return false
+  }
+  return true
+}
+
+export function imageMapFor(image: HTMLImageElement): HTMLMapElement | null
+export function imageMapFor(image: ReadableElement): ReadableElement | null
+export function imageMapFor(image: ReadableElement): ReadableElement | null {
+  const reference = image.getAttribute("usemap")?.trim()
+  if(image.localName !== "img" || !reference?.startsWith("#") || reference.length < 2 || !isNativeImageMapElement(image)) return null
+  const root = image.ownerDocument.documentElement as ReadableElement & Partial<Pick<Element, "querySelectorAll">>
+  const maps = root.querySelectorAll ? Array.from(root.querySelectorAll("map[name]")) : [...descendantElements(root)]
+  const map = maps.find(map => map.localName === "map" && map.namespaceURI === "http://www.w3.org/1999/xhtml"
+    && map.getAttribute("name") === reference.slice(1))
+  return map && isNativeImageMapElement(map) ? map : null
+}
+
+export function imageMapForArea<T extends ReadableElement>(area: T) {
+  if(area.localName !== "area" || !isNativeImageMapElement(area)) return null
+  return closestElement(area, node => node.localName === "map", "map")
+}
+
+export function imageMapAreas(map: HTMLMapElement): HTMLAreaElement[]
+export function imageMapAreas(map: ReadableElement): ReadableElement[]
+export function imageMapAreas(map: ReadableElement): ReadableElement[] {
+  return [...descendantElements(map)].filter(area => imageMapForArea(area) === map)
+}
+
+export function imagesForMap(map: HTMLMapElement) {
+  const name = map.getAttribute("name")
+  if(!name) return []
+  return Array.from(map.ownerDocument.querySelectorAll<HTMLImageElement>("img[usemap]"))
+    .filter(image => image.getAttribute("usemap")?.trim() === `#${name}` && imageMapFor(image) === map)
+}
+
+export function imageMapPopupTarget<T extends ReadableElement>(element: T, area: ReadableElement, attribute: ImageMapPopupAttribute) {
+  const id = area.getAttribute(attribute)
+  const target = id ? elementById(element, id) : null
+  return target?.hasAttribute("popover") && isNativeImageMapElement(target) && !containsElement(target, element) ? target : null
+}
+
 export function imageMapScale(width: number, height: number, coordinateWidth: number, coordinateHeight: number) {
   const x = width / coordinateWidth, y = height / coordinateHeight
   return {x, y, circle: Math.min(x, y)}
@@ -457,10 +505,10 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
     apply()
     return true
   }
-  const open = (area: HTMLAreaElement, image: HTMLImageElement, toggle = false) => {
-    const id = area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")
-    const target = id ? doc.getElementById(id) : null
-    if(!(target instanceof view.HTMLElement) || !target.hasAttribute("popover")) return false
+  const open = (area: HTMLAreaElement, image: HTMLImageElement, toggle = false,
+    attribute: ImageMapPopupAttribute = area.hasAttribute("popovertarget") ? "popovertarget" : "interestfor") => {
+    const target = imageMapPopupTarget<ReadableElement>(image, area, attribute)
+    if(!(target instanceof view.HTMLElement)) return false
     if(!presentation.has(target, "hotspot-popup")) {
       presentation.set(target, "hotspot-popup")
       styled.add(target)
@@ -488,9 +536,8 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
     if(!area || area.namespaceURI !== "http://www.w3.org/1999/xhtml") return
     const attribute = event.type === "click" ? "popovertarget" : "interestfor"
     if(!area.hasAttribute(attribute)) return
-    const map = area.closest("map")
-    const images = Array.from(doc.querySelectorAll<HTMLImageElement>("img[usemap]"))
-      .filter(image => image.getAttribute("usemap") === `#${map?.getAttribute("name")}`)
+    const map = imageMapForArea(area) as HTMLMapElement | null
+    const images = map ? imagesForMap(map) : []
     const pointer = event as MouseEvent
     const image = images.find(image => {
       const rect = image.getBoundingClientRect()
@@ -498,7 +545,7 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
     }) ?? images[0]
     if(!image) return
     if(event.type === "click") event.preventDefault()
-    open(area as HTMLAreaElement, image)
+    open(area as HTMLAreaElement, image, false, attribute)
   }
   const refresh = () => {
     for(const [target, {area, image}] of opened) {
@@ -594,10 +641,8 @@ export function mountImageMapReader(doc: Document, controller: ReturnType<typeof
       if(!images.has(image)) { anchors?.release(overlay.svg); overlay.svg.remove(); resize?.unobserve(image); overlays.delete(image) }
     }
     for(const image of images) {
-      const name = image.getAttribute("usemap")?.trim().slice(1)
-      const map = image.getAttribute("usemap")?.trim().startsWith("#")
-        ? Array.from(doc.querySelectorAll("map[name]")).find(map => map.getAttribute("name") === name) : null
-      const areas = Array.from(map?.querySelectorAll("area") ?? [])
+      const map = imageMapFor(image)
+      const areas = map ? imageMapAreas(map) : []
       const rect = image.getBoundingClientRect()
       const fallback = !anchors || isTransformed(image)
       const width = image.naturalWidth || Number(image.getAttribute("width")) || rect.width
@@ -641,8 +686,8 @@ export function mountImageMapReader(doc: Document, controller: ReturnType<typeof
         if(!shape) continue
         const link = doc.createElementNS("http://www.w3.org/2000/svg", "a")
         const expected = area.outerHTML
-        const current = () => area.isConnected && image.isConnected && area.closest("map") === map
-          && image.getAttribute("usemap")?.trim() === `#${map?.getAttribute("name")}` && area.outerHTML === expected
+        const current = () => area.isConnected && image.isConnected && imageMapForArea(area) === map
+          && imageMapFor(image) === map && area.outerHTML === expected
         for(const name of ["href", "target", "rel", "download", "referrerpolicy"]) {
           if(area.hasAttribute(name)) link.setAttribute(name, area.getAttribute(name)!)
         }
@@ -656,7 +701,7 @@ export function mountImageMapReader(doc: Document, controller: ReturnType<typeof
           }
         })
         link.addEventListener("pointerover", () => {
-          if(current() && area.hasAttribute("interestfor")) controller.open(area, image)
+          if(current() && area.hasAttribute("interestfor")) controller.open(area, image, false, "interestfor")
         })
         link.append(shape)
         svg.append(link)

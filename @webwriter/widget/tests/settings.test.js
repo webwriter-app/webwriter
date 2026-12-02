@@ -84,10 +84,32 @@ test("normalizing keeps the fallback for a refused value and resets on an empty 
   assert.equal(sameSetting(undefined, false), false)
 })
 
+test("setting accessors restore prior descriptors and leave later writes in place", () => {
+  const {host, remove} = mount()
+  try {
+    const target = {}
+    const original = {value: 500, configurable: true, writable: true, enumerable: false}
+    Object.defineProperty(target, "population", original)
+    const core = new SettingsCore(host, {declarations: {population, showChart, speed}})
+    const restore = core.defineProperties(target)
+    assert.equal(target.population, 200)
+    assert.equal(target.showChart, true)
+    Object.defineProperty(target, "speed", {value: 2, configurable: true})
+    restore()
+    restore()
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, "population"), original)
+    assert.equal("showChart" in target, false)
+    assert.equal(target.speed, 2)
+  }
+  finally { remove() }
+})
+
 test("durations are read and shown as the editor's duration control does", () => {
   assert.equal(formatDuration(90), "1:30")
   assert.equal(formatDuration(3600), "1:00:00")
   assert.equal(formatDuration(5.5), "0:05.5")
+  assert.equal(formatDuration(59.9998), "1:00")
+  assert.equal(formatDuration(65.12367), "1:05.124")
   assert.equal(formatDuration(-1), "")
   assert.equal(parseDuration("90"), 90)
   assert.equal(parseDuration("1:30"), 90)
@@ -96,6 +118,7 @@ test("durations are read and shown as the editor's duration control does", () =>
   assert.equal(parseDuration("1:75"), undefined)
   assert.equal(parseDuration("1:2:3:4"), undefined)
   assert.equal(parseDuration("soon"), undefined)
+  assert.equal(parseDuration("9".repeat(400)), undefined)
   assert.equal(parseSetting({type: Number, control: "duration"}, "-5"), 0)
 })
 
@@ -104,6 +127,9 @@ test("localized text is picked by the exact tag, then the language, then the fal
   assert.equal(localized(text, "de-AT"), "Größe")
   assert.equal(localized(text, "PT-br"), "Tamanho")
   assert.equal(localized(text, "fr"), "Size")
+  assert.equal(localized({...text, "de-AT": ""}, "de-AT"), "Größe")
+  assert.equal(localized({...text, de: "", "de-AT": ""}, "de-AT"), "Size")
+  assert.equal(localized({de: "", _: ""}, "de"), undefined)
   assert.equal(localized("Plain", "de"), "Plain")
   assert.equal(localized(undefined, "de"), undefined)
 })

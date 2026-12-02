@@ -2,8 +2,32 @@
 import {afterEach, expect, it, vi} from "vitest"
 vi.mock("./preview-entry", () => ({}))
 import {connectGalleryContent, fitGalleryFlowcharts, fitGalleryHiddenHashes, fitGalleryModels, fitGalleryVideos, prepareGalleryNetwork, prepareGallerySlides, recoverGalleryImages} from "./gallery-preview-entry"
+import {previewWidgetDataBlocks} from "./example-content"
 
 afterEach(() => {document.body.replaceChildren(); vi.unstubAllGlobals()})
+
+it("keeps preview scope keys and shares any present scope except exact group with everyone", () => {
+  document.body.innerHTML = `
+    <div><script type="application/json" slot="data">{}</script></div>
+    <ww-input><script type="application/json" slot="data">{}</script></ww-input>
+    <ww-input id="workspace" shared=""><script type="application/json" slot="data">{}</script></ww-input>
+    <ww-input id="group" shared="group"><script type="application/json" slot="data">{}</script></ww-input>
+    <ww-input id="custom" shared="Group"><script type="application/xml" slot="data">&lt;value/&gt;</script></ww-input>
+  `
+  const selector = 'script[slot="data"]:is([type="application/json"], [type="application/xml"])'
+  const ownsBlock = (widget: Element) => widget.localName === "ww-input"
+  // The documentation frame runs a serialized copy of the same collector.
+  const fromSandbox = new Function(`return (${previewWidgetDataBlocks.toString()})`)() as typeof previewWidgetDataBlocks
+  for(const collect of [previewWidgetDataBlocks, fromSandbox]) {
+    const blocks = collect(document.body, selector, ownsBlock)
+    expect([...blocks].map(([key, {mode}]) => [JSON.parse(key), mode])).toEqual([
+      [["ww-input", 1, null], "individual"],
+      [["ww-input", "workspace", ""], "all"],
+      [["ww-input", "group", "group"], "group"],
+      [["ww-input", "custom", "Group"], "all"],
+    ])
+  }
+})
 
 it("waits for every widget definition and upgrades detached content before connecting parents", async () => {
   document.body.innerHTML = '<template id="webwriter-gallery-content"><parent-widget><!--keep--><child-widget date="1815"><script type="application/json">{"answer":42}</script><x-unfamiliar>Title</x-unfamiliar></child-widget></parent-widget></template>'

@@ -1,4 +1,5 @@
 import {hasPresentationState, presentationElementSelector, presentationSpecificity} from "./presentation-state.js"
+import {documentLayoutMode} from "./document-template"
 /** Authored metadata, shared by editing, collaboration and standalone readers. */
 export const attributionAttributes = {
   name: "data-ww-attribution-name",
@@ -15,7 +16,6 @@ export function createAttributionController(doc, options = {}) {
   const anchors = options.anchorFactory?.(doc)
   const body = doc.body
   const fields = Object.keys(attributionAttributes)
-  const selector = Object.values(attributionAttributes).map(name => `[${name}]`).join(",")
   const licenses = options.licenses ?? []
   const editable = () => options.editable?.() === true
   const values = element => Object.fromEntries(fields.map(key => [key, element.getAttribute(attributionAttributes[key]) ?? ""]))
@@ -210,9 +210,7 @@ export function createAttributionController(doc, options = {}) {
       if(!zoomBoxes.size) return
     }
     else {
-      const template = body.children.length === 1 && body.firstElementChild.getAttribute("role")?.toLowerCase().split(/\s+/).includes("document")
-        && (body.firstElementChild.localName.includes("-") || body.firstElementChild.hasAttribute("is"))
-      root.classList.toggle("non-document-layout", !template && ["ww-canvas", "ww-slides", "ww-board"].filter(name => body.classList.contains(name)).length === 1)
+      root.classList.toggle("non-document-layout", documentLayoutMode(body) !== "document")
       footnotes.replaceChildren()
     }
     const credited = zoomOnly ? [] : body.querySelectorAll(attributionSelector)

@@ -7,8 +7,8 @@ import type {AIEffort, AIProviderConfig} from "../../src/ai-provider"
 import {isAIEditTool} from "../../src/ai-tools"
 import {customElementsManifestPath, localizeSnippet, sanitizePackageSnippet, type PackageMember, type WebWriterPackage} from "../../src/packages"
 import {normalizeLocalPackagePath, readLocalPackageFile, readLocalPackageReadme} from "../../src/local-package"
-import {snippetPath, type LoadedPackage} from "./local-package"
-import {checkMarkup, type CheckIssue} from "./checks"
+import {snippetPath, type CheckedPackage, type LoadedPackage} from "./local-package"
+import {checkWidgetPackages, type CheckIssue} from "./checks"
 import {documentAddresses, documentIssues, parseBody, type DocumentCheckOptions} from "./document-checks"
 import type {EvalTurn} from "./cases"
 import {recordedFetch} from "./media-cache"
@@ -36,6 +36,8 @@ export type AttemptRecord = {
   html: string
   /** Search results that the final document uses, so a judge can tell whether they fit. */
   media?: {url: string, title?: string, kind?: string, license?: string}[]
+  checkedPackages: CheckedPackage[]
+  locale?: string
   checks: CheckIssue[]
   tools: ToolStep[]
   rounds: ModelRound[]
@@ -69,8 +71,6 @@ export type AttemptOptions = {
   /** Packages installed in the document, and packages in the catalog the assistant may install. */
   packages: LoadedPackage[]
   catalog?: LoadedPackage[]
-  /** Custom elements manifests by package name, for the checks. */
-  manifests: Map<string, unknown>
   request: string
   turns?: EvalTurn[]
   /** Attachments of the final request and of earlier turns, by file name. */
@@ -148,7 +148,10 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
   const headNodes = Array.from(head.content.childNodes)
   document.head.append(...headNodes)
   const catalog = options.catalog ?? []
-  const byName = new Map([...options.packages, ...catalog].map(loaded => [loaded.pkg.name, loaded]))
+  const availablePackages = [...options.packages, ...catalog]
+  const byName = new Map(availablePackages.map(loaded => [loaded.pkg.name, loaded]))
+  const packageVersion = (pkg: WebWriterPackage) => `${pkg.name}@${pkg.version}`
+  const byVersion = new Map(availablePackages.map(loaded => [packageVersion(loaded.pkg), loaded]))
   // Widgets never run here; their tags only have to be defined, as installed widgets are.
   const defineTags = (loaded: LoadedPackage) => { for(const tag of loaded.tags) if(!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {}) }
   options.packages.forEach(defineTags)
@@ -168,7 +171,7 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
       editor.localPackageManager.records.set(loaded.pkg.name, {id: loaded.pkg.name, directory: loaded.directory, package: loaded.pkg, warnings: [], revision: 1, enabled: true})
     }
     // Catalog packages read their documentation from their folders, as the registry would from the package CDN.
-    editor.packages = [...options.packages, ...catalog].map(loaded => loaded.pkg)
+    editor.packages = availablePackages.map(loaded => loaded.pkg)
     const folder = (pkg: Pick<WebWriterPackage, "name">) => {
       const loaded = byName.get(pkg.name)
       if(!loaded) throw new Error(`${pkg.name} is not a package of this evaluation`)
@@ -301,10 +304,11 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
     turnRecords.forEach((record, index) => {
       if(!record.summary) checks.push({kind: "setup", message: `Earlier turn ${index + 1} queued no change${record.error ? ` (${record.error.slice(0, 120)})` : ""}, so the graded turn started from a different document.`})
     })
-    for(const pkg of editor.installedPackages as WebWriterPackage[]) {
-      const loaded = byName.get(pkg.name)
-      if(loaded) checks.push(...await checkMarkup(body, options.manifests.get(pkg.name), loaded.tags))
-    }
+    const checkedPackages = (editor.installedPackages as WebWriterPackage[]).flatMap(pkg => {
+      const loaded = byVersion.get(packageVersion(pkg))
+      return loaded ? [loaded] : []
+    })
+    checks.push(...await checkWidgetPackages(body, checkedPackages))
     if(options.checks) checks.push(...documentIssues(turnStart, html, {...options.checks,
       givenAddresses: [...givenAddresses([...options.attachments ?? [], ...options.turnAttachments?.values() ?? []]), ...mediaAddresses]}))
     return {
@@ -317,7 +321,7 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
       proposals, html, ...(() => {
         const media = [...mediaFound.values()].filter(item => html.includes(item.url) || html.includes(item.url.replaceAll("&", "&amp;")))
         return media.length ? {media} : {}
-      })(), checks, tools, rounds, ms: Date.now() - started,
+      })(), checkedPackages: checkedPackages.map(pkg => pkg.source), locale: options.locale, checks, tools, rounds, ms: Date.now() - started,
     }
   }
   finally {

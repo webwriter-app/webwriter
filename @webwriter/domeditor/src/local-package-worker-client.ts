@@ -1,4 +1,4 @@
-import type {LocalPackageWorkerRequest} from "./local-package-worker-protocol"
+import {LOCAL_PACKAGE_WORKER_FILE, type LocalPackageWorkerRequest} from "./local-package-worker-protocol"
 import type {LocalPackageDirectoryHandle} from "./local-package-worker"
 import {
   readLocalPackageDirectories,
@@ -30,15 +30,6 @@ export type LocalPackageWorkerClientOptions = {
 
 function supportsWorker() {
   return typeof navigator !== "undefined" && "serviceWorker" in navigator
-}
-
-function defaultWorkerUrl() {
-  const base = new URL(import.meta.env.BASE_URL || "/", globalThis.location?.href || "http://localhost/")
-  return new URL("local-package-service-worker.js", base).href
-}
-
-function defaultWorkerScope() {
-  return new URL(import.meta.env.BASE_URL || "/", globalThis.location?.href || "http://localhost/").pathname
 }
 
 async function waitForActiveWorker(registration: ServiceWorkerRegistration, timeoutMs: number) {
@@ -77,8 +68,9 @@ export class LocalPackageWorkerClient {
   private requestSequence = 0
 
   constructor(options: LocalPackageWorkerClientOptions = {}) {
-    this.scriptUrl = options.scriptUrl ?? defaultWorkerUrl()
-    this.scope = options.scope ?? defaultWorkerScope()
+    const base = new URL(import.meta.env.BASE_URL || "/", globalThis.location?.href || "http://localhost/")
+    this.scriptUrl = options.scriptUrl ?? new URL(LOCAL_PACKAGE_WORKER_FILE, base).href
+    this.scope = options.scope ?? base.pathname
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
 

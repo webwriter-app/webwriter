@@ -1,11 +1,10 @@
-import {spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
 import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {createServer as createNetServer} from 'node:net'
 import {tmpdir, cpus, platform, release} from 'node:os'
 import {basename, join, resolve} from 'node:path'
 import {build, createServer, preview} from 'vite'
-import WebSocket from 'ws'
+import {connectDevToolsWebSocket, spawnChromium, stopChromium} from './chromium-devtools.mjs'
 
 // CDP is provided by Chrome itself; ws is already a project dependency.
 // All servers and the debugging endpoint are loopback-only, in a fresh profile.
@@ -34,22 +33,15 @@ const documentDetails = documentSource === null ? null : {name: basename(documen
 const output = resolve(process.argv.find(arg => arg.startsWith('--output='))?.slice(9) ?? '.cache/performance/profile')
 await mkdir(output, {recursive: true})
 const temporary = await mkdtemp(join(tmpdir(), 'domeditor-profiler-'))
-const messages = [], pending = new Map(), listeners = new Map()
-let socket, browser, server, id = 0, active, sessionId, timer, resolveResult
+const messages = [], listeners = new Map()
+let socket, browser, server, active, sessionId, timer, resolveResult
 const resultPromise = new Promise(resolve => { resolveResult = resolve })
 const on = (name, callback) => {
   const callbacks = listeners.get(name) ?? new Set(); callbacks.add(callback); listeners.set(name, callbacks)
   return () => callbacks.delete(callback)
 }
 const once = name => new Promise(resolve => { const off = on(name, event => { off(); resolve(event) }) })
-function call(method, params = {}, target = sessionId, timeoutMs = 120000) {
-  return new Promise((resolve, reject) => {
-    const requestId = ++id
-    const timeout = setTimeout(() => { pending.delete(requestId); reject(new Error(`CDP timeout: ${method}`)) }, timeoutMs)
-    pending.set(requestId, {resolve: value => { clearTimeout(timeout); resolve(value) }, reject: error => { clearTimeout(timeout); reject(error) }})
-    socket.send(JSON.stringify({id: requestId, method, params, ...(target ? {sessionId: target} : {})}))
-  })
-}
+const call = (method, params = {}, target = sessionId, timeoutMs) => socket.call(method, params, target, timeoutMs)
 function summarize(profile) {
   const nodes = new Map(profile.nodes.map(node => [node.id, node])), parents = new Map()
   for(const node of profile.nodes) for(const child of node.children ?? []) parents.set(child, node.id)
@@ -256,10 +248,9 @@ try {
     server = await createServer({plugins: [plugin], logLevel: 'warn', server: {host: '127.0.0.1', port, strictPort: true, hmr: false, watch: null}})
     await server.listen()
   }
-  const chrome = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   let resolveEndpoint, rejectEndpoint
   const endpoint = new Promise((resolve, reject) => { resolveEndpoint = resolve; rejectEndpoint = reject })
-  browser = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-popup-blocking', '--disable-background-timer-throttling',
+  browser = spawnChromium(['--headless=new', '--no-first-run', '--disable-popup-blocking', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', '--window-size=1920,1080', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
     `--user-data-dir=${temporary}`, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']})
   browser.once('error', rejectEndpoint)
@@ -269,20 +260,9 @@ try {
     if(match) resolveEndpoint(match[1])
     messages.push(chunk.toString())
   })
-  socket = new WebSocket(await endpoint)
-  await new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject) })
-  socket.on('message', data => {
-    const message = JSON.parse(data.toString())
-    if(message.id) {
-      const request = pending.get(message.id); pending.delete(message.id)
-      if(message.error) request?.reject(new Error(JSON.stringify(message.error)))
-      else request?.resolve(message.result)
-    }
-    else for(const listener of listeners.get(message.method) ?? []) listener(message.params)
-  })
-  socket.on('close', () => {
-    for(const request of pending.values()) request.reject(new Error('Chrome debugging connection closed'))
-    pending.clear()
+  socket = await connectDevToolsWebSocket(await endpoint, {timeout: 120_000})
+  socket.onMessage(message => {
+    for(const listener of listeners.get(message.method) ?? []) listener(message.params)
   })
   const version = await call('Browser.getVersion', {}, null)
   const {targetId} = await call('Target.createTarget', {url: 'about:blank'}, null)
@@ -321,19 +301,12 @@ try {
 catch(error) { console.error(error); process.exitCode = 1 }
 finally {
   clearTimeout(timer)
-  if(socket?.readyState === WebSocket.OPEN) {
+  if(socket?.open) {
     try { await call('Browser.close', {}, null) } catch {}
-    socket.close()
   }
-  if(browser && browser.exitCode === null) {
-    browser.kill('SIGTERM')
-    await Promise.race([new Promise(resolve => browser.once('close', resolve)), new Promise(resolve => setTimeout(resolve, 1000))])
-    if(browser.exitCode === null) browser.kill('SIGKILL')
-  }
+  socket?.close()
+  await stopChromium(browser)
   if(server?.close) await server.close()
   else if(server?.httpServer) await new Promise(resolve => server.httpServer.close(resolve))
-  // The documentation plugin emits example tests too. Do not leave those
-  // generated copies available to a subsequent repository test discovery.
-  if(production) await rm(join(output, 'build/docs'), {recursive: true, force: true})
   await rm(temporary, {recursive: true, force: true, maxRetries: 4, retryDelay: 300})
 }

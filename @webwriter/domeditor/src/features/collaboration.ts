@@ -1,7 +1,7 @@
 import type {CollaborationUser} from "../domdoc"
 import type {PresenceUser} from "../editor-bridge"
-import {caretRect, fixedClientX, isElement, nodeEdgeRect} from "../utility"
-import {userInitials} from "../user-identity"
+import {$, caretRect, fixedClientX, isElement, nodeEdgeRect} from "../utility"
+import {collaborationUserIdentity} from "../user-identity"
 import {EditorFeature} from "."
 import {isMarkElement} from "../marks"
 
@@ -92,21 +92,21 @@ export class CollaborationFeature extends EditorFeature {
       const selectedElement = elementSelection instanceof Element && !isMarkElement(elementSelection)
         ? elementSelection
         : undefined
-      const gapPlacement = !selectedElement && selection.anchorNode === selection.focusNode &&
+      const gap = !selectedElement && selection.anchorNode === selection.focusNode &&
         selection.anchorOffset === selection.focusOffset
-        ? this.#gapPlacement(point.node, point.offset)
-        : undefined
+        ? $.gapAnchorAt(point.node, point.offset) : null
+      const edge = gap ? nodeEdgeRect(gap.element, gap.placement === "before" ? "first" : "last") : null
       carets.push({
         clientId,
         color: user.color,
         name: user.name,
         initials: user.initials,
         elementSelection: selectedElement,
-        gapPlacement,
+        gapPlacement: gap?.placement,
         rect: selectedElement
           ? selectedElement.getBoundingClientRect()
-          : gapPlacement
-          ? this.#gapRect(point.node, point.offset, gapPlacement)
+          : edge
+          ? new DOMRect(edge.left, gap!.placement === "before" ? edge.top : edge.bottom, 0, 0)
           : caretRect(point.node, point.offset),
       })
     }
@@ -175,69 +175,12 @@ export class CollaborationFeature extends EditorFeature {
 
   #user(clientId: number, value: unknown) {
     const user = value && typeof value === "object" ? value as CollaborationUser : {}
-    const color = typeof user.color === "string" ? user.color.trim() : ""
-    const colorProbe = document.createElement("span")
-    colorProbe.style.color = color
-    const name = typeof user.name === "string" && user.name.trim() ? user.name.trim() : `User ${clientId.toString(36).toUpperCase()}`
     return {
-      name,
-      initials: userInitials(name),
-      color: colorProbe.style.color ? color : "#64748b",
+      ...collaborationUserIdentity(clientId, value),
       ...(Number.isFinite(user.lastChange) ? {lastChange: user.lastChange} : {}),
       ...(user.connectionStatus === "connected" || user.connectionStatus === "disconnected"
         ? {connectionStatus: user.connectionStatus} : {}),
     }
-  }
-
-  #gapPlacement(node: Node, offset: number) {
-    if(!isElement(node)) return undefined
-    const children = Array.from(node.childNodes)
-    const isEmptySelection = children.length === 0 ||
-      children.length === 1 && children[0] instanceof Text && !children[0].textContent && offset === 0
-    if(isEmptySelection) return undefined
-
-    const firstBodyElement = document.body.firstElementChild
-    const firstBodyElementIndex = firstBodyElement
-      ? Array.from(document.body.childNodes).indexOf(firstBodyElement)
-      : -1
-    const isBodyBoundaryBeforeFirstElement = node === document.body &&
-      firstBodyElementIndex >= 0 &&
-      offset <= firstBodyElementIndex &&
-      children.slice(offset, firstBodyElementIndex).every(child => child.nodeType !== Node.TEXT_NODE || !child.textContent?.trim())
-    if(!children.some(child => child instanceof Text) || isBodyBoundaryBeforeFirstElement) {
-      return offset === 0 || isBodyBoundaryBeforeFirstElement ? "before" : "after"
-    }
-    return undefined
-  }
-
-  #gapAnchor(node: Element, offset: number, placement: "before" | "after") {
-    const firstBodyElement = document.body.firstElementChild
-    const firstBodyElementIndex = firstBodyElement
-      ? Array.from(document.body.childNodes).indexOf(firstBodyElement)
-      : -1
-    const isBodyBoundaryBeforeFirstElement = node === document.body &&
-      firstBodyElementIndex >= 0 &&
-      offset <= firstBodyElementIndex &&
-      Array.from(node.childNodes).slice(offset, firstBodyElementIndex)
-        .every(child => child.nodeType !== Node.TEXT_NODE || !child.textContent?.trim())
-    if(isBodyBoundaryBeforeFirstElement) return firstBodyElement
-
-    const children = Array.from(node.childNodes)
-    const candidates = placement === "before"
-      ? children.slice(offset)
-      : children.slice(0, offset).reverse()
-    return candidates.find(child => isElement(child)) as Element | undefined
-  }
-
-  #gapRect(node: Node, offset: number, placement: "before" | "after") {
-    if(isElement(node)) {
-      const anchor = this.#gapAnchor(node, offset, placement)
-      if(anchor) {
-        const rect = nodeEdgeRect(anchor, placement === "before" ? "first" : "last")
-        return new DOMRect(rect.left, placement === "before" ? rect.top : rect.bottom, 0, 0)
-      }
-    }
-    return caretRect(node, offset)
   }
 
 }

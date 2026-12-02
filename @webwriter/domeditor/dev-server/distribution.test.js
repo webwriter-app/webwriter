@@ -1,5 +1,7 @@
+// @vitest-environment happy-dom
 import {describe, expect, it} from "vitest"
 import {encodeDistributionConfig, emptyDistributionConfig} from "../src/distribution.js"
+import {createBrowserDistributionValidator} from "../src/distribution-snapshot.ts"
 import {createDistributionValidator} from "./distribution.mjs"
 
 const config = (target, permissions = [], add = [], items = []) => ({
@@ -15,6 +17,19 @@ const page = (body, policies = [], extraHead = "") => {
 }
 
 describe("host distribution validator", () => {
+  it("agrees with the browser on authored policies and legacy class markers", () => {
+    const policy = config("box", ["edit"])
+    const before = page('<div id="box"><p class="original">before</p></div>', [policy])
+    const after = page('<div id="box"><p class="◆selected original ww-beforeprint">after</p></div>', [policy])
+    for(const createValidator of [createDistributionValidator, createBrowserDistributionValidator]) {
+      const validator = createValidator(before)
+      expect(validator.configured).toBe(true)
+      expect(validator.validate(undefined, after)).toBe(true)
+      expect(validator.validate(undefined, after.replace("original", "changed"))).toBe(false)
+      expect(validator.validate(undefined, after.replace(carrier(policy), carrier(config("box", ["edit", "delete"]))))).toBe(false)
+    }
+  })
+
   it("uses host inline policy authority and rejects learner policy changes", () => {
     const policy = config("box", ["edit"])
     const validator = createDistributionValidator(page('<demo-box id="box">before</demo-box>', [policy]))
@@ -50,11 +65,25 @@ describe("host distribution validator", () => {
 
   it("allows document edits after editor-only preview artifacts are stripped", () => {
     const policy = config("box", ["edit"])
-    const before = page('<div class="◆editor-only">preview chrome</div><demo-box id="box" contenteditable="false"><p>before</p></demo-box>', [policy])
-    const after = page('<div class="◆editor-only">different preview chrome</div><demo-box id="box" class="◆selected" contenteditable="false"><p>after</p></demo-box>', [policy])
+    const before = page('<div class="◆editor-only">preview chrome</div><demo-box id="box" contenteditable="false"><p class="original">before</p></demo-box>', [policy])
+    const after = page('<div class="◆editor-only">different preview chrome</div><demo-box id="box" contenteditable="false"><p class="◆selected original  ww-beforeprint">after</p></demo-box>', [policy])
     const validator = createDistributionValidator(before)
     expect(validator.validate(before, after)).toBe(true)
+    expect(validator.validate(before, after.replace("original", "changed"))).toBe(false)
     expect(validator.validate(before, after.replace('contenteditable="false"', 'contenteditable=""'))).toBe(false)
+  })
+
+  it("validates runtime-looking attributes in submitted HTML as authored content", () => {
+    const policy = config("box", ["edit"])
+    const before = page('<div id="box"><iframe srcdoc="<p>Host notes</p>"></iframe><p inputmode="text">before</p></div>',
+      [policy], '<style nonce="host">p { color: black }</style>')
+    const validator = createDistributionValidator(before)
+    const changed = before.replace(">before</p>", ">after</p>")
+    expect(validator.validate(undefined, changed)).toBe(true)
+    expect(validator.validate(undefined, changed.replace('srcdoc="<p>Host notes</p>"',
+      'srcdoc="<p>Different notes</p>" data-webwriter-original-srcdoc=""'))).toBe(false)
+    expect(validator.validate(undefined, changed.replace('inputmode="text"', 'inputmode="none"'))).toBe(false)
+    expect(validator.validate(undefined, changed.replace('nonce="host"', 'nonce="other"'))).toBe(false)
   })
 
   it("allows exact configured widget templates and rejects forged lookalikes", () => {

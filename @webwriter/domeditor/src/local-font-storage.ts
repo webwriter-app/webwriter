@@ -1,4 +1,5 @@
 import {listDocumentBlobAssets, writeDocumentBlobAssets} from "./document-recovery"
+import {openIndexedDatabase, transactionDone} from "./indexed-db"
 
 export type FontFileHandle = {
   readonly name: string
@@ -34,32 +35,10 @@ function isStoredFontFile(value: unknown): value is StoredFontFile {
     && (isFontFileHandle(record.handle) || isFile(record.file))
 }
 
-async function openDatabase(indexedDatabase: IDBFactory | undefined): Promise<IDBDatabase | null> {
-  if(!indexedDatabase) return null
-  return new Promise(resolve => {
-    let settled = false
-    const finish = (database: IDBDatabase | null) => {
-      if(settled) {
-        database?.close()
-        return
-      }
-      settled = true
-      resolve(database)
-    }
-    try {
-      const request = indexedDatabase.open(databaseName, 1)
-      request.onupgradeneeded = () => {
-        if(!request.result.objectStoreNames.contains(storeName)) {
-          request.result.createObjectStore(storeName, {keyPath: "id"})
-        }
-      }
-      request.onsuccess = () => finish(request.result)
-      request.onerror = request.onblocked = () => finish(null)
-    }
-    catch {
-      finish(null)
-    }
-  })
+function openDatabase(indexedDatabase: IDBFactory | undefined) {
+  return openIndexedDatabase(indexedDatabase, databaseName, 1, ({result}) => {
+    if(!result.objectStoreNames.contains(storeName)) result.createObjectStore(storeName, {keyPath: "id"})
+  }).catch(() => null)
 }
 
 /** Reads imported font references; malformed IndexedDB values are ignored. */
@@ -96,14 +75,11 @@ export async function readFontFiles(indexedDatabase = globalThis.indexedDB): Pro
           await writeDocumentBlobAssets(fontBlobOwner + record.id, [{url: record.name, blob: record.file}], indexedDatabase)
         }
         // Leave a concurrently saved handle intact.
-        await new Promise<void>((resolve, reject) => {
-          const tx = database.transaction(storeName, "readwrite")
-          const store = tx.objectStore(storeName)
-          const request = store.get(record.id)
-          request.onsuccess = () => { if(isFile(request.result?.file)) store.delete(record.id) }
-          tx.oncomplete = () => resolve()
-          tx.onabort = tx.onerror = () => reject(tx.error)
-        })
+        const tx = database.transaction(storeName, "readwrite")
+        const store = tx.objectStore(storeName)
+        const request = store.get(record.id)
+        request.onsuccess = () => { if(isFile(request.result?.file)) store.delete(record.id) }
+        await transactionDone(tx, "Could not remove the legacy imported font")
       }
       catch { /* Keep the legacy file available if migration is interrupted. */ }
     }
@@ -125,18 +101,9 @@ export async function saveFontFile(record: StoredFontFile, indexedDatabase = glo
   const database = await openDatabase(indexedDatabase)
   if(!database) throw new Error("IndexedDB is unavailable for imported font storage")
   try {
-    await new Promise<void>((resolve, reject) => {
-      try {
-        const transaction = database.transaction(storeName, "readwrite")
-        transaction.objectStore(storeName).put(record)
-        transaction.oncomplete = () => resolve()
-        transaction.onerror = () => reject(transaction.error ?? new Error("Imported font storage transaction failed"))
-        transaction.onabort = () => reject(transaction.error ?? new Error("Imported font storage transaction was aborted"))
-      }
-      catch(error) {
-        reject(error)
-      }
-    })
+    const transaction = database.transaction(storeName, "readwrite")
+    transaction.objectStore(storeName).put(record)
+    await transactionDone(transaction, "Imported font storage transaction failed", "Imported font storage transaction was aborted")
   }
   finally {
     database.close()

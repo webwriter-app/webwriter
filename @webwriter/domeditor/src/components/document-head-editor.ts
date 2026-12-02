@@ -1,7 +1,5 @@
 import {captionNumberStyles, defaultCaptionEnumeration, isCaptionEnumeration, type CaptionSeries} from "../caption-enumeration"
 import {LitElement, css, html, nothing} from "lit"
-import {popupAnchorCSS} from "./popup-position"
-import {createAnchorPositioner} from "../anchor-positioning.js"
 import {
   WEBWRITER_GENERATOR,
   emptyDocumentHeadState,
@@ -13,9 +11,6 @@ import {EditorCombobox} from "./editor-combobox"
 import {documentLicenseOptions} from "./license-options"
 import {editorInteractionStyles} from "./editing-controls.styles"
 import {documentLanguageName, orderedLanguageOptions} from "../language-suggestions"
-import {documentThemes} from "../document-themes"
-
-let themePickerInstanceCount = 0
 
 /** Metadata presentation of the shared editor combobox. */
 export class DocumentHeadCombobox extends EditorCombobox {
@@ -38,255 +33,6 @@ export class DocumentHeadCombobox extends EditorCombobox {
       justify-self: end;
     }
   `]
-}
-
-
-class DocumentThemePicker extends LitElement {
-  static properties = {
-    value: {type: String},
-    open: {type: Boolean, reflect: true, state: true},
-  }
-
-  static styles = css`
-    ${editorInteractionStyles}
-    :host {
-      display: block;
-      min-width: 0;
-      height: 100%;
-      color: #2f3742;
-      font: inherit;
-    }
-
-    button:focus-visible {
-      outline: 2px solid #3977c7;
-      outline-offset: -1px;
-    }
-
-    .control,
-    .option {
-      box-sizing: border-box;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 0.15rem 0.35rem;
-      width: 100%;
-      min-width: 0;
-      border: 1px solid #c8d2df;
-      border-radius: 0.3rem;
-      color: inherit;
-      background: transparent;
-      font: inherit;
-      text-align: left;
-      cursor: pointer;
-    }
-
-    .control {
-      height: 100%;
-      min-height: 3.45rem;
-      padding: 0.3rem 0.4rem;
-    }
-
-    .control:hover,
-    :host([open]) .control {
-      border-color: #8eb6df;
-    }
-
-    .theme-name {
-      min-width: 0;
-      overflow: hidden;
-      font-size: 0.64rem;
-      font-weight: 700;
-      line-height: 0.8rem;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .chevron {
-      width: 0.3rem;
-      height: 0.3rem;
-      margin: 0.05rem 0.1rem 0;
-      border-right: 1.25px solid currentColor;
-      border-bottom: 1.25px solid currentColor;
-      transform: rotate(45deg);
-    }
-
-    :host([open]) .chevron {
-      margin-top: 0.2rem;
-      transform: rotate(225deg);
-    }
-
-    .preview {
-      display: flex;
-      grid-column: 1 / -1;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.35rem;
-      min-width: 0;
-    }
-
-    .type-preview {
-      overflow: hidden;
-      color: #475467;
-      font-family: ui-sans-serif, system-ui, sans-serif;
-      font-size: 0.82rem;
-      font-weight: 650;
-      line-height: 1rem;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .palette {
-      display: flex;
-      flex: 0 0 auto;
-      overflow: hidden;
-      border: 1px solid #d8dee6;
-      border-radius: 999px;
-    }
-
-    .swatch {
-      width: 0.65rem;
-      height: 0.65rem;
-    }
-
-    .listbox {
-      box-sizing: border-box;
-      display: grid;
-      position: fixed;
-      z-index: 1100;
-      width: min(17rem, calc(100vw - 1rem));
-      max-height: min(26rem, calc(100vh - 1rem));
-      gap: 0.25rem;
-      padding: 0.35rem;
-      overflow: auto;
-      border: 1px solid #c8d2df;
-      border-radius: 0.35rem;
-      background: #fff;
-      box-shadow: 0 0.45rem 1rem rgb(0 0 0 / 18%);
-    }
-
-    .option {
-      padding: 0.45rem 0.55rem;
-      border-color: transparent;
-    }
-
-    .option:hover,
-    .option[aria-selected="true"] {
-      color: #174f87;
-      border-color: #c9def4;
-      background: #eef4fb;
-    }
-  `
-
-  value = ""
-  private open = false
-  private anchorPositioner = createAnchorPositioner(document)
-  private readonly listboxId = `document-theme-options-${++themePickerInstanceCount}`
-  private readonly placeholderPalette = ["#334155", "#3977c7", "#dcecff", "#f8fafc"]
-
-  private readonly documentPointerDown = (event: PointerEvent) => {
-    if(this.open && !event.composedPath().includes(this)) this.close()
-  }
-
-  private readonly documentKeydown = (event: KeyboardEvent) => {
-    if(!this.open || event.key !== "Escape") return
-    this.close()
-    this.renderRoot.querySelector<HTMLButtonElement>(".control")?.focus()
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    document.addEventListener("pointerdown", this.documentPointerDown)
-    document.addEventListener("keydown", this.documentKeydown)
-  }
-
-  disconnectedCallback() {
-    this.anchorPositioner.destroy()
-    document.removeEventListener("pointerdown", this.documentPointerDown)
-    document.removeEventListener("keydown", this.documentKeydown)
-    super.disconnectedCallback()
-  }
-
-  close() {
-    this.open = false
-    const listbox = this.renderRoot?.querySelector<HTMLElement>(".listbox")
-    if(listbox) this.anchorPositioner.release(listbox)
-  }
-
-  private async setOpen(open: boolean) {
-    this.open = open
-    if(!open) { this.close(); return }
-    await this.updateComplete
-    const trigger = this.renderRoot.querySelector<HTMLElement>(".control")
-    const listbox = this.renderRoot.querySelector<HTMLElement>(".listbox")
-    if(trigger && listbox) {
-      this.anchorPositioner.bind(listbox, trigger, popupAnchorCSS())
-      this.anchorPositioner.refresh()
-    }
-  }
-
-  private select(value: string) {
-    this.value = value
-    this.close()
-    this.dispatchEvent(new CustomEvent<{value: string}>("theme-change", {
-      detail: {value},
-      bubbles: true,
-      composed: true,
-    }))
-    this.renderRoot.querySelector<HTMLButtonElement>(".control")?.focus()
-  }
-
-  private preview() {
-    return html`
-      <span class="preview" data-placeholder>
-        <span class="type-preview" aria-label="Default font placeholder">Aa Default</span>
-        <span class="palette" aria-label="Color palette placeholder">
-          ${this.placeholderPalette.map(color => html`<span class="swatch" style=${`background:${color}`}></span>`)}
-        </span>
-      </span>
-    `
-  }
-
-  render() {
-    const selected = documentThemes.find(theme => theme.value === this.value)
-    const options = [{value: "", label: "Not specified"}, ...documentThemes]
-    return html`
-      <button
-        class="control"
-        type="button"
-        role="combobox"
-        aria-label="Theme"
-        aria-expanded=${this.open}
-        aria-haspopup="listbox"
-        aria-controls=${this.listboxId}
-        @click=${() => this.setOpen(!this.open)}
-      >
-        <span class="theme-name">${selected?.label ?? "Not specified"}</span>
-        <span class="chevron" aria-hidden="true"></span>
-        ${this.preview()}
-      </button>
-      ${this.open ? html`
-        <div
-          id=${this.listboxId}
-          class="listbox"
-          role="listbox"
-          aria-label="Theme options"
-        >
-          ${options.map(option => html`
-            <button
-              class="option"
-              type="button"
-              role="option"
-              aria-selected=${this.value === option.value}
-              data-value=${option.value}
-              @click=${() => this.select(option.value)}
-            >
-              <span class="theme-name">${option.label}</span>
-              ${this.preview()}
-            </button>
-          `)}
-        </div>
-      ` : nothing}
-    `
-  }
 }
 
 /** Common metadata fields and detailed document options. */
@@ -733,14 +479,9 @@ if(!customElements.get("document-head-editor")) {
   customElements.define("document-head-editor", DocumentHeadEditor)
 }
 
-if(!customElements.get("document-theme-picker")) {
-  customElements.define("document-theme-picker", DocumentThemePicker)
-}
-
 declare global {
   interface HTMLElementTagNameMap {
     "document-head-combobox": DocumentHeadCombobox
     "document-head-editor": DocumentHeadEditor
-    "document-theme-picker": DocumentThemePicker
   }
 }

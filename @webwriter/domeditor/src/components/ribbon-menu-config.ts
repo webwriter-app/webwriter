@@ -7,6 +7,7 @@ import {
 } from "./insertion-menu"
 import {type RibbonMenuButton, type RibbonMenuGroup} from "./ribbon-menu"
 import {elementStyleCategories} from "../element-styles"
+import {documentLayoutIcon, documentLayoutLabel, documentLayoutModes} from "./layout-preview"
 
 export type RibbonMenuName = "File" | "Start" | "Edit" | "Style" | "History"
 
@@ -188,12 +189,7 @@ export const menuGroups: Record<RibbonMenuName, RibbonMenuGroup[]> = {
       buttons: [
         {
           label: "New",
-          submenu: [
-            {label: "Document", action: "new:document", icon: "Document"},
-            {label: "Canvas", action: "new:canvas", icon: "Canvas"},
-            {label: "Slides", action: "new:slides", icon: "Presentation"},
-            {label: "Board", action: "new:board", icon: "Columns"},
-          ],
+          submenu: documentLayoutModes.map(mode => ({label: documentLayoutLabel(mode), action: `new:${mode}`, icon: documentLayoutIcon(mode)})),
         },
         "Open",
         {label: "Save", submenu: fileFormatButtons("save")},

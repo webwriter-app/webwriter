@@ -75,23 +75,7 @@ afterEach(() => {
 })
 
 describe("document head form", () => {
-  it("anchors the theme listbox to its control without inline coordinates", async () => {
-    const picker = document.createElement("document-theme-picker") as HTMLElement & {updateComplete: Promise<unknown>}
-    document.body.append(picker)
-    await picker.updateComplete
-    picker.shadowRoot!.querySelector<HTMLButtonElement>(".control")!.click()
-    await picker.updateComplete
-
-    const listbox = picker.shadowRoot!.querySelector<HTMLElement>(".listbox")!
-    expect(listbox.style.left).toBe("")
-    expect(listbox.style.top).toBe("")
-
-    picker.shadowRoot!.querySelector<HTMLButtonElement>(".control")!.click()
-    await picker.updateComplete
-    expect(picker.shadowRoot!.querySelector(".listbox")).toBeNull()
-  })
-
-  it("uses editable language suggestions without offering authored themes", async () => {
+  it("uses editable language suggestions for common metadata", async () => {
     const editor = await mount("common", state({
       title: "Old",
       generator: WEBWRITER_GENERATOR,
@@ -117,7 +101,6 @@ describe("document head form", () => {
     languageInput.dispatchEvent(new InputEvent("input", {bubbles: true}))
     languageInput.dispatchEvent(new Event("change", {bubbles: true}))
 
-    expect(editor.shadowRoot!.querySelector("document-theme-picker")).toBeNull()
     expect(actions).toContainEqual({type: "setDocumentHeadField", field: "title", value: "New title"})
     expect(actions).toContainEqual({type: "setDocumentHeadField", field: "language", value: "x-klingon"})
     expect(editor.shadowRoot!.querySelector('input[name="description"]')).toBeNull()

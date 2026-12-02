@@ -1,8 +1,8 @@
-import {DOMEditor} from "../src/domeditor-core"
-import type {WidgetSchemaDefinition} from "../src/schema"
-import {hasStandardMarkShortcut, primaryMarkOptions} from "../src/marks"
-import {isFormControlInteraction, modifierKeyDown} from "../src/utility"
-import type {WidgetLookup} from "../src/editor-artifacts"
+import {DOMEditor} from "./domeditor-core"
+import type {WidgetSchemaDefinition} from "./schema"
+import {hasStandardMarkShortcut, primaryMarkOptions} from "./marks"
+import {isFormControlInteraction, modifierKeyDown} from "./utility"
+import type {WidgetLookup} from "./editor-artifacts"
 
 // The editor uses UUIDs for in-document commands. Opaque preview frames can
 // generate random bytes even when their origin does not expose randomUUID.

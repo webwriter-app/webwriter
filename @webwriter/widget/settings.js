@@ -1,4 +1,6 @@
 import { ModuleCore, warnOnce } from "./base.js";
+import { formatDuration, parseDuration } from "./duration.js";
+import { localizedText as localized } from "./locale.js";
 import { followLanguage, Messages } from "./messages.js";
 import { settingsMessages } from "./messages/settings/index.js";
 import { can, requestPermissions } from "./permissions.js";
@@ -112,31 +114,6 @@ function serializeSetting(declaration, value) {
   if (normalized === void 0 || sameSetting(normalized, settingDefault(declaration))) return null;
   if (typeof normalized === "boolean") return "";
   return typeof normalized === "object" ? JSON.stringify(normalized) : String(normalized);
-}
-function localized(text, locale) {
-  if (typeof text !== "object") return text;
-  const keys = Object.keys(text);
-  const find = (tag) => keys.find((key2) => key2.toLowerCase() === tag);
-  const key = find(locale.toLowerCase()) ?? find(locale.toLowerCase().split("-")[0]) ?? "_";
-  return text[key] ?? text._;
-}
-function formatDuration(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return "";
-  const [whole, fraction = ""] = seconds.toFixed(3).split(".");
-  const total = Number(whole);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor(total / 60) % 60;
-  const rest = fraction.replace(/0+$/, "");
-  const head = hours ? `${hours}:${String(minutes).padStart(2, "0")}` : String(minutes);
-  return `${head}:${String(total % 60).padStart(2, "0")}${rest ? `.${rest}` : ""}`;
-}
-function parseDuration(text) {
-  const parts = text.trim().split(":");
-  const fits = (part, index) => (index === parts.length - 1 ? /^\d+(\.\d+)?$/ : /^\d+$/).test(part);
-  if (parts.length > 3 || !parts.every(fits)) return void 0;
-  const numbers = parts.map(Number);
-  if (numbers.slice(1).some((number) => number >= 60)) return void 0;
-  return numbers.reduce((total, part) => total * 60 + part, 0);
 }
 const TEXT_ENTRY = /^(text|search|url|tel|email|password|number|date|time|datetime-local|textarea)$/;
 const PLAIN_TEXT = /^(text|search|url|tel|email|password|textarea)$/;
@@ -304,9 +281,27 @@ class SettingsCore extends ModuleCore {
    * For hosts whose library does not make the properties itself.
    */
   defineProperties(target = this.host) {
-    for (const name of Object.keys(this.declarations)) {
-      Object.defineProperty(target, name, { get: () => this.get(name), set: (value) => void this.set(name, value), configurable: true, enumerable: true });
+    const installed = [];
+    const restore = () => {
+      for (const { name, previous, descriptor } of installed.splice(0).reverse()) {
+        const current = Object.getOwnPropertyDescriptor(target, name);
+        if (current?.get !== descriptor.get || current?.set !== descriptor.set) continue;
+        if (previous) Object.defineProperty(target, name, previous);
+        else Reflect.deleteProperty(target, name);
+      }
+    };
+    try {
+      for (const name of Object.keys(this.declarations)) {
+        const previous = Object.getOwnPropertyDescriptor(target, name);
+        const descriptor = { get: () => this.get(name), set: (value) => void this.set(name, value), configurable: true, enumerable: true };
+        Object.defineProperty(target, name, descriptor);
+        installed.push({ name, previous, descriptor });
+      }
+    } catch (error) {
+      restore();
+      throw error;
     }
+    return restore;
   }
   getSnapshot() {
     return this.#snapshot;

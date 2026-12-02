@@ -70,3 +70,24 @@ export function readableNodePath(root: ReadableElement, node: ReadableNode): num
   }
   return path
 }
+
+/** Returns the child-node path from root to node, or null when disconnected. */
+export function pathFromNode(root: Node, node: Node): number[] | null {
+  const path: number[] = []
+  let current: Node | null = node
+  while(current && current !== root) {
+    const parent: ParentNode | null = current.parentNode
+    if(!parent) return null
+    let index = 0
+    for(let sibling = current.previousSibling; sibling; sibling = sibling.previousSibling) index++
+    path.unshift(index)
+    current = parent
+  }
+  return current === root ? path : null
+}
+
+/** Resolves a child-node path, returning null for stale or invalid paths. */
+export function nodeAtPath(root: Node, path: number[]): Node | null {
+  if(path.some(index => !Number.isInteger(index) || index < 0 || !Number.isFinite(index))) return null
+  return path.reduce<Node | null>((node, index) => node?.childNodes.item(index) ?? null, root)
+}

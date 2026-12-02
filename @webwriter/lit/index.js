@@ -27,7 +27,7 @@ __export(index_exports, {
   effectAccepts: () => effectAccepts,
   hasShape: () => hasShape,
   isBoolean: () => isBoolean,
-  isDataBlockType: () => isDataBlockType,
+  isDataBlockType: () => isDataBlockType2,
   isNumber: () => isNumber,
   isSeries: () => isSeries,
   isString: () => isString,
@@ -49,7 +49,7 @@ import {
   widgetRuntimeAttributes
 } from "@webwriter/widget";
 import {
-  isDataBlockType,
+  isDataBlockType as isDataBlockType2,
   requestMedia as requestMedia2,
   resolveDeclarations as resolveDeclarations2
 } from "@webwriter/widget";
@@ -79,6 +79,42 @@ var widget_options_exports = {};
 __reExport(widget_options_exports, widget_options_star);
 import * as widget_options_star from "@webwriter/widget/widget-options";
 
+// ../widget/widget-data-block.ts
+var javaScriptMimeTypes = /* @__PURE__ */ new Set([
+  "application/ecmascript",
+  "application/javascript",
+  "application/x-ecmascript",
+  "application/x-javascript",
+  "text/ecmascript",
+  "text/javascript",
+  "text/javascript1.0",
+  "text/javascript1.1",
+  "text/javascript1.2",
+  "text/javascript1.3",
+  "text/javascript1.4",
+  "text/javascript1.5",
+  "text/jscript",
+  "text/livescript",
+  "text/x-ecmascript",
+  "text/x-javascript"
+]);
+function isDataBlockType(type) {
+  const essence = type.split(";")[0].trim().toLowerCase();
+  return /^[^\s/]+\/[^\s/]+$/.test(essence) && !javaScriptMimeTypes.has(essence);
+}
+function isDataBlock(element) {
+  return element.namespaceURI === "http://www.w3.org/1999/xhtml" && element.localName === "script" && !element.hasAttribute("src") && isDataBlockType(element.getAttribute("type") ?? "");
+}
+function isScopedWidgetDataType(type) {
+  return type === "application/json" || type === "application/xml";
+}
+function isScopedWidgetDataBlock(element) {
+  return !!element && isDataBlock(element) && element.getAttribute("slot") === "data" && isScopedWidgetDataType(element.getAttribute("type"));
+}
+function scopedWidgetDataBlock(widget) {
+  return Array.from(widget.children).find(isScopedWidgetDataBlock);
+}
+
 // widget-result-storage.ts
 var WidgetResultConflict = class extends Error {
   constructor() {
@@ -86,7 +122,7 @@ var WidgetResultConflict = class extends Error {
   }
 };
 function isWidgetResultType(type) {
-  return type === "application/json" || type === "application/xml";
+  return isScopedWidgetDataType(type);
 }
 function validateWidgetResult(result) {
   if (result.type === "application/json") {
@@ -189,9 +225,6 @@ function widgetResultKey(widget) {
 }
 
 // widget-result-binding.ts
-function widgetResultBlock(widget) {
-  return Array.from(widget.children).find((child) => child.localName === "script" && child.namespaceURI === "http://www.w3.org/1999/xhtml" && child.getAttribute("slot") === "data" && isWidgetResultType(child.getAttribute("type")) && !child.hasAttribute("src"));
-}
 var WidgetResultBinding = class {
   constructor(block, type, defaults, storage, update) {
     this.block = block;
@@ -216,7 +249,7 @@ var WidgetResultBinding = class {
   widget;
   setting;
   get current() {
-    return this.widget.isConnected && (this.widget.getAttribute("standalone")?.trim() ?? null) === this.setting && widgetResultBlock(this.widget) === this.block && this.block.type === this.type;
+    return this.widget.isConnected && (this.widget.getAttribute("standalone")?.trim() ?? null) === this.setting && scopedWidgetDataBlock(this.widget) === this.block && this.block.type === this.type;
   }
   get dirty() {
     return this.block.textContent !== (this.ready ? this.saved : this.loadBase);
@@ -464,7 +497,7 @@ var WidgetDrawer = class extends LitElement {
         this.destination = void 0;
       }
     }
-    const block = widgetResultBlock(widget);
+    const block = scopedWidgetDataBlock(widget);
     const type = block?.type;
     if (this.binding && (this.binding.block !== block || this.binding.type !== type)) {
       this.binding.destroy();
@@ -945,7 +978,7 @@ export {
   effectAccepts,
   hasShape,
   isBoolean,
-  isDataBlockType,
+  isDataBlockType2 as isDataBlockType,
   isNumber,
   isSeries,
   isString,

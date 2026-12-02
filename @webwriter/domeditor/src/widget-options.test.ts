@@ -151,6 +151,8 @@ describe("widget option metadata", () => {
   it("formats and parses supported duration forms", () => {
     expect(formatWidgetDuration(0)).toBe("0:00")
     expect(formatWidgetDuration(65.25)).toBe("1:05.25")
+    expect(formatWidgetDuration(65.12367)).toBe("1:05.124")
+    expect(formatWidgetDuration(59.9998)).toBe("1:00")
     expect(formatWidgetDuration(3661)).toBe("1:01:01")
     expect(formatWidgetDuration(25 * 60 * 60)).toBe("25:00:00")
     expect(parseWidgetDuration("42")).toBe(42)
@@ -159,6 +161,13 @@ describe("widget option metadata", () => {
     expect(parseWidgetDuration("1:01:01")).toBe(3661)
     expect(parseWidgetDuration("25:00:00")).toBe(25 * 60 * 60)
     expect(parseWidgetDuration("   ")).toBeUndefined()
+    expect(parseWidgetDuration("9".repeat(400))).toBeUndefined()
+  })
+
+  it("falls through empty widget translations to the base language and default", () => {
+    const label = {"de-AT": "", de: "Größe", _: "Size"}
+    expect(widgetOptionState("size", {type: Number, label}, 1, "de-AT").label).toBe("Größe")
+    expect(widgetOptionState("size", {type: Number, label: {...label, de: ""}}, 1, "de-AT").label).toBe("Size")
   })
 
   it("preserves legacy option and action declarations without adding metadata", () => {

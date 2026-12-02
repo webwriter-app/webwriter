@@ -1,6 +1,8 @@
+import {nodeAtPath, pathFromNode} from "./dom-readers"
 import {clearEditorMarkerClasses, copyEditorArtifactState, editorWidgetLookup, isEditorOwnedAttribute, setEditorWidgetLookup} from "./editor-artifacts"
 import {isDistributionPI} from "./distribution-dom"
 export {createAnchorPositioner, type AnchorPositioner} from "./anchor-positioning.js"
+export {clipboardText} from "./clipboard"
 export {authoredClassValue, clearEditorArtifacts, clearEditorMarkerClasses, clearEditorOwnedAttributes, isEditorOwnedAttribute, isEditorOwnedClass, removeEditorMarker} from "./editor-artifacts"
 import type { Schema } from "./schema"
 import {isMarkElement} from "./marks"
@@ -170,6 +172,21 @@ export function atomicEditingContainer(node: Node | null, schema?: Schema) {
 /** Node selection treats figure content as part of the figure; captions remain editable. */
 export function figureSelectionTarget(element: Element): Element {
   return element.closest("figcaption") ? element : element.closest("figure") ?? element
+}
+
+/** Whether the focus boundary precedes the anchor boundary. Offsets also
+ * determine order when one endpoint contains the other. */
+export function selectionIsBackward(selection: Selection) {
+  const {anchorNode, anchorOffset, focusNode, focusOffset} = selection
+  if(!anchorNode || !focusNode) return false
+  if(anchorNode === focusNode) return focusOffset < anchorOffset
+  if(anchorNode.getRootNode() !== focusNode.getRootNode()) return false
+  const owner = isDocument(anchorNode) ? anchorNode : anchorNode.ownerDocument
+  if(!owner) return false
+  const point = owner.createRange()
+  point.setStart(anchorNode, anchorOffset)
+  point.collapse(true)
+  return point.comparePoint(focusNode, focusOffset) < 0
 }
 
 /** Positioned and floated content own an editing flow independent of their DOM siblings.
@@ -1152,19 +1169,25 @@ export class EditingSelection {
 
   /** Whether the caret sits in a gap between elements: collapsed, anchored in an element without inline caret content, and not in an empty container. A body boundary before its first element is also a gap when any preceding text is only whitespace. */
   static get isGapSelection() {
-    const anchor = this.anchor
-    if(this.isEmpty && anchor && this.summaryAtLeadingBoundary(anchor, this.anchorOffset)) return false
-    if(this.isEmpty && isEmptyParagraph(anchor)) return false
-    if(this.isEmpty && isElement(anchor) && anchor.localName === "span" && popupElementRole(anchor) === "popup") return false
-    if(this.isEmpty && isElement(anchor) && anchor.localName === "p" && anchor.parentElement
+    return this.isEmpty && this.#classifyGapAt(this.anchor, this.anchorOffset) !== null
+  }
+
+  static #classifyGapAt(anchor: Node | null, offset: number): {structural?: {element: Element, placement: "before" | "after"}} | null {
+    if(!isElement(anchor) || this.summaryAtLeadingBoundary(anchor, offset) || isEmptyParagraph(anchor)) return null
+    if(anchor.localName === "span" && popupElementRole(anchor) === "popup") return null
+    if(anchor.localName === "p" && anchor.parentElement
       && popupElementRole(anchor.parentElement) === "content") {
       const children = Array.from(anchor.childNodes).filter(node => isElement(node) || node instanceof Text && Boolean(node.data.trim()))
-      if(!children.length || children.length === 1 && isElement(children[0]) && children[0].localName === "br") return false
+      if(!children.length || children.length === 1 && isElement(children[0]) && children[0].localName === "br") return null
     }
-    if(mathRoot(anchor)) return false
-    if(this.mathBoundary) return this.mathBoundary.element.getAttribute("display") === "block"
-    if(this.listGap || this.detailsGap || this.dividerGap || this.styledParagraphGap || this.captionedGap || this.blockGap) return true
-    if(!isElement(anchor)) return false
+    if(mathRoot(anchor)) return null
+    const math = this.#mathBoundaryAt(anchor, offset)
+    if(math) return math.element.getAttribute("display") === "block" ? {structural: math} : null
+    const structural = this.#gapBeside("ul, ol, dl, menu", anchor, offset) ?? this.#gapBeside("details", anchor, offset)
+      ?? this.#gapBeside("hr", anchor, offset) ?? this.#styledParagraphGapAt(anchor, offset)
+      ?? this.#gapBeside("figure, table", anchor, offset) ?? this.#blockGapAt(anchor, offset)
+    if(structural) return {structural}
+    if(this.#isEmptySelectionAt(anchor)) return null
     const inSlide = slideLayoutRole(anchor) === "slide"
     const inBoardCard = boardLayoutRole(anchor) === "card"
     const root = inSlide ? anchor : getDocumentRoot()
@@ -1179,9 +1202,9 @@ export class EditingSelection {
         }
         childIndex++
       }
-      if(firstRootElementIndex >= 0 && this.anchorOffset <= firstRootElementIndex) {
+      if(firstRootElementIndex >= 0 && offset <= firstRootElementIndex) {
         isRootBoundaryBeforeFirstElement = true
-        for(let index = this.anchorOffset; index < firstRootElementIndex; index++) {
+        for(let index = offset; index < firstRootElementIndex; index++) {
           const node = root.childNodes.item(index)
           if(isText(node) && node.textContent?.trim()) {
             isRootBoundaryBeforeFirstElement = false
@@ -1191,59 +1214,73 @@ export class EditingSelection {
       }
     }
     const isInsideTable = Boolean(anchor.closest("table"))
-    let hasTextCaretChild = false
-    if(this.isEmpty && !this.isEmptySelection) {
-      for(const node of anchor.childNodes) {
-        if(!isOutOfFlow(node) && isTextCaretContent(node) && (!(node instanceof Text) || Boolean(node.data.trim()))) {
-          hasTextCaretChild = true
-          break
-        }
-      }
-    }
+    const hasTextCaretChild = Array.from(anchor.childNodes).some(node =>
+      !isOutOfFlow(node) && isTextCaretContent(node) && (!(node instanceof Text) || Boolean(node.data.trim())))
     const popupContentGap = popupElementRole(anchor) === "content"
     return (!isSectionElement(anchor) || inSlide || inBoardCard || popupContentGap)
-      && (!isInsideTable || popupContentGap) && this.isEmpty && !this.isEmptySelection &&
-      (!hasTextCaretChild
-        || isRootBoundaryBeforeFirstElement)
+      && (!isInsideTable || popupContentGap) && (!hasTextCaretChild || isRootBoundaryBeforeFirstElement) ? {} : null
+  }
+
+  /** Resolves presentation for a collapsed local or remote selection. */
+  static gapAnchorAt(anchor: Node | null, offset: number) {
+    const gap = this.#classifyGapAt(anchor, offset)
+    if(!gap || !isElement(anchor)) return null
+    if(gap.structural) return gap.structural
+    const children = Array.from(anchor.childNodes)
+    const inFlow = (node: Node): node is Element => isElement(node) && !isOutOfFlow(node)
+    const before = children.slice(0, offset).reverse().find(inFlow)
+    const after = children.slice(offset).find(inFlow)
+    const next = children[offset]
+    const nestedListAfter = anchor.matches("li, dt, dd") && isElement(next) && next.matches("ul, ol, dl, menu")
+    const placement = !before || nestedListAfter ? "before" : "after"
+    const element = placement === "after" ? before : after
+    return element ? {element, placement} as const : null
   }
 
   /** A disclosure boundary is a gap even in a section, table cell, or parent
    * containing bare text. Formatting whitespace does not change its anchor. */
   static get detailsGap() {
-    return this.#gapBeside("details")
+    return this.isEmpty ? this.#gapBeside("details", this.anchor, this.anchorOffset) : null
   }
 
   /** List boundaries remain gaps in sections, cells, and text-bearing items. */
   static get listGap() {
-    return this.#gapBeside("ul, ol, dl, menu")
+    return this.isEmpty ? this.#gapBeside("ul, ol, dl, menu", this.anchor, this.anchorOffset) : null
   }
 
   /** Figure and table boundaries remain gaps in any text-bearing container. */
   static get captionedGap() {
-    return this.#gapBeside("figure, table")
+    return this.isEmpty ? this.#gapBeside("figure, table", this.anchor, this.anchorOffset) : null
   }
 
   /** Dividers expose gaps even within sections, table cells, or bare text. */
   static get dividerGap() {
-    return this.#gapBeside("hr")
+    return this.isEmpty ? this.#gapBeside("hr", this.anchor, this.anchorOffset) : null
   }
 
   static get styledParagraphGap() {
-    const boundary = this.#gapBeside("p[style]")
+    return this.isEmpty ? this.#styledParagraphGapAt(this.anchor, this.anchorOffset) : null
+  }
+
+  static #styledParagraphGapAt(anchor: Node | null, offset: number) {
+    const boundary = this.#gapBeside("p[style]", anchor, offset)
     return boundary && (boundary.element as HTMLParagraphElement).style.length > 0 ? boundary : null
   }
 
   /** Block boundaries are addressable even beside bare text or in a section
    * or table cell. Table structure itself is never an editing gap. */
   static get blockGap() {
-    const parent = this.anchor
-    if(!this.isEmpty || !isElement(parent) || !getDocumentRoot().contains(parent)
+    return this.isEmpty ? this.#blockGapAt(this.anchor, this.anchorOffset) : null
+  }
+
+  static #blockGapAt(parent: Node | null, offset: number) {
+    if(!isElement(parent) || !getDocumentRoot().contains(parent)
       || parent.matches("table, thead, tbody, tfoot, tr, colgroup")) return null
     for(let node: Element | null = parent; node && node !== getDocumentRoot(); node = node.parentElement) {
       if(isAtomicEditingElement(node) && !isEditorOwnedAttribute(node, "contenteditable")) return null
     }
-    const before = adjacentElement(parent.childNodes, this.anchorOffset, "before")
-    const after = adjacentElement(parent.childNodes, this.anchorOffset, "after")
+    const before = adjacentElement(parent.childNodes, offset, "before")
+    const after = adjacentElement(parent.childNodes, offset, "after")
     const block = (element: Element | null) => element && !isOutOfFlow(element)
       && (isBlockLike(element) || parent.localName !== "p" && (element.localName.includes("-")
         || element.hasAttribute("is") || isAtomicEditingElement(element)))
@@ -1255,15 +1292,18 @@ export class EditingSelection {
   /** Inline formulas have text carets at their edges; block formulas have gaps,
    * including in otherwise empty parents, sections, and table cells. */
   static get mathBoundary() {
-    const boundary = this.#gapBeside("math")
+    return this.isEmpty ? this.#mathBoundaryAt(this.anchor, this.anchorOffset) : null
+  }
+
+  static #mathBoundaryAt(anchor: Node | null, offset: number) {
+    const boundary = this.#gapBeside("math", anchor, offset)
     return boundary && mathRoot(boundary.element) === boundary.element ? boundary : null
   }
 
-  static #gapBeside(selector: string) {
-    const parent = this.anchor
-    if(!this.isEmpty || !isElement(parent) || !getDocumentRoot().contains(parent) || atomicEditingContainer(parent)) return null
-    const before = adjacentElement(parent.childNodes, this.anchorOffset, "before")
-    const after = adjacentElement(parent.childNodes, this.anchorOffset, "after")
+  static #gapBeside(selector: string, parent: Node | null, offset: number) {
+    if(!isElement(parent) || !getDocumentRoot().contains(parent) || atomicEditingContainer(parent)) return null
+    const before = adjacentElement(parent.childNodes, offset, "before")
+    const after = adjacentElement(parent.childNodes, offset, "after")
     if(before?.matches(selector)) return {element: before, placement: "after" as const}
     if(after?.matches(selector)) return {element: after, placement: "before" as const}
     return null
@@ -1321,11 +1361,14 @@ export class EditingSelection {
 
   /** Whether the caret is at offset 0 of a container that has no content (no children, or a single empty text node). */
   static get isEmptySelection() {
-    const anchor = this.anchor
+    return this.#isEmptySelectionAt(this.anchor)
+  }
+
+  static #isEmptySelectionAt(anchor: Node | null) {
     const container = anchor ? getContainer(anchor) : null
     const children = container ? Array.from(container.childNodes).filter(node => !isOutOfFlow(node)) : []
     return Boolean(container && !children.some(node => !(node instanceof Text) || node.length)
-      && (this.anchor === container || this.anchor instanceof Text && !this.anchor.length))
+      && (anchor === container || anchor instanceof Text && !anchor.length))
   }
 
   /** Whether anchor and focus are different nodes. */
@@ -1389,15 +1432,7 @@ export class EditingSelection {
 
   /** Whether the focus precedes the anchor in the document. */
   static get isBackwards() {
-    if(this.anchor === this.focus) {
-      return this.anchorOffset > this.focusOffset
-    }
-    else if(this.anchor && this.focus) {
-      return Boolean(this.anchor.compareDocumentPosition(this.focus) & Node.DOCUMENT_POSITION_PRECEDING)
-    }
-    else {
-      return false
-    }
+    return selectionIsBackward(this.#selection)
   }
 
   /** The deepest node containing the whole selection (the text node itself for selections within one text node). */
@@ -2043,25 +2078,24 @@ export function cloneRangeContents(range: Range) {
   return cloneRangeIn(range.commonAncestorContainer, range)!.range.cloneContents()
 }
 
-/** Returns the child-node path from root to node, or null when disconnected. */
-export function pathFromNode(root: Node, node: Node): number[] | null {
-  const path: number[] = []
-  let current: Node | null = node
-  while(current && current !== root) {
-    const parent: ParentNode | null = current.parentNode
-    if(!parent) return null
-    let index = 0
-    for(let sibling = current.previousSibling; sibling; sibling = sibling.previousSibling) index++
-    path.unshift(index)
-    current = parent
-  }
-  return current === root ? path : null
-}
+export {nodeAtPath, pathFromNode}
 
-/** Resolves a child-node path, returning null for stale or invalid paths. */
-export function nodeAtPath(root: Node, path: number[]): Node | null {
-  if(path.some(index => !Number.isInteger(index) || index < 0 || !Number.isFinite(index))) return null
-  return path.reduce<Node | null>((node, index) => node?.childNodes.item(index) ?? null, root)
+/** Bookmarks a boundary by the neighboring nodes so it can follow them through a DOM edit. */
+export function captureNeighborBoundary(node: Node | null, offset: number, {
+  contains = (candidate: Node) => candidate.isConnected,
+  excluding,
+}: {contains?: (node: Node) => boolean, excluding?: ReadonlySet<Node>} = {}) {
+  if(!node || !contains(node)) return () => null
+  let after: ChildNode | null = node.childNodes.item(offset)
+  let before: ChildNode | null = node.childNodes.item(offset - 1)
+  while(after && excluding?.has(after)) after = after.nextSibling
+  while(before && excluding?.has(before)) before = before.previousSibling
+  return (): [Node, number] | null => {
+    if(after?.parentNode && contains(after)) return [after.parentNode, Array.from(after.parentNode.childNodes).indexOf(after)]
+    if(before?.parentNode && contains(before)) return [before.parentNode, Array.from(before.parentNode.childNodes).indexOf(before) + 1]
+    if(!contains(node)) return null
+    return [node, Math.min(offset, node instanceof CharacterData ? node.length : node.childNodes.length)]
+  }
 }
 
 /** Returns the plain-text offset of a DOM point within root, or null if stale. */

@@ -7,6 +7,7 @@ import {DomEditor} from "./components/dom-editor"
 import {DOMEditor} from "./domeditor"
 import {readableNodePath} from "./dom-readers"
 import {widgetLookupForTags} from "./editor-artifacts"
+import {normalizePristineDocumentLayout} from "./document-layout"
 
 const cleanup: (() => void)[] = []
 afterEach(() => { cleanup.splice(0).reverse().forEach(dispose => dispose()); vi.restoreAllMocks() })
@@ -30,6 +31,22 @@ function fixture(html: string) {
 }
 
 describe("receive-only editor document synchronization", () => {
+  it.each([
+    ["", '<div class="ww-slides-viewport"><section class="ww-slide"><p></p></section></div>', false],
+    ["ww-slides", '<div class="ww-slides-viewport"><section class="ww-slide"><p><br></p><nav class="ww-slide-directions">Next</nav></section></div>', true],
+    ["ww-slides", '<div class="ww-slides-viewport"><p></p></div>', false],
+    ["ww-board", '<section class="ww-board-column"><h2></h2><article class="ww-board-card"><p><br></p></article></section>', true],
+  ] as const)("agrees with detached blank-layout classification for %s / %s", (layout, html, pristine) => {
+    const setup = fixture(html)
+    if(layout) setup.owner.body.className = layout
+    setup.publisher.flush()
+    const body = setup.owner.body.cloneNode(true) as HTMLElement
+    const original = body.outerHTML
+    expect(setup.replica.isPristineLayout()).toBe(pristine)
+    expect(normalizePristineDocumentLayout({head: setup.owner.head.cloneNode(true) as HTMLHeadElement, body})).toBe(pristine)
+    expect(pristine ? body.innerHTML : body.outerHTML).toBe(pristine ? "<p></p>" : original)
+  })
+
   it("preserves exact paths, comments, namespaces, templates and arbitrary widgets without parsing HTML", () => {
     const setup = fixture('<unknown-widget custom="keep"><p>Text<!--comment--></p></unknown-widget><svg><use/></svg><template><b>Inert</b></template>')
     const widget = setup.owner.body.firstElementChild!
@@ -125,6 +142,42 @@ describe("receive-only editor document synchronization", () => {
         expect(setup.replica.body!.textContent).toBe("Committed")
       }
     })
+  })
+
+  it("restores the committed tree before disposing an editor with an active review", () => {
+    const owner = document.implementation.createHTMLDocument("")
+    owner.body.innerHTML = "<p>Committed</p>"
+    const shared = new SharedDOMDoc(undefined, undefined, [], [], {root: owner.body})
+    const messages: EditorDocumentUpdate[] = []
+    const publisher = publishEditorDocument(shared, "review-frame", update => messages.push(update))
+    const renderedDocs: Y.Doc[] = []
+    const stop = shared.observeRenderedDoc(doc => renderedDocs.push(doc))
+    let destroyed = false
+    try {
+      const paragraph = owner.body.firstElementChild!
+      const preview = shared.beginDOMPreview()
+      const branch = renderedDocs[1]
+      const releaseBranch = vi.fn()
+      branch.on("destroy", releaseBranch)
+      ;(paragraph.firstChild as Text).data = "Private edit"
+      publisher.flush()
+      expect(messages.at(-1)?.reset).toBe(false)
+
+      shared.destroy()
+      destroyed = true
+
+      expect(preview.active).toBe(false)
+      expect(renderedDocs).toEqual([shared.doc, branch, shared.doc])
+      expect(releaseBranch).toHaveBeenCalledOnce()
+      expect(owner.body.firstElementChild).toBe(paragraph)
+      expect(paragraph.textContent).toBe("Committed")
+      expect(messages.filter(update => update.reset).map(update => update.review === true)).toEqual([false, true, false])
+    }
+    finally {
+      stop()
+      publisher.destroy()
+      if(!destroyed) shared.destroy()
+    }
   })
 
   it.each([

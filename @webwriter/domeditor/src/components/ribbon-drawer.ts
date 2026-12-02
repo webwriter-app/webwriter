@@ -1321,7 +1321,7 @@ export class RibbonDrawer extends LitElement {
 
   closeDrawer() {
     this.querySelectorAll<HTMLElement & {close?: () => void}>(
-      "ribbon-combobox, document-head-combobox, document-theme-picker",
+      "ribbon-combobox, document-head-combobox",
     )
       .forEach(combobox => combobox.close?.())
     this.forcedOpen = false

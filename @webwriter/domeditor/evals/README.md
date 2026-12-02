@@ -111,7 +111,7 @@ Further request fields:
 
 Records keep the body's attributes. `startHtml` and `html` are wrapped in `<body …>` when the body has a class or styles. `selectionRead` shows what `read_current_selection` returned to the assistant.
 
-`evals/recheck.mts` recomputes widget markup checks only, for single-package widget cases.
+`evals/recheck.mts` recomputes widget markup checks from the saved HTML using the packages recorded for each attempt, including packages added during the attempt. It keeps the original setup, document, and accessibility findings. It reports skipped attempts when the package list was never recorded or a recorded package version is unavailable.
 
 ## Writing expectations
 

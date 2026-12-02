@@ -1,17 +1,26 @@
-# The context is the repository root; allow this package and its shared assets.
+# Include the locked workspace so unpublished packages resolve locally.
 **
+!package.json
+!bun.lock
 !@webwriter/
-!@webwriter/domeditor/
-!@webwriter/domeditor/**
-!@webwriter/lit/
-!@webwriter/lit/package.json
-!@webwriter/lit/index.js
+!@webwriter/**
 
 **/node_modules
 **/node_modules/**
 **/.git
+**/.git/**
+**/.claude
+**/.claude/**
+**/.codex
+**/.codex/**
+**/.agents
+**/.agents/**
+**/.aws
+**/.aws/**
 **/.webwriter-dev
 **/.webwriter-dev/**
+**/evals/runs
+**/evals/runs/**
 **/dist
 **/dist/**
 **/coverage
@@ -19,6 +28,7 @@
 **/.vite
 **/.env
 **/.env.*
+**/.npmrc
 **/*.pem
 **/*.key
 **/*.p12

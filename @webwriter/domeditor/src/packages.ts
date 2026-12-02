@@ -4,8 +4,12 @@ import {fetchNpmFile, fetchWithin, JSDELIVR_NPM_ENDPOINT, NPM_FILE_TIMEOUT_MS, N
 import {intersects, maxSatisfying, satisfies, valid, validRange} from "semver"
 import {toHexString} from "lib0/buffer"
 import {digest} from "lib0/hash/sha256"
+import {editingConfigKey, mergeEditingConfig, normalizeEditingConfig, resolveCustomElementsManifestPath, resolvePackageExport} from "../../build/package-manifest.js"
+import {localizedText} from "../../widget/locale.js"
 
 export {JSDELIVR_NPM_ENDPOINT, NPM_REGISTRY_ENDPOINT}
+export {editingConfigKey, mergeEditingConfig, normalizeEditingConfig, resolvePackageExport}
+export {localizedText}
 export const NPM_SEARCH_ENDPOINT = "https://registry.npmjs.org/-/v1/search"
 export const JSDELIVR_PACKAGE_FILES_ENDPOINT = "https://data.jsdelivr.com/v1/package"
 export const WEBWRITER_PACKAGE_QUERY = "scope:webwriter keywords:webwriter-widget"
@@ -570,15 +574,6 @@ export const packageNameLabel = (name: string) => titleCase(name.split("/").at(-
 
 export const widgetNameLabel = (name: string) => titleCase(name.replace(/^[^-]+-/, ""))
 
-/** The editing-config key of an export or config entry: its subpath without
- * a wildcard or file extension, so `./widgets/x`, `./widgets/x.*` and
- * `./widgets/x.js` address the same member. */
-export const editingConfigKey = (name: string) => {
-  if(name === ".") return name
-  const path = name.startsWith("./") ? name : `./${name.replace(/^\/+/, "")}`
-  return path.replace(/\.\*$/, "").replace(extensionPattern, "")
-}
-
 const configKey = editingConfigKey
 
 const normalizePath = (value: string) => value.replace(/^\.\//, "")
@@ -598,20 +593,8 @@ const packageListingPath = (path: string) => path.replace(/^\/|^\.\//, "")
  * `customElements` field or `./custom-elements.json` export, as written by
  * `@webwriter/build document`. */
 export function customElementsManifestPath(manifest?: Pick<WebWriterPackageManifest, "customElements" | "exports">) {
-  const path = typeof manifest?.customElements === "string" && manifest.customElements.trim()
-    ? manifest.customElements.trim()
-    : resolvePackageExport(manifest?.exports?.["./custom-elements.json"])
+  const path = resolveCustomElementsManifestPath(manifest)
   return path ? packageListingPath(path) : undefined
-}
-
-/** Resolves the browser-facing target of a conditional package export. */
-export function resolvePackageExport(target: PackageExportTarget | undefined): string | undefined {
-  if(typeof target === "string") return target
-  if(!target || typeof target !== "object") return
-  for(const condition of ["browser", "import", "default"]) {
-    const resolved = resolvePackageExport(target[condition])
-    if(resolved) return resolved
-  }
 }
 
 function packageMemberIconPath(manifest: WebWriterPackageManifest, tagName: string) {
@@ -708,14 +691,6 @@ export function localizeSnippet(html: string, locale: string) {
   try { translations = JSON.parse(scripts[0].textContent ?? "null") }
   catch { /* A malformed localization leaves the snippet untranslated. */ }
   scripts.forEach(script => script.remove())
-  const normalizedLocale = locale.toLowerCase()
-  const language = normalizedLocale.split("-")[0]
-  const translate = (entry: unknown) => {
-    if(!isRecord(entry)) return
-    const key = Object.keys(entry).find(candidate => candidate.toLowerCase() === normalizedLocale)
-      ?? Object.keys(entry).find(candidate => candidate.toLowerCase() === language)
-    return key && typeof entry[key] === "string" ? entry[key] : undefined
-  }
   if(isRecord(translations)) {
     const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
     const texts: Text[] = []
@@ -727,7 +702,8 @@ export function localizeSnippet(html: string, locale: string) {
       if(!value) continue
       const count = (counts.get(value) ?? 0) + 1
       counts.set(value, count)
-      const translation = translate(translations[`${value}#${count}`])
+      const entry = translations[`${value}#${count}`]
+      const translation = isRecord(entry) ? localizedText(entry, locale) : undefined
       // A replacer function keeps "$&" and similar sequences literal.
       if(translation) node.data = node.data.replace(value, () => translation)
     }
@@ -744,20 +720,6 @@ export function sanitizePackageSnippet(html: string, maximumLength = 50_000_000)
   return template.innerHTML
 }
 
-/** Resolves a localized package text for `locale`: the exact locale, then its
- * language, then the `_` fallback. */
-export function localizedText(value: LocalizedText | undefined, locale: string) {
-  if(typeof value === "string") return value
-  if(!value) return
-  const normalizedLocale = locale.toLowerCase()
-  const exactKey = Object.keys(value).find(key => key.toLowerCase() === normalizedLocale)
-  const language = normalizedLocale.split("-")[0]
-  const languageKey = Object.keys(value).find(key => key.toLowerCase() === language)
-  return exactKey && value[exactKey] || languageKey && value[languageKey] || value._
-}
-
-const localized = localizedText
-
 /** Updates previously stored inferred widget labels while preserving explicit
  * labels and the package's resolved resources. */
 export function refreshPackageLabels(pkg: WebWriterPackage, locale: string) {
@@ -765,7 +727,7 @@ export function refreshPackageLabels(pkg: WebWriterPackage, locale: string) {
     if(member.kind !== "widget" || member.label !== titleCase(member.exportName)) return member
     const key = configKey(member.exportName)
     const config = member.editingConfig ?? pkg.editingConfig?.[key] ?? pkg.manifest?.editingConfig?.[key]
-    if(localized(config?.label, locale) !== undefined) return member
+    if(localizedText(config?.label, locale) !== undefined) return member
     return {...member, label: widgetNameLabel(member.tagName ?? key.split("/").at(-1)!)}
   })}
 }
@@ -787,34 +749,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export const isLocalizedText = (value: unknown): value is LocalizedText =>
   typeof value === "string" || isRecord(value) && Object.values(value).every(text => typeof text === "string")
-
-const mergeConfigValue = (base: unknown, override: unknown): unknown => {
-  if(!isRecord(base) || !isRecord(override)) return override ?? base
-  const result: Record<string, unknown> = {...base}
-  Object.entries(override).forEach(([key, value]) => {
-    result[key] = key in result ? mergeConfigValue(result[key], value) : value
-  })
-  return result
-}
-
-/** Rekeys a config by `editingConfigKey`, merging entries that address the
- * same member in their original order. */
-export function normalizeEditingConfig(config: PackageEditingConfig | undefined): PackageEditingConfig {
-  const result: Record<string, unknown> = {}
-  Object.entries(isRecord(config) ? config : {}).forEach(([key, value]) => {
-    const normalized = editingConfigKey(key)
-    result[normalized] = normalized in result ? mergeConfigValue(result[normalized], value) : value
-  })
-  return result as PackageEditingConfig
-}
-
-/** Deeply merges editing config, with inline values taking precedence. */
-export function mergeEditingConfig(
-  external: PackageEditingConfig | undefined,
-  inline: PackageEditingConfig | undefined,
-): PackageEditingConfig {
-  return mergeConfigValue(normalizeEditingConfig(external), normalizeEditingConfig(inline)) as PackageEditingConfig
-}
 
 /** One resolved member with the package-relative files it loads. */
 export type PackageMemberSource = {
@@ -877,8 +811,8 @@ export function packageContents(
       packageName: manifest.name,
       packageVersion: manifest.version,
       exportName,
-      label: localized(config.label, locale) ?? (isWidget ? widgetNameLabel(tagName) : titleCase(key)),
-      description: localized(config.description, locale),
+      label: localizedText(config.label, locale) ?? (isWidget ? widgetNameLabel(tagName) : titleCase(key)),
+      description: localizedText(config.description, locale),
       insertable: config.uninsertable !== true,
       iconUrl: iconPath ? urlFor(iconPath) : iconUrl,
       editingConfig: config,
@@ -1213,8 +1147,8 @@ export class WebWriterPackageRegistry {
     return {
       name: manifest.name,
       version: manifest.version,
-      label: localized(globalConfig.label, this.locale) ?? summary.label ?? packageNameLabel(manifest.name),
-      description: localized(globalConfig.description, this.locale) ?? manifest.description ?? summary.description,
+      label: localizedText(globalConfig.label, this.locale) ?? summary.label ?? packageNameLabel(manifest.name),
+      description: localizedText(globalConfig.description, this.locale) ?? manifest.description ?? summary.description,
       iconUrl,
       authors: [...new Set(manifestAuthors.length ? manifestAuthors : fallbackAuthors)],
       license: manifest.license ?? summary.license,

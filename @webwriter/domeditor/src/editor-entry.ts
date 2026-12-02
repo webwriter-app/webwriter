@@ -2,7 +2,7 @@ import {registerFrameArtifacts} from "./editor-artifacts"
 import { DOMEditor } from "./domeditor"
 import {openFrameLinksInNewTabs} from "./frame-links"
 import {publishEditorDocument} from "./editor-document-sync"
-import {captureSnapshotTextNodeRuns, editorFrameControlMessage, isInitializeEditorMessage, replayHostDrag, replayHostPointer} from "./editor-bridge"
+import {captureEditorSelection, captureSnapshotTextNodeRuns, editorFrameControlMessage, focusActiveEditorInteraction, isInitializeEditorMessage, replayHostDrag, replayHostPointer, restoreEditorSelectionBookmark, type SelectionBookmark} from "./editor-bridge"
 import {builtinShortcuts, commandForShortcutEvent, shortcutFromEvent} from "./app-settings"
 import {cloneInert, isAppendixInteraction, isTextFieldInteraction, isWidgetShadowInteraction, pathFromNode} from "./utility"
 import {serializeDoctype} from "./serialization-primitives"
@@ -13,13 +13,6 @@ export function shouldCaptureFrameShortcut(event: KeyboardEvent, action?: string
   return !event.defaultPrevented && !event.isComposing
     && (action === "Print" || !isWidgetShadowInteraction(event) && !isAppendixInteraction(event)
       && !isTextFieldInteraction(event, document.body))
-}
-
-type SelectionBookmark = {
-  anchorNode: Node
-  anchorOffset: number
-  focusNode: Node
-  focusOffset: number
 }
 
 /** Host-only frame operations. The document stays in this cross-origin realm. */
@@ -33,15 +26,6 @@ const connectHost = (editor: DOMEditor, origin: string, nonce: string, settings:
   const {signal} = listeners
   const previewEditingLock = Symbol("preview editing")
   let bookmark: SelectionBookmark | null = null
-  const saveSelection = () => {
-    bookmark = null
-    const selection = document.getSelection()
-    if(selection?.anchorNode && selection.focusNode && document.body.contains(selection.anchorNode)
-      && document.body.contains(selection.focusNode)) bookmark = {
-      anchorNode: selection.anchorNode, anchorOffset: selection.anchorOffset,
-      focusNode: selection.focusNode, focusOffset: selection.focusOffset,
-    }
-  }
   let motionSheet: CSSStyleSheet | null = null
   let shortcuts = settings.shortcuts ?? {}
   editor.features.mark.resolveWidgetShortcut = event => commandForShortcutEvent(shortcuts, event)?.action
@@ -138,7 +122,7 @@ const connectHost = (editor: DOMEditor, origin: string, nonce: string, settings:
         tags: (data.tags ?? []).filter(tag => typeof tag === "string" && !!customElements.get(tag))})
     }
     else if(data.command === "save-selection") {
-      if(!editor.hasEditingLock(previewEditingLock)) saveSelection()
+      if(!editor.hasEditingLock(previewEditingLock)) bookmark = captureEditorSelection(document)
     }
     else if(data.command === "preview-editing" && typeof data.locked === "boolean") {
       if(data.locked) editor.lockEditing(previewEditingLock)
@@ -160,43 +144,15 @@ const connectHost = (editor: DOMEditor, origin: string, nonce: string, settings:
     }
     else if(data.command === "focus") {
       if(editor.hasEditingLock(previewEditingLock)) return
-      // A queued host pointerdown can arrive after an empty image opened
-      // its source controls. Keep their native focus and graphic capture.
-      if(editor.features.media.isPlaceholderInteraction) {
-        bookmark = null
-        window.focus()
-        return
-      }
-      // A queued host pointerdown can arrive after double-click opened a
-      // label. Focusing BODY would replace the proxy's live text selection.
-      if(editor.features.graphic.textEditingRange) {
-        bookmark = null
-        window.focus()
-        editor.features.graphic.focusTextInput()
-        return
-      }
-      if(editor.features.mark.focusWidgetText()) {
+      if(focusActiveEditorInteraction(window, editor.features)) {
         bookmark = null
         return
       }
-      if(editor.features.selection.focusCapturedWidget?.()) {
-        bookmark = null
-        return
-      }
-      if(!data.restoreSelection) saveSelection()
+      const saved = data.restoreSelection ? bookmark : captureEditorSelection(document)
+      bookmark = null
       window.focus()
       document.body.focus({preventScroll: true})
-      if(bookmark) {
-        const saved = bookmark
-        bookmark = null
-        if(document.body.contains(saved.anchorNode) && document.body.contains(saved.focusNode)) {
-          const offset = (node: Node, value: number) => Math.min(value,
-            node.nodeType === Node.TEXT_NODE ? node.textContent?.length ?? 0 : node.childNodes.length)
-          try { document.getSelection()?.setBaseAndExtent(saved.anchorNode, offset(saved.anchorNode, saved.anchorOffset),
-            saved.focusNode, offset(saved.focusNode, saved.focusOffset)) }
-          catch { /* Concurrent edits may have replaced the saved endpoints. */ }
-        }
-      }
+      restoreEditorSelectionBookmark(document, saved)
     }
     else if(data.command === "print") window.print()
     else if(data.command === "motion") setMotion(data.disabled === true)

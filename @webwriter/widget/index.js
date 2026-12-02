@@ -1,3 +1,39 @@
+// widget-data-block.ts
+var javaScriptMimeTypes = /* @__PURE__ */ new Set([
+  "application/ecmascript",
+  "application/javascript",
+  "application/x-ecmascript",
+  "application/x-javascript",
+  "text/ecmascript",
+  "text/javascript",
+  "text/javascript1.0",
+  "text/javascript1.1",
+  "text/javascript1.2",
+  "text/javascript1.3",
+  "text/javascript1.4",
+  "text/javascript1.5",
+  "text/jscript",
+  "text/livescript",
+  "text/x-ecmascript",
+  "text/x-javascript"
+]);
+function isDataBlockType(type) {
+  const essence = type.split(";")[0].trim().toLowerCase();
+  return /^[^\s/]+\/[^\s/]+$/.test(essence) && !javaScriptMimeTypes.has(essence);
+}
+function isDataBlock(element) {
+  return element.namespaceURI === "http://www.w3.org/1999/xhtml" && element.localName === "script" && !element.hasAttribute("src") && isDataBlockType(element.getAttribute("type") ?? "");
+}
+function isScopedWidgetDataType(type) {
+  return type === "application/json" || type === "application/xml";
+}
+function isScopedWidgetDataBlock(element) {
+  return !!element && isDataBlock(element) && element.getAttribute("slot") === "data" && isScopedWidgetDataType(element.getAttribute("type"));
+}
+function scopedWidgetDataBlock(widget) {
+  return Array.from(widget.children).find(isScopedWidgetDataBlock);
+}
+
 // options.ts
 function requestMedia(host, options) {
   return new Promise((resolve) => {
@@ -97,28 +133,6 @@ function assetURL(url, owner = document) {
   }
   return embedded;
 }
-var javaScriptMimeTypes = /* @__PURE__ */ new Set([
-  "application/ecmascript",
-  "application/javascript",
-  "application/x-ecmascript",
-  "application/x-javascript",
-  "text/ecmascript",
-  "text/javascript",
-  "text/javascript1.0",
-  "text/javascript1.1",
-  "text/javascript1.2",
-  "text/javascript1.3",
-  "text/javascript1.4",
-  "text/javascript1.5",
-  "text/jscript",
-  "text/livescript",
-  "text/x-ecmascript",
-  "text/x-javascript"
-]);
-function isDataBlockType(type) {
-  const essence = type.split(";")[0].trim().toLowerCase();
-  return /^[^\s/]+\/[^\s/]+$/.test(essence) && !javaScriptMimeTypes.has(essence);
-}
 var contextFollowers = /* @__PURE__ */ new WeakMap();
 var dataEvents = ["datapending", "datachange", "dataerror", "datarelease"];
 var widgetRuntimeAttributes = ["contenteditable", "lang", "shared", "id", "standalone"];
@@ -212,11 +226,7 @@ var WidgetRuntime = class {
     }
   }
   get dataBlock() {
-    const blocks = Array.from(this.host.children).filter((child) => child.namespaceURI === "http://www.w3.org/1999/xhtml" && child.localName === "script" && isDataBlockType(child.type) && !child.hasAttribute("src"));
-    return blocks.find((block) => this.#scoped(block)) ?? blocks[0] ?? null;
-  }
-  #scoped(block) {
-    return !!block && block.getAttribute("slot") === "data" && ["application/json", "application/xml"].includes(block.type);
+    return scopedWidgetDataBlock(this.host) ?? Array.from(this.host.children).find((child) => isDataBlock(child)) ?? null;
   }
   #scope(block) {
     return JSON.stringify([
@@ -256,7 +266,7 @@ var WidgetRuntime = class {
   }
   #isDataReady(block) {
     if (!this.host.isConnected) return false;
-    if (!this.#scoped(block)) return true;
+    if (!isScopedWidgetDataBlock(block)) return true;
     const scope = this.#scope(block);
     return block === this.#block && this.#bindingScope === scope && (!this.#managed || block === this.#readyBlock && this.#readyScope === scope);
   }
@@ -275,7 +285,7 @@ var WidgetRuntime = class {
         this.#error = null;
         this.#managed = false;
         this.#mode = "local";
-        if (this.#scoped(block)) {
+        if (isScopedWidgetDataBlock(block)) {
           const Request = this.host.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
           const request = new Request("datarequest", { bubbles: true, cancelable: true });
           if (!block.dispatchEvent(request)) this.#managed = true;
@@ -298,7 +308,7 @@ var WidgetRuntime = class {
   }
   #dataEvent = (event) => {
     const block = this.dataBlock;
-    if (!this.host.isConnected || !block || event.target !== block || !this.#scoped(block)) return;
+    if (!this.host.isConnected || !block || event.target !== block || !isScopedWidgetDataBlock(block)) return;
     if (event.type === "datarelease") {
       this.#block = void 0;
       this.#syncData();

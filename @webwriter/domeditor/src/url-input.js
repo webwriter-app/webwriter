@@ -13,3 +13,13 @@ export function normalizeURLInput(input) {
     && !/^(?:localhost|[a-z\d-]+(?:\.[a-z\d-]+)+\.?):\d+(?:[/?#]|$)/i.test(value)) return value
   return value.startsWith("//") ? `https:${value}` : `https://${value}`
 }
+
+/** Whether the URL has the same origin and is at or below the base path. */
+export function isWithinBaseURL(url, baseUrl) {
+  try {
+    const target = new URL(url)
+    const base = new URL(`${baseUrl.replace(/\/+$/, "")}/`)
+    return target.origin === base.origin && `${target.pathname}/`.startsWith(base.pathname)
+  }
+  catch { return false }
+}

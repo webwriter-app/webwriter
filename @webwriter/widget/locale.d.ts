@@ -16,6 +16,8 @@ export declare const LOCALE_ALIASES: LocalePreferences;
  * Montenegrin catalog by.
  */
 export declare const LOCALE_PREFERENCES: LocalePreferences;
+/** Resolves a text map by exact tag, base language, then `_`, skipping empty translations. */
+export declare function localizedText(value: string | Readonly<Record<string, unknown>> | undefined, locale: string): string | undefined;
 /**
  * The configured locale that fits a language tag best. In this order: the tag
  * itself; the tag without its last subtags, as long as a subtag is left; the

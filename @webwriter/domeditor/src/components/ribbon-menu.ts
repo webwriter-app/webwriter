@@ -4,8 +4,8 @@ import {LitElement, css, html, nothing, type TemplateResult} from "lit"
 import {keyed} from "lit/directives/keyed.js"
 import {editorInteractionStyles, packageUpdateStyles} from "./editing-controls.styles"
 import { ribbonIcon } from "../ribbon-icons"
-import {insertSubmenuClickGrace, insertSubmenuHoverDelay} from "../insertion"
-import {ribbonElementInsertionAction, ribbonElementTag, ribbonInsertionAction, startElementDrag, startRibbonInsertionDrag} from "./insertion-menu"
+import {insertSubmenuClickGrace, insertSubmenuHoverDelay, isRibbonInsertionDragAction, ribbonElementTag, ribbonInsertionAction, startInsertionDrag} from "../insertion"
+import {InsertionHover, showsInsertionHover, type InsertionHoverSource} from "./insertion-hover"
 
 export const isWidgetConversionAction = (action: string) => /^widget-(conversion|import|export):/.test(action)
 
@@ -599,8 +599,7 @@ export class RibbonMenu extends LitElement {
   private focusedLabelAction: string | null = null
   private confirmedLabelAction: string | null = null
   private confirmedLabelInputs = new WeakMap<HTMLTextAreaElement, string>()
-  private insertionHoverSources = new WeakMap<Element, {pointer: boolean, focus: boolean, active: boolean}>()
-  private activeInsertionHoverTarget: Element | null = null
+  private readonly insertionHover = new InsertionHover(this)
 
   static properties = {
     groups: {attribute: false},
@@ -627,9 +626,7 @@ export class RibbonMenu extends LitElement {
   }
 
   protected updated(changed: Map<PropertyKey, unknown>) {
-    if(changed.has("groups") && this.activeInsertionHoverTarget && !this.activeInsertionHoverTarget.isConnected) {
-      this.clearInsertionHover()
-    }
+    if(changed.has("groups")) this.insertionHover.clearDisconnected()
     this.focusEditingLabel()
     if(this.hidden || !this.confirmedLabelAction || this.renderRoot.querySelector(".item-label-input")) return
     const button = Array.from(this.renderRoot.querySelectorAll<HTMLButtonElement>(".item[data-action]"))
@@ -696,19 +693,18 @@ export class RibbonMenu extends LitElement {
     return isWidgetConversionAction(action) ? null : ribbonElementTag(this.buttonLabel(button), action)
   }
 
-  private packageInsertionAction(button: RibbonMenuButton) {
+  private buttonDragAction(button: RibbonMenuButton) {
     const action = (typeof button === "string" ? undefined : button.dragAction) ?? this.buttonAction(button)
-    return ribbonInsertionAction(action) || ribbonElementInsertionAction(action) ? action : null
+    return isRibbonInsertionDragAction(action) ? action : null
   }
 
   private startDrag(event: DragEvent, button: RibbonMenuButton) {
     if(typeof button !== "string" && (button.disabled || button.insertionDisabled)) { event.preventDefault(); return }
-    this.clearInsertionHover()
+    this.insertionHover.clear()
     const tag = this.dragTag(button)
-    const action = this.packageInsertionAction(button)
+    const action = this.buttonDragAction(button)
     const icon = (event.currentTarget as HTMLElement).querySelector(".item-icon")
-    if(tag) startElementDrag(event, tag, icon)
-    else if(action) startRibbonInsertionDrag(event, action, icon, typeof button === "string" ? undefined : button.dragHTML)
+    startInsertionDrag(event, tag, action, icon, typeof button === "string" ? undefined : button.dragHTML)
   }
 
   private buttonIcon(button: RibbonMenuButton) {
@@ -793,49 +789,12 @@ export class RibbonMenu extends LitElement {
     }))
   }
 
-  private dispatchInsertionHover(hovered: boolean, button: RibbonMenuButton, source: "pointer" | "focus", target: Element) {
-    const state = this.insertionHoverSources.get(target) ?? {pointer: false, focus: false, active: false}
-    state[source] = hovered
-    this.insertionHoverSources.set(target, state)
+  private dispatchInsertionHover(hovered: boolean, button: RibbonMenuButton, source: InsertionHoverSource, target: Element) {
     const action = this.buttonAction(button)
-    const eligible = !action.startsWith("insert-math:") && !action.startsWith("list-style:") && action !== "element:math"
-      && (Boolean(this.dragTag(button)) || Boolean(this.packageInsertionAction(button)))
+    const tag = this.dragTag(button)
+    const eligible = showsInsertionHover(action) && Boolean(tag || this.buttonDragAction(button))
       && !(typeof button !== "string" && (button.disabled || button.insertionDisabled))
-    const active = eligible && (state.pointer || state.focus)
-    if(active === state.active) return
-    if(active && this.activeInsertionHoverTarget && this.activeInsertionHoverTarget !== target) {
-      const previous = this.insertionHoverSources.get(this.activeInsertionHoverTarget)
-      if(previous) {
-        previous.pointer = false
-        previous.focus = false
-        previous.active = false
-      }
-      this.dispatchEvent(new CustomEvent<{hovered: boolean}>("insertion-hover-change", {
-        detail: {hovered: false}, bubbles: true, composed: true,
-      }))
-    }
-    state.active = active
-    if(active) this.activeInsertionHoverTarget = target
-    else if(this.activeInsertionHoverTarget === target) this.activeInsertionHoverTarget = null
-    const tag = active ? this.dragTag(button) : null
-    this.dispatchEvent(new CustomEvent<{hovered: boolean, tag?: string}>("insertion-hover-change", {
-      detail: {hovered: active, ...(tag ? {tag} : {})}, bubbles: true, composed: true,
-    }))
-  }
-
-  private clearInsertionHover() {
-    const target = this.activeInsertionHoverTarget
-    if(!target) return
-    const state = this.insertionHoverSources.get(target)
-    if(state) {
-      state.pointer = false
-      state.focus = false
-      state.active = false
-    }
-    this.activeInsertionHoverTarget = null
-    this.dispatchEvent(new CustomEvent<{hovered: boolean}>("insertion-hover-change", {
-      detail: {hovered: false}, bubbles: true, composed: true,
-    }))
+    this.insertionHover.update(target, source, hovered, eligible, tag)
   }
 
   private cancelSubmenuHover = () => clearTimeout(this.submenuHoverTimer)
@@ -974,7 +933,7 @@ export class RibbonMenu extends LitElement {
             <button
               class=${`item${typeof submenuButton !== "string" && submenuButton.selected ? " selected" : ""}${gallery ? " gallery-item" : ""}${typeof submenuButton !== "string" && submenuButton.galleryRowStart ? " gallery-row-start" : ""}${typeof submenuButton !== "string" && submenuButton.galleryColumns === 3 ? " gallery-wide" : ""}`}
               type="button"
-              draggable=${String(Boolean(this.dragTag(submenuButton) || this.packageInsertionAction(submenuButton)) && !(typeof submenuButton !== "string" && (submenuButton.disabled || submenuButton.insertionDisabled)))}
+              draggable=${String(Boolean(this.dragTag(submenuButton) || this.buttonDragAction(submenuButton)) && !(typeof submenuButton !== "string" && (submenuButton.disabled || submenuButton.insertionDisabled)))}
               aria-disabled=${typeof submenuButton !== "string" && submenuButton.insertionDisabled ? "true" : nothing}
               role="menuitem"
               aria-label=${this.buttonLabel(submenuButton)}
@@ -994,7 +953,7 @@ export class RibbonMenu extends LitElement {
   closeSubmenus() {
     this.cancelSubmenuHover()
     this.submenuHoveredAt = -Infinity
-    this.clearInsertionHover()
+    this.insertionHover.clear()
     this.confirmedLabelAction = null
     this.renderRoot?.querySelector<HTMLTextAreaElement>(".item-label-input")?.blur()
     this.openSubmenu = null
@@ -1079,7 +1038,7 @@ export class RibbonMenu extends LitElement {
                     ` : html`<button
                       class="item"
                       type="button"
-                      draggable=${String(Boolean(this.dragTag(button) || this.packageInsertionAction(button)) && !item.disabled && !item.insertionDisabled && !item.menuOnly)}
+                      draggable=${String(Boolean(this.dragTag(button) || this.buttonDragAction(button)) && !item.disabled && !item.insertionDisabled && !item.menuOnly)}
                       aria-disabled=${item.insertionDisabled ? "true" : nothing}
                       role="menuitem"
                       tabindex=${groupIndex === 0 && buttonIndex === 0 ? "0" : "-1"}

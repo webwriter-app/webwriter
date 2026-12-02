@@ -18,6 +18,7 @@ import {documentThemeStylesheetsPlugin, documentThemesPlugin} from './scripts/do
 import {embedModuleName, embedModulePlugin, entryFileNames} from './scripts/embed-module-plugin.mjs'
 import {minifiedReaderSourcePlugin} from './scripts/minified-reader-source-plugin.mjs'
 import {packageGalleryPath, packageNameFromPath} from './src/package-gallery-route.ts'
+import {LOCAL_PACKAGE_WORKER_FILE as localPackageWorkerFile} from './src/local-package-worker-protocol.ts'
 
 function packageGalleryRoutes() {
   const install = server => { server.middlewares.use((request, response, next) => {
@@ -35,7 +36,6 @@ function packageGalleryRoutes() {
 }
 
 const localPackageWorkerSource = fileURLToPath(new URL('./src/local-package-service-worker.ts', import.meta.url))
-const localPackageWorkerFile = 'local-package-service-worker.js'
 
 function classicFrameShellPlugin() {
   const shell = fileURLToPath(new URL('./frame-shell.html', import.meta.url))

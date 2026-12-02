@@ -3,8 +3,8 @@
 // File System Access API gives the browser.
 import {readFile, stat} from "node:fs/promises"
 import {join} from "node:path"
-import {loadLocalPackage, type LocalPackageDirectory, type LocalPackageFile} from "../../src/local-package"
-import type {WebWriterPackage} from "../../src/packages"
+import {loadLocalPackage, normalizeLocalPackagePath, type LocalPackageDirectory, type LocalPackageFile} from "../../src/local-package"
+import {customElementsManifestPath, type WebWriterPackage} from "../../src/packages"
 
 /**
  * The folder as a LocalPackageDirectory. The evaluations never run widget code, so a script or
@@ -30,15 +30,29 @@ export function folderDirectory(root: string): LocalPackageDirectory {
   return directory("")
 }
 
-export type LoadedPackage = {pkg: WebWriterPackage, directory: LocalPackageDirectory, root: string, tags: string[]}
+export type CheckedPackage = {folder: string, name: string, version: string}
+export type LoadedPackage = {pkg: WebWriterPackage, directory: LocalPackageDirectory, tags: string[], manifest: unknown, source: CheckedPackage}
 
 /** The package in a folder, its widget tags, and a resource URL scheme only the evaluations read. */
-export async function loadFolderPackage(root: string, locale = "en"): Promise<LoadedPackage> {
+export async function loadFolderPackage(widgets: string, folderPath: string, locale = "en"): Promise<LoadedPackage> {
+  const folder = normalizeLocalPackagePath(folderPath)
+  const root = join(widgets, folder)
   const directory = folderDirectory(root)
   const {package: pkg, warnings} = await loadLocalPackage(directory, {urlFor: path => `eval-package:${path}`, locale})
   if(!pkg) throw new Error(`The package in ${root} could not be loaded: ${warnings.map(warning => warning.message).join("; ")}`)
   const tags = pkg.members.flatMap(member => member.kind === "widget" && member.tagName ? [member.tagName] : [])
-  return {pkg, directory, root, tags}
+  const manifestPath = normalizeLocalPackagePath(customElementsManifestPath(pkg.manifest) ?? "custom-elements.json")
+  const manifest = JSON.parse(await readFile(join(root, manifestPath), "utf8").catch(() => "{}"))
+  return {pkg, directory, tags, manifest, source: {folder, name: pkg.name, version: pkg.version}}
+}
+
+export function evaluationPackageLoader(widgets: string) {
+  const packages = new Map<string, Promise<LoadedPackage>>()
+  return (folder: string, locale = "en") => {
+    const key = `${folder}\n${locale}`
+    if(!packages.has(key)) packages.set(key, loadFolderPackage(widgets, folder, locale))
+    return packages.get(key)!
+  }
 }
 
 /** The text of a member's snippet file, from its `eval-package:` URL. */

@@ -51,6 +51,19 @@ it("shows each example in its authored layout without layout switches", async ()
   expect(open).toHaveBeenCalledWith(exampleDocuments[0].id)
 })
 
+it("shows a Slides badge for an example authored in Slides", async ({onTestFinished}) => {
+  const example = exampleDocuments[0]
+  const previousLayout = example.layout
+  onTestFinished(() => { example.layout = previousLayout })
+  example.layout = "slides"
+  const gallery = new ExampleGallery()
+  document.body.append(gallery)
+  await gallery.updateComplete
+  const badge = gallery.shadowRoot!.querySelector(`a[href="?example=${example.id}"] .pill.layout`)
+  expect(badge?.textContent).toBe("Slides")
+  expect(badge?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+})
+
 it("opens a direct example link on arrival", async () => {
   history.replaceState(null, "", `/examples/?example=${exampleDocuments[0].id}`)
   const gallery = new ExampleGallery()

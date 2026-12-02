@@ -1,11 +1,11 @@
 // A real file:// export, with no server or network dependencies. The widget
 // fixture is bundled/minified exactly as a consuming widget would be.
 import {build} from "esbuild"
-import {spawn} from "node:child_process"
 import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {fileURLToPath, pathToFileURL} from "node:url"
+import {connectDevToolsPipe, spawnChromium, stopChromium} from "./chromium-devtools.mjs"
 import {sandboxBootstrapSource, sandboxDocument, sandboxScriptHash} from "../../widget/sandbox.js"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -62,38 +62,13 @@ parent.postMessage({kind:"ran", isolated, order:sandboxOrder.join(","), kept:JSO
   const filename = join(scratch, "export.html")
   await writeFile(filename, html)
   // The output is entirely self-contained; no localhost process is started.
-  const chrome = process.env.CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-  const browser = spawn(chrome, ["--headless=new", "--disable-gpu", "--no-first-run", "--enable-logging=stderr", `--user-data-dir=${join(scratch, "profile")}`,
+  const browser = spawnChromium(["--headless=new", "--disable-gpu", "--no-first-run", "--enable-logging=stderr", `--user-data-dir=${join(scratch, "profile")}`,
     "--remote-debugging-pipe"], {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"]})
-  let stderr = "", protocolBuffer = "", sequence = 0
-  const pending = new Map()
-  // CDP travels over inherited pipes: this test starts no listening server.
-  browser.stdio[4].on("data", chunk => {
-    protocolBuffer += chunk.toString()
-    let end
-    while((end = protocolBuffer.indexOf("\0")) >= 0) {
-      const response = JSON.parse(protocolBuffer.slice(0, end))
-      protocolBuffer = protocolBuffer.slice(end + 1)
-      const request = pending.get(response.id)
-      if(!request) continue
-      pending.delete(response.id)
-      clearTimeout(request.timer)
-      if(response.error) request.reject(new Error(JSON.stringify(response.error)))
-      else request.resolve(response.result)
-    }
-  })
-  const command = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    const id = ++sequence
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chrome timed out: ${method}`)) }, 10000)
-    pending.set(id, {resolve, reject, timer})
-    browser.stdio[3].write(JSON.stringify({id, method, params, ...(sessionId ? {sessionId} : {})}) + "\0")
-  })
-  browser.on("error", error => {
-    for(const request of pending.values()) { clearTimeout(request.timer); request.reject(error) }
-    pending.clear()
-  })
+  let stderr = ""
   browser.stderr.on("data", chunk => { stderr += chunk })
-  const exited = new Promise(resolve => browser.on("exit", resolve))
+  // CDP travels over inherited pipes: this test starts no listening server.
+  const devtools = connectDevToolsPipe(browser, {timeoutMessage: method => `Chrome timed out: ${method}`})
+  const {call: command} = devtools
   try {
     const {targetId} = await command("Target.createTarget", {url: "about:blank"})
     const {sessionId} = await command("Target.attachToTarget", {targetId, flatten: true})
@@ -131,9 +106,8 @@ parent.postMessage({kind:"ran", isolated, order:sandboxOrder.join(","), kept:JSO
     console.log(`Standalone file:// ${websiteFile ? "Website export" : "sandbox"} passed: ${result}`)
   }
   finally {
-    for(const request of pending.values()) clearTimeout(request.timer)
-    browser.kill()
-    await exited
+    devtools.close()
+    await stopChromium(browser)
   }
 }
 finally { await rm(scratch, {recursive: true, force: true}) }

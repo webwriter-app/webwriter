@@ -6,7 +6,7 @@ export async function checkHistorySelection() {
   const frame = document.createElement("iframe")
   frame.title = "Undo and redo selection restoration"
   frame.style.cssText = "width:700px;height:420px;border:1px solid #ccc"
-  frame.srcdoc = '<!doctype html><head><style>:root{--ww-ui-transition:none}</style></head><body><p>Undo / redo restores the selected word below.</p><div style="height:250px;overflow:auto"><div style="height:650px"></div><details open><summary>Edited content</summary><p>Hello world</p></details><div style="height:650px"></div></div><p>Elsewhere</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>'
+  frame.srcdoc = '<!doctype html><head><style>:root{--ww-ui-transition:none}</style></head><body><p>Undo / redo restores the selected word below.</p><blockquote id="history-scrollbox" style="height:250px;overflow:auto"><p style="height:650px"><br></p><details open><summary>Edited content</summary><p>Hello world</p></details><p style="height:650px"><br></p></blockquote><p>Elsewhere</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>'
   document.body.append(frame)
   const automated = new URLSearchParams(location.search).has("run")
   let passed = false
@@ -16,7 +16,7 @@ export async function checkHistorySelection() {
     assert(view.editor, "history fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, selection = doc.getSelection()!
     editor.doc.stopCapturing()
-    const scroller = () => doc.querySelector("div")!
+    const scroller = () => doc.querySelector<HTMLElement>("#history-scrollbox")!
     const details = () => {
       const element = doc.querySelector("details")
       assert(element, `history disclosure is missing from live DOM: ${doc.body.innerHTML}`)

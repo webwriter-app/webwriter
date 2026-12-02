@@ -110,6 +110,31 @@ describe("image-map reading mode", () => {
     expect(controller.open).toHaveBeenCalledTimes(3)
   })
 
+  it("uses the hover target when an area also has a click target", () => {
+    const {image, root} = fixture()
+    image.setAttribute("usemap", "  #plan  ")
+    const area = document.querySelector("area")!
+    const hover = document.createElement("div")
+    hover.id = "hover-details"
+    hover.setAttribute("popover", "auto")
+    document.body.append(hover)
+    area.setAttribute("interestfor", hover.id)
+    const clickTarget = document.getElementById("details")!
+    const showHover = vi.fn(), showClick = vi.fn()
+    hover.showPopover = showHover
+    clickTarget.showPopover = showClick
+    const controller = createImageMapPopoverController(document)
+    try {
+      document.addEventListener("interest", controller.handleEvent, {once: true})
+      area.dispatchEvent(new Event("interest", {bubbles: true}))
+      expect(showHover).toHaveBeenCalledOnce()
+      expect(showClick).not.toHaveBeenCalled()
+      reader!.refresh()
+      expect(root.querySelector('a[aria-label="Details"]')).not.toBeNull()
+    }
+    finally { controller.dispose() }
+  })
+
   it.each(["ww-hotspot-transparent", "ww-hotspot-no-border", "ww-hotspot-no-background"])("applies %s without disabling hotspot actions", name => {
     const {root, controller, image} = fixture()
     const area = document.querySelector("area")!

@@ -52,6 +52,6 @@ describe("distribution reader virtual sources", () => {
     expect(source).not.toContain("WebWriter editing")
     expect(source).not.toMatch(/^\s*import\s/m)
     expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/domeditor-core\.ts$/))
-    expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/dev-server\/live-example-editing\.ts$/))
+    expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/live-example-editing\.ts$/))
   })
 })

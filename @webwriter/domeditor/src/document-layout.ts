@@ -1,8 +1,8 @@
 import {descendantElements, hasClass, type ReadableElement, type ReadableNode} from "./dom-readers"
-import {getDocumentRoot, isViewportDocument} from "./document-template"
+import {boardClass, canvasClass, documentLayoutMode, isViewportDocument, slidesClass, type DocumentLayoutMode} from "./document-template"
 import {boardPrintContentStyles} from "./document-layout-print.js"
 
-export type DocumentLayoutMode = "document" | "canvas" | "slides" | "board"
+export {boardClass, canvasClass, documentLayoutMode, slidesClass, type DocumentLayoutMode} from "./document-template"
 export type DocumentLayoutState = {
   mode: DocumentLayoutMode, canConvert: boolean, zoom: number
   conversions?: Partial<Record<DocumentLayoutMode, string | null>>
@@ -47,15 +47,7 @@ export function resetEmptyLayoutContent(body: HTMLElement = document.body) {
   return paragraph
 }
 
-export function documentLayoutMode(body: ReadableElement = document.body): DocumentLayoutMode {
-  if(getDocumentRoot(body) !== body) return "document"
-  // An ambiguous externally authored mode stays readable; never normalize it.
-  if([canvasClass, slidesClass, boardClass].filter(name => hasClass(body, name)).length > 1) return "document"
-  return hasClass(body, boardClass) ? "board" : hasClass(body, slidesClass) ? "slides" : hasClass(body, canvasClass) ? "canvas" : "document"
-}
-
 /** Board structure and styles are authored content, usable without an editor. */
-export const boardClass = "ww-board"
 export const boardColumnSelector = (suffix = "") => ["body.ww-board > section.ww-board-column:not([is])",
   "body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is])"].map(selector => selector + suffix).join(", ")
 export const boardStyles = `
@@ -230,7 +222,6 @@ export function boardLayoutRole(node: ReadableNode | null): "column" | "card" | 
 }
 
 /** Authored layout, retained in shared and exported HTML. Navigation is local. */
-export const canvasClass = "ww-canvas"
 export const canvasStyles = `
 html:has(> body.ww-canvas) {
   min-height: 100%; overflow: auto;
@@ -252,7 +243,6 @@ div.ww-canvas-starting-view:not([is]) { visibility: hidden; pointer-events: none
 }
 `
 
-export const slidesClass = "ww-slides"
 export const slideClass = "ww-slide"
 export const slideWidth = 1280
 export const slideHeight = 720
@@ -378,52 +368,58 @@ export function slideLayoutRole(element: ReadableElement): "root" | "viewport" |
   return null
 }
 
+/** Recognize generated empty layouts without changing either the DOM or its read view. */
+export function isPristineDocumentLayout(body: ReadableElement, owner: Document = document) {
+  if([canvasClass, slidesClass, boardClass].filter(name => hasClass(body, name)).length > 1) return false
+  const mode = documentLayoutMode(body)
+  let style: CSSStyleDeclaration | undefined
+  const markerOnly = (value: string) => value.split(/\s+/).every(name => !name || name.startsWith("◆"))
+  const blankText = (node: ReadableNode) => node.nodeType === 3 && !node.textContent?.trim()
+  const visit = (node: ReadableNode, parent: LayoutContainer | null): boolean => {
+    if(blankText(node)) return true
+    if(node.nodeType !== 1) return false
+    const element = node as ReadableElement
+    const role = layoutPrimitive(element)
+    if(role && layoutAllowsPrimitive(parent, role)) {
+      if(role === "slideNavigation" || role === "slideDirections") return true
+      const container = layoutContainer(role)
+      if(!container || element.getAttribute("class") !== layoutPrimitives[role][1]) return false
+      const attributes = Array.from(element.attributes)
+      if(attributes.some(({name, value, namespaceURI}) => namespaceURI !== null || name !== "class" && !(role === "slide"
+        && (name === "tabindex" && value === "-1" || name === "id" && /^slide-[0-9a-f-]{36}$/i.test(value))))) return false
+      return Array.from(element.childNodes).every(child => visit(child, container))
+    }
+    if(parent === "viewport" || element.namespaceURI !== "http://www.w3.org/1999/xhtml"
+      || !/^(?:p|h[1-6])$/.test(element.localName)) return false
+    for(const attribute of Array.from(element.attributes)) {
+      if(attribute.namespaceURI !== null) return false
+      if(attribute.name === "class" && markerOnly(attribute.value)) continue
+      if(attribute.name !== "style") return false
+      const declaration = style ??= owner.createElement("span").style
+      declaration.cssText = attribute.value
+      if(Array.from({length: declaration.length}, (_, index) => declaration.item(index)).some(name =>
+        !emptyLayoutPlacementValues[name]?.includes(declaration.getPropertyValue(name)) || declaration.getPropertyPriority(name))) return false
+    }
+    return Array.from(element.childNodes).every(child => {
+      if(blankText(child)) return true
+      if(child.nodeType !== 1) return false
+      const br = child as ReadableElement
+      return br.namespaceURI === "http://www.w3.org/1999/xhtml" && br.localName === "br"
+        && Array.from(br.attributes).every(attribute => attribute.namespaceURI === null && attribute.name === "class" && markerOnly(attribute.value))
+    })
+  }
+  return Array.from(body.childNodes).every(node => visit(node, mode === "document" ? null : mode))
+}
+
 /** Reduces generated blank layouts to the same placeholder on a detached document. */
 export function normalizePristineDocumentLayout(doc: Pick<Document, "head" | "body">) {
-  for(const style of doc.head.querySelectorAll("style")) {
+  const {head, body} = doc
+  if(!isPristineDocumentLayout(body, body.ownerDocument)) return false
+  for(const style of head.querySelectorAll("style")) {
     if(style.attributes.length === 0 && (style.textContent === canvasStyles || style.textContent === slidesStyles || style.textContent === boardStyles)) style.remove()
   }
-  const body = doc.body
-  body.classList.remove("ww-canvas", "ww-slides", "ww-board")
+  body.classList.remove(canvasClass, slidesClass, boardClass)
   if(!body.classList.length) body.removeAttribute("class")
-  for(const viewport of body.querySelectorAll(":scope > div.ww-slides-viewport")) {
-    if(viewport.attributes.length !== 1 || viewport.className !== "ww-slides-viewport") return false
-    for(const slide of Array.from(viewport.children)) {
-      if(!slide.matches("section.ww-slide") || slide.className !== "ww-slide" || Array.from(slide.attributes).some(attribute => attribute.name !== "class"
-        && !(attribute.name === "tabindex" && attribute.value === "-1")
-        && !(attribute.name === "id" && /^slide-[0-9a-f-]{36}$/i.test(attribute.value)))) return false
-      slide.querySelectorAll(":scope > nav.ww-slide-directions").forEach(nav => nav.remove())
-      slide.replaceWith(...slide.childNodes)
-    }
-    viewport.replaceWith(...viewport.childNodes)
-  }
-  body.querySelectorAll(":scope > nav.ww-slides-navigation").forEach(nav => nav.remove())
-  for(const column of body.querySelectorAll(":scope > section.ww-board-column, :scope > section.ww-board-group:not([is]) > section.ww-board-column")) {
-    if(column.attributes.length !== 1 || column.className !== "ww-board-column") return false
-    for(const card of column.querySelectorAll(":scope > article.ww-board-card")) {
-      if(card.attributes.length !== 1 || card.className !== "ww-board-card") return false
-      card.replaceWith(...card.childNodes)
-    }
-    for(const heading of column.querySelectorAll(":scope > h2")) {
-      if(!heading.childNodes.length && !heading.attributes.length) heading.remove()
-    }
-    column.replaceWith(...column.childNodes)
-  }
-  for(const group of body.querySelectorAll(":scope > section.ww-board-group:not([is])")) {
-    if(group.attributes.length !== 1 || group.className !== "ww-board-group") return false
-    for(const heading of group.querySelectorAll(":scope > h2")) {
-      if(!heading.childNodes.length && !heading.attributes.length) heading.remove()
-    }
-    group.replaceWith(...group.childNodes)
-  }
-  for(const child of body.children) {
-    if(!child.matches("p, h1, h2, h3, h4, h5, h6")) return false
-    const element = child as HTMLElement
-    for(const property of Array.from({length: element.style.length}, (_, index) => element.style.item(index))) {
-      if(!emptyLayoutPlacementValues[property]?.includes(element.style.getPropertyValue(property)) || element.style.getPropertyPriority(property)) return false
-    }
-    element.removeAttribute("style")
-  }
-  if(!resetEmptyLayoutContent(body)) return false
+  body.replaceChildren(body.ownerDocument.createElement("p"))
   return true
 }

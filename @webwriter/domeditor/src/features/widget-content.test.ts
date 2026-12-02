@@ -361,8 +361,8 @@ describe("editing nested widget pages", () => {
 
 describe("widget content after local edits", () => {
   it("moves a widget-created caret into its initial required paragraph", () => {
-    document.body.innerHTML = '<section><p>Keep</p></section>'
-    const parent = document.querySelector("section")!
+    document.body.innerHTML = '<blockquote><p>Keep</p></blockquote>'
+    const parent = document.querySelector("blockquote")!
     const hint = document.createElement("prompt-widget")
     parent.prepend(hint)
     document.getSelection()!.setBaseAndExtent(hint, 0, hint, 0)

@@ -372,6 +372,32 @@ describe("collaboration presence", () => {
     expect(labelParts).toContain("presence-gap-caret-label")
   })
 
+  it("uses the first in-flow block as a remote starting gap anchor", () => {
+    const paragraph = document.querySelector("p")!
+    const floated = document.createElement("figure")
+    floated.style.float = "left"
+    document.body.prepend(floated)
+    vi.spyOn(floated, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 100, 50))
+    vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(new DOMRect(125, 45, 80, 18))
+    editor.doc.syncFromDOM()
+
+    const remoteClientId = addRemoteSelection("Ada", "#ff3366", document.body, 0)
+    const caret = editor.appendix.querySelector<HTMLElement>(`.◆presence-caret[data-client-id="${remoteClientId}"]`)!
+    expect(caret.getAttribute("part")).toContain("presence-gap-caret")
+    expect(caret.style.left).toBe("125px")
+    expect(caret.style.top).toBe("45px")
+  })
+
+  it("shows a remote text caret inside an empty paragraph with a native break", () => {
+    const paragraph = document.querySelector("p")!
+    paragraph.replaceChildren(document.createElement("br"))
+    editor.doc.syncFromDOM()
+
+    const remoteClientId = addRemoteSelection("Ada", "#ff3366", paragraph, 0)
+    const caret = editor.appendix.querySelector<HTMLElement>(`.◆presence-caret[data-client-id="${remoteClientId}"]`)!
+    expect(caret.getAttribute("part")).toBe("presence-caret")
+  })
+
   it("renders remote element selections with the native selection outline and top-right initials", () => {
     const remoteClientId = addRemoteElementSelection("Grace Hopper", "#3366ff", document.body, 0)
     const selection = editor.appendix.querySelector<HTMLElement>(`.◆presence-element-selection[data-client-id="${remoteClientId}"]`)

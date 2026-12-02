@@ -34,6 +34,42 @@ export type PrimaryMarkName = typeof primaryMarkNames[number]
 export type SecondaryMarkName = typeof secondaryMarkNames[number]
 export type MarkName = PrimaryMarkName | SecondaryMarkName
 
+export const textStyleMarks = ["b", "i", "u", "s"] as const
+export type TextStyleMark = typeof textStyleMarks[number]
+export const textStyleMarkRules = {
+  b: {property: "font-weight", value: "bold"},
+  i: {property: "font-style", value: "italic"},
+  u: {property: "text-decoration-line", value: "underline"},
+  s: {property: "text-decoration-line", value: "line-through"},
+} as const
+
+const decorationLines = new Set(["underline", "line-through", "overline", "blink"])
+
+function decorationLinesIn(value: string) {
+  return value.trim().toLowerCase().split(/\s+/).filter(line => decorationLines.has(line))
+}
+
+export function decorationLineFromShorthand(value: string) {
+  return decorationLinesIn(value).join(" ") || (value.toLowerCase().split(/\s+/).includes("none") ? "none" : "")
+}
+
+export function hasTextStyleMark(value: string, mark: TextStyleMark) {
+  const normalized = value.trim().toLowerCase()
+  if(mark === "b") return normalized === "bold" || Number.parseFloat(normalized) >= 600
+  if(mark === "i") return /^(italic|oblique)(\s|$)/.test(normalized)
+  return decorationLinesIn(normalized).includes(textStyleMarkRules[mark].value)
+}
+
+export function textStyleMarkValue(value: string, mark: TextStyleMark, enabled: boolean) {
+  if(hasTextStyleMark(value, mark) === enabled) return value
+  const rule = textStyleMarkRules[mark]
+  if(mark === "b" || mark === "i") return enabled ? rule.value : "normal"
+  const lines = new Set(decorationLinesIn(value))
+  if(enabled) lines.add(rule.value)
+  else lines.delete(rule.value)
+  return [...lines].join(" ") || "none"
+}
+
 export type RubyComponentState = {
   /** Child-node index inside the live ruby element, used as a stale-state guard. */
   index: number

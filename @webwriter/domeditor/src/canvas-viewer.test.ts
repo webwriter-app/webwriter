@@ -875,8 +875,10 @@ describe("standalone canvas reader", () => {
     expect(mountCanvasReader()).toBeNull()
     document.body.className = "ww-canvas ww-slides"
     expect(mountCanvasReader()).toBeNull()
+    document.body.className = "ww-canvas ww-board"
+    expect(mountCanvasReader()).toBeNull()
     document.body.className = "ww-canvas"
-    document.body.innerHTML = '<canvas-widget role="document"></canvas-widget>'
+    document.body.innerHTML = '<p><br></p><canvas-widget role="document"></canvas-widget>'
     expect(mountCanvasReader()).toBeNull()
     document.body.innerHTML = "<p>Content</p>"
     document.designMode = "on"

@@ -3,6 +3,7 @@ import {clearEditorArtifacts} from "./editor-artifacts"
 import {serializeDoctype} from "./serialization-primitives"
 import {applyPreviewUpdate, validLiveSessionAnswers, validLiveSessionWidgetEvent} from "./live-session-permissions.js"
 import {isCssColor} from "./css-color"
+import {learnerStateAfterStep} from "./live-session-incremental"
 import * as Y from "yjs"
 
 /** Portable session data; the authoring DOM remains the document state. */
@@ -57,32 +58,30 @@ export function restoreReplayCheckpoint(checkpoint: ReplayCheckpoint) {
   catch(error) { documents.forEach(doc => doc.destroy()); throw error }
 }
 
-export function advanceCheckpoint(states: Map<string, LiveSessionLearnerState>, documents: Map<string, Y.Doc>, step: LiveSessionStep) {
-  if(!step.learner) return
-  const previous = states.get(step.learner)
+export function advanceCheckpoint(states: Map<string, LiveSessionLearnerState>, documents: Map<string, Y.Doc>, step: LiveSessionStep,
+  {continueOnDocumentError = false} = {}) {
+  const {learner} = step
+  if(!learner) return
+  const reset = () => { documents.get(learner)?.destroy(); documents.delete(learner) }
   let html = step.html
-  if(step.html !== undefined || step.htmlCheckpoint !== undefined) {
-    documents.get(step.learner)?.destroy(); documents.delete(step.learner)
+  try {
+    if(step.html !== undefined || step.htmlCheckpoint !== undefined) reset()
+    if(step.htmlCheckpoint !== undefined) {
+      const doc = new Y.Doc()
+      documents.set(learner, doc)
+      html = applyPreviewUpdate(doc, step.htmlCheckpoint)
+    }
+    if(step.htmlUpdate !== undefined) {
+      const doc = documents.get(learner)
+      if(!doc) throw new TypeError("Replay document checkpoint is missing")
+      html = applyPreviewUpdate(doc, step.htmlUpdate)
+    }
   }
-  if(step.htmlCheckpoint !== undefined) {
-    const doc = new Y.Doc(); documents.set(step.learner, doc)
-    html = applyPreviewUpdate(doc, step.htmlCheckpoint)
+  catch(error) {
+    reset()
+    if(!continueOnDocumentError) throw error
   }
-  if(step.htmlUpdate !== undefined) {
-    const doc = documents.get(step.learner)
-    if(!doc) throw new TypeError("Replay document checkpoint is missing")
-    html = applyPreviewUpdate(doc, step.htmlUpdate)
-  }
-  states.set(step.learner, {
-    ...(previous ?? {learner: step.learner}), learner: step.learner, time: step.time,
-    ...(html !== undefined ? {html} : {}),
-    ...(step.cursor !== undefined ? {cursor: step.cursor} : {}),
-    ...(step.pointer !== undefined ? {pointer: step.pointer} : {}),
-    ...(step.click !== undefined ? {click: step.click, clickStep: step.id} : {}),
-    ...(step.scroll !== undefined ? {scroll: step.scroll} : {}),
-    ...(step.regions !== undefined ? {regions: step.regions} : {}),
-    ...(step.widgets !== undefined ? {widgets: step.widgets} : {}),
-  })
+  states.set(learner, learnerStateAfterStep(states.get(learner), step, learner, html))
 }
 
 async function compressReplay(replay: LiveSessionReplay & {checkpoint?: ReplayCheckpoint}): Promise<Blob> {
@@ -260,11 +259,8 @@ export class LiveSessionReplayReader {
     parseLiveSessionReplay(serializeLiveSessionReplay({...this.metadata, baseHTML: "", feedback: [], steps: synthetic}))
     const restored = restoreReplayCheckpoint(checkpoint)
     try {
-      const replay = parseLiveSessionReplay(source, {documents: restored.documents, ids: new Set()})
-      if(replay.baseHTML !== "" || replay.feedback.length || replay.startedAt !== this.metadata.startedAt || replay.endedAt !== this.metadata.endedAt || replay.sessionId !== this.metadata.sessionId
-        || JSON.stringify(replay.learners) !== JSON.stringify(this.metadata.learners) || !replay.steps.length || replay.steps.length > 1000
-        || replay.steps.some(step => step.time < chunk.minTime || step.time > chunk.maxTime)) throw new TypeError("Invalid replay chunk")
-      const window = {index, checkpoint, steps: replay.steps}
+      const steps = this.validateChunk(source, chunk, {documents: restored.documents, ids: new Set()})
+      const window = {index, checkpoint, steps}
       this.window = window
       return window
     }
@@ -307,11 +303,16 @@ export class LiveSessionReplayReader {
     if(!chunk) return null
     const source = await decompressReplay(this.file.slice(this.dataOffset + chunk.offset, this.dataOffset + chunk.offset + chunk.length))
     if(this.closed) throw new Error("Replay reader is closed")
-    const replay = parseLiveSessionReplay(source, this.validation)
-    if(replay.baseHTML !== "" || replay.feedback.length || replay.startedAt !== this.metadata.startedAt || replay.endedAt !== this.metadata.endedAt || replay.sessionId !== this.metadata.sessionId
-      || JSON.stringify(replay.learners) !== JSON.stringify(this.metadata.learners) || !replay.steps.length
-      || replay.steps.some(step => step.time < chunk.minTime || step.time > chunk.maxTime)) throw new TypeError("Invalid replay chunk")
+    const steps = this.validateChunk(source, chunk, this.validation)
     this.next++
+    return steps
+  }
+
+  private validateChunk(source: string, chunk: ReplayChunk, validation: ReplayValidation) {
+    const replay = parseLiveSessionReplay(source, validation)
+    if(replay.baseHTML !== "" || replay.feedback.length || replay.startedAt !== this.metadata.startedAt || replay.endedAt !== this.metadata.endedAt || replay.sessionId !== this.metadata.sessionId
+      || JSON.stringify(replay.learners) !== JSON.stringify(this.metadata.learners) || !replay.steps.length || replay.steps.length > 1000
+      || replay.steps.some(step => step.time < chunk.minTime || step.time > chunk.maxTime)) throw new TypeError("Invalid replay chunk")
     return replay.steps
   }
 

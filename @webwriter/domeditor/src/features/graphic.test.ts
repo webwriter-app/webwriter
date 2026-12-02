@@ -500,6 +500,25 @@ describe("graphic editing", () => {
     expect(editor.appendix.querySelector(".◆graphic-label-input")).toBeNull()
   })
 
+  it("discards delayed toolbar paste when the caret moves inside the same graphic label", async () => {
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    const graphic = document.querySelector("svg")!
+    graphic.querySelector("rect")!.dispatchEvent(new MouseEvent("dblclick", {bubbles: true, button: 0}))
+    const text = graphic.querySelector("text")!
+    text.textContent = "Label"
+    const node = text.firstChild!
+    document.getSelection()!.collapse(node, 1)
+    let resolve!: (items: ClipboardItem[]) => void
+    vi.spyOn(navigator.clipboard, "read").mockImplementation(() => new Promise(done => { resolve = done }))
+
+    const pending = editor.features.manipulation.actions.paste({type: "paste"})
+    document.getSelection()!.collapse(node, 4)
+    resolve([new ClipboardItem({"text/plain": "Clipboard"})])
+
+    expect(await pending).toBe(false)
+    expect(text.textContent).toBe("Label")
+  })
+
   it.each(["standalone", "canvas", "preview"])("creates a text box without background or border in %s insertion", mode => {
     let graphic: SVGSVGElement
     if(mode === "preview") graphic = editor.features.graphic.createGraphic("text-box")

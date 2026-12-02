@@ -20,11 +20,12 @@ export {parseSetting, serializeSetting, settingAttribute, settingDefault} from "
 export function injectSettings(options = {}) {
   const snapshot = injectModule(SettingsCore, {rendered: injectRendered(), ...options}, (core, host) => {
     const names = Object.keys(core.declarations).filter(name => !(name in host))
-    core.defineProperties(host)
+    const restore = core.defineProperties(host)
     const options = declareOnHost(host, "options", () => ({...resolveDeclarations(host, host.constructor.options), ...core.editorOptions()}))
     return () => {
       options()
-      for(const name of names) delete host[name]
+      if(restore) restore()
+      else for(const name of names) delete host[name]
     }
   })
   const {core} = snapshot

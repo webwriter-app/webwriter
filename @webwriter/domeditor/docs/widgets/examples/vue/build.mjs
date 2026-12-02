@@ -2,6 +2,7 @@ import {existsSync} from "node:fs"
 import {fileURLToPath} from "node:url"
 import {readFile} from "node:fs/promises"
 import {build} from "esbuild-wasm"
+import * as compiler from "@vue/compiler-sfc"
 import {compileVue} from "./compile.mjs"
 
 const directory = fileURLToPath(new URL(".", import.meta.url))
@@ -27,7 +28,7 @@ await build({
     name: "vue-sfc",
     setup(build) {
       build.onLoad({filter: /\.vue$/}, async ({path}) => ({
-        contents: compileVue(await readFile(path, "utf8"), path),
+        contents: compileVue(compiler, await readFile(path, "utf8"), path),
         loader: "js",
       }))
     },

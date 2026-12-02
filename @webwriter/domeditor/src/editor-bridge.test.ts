@@ -654,6 +654,29 @@ describe("editor bridge message guards", () => {
 })
 
 
+describe("document-head action guard", () => {
+  it.each([
+    [{type: "setDocumentHeadField", field: "title", value: "Lesson"}, [{field: "unknown"}, {value: 1}]],
+    [{type: "addDocumentHeadElement", kind: "meta"}, [{kind: "p"}]],
+    [{type: "removeDocumentHeadElement", id: "meta"}, [{id: undefined}]],
+    [{type: "moveDocumentHeadElement", id: "meta", direction: "up"}, [{id: 1}, {direction: "left"}]],
+    [{type: "moveDocumentHeadElement", id: "meta", direction: "down"}, [{direction: null}]],
+    [{type: "setDocumentHeadElementContent", id: "style", value: "body {}"}, [{id: 1}, {value: null}]],
+    [{type: "setDocumentHeadElementAttribute", id: "meta", name: "content", value: "Lesson"},
+      [{id: 1}, {name: null}, {value: false}, {previousName: 1}]],
+    [{type: "setDocumentHeadElementAttribute", id: "meta", name: "property", value: "og:title", previousName: "name"},
+      [{previousName: null}]],
+    [{type: "removeDocumentHeadElementAttribute", id: "meta", name: "content"}, [{id: 1}, {name: undefined}]],
+  ] as const)("accepts valid %j fields and rejects malformed ones", (action, changes) => {
+    expect(isDocumentHeadAction(action)).toBe(true)
+    expectAllRejected(isDocumentHeadAction, changes.map(change => ({...action, ...change})))
+  })
+
+  it("rejects values without a recognized action type", () => {
+    expectAllRejected(isDocumentHeadAction, [null, 1, {}, {type: "unknown"}])
+  })
+})
+
 it("validates caption numbering in document-head actions and bridge state", () => {
   const config = defaultCaptionEnumeration()
   const message = {type: documentHeadStateChangeEvent, detail: {...emptyDocumentHeadState(), captionEnumeration: config}}

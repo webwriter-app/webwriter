@@ -10,11 +10,12 @@ export function useSettings({host, ...options} = {}) {
   const element = core.host
   // One accessor per setting, backed by the attribute, and the options the drawer reads.
   // The class's own options may have texts that are functions; the editor gets their answers.
-  core.defineProperties(element)
+  const restore = core.defineProperties(element)
   const previous = Object.getOwnPropertyDescriptor(element, "options")
   const generated = {get: () => ({...resolveDeclarations(element, element.constructor.options), ...core.editorOptions()}), configurable: true}
   Object.defineProperty(element, "options", generated)
   onBeforeUnmount(() => {
+    restore?.()
     if(Object.getOwnPropertyDescriptor(element, "options")?.get === generated.get) {
       if(previous) Object.defineProperty(element, "options", previous)
       else delete element.options

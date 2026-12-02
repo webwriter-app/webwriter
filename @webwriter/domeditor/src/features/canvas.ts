@@ -4,9 +4,10 @@ import {isAuthoredMutation} from "../editor-artifacts"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, clearInlinePlacement, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
 import {getDocumentRoot} from "../document-template"
+import {centerFreeLayoutItems, freeLayoutItemGap, isFreeLayoutItem, placeFreeLayoutItem, type FreeLayoutItem} from "../free-layout-placement"
 import {canvasClass, canvasStyles, createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
 
-type Item = HTMLElement | SVGSVGElement
+type Item = FreeLayoutItem
 type Point = {x: number, y: number}
 
 /** The DOM owns item placement. This feature owns only a disposable camera
@@ -338,7 +339,7 @@ export class CanvasFeature extends EditorFeature {
     const nodes = Array.from(body.childNodes)
     if(!range || !body.contains(range.startContainer) || !body.contains(range.endContainer)) return command()
     const items = () => Array.from(body.children).filter((item): item is Item =>
-      (item instanceof HTMLElement || item instanceof SVGSVGElement) && !item.matches("style,script,link,meta,template") && slideLayoutRole(item) !== "navigation")
+      isFreeLayoutItem(item) && !item.matches("style,script,link,meta,template") && slideLayoutRole(item) !== "navigation")
     const itemIndex = (node: Node) => {
       while(node.parentNode && node.parentNode !== body) node = node.parentNode
       return nodes.indexOf(node as ChildNode)
@@ -369,39 +370,21 @@ export class CanvasFeature extends EditorFeature {
         && prefix.every((node, i) => current[i] === node)
         && suffix.every((node, i) => current[current.length - suffix.length + i] === node)
       if(valid) {
-        let offset = anchor?.parentElement === body ? height + 24 : 0
+        let offset = anchor?.parentElement === body ? height + freeLayoutItemGap : 0
         const added = items().filter(item => !before.includes(item))
         // A split of a slide text box shares its available space with its
         // continuations, so the new caret stays on the finite slide.
         const sharedHeight = !this.active && anchor?.style.height && anchor.parentElement === body && added.length && height > 48
-          ? Math.max(1, (height - 24 * added.length) / (added.length + 1)) : null
-        if(sharedHeight !== null) { anchor!.style.height = `${sharedHeight}px`; anchor!.style.bottom = "auto"; offset = sharedHeight + 24 }
+          ? Math.max(1, (height - freeLayoutItemGap * added.length) / (added.length + 1)) : null
+        if(sharedHeight !== null) { anchor!.style.height = `${sharedHeight}px`; anchor!.style.bottom = "auto"; offset = sharedHeight + freeLayoutItemGap }
         for(const item of added) {
           if(item.parentElement !== body) continue
-          item.style.position = "absolute"
-          item.style.left = `${origin.x}px`
-          item.style.top = `${origin.y + offset}px`
-          item.style.right = item.style.bottom = "auto"
-          if(!item.style.width && anchor?.style.width) item.style.width = anchor.style.width
-          if(!item.matches("p:not([is])")) {
-            if(!item.style.width) item.style.width = "320px"
-            if(!this.active && rect) item.style.width = `${rect.width / zoom}px`
-          }
+          placeFreeLayoutItem(item, {x: origin.x, y: origin.y + offset}, anchor?.style.width, !this.active && rect ? rect.width / zoom : undefined)
           if(sharedHeight !== null) item.style.height = `${sharedHeight}px`
-          offset += item.getBoundingClientRect().height / zoom + 24
+          offset += item.getBoundingClientRect().height / zoom + freeLayoutItemGap
         }
         this.editor.features.layout.placeNewElements(added)
-        if(centered && added.length) {
-          // Measure the final border boxes: margins, authored transforms and
-          // intrinsic widget sizes all affect their visual center.
-          const rects = added.map(item => item.getBoundingClientRect())
-          const x = (Math.min(...rects.map(rect => rect.left)) + Math.max(...rects.map(rect => rect.right))) / 2
-          const y = (Math.min(...rects.map(rect => rect.top)) + Math.max(...rects.map(rect => rect.bottom))) / 2
-          for(const item of added) {
-            item.style.left = `${parseFloat(item.style.left) + (center.x - x) / zoom}px`
-            item.style.top = `${parseFloat(item.style.top) + (center.y - y) / zoom}px`
-          }
-        }
+        if(centered) centerFreeLayoutItems(added, ({x, y}) => ({x: (center.x - x) / zoom, y: (center.y - y) / zoom}))
       }
       this.placing = false
     }

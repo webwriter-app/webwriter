@@ -28,7 +28,7 @@ import {persistAppSettings, type AppSettings} from "../app-settings"
 import type {BackendClient} from "../backend-client"
 import {type PresenceUser, type UndoState} from "../editor-bridge"
 import {isMediaCaptureMode, mediaCaptureModes, mediaCaptureOptions, type MediaType} from "../media"
-import {fontFamilyOptions, fontSizeOptions, textColorOptions, backgroundColorOptions, primaryDrawerMarkNames, type StyleMarkName} from "../marks"
+import {primaryDrawerMarkNames} from "../marks"
 import {packageKeywordPresentations} from "../package-keywords"
 import {packagePreviewCandidates} from "../package-preview"
 import type {PackageMember, WebWriterPackage} from "../packages"
@@ -3150,25 +3150,14 @@ export class AppRibbon extends EditingControls {
       const option = this.markOption(name)
       return {label: option.label, icon: option.icon, action: `mark:${name}`, disabled: this.markDisabled(name)}
     }
-    const picker = (name: StyleMarkName, label: string, options: typeof fontFamilyOptions) => html`
-      <ribbon-combobox name=${name} label=${label} default-value-label=${label} shortcut=${this.commandShortcut(`font-picker:${name}`)}
-        variant=${name.includes("color") ? "color" : ""}
-        .options=${options} .value=${this.markStyles[name] ?? ""} .builtInFontsOnly=${!!this.widgetMarks}
-        .mathFontsOnly=${name === "font-family" && !!this.math?.active}
-        ?disabled=${this.styleMarkDisabled(name)}></ribbon-combobox>
-    `
     const format: RibbonMenuGroup[] = [
       {label: "Font", content: html`
-        ${picker("font-family", "Font family", fontFamilyOptions)}
-        ${picker("font-size", "Font size", fontSizeOptions)}
-      `, buttons: [
-        {label: "Increase font size", action: "increaseFontSize", icon: "IncreaseFontSize", shortcut: this.commandShortcut("increaseFontSize"), disabled: this.styleMarkDisabled("font-size")},
-        {label: "Decrease font size", action: "decreaseFontSize", icon: "DecreaseFontSize", shortcut: this.commandShortcut("decreaseFontSize"), disabled: this.styleMarkDisabled("font-size")},
-        {label: "Remove formatting", action: "removeMarks", icon: "RemoveMarks", shortcut: this.commandShortcut("removeMarks"), disabled: !!this.widgetMarks || !this.canMark && !this.canRemoveMarks},
-      ]},
+        ${this.renderStyleMarkPicker("font-family", true)}
+        ${this.renderStyleMarkPicker("font-size", true)}
+      `, buttons: [this.markFormattingButton("increaseFontSize"), this.markFormattingButton("decreaseFontSize"), this.markFormattingButton("removeMarks")]},
       {label: "Standard marks", content: html`
-        ${picker("color", "Text color", textColorOptions)}
-        ${picker("background-color", "Text background color", backgroundColorOptions)}
+        ${this.renderStyleMarkPicker("color", true)}
+        ${this.renderStyleMarkPicker("background-color", true)}
       `, buttons: primaryDrawerMarkNames.map(mark)},
       {label: "More marks", buttons: [
         {label: "More marks", icon: "MoreVertical", menuOnly: true, selected: this.moreMarksActive,
@@ -3288,6 +3277,28 @@ export class AppRibbon extends EditingControls {
         </aside>`
   }
 
+  private renderConfirmationDialog({id, labelBase = id, title, closeLabel, description, confirmLabel, items, listFirst}: {
+    id: string, labelBase?: string, title: string, closeLabel: string, description: string, confirmLabel: string,
+    items?: string[], listFirst?: boolean,
+  }) {
+    const cancel = () => this.finishConfirmation(id, false)
+    const detail = html`<p id=${`${labelBase}-description`}>${description}</p>`
+    const list = items ? html`<ul class="confirmation-list">${items.map(item => html`<li>${item}</li>`)}</ul>` : nothing
+    return html`<dialog id=${id} class="document-dialog confirmation-dialog" aria-labelledby=${`${labelBase}-title`}
+      aria-describedby=${`${labelBase}-description`}
+      @cancel=${(event: Event) => { event.preventDefault(); cancel() }}
+      @close=${(event: Event) => { if(!(event.currentTarget as HTMLDialogElement).open) cancel() }}>
+      <header><h2 id=${`${labelBase}-title`}>${title}</h2>
+        <button class="dialog-close" type="button" aria-label=${closeLabel} @click=${cancel}>${ribbonIcon("Reject")}</button>
+      </header>
+      ${listFirst ? [list, detail] : [detail, list]}
+      <footer>
+        <button type="button" autofocus @click=${cancel}>Cancel</button>
+        <button class="primary" type="button" @click=${() => this.finishConfirmation(id, true)}>${confirmLabel}</button>
+      </footer>
+    </dialog>`
+  }
+
   private renderDocumentDialogs() {
     return html`
       ${this.renderRecoveryNotice()}
@@ -3334,69 +3345,24 @@ export class AppRibbon extends EditingControls {
           </form>
         `}
       </dialog>
-      <dialog id="link-sharing-dialog" class="document-dialog confirmation-dialog" aria-labelledby="link-sharing-dialog-title" aria-describedby="link-sharing-dialog-description"
-        @cancel=${(event: Event) => { event.preventDefault(); this.finishConfirmation("link-sharing-dialog", false) }}
-        @close=${(event: Event) => { if(!(event.currentTarget as HTMLDialogElement).open) this.finishConfirmation("link-sharing-dialog", false) }}>
-        <header><h2 id="link-sharing-dialog-title">Enable link sharing?</h2>
-          <button class="dialog-close" type="button" aria-label="Close link sharing confirmation" @click=${() => this.finishConfirmation("link-sharing-dialog", false)}>${ribbonIcon("Reject")}</button>
-        </header>
-        <p id="link-sharing-dialog-description">Link sharing requires a document saved on the server. Move this document to the server and enable sharing?</p>
-        <footer>
-          <button type="button" autofocus @click=${() => this.finishConfirmation("link-sharing-dialog", false)}>Cancel</button>
-          <button class="primary" type="button" @click=${() => this.finishConfirmation("link-sharing-dialog", true)}>Move and enable sharing</button>
-        </footer>
-      </dialog>
-      <dialog id="live-session-stop-dialog" class="document-dialog confirmation-dialog" aria-labelledby="live-session-stop-dialog-title" aria-describedby="live-session-stop-dialog-description"
-        @cancel=${(event: Event) => { event.preventDefault(); this.finishConfirmation("live-session-stop-dialog", false) }}
-        @close=${(event: Event) => { if(!(event.currentTarget as HTMLDialogElement).open) this.finishConfirmation("live-session-stop-dialog", false) }}>
-        <header><h2 id="live-session-stop-dialog-title">Stop live session?</h2>
-          <button class="dialog-close" type="button" aria-label="Close live session confirmation" @click=${() => this.finishConfirmation("live-session-stop-dialog", false)}>${ribbonIcon("Reject")}</button>
-        </header>
-        <p id="live-session-stop-dialog-description">Stopping the live session disconnects all learners and ends the session.</p>
-        <footer>
-          <button type="button" autofocus @click=${() => this.finishConfirmation("live-session-stop-dialog", false)}>Cancel</button>
-          <button class="primary" type="button" @click=${() => this.finishConfirmation("live-session-stop-dialog", true)}>Stop session</button>
-        </footer>
-      </dialog>
-      <dialog id="large-attachment-dialog" class="document-dialog confirmation-dialog" aria-labelledby="large-attachment-title" aria-describedby="large-attachment-description"
-        @cancel=${(event: Event) => { event.preventDefault(); this.finishConfirmation("large-attachment-dialog", false) }}
-        @close=${(event: Event) => { if(!(event.currentTarget as HTMLDialogElement).open) this.finishConfirmation("large-attachment-dialog", false) }}>
-        <header><h2 id="large-attachment-title">Attach large files?</h2>
-          <button class="dialog-close" type="button" aria-label="Close attachment confirmation" @click=${() => this.finishConfirmation("large-attachment-dialog", false)}>${ribbonIcon("Reject")}</button>
-        </header>
-        <p id="large-attachment-description">These files exceed 5 MB. Their contents will be embedded in the document and increase the size of saved HTML.</p>
-        <ul class="confirmation-list">${this.largeAttachmentFiles.map(file => html`<li>${file.name} (${file.size.toLocaleString()} bytes)</li>`)}</ul>
-        <footer>
-          <button type="button" autofocus @click=${() => this.finishConfirmation("large-attachment-dialog", false)}>Cancel</button>
-          <button class="primary" type="button" @click=${() => this.finishConfirmation("large-attachment-dialog", true)}>Attach files</button>
-        </footer>
-      </dialog>
-      <dialog id="package-major-change-dialog" class="document-dialog confirmation-dialog" aria-labelledby="package-major-change-title" aria-describedby="package-major-change-description"
-        @cancel=${(event: Event) => { event.preventDefault(); this.finishConfirmation("package-major-change-dialog", false) }}
-        @close=${(event: Event) => { if(!(event.currentTarget as HTMLDialogElement).open) this.finishConfirmation("package-major-change-dialog", false) }}>
-        <header><h2 id="package-major-change-title">Change widget versions?</h2>
-          <button class="dialog-close" type="button" aria-label="Close widget version confirmation" @click=${() => this.finishConfirmation("package-major-change-dialog", false)}>${ribbonIcon("Reject")}</button>
-        </header>
-        <p id="package-major-change-description">These widgets will switch to a different major version. Existing widgets may behave differently.</p>
-        <ul class="confirmation-list">${this.packageMajorChanges.map(({name, from, to}) => html`<li>${name} (${from} → ${to})</li>`)}</ul>
-        <footer>
-          <button type="button" autofocus @click=${() => this.finishConfirmation("package-major-change-dialog", false)}>Cancel</button>
-          <button class="primary" type="button" @click=${() => this.finishConfirmation("package-major-change-dialog", true)}>Install versions</button>
-        </footer>
-      </dialog>
-      <dialog id="unsupported-widget-packages-dialog" class="document-dialog confirmation-dialog"
-        aria-labelledby="unsupported-widget-packages-title" aria-describedby="unsupported-widget-packages-description"
-        @close=${(event: Event) => { if(!(event.currentTarget as HTMLDialogElement).open) this.finishConfirmation("unsupported-widget-packages-dialog", false) }}>
-        <header><h2 id="unsupported-widget-packages-title">Open without unsupported widgets?</h2>
-          <button class="dialog-close" type="button" aria-label="Close widget package warning" @click=${() => this.finishConfirmation("unsupported-widget-packages-dialog", false)}>${ribbonIcon("Reject")}</button>
-        </header>
-        <ul class="confirmation-list">${this.unsupportedWidgetPackageWarnings.map(warning => html`<li>${warning}</li>`)}</ul>
-        <p id="unsupported-widget-packages-description">Open anyway keeps the content inside unsupported widgets and removes the widgets and their saved data.</p>
-        <footer>
-          <button type="button" autofocus @click=${() => this.finishConfirmation("unsupported-widget-packages-dialog", false)}>Cancel</button>
-          <button class="primary" type="button" @click=${() => this.finishConfirmation("unsupported-widget-packages-dialog", true)}>Open anyway</button>
-        </footer>
-      </dialog>
+      ${this.renderConfirmationDialog({id: "link-sharing-dialog", title: "Enable link sharing?",
+        closeLabel: "Close link sharing confirmation", confirmLabel: "Move and enable sharing",
+        description: "Link sharing requires a document saved on the server. Move this document to the server and enable sharing?"})}
+      ${this.renderConfirmationDialog({id: "live-session-stop-dialog", title: "Stop live session?",
+        closeLabel: "Close live session confirmation", confirmLabel: "Stop session",
+        description: "Stopping the live session disconnects all learners and ends the session."})}
+      ${this.renderConfirmationDialog({id: "large-attachment-dialog", labelBase: "large-attachment", title: "Attach large files?",
+        closeLabel: "Close attachment confirmation", confirmLabel: "Attach files",
+        description: "These files exceed 5 MB. Their contents will be embedded in the document and increase the size of saved HTML.",
+        items: this.largeAttachmentFiles.map(file => `${file.name} (${file.size.toLocaleString()} bytes)`)})}
+      ${this.renderConfirmationDialog({id: "package-major-change-dialog", labelBase: "package-major-change", title: "Change widget versions?",
+        closeLabel: "Close widget version confirmation", confirmLabel: "Install versions",
+        description: "These widgets will switch to a different major version. Existing widgets may behave differently.",
+        items: this.packageMajorChanges.map(({name, from, to}) => `${name} (${from} → ${to})`)})}
+      ${this.renderConfirmationDialog({id: "unsupported-widget-packages-dialog", labelBase: "unsupported-widget-packages",
+        title: "Open without unsupported widgets?", closeLabel: "Close widget package warning", confirmLabel: "Open anyway",
+        description: "Open anyway keeps the content inside unsupported widgets and removes the widgets and their saved data.",
+        items: this.unsupportedWidgetPackageWarnings, listFirst: true})}
       <dialog id="settings-dialog" class="document-dialog" aria-labelledby="settings-dialog-title"
         @cancel=${(event: Event) => { event.preventDefault(); (event.currentTarget as HTMLDialogElement).close() }}
         @close=${() => { this.documentDialog = null }}>

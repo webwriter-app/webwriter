@@ -1,6 +1,6 @@
 import {serializeDoctype} from "./serialization"
-import {nodeAtPath, pathFromNode} from "./utility"
-import {stripActiveContent} from "./active-content"
+import {nodeAtPath, pathFromNode} from "./dom-readers"
+import {scopedWidgetDataBlock, stripActiveContent} from "./active-content"
 import {clearEditorArtifacts, copyEditorArtifactState, editorWidgetLookup, registerFrameArtifacts, type WidgetLookup} from "./editor-artifacts"
 import type {LiveSession, LiveSessionRegion as SessionRegion, LiveSessionWidgetState} from "./live-session"
 import type {LiveWidgetAggregateInput, WidgetDataSnapshot} from "./widget-aggregate"
@@ -57,8 +57,10 @@ export function applyPreviewWidgetSnapshot(previewDocument: Document, snapshot: 
       catch { /* A read-only widget property is left untouched. */ }
     }
   }
-  const block = current?.querySelector(':scope > script[slot="data"]')
-  if(block && snapshot.data?.status === "ready" && typeof snapshot.data.text === "string") block.textContent = snapshot.data.text
+  const block = scopedWidgetDataBlock(current)
+  if(snapshot.data?.status === "ready" && block?.type === `application/${snapshot.data.format}` && typeof snapshot.data.text === "string") {
+    block.textContent = snapshot.data.text
+  }
   return current
 }
 
@@ -115,8 +117,8 @@ export class LivePreview {
   }
 
   private captureWidgetData(widget: Element): WidgetDataSnapshot | undefined {
-    const block = widget.querySelector<HTMLScriptElement>(':scope > script[slot="data"]:not([src])')
-    if(!block || !["application/json", "application/xml"].includes(block.type)) return
+    const block = scopedWidgetDataBlock(widget)
+    if(!block) return
     const format = block.type === "application/json" ? "json" : "xml"
     const signature = this.dataSignature(widget, block)
     let current = this.data.get(block)
@@ -366,9 +368,7 @@ export class LivePreview {
     const dataChanged = (event: Event) => {
       const block = event.target as HTMLScriptElement | null
       const host = block?.parentElement
-      if(!block || block.nodeType !== 1 || block.localName !== "script" || block.getAttribute("slot") !== "data"
-        || !host?.localName.includes("-") || host.querySelector(':scope > script[slot="data"]') !== block
-        || block.hasAttribute("src") || !["application/json", "application/xml"].includes(block.type)) return
+      if(!block || !host?.localName.includes("-") || scopedWidgetDataBlock(host) !== block) return
       const detail = (event as CustomEvent).detail
       const previous = this.data.get(block)?.snapshot
       const mode = detail?.mode ?? previous?.mode ?? "individual"

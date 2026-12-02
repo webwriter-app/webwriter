@@ -1,16 +1,22 @@
 import {LitElement, css, html, nothing} from "lit"
 import {exampleDocuments} from "../example-documents"
+import {documentLayoutLabel, isDocumentLayoutMode, type DocumentLayoutMode} from "../document-template"
 import {cardOverlayStyles} from "./card-overlay"
 import type {ExampleDialog} from "./example-dialog"
 import "./example-dialog"
 import "./example-preview"
 import {t, SiteLanguageController} from "../site-language"
 
-/** The layout each example was authored in, named like the editor's layout switch. */
-const layouts: Record<string, {name: string, icon: ReturnType<typeof html>}> = {
-  canvas: {name: "Canvas", icon: html`<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><rect x=".6" y=".6" width="10.8" height="10.8" rx="2"/><rect x="2.4" y="2.6" width="4.2" height="3" rx=".7" fill="currentColor" stroke="none"/><rect x="5.6" y="6.6" width="4" height="3" rx=".7" fill="currentColor" stroke="none"/></svg>`},
-  board: {name: "Board", icon: html`<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x=".6" y="1" width="3.2" height="10" rx=".9"/><rect x="4.4" y="1" width="3.2" height="7" rx=".9"/><rect x="8.2" y="1" width="3.2" height="8.6" rx=".9"/></svg>`},
-  document: {name: "Document", icon: html`<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><rect x="1.6" y=".6" width="8.8" height="10.8" rx="1.4"/><path d="M3.6 3.6h4.8M3.6 5.8h4.8M3.6 8h3"/></svg>`},
+const layoutIcons: Record<DocumentLayoutMode, ReturnType<typeof html>> = {
+  canvas: html`<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><rect x=".6" y=".6" width="10.8" height="10.8" rx="2"/><rect x="2.4" y="2.6" width="4.2" height="3" rx=".7" fill="currentColor" stroke="none"/><rect x="5.6" y="6.6" width="4" height="3" rx=".7" fill="currentColor" stroke="none"/></svg>`,
+  board: html`<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x=".6" y="1" width="3.2" height="10" rx=".9"/><rect x="4.4" y="1" width="3.2" height="7" rx=".9"/><rect x="8.2" y="1" width="3.2" height="8.6" rx=".9"/></svg>`,
+  document: html`<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><rect x="1.6" y=".6" width="8.8" height="10.8" rx="1.4"/><path d="M3.6 3.6h4.8M3.6 5.8h4.8M3.6 8h3"/></svg>`,
+  slides: html`<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x=".6" y="1" width="10.8" height="7.5" rx="1.4"/><path d="M6 8.5v2.8m-2.2 0h4.4"/><path d="m4.7 3.4 2.8 1.4-2.8 1.4Z" fill="currentColor" stroke="none"/></svg>`,
+}
+
+function renderLayoutBadge(layout: string) {
+  if(!isDocumentLayoutMode(layout)) return nothing
+  return html`<span class="pill layout">${layoutIcons[layout]}${t(documentLayoutLabel(layout))}</span>`
 }
 
 export class ExampleGallery extends LitElement {
@@ -41,7 +47,7 @@ export class ExampleGallery extends LitElement {
     <ul class="cards" aria-label=${t("Example documents")}>${exampleDocuments.map(example => html`<li>
       <a class="thumbnail example-card" data-card-overlay=${t("Show example")} href=${`?example=${example.id}`} aria-label=${t("Try {title}", {title: t(example.title)})} @click=${(event: MouseEvent) => this.onClick(event, example.id)}>
         <example-preview compact example-id=${example.id}></example-preview>
-        <span class="metadata">${layouts[example.layout] ? html`<span class="pill layout">${layouts[example.layout].icon}${t(layouts[example.layout].name)}</span>` : nothing}<span class="pill">${t(example.subject)}</span><span class="pill">${t(example.duration)}</span></span>
+        <span class="metadata">${renderLayoutBadge(example.layout)}<span class="pill">${t(example.subject)}</span><span class="pill">${t(example.duration)}</span></span>
       </a>
     </li>`)}</ul>
     <example-dialog></example-dialog>`

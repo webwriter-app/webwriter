@@ -1,3 +1,7 @@
+import {isWithinBaseURL} from "./url-input.js"
+
+export {isWithinBaseURL} from "./url-input.js"
+
 /** `device` keeps the key in this browser's application-origin storage;
  * `memory` forgets it with the tab; `encrypted` needs a passphrase after reload. */
 export type AIKeyMode = "device" | "memory" | "encrypted"
@@ -91,17 +95,6 @@ const keyMode = (value: unknown): AIKeyMode => value === "device" || value === "
 export function aiEndpointOrigin(baseUrl: string) {
   try { return new URL(baseUrl).origin }
   catch { return "" }
-}
-
-/** Whether `url` lies below `baseUrl` (same origin, path within it): where a cloud service's
- * token may go (BackendClient.authorizedFetch) and where its managed providers must point. */
-export function isWithinBaseURL(url: string, baseUrl: string) {
-  try {
-    const target = new URL(url)
-    const base = new URL(`${baseUrl.replace(/\/+$/, "")}/`)
-    return target.origin === base.origin && `${target.pathname}/`.startsWith(base.pathname)
-  }
-  catch { return false }
 }
 
 /** Headers a provider needs beyond authentication for direct browser requests. */

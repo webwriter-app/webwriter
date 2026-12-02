@@ -1,5 +1,6 @@
 import {clearPresentationState, hasPresentationState, setPresentationState, trackPresentationStyles} from "./presentation-state.js"
 import {TouchPinch} from "./touch-pinch.js"
+import {documentLayoutMode} from "./document-template"
 /** Shared DOM canvas camera. Exports embed this source and supply SnapDOM
  * locally, without an editor dependency or a network request. */
 export const canvasGridSize = 20
@@ -1100,11 +1101,8 @@ body:state(ww-canvas-panning), body:state(ww-canvas-panning) * {
 /** Mount a disposable reader, keeping content in the body's light DOM. */
 export function mountCanvasReader(loadSnapdom) {
   const body = document.body
-  const template = body?.children.length === 1 ? body.firstElementChild : null
-  if(!body?.classList.contains("ww-canvas") || body.classList.contains("ww-slides")
-    || document.designMode === "on" || hasPresentationState(document.documentElement, "canvas-active")
-    || template && (template.localName.includes("-") || template.hasAttribute("is"))
-      && template.getAttribute("role")?.toLowerCase().split(/\s+/).includes("document")) return null
+  if(!body || documentLayoutMode(body) !== "canvas"
+    || document.designMode === "on" || hasPresentationState(document.documentElement, "canvas-active")) return null
   const appendix = body.shadowRoot ?? body.attachShadow({mode: "open"})
   let slot = Array.from(appendix.children).find(el => el.matches("slot:not([name])"))
   if(!slot) { slot = document.createElement("slot"); appendix.append(slot) }
@@ -1220,11 +1218,11 @@ export function mountCanvasReader(loadSnapdom) {
     appendix.adoptedStyleSheets = appendix.adoptedStyleSheets.filter(sheet => sheet !== style)
   }
   const observer = new MutationObserver(() => {
-    if(document.body !== body || !body.classList.contains("ww-canvas") || body.classList.contains("ww-slides")
+    if(document.body !== body || documentLayoutMode(body) !== "canvas"
       || document.designMode === "on") destroy()
   })
   slot.addEventListener("webwriter-canvas-viewer-dispose", destroy)
-  observer.observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ["class"]})
+  observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "is", "role"]})
   if(!viewer.startView()) viewer.fit()
   viewer.revealFragment()
   viewer.mountMinimap(toolbar)

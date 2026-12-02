@@ -8,6 +8,11 @@ export function distributionGroupingRevision(config) {
   })))
 }
 
+/** Prefer numbered grouping, then legacy rules on the policy owner or widget. */
+export function resolveGroupingRevision(config, legacyPolicyOwner, legacyWidget) {
+  return distributionGroupingRevision(config) ?? (config ? legacyPolicyOwner() : undefined) ?? legacyWidget()
+}
+
 const isRecord = value => Boolean(value) && typeof value === "object" && !Array.isArray(value)
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key)
 const fail = message => { throw new TypeError(`Invalid grouping rules: ${message}`) }

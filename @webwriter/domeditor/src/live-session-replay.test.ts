@@ -155,6 +155,26 @@ describe("live replay capture", () => {
     await expect(readLiveSessionReplayFile(new Blob([header, index, gzip]))).rejects.toThrow("too large")
   }, 30000)
 
+  it("rejects more than 1000 steps in a chunk through either reader path", async () => {
+    const replay = {format: "webwriter-live-replay" as const, startedAt: 1, endedAt: 2, baseHTML: "", learners: [], feedback: [], steps: []}
+    const metadata = gzipSync(serializeLiveSessionReplay(replay))
+    const steps = Array.from({length: 1001}, (_, index) => ({id: String(index), time: 1, kind: "document" as const, html: "<p></p>"}))
+    const chunk = gzipSync(JSON.stringify({...JSON.parse(serializeLiveSessionReplay({...replay, steps})), checkpoint: {states: [], documents: {}}}))
+    const index = new TextEncoder().encode(JSON.stringify({metadata: {offset: 0, length: metadata.length},
+      chunks: [{offset: metadata.length, length: chunk.length, minTime: 1, maxTime: 1}]}))
+    const header = new Uint8Array(12)
+    header.set(new TextEncoder().encode("WWREPLAY"))
+    new DataView(header.buffer).setUint32(8, index.length)
+    const file = new Blob([header, index, metadata, chunk])
+    const sequential = await LiveSessionReplayReader.open(file)
+    const seeking = await LiveSessionReplayReader.open(file)
+    try {
+      await expect(sequential.readNext()).rejects.toThrow("Invalid replay chunk")
+      await expect(seeking.readAt(1)).rejects.toThrow("Invalid replay chunk")
+    }
+    finally { sequential.close(); seeking.close() }
+  })
+
   it("loads indexed chunks only when their time is needed", async () => {
     const replay = {format: "webwriter-live-replay" as const, startedAt: 1, endedAt: 100000, baseHTML: "<p>Start</p>",
       learners: [{id: "ada", name: "Ada", color: "red", firstSeen: 1, lastSeen: 100000, connected: false}],

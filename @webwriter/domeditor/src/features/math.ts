@@ -3,13 +3,13 @@ import {EditorFeature, type DocumentListenerMap} from "."
 import {$, fixedClientX, createAnchorPositioner, cloneWithoutEditorMarkers, clearEditorMarkerClasses, authoredClassValue, isAppendixInteraction, isFormControlInteraction, isOnApple, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
 import {MATH_NAMESPACE, mathArity, mathBoundaryPoint, mathCommandAliases, mathElement, mathOutsidePoint, mathRoot, mathRowNames, mathStructureOptions, mathTokenNames, mathTokenType, parseMathFragment, type MathSelectionState} from "../math"
 
-import {styleMarkNames, type MarkName} from "../marks"
+import {hasTextStyleMark, styleMarkNames, textStyleMarks, textStyleMarkRules, textStyleMarkValue, type MarkName, type TextStyleMark} from "../marks"
+import {parseInlineStyle} from "../inline-style-declarations"
 import {MathCompletionInput} from "./math-completion"
 import {mathKeyboardTabEvent} from "../editor-bridge"
 import formulaIcon from "@tabler/icons/outline/math.svg?raw"
 
-const formulaMarks = {b: ["font-weight", "bold"], i: ["font-style", "italic"], u: ["text-decoration-line", "underline"], s: ["text-decoration-line", "line-through"]} as const
-const formulaStyleNames = [...styleMarkNames, "font-weight", "font-style", "text-decoration-line"]
+const formulaStyleNames: readonly string[] = [...styleMarkNames, ...new Set(textStyleMarks.map(mark => textStyleMarkRules[mark].property))]
 
 type Point = [Node, number]
 const indexOf = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)
@@ -84,12 +84,6 @@ export class MathFeature extends EditorFeature {
     return this.typingStyles
   }
 
-  private inlineStyle(element: Element) {
-    const style = document.createElement("span").style
-    style.cssText = element.getAttribute("style") ?? ""
-    return style
-  }
-
   private formatTargets() {
     const root = this.activeMath
     const selection = document.getSelection()
@@ -121,6 +115,19 @@ export class MathFeature extends EditorFeature {
     }).filter((element, _, all) => !all.some(parent => parent !== element && parent.contains(element)))
   }
 
+  private formattingValues(target: Element) {
+    const values: Record<string, string> = {}
+    for(let element: Element | null = target; element && isMath(element); element = element.parentElement) {
+      const style = parseInlineStyle(element)
+      for(const property of formulaStyleNames) {
+        if(property in values) continue
+        const value = style.getPropertyValue(property)
+        if(value) values[property] = value
+      }
+    }
+    return values
+  }
+
   getFormatting() {
     const pending = this.pendingStyles()
     const targets = this.formatTargets()
@@ -128,35 +135,18 @@ export class MathFeature extends EditorFeature {
       const tokens = Array.from(target.querySelectorAll("*")).filter(element => isToken(element) && !this.inWidget(element))
       return tokens.length ? tokens : [target]
     })
-    const values = samples.map(target => {
-      const styles: Record<string, string> = {}
-      let element: Element | null = target
-      while(element && isMath(element)) {
-        const inline = this.inlineStyle(element)
-        for(const property of formulaStyleNames) {
-          if(!(property in styles) && inline.getPropertyValue(property)) styles[property] = inline.getPropertyValue(property)
-        }
-        element = element.parentElement
-      }
-      return {...styles, ...pending}
-    })
+    const values = samples.map(target => ({...this.formattingValues(target), ...pending}))
     const styles = Object.fromEntries(formulaStyleNames.flatMap(property =>
       values.length && values[0][property] && values.every(value => value[property] === values[0][property])
         ? [[property, values[0][property]]] : []))
     const math = this.activeMath
     if(math) {
-      const family = this.inlineStyle(math).getPropertyValue("font-family")
+      const family = parseInlineStyle(math).getPropertyValue("font-family")
       if(family) styles["font-family"] = family
       else delete styles["font-family"]
     }
-    const marks = (Object.keys(formulaMarks) as (keyof typeof formulaMarks)[]).filter(mark => {
-      const [property, value] = formulaMarks[mark]
-      return values.length > 0 && values.every(styles => {
-        const current = styles[property] ?? ""
-        if(mark === "b" && Number.parseFloat(current) >= 600) return true
-        return current.split(" ").includes(value)
-      })
-    })
+    const marks = textStyleMarks.filter(mark => values.length > 0 && values.every(styles =>
+      hasTextStyleMark(styles[textStyleMarkRules[mark].property] ?? "", mark)))
     return {canMark: targets.length > 0, marks, styles}
   }
 
@@ -164,7 +154,7 @@ export class MathFeature extends EditorFeature {
     if(!formulaStyleNames.includes(property)) return false
     const math = this.activeMath
     if(property === "font-family" && math) {
-      if(this.inlineStyle(math).getPropertyValue(property) === value) return false
+      if(parseInlineStyle(math).getPropertyValue(property) === value) return false
       this.writeFormatting(math, {[property]: value})
       this.editor.postMarkState()
       return true
@@ -180,7 +170,7 @@ export class MathFeature extends EditorFeature {
       this.writeFormatting(element, {[property]: value})
       // A selected structure can contain explicit styles which override its own.
       for(const descendant of Array.from(element.querySelectorAll("*"))) {
-        if(isMath(descendant) && !this.inWidget(descendant) && this.inlineStyle(descendant).getPropertyValue(property)) {
+        if(isMath(descendant) && !this.inWidget(descendant) && parseInlineStyle(descendant).getPropertyValue(property)) {
           this.writeFormatting(descendant, {[property]: value})
         }
       }
@@ -190,7 +180,7 @@ export class MathFeature extends EditorFeature {
   }
 
   private writeFormatting(element: Element, values: Record<string, string>) {
-    const style = this.inlineStyle(element)
+    const style = parseInlineStyle(element)
     for(const [property, value] of Object.entries(values)) {
       if(value) style.setProperty(property, value)
       else style.removeProperty(property)
@@ -200,18 +190,32 @@ export class MathFeature extends EditorFeature {
   }
 
   formatMark(mark: MarkName, enabled?: boolean) {
-    if(!(mark in formulaMarks)) return false
-    const [property, value] = formulaMarks[mark as keyof typeof formulaMarks]
-    const state = this.getFormatting()
-    const active = state.marks.includes(mark as keyof typeof formulaMarks)
-    const next = enabled ?? !active
-    if(property === "text-decoration-line") {
-      const lines = new Set((state.styles[property] ?? "").split(" ").filter(Boolean))
-      lines.delete(value)
-      if(next) lines.add(value)
-      return this.setFormatting(property, [...lines].filter(line => line !== "none").join(" ") || "none")
+    const styleMark = mark as TextStyleMark
+    if(!textStyleMarks.includes(styleMark)) return false
+    const targets = this.formatTargets()
+    if(!targets.length) return false
+    const {property} = textStyleMarkRules[styleMark]
+    const next = enabled ?? !this.getFormatting().marks.includes(styleMark)
+    if(document.getSelection()?.isCollapsed) {
+      const values = {...this.formattingValues(targets[0]), ...this.pendingStyles()}
+      return this.setFormatting(property, textStyleMarkValue(values[property] ?? "", styleMark, next))
     }
-    return this.setFormatting(property, next ? value : "normal")
+    for(const target of targets) {
+      // Snapshot declarations before changing an ancestor. Explicit
+      // descendants keep their individual values for the other marks.
+      const values = [{element: target, current: this.formattingValues(target)[property] ?? ""}]
+      for(const element of target.querySelectorAll("*")) {
+        if(!isMath(element) || this.inWidget(element)) continue
+        const current = parseInlineStyle(element).getPropertyValue(property)
+        if(current) values.push({element, current})
+      }
+      for(const {element, current} of values) {
+        const value = textStyleMarkValue(current, styleMark, next)
+        if(value !== current) this.writeFormatting(element, {[property]: value})
+      }
+    }
+    this.editor.postMarkState()
+    return true
   }
 
   get selectedFormulas() {
@@ -243,7 +247,7 @@ export class MathFeature extends EditorFeature {
       : Array.from(document.body.querySelectorAll("math, math *"))
     for(const element of elements) {
       if(!isMath(element) || this.inWidget(element) || !element.hasAttribute("style") || !range.intersectsNode(element)) continue
-      const style = this.inlineStyle(element)
+      const style = parseInlineStyle(element)
       if(!formulaStyleNames.some(property => style.getPropertyValue(property))) continue
       this.writeFormatting(element, Object.fromEntries(formulaStyleNames.map(property => [property, ""])))
       changed = true

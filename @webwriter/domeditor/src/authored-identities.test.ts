@@ -48,6 +48,30 @@ describe("authored element identities", () => {
     expect(template.content.querySelector("use")?.getAttribute("href")).toBe(`#${copiedShape.id}`)
   })
 
+  it("rebases an inline popup's target and CSS anchor together on repeated copies", () => {
+    const id = "popup-00000000-0000-4000-8000-000000000001"
+    const html = `<button popovertarget="${id}" aria-controls="${id}" style="color: red; anchor-name: --${id};">Open</button>`
+      + `<div id="${id}" popover style="position-anchor: --${id}">Content</div>`
+      + `<lesson-widget><button popovertarget="${id}" style="anchor-name: --${id};">Private</button></lesson-widget>`
+    document.body.innerHTML = html
+    for(let copy = 0; copy < 2; copy++) {
+      const template = document.createElement("template")
+      template.innerHTML = html
+      remapPastedAuthoredIds(template.content, document)
+      const popup = template.content.querySelector<HTMLElement>("[popover]")!
+      const invoker = template.content.firstElementChild as HTMLButtonElement
+      expect(popup.id).toMatch(/^popup-/)
+      expect(document.getElementById(popup.id)).toBeNull()
+      expect(invoker.getAttribute("popovertarget")).toBe(popup.id)
+      expect(invoker.getAttribute("aria-controls")).toBe(popup.id)
+      expect(invoker.style.color).toBe("red")
+      expect(invoker.style.getPropertyValue("anchor-name")).toBe(`--${popup.id}`)
+      expect(popup.style.getPropertyValue("position-anchor")).toBe(`--${popup.id}`)
+      expect(template.content.querySelector("lesson-widget button")?.getAttribute("popovertarget")).toBe(id)
+      document.body.append(template.content)
+    }
+  })
+
   it("preserves an SVG subtree's authored IDs when replacing that subtree", () => {
     document.body.innerHTML = '<svg id="graphic"><path id="shape" d="old"/><use href="#shape"/></svg>'
     const original = document.querySelector("svg")!

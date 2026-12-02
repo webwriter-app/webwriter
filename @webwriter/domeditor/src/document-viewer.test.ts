@@ -525,7 +525,7 @@ describe("document reader controls", () => {
   it.each(["canvas", "slides", "widget"]) ("does not mount for %s documents", mode => {
     if(mode === "canvas") document.body.classList.add("ww-canvas")
     if(mode === "slides") document.body.classList.add("ww-slides")
-    if(mode === "widget") document.body.innerHTML = '<custom-document role="document"></custom-document>'
+    if(mode === "widget") document.body.innerHTML = '<p><br></p><custom-document role="document"></custom-document>'
     expect(mountDocumentReader()).toBeNull()
   })
 

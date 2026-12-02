@@ -4,7 +4,7 @@ import {aiEditReviewEvent, type AIEditReviewAction} from "../editor-bridge"
 import type {DOMChangePreview} from "../domdoc"
 import {stripActiveContent} from "../active-content"
 import {isMarkElement} from "../marks"
-import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument} from "../utility"
+import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument, nodeAtPath, pathFromNode} from "../utility"
 import {aiPage, validateAIChangeOperations, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
@@ -399,8 +399,7 @@ export class StateFeature extends EditorFeature {
 
   private elementAtPath(path: number[] | undefined) {
     if(!path) return null
-    let node: Node | null = document.body
-    for(const index of path) node = node?.childNodes.item(index) ?? null
+    const node = nodeAtPath(document.body, path)
     return node instanceof Element ? node : node?.parentElement ?? null
   }
 
@@ -620,24 +619,6 @@ export class StateFeature extends EditorFeature {
   private targetsForAIEdit(editId: string) {
     const marker = this.aiEditMarkers.get(editId)
     return marker ? presentationStateElements<HTMLElement>(document, marker) : []
-  }
-
-  private targetPath(target: Element) {
-    const path: number[] = []
-    let node: Node | null = target
-    while(node && node !== document.body) {
-      const parent: ParentNode | null = node.parentNode
-      if(!parent) return null
-      path.unshift(Array.from(parent.childNodes).indexOf(node as ChildNode))
-      node = parent as Node
-    }
-    return node === document.body ? path : null
-  }
-
-  private targetAtPath(path: number[]) {
-    let node: Node | null = document.body
-    for(const index of path) node = node?.childNodes.item(index) ?? null
-    return node instanceof Element ? node : node?.parentElement ?? null
   }
 
   private clearAIEditMarkers(editId: string, keepTarget = false) {
@@ -872,7 +853,7 @@ export class StateFeature extends EditorFeature {
       }
       const marker = this.aiEditMarkers.get(editId)
       const targetPaths = this.targetsForAIEdit(editId).flatMap(target => {
-        const path = this.targetPath(target)
+        const path = pathFromNode(document.body, target)
         return path ? [path] : []
       })
       this.clearAIEditMarkers(editId, true)
@@ -881,7 +862,7 @@ export class StateFeature extends EditorFeature {
         const accepted = preview.accept(editId)
         if(accepted && marker) {
           const targets = targetPaths.flatMap(path => {
-            const target = this.targetAtPath(path)
+            const target = this.elementAtPath(path)
             return target ? [target] : []
           })
           new Set(targets.length ? targets : [document.body]).forEach(target => setPresentationState(target, marker))

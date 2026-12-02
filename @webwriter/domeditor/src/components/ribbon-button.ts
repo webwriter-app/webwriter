@@ -4,13 +4,14 @@ import {LitElement, css, html, nothing, unsafeCSS, type TemplateResult} from "li
 import {keyed} from "lit/directives/keyed.js"
 import { ribbonIcon } from "../ribbon-icons"
 import {createAnchorPositioner} from "../anchor-positioning.js"
-import {popupAnchorCSS} from "./popup-position"
+import {popupAnchorCSS, popupJoinGeometry} from "./popup-position"
 import type {PackageKeywordPresentation} from "../package-keywords"
 import packageKeywordStyles from "../package-keywords.css?raw"
 import {disposePackagePreview, loadPackagePreview, type PackagePreview} from "../package-preview"
 import "./qr-code"
 import {isWidgetConversionAction, type RibbonMenu, type RibbonMenuButton, type RibbonMenuGroup} from "./ribbon-menu"
-import {ribbonElementInsertionAction, ribbonElementTag, ribbonInsertionAction, startElementDrag, startRibbonInsertionDrag} from "./insertion-menu"
+import {isRibbonInsertionDragAction, ribbonElementTag, ribbonInsertionAction, startInsertionDrag} from "../insertion"
+import {InsertionHover, showsInsertionHover, type InsertionHoverSource} from "./insertion-hover"
 
 export type RibbonButtonDetails = {
   heading: string
@@ -1216,9 +1217,7 @@ export class RibbonButton extends LitElement {
   private detailsPreviewAbort?: AbortController
   private anchors = createAnchorPositioner(this.ownerDocument)
   private submenuTrigger: HTMLButtonElement | null = null
-  private insertionHoverPointer = false
-  private insertionHoverFocus = false
-  private insertionHoverActive = false
+  private readonly insertionHover = new InsertionHover(this)
 
   private showPopoverElement(element: HTMLElement | null) {
     if(typeof element?.showPopover !== "function") return
@@ -1280,7 +1279,7 @@ export class RibbonButton extends LitElement {
   }
 
   disconnectedCallback() {
-    this.clearInsertionHover()
+    this.insertionHover.clear(this)
     document.removeEventListener("pointerdown", this.handleDocumentPointerDown)
     document.removeEventListener("keydown", this.handleDocumentKeydown)
     this.closeSubmenuPopover()
@@ -1292,7 +1291,7 @@ export class RibbonButton extends LitElement {
   }
 
   protected updated(changedProperties: Map<PropertyKey, unknown>) {
-    if(changedProperties.has("disabled") && this.disabled || changedProperties.has("insertionDisabled") && this.insertionDisabled) this.clearInsertionHover()
+    if(changedProperties.has("disabled") && this.disabled || changedProperties.has("insertionDisabled") && this.insertionDisabled) this.insertionHover.clear(this)
     if(changedProperties.has("disabled") && this.disabled && this.submenuOpen) {
       this.closeSubmenuPopover()
     }
@@ -1361,30 +1360,13 @@ export class RibbonButton extends LitElement {
     }))
   }
 
-  private dispatchInsertionHover(hovered: boolean, source: "pointer" | "focus") {
-    if(source === "pointer") this.insertionHoverPointer = hovered
-    else this.insertionHoverFocus = hovered
+  private dispatchInsertionHover(hovered: boolean, source: InsertionHoverSource) {
     const action = this.action || this.label
-    const insertable = !isWidgetConversionAction(action) && !action.startsWith("insert-math:") && !action.startsWith("list-style:") && action !== "element:math"
-      && ((this.variant === "insertion" && Boolean(ribbonElementTag(this.label, action)))
-        || ribbonInsertionAction(action) || ribbonElementInsertionAction(action))
-    const active = insertable && !this.disabled && !this.insertionDisabled && (this.insertionHoverPointer || this.insertionHoverFocus)
-    if(active === this.insertionHoverActive) return
-    this.insertionHoverActive = active
-    const tag = active ? ribbonElementTag(this.label, action) : null
-    this.dispatchEvent(new CustomEvent<{hovered: boolean, tag?: string}>("insertion-hover-change", {
-      detail: {hovered: active, ...(tag ? {tag} : {})}, bubbles: true, composed: true,
-    }))
-  }
-
-  private clearInsertionHover() {
-    this.insertionHoverPointer = false
-    this.insertionHoverFocus = false
-    if(!this.insertionHoverActive) return
-    this.insertionHoverActive = false
-    this.dispatchEvent(new CustomEvent<{hovered: boolean}>("insertion-hover-change", {
-      detail: {hovered: false}, bubbles: true, composed: true,
-    }))
+    const tag = ribbonElementTag(this.label, action)
+    const eligible = !isWidgetConversionAction(action) && showsInsertionHover(action)
+      && ((this.variant === "insertion" && Boolean(tag)) || isRibbonInsertionDragAction(action))
+      && !this.disabled && !this.insertionDisabled
+    this.insertionHover.update(this, source, hovered, eligible, tag)
   }
 
   private handleClick(event: Event) {
@@ -1430,24 +1412,17 @@ export class RibbonButton extends LitElement {
         this.anchors.bind(submenu, row, popupAnchorCSS(-1) + `min-width:min(anchor-size(width),calc(100vw - 16px));${galleryHeight}`)
         this.anchors.refresh()
         // Border joins describe the native placement; they do not position it.
-        const button = row.getBoundingClientRect(), menu = submenu.getBoundingClientRect()
-        const left = menu.left, top = menu.top
-        const opensBelow = Math.abs(menu.top - button.bottom + 1) < .5
+        const join = popupJoinGeometry(row.getBoundingClientRect(), submenu.getBoundingClientRect(), {edgeTolerance: 0})
         submenu.focusEditingLabel()
         if(this.variant === "element-conversion") {
           submenu.renderRoot.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll: true})
         }
-        if(opensBelow || top + menu.height === button.top + 1) {
-          const placement = opensBelow ? "below" : "above"
-          row.setAttribute("data-connected", placement)
-          submenu.setAttribute("data-connected", placement)
-          submenu.style.setProperty("--ribbon-menu-join-left", `${button.left - left + 1}px`)
-          submenu.style.setProperty("--ribbon-menu-join-width", `${button.width - 2}px`)
-          const joinsLeft = left === button.left
-          const joinsRight = left + menu.width === button.right
-          submenu.style.setProperty("--ribbon-menu-border-radius", opensBelow
-            ? `${joinsLeft ? "0" : "0.35rem"} ${joinsRight ? "0" : "0.35rem"} 0.35rem 0.35rem`
-            : `0.35rem 0.35rem ${joinsRight ? "0" : "0.35rem"} ${joinsLeft ? "0" : "0.35rem"}`)
+        if(join) {
+          row.setAttribute("data-connected", join.placement)
+          submenu.setAttribute("data-connected", join.placement)
+          submenu.style.setProperty("--ribbon-menu-join-left", `${join.left + 1}px`)
+          submenu.style.setProperty("--ribbon-menu-join-width", `${join.width}px`)
+          submenu.style.setProperty("--ribbon-menu-border-radius", join.borderRadius)
         }
     })
   }
@@ -1643,7 +1618,7 @@ export class RibbonButton extends LitElement {
     const dragAction = this.dragAction ?? action
     const conversion = isWidgetConversionAction(action)
     const dragTag = !conversion && (this.variant === "insertion" || dragAction === "Formula") ? ribbonElementTag(this.label, dragAction) : null
-    const dragPackageInsertion = this.variant === "package" && ribbonInsertionAction(dragAction)
+    const dragPackageInsertion = this.variant === "package" && ribbonInsertionAction(dragAction) ? dragAction : null
     const shapeGallery = this.submenu.some(item => typeof item !== "string" && item.category)
     const disabledTooltip = this.disabledTooltip
     const disabledTitle = this.disabled ? this.disabledTitle : ""
@@ -1691,10 +1666,9 @@ export class RibbonButton extends LitElement {
           @click=${this.handleClick}
           @dragstart=${(event: DragEvent) => {
             if(this.disabled || this.insertionDisabled) { event.preventDefault(); return }
-            this.clearInsertionHover()
+            this.insertionHover.clear(this)
             const icon = (event.currentTarget as HTMLElement).querySelector(".button-icon")
-            if(dragTag) startElementDrag(event, dragTag, icon)
-            else if(dragPackageInsertion) startRibbonInsertionDrag(event, dragAction, icon, this.dragHTML)
+            startInsertionDrag(event, dragTag, dragPackageInsertion, icon, this.dragHTML)
           }}
         >
           ${this.iconAction ? nothing : this.renderIcon()}

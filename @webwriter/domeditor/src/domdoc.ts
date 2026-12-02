@@ -1,8 +1,8 @@
 import * as Y from "yjs"
-import {peekVarUint} from "lib0/decoding"
 import {Awareness} from "y-protocols/awareness"
-import {messageYjsUpdate} from "y-protocols/sync"
-import {messageSync, WebsocketProvider} from "y-websocket"
+import type {WebsocketProvider} from "y-websocket"
+import {createSharedDOMTransport} from "./domdoc-transport"
+import {SharedDOMHistory} from "./domdoc-history"
 import {$, cloneWithoutEditorMarkers, createInertScript, isComment, isDocument, isEditorOwnedAttribute, isElement, isText} from "./utility"
 import {printingClass} from "./print-class.js"
 import {documentLayoutMode} from "./document-layout"
@@ -10,7 +10,7 @@ import {affectsAuthoredElementIds, ensureAuthoredElementIds} from "./authored-id
 import {updateDocumentPermalinks} from "./document-permalinks"
 import {SVG_NAMESPACE} from "./graphic"
 import type {EditorStateSnapshot} from "./editor-state"
-import {WidgetDataBindings, stampUndo, widgetDataHistoryTime, widgetDataHistoryGroup, type WidgetDataOptions} from "./widget-data"
+import {WidgetDataBindings, type WidgetDataOptions} from "./widget-data"
 import {authoredDetailsOpen, clearTemporaryDetailsState, editorWidgetLookup, isAuthoredContentEditableMutation,
   hasTemporaryDetailsState, releaseKeyboardInputMode, isAuthoredMutation, isInsideEditorOnlyNode, isHTMLDetailsElement, markTemporaryDetailsState,
   type WidgetLookup} from "./editor-artifacts"
@@ -19,23 +19,21 @@ import {
   INTERNAL_NODE_KIND, INTERNAL_NAMESPACE, INTERNAL_QUALIFIED_NAME, INTERNAL_MINIMUM_REPAIR,
   INTERNAL_USER_ATTRIBUTE_PREFIX, INTERNAL_NAMESPACED_ATTRIBUTE_PREFIX, COMMENT_NODE_NAME,
   COMMENT_NODE_KIND, PROCESSING_INSTRUCTION_NODE_KIND, PROCESSING_INSTRUCTION_TARGET,
-  decodeSharedDOMAttribute,
+  SHARED_DOCUMENT_KEY, SHARED_DOCUMENT_MAP, SHARED_DOCUMENT_LANGUAGE, decodeSharedDOMAttribute,
+  readSharedDOMScope, readSharedDOMMetadata, sharedDOMElementKind,
 } from "./domdoc-codec"
 
 const INITIALIZED_KEY = "initialized"
 const HEAD_INITIALIZED_KEY = "head-initialized"
 const LANGUAGE_INITIALIZED_KEY = "language-initialized"
 const ROOT_INITIALIZED_KEY = "root-attributes-initialized"
-const SHARED_DOCUMENT_KEY = "document"
-const historySelection = Symbol("history-selection")
 const presenceEditWindow = 2000
 
-type HistorySelection = {before: RelativeSelection | null, after: RelativeSelection | null}
+const isSharedMap = (value: unknown): value is Y.Map<any> => value instanceof Y.Map
 
 /** The elected mirror for a document. Older snapshots used top-level types. */
 export function sharedDOMBody(doc: Y.Doc): Y.XmlElement {
-  const mirror = doc.getMap("domeditor").get(SHARED_DOCUMENT_KEY)
-  return mirror instanceof Y.Map ? mirror.get("body") : doc.getXmlElement("body")
+  return readSharedDOMScope(doc, "body", isSharedMap)
 }
 
 const presenceColors = [
@@ -187,8 +185,7 @@ export class SharedDOMDoc {
   readonly #metadata: Y.Map<unknown>
   readonly #documentAuthors: Y.Map<unknown> | null
   readonly #presenceEdits = new Map<number, {lastChange: number | undefined, receivedAt?: number}>()
-  #undoManager: Y.UndoManager
-  readonly #capturedChanges = new Map<string, Y.UndoManager>()
+  readonly #history: SharedDOMHistory
   readonly #observer: MutationObserver
   readonly #domOrigin = {source: "domeditor-dom"}
   readonly #initialOrigin = {source: "domeditor-initial"}
@@ -208,23 +205,9 @@ export class SharedDOMDoc {
   #domSyncPauseDepth = 0
   #wasObservingBeforePause = false
   #hasQueuedYChanges = false
-  #activeDOMPreview: DOMChangePreview | null = null
-  #renderedDoc: Y.Doc | null = null
-  #renderedDocBinding: SharedDOMDoc | null = null
-  readonly #renderedDocObservers = new Set<(doc: Y.Doc) => void>()
   #observedTemplates = new Set<DocumentFragment>()
   #awaitingInitialSync = false
   #receivingLiveUpdate = false
-  #undoGroupDepth = 0
-  #undoGroupTimeout = 0
-  #undoGroup: object | undefined
-  readonly #unobserveDataHistory: () => void
-  readonly #unobserveDataHistoryState: () => void
-  readonly #historyStateObservers = new Set<() => void>()
-  readonly #historySelectionObservers = new Set<() => void>()
-  #pendingHistorySelection: HistorySelection | undefined
-  #restoredHistorySelection: RelativeSelection | null | undefined
-  #historyStateQueued = false
   readonly #documentPermalinks: boolean
   readonly #ensureAuthoredIds: boolean
   readonly #beforeSyncFromDOM?: (local: boolean, records?: readonly MutationRecord[]) => void
@@ -250,14 +233,14 @@ export class SharedDOMDoc {
     this.#ensureAuthoredIds = options.ensureAuthoredIds ?? false
     this.#document = this.root.ownerDocument
     this.doc = options.ydoc ?? new Y.Doc()
-    this.#metadata = this.doc.getMap("domeditor")
+    this.#metadata = this.doc.getMap(SHARED_DOCUMENT_MAP)
     this.#documentAuthors = previewSource ? null : this.doc.getMap("document-change-authors")
     const mirror = this.#metadata.get(SHARED_DOCUMENT_KEY)
     this.#body = sharedDOMBody(this.doc)
     this.#headRoot = this.root === this.#document.body ? this.#document.head : null
-    this.#documentHead = this.#headRoot ? mirror instanceof Y.Map ? mirror.get("head") : this.doc.getXmlElement("document-head") : null
-    this.#documentAttributes = this.#headRoot ? mirror instanceof Y.Map ? mirror.get("attributes") : this.doc.getXmlElement("document-attributes") : null
-    this.#headMetadata = mirror instanceof Y.Map ? mirror.get("metadata") : this.doc.getMap("head")
+    this.#documentHead = this.#headRoot ? readSharedDOMScope(this.doc, "head", isSharedMap) : null
+    this.#documentAttributes = this.#headRoot ? readSharedDOMScope(this.doc, "attributes", isSharedMap) : null
+    this.#headMetadata = readSharedDOMMetadata(this.doc, isSharedMap)
     if(this.#documentAttributes) {
       const html = this.#document.documentElement
       html.id = this.#documentAttributes.getAttribute("id") || html.id || `ww${crypto.randomUUID()}`
@@ -294,13 +277,22 @@ export class SharedDOMDoc {
       this.#writeYToDOM()
     }
 
-    this.#undoManager = new Y.UndoManager(this.#undoScopes(), {
-      trackedOrigins: new Set([this.#domOrigin]),
+    this.#history = new SharedDOMHistory(this.doc, this.#domOrigin, this.widgetData, {
+      scopes: () => this.#documentScopes(),
+      sync: origin => this.syncFromDOM(origin),
+      commitPendingChanges: () => this.#commitPendingDOMChanges(),
+      transact: (change, origin) => this.#transactDOMChange(change, origin),
+      selection: () => this.#relativeSelection,
+      restoreSelection: selection => this.#restoreHistorySelection(selection),
+      isObserving: () => this.#isObserving,
+      isPaused: () => this.#domSyncPauseDepth > 0,
+      startObserving: () => this.startObserve(),
+      stopObserving: () => this.stopObserve(),
+      pauseSync: () => this.pauseDOMSync(),
+      resumeSync: () => this.resumeDOMSync(),
+      renderSource: () => this.#writeYToDOM(),
+      openReview: doc => this.#openReview(doc),
     })
-    stampUndo(this.#undoManager, () => this.#undoGroup, this.#clearRedo, this.#queueHistoryState)
-    this.#trackHistorySelections()
-    this.#unobserveDataHistory = this.widgetData.observeHistory(this.#clearRedo)
-    this.#unobserveDataHistoryState = this.widgetData.observeHistoryState(this.#queueHistoryState)
 
     const DocumentMutationObserver = this.#document.defaultView?.MutationObserver ?? MutationObserver
     this.#observer = new DocumentMutationObserver(this.#handleDOMChanges)
@@ -316,35 +308,19 @@ export class SharedDOMDoc {
     this.setUser(defaultUser)
 
     if(this.serverUrl && this.sessionId) {
-      this.provider = new WebsocketProvider(this.serverUrl, this.sessionId, this.doc as any, {
-        awareness: this.awareness,
-        params: options.connectionParams,
-        // Wait for the room's first snapshot before proposing an initial tree.
-        // BroadcastChannel sync does not establish that server boundary.
-        disableBc: true,
-        connect: false,
+      this.provider = createSharedDOMTransport(this.serverUrl, this.sessionId, this.doc, this.awareness, options.connectionParams, {
+        flushLocalChanges: () => this.#commitPendingDOMChanges(),
+        receivingLiveUpdate: receiving => { this.#receivingLiveUpdate = receiving },
+        disconnected: () => this.#presenceEdits.clear(),
+        synced: synced => {
+          if(!synced || !this.#awaitingInitialSync) return
+          this.#awaitingInitialSync = false
+          this.#initializeSharedDOM()
+          this.#observer.takeRecords()
+          this.syncFromDOM(this.#initialOrigin)
+        },
       })
-      // Commit queued local DOM edits in their own transaction before a
-      // remote update opens one; otherwise they would carry the provider's
-      // origin, which the provider never broadcasts.
-      const handleSyncMessage = this.provider.messageHandlers[messageSync]
-      this.provider.messageHandlers[messageSync] = (...args) => {
-        this.#commitPendingDOMChanges()
-        this.#receivingLiveUpdate = args[3] && peekVarUint(args[1]) === messageYjsUpdate
-        try { handleSyncMessage(...args) }
-        finally { this.#receivingLiveUpdate = false }
-      }
       this.awareness.on("change", this.#trackPresenceEdits)
-      this.provider.on("status", ({status}: {status: string}) => {
-        if(status === "disconnected") this.#presenceEdits.clear()
-      })
-      this.provider.on("sync", (synced: boolean) => {
-        if(!synced || !this.#awaitingInitialSync) return
-        this.#awaitingInitialSync = false
-        this.#initializeSharedDOM()
-        this.#observer.takeRecords()
-        this.syncFromDOM(this.#initialOrigin)
-      })
       if(options.connect ?? true) this.provider.connect()
     }
   }
@@ -419,13 +395,7 @@ export class SharedDOMDoc {
       this.#documentAttributes!.observeDeep(this.#handleYChanges)
       this.#headMetadata.observe(this.#handleHeadMetadataChange)
     }
-    if(this.#undoManager) {
-      this.#undoManager.destroy()
-      this.#undoManager = new Y.UndoManager(this.#undoScopes(), {trackedOrigins: new Set([this.#domOrigin])})
-      stampUndo(this.#undoManager, () => this.#undoGroup, this.#clearRedo, this.#queueHistoryState)
-      this.#trackHistorySelections()
-      this.#queueHistoryState()
-    }
+    this.#history?.resetUndoScopes()
   }
 
   readonly #handleMirrorChange = () => {
@@ -626,7 +596,7 @@ export class SharedDOMDoc {
   }
 
   isDocumentTransaction(transaction: Y.Transaction) {
-    return this.#undoScopes().some(scope => transaction.changedParentTypes.has(scope as Y.AbstractType<any>))
+    return this.#documentScopes().some(scope => transaction.changedParentTypes.has(scope as Y.AbstractType<any>))
   }
 
   readonly #trackPresenceEdits = (
@@ -693,7 +663,7 @@ export class SharedDOMDoc {
     this.doc.transact(transaction => {
       change()
       if(!this.#documentAuthors || origin === this.#initialOrigin || origin === this.#remoteReactionOrigin) return
-      const scopes = this.#undoScopes()
+      const scopes = this.#documentScopes()
       for(const type of transaction.changed.keys()) {
         let current: Y.AbstractType<any> | null = type
         while(current) {
@@ -906,10 +876,8 @@ export class SharedDOMDoc {
       (selection.focusNode === this.root || this.root.contains(selection.focusNode))) {
       this.updateLocalSelection(selection)
     }
-    if(this.#pendingHistorySelection) {
-      this.#pendingHistorySelection.after = this.#relativeSelection
-      this.#pendingHistorySelection = undefined
-    }
+    // Initial mirror rendering can reconcile DOM reactions before history exists.
+    this.#history?.finishSelectionCapture()
   }
 
   /** Explicit authoring of the default disclosure state, separate from native toggling. */
@@ -1016,7 +984,7 @@ export class SharedDOMDoc {
 
   #reconcileDocumentAttributes() {
     const language = this.#document.documentElement.getAttribute("lang") ?? ""
-    if(this.#headMetadata.get("language") !== language) this.#headMetadata.set("language", language)
+    if(this.#headMetadata.get(SHARED_DOCUMENT_LANGUAGE) !== language) this.#headMetadata.set(SHARED_DOCUMENT_LANGUAGE, language)
     this.#copyDOMAttributesToY(this.#document.documentElement, this.#documentAttributes!, ["lang"])
   }
 
@@ -1130,166 +1098,40 @@ export class SharedDOMDoc {
     return this.#createDOMNode(node, false)
   }
 
-  stopCapturing() {
-    this.#undoManager.stopCapturing()
-    this.widgetData.stopCapturing()
-  }
+  stopCapturing() { this.#history.stopCapturing() }
 
-  /** Keep an interactive DOM edit in one undo item even when the pointer
-   * pauses longer than the normal typing capture window. Observation and
-   * remote synchronization remain active throughout the interaction. */
-  beginUndoGroup() {
-    this.syncFromDOM()
-    // Overlapping groups (an asynchronous widget action during a drag) end in
-    // any order; only the outermost one restores the capture window.
-    if(this.#undoGroupDepth++ === 0) {
-      this.stopCapturing()
-      this.#undoGroupTimeout = this.#undoManager.captureTimeout
-      this.#undoManager.captureTimeout = Infinity
-      this.#undoGroup = {}
-      this.widgetData.startUndoGroup(this.#undoGroup)
-    }
-    let ended = false
-    return () => {
-      if(ended) return
-      ended = true
-      try {
-        this.syncFromDOM()
-        // Commands can restore their selection after their last DOM mutation
-        // has already been synchronized. Redo needs that final selection.
-        const item = this.#undoManager.undoStack.at(-1)
-        const selection = item?.meta.get(historySelection) as HistorySelection | undefined
-        if(selection && item?.meta.get(widgetDataHistoryGroup) === this.#undoGroup) selection.after = this.#relativeSelection
-      }
-      finally {
-        if(--this.#undoGroupDepth === 0) {
-          this.#undoManager.captureTimeout = this.#undoGroupTimeout
-          this.widgetData.endUndoGroup()
-          this.#undoGroup = undefined
-          this.stopCapturing()
-        }
-      }
-    }
-  }
+  /** Keep an interactive edit in one history item through a pause. */
+  beginUndoGroup() { return this.#history.beginUndoGroup() }
 
-  /** Captures one DOM mutation as an isolated Yjs change. Unlike the normal
-   * local undo stack, the returned change can be undone later without
-   * rewinding unrelated edits that happened after it. */
+  /** Capture one isolated edit that can be selectively undone later. */
   captureDOMChange<T>(changeId: string, change: () => T) {
-    if(this.#capturedChanges.has(changeId)) {
-      throw new Error(`A captured change with id '${changeId}' already exists`)
-    }
-    const origin = {source: "domeditor-captured-change", changeId}
-    const undoManager = new Y.UndoManager(this.#undoScopes(), {
-      trackedOrigins: new Set([origin]),
-      captureTimeout: 0,
-    })
-    const wasObserving = this.#isObserving
-    if(this.#domSyncPauseDepth > 0) {
-      undoManager.destroy()
-      throw new Error("Cannot capture a DOM change while DOM synchronization is paused")
-    }
-    // Earlier edits are not part of the captured change.
-    this.#commitPendingDOMChanges()
-    this.stopObserve()
-    try {
-      const result = change()
-      this.syncFromDOM(origin)
-      undoManager.stopCapturing()
-      this.#capturedChanges.set(changeId, undoManager)
-      return result
-    }
-    catch(error) {
-      try {
-        this.#writeYToDOM()
-      }
-      finally {
-        undoManager.destroy()
-      }
-      throw error
-    }
-    finally {
-      if(wasObserving) this.startObserve()
-    }
+    return this.#history.captureDOMChange(changeId, change)
   }
 
-  /** The displayed tree can temporarily be a private review branch. */
+  /** The displayed Yjs tree can temporarily be a private review branch. */
   observeRenderedDoc(listener: (doc: Y.Doc) => void) {
-    this.#renderedDocObservers.add(listener)
-    listener(this.#renderedDoc ?? this.doc)
-    return () => { this.#renderedDocObservers.delete(listener) }
+    return this.#history.observeRenderedDoc(listener)
   }
 
-  /** Renders a private CRDT branch into the authored DOM. Remote updates keep
-   * accumulating in the source document and are merged with the branch only
-   * if the caller accepts it. */
-  beginDOMPreview(): DOMChangePreview {
-    if(this.#activeDOMPreview || this.#domSyncPauseDepth > 0) {
-      throw new Error("Another temporary DOM rendering is already active")
-    }
+  /** Render a private review branch in the live DOM. */
+  beginDOMPreview(): DOMChangePreview { return this.#history.beginDOMPreview() }
 
-    this.syncFromDOM()
-    const wasObserving = this.#isObserving
-    const sourceStateVector = Y.encodeStateVector(this.doc)
-    const previewYDoc = new Y.Doc()
-    Y.applyUpdate(previewYDoc, Y.encodeStateAsUpdate(this.doc))
-    this.pauseDOMSync()
-
-    let previewDoc: SharedDOMDoc
-    try {
-      const user = this.awareness.getLocalState()?.user
-      previewDoc = new SharedDOMDoc(undefined, undefined, this.ignoreAttrs, this.ignoreClasses, {
-        documentPermalinks: this.#documentPermalinks,
-        ensureAuthoredIds: this.#ensureAuthoredIds,
-        isWidget: this.#isWidget,
-        root: this.root,
-        ydoc: previewYDoc,
-        ...(user && typeof user === "object" ? {user: user as CollaborationUser} : {}),
-      }, this)
+  #openReview(doc: Y.Doc) {
+    const user = this.awareness.getLocalState()?.user
+    const branch = new SharedDOMDoc(undefined, undefined, this.ignoreAttrs, this.ignoreClasses, {
+      documentPermalinks: this.#documentPermalinks,
+      ensureAuthoredIds: this.#ensureAuthoredIds,
+      isWidget: this.#isWidget,
+      root: this.root,
+      ydoc: doc,
+      ...(user && typeof user === "object" ? {user: user as CollaborationUser} : {}),
+    }, this)
+    return {
+      sync: () => branch.syncFromDOM(),
+      flush: () => branch.flushDOMChanges(),
+      adoptNodePairs: () => this.#reuseDOMNodePairs(branch),
+      destroy: () => branch.destroy(),
     }
-    catch(error) {
-      previewYDoc.destroy()
-      this.resumeDOMSync()
-      if(!wasObserving) this.stopObserve()
-      throw error
-    }
-
-    let active = true
-    const finish = () => {
-      if(!active) return false
-      active = false
-      previewDoc.destroy()
-      this.#activeDOMPreview = null
-      this.#renderedDocBinding = null
-      this.resumeDOMSync()
-      if(!wasObserving) this.stopObserve()
-      this.#renderedDoc = null
-      this.#renderedDocObservers.forEach(listener => listener(this.doc))
-      return true
-    }
-    const preview: DOMChangePreview = {
-      get active() {
-        return active
-      },
-      accept: changeId => {
-        if(!active) return false
-        if(this.#capturedChanges.has(changeId)) {
-          throw new Error(`A captured change with id '${changeId}' already exists`)
-        }
-        previewDoc.syncFromDOM()
-        const update = Y.encodeStateAsUpdate(previewDoc.doc, sourceStateVector)
-        this.#applyCapturedUpdate(changeId, update)
-        this.#reuseDOMNodePairs(previewDoc)
-        finish()
-        return true
-      },
-      reject: finish,
-    }
-    this.#activeDOMPreview = preview
-    this.#renderedDoc = previewDoc.doc
-    this.#renderedDocBinding = previewDoc
-    this.#renderedDocObservers.forEach(listener => listener(previewDoc.doc))
-    return preview
   }
 
   /** Pair matching CRDT types across a branch without reconstructing live
@@ -1313,143 +1155,30 @@ export class SharedDOMDoc {
     if(source.#documentHead) visit(source.#documentHead)
   }
 
-  #applyCapturedUpdate(changeId: string, update: Uint8Array) {
-    if(this.#capturedChanges.has(changeId)) {
-      throw new Error(`A captured change with id '${changeId}' already exists`)
-    }
-    const origin = {source: "domeditor-captured-update", changeId}
-    const undoManager = new Y.UndoManager(this.#undoScopes(), {
-      trackedOrigins: new Set([origin]),
-      captureTimeout: 0,
-    })
-    try {
-      this.#transactDOMChange(() => Y.applyUpdate(this.doc, update, origin), origin)
-      undoManager.stopCapturing()
-      this.#capturedChanges.set(changeId, undoManager)
-    }
-    catch(error) {
-      undoManager.destroy()
-      throw error
-    }
-  }
+  hasCapturedChange(changeId: string) { return this.#history.hasCapturedChange(changeId) }
 
-  hasCapturedChange(changeId: string) {
-    return this.#capturedChanges.has(changeId)
-  }
+  /** Selectively undo one captured edit and preserve unrelated later edits. */
+  undoCapturedChange(changeId: string) { return this.#history.undoCapturedChange(changeId) }
 
-  /** Selectively undoes one captured change, preserving later local and
-   * remote Yjs transactions. A captured change can be undone only once. */
-  undoCapturedChange(changeId: string) {
-    const undoManager = this.#capturedChanges.get(changeId)
-    if(!undoManager) return false
-    this.#commitPendingDOMChanges()
-    undoManager.undo()
-    undoManager.destroy()
-    this.#capturedChanges.delete(changeId)
+  get canUndo() { return this.#history.canUndo }
+  get canRedo() { return this.#history.canRedo }
+
+  observeHistoryState(callback: () => void) { return this.#history.observeHistoryState(callback) }
+  observeHistorySelection(callback: () => void) { return this.#history.observeHistorySelection(callback) }
+
+  undo() { this.#history.undo() }
+  redo() { this.#history.redo() }
+
+  #restoreHistorySelection(selection: RelativeSelection) {
+    if(!this.#domSelection(selection)) return false
+    this.#relativeSelection = selection
+    this.awareness.setLocalStateField("selection", selection)
+    this.writeSelection()
     return true
   }
 
-  get canUndo() { return this.#undoManager.canUndo() || Boolean(this.widgetData.history("undo")) }
-
-  get canRedo() { return this.#undoManager.canRedo() || Boolean(this.widgetData.history("redo")) }
-
-  observeHistoryState(callback: () => void) {
-    this.#historyStateObservers.add(callback)
-    return () => { this.#historyStateObservers.delete(callback) }
-  }
-
-  /** Local history restoration only; remote edits must not reveal a selection. */
-  observeHistorySelection(callback: () => void) {
-    this.#historySelectionObservers.add(callback)
-    return () => { this.#historySelectionObservers.delete(callback) }
-  }
-
-  #trackHistorySelections() {
-    const manager = this.#undoManager
-    const capture = ({stackItem}: {stackItem: {meta: Map<unknown, unknown>}}) => {
-      if(manager.undoing || manager.redoing) {
-        const stored = manager.currStackItem?.meta.get(historySelection)
-        if(stored) stackItem.meta.set(historySelection, stored)
-        return
-      }
-      let stored = stackItem.meta.get(historySelection) as HistorySelection | undefined
-      if(!stored) {
-        stored = {before: this.#relativeSelection, after: null}
-        stackItem.meta.set(historySelection, stored)
-      }
-      this.#pendingHistorySelection = stored
-    }
-    manager.on("stack-item-added", capture)
-    manager.on("stack-item-updated", capture)
-    manager.on("stack-item-popped", ({stackItem, type}) => {
-      const stored = stackItem.meta.get(historySelection) as HistorySelection | undefined
-      this.#restoredHistorySelection = stored?.[type === "undo" ? "before" : "after"]
-    })
-  }
-
-  readonly #queueHistoryState = () => {
-    if(this.#historyStateQueued || !this.#historyStateObservers.size) return
-    this.#historyStateQueued = true
-    queueMicrotask(() => {
-      this.#historyStateQueued = false
-      this.#historyStateObservers.forEach(callback => callback())
-    })
-  }
-
-  undo() {
-    this.#commitPendingDOMChanges()
-    this.#applyHistory("undo")
-  }
-
-  redo() {
-    this.#commitPendingDOMChanges()
-    this.#applyHistory("redo")
-  }
-
-  readonly #clearRedo = () => {
-    this.#undoManager.clear(false, true)
-    this.widgetData.clearRedo()
-  }
-
-  #applyHistory(kind: "undo" | "redo") {
-    this.#restoredHistorySelection = undefined
-    const latest = this.#historyManager(kind)
-    const stack = (manager: Y.UndoManager) => kind === "undo" ? manager.undoStack : manager.redoStack
-    const group = stack(latest).at(-1)?.meta.get(widgetDataHistoryGroup)
-    if(!group) latest[kind]()
-    else {
-      // Data must be undone before DOM edits can remove its binding; redo the
-      // DOM first so restored widgets are present when data is rendered.
-      const data = this.widgetData.historyManagers(kind)
-      const managers = kind === "undo" ? [...data, this.#undoManager] : [this.#undoManager, ...data]
-      for(const manager of new Set(managers)) {
-        if(stack(manager).at(-1)?.meta.get(widgetDataHistoryGroup) === group) manager[kind]()
-      }
-    }
-    const selection = this.#restoredHistorySelection
-    if(selection && this.#domSelection(selection)) {
-      this.#relativeSelection = selection
-      this.awareness.setLocalStateField("selection", selection)
-      this.writeSelection()
-      this.#historySelectionObservers.forEach(callback => callback())
-    }
-  }
-
-  #historyManager(kind: "undo" | "redo") {
-    const data = this.widgetData.history(kind)
-    const stack = kind === "undo" ? this.#undoManager.undoStack : this.#undoManager.redoStack
-    const dataStack = data && (kind === "undo" ? data.undoStack : data.redoStack)
-    return data && Number(dataStack?.at(-1)?.meta.get(widgetDataHistoryTime) ?? 0) > Number(stack.at(-1)?.meta.get(widgetDataHistoryTime) ?? 0)
-      ? data : this.#undoManager
-  }
-
   destroy() {
-    this.#activeDOMPreview?.reject()
-    this.#renderedDocObservers.clear()
-    this.#unobserveDataHistory()
-    this.#unobserveDataHistoryState()
-    this.#historyStateObservers.clear()
-    this.#historySelectionObservers.clear()
+    this.#history.detachObservers()
     this.#minimumRepairs.clear()
     this.stopObserve()
     if(this.#ownsWidgetData) this.widgetData.destroy()
@@ -1461,9 +1190,7 @@ export class SharedDOMDoc {
     this.#documentHead?.unobserveDeep(this.#handleYChanges)
     this.#documentAttributes?.unobserveDeep(this.#handleYChanges)
     if(this.#headRoot) this.#headMetadata.unobserve(this.#handleHeadMetadataChange)
-    this.#undoManager.destroy()
-    this.#capturedChanges.forEach(undoManager => undoManager.destroy())
-    this.#capturedChanges.clear()
+    this.#history.destroy()
     this.provider?.destroy()
     this.doc.destroy()
   }
@@ -1484,8 +1211,7 @@ export class SharedDOMDoc {
 
   /** Flush only queued native mutations before a message references the DOM. */
   flushDOMChanges() {
-    if(this.#renderedDocBinding) this.#renderedDocBinding.flushDOMChanges()
-    else this.#commitPendingDOMChanges()
+    this.#history.flushDOMChanges()
   }
 
   /** Fallback for transactions started elsewhere: joining keeps concurrent
@@ -1542,7 +1268,7 @@ export class SharedDOMDoc {
         }
       }
       if(this.#headRoot) {
-        const language = this.#headMetadata.get("language")
+        const language = this.#headMetadata.get(SHARED_DOCUMENT_LANGUAGE)
         const html = this.#document.documentElement
         if(typeof language === "string" && language) {
           if(html.getAttribute("lang") !== language) html.setAttribute("lang", language)
@@ -1725,7 +1451,7 @@ export class SharedDOMDoc {
     return false
   }
 
-  #undoScopes() {
+  #documentScopes() {
     return this.#documentHead
       ? [this.#body, this.#documentHead, this.#headMetadata, this.#documentAttributes!]
       : [this.#body]
@@ -1738,11 +1464,11 @@ export class SharedDOMDoc {
   #isProcessingInstruction(node: Node): node is ProcessingInstruction { return node.nodeType === 7 }
 
   #isYComment(node: YXmlNode): node is Y.XmlElement {
-    return node instanceof Y.XmlElement && node.getAttribute(INTERNAL_NODE_KIND) === COMMENT_NODE_KIND
+    return node instanceof Y.XmlElement && sharedDOMElementKind(node) === COMMENT_NODE_KIND
   }
 
   #isYProcessingInstruction(node: YXmlNode): node is Y.XmlElement {
-    return node instanceof Y.XmlElement && node.getAttribute(INTERNAL_NODE_KIND) === PROCESSING_INSTRUCTION_NODE_KIND
+    return node instanceof Y.XmlElement && sharedDOMElementKind(node) === PROCESSING_INSTRUCTION_NODE_KIND
   }
 
   #isCompatiblePair(domNode: Node, yNode: YXmlNode) {

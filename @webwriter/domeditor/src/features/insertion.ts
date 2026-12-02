@@ -6,6 +6,7 @@ import {isMediaType, mediaDefaultHTML} from "../media"
 import {createTable} from "../table"
 import {localizeSnippet} from "../packages"
 import {getDocumentRoot, isDocumentRoot} from "../document-template"
+import {remapPastedAuthoredIds} from "../authored-identities"
 
 type CustomHighlightRegistry = {
   delete(name: string): void
@@ -472,6 +473,7 @@ export class InsertionFeature extends EditorFeature {
   insertCommandFragment(fragment: DocumentFragment, range: Range, item?: InsertionMenuItem, emptyTextBlock?: Element | null) {
     const nodes = Array.from(fragment.childNodes)
     if(!nodes.length || !this.editor.features.manipulation.allowsInsertionAt(nodes, range.startContainer)) return false
+    remapPastedAuthoredIds(fragment, document, undefined, this.editor.features.widget.isWidget)
     range.deleteContents()
     if(item?.tag && !item.html && !item.htmlUrl) {
       $.move(range.startContainer, range.startOffset)
@@ -499,14 +501,7 @@ export class InsertionFeature extends EditorFeature {
       $.move(last.firstElementChild)
     }
     else if(isElement(last) && last.matches("table")) {
-      while(last.isConnected && last.parentElement && !this.editor.schema.isContentValid(last.parentElement)) {
-        const parent = last.parentElement
-        $.selectElement(last)
-        this.editor.features.manipulation.lift()
-        if(last.parentElement === parent) break
-      }
-      const cell = last.querySelector<HTMLTableCellElement>("td, th")
-      cell ? this.editor.features.table.selectCells(cell) : $.selectElement(last)
+      this.editor.features.table.finishTableInsertion(last)
     }
     else if(isElement(last) && last.localName === "math") {
       $.move(last, 0)
@@ -521,7 +516,7 @@ export class InsertionFeature extends EditorFeature {
     else if(last.parentNode) {
       $.move(last.parentNode, Array.from(last.parentNode.childNodes).indexOf(last as ChildNode) + 1)
     }
-    if(isElement(last) && last.isConnected && last.matches("table, svg, math")) {
+    if(isElement(last) && last.isConnected && last.matches("svg, math")) {
       this.editor.postSelectionPath(true)
     }
     return true

@@ -57,4 +57,53 @@ describe("media search dialog", () => {
     dialog.shadowRoot!.querySelector<HTMLButtonElement>(".close")!.click()
     await expect(chosen).resolves.toBeNull()
   })
+
+  it("settles a superseded open even when the dialog has not rendered again", async () => {
+    const dialog = await mount()
+    const first = dialog.open("image", "forest")
+    const fetch = dialog.fetch = vi.fn().mockResolvedValue(page(["a"], 1))
+    const next = dialog.open("audio", "rain")
+
+    await expect(first).resolves.toBeNull()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const request = new URL(fetch.mock.calls[0][0])
+    expect(request.pathname).toBe("/v1/audio/")
+    expect(request.searchParams.get("q")).toBe("rain")
+    dialog.shadowRoot!.querySelector("dialog")!.close()
+    await expect(next).resolves.toBeNull()
+  })
+
+  it("cancels a pending open when detached before rendering", async () => {
+    const dialog = await mount()
+    const fetch = dialog.fetch = vi.fn()
+    const chosen = dialog.open("image", "forest")
+    dialog.remove()
+
+    await expect(chosen).resolves.toBeNull()
+    await dialog.updateComplete
+    expect(dialog.shadowRoot!.querySelector("dialog")!.open).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("aborts an in-flight search and ignores its response when reopened", async () => {
+    const dialog = await mount()
+    let finishFirst!: (response: Response) => void
+    const fetch = dialog.fetch = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
+      .mockResolvedValueOnce(page(["new"], 1))
+    const first = dialog.open("image", "forest")
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const firstSignal: AbortSignal = fetch.mock.calls[0][1].signal
+
+    const next = dialog.open("image", "river")
+
+    await expect(first).resolves.toBeNull()
+    expect(firstSignal.aborted).toBe(true)
+    const root = dialog.shadowRoot!
+    await vi.waitFor(() => expect(root.querySelector(".result")?.textContent).toContain("Leaf new"))
+    finishFirst(page(["old"], 1))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(root.querySelector(".result")?.textContent).toContain("Leaf new")
+    dialog.close()
+    await expect(next).resolves.toBeNull()
+  })
 })

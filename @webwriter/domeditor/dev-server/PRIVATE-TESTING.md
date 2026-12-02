@@ -64,10 +64,8 @@ the built static frontend and a read-only certificate mount; it never mounts the
 data volume. A new volume receives the image's owner-only data-directory
 permissions automatically. The Docker build context excludes local environment
 files, credentials, development data, dependencies, and build output. No secrets
-are build arguments. This package has no npm lockfile; builds resolve its declared
-dependency ranges, so keep previously working images when rolling out updates.
-The image installer uses `--legacy-peer-deps` to preserve the declared esbuild
-version despite Vite's newer optional peer range, matching the existing workspace.
+are build arguments. Both images resolve dependencies from the repository's
+frozen Bun workspace lockfile, including local WebWriter packages.
 
 ### Updates, certificates, and storage
 
@@ -137,8 +135,7 @@ The following sections describe running the same setup without Docker Compose.
 ## Prepare a dedicated host
 
 Use a separate VM or container host with no personal development data or
-credentials. Install Node.js with `process.loadEnvFile` support (Node 22+), npm,
-and nginx. Run Node as an unprivileged
+credentials. Install an up-to-date Node.js 22 release, Bun, and nginx. Run Node as an unprivileged
 service user. This is a single-instance deployment: collaboration and live
 sessions use process-local state.
 
@@ -166,7 +163,7 @@ mandatory.
 
 ## Build and start
 
-From the checkout, as the service user:
+From the repository root, as the service user:
 
 ```sh
 export VITE_APP_ORIGIN=https://authors.vpn.example
@@ -174,7 +171,8 @@ export VITE_EDITOR_ORIGIN=https://content.vpn.example
 export WEBWRITER_DEV_HOST=127.0.0.1
 export WEBWRITER_DEV_PORT=1234
 export WEBWRITER_DEV_DATA_DIR=/srv/webwriter-private/data
-npm install --legacy-peer-deps
+bun install --frozen-lockfile
+cd @webwriter/domeditor
 npm run build
 npm run start:private
 ```

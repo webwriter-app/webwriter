@@ -5062,6 +5062,26 @@ describe("paste()", () => {
     await editor.features.manipulation.paste()
     expectBodyToBe("<p>hello world</p>")
   })
+  it.each(["move selection", "replace target", "disable and re-enable"])("discards a delayed clipboard read after %s", async change => {
+    document.body.innerHTML = "<p>First</p><p>Second</p>"
+    const [first, second] = Array.from(document.body.querySelectorAll("p"))
+    $.move(first.firstChild!, 1)
+    let resolve!: (items: ClipboardItem[]) => void
+    vi.spyOn(navigator.clipboard, "read").mockImplementation(() => new Promise(complete => { resolve = complete }))
+    try {
+      const pending = editor.features.manipulation.paste()
+      if(change === "move selection") $.move(second.firstChild!, 1)
+      if(change === "replace target") first.replaceWith(first.cloneNode(true))
+      if(change === "disable and re-enable") {
+        editor.features.manipulation.disable()
+        editor.features.manipulation.enable()
+      }
+      resolve([new ClipboardItem({"text/plain": "Clipboard"})])
+      expect(await pending).toBe(false)
+      expectBodyToBe("<p>First</p><p>Second</p>")
+    }
+    finally { vi.mocked(navigator.clipboard.read).mockRestore() }
+  })
   it("replaces the selected element with clipboard content", async () => {
     await navigator.clipboard.write([new ClipboardItem({
       "text/plain": "new",

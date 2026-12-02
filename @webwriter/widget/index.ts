@@ -1,4 +1,7 @@
 import type {LocalizedText} from "./options"
+import {isDataBlock, isDataBlockType, isScopedWidgetDataBlock, scopedWidgetDataBlock} from "./widget-data-block.js"
+
+export {isDataBlockType}
 
 export type * from "./options"
 export {requestMedia} from "./options"
@@ -87,20 +90,6 @@ export function assetURL(url: string | URL, owner: Document = document): string 
     throw new Error(`Asset is unavailable in Offline HTML: ${href}`)
   }
   return embedded
-}
-
-/** MIME type essences browsers execute as classic scripts. */
-const javaScriptMimeTypes = new Set([
-  "application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
-  "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
-  "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
-  "text/x-ecmascript", "text/x-javascript",
-])
-
-/** Whether a script `type` is an inert data block type, such as `application/json`. WebWriter keeps such `<script>` children of a widget as its data containers. */
-export function isDataBlockType(type: string) {
-  const essence = type.split(";")[0].trim().toLowerCase()
-  return /^[^\s/]+\/[^\s/]+$/.test(essence) && !javaScriptMimeTypes.has(essence)
 }
 
 export type WidgetDataMode = "individual" | "all" | "group" | "local"
@@ -229,15 +218,9 @@ export class WidgetRuntime {
   }
 
   get dataBlock(): HTMLScriptElement | null {
-    const blocks = Array.from(this.host.children).filter((child): child is HTMLScriptElement =>
-      child.namespaceURI === "http://www.w3.org/1999/xhtml" && child.localName === "script"
-      && isDataBlockType((child as HTMLScriptElement).type) && !child.hasAttribute("src"))
-    return blocks.find(block => this.#scoped(block)) ?? blocks[0] ?? null
-  }
-
-  #scoped(block: HTMLScriptElement | null) {
-    return !!block && block.getAttribute("slot") === "data"
-      && ["application/json", "application/xml"].includes(block.type)
+    return scopedWidgetDataBlock(this.host)
+      ?? Array.from(this.host.children).find((child): child is HTMLScriptElement => isDataBlock(child))
+      ?? null
   }
 
   #scope(block: HTMLScriptElement | null) {
@@ -270,7 +253,7 @@ export class WidgetRuntime {
 
   #isDataReady(block: HTMLScriptElement | null) {
     if(!this.host.isConnected) return false
-    if(!this.#scoped(block)) return true
+    if(!isScopedWidgetDataBlock(block)) return true
     const scope = this.#scope(block)
     return block === this.#block && this.#bindingScope === scope
       && (!this.#managed || block === this.#readyBlock && this.#readyScope === scope)
@@ -290,12 +273,12 @@ export class WidgetRuntime {
         this.#error = null
         this.#managed = false
         this.#mode = "local"
-        if(this.#scoped(block)) {
+        if(isScopedWidgetDataBlock(block)) {
           const Request = this.host.ownerDocument.defaultView?.CustomEvent ?? CustomEvent
           // Cancellation acknowledges ownership; an unhandled request means a
           // standalone document using ordinary local authored data.
           const request = new Request("datarequest", {bubbles: true, cancelable: true})
-          if(!block!.dispatchEvent(request)) this.#managed = true
+          if(!block.dispatchEvent(request)) this.#managed = true
         }
         if(!this.#managed) this.#acceptData("local")
       }
@@ -317,7 +300,7 @@ export class WidgetRuntime {
 
   #dataEvent = (event: Event) => {
     const block = this.dataBlock
-    if(!this.host.isConnected || !block || event.target !== block || !this.#scoped(block)) return
+    if(!this.host.isConnected || !block || event.target !== block || !isScopedWidgetDataBlock(block)) return
     if(event.type === "datarelease") {
       this.#block = undefined
       this.#syncData()

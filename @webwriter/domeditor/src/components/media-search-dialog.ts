@@ -8,6 +8,8 @@ const licenseLabels: Record<MediaSearchLicense, string> = {any: "Any open licens
 
 const duration = (seconds?: number) => seconds === undefined ? "" : `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`
 
+type MediaSearchRequest = {resolve: (result: MediaSearchResult | null) => void, opened: boolean}
+
 /**
  * A paginated search for openly licensed media (see media-search.ts). open()
  * resolves with the result the author chose, or null when they close it.
@@ -96,35 +98,57 @@ export class MediaSearchDialog extends LitElement {
   private error = ""
   private selected: MediaSearchResult | null = null
   private searched = false
-  private resolve: ((result: MediaSearchResult | null) => void) | null = null
+  private request: MediaSearchRequest | null = null
   private controller: AbortController | null = null
 
   /** Opens the search for a kind of media, optionally with a first query. */
-  async open(kind: MediaSearchKind = "image", query = ""): Promise<MediaSearchResult | null> {
-    this.resolve?.(null)
+  open(kind: MediaSearchKind = "image", query = ""): Promise<MediaSearchResult | null> {
+    if(!this.isConnected) return Promise.resolve(null)
+    this.request?.resolve(null)
+    this.abortSearch()
+    let resolve!: (result: MediaSearchResult | null) => void
+    let reject!: (error: unknown) => void
+    const result = new Promise<MediaSearchResult | null>((onResolve, onReject) => {
+      resolve = onResolve
+      reject = onReject
+    })
+    const request: MediaSearchRequest = {resolve, opened: false}
+    this.request = request
     this.kind = kind
     this.query = query
     this.page = 1
     this.selected = null
     this.error = ""
-    if(!query) {
-      this.results = []
-      this.searched = false
-    }
-    await this.updateComplete
-    const dialog = this.renderRoot.querySelector("dialog")!
-    if(!dialog.open) dialog.showModal()
-    this.renderRoot.querySelector<HTMLInputElement>("input[type=search]")?.focus()
-    if(query) void this.search()
-    return new Promise(resolve => { this.resolve = resolve })
+    this.results = []
+    this.searched = false
+    void this.updateComplete.then(() => {
+      if(this.request !== request) return
+      const dialog = this.renderRoot.querySelector("dialog")!
+      if(!dialog.open) dialog.showModal()
+      if(this.request !== request) return
+      request.opened = true
+      this.renderRoot.querySelector<HTMLInputElement>("input[type=search]")?.focus()
+      if(this.request === request && query) void this.search()
+    }).catch(error => {
+      if(this.request !== request) return
+      reject(error)
+      this.close()
+    })
+    return result
+  }
+
+  private abortSearch() {
+    this.controller?.abort()
+    this.controller = null
+    this.loading = false
   }
 
   close(result: MediaSearchResult | null = null) {
-    this.controller?.abort()
+    const request = this.request
+    this.request = null
+    this.abortSearch()
     this.renderRoot.querySelector<HTMLDialogElement>("dialog[open]")?.close()
-    const resolve = this.resolve
-    this.resolve = null
-    resolve?.(result)
+    request?.resolve(result)
   }
 
   disconnectedCallback() {
@@ -172,8 +196,9 @@ export class MediaSearchDialog extends LitElement {
   }
 
   private onBackdropClick(event: MouseEvent) {
-    if(event.target !== event.currentTarget) return
-    const bounds = (event.currentTarget as HTMLDialogElement).getBoundingClientRect()
+    const dialog = event.currentTarget as HTMLDialogElement
+    if("closedBy" in dialog || event.target !== dialog) return
+    const bounds = dialog.getBoundingClientRect()
     if(event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) this.close()
   }
 
@@ -206,8 +231,10 @@ export class MediaSearchDialog extends LitElement {
   }
 
   render() {
-    return html`<dialog aria-labelledby="media-search-title" @click=${this.onBackdropClick}
-      @cancel=${(event: Event) => { event.preventDefault(); this.close() }}>
+    return html`<dialog aria-labelledby="media-search-title" closedby="any" @click=${this.onBackdropClick}
+      @close=${(event: Event) => {
+        if(this.request?.opened && !(event.currentTarget as HTMLDialogElement).open) this.close()
+      }}>
       <form @submit=${this.submit}>
         <h2 id="media-search-title">Find media</h2>
         <button class="close" type="button" aria-label="Close" title="Close" @click=${() => this.close()}>×</button>
@@ -215,7 +242,7 @@ export class MediaSearchDialog extends LitElement {
           <div class="kinds" role="group" aria-label="Media type">${mediaSearchKinds.map(kind => html`
             <button type="button" aria-pressed=${String(this.kind === kind)} @click=${() => this.chooseKind(kind)}>
               <span class="icon" aria-hidden="true">${ribbonIcon(kindIcons[kind])}</span>${kindLabels[kind]}</button>`)}</div>
-          <input type="search" aria-label="Search for" placeholder=${`Search ${kindLabels[this.kind].toLowerCase()}…`} enterkeyhint="search"
+          <input type="search" aria-label="Search for" placeholder=${`Search ${kindLabels[this.kind].toLowerCase()}…`} enterkeyhint="search" autofocus
             .value=${this.query} @input=${(event: Event) => { this.query = (event.currentTarget as HTMLInputElement).value }}>
           <select aria-label="License" .value=${this.license}
             @change=${(event: Event) => { this.license = (event.currentTarget as HTMLSelectElement).value as MediaSearchLicense; void this.search(1) }}>

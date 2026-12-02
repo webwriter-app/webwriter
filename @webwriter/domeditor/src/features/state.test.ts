@@ -30,15 +30,20 @@ const aiElementTarget = (editor: DOMEditor, selector: string) => (
 ).elements[0].target
 
 describe("the AI's view of the selection", () => {
-  it("names selected text in the capabilities overview and nothing for a caret", async () => {
-    await withAIEditor("<h2>Heart</h2><p>The heart has four chambers. Special cells start each beat.</p>", editor => {
-      const state = editor.features.state.actions
+  it("includes meaningful selected text in the capabilities overview", async () => {
+    const whitespace = " \n\t "
+    await withAIEditor(`<h2>Heart</h2><p>The heart has four chambers.${whitespace}Special cells start each beat.</p>`, editor => {
+      const capabilities = () => editor.features.state.actions.readAIEditorCapabilities({type: "readAIEditorCapabilities"})
+      const selection = document.getSelection()!
       const text = document.querySelector("p")!.firstChild as Text
       const start = text.data.indexOf("Special")
-      document.getSelection()!.setBaseAndExtent(text, start, text, text.data.length)
-      expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities"})).toMatchObject({selectedText: {text: "Special cells start each beat.", note: expect.stringContaining("read_current_selection")}})
-      document.getSelection()!.collapse(text, 3)
-      expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities"})).not.toHaveProperty("selectedText")
+      selection.setBaseAndExtent(text, start, text, text.data.length)
+      expect(capabilities()).toMatchObject({selectedText: {text: "Special cells start each beat.", note: expect.stringContaining("read_current_selection")}})
+      selection.collapse(text, 3)
+      expect(capabilities()).not.toHaveProperty("selectedText")
+      selection.setBaseAndExtent(text, start - whitespace.length, text, start)
+      expect(selection.toString()).toBe(whitespace)
+      expect(capabilities()).not.toHaveProperty("selectedText")
     })
   })
 })

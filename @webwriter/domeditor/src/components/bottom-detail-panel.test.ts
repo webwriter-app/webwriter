@@ -40,7 +40,11 @@ describe("Bottom detail panel", () => {
     expect(getComputedStyle(root.querySelector(".local-package-icon")!).filter).toBe("grayscale(1)")
     const selected = vi.fn()
     panel.addEventListener("ribbon-button-click", selected)
-    root.querySelector<HTMLButtonElement>(".local-package-item")!.click()
+    const item = root.querySelector<HTMLButtonElement>(".local-package-item")!
+    const pointerDown = new MouseEvent("mousedown", {bubbles: true, cancelable: true})
+    item.dispatchEvent(pointerDown)
+    expect(pointerDown.defaultPrevented).toBe(true)
+    item.click()
     expect(selected).toHaveBeenCalledWith(expect.objectContaining({detail: {label: "local-package-select:@local/demo"}}))
   })
 

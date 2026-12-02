@@ -29,7 +29,8 @@ export function useSettings(host, declarations, options) {
   )
   useHostMembers(host, {options: () => ({...resolveDeclarations(host, host.constructor.options), ...core.editorOptions()})})
   useLayoutEffect(() => {
-    core.defineProperties(host)
+    const restore = core.defineProperties(host)
+    if(restore) return restore
     const names = Object.keys(core.declarations)
     return () => {
       for(const name of names) delete host[name]

@@ -47,6 +47,18 @@ async function open(menu: RibbonMenu, label: string) {
 }
 
 describe("nested ribbon menus", () => {
+  it("clears insertion hover when the active menu row is removed", async () => {
+    const menu = await mount()
+    menu.groups = [{label: "Elements", buttons: [{label: "Paragraph", action: "element:p"}]}]
+    await menu.updateComplete
+    const states: object[] = []
+    menu.addEventListener("insertion-hover-change", event => states.push((event as CustomEvent).detail))
+    menu.shadowRoot!.querySelector('[data-action="element:p"]')!.dispatchEvent(new MouseEvent("mouseenter"))
+    menu.groups = []
+    await menu.updateComplete
+    expect(states).toEqual([{hovered: true, tag: "p"}, {hovered: false}])
+  })
+
   it("opens insertion submenus after a sustained hover and guards against an immediate click", async () => {
     const menu = await mount()
     menu.hoverSubmenus = true

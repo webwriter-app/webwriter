@@ -1,6 +1,10 @@
 import { graphicPresetOptions } from "./shapes";
 export declare const graphicShapeDragType = "application/x-webwriter-graphic-shape";
 export declare const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+type Point = {
+    x: number;
+    y: number;
+};
 type Bounds = {
     x: number;
     y: number;
@@ -744,6 +748,10 @@ export declare function graphicPathGeometry(element: Element): {
  * SVG text/title children, so unfamiliar SVG groups stay untouched. */
 export declare function graphicShapeGeometry(element: Element | null): SVGGraphicsElement | null;
 export declare function graphicShapeType(element: Element | null): GraphicShapeType | null;
+export declare const graphicPolygonPoints: (element: Element) => Point[];
+/** The selectable shape's local fill bounds, including Bézier extrema.
+ * Supported authored primitives also work outside a rendered SVG. */
+export declare function graphicShapeBounds(shape: Element): Bounds | null;
 export declare function graphicShapeForNode(node: Node | null): SVGGraphicsElement | null;
 /** Finds selectable SVG shape roots without counting labeled primitives twice. */
 export declare function graphicShapeRoots(graphic: SVGSVGElement): SVGGraphicsElement[];

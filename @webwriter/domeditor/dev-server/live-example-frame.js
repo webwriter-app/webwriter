@@ -1,7 +1,7 @@
-import {reconcileExampleContent} from "../src/example-content.ts"
+import {previewWidgetDataBlocks, reconcileExampleContent} from "../src/example-content.ts"
 
 // This function is serialized into the sandbox. Keep its dependencies local to it.
-function runLiveExample(importModule, reconcile) {
+function runLiveExample(importModule, reconcile, collectDataBlocks) {
   const preview = document.querySelector("#preview")
   const nonce = document.currentScript.nonce
   let editing = false
@@ -14,15 +14,7 @@ function runLiveExample(importModule, reconcile) {
   let lastData = new Map()
   const dataSelector = 'script[type="application/json" i][slot="data"]:not([src])'
 
-  function dataBlocks() {
-    return new Map([...preview.querySelectorAll(dataSelector)].flatMap((block, index) => {
-      const host = block.parentElement
-      if(!host.localName.includes("-")) return []
-      const scope = host.getAttribute("shared")
-      const key = JSON.stringify([host.localName, host.id || index, scope])
-      return [[key, {block, mode: scope === "group" ? "group" : scope === null ? "individual" : "all"}]]
-    }))
-  }
+  const dataBlocks = () => collectDataBlocks(preview, dataSelector, widget => widget.localName.includes("-"))
 
   function announceData(block, mode) {
     block.dispatchEvent(new CustomEvent("datachange", {bubbles: true, detail: {mode}}))
@@ -52,7 +44,7 @@ function runLiveExample(importModule, reconcile) {
     template.innerHTML = html
     template.content.querySelectorAll("base, embed, fencedframe, frame, iframe, link, meta, object, portal, script")
       .forEach(element => {
-        if(element.matches('script[type="application/json" i][slot="data"]:not([src])')) return
+        if(element.matches(dataSelector)) return
         element.remove()
       })
     const authoredHTML = template.innerHTML
@@ -285,7 +277,7 @@ export function createLiveExampleDocument(library) {
 </head>
 <body>
   <div id="preview"></div>
-  <script nonce="${nonce}">(${runLiveExample.toString()})(url => import(url), ${reconcileExampleContent.toString()})</script>
+  <script nonce="${nonce}">(${runLiveExample.toString()})(url => import(url), ${reconcileExampleContent.toString()}, ${previewWidgetDataBlocks.toString()})</script>
 </body>
 </html>`
 }

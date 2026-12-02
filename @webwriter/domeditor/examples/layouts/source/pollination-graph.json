@@ -1,0 +1,53 @@
+[
+  {
+    "id": "flower-pollinator-start",
+    "node": "start",
+    "text": "startNode",
+    "x": 20,
+    "y": 94,
+    "connections": [
+      {
+        "anchor": 2,
+        "direction": "to",
+        "connectedToId": "flower-pollinator-pollen",
+        "arrowID": "flower-pollinator-arrow-1"
+      }
+    ]
+  },
+  {
+    "id": "flower-pollinator-pollen",
+    "node": "op",
+    "text": "middleNode",
+    "x": 20,
+    "y": 150,
+    "connections": [
+      {
+        "anchor": 0,
+        "direction": "from",
+        "connectedToId": "flower-pollinator-start",
+        "arrowID": "flower-pollinator-arrow-1"
+      },
+      {
+        "anchor": 2,
+        "direction": "to",
+        "connectedToId": "flower-pollinator-end",
+        "arrowID": "flower-pollinator-arrow-2"
+      }
+    ]
+  },
+  {
+    "id": "flower-pollinator-end",
+    "node": "end",
+    "text": "endNode",
+    "x": 20,
+    "y": 206,
+    "connections": [
+      {
+        "anchor": 0,
+        "direction": "from",
+        "connectedToId": "flower-pollinator-pollen",
+        "arrowID": "flower-pollinator-arrow-2"
+      }
+    ]
+  }
+]

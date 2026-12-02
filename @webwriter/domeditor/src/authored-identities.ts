@@ -1,27 +1,42 @@
 import {isWidgetHost, parseWidgetEffectReference, widgetEffectDeclarations, widgetSignals} from "./widget-effects"
+import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 
 const svgShapeNames = new Set([
   "a", "circle", "ellipse", "foreignObject", "g", "image", "line", "path", "polygon", "polyline", "rect", "text", "use",
 ])
 const svgNonContentNames = new Set(["defs", "marker", "clipPath", "mask", "pattern", "symbol", "title", "desc", "metadata"])
-const idReferenceAttributes = new Set(["aria-activedescendant", "aria-controls", "aria-describedby", "aria-details", "aria-errormessage",
-  "aria-flowto", "aria-labelledby", "aria-owns", "for", "headers", "list", "form", "popovertarget", "interestfor", "commandfor"])
-const urlReferenceAttributes = new Set(["style", "clip-path", "fill", "filter", "marker", "marker-start", "marker-mid", "marker-end", "mask", "stroke"])
+const builtInPopupId = /^popup-[0-9a-f-]{36}$/i
 
 function rewriteReferences(element: Element, replacements: ReadonlyMap<string, string>) {
   for(const attribute of Array.from(element.attributes)) {
-    const value = attribute.value
-    if(attribute.localName === "id") continue
-    const next = idReferenceAttributes.has(attribute.localName)
-      ? value.replace(/\S+/g, id => replacements.get(id) ?? id)
-      : attribute.localName === "href" && value.startsWith("#") && replacements.has(value.slice(1))
-        ? `#${replacements.get(value.slice(1))}`
-        : urlReferenceAttributes.has(attribute.localName)
-          ? value.replace(/url\(\s*(['"]?)#([^\s'"()]+)\1\s*\)/g, (match, quote: string, id: string) =>
-            replacements.has(id) ? `url(${quote}#${replacements.get(id)}${quote})` : match)
-          : value
-    if(next !== value) attribute.value = next
+    const next = rewriteAuthoredIdReference(attribute.name, attribute.value, replacements)
+    if(next !== attribute.value) attribute.value = next
   }
+}
+
+/** Native inline popups share a generated CSS anchor as well as an ID. Only
+ * rebase the anchor when its declarations identify one unambiguous pair. */
+function rebasePopupAnchor(popup: Element, id: string, replacement: string, elements: readonly Element[]) {
+  const invokers = new Set(elements.filter(element => element.getAttribute("popovertarget") === id))
+  if(!invokers.size) return
+  const anchor = `--${id}`
+  const replacements = new Map([[id, replacement]])
+  const anchors = new Map<Attr, string>()
+  for(const element of elements) {
+    if(element.localName === "style" && element.textContent?.includes(id)) return
+    const property = element === popup ? "position-anchor" : invokers.has(element) ? "anchor-name" : null
+    for(const attribute of Array.from(element.attributes)) {
+      if(!attribute.value.includes(id) || element === popup && attribute.name === "id") continue
+      const rewritten = rewriteAuthoredIdReference(attribute.name, attribute.value, replacements)
+      if(!rewritten.includes(id)) continue
+      if(attribute.name !== "style" || !property || rewritten.indexOf(id) !== rewritten.lastIndexOf(id)) return
+      const style = (element as HTMLElement | SVGElement).style
+      const standalone = rewritten.trim().replace(/;$/, "").trim() === `${property}: ${anchor}`
+      if(style?.getPropertyValue(property).trim() !== anchor && !standalone) return
+      anchors.set(attribute, rewritten.replace(anchor, `--${replacement}`))
+    }
+  }
+  for(const [attribute, value] of anchors) attribute.value = value
 }
 
 function elementsIn(root: ParentNode): Element[] {
@@ -76,6 +91,7 @@ export function remapPastedAuthoredIds(fragment: DocumentFragment | Element, des
   isWidget?: (element: Element) => boolean) {
   const elements = Array.from(fragment.querySelectorAll("[id]"))
   if((fragment as Node).nodeType === 1 && (fragment as Element).id) elements.unshift(fragment as Element)
+  if(!elements.length) return
   const counts = new Map<string, number>()
   for(const element of elements) counts.set(element.id, (counts.get(element.id) ?? 0) + 1)
   const effects: {attribute: Attr, reference: NonNullable<ReturnType<typeof parseWidgetEffectReference>>}[] = []
@@ -93,6 +109,7 @@ export function remapPastedAuthoredIds(fragment: DocumentFragment | Element, des
     }
   }
   const replacements = new Map<string, string>()
+  let referenceElements: Element[] | undefined
   for(const element of elements) {
     const id = element.id
     const existing = id && destination.getElementById(id)
@@ -100,14 +117,22 @@ export function remapPastedAuthoredIds(fragment: DocumentFragment | Element, des
     const signalSource = isWidget?.(element) && (effectSources.has(id)
       || existing.localName === element.localName && widgetSignals(existing).size > 0)
     if(!needsAuthoredId(element) && !signalSource) continue
+    const builtInPopup = element.hasAttribute("popover") && builtInPopupId.test(id)
     let replacement: string
-    do { replacement = `ww-${crypto.randomUUID()}` }
+    do { replacement = `${builtInPopup ? "popup" : "ww"}-${crypto.randomUUID()}` }
     while(destination.getElementById(replacement) || counts.has(replacement))
+    if(builtInPopup) {
+      referenceElements ??= elementsIn(fragment).filter(element => !inWidget(element))
+      rebasePopupAnchor(element, id, replacement, referenceElements)
+    }
     element.id = replacement
     counts.set(replacement, 1)
     replacements.set(id, replacement)
   }
-  if(replacements.size) for(const element of elementsIn(fragment)) if(!inWidget(element)) rewriteReferences(element, replacements)
+  if(replacements.size) {
+    referenceElements ??= elementsIn(fragment).filter(element => !inWidget(element))
+    for(const element of referenceElements) rewriteReferences(element, replacements)
+  }
   for(const {attribute, reference} of effects) {
     const replacement = replacements.get(reference.id)
     if(replacement) attribute.value = `${attribute.value.slice(0, reference.idStart)}#${replacement}${attribute.value.slice(reference.idEnd)}`

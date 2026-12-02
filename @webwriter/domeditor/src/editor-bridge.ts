@@ -24,10 +24,12 @@ import type {DocumentHeadElementState, DocumentHeadState} from "./document-head"
 import {isDialogClosedBy, type DialogSelectionState} from "./dialog"
 import {isSectionName, type SectionName} from "./sections"
 import type {ElementAttributeState} from "./element-attributes"
-import {isWidgetFileFormat, isWidgetOptionsState, type WidgetOptionsState} from "./widget-options"
+import {isRecord, isWidgetFileFormat, isWidgetOptionsState, type UnknownRecord, type WidgetOptionsState} from "./widget-options"
 import type {LayoutSelectionState} from "./layouts"
 import type {DocumentLayoutState} from "./document-layout"
-import {nodeAtPath} from "./utility"
+import {isDocumentLayoutMode} from "./document-template"
+import {nodeAtPath} from "./dom-readers"
+import type {DOMEditor} from "./domeditor"
 
 export const executeCompleteEvent = "dom-editor-execute-complete"
 export const executeFailureEvent = "dom-editor-execute-failure"
@@ -55,6 +57,50 @@ export const mathKeyboardTabEvent = "dom-editor-math-keyboard-tab"
 export const attachmentConfirmationEvent = "editor-attachment-confirmation"
 /** An empty media element asks the application window to search for media (media-search.ts). */
 export const mediaSearchRequestEvent = "editor-media-search-request"
+
+export type SelectionBookmark = {
+  anchorNode: Node
+  anchorOffset: number
+  focusNode: Node
+  focusOffset: number
+}
+
+export function captureEditorSelection(document: Document | null): SelectionBookmark | null {
+  const selection = document?.getSelection()
+  const body = document?.body
+  if(!selection?.anchorNode || !selection.focusNode || !body?.contains(selection.anchorNode)
+    || !body.contains(selection.focusNode)) return null
+  return {
+    anchorNode: selection.anchorNode, anchorOffset: selection.anchorOffset,
+    focusNode: selection.focusNode, focusOffset: selection.focusOffset,
+  }
+}
+
+export function restoreEditorSelectionBookmark(document: Document | null, bookmark: SelectionBookmark | null) {
+  const body = document?.body
+  if(!bookmark || !body?.contains(bookmark.anchorNode) || !body.contains(bookmark.focusNode)) return
+  const clampOffset = (node: Node, offset: number) => Math.min(offset,
+    node.nodeType === Node.TEXT_NODE ? node.textContent?.length ?? 0 : node.childNodes.length)
+  try {
+    document?.getSelection()?.setBaseAndExtent(bookmark.anchorNode, clampOffset(bookmark.anchorNode, bookmark.anchorOffset),
+      bookmark.focusNode, clampOffset(bookmark.focusNode, bookmark.focusOffset))
+  }
+  catch { /* Concurrent edits may have replaced the saved endpoints. */ }
+}
+
+/** Preserve an active control or proxy before returning focus to the body. */
+export function focusActiveEditorInteraction(view: Window | null, features?: Pick<DOMEditor["features"], "media" | "graphic" | "mark" | "selection">) {
+  if(features?.media?.isPlaceholderInteraction) {
+    view?.focus()
+    return true
+  }
+  if(features?.graphic?.textEditingRange) {
+    view?.focus()
+    features.graphic.focusTextInput()
+    return true
+  }
+  return features?.mark?.focusWidgetText() || features?.selection?.focusCapturedWidget?.() || false
+}
 
 /** Text-node boundaries lost when a DOM snapshot is serialized as HTML. */
 export type SnapshotTextNodeRun = {
@@ -890,8 +936,6 @@ export function isExecuteResponse(value: unknown): value is ExecuteResponse {
   return true
 }
 
-type UnknownRecord = Record<string, unknown>
-const isRecord = (value: unknown): value is UnknownRecord => !!value && typeof value === "object" && !Array.isArray(value)
 const isString = (value: unknown): value is string => typeof value === "string"
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean"
 const isNonnegativeInteger = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0
@@ -1079,9 +1123,10 @@ export function isSelectionChangeMessage(value: unknown): value is SelectionChan
     && isOptionalFeature(detail.graphic, isGraphicSelection)
     && isOptionalFeature(detail.math, math => math.active === true && (math.display === "inline" || math.display === "block"))
     && isOptionalFeature(detail.layout, isLayoutSelection)
-    && isOptionalFeature(detail.documentLayout, state => (state.mode === "document" || state.mode === "canvas" || state.mode === "slides" || state.mode === "board")
+    && isOptionalFeature(detail.documentLayout, state => isDocumentLayoutMode(state.mode)
       && isBoolean(state.canConvert) && typeof state.zoom === "number" && Number.isFinite(state.zoom) && state.zoom > 0
-      && (state.conversions === undefined || isRecord(state.conversions) && Object.entries(state.conversions).every(([mode, reason]) => ["document", "canvas", "slides", "board"].includes(mode) && (reason === null || typeof reason === "string"))))
+      && (state.conversions === undefined || isRecord(state.conversions) && Object.entries(state.conversions)
+        .every(([mode, reason]) => isDocumentLayoutMode(mode) && (reason === null || typeof reason === "string"))))
 }
 
 export function isMarkStateChangeMessage(value: unknown): value is MarkStateChangeMessage {

@@ -1211,6 +1211,44 @@ describe("table cell selection", () => {
     expect(cells()[0].textContent).toBe("New")
   })
 
+  it("rebases cross-cell references with each repeated clipboard grid", () => {
+    document.body.innerHTML = '<div id="note" popover><p>Original</p></div>'
+      + '<table><tbody><tr><td>A</td><td>B</td><td>C</td><td>D</td></tr></tbody></table>'
+    const [first, second, third, fourth] = cells()
+    editor.features.table.selectCells(first, fourth)
+    const data = new DataTransfer()
+    data.setData("text/html", '<meta name="webwriter-clipboard" content="1">'
+      + '<table><tbody><tr><td><p aria-controls="note">Label</p></td>'
+      + '<td><div id="note" popover><p>Copy</p></div></td></tr></tbody></table>')
+    document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+    const left = second.querySelector("[popover]")!, right = fourth.querySelector("[popover]")!
+    expect(new Set(["note", left.id, right.id]).size).toBe(3)
+    expect(first.querySelector("p")?.getAttribute("aria-controls")).toBe(left.id)
+    expect(third.querySelector("p")?.getAttribute("aria-controls")).toBe(right.id)
+    editor.doc.syncFromDOM()
+    expect(second.querySelector("[popover]")?.id).toBe(left.id)
+    expect(document.getElementById("note")?.textContent).toBe("Original")
+  })
+
+  it("keeps local references with each copy of a spanning clipboard cell", () => {
+    document.body.innerHTML = '<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>'
+    const [first, second] = cells()
+    editor.features.table.selectCells(first, second)
+    const data = new DataTransfer()
+    data.setData("text/html", '<meta name="webwriter-clipboard" content="1">'
+      + '<table><tbody><tr><td colspan="2"><p aria-controls="note">Label</p>'
+      + '<div id="note" popover><p>Content</p></div></td></tr></tbody></table>')
+    document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+
+    const firstId = first.querySelector("[popover]")?.id
+    const secondId = second.querySelector("[popover]")?.id
+    expect(firstId).toBe("note")
+    expect(secondId).toBeTruthy()
+    expect(secondId).not.toBe(firstId)
+    expect(first.querySelector("p")?.getAttribute("aria-controls")).toBe(firstId)
+    expect(second.querySelector("p")?.getAttribute("aria-controls")).toBe(secondId)
+  })
+
   it.each([
     ["plain text", "paste"], ["rich text", "paste"],
     ["plain text", "beforeinput"], ["rich text", "beforeinput"],

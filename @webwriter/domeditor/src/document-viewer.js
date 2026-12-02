@@ -1,8 +1,11 @@
-/** Import-free, disposable reading controls for ordinary authored documents. */
-const blocked = body => !body || body.classList.contains("ww-canvas") || body.classList.contains("ww-slides")
-  || document.designMode === "on" || body.children.length === 1
-    && (body.firstElementChild.localName.includes("-") || body.firstElementChild.hasAttribute("is"))
-    && body.firstElementChild.getAttribute("role")?.toLowerCase().split(/\s+/).includes("document")
+import {documentLayoutMode, getDocumentRoot} from "./document-template"
+
+/** Disposable reading controls for ordinary authored documents. */
+const blocked = body => {
+  if(!body || document.designMode === "on" || getDocumentRoot(body) !== body) return true
+  const mode = documentLayoutMode(body)
+  return mode === "canvas" || mode === "slides"
+}
 
 const custom = element => element.localName.includes("-") || element.hasAttribute("is")
 

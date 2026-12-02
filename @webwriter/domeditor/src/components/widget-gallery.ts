@@ -8,12 +8,10 @@ import chevronRightIcon from "@tabler/icons/outline/chevron-right.svg?raw"
 import {WebWriterPackageRegistry, type PackageMember, type WebWriterPackage} from "../packages"
 import {fetchWithin} from "../npm-files"
 import {galleryDocument, galleryExample, galleryPreviewPackages, galleryPackages, galleryTagFilters, type GalleryWidget} from "../widget-gallery"
-import {editorFrameOrigin} from "../frame-origins"
-import {previewFrameHTML} from "../frame-document"
+import {isGalleryPreviewMessage, prepareGalleryPreviewFrame, sendGalleryPreviewDocument, type GalleryPreviewFrame} from "../gallery-preview-frame"
 import {resolvePackageDependencies} from "../package-dependencies"
 import {cardOverlayStyles} from "./card-overlay"
 import {language, t, SiteLanguageController} from "../site-language"
-import galleryPreviewEntryURL from "virtual:app-entry/gallery-preview-entry"
 import type {EditorView} from "@codemirror/view"
 import {packageGalleryPath, packageGalleryURL, packageNameFromPath} from "../package-gallery-route"
 import {packageKeywordPresentations, type PackageKeywordPresentation} from "../package-keywords"
@@ -33,8 +31,8 @@ const tilePreviewURL = (pkg: WebWriterPackage) => {
   const name = pkg.name.replace(/^@webwriter\//, "")
   return tilePreviews[`../assets/widgets/${language()}/${name}.mp4`] ?? tilePreviews[`../assets/widgets/${name}.mp4`]
 }
-type GalleryFrame = {
-  url: string, nonce: string, html: string, ready: boolean, height: number,
+type GalleryFrame = GalleryPreviewFrame & {
+  ready: boolean, height: number,
   timeout?: ReturnType<typeof setTimeout>, markup?: string, editableMarkup?: string,
 }
 const previewMembers = (pkg: WebWriterPackage) => pkg.members.filter(member => member.insertable && (member.kind === "widget" || member.kind === "snippet"))
@@ -568,37 +566,28 @@ export class WidgetGallery extends LitElement {
       }
       const {map} = await plan
       if(!current()) return
-      const frameOrigin = editorFrameOrigin()
-      const base = new URL(import.meta.env.BASE_URL, `${frameOrigin}/`)
-      const entry = new URL(galleryPreviewEntryURL, base)
-      if(widget.member.tagName && source.getElementsByTagName(widget.member.tagName).length) entry.searchParams.set("tag", widget.member.tagName)
+      const params = new URLSearchParams()
+      if(widget.member.tagName && source.getElementsByTagName(widget.member.tagName).length) params.set("tag", widget.member.tagName)
       const network = packages.find(pkg => pkg.name === "@webwriter/network")
-      if(network) entry.searchParams.set("network-version", network.version)
+      if(network) params.set("network-version", network.version)
       const slides = packages.find(pkg => pkg.name === "@webwriter/slides")
-      if(slides) entry.searchParams.set("slides-version", slides.version)
+      if(slides) params.set("slides-version", slides.version)
       const hash = packages.find(pkg => pkg.name === "@webwriter/hash")
-      if(hash) entry.searchParams.set("hash-version", hash.version)
+      if(hash) params.set("hash-version", hash.version)
       const model = packages.find(pkg => pkg.name === "@webwriter/deep-learning-model")
-      if(model) entry.searchParams.set("model-version", model.version)
+      if(model) params.set("model-version", model.version)
       const tags = packages.flatMap(pkg => pkg.members.flatMap(member => member.kind === "widget" && member.tagName ? [member.tagName] : []))
-      if(tags.length) entry.searchParams.set("tags", [...new Set(tags)].join(","))
+      if(tags.length) params.set("tags", [...new Set(tags)].join(","))
       // Keep parent widgets disconnected until their child widget definitions exist.
       const staged = source.createElement("template")
       staged.id = "webwriter-gallery-content"
       staged.content.append(...source.body.childNodes)
       source.body.append(staged)
-      this.createFrame = () => {
-        const nonce = crypto.randomUUID()
-        const html = previewFrameHTML(source.cloneNode(true) as Document, {
-          bridgeNonce: nonce, packages, importMap: map,
-          hostOrigin: location.origin, frameOrigin, entryURL: entry.href, executeScripts: true,
-        })
-        const url = new URL("frame-shell.html", base)
-        url.searchParams.set("kind", "preview")
-        url.searchParams.set("revision", String(revision))
-        url.hash = new URLSearchParams({nonce}).toString()
-        return {url: url.href, html, nonce, ready: false, height: 440}
-      }
+      this.createFrame = () => ({
+        ...prepareGalleryPreviewFrame(source.cloneNode(true) as Document, revision, crypto.randomUUID(), {packages, importMap: map}, params),
+        ready: false,
+        height: 440,
+      })
       this.previewStatus = "Loading widget…"
       this.frames = [this.createFrame()]
       this.addPeer()
@@ -672,13 +661,9 @@ export class WidgetGallery extends LitElement {
 
   private onMessage = (event: MessageEvent) => {
     const frame = this.frames.find(frame => event.data?.bridgeNonce === frame.nonce)
-    if(!frame || event.source !== this.frameElement(frame)?.contentWindow || event.origin !== new URL(frame.url).origin) return
-    if(event.data.type === "webwriter-frame-shell-ready" && event.data.kind === "preview"
-      && event.data.revision === String(this.previewRevision) && frame.html) {
-      this.postFrame(frame, {type: "webwriter-frame-document", html: frame.html})
-      frame.html = ""
-    }
-    else if(event.data.type === "gallery-preview-ready") {
+    if(!frame || !isGalleryPreviewMessage(event, frame, this.frameElement(frame)?.contentWindow)) return
+    if(sendGalleryPreviewDocument(event, frame, this.previewRevision, message => this.postFrame(frame, message))) return
+    if(event.data.type === "gallery-preview-ready") {
       if(frame.ready) return
       frame.ready = true
       clearTimeout(frame.timeout)

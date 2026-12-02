@@ -1,0 +1,373 @@
+{
+  "en": {
+    "document": {
+      "title": "A greener schoolyard",
+      "editBefore": "",
+      "editEmphasis": "Native flowers",
+      "editAfter": " provide food for bees.",
+      "subtitle": "Biology · Field notes",
+      "intro": "Small changes can make room for wildlife.",
+      "sectionHeading": "Start with native plants",
+      "imageCaption": "A small patch for pollinators.",
+      "closingLine": "Keep a patch of grass long and watch what arrives.",
+      "mediaLabel": "Wildflowers beside a school path"
+    },
+    "canvas": {
+      "title": "Plan a wildlife garden",
+      "editBefore": "Leave a ",
+      "editEmphasis": "quiet corner",
+      "editAfter": " for insects.",
+      "foodHeading": "Food",
+      "foodNote": "Plant native flowers for bees and butterflies.",
+      "pollinationHeading": "Pollination",
+      "mediaLabel": "How pollination works",
+      "startNode": "Bee visits",
+      "middleNode": "Pollen moves",
+      "endNode": "Flower grows"
+    },
+    "slides": {
+      "title": "Follow a raindrop",
+      "editBefore": "",
+      "editEmphasis": "Rain falls",
+      "editAfter": " on the soil.",
+      "subtitle": "From the clouds to the school garden.",
+      "sectionHeading": "Where will the water go?",
+      "earlyEvent": "Clouds gather",
+      "laterEvent": "Rain falls",
+      "mediaLabel": "A raindrop journey through the garden"
+    },
+    "board": {
+      "title": "Our garden project",
+      "editBefore": "Observe the ",
+      "editEmphasis": "garden",
+      "editAfter": " at lunchtime.",
+      "ideasHeading": "Ideas",
+      "flowerHeading": "Plant native flowers",
+      "flowerNote": "Choose three species that bloom at different times.",
+      "shelterHeading": "Build a bug hotel",
+      "shelterNote": "Use dry sticks and hollow stems.",
+      "nextHeading": "Next steps",
+      "gardenHeading": "Map the sunny spots",
+      "imageCaption": "Sunny places for planting.",
+      "mediaLabel": "A sunny garden map with flower beds"
+    }
+  },
+  "de": {
+    "document": {
+      "title": "Ein grünerer Schulhof",
+      "editBefore": "",
+      "editEmphasis": "Heimische Blumen",
+      "editAfter": " bieten Bienen Nahrung.",
+      "subtitle": "Biologie · Feldnotizen",
+      "intro": "Kleine Veränderungen schaffen Platz für Wildtiere.",
+      "sectionHeading": "Beginne mit heimischen Pflanzen",
+      "imageCaption": "Ein kleiner Platz für Bestäuber.",
+      "closingLine": "Lass eine Rasenfläche wachsen und beobachte, wer kommt.",
+      "mediaLabel": "Wildblumen neben einem Schulweg"
+    },
+    "canvas": {
+      "title": "Plane einen Naturgarten",
+      "editBefore": "Lass eine ",
+      "editEmphasis": "ruhige Ecke",
+      "editAfter": " für Insekten.",
+      "foodHeading": "Nahrung",
+      "foodNote": "Pflanze heimische Blumen für Bienen und Schmetterlinge.",
+      "pollinationHeading": "Bestäubung",
+      "mediaLabel": "So funktioniert die Bestäubung",
+      "startNode": "Biene landet",
+      "middleNode": "Pollen wandert",
+      "endNode": "Blüte wächst"
+    },
+    "slides": {
+      "title": "Folge einem Regentropfen",
+      "editBefore": "",
+      "editEmphasis": "Regen fällt",
+      "editAfter": " auf den Boden.",
+      "subtitle": "Von den Wolken bis in den Schulgarten.",
+      "sectionHeading": "Wohin fließt das Wasser?",
+      "earlyEvent": "Wolken sammeln",
+      "laterEvent": "Regen fällt",
+      "mediaLabel": "Der Weg eines Regentropfens durch den Garten"
+    },
+    "board": {
+      "title": "Unser Gartenprojekt",
+      "editBefore": "Beobachte den ",
+      "editEmphasis": "Garten",
+      "editAfter": " zur Mittagszeit.",
+      "ideasHeading": "Ideen",
+      "flowerHeading": "Heimische Blumen pflanzen",
+      "flowerNote": "Wähle drei Arten, die zu unterschiedlichen Zeiten blühen.",
+      "shelterHeading": "Ein Insektenhotel bauen",
+      "shelterNote": "Verwende trockene Zweige und hohle Stängel.",
+      "nextHeading": "Nächste Schritte",
+      "gardenHeading": "Sonnige Stellen kartieren",
+      "imageCaption": "Sonnige Plätze zum Pflanzen.",
+      "mediaLabel": "Ein sonniger Gartenplan mit Blumenbeeten"
+    }
+  },
+  "fr": {
+    "document": {
+      "title": "Une cour d’école plus verte",
+      "editBefore": "",
+      "editEmphasis": "Les fleurs locales",
+      "editAfter": " nourrissent les abeilles.",
+      "subtitle": "Biologie · Notes de terrain",
+      "intro": "De petits changements peuvent accueillir la faune.",
+      "sectionHeading": "Commençons par les plantes locales",
+      "imageCaption": "Un petit espace pour les pollinisateurs.",
+      "closingLine": "Laissez pousser une touffe d’herbe et observez les visiteurs.",
+      "mediaLabel": "Des fleurs sauvages près d’un chemin d’école"
+    },
+    "canvas": {
+      "title": "Aménager un jardin pour la faune",
+      "editBefore": "Laissez un ",
+      "editEmphasis": "coin tranquille",
+      "editAfter": " aux insectes.",
+      "foodHeading": "Nourriture",
+      "foodNote": "Plantez des fleurs locales pour les abeilles et les papillons.",
+      "pollinationHeading": "Pollinisation",
+      "mediaLabel": "Comment fonctionne la pollinisation",
+      "startNode": "Abeille butine",
+      "middleNode": "Pollen voyage",
+      "endNode": "Fleur grandit"
+    },
+    "slides": {
+      "title": "Suivre une goutte de pluie",
+      "editBefore": "",
+      "editEmphasis": "La pluie tombe",
+      "editAfter": " sur le sol.",
+      "subtitle": "Des nuages jusqu’au jardin de l’école.",
+      "sectionHeading": "Où l’eau va-t-elle aller ?",
+      "earlyEvent": "Les nuages",
+      "laterEvent": "La pluie tombe",
+      "mediaLabel": "Le trajet d’une goutte de pluie dans le jardin"
+    },
+    "board": {
+      "title": "Notre projet de jardin",
+      "editBefore": "Observez le ",
+      "editEmphasis": "jardin",
+      "editAfter": " à l’heure du déjeuner.",
+      "ideasHeading": "Idées",
+      "flowerHeading": "Planter des fleurs locales",
+      "flowerNote": "Choisissez trois espèces qui fleurissent à des périodes différentes.",
+      "shelterHeading": "Construire un hôtel à insectes",
+      "shelterNote": "Utilisez des brindilles sèches et des tiges creuses.",
+      "nextHeading": "Prochaines étapes",
+      "gardenHeading": "Repérer les endroits ensoleillés",
+      "imageCaption": "Des endroits ensoleillés à planter.",
+      "mediaLabel": "Un plan ensoleillé du jardin avec des massifs"
+    }
+  },
+  "nl": {
+    "document": {
+      "title": "Een groenere schooltuin",
+      "editBefore": "",
+      "editEmphasis": "Inheemse bloemen",
+      "editAfter": " geven bijen voedsel.",
+      "subtitle": "Biologie · Veldnotities",
+      "intro": "Met kleine veranderingen maak je ruimte voor dieren.",
+      "sectionHeading": "Begin met inheemse planten",
+      "imageCaption": "Een klein plekje voor bestuivers.",
+      "closingLine": "Laat een stukje gras groeien en kijk wat erop afkomt.",
+      "mediaLabel": "Wilde bloemen langs een schoolpad"
+    },
+    "canvas": {
+      "title": "Ontwerp een natuurtuin",
+      "editBefore": "Laat een ",
+      "editEmphasis": "rustig hoekje",
+      "editAfter": " voor insecten.",
+      "foodHeading": "Voedsel",
+      "foodNote": "Plant inheemse bloemen voor bijen en vlinders.",
+      "pollinationHeading": "Bestuiving",
+      "mediaLabel": "Zo werkt bestuiving",
+      "startNode": "Bij zoekt nectar",
+      "middleNode": "Stuifmeel reist",
+      "endNode": "Bloem groeit"
+    },
+    "slides": {
+      "title": "Volg een regendruppel",
+      "editBefore": "",
+      "editEmphasis": "Regen valt",
+      "editAfter": " op de grond.",
+      "subtitle": "Van de wolken naar de schooltuin.",
+      "sectionHeading": "Waar stroomt het water naartoe?",
+      "earlyEvent": "Wolken vormen",
+      "laterEvent": "Regen valt",
+      "mediaLabel": "De reis van een regendruppel door de tuin"
+    },
+    "board": {
+      "title": "Ons tuinproject",
+      "editBefore": "Bekijk de ",
+      "editEmphasis": "tuin",
+      "editAfter": " tijdens de lunchpauze.",
+      "ideasHeading": "Ideeën",
+      "flowerHeading": "Plant inheemse bloemen",
+      "flowerNote": "Kies drie soorten die op verschillende momenten bloeien.",
+      "shelterHeading": "Bouw een insectenhotel",
+      "shelterNote": "Gebruik droge takjes en holle stengels.",
+      "nextHeading": "Volgende stappen",
+      "gardenHeading": "Breng de zonnige plekken in kaart",
+      "imageCaption": "Zonnige plekken om te planten.",
+      "mediaLabel": "Een zonnige tuinkaart met bloembedden"
+    }
+  },
+  "es": {
+    "document": {
+      "title": "Un patio escolar más verde",
+      "editBefore": "Las ",
+      "editEmphasis": "flores autóctonas",
+      "editAfter": " alimentan a las abejas.",
+      "subtitle": "Biología · Notas de campo",
+      "intro": "Pequeños cambios pueden dar espacio a la vida silvestre.",
+      "sectionHeading": "Empieza con plantas autóctonas",
+      "imageCaption": "Un pequeño espacio para polinizadores.",
+      "closingLine": "Deja crecer un trozo de césped y observa quién aparece.",
+      "mediaLabel": "Flores silvestres junto a un camino escolar"
+    },
+    "canvas": {
+      "title": "Planifica un jardín para la fauna",
+      "editBefore": "Deja un ",
+      "editEmphasis": "rincón tranquilo",
+      "editAfter": " para los insectos.",
+      "foodHeading": "Alimento",
+      "foodNote": "Planta flores autóctonas para las abejas y las mariposas.",
+      "pollinationHeading": "Polinización",
+      "mediaLabel": "Cómo funciona la polinización",
+      "startNode": "Abeja vuela",
+      "middleNode": "Polen viaja",
+      "endNode": "Flor crece"
+    },
+    "slides": {
+      "title": "Sigue una gota de lluvia",
+      "editBefore": "",
+      "editEmphasis": "La lluvia cae",
+      "editAfter": " sobre la tierra.",
+      "subtitle": "De las nubes al jardín de la escuela.",
+      "sectionHeading": "¿Adónde irá el agua?",
+      "earlyEvent": "Se forman nubes",
+      "laterEvent": "Cae la lluvia",
+      "mediaLabel": "El recorrido de una gota de lluvia por el jardín"
+    },
+    "board": {
+      "title": "Nuestro proyecto de jardín",
+      "editBefore": "Observa el ",
+      "editEmphasis": "jardín",
+      "editAfter": " a la hora del almuerzo.",
+      "ideasHeading": "Ideas",
+      "flowerHeading": "Plantar flores autóctonas",
+      "flowerNote": "Elige tres especies que florezcan en distintas épocas.",
+      "shelterHeading": "Construir un refugio para insectos",
+      "shelterNote": "Usa ramas secas y tallos huecos.",
+      "nextHeading": "Próximos pasos",
+      "gardenHeading": "Haz un mapa de las zonas soleadas",
+      "imageCaption": "Zonas soleadas para plantar.",
+      "mediaLabel": "Un mapa soleado del jardín con parterres"
+    }
+  },
+  "pt": {
+    "document": {
+      "title": "Um pátio escolar mais verde",
+      "editBefore": "",
+      "editEmphasis": "Flores nativas",
+      "editAfter": " fornecem alimento às abelhas.",
+      "subtitle": "Biologia · Notas de campo",
+      "intro": "Pequenas mudanças podem abrir espaço para a vida selvagem.",
+      "sectionHeading": "Comece com plantas nativas",
+      "imageCaption": "Um pequeno espaço para polinizadores.",
+      "closingLine": "Deixe um trecho de grama crescer e observe quem aparece.",
+      "mediaLabel": "Flores silvestres ao lado de um caminho escolar"
+    },
+    "canvas": {
+      "title": "Planeje um jardim para a vida selvagem",
+      "editBefore": "Deixe um ",
+      "editEmphasis": "canto tranquilo",
+      "editAfter": " para os insetos.",
+      "foodHeading": "Alimento",
+      "foodNote": "Plante flores nativas para abelhas e borboletas.",
+      "pollinationHeading": "Polinização",
+      "mediaLabel": "Como funciona a polinização",
+      "startNode": "Abelha voa",
+      "middleNode": "Pólen viaja",
+      "endNode": "Flor cresce"
+    },
+    "slides": {
+      "title": "Siga uma gota de chuva",
+      "editBefore": "",
+      "editEmphasis": "A chuva cai",
+      "editAfter": " no solo.",
+      "subtitle": "Das nuvens ao jardim da escola.",
+      "sectionHeading": "Para onde a água vai?",
+      "earlyEvent": "Formam-se nuvens",
+      "laterEvent": "Cai a chuva",
+      "mediaLabel": "O percurso de uma gota de chuva pelo jardim"
+    },
+    "board": {
+      "title": "Nosso projeto de jardim",
+      "editBefore": "Observe o ",
+      "editEmphasis": "jardim",
+      "editAfter": " na hora do almoço.",
+      "ideasHeading": "Ideias",
+      "flowerHeading": "Plantar flores nativas",
+      "flowerNote": "Escolha três espécies que floresçam em épocas diferentes.",
+      "shelterHeading": "Construir um hotel para insetos",
+      "shelterNote": "Use gravetos secos e caules ocos.",
+      "nextHeading": "Próximas etapas",
+      "gardenHeading": "Mapear os lugares ensolarados",
+      "imageCaption": "Lugares ensolarados para plantar.",
+      "mediaLabel": "Um mapa ensolarado do jardim com canteiros"
+    }
+  },
+  "it": {
+    "document": {
+      "title": "Un cortile scolastico più verde",
+      "editBefore": "I ",
+      "editEmphasis": "fiori autoctoni",
+      "editAfter": " offrono cibo alle api.",
+      "subtitle": "Biologia · Appunti sul campo",
+      "intro": "Piccoli cambiamenti possono fare spazio alla fauna selvatica.",
+      "sectionHeading": "Inizia dalle piante autoctone",
+      "imageCaption": "Un piccolo spazio per gli impollinatori.",
+      "closingLine": "Lascia crescere un pezzo di prato e osserva chi arriva.",
+      "mediaLabel": "Fiori selvatici lungo un sentiero scolastico"
+    },
+    "canvas": {
+      "title": "Progetta un giardino per la fauna",
+      "editBefore": "Lascia un ",
+      "editEmphasis": "angolo tranquillo",
+      "editAfter": " agli insetti.",
+      "foodHeading": "Cibo",
+      "foodNote": "Pianta fiori autoctoni per api e farfalle.",
+      "pollinationHeading": "Impollinazione",
+      "mediaLabel": "Come funziona l’impollinazione",
+      "startNode": "Ape vola",
+      "middleNode": "Polline viaggia",
+      "endNode": "Fiore cresce"
+    },
+    "slides": {
+      "title": "Segui una goccia di pioggia",
+      "editBefore": "",
+      "editEmphasis": "La pioggia cade",
+      "editAfter": " sul terreno.",
+      "subtitle": "Dalle nuvole al giardino della scuola.",
+      "sectionHeading": "Dove andrà l’acqua?",
+      "earlyEvent": "Si formano le nubi",
+      "laterEvent": "Cade la pioggia",
+      "mediaLabel": "Il percorso di una goccia di pioggia nel giardino"
+    },
+    "board": {
+      "title": "Il nostro progetto di giardino",
+      "editBefore": "Osserva il ",
+      "editEmphasis": "giardino",
+      "editAfter": " all’ora di pranzo.",
+      "ideasHeading": "Idee",
+      "flowerHeading": "Pianta fiori autoctoni",
+      "flowerNote": "Scegli tre specie che fioriscono in periodi diversi.",
+      "shelterHeading": "Costruisci un rifugio per insetti",
+      "shelterNote": "Usa rametti secchi e steli cavi.",
+      "nextHeading": "Prossimi passi",
+      "gardenHeading": "Mappa i punti soleggiati",
+      "imageCaption": "Punti soleggiati per piantare.",
+      "mediaLabel": "Una mappa soleggiata del giardino con aiuole"
+    }
+  }
+}

@@ -9,6 +9,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url'
 import {JSDOM} from 'jsdom'
 import xliff2js from 'xliff/xliff2js'
 import {xliffFromUnits} from './localize.js'
+import {resolveCustomElementsManifestPath} from './package-manifest.js'
 import {README_MARKERS, analyzerGlobs, editingConfigKey, inheritancePlugin, mergeEditingConfig, readmeManualPart, renderReadme, snippetExamples, widgetReference, widgetSources} from './document.js'
 import {declarationsPlugin, parseDataTag, settingDefaultProblem} from './manifest-plugin.js'
 
@@ -173,6 +174,13 @@ test('fixture files of plain text formats import as strings, and inline: reads a
   finally {await rm(directory, {recursive: true, force: true})}
 })
 
+test('custom elements manifest paths prefer the explicit path and use browser exports as a fallback', () => {
+  const exports = {'./custom-elements.json': {default: './default.json', import: './import.json', browser: {default: './browser.json'}}}
+  assert.equal(resolveCustomElementsManifestPath({customElements: './explicit.json', exports}), './explicit.json')
+  assert.equal(resolveCustomElementsManifestPath({exports}), './browser.json')
+  assert.equal(resolveCustomElementsManifestPath({}), undefined)
+})
+
 test('the documentation analyzer reads only the folders of the widget sources', () => {
   const sources = widgetSources({
     './widgets/ww-a.*': {source: './src/widgets/ww-a.ts', default: './dist/widgets/ww-a.*'},
@@ -181,11 +189,12 @@ test('the documentation analyzer reads only the folders of the widget sources', 
     './widgets/ww-b.icon.svg': './widgets/ww-b.icon.svg',
     './widgets/ww-c.*': {source: './ww-c.ts', default: './dist/ww-c.*'},
     './widgets/ww-d.*': './widgets/ww-d.*',
+    './widgets/ww-e.js': {default: './ww-e-default.js', import: './ww-e-import.js', browser: {import: './ww-e-browser.js'}},
     './tests/t.*': {source: './src/tests/t.ts', default: './dist/tests/t.*'},
     './snippets/s.html': './snippets/s.html',
   })
-  assert.deepEqual(sources, ['src/widgets/ww-a.ts', 'widgets/ww-b.js', 'ww-c.ts'])
-  assert.deepEqual(analyzerGlobs(sources), ['src/**/*.{js,ts,tsx}', 'widgets/**/*.{js,ts,tsx}', 'ww-c.ts'])
+  assert.deepEqual(sources, ['src/widgets/ww-a.ts', 'widgets/ww-b.js', 'ww-c.ts', 'ww-e-browser.js'])
+  assert.deepEqual(analyzerGlobs(sources), ['src/**/*.{js,ts,tsx}', 'widgets/**/*.{js,ts,tsx}', 'ww-c.ts', 'ww-e-browser.js'])
 })
 
 test('document works without a network connection and keeps dist and catalogs out of the manifest', async () => {
@@ -199,7 +208,9 @@ test('document works without a network connection and keeps dist and catalogs ou
     await writeFile(join(directory, 'package.json'), JSON.stringify({name: '@fixture/doc', version: '1.0.0', type: 'module', license: 'MIT',
       exports: {'./widgets/ww-doc.*': {source: './src/widgets/ww-doc.js', default: './dist/widgets/ww-doc.*'},
         './widgets/ww-set.*': {source: './src/widgets/ww-set.js', default: './dist/widgets/ww-set.*'},
-        './snippets/filled.html': './snippets/filled.html', './editing-config.json': './editing-config.json'}}))
+        './snippets/filled.html': {default: './snippets/default.html', import: './snippets/filled.html', browser: {node: './snippets/default.html'}},
+        './editing-config.json': {default: './editing-config.json', import: './editing-config.json', browser: {import: './browser-config.json'}}},
+      editingConfig: {'./widgets/ww-doc.*': {group: 'docs'}}}))
     await writeFile(join(directory, 'schemas/doc.schema.json'), JSON.stringify({$schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties: {planets: {type: 'array'}}}))
     await writeFile(join(directory, 'src/widgets/choices.js'), 'export const CHOICES = [{value: "size", label: "Size"}, {value: "name"}]\n')
     await writeFile(join(directory, 'src/widgets/ww-set.js'), [
@@ -209,7 +220,8 @@ test('document works without a network connection and keeps dist and catalogs ou
       '  showMoons: {type: Boolean, default: true, label: widget => widget.msg("Show moons")},',
       '  sort: {type: "select", default: "size", options: CHOICES},', '}) {}', 'customElements.define("ww-set", WwSet)', ''].join('\n'))
     await writeFile(join(directory, 'snippets/filled.html'), '<ww-doc title="Planets"><p>Mercury is closest to the sun.</p></ww-doc>')
-    await writeFile(join(directory, 'editing-config.json'), JSON.stringify({'./widgets/ww-doc': {group: 'docs'}}))
+    await writeFile(join(directory, 'editing-config.json'), JSON.stringify({'./widgets/ww-doc': {group: 'default', label: {_:'Default widget'}}}))
+    await writeFile(join(directory, 'browser-config.json'), JSON.stringify({'widgets/ww-doc.js': {group: 'browser', label: {_:'Browser widget'}}}))
     await writeFile(join(directory, 'README.md'), '# Doc widget\n\nHand-written notes.\n')
     await writeFile(join(directory, 'src/widgets/base.js'), [
       '/** A shared base class. */', 'export class WwBase extends HTMLElement {',
@@ -254,7 +266,7 @@ test('document works without a network connection and keeps dist and catalogs ou
     assert.match(readme, /<!-- webwriter:manual:start -->\n# Doc widget\n\nHand-written notes\.\n<!-- webwriter:manual:end -->/)
     assert.doesNotMatch(readme, /^# Doc \(/m)
     // Editing config from its own file, and an example from the snippet.
-    assert.match(readme, /\*\*Editing config:\*\* `group: docs`/)
+    assert.match(readme, /\*\*Editing config:\*\* `group: docs` · `label: Browser widget`/)
     assert.match(readme, /\*\*Data block:\*\* The planets, as JSON\.\n\n<details>\n<summary>JSON Schema<\/summary>/)
     assert.match(readme, /\*\*Data block `script\[type="application\/xml"\]`:\*\* A score\. Format: https:\/\/example\.org\/score\.xsd\./)
     assert.match(readme, /\*\*Signals:\*\*\n- `picked` \(string\): The planet the reader picked\./)

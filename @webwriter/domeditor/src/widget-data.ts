@@ -1,9 +1,10 @@
 import {widgetGroupingRevision} from "./widget-grouping-dom"
-import {distributionGroupingRevision} from "./widget-grouping.js"
+import {resolveGroupingRevision} from "./widget-grouping.js"
 import * as Y from "yjs"
 import {messageSync, WebsocketProvider} from "y-websocket"
 import {WidgetDataStorage, type WidgetDataPersistenceState} from "./widget-data-storage"
 import {effectiveDistribution} from "./distribution-dom"
+import {scopedWidgetDataBlock} from "./active-content"
 
 export type WidgetDataMode = "individual" | "all" | "group"
 export type WidgetDataRequest = {document: string, widget: string, mode: WidgetDataMode, format: "json" | "xml", documentRoom?: string, groupingRevision?: string}
@@ -172,8 +173,7 @@ export class WidgetDataBindings {
     if(!target || (target as Node).nodeType !== 1) return
     const block = target as HTMLScriptElement
     if(block.localName !== "script" || block.namespaceURI !== "http://www.w3.org/1999/xhtml"
-      || !this.root.contains(block) || !this.isBlock(block)
-      || block.parentElement?.querySelector(':scope > script[slot="data"]') !== block) return
+      || !this.root.contains(block) || !this.isBlock(block)) return
     event.preventDefault()
     if(this.#busy) return
     const previous = this.#bindings.get(block)
@@ -208,10 +208,9 @@ export class WidgetDataBindings {
   }
 
   isBlock(node: Node): node is HTMLScriptElement {
-    return node.nodeType === 1 && (node as Element).namespaceURI === "http://www.w3.org/1999/xhtml"
-      && (node as Element).localName === "script" && (node as Element).getAttribute("slot") === "data"
-      && ["application/json", "application/xml"].includes((node as Element).getAttribute("type") ?? "")
-      && !(node as Element).hasAttribute("src") && Boolean(node.parentElement && this.supports(node.parentElement))
+    const widget = node.parentElement
+    return node.nodeType === 1 && (node as Element).localName === "script"
+      && !!widget && this.supports(widget) && scopedWidgetDataBlock(widget) === node
   }
 
   defaults(block: HTMLScriptElement) {
@@ -249,8 +248,7 @@ export class WidgetDataBindings {
         if(!this.#defaults.has(block) && previous?.format === block.type) {
           this.#defaults.set(block, {format: previous.format, text: previous.defaults})
         }
-        // Only one direct data block per widget, and copied widgets receive a fresh authored identity.
-        if(widget.querySelector(':scope > script[slot="data"]') !== block) continue
+        // Copied widgets receive a fresh authored identity.
         if(ids.has(widget.id) && ids.get(widget.id) !== widget) {
           const source = [...this.#bindings.values()].find(binding => binding.widget.id === widget.id && binding.format === block.type)
           if(source) {
@@ -276,8 +274,8 @@ export class WidgetDataBindings {
           this.#error(block, new TypeError("Unknown widget sharing mode")); continue
         }
         const mode: WidgetDataMode = policy?.config.scope ?? (shared === null ? "individual" : shared === "group" ? "group" : "all")
-        const policyGrouping = policy ? distributionGroupingRevision(policy.config) ?? widgetGroupingRevision(policy.element) : undefined
-        const groupingRevision = mode === "group" ? (policyGrouping ?? widgetGroupingRevision(widget)) : undefined
+        const groupingRevision = mode === "group" ? resolveGroupingRevision(policy?.config,
+          () => policy ? widgetGroupingRevision(policy.element) : undefined, () => widgetGroupingRevision(widget)) : undefined
         const key = `${this.documentId}:${widget.id}:${mode}:${block.type}:${groupingRevision ?? ""}`
         let binding = this.#bindings.get(block)
         if(binding && binding.key !== key) {
@@ -565,8 +563,8 @@ export class WidgetDataBindings {
     for(const binding of this.#bindings.values()) {
       clone.querySelectorAll('[id]').forEach(widget => {
         if(widget.id !== binding.widget.id) return
-        const block = widget.querySelector(':scope > script[slot="data"]')
-        if(block) block.textContent = current && binding.ready
+        const block = scopedWidgetDataBlock(widget)
+        if(block?.type === binding.format) block.textContent = current && binding.ready
           ? serialize(binding.block, readValue(binding.connection!.doc.getMap("data").get("value"))) : binding.defaults
       })
     }

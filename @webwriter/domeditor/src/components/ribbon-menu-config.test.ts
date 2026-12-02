@@ -1,5 +1,16 @@
 import {describe, expect, it} from "vitest"
-import {contextDrawerPolicy} from "./ribbon-menu-config"
+import {contextDrawerPolicy, menuGroups} from "./ribbon-menu-config"
+
+it("keeps the New menu labels, actions, and icons in layout order", () => {
+  const command = menuGroups.File.flatMap(group => group.buttons)
+    .find(button => typeof button !== "string" && button.label === "New")
+  expect(typeof command === "object" && command.submenu).toEqual([
+    {label: "Document", action: "new:document", icon: "Document"},
+    {label: "Canvas", action: "new:canvas", icon: "Canvas"},
+    {label: "Slides", action: "new:slides", icon: "Presentation"},
+    {label: "Board", action: "new:board", icon: "Columns"},
+  ])
+})
 
 const labels = (surface: "ribbon" | "toolbox", context: Record<string, boolean> = {}) =>
   contextDrawerPolicy({menu: "Edit", surface, ...(surface === "toolbox" ? {activeTool: "Edit" as const} : {}), ...context}).map(group => group.label)

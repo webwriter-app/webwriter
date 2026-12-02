@@ -3604,21 +3604,10 @@ export class SelectionFeature extends EditorFeature {
     if(!sel?.anchorNode || !sel.focusNode) return
     if((kind === "text" || kind === "element") && !this.editor.features.mark.isSVGTextSelection) this.#showRangeOverlays(sel)
     if(kind === "gap" && !captionPlaceholder) {
-      const children = sel.anchorNode!.childNodes
-      if(children.length) {
-        const i = sel.anchorOffset
-        const before = Array.from(children).slice(0, i).reverse().find((node): node is Element => isElement(node) && !isOutOfFlow(node))
-        const after = Array.from(children).slice(i).find((node): node is Element => isElement(node) && !isOutOfFlow(node))
-        const nestedListAfter = isElement(sel.anchorNode)
-          && sel.anchorNode.matches("li, dt, dd")
-          && isElement(children.item(i))
-          && (children.item(i) as Element).matches("ul, ol, dl, menu")
-        const structuralGap = $.mathBoundary ?? $.listGap ?? $.detailsGap ?? $.dividerGap ?? $.styledParagraphGap ?? $.captionedGap ?? $.blockGap
-        const placement = structuralGap?.placement ?? (!before || nestedListAfter ? "before": "after")
-        const element = structuralGap?.element ?? (placement === "after" ? before : after)
-        if(!element) {
-          return
-        }
+      if(sel.anchorNode?.hasChildNodes()) {
+        const gap = $.gapAnchorAt(sel.anchorNode, sel.anchorOffset)
+        if(!gap) return
+        const {element, placement} = gap
         const gapCaret = this.#showSelectionCaret("gap")
         this.#markSelection(element, `gap-${placement}-selected`)
         this.#refreshGapCaretInlinePosition()

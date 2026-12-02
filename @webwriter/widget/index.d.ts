@@ -1,4 +1,6 @@
 import type { LocalizedText } from "./options";
+import { isDataBlockType } from "./widget-data-block.js";
+export { isDataBlockType };
 export type * from "./options";
 export { requestMedia } from "./options";
 export * from "./shapes";
@@ -36,8 +38,6 @@ export declare function hasComputedDeclarations(declarations: unknown): boolean;
 export declare function resolveDeclarations<T>(widget: Element, declarations: Record<string, Declared<T>> | undefined): Record<string, T> | undefined;
 /** Resolve a declared asset to its embedded URL in Offline HTML. */
 export declare function assetURL(url: string | URL, owner?: Document): string;
-/** Whether a script `type` is an inert data block type, such as `application/json`. WebWriter keeps such `<script>` children of a widget as its data containers. */
-export declare function isDataBlockType(type: string): boolean;
 export type WidgetDataMode = "individual" | "all" | "group" | "local";
 export type WidgetDataContext = {
     block: HTMLScriptElement | null;

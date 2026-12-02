@@ -1,26 +1,9 @@
+import {isDataBlock} from "../../widget/widget-data-block.js"
 import {isUnsafeElementAttributeName, isUnsafeElementAttributeValue} from "./element-attributes"
-import type {ReadableElement} from "./dom-readers"
 import {ownsWebsiteDocument} from "./editor-artifacts"
 
-/** MIME type essences browsers execute as classic scripts. */
-const javaScriptMimeTypes = new Set([
-  "application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
-  "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
-  "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
-  "text/x-ecmascript", "text/x-javascript",
-])
-
-/** Whether a script `type` is an inert data block type: a MIME type that
- * browsers never execute, such as `application/json`. */
-export function isDataBlockType(type: string) {
-  const essence = type.split(";")[0].trim().toLowerCase()
-  return /^[^\s/]+\/[^\s/]+$/.test(essence) && !javaScriptMimeTypes.has(essence)
-}
-
-export function isDataBlock(element: ReadableElement) {
-  return element.localName === "script" && element.namespaceURI === "http://www.w3.org/1999/xhtml"
-    && !element.hasAttribute("src") && isDataBlockType(element.getAttribute("type") ?? "")
-}
+export {isDataBlock}
+export {isDataBlockType, scopedWidgetDataBlock} from "../../widget/widget-data-block.js"
 
 /** A widget's data container: an inert `<script>` data block that is a
  * direct child of a custom element. It is widget state, not executable

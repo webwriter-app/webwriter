@@ -16,6 +16,7 @@ import {encodeLiveSessionFeedback} from "../src/live-session-permissions.js"
 import {IncrementalPreviewRecorder} from "../src/live-session-incremental"
 import {defaultGroupingRules, distributionGroupingRevision, groupingTarget} from "../src/widget-grouping.js"
 import {distributionTarget, emptyDistributionConfig, encodeDistributionConfig} from "../src/distribution.js"
+import {COMMENT_NODE_NAME, INTERNAL_NODE_KIND, PROCESSING_INSTRUCTION_NODE_KIND, PROCESSING_INSTRUCTION_TARGET} from "../src/domdoc-codec.ts"
 
 const exampleDocuments = JSON.parse(await readFile(new URL("../src/example-documents.json", import.meta.url), "utf8"))
 
@@ -76,6 +77,14 @@ const groupingRules = () => {
   return rules
 }
 
+const sharedInstruction = (target, declaration) => {
+  const instruction = new Y.XmlElement(COMMENT_NODE_NAME)
+  instruction.setAttribute(INTERNAL_NODE_KIND, PROCESSING_INSTRUCTION_NODE_KIND)
+  instruction.setAttribute(PROCESSING_INSTRUCTION_TARGET, target)
+  instruction.insert(0, [new Y.XmlText(declaration)])
+  return instruction
+}
+
 const writeWidgetGrouping = (documentRoom, widgetId, declaration) => {
   const serverDocument = getYDoc(documentRoom)
   const document = new Y.Doc()
@@ -87,12 +96,8 @@ const writeWidgetGrouping = (documentRoom, widgetId, declaration) => {
     widget.setAttribute("id", widgetId)
     body.insert(body.length, [widget])
   }
-  const instruction = new Y.XmlElement("domeditor-comment")
-  instruction.setAttribute("__domeditor_node_kind", "processing-instruction")
-  instruction.setAttribute("__domeditor_processing_instruction_target", groupingTarget)
-  instruction.insert(0, [new Y.XmlText(declaration)])
   widget.delete(0, widget.length)
-  widget.insert(0, [instruction])
+  widget.insert(0, [sharedInstruction(groupingTarget, declaration)])
   Y.applyUpdate(serverDocument, Y.encodeStateAsUpdate(document))
   document.destroy()
 }
@@ -107,6 +112,7 @@ beforeEach(async () => {
     resolveWidgetDataIdentity: request => ({
       userId: request.headers["x-test-user"] ?? "local-development",
       ...(request.headers["x-test-group"] ? {groupId: request.headers["x-test-group"]} : {}),
+      ...(request.headers["x-test-invalid-namespace"] ? {namespaceId: 123} : {}),
     }),
     resolveWidgetGroupingContext: request => ({
       canManage: request.headers["x-test-manage"] === "yes",
@@ -838,13 +844,7 @@ describe("development server", () => {
     parent.setAttribute("id", "group-container"); target.setAttribute("id", widget)
     body.insert(0, [parent]); parent.insert(0, [target])
     const config = {...emptyDistributionConfig(), scope: "group", groupSize: 2}
-    const instruction = value => {
-      const node = new Y.XmlElement("domeditor-comment")
-      node.setAttribute("__domeditor_node_kind", "processing-instruction")
-      node.setAttribute("__domeditor_processing_instruction_target", distributionTarget)
-      node.insert(0, [new Y.XmlText(encodeDistributionConfig(value))])
-      return node
-    }
+    const instruction = value => sharedInstruction(distributionTarget, encodeDistributionConfig(value))
     parent.insert(parent.length, [instruction(config)])
     Y.applyUpdate(serverDocument, Y.encodeStateAsUpdate(localDocument))
     const resolve = groupingRevision => request("/api/widget-data/resolve", {
@@ -863,6 +863,53 @@ describe("development server", () => {
     expect(second.value.room).not.toBe(first.value.room)
     expect(widgetGroupsFormed.mock.calls.at(-1)[1].rules.number).toBe(4)
     localDocument.destroy()
+  })
+
+  it("resolves legacy grouping on the nearest distribution policy owner before the nested widget", async () => {
+    const document = "inherited-grouping", documentRoom = "inherited-grouping-room", widget = "nested-poll"
+    const serverDocument = getYDoc(documentRoom)
+    const localDocument = new Y.Doc()
+    const body = localDocument.getXmlElement("body")
+    const parent = new Y.XmlElement("ww-poll"), target = new Y.XmlElement("ww-poll")
+    target.setAttribute("id", widget)
+    const inheritedRules = groupingRules()
+    const inherited = encodeURIComponent(JSON.stringify(inheritedRules))
+    const local = encodeURIComponent(JSON.stringify({...inheritedRules, seed: "nested-grouping"}))
+    const config = encodeDistributionConfig({...emptyDistributionConfig(), scope: "group"})
+    body.insert(0, [parent])
+    parent.insert(0, [target, sharedInstruction(groupingTarget, inherited), sharedInstruction(distributionTarget, config)])
+    target.insert(0, [sharedInstruction(groupingTarget, local)])
+    Y.applyUpdate(serverDocument, Y.encodeStateAsUpdate(localDocument))
+
+    const resolve = groupingRevision => request("/api/widget-data/resolve", {
+      method: "POST", headers: {"X-Test-User": "ada"},
+      body: JSON.stringify({document, documentRoom, widget, mode: "group", groupingRevision}),
+    })
+    try {
+      expect((await resolve(local)).response.status).toBe(409)
+      const first = await resolve(inherited)
+      expect(first.response.status).toBe(200)
+      expect(widgetGroupsFormed.mock.calls.at(-1)[1].rules).toEqual(inheritedRules)
+
+      parent.delete(1, 1)
+      Y.applyUpdate(serverDocument, Y.encodeStateAsUpdate(localDocument))
+      const second = await resolve(local)
+      expect(second.response.status).toBe(200)
+      expect(second.value.room).not.toBe(first.value.room)
+    }
+    finally { localDocument.destroy() }
+  })
+
+  it("rejects malformed resolver namespaces consistently for grouping context and widget data", async () => {
+    const context = await request("/api/widget-grouping/context?document=lesson&widget=poll", {
+      headers: {"X-Test-Manage": "yes", "X-Test-Invalid-Namespace": "yes"},
+    })
+    const connection = await request("/api/widget-data/resolve", {
+      method: "POST", headers: {"X-Test-Invalid-Namespace": "yes"},
+      body: JSON.stringify({document: "lesson", widget: "poll", mode: "group"}),
+    })
+    expect(context.response.status).toBe(401)
+    expect(connection.response.status).toBe(401)
   })
 
   it("resolves group rooms from the authoritative shared PI and protects grouping context", async () => {
@@ -957,6 +1004,11 @@ describe("development server", () => {
       body: JSON.stringify({document, documentRoom: rosterRoom, widget, mode: "group", groupingRevision: automaticDeclaration}),
     })
     const originalRosterRoom = await resolveWithRoster({})
+    const expandedContext = await request(`/api/widget-grouping/context?document=${document}&widget=${widget}&room=${rosterRoom}`, {
+      headers: {"X-Test-Manage": "yes", "X-Test-Roster": "expanded"},
+    })
+    expect(expandedContext.response.status).toBe(200)
+    expect(expandedContext.value.groups.flatMap(group => group.members)).toContain("zoe")
     const expandedRosterRoom = await resolveWithRoster({"X-Test-Roster": "expanded"})
     expect(expandedRosterRoom.value.room).not.toBe(originalRosterRoom.value.room)
 

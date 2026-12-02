@@ -1,10 +1,10 @@
 import {css, html} from "lit"
 import {guard} from "lit/directives/guard.js"
 import {documentLayoutConversionReason, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
+import {documentLayoutLabel} from "../document-template"
 import {ribbonIcon} from "../ribbon-icons"
 
-export const documentLayoutModes = ["document", "canvas", "slides", "board"] as const
-export const documentLayoutLabel = (mode: DocumentLayoutMode) => mode[0].toUpperCase() + mode.slice(1)
+export {documentLayoutLabel, documentLayoutModes} from "../document-template"
 export const documentLayoutIcon = (mode: DocumentLayoutMode) => ({document: "Document", canvas: "Canvas", slides: "Presentation", board: "Columns"}[mode])
 
 /** Shared with the layout gallery so both pickers use the same visual language. */

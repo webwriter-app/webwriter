@@ -61,9 +61,9 @@ describe("DistributionFeature", () => {
   })
 
   it("inherits the nearest whole config and removes a local config to resume inheritance", () => {
-    document.body.innerHTML = "<section><button>Go</button></section>"
+    document.body.innerHTML = "<blockquote><button>Go</button></blockquote>"
     editor.doc.syncFromDOM()
-    const parent = document.querySelector("section")!
+    const parent = document.querySelector("blockquote")!
     const child = document.querySelector("button")!
     setConfig(parent, makeConfig(["edit", "move"]))
     setConfig(child, makeConfig([]))
@@ -194,7 +194,7 @@ describe("DistributionFeature", () => {
     expect(privateMarkers()).toHaveLength(0)
 
     // A region arrives as content that already carries its policy.
-    const region = document.createElement("section")
+    const region = document.createElement("blockquote")
     region.innerHTML = "<p>Private</p>"
     region.append(policy())
     document.body.firstElementChild!.after(region)
@@ -214,16 +214,16 @@ describe("DistributionFeature", () => {
     // A nested private element only shows once its ancestor stops being private.
     const nested = document.createElement("div")
     nested.innerHTML = "<p>Nested</p>"
-    nested.firstElementChild!.append(policy())
+    nested.append(policy())
     region.prepend(nested)
     await settle()
     expect(privateMarkers()).toHaveLength(1)
-    const wrapper = document.createElement("div")
+    const wrapper = document.createElement("blockquote")
     region.before(wrapper)
     wrapper.append(nested)
     await settle()
     expect(privateMarkers()).toHaveLength(2)
-    expect(hasAnchorTarget(nested.firstElementChild!)).toBe(true)
+    expect(hasAnchorTarget(nested)).toBe(true)
 
     // Removing a wrapper removes the region it holds.
     wrapper.remove()
@@ -246,7 +246,7 @@ describe("DistributionFeature", () => {
     // An invalid policy anywhere hides all markers until it is gone again.
     const invalid = document.createElement("p")
     invalid.append(policy(), policy())
-    const invalidHolder = document.createElement("div")
+    const invalidHolder = document.createElement("blockquote")
     invalidHolder.append(invalid)
     document.body.append(invalidHolder)
     await settle()
@@ -266,8 +266,8 @@ describe("DistributionFeature", () => {
   })
 
   it("keeps a region's marker when its policy is replaced by an equal one", async () => {
-    document.body.innerHTML = "<section><p>Private</p></section><p>Public</p>"
-    const region = document.querySelector("section")!
+    document.body.innerHTML = "<blockquote><p>Private</p></blockquote><p>Public</p>"
+    const region = document.querySelector("blockquote")!
     expect(setConfig(region, {...makeConfig(), view: false})).toBe(true)
     await settle()
     expect(privateMarkers()).toHaveLength(1)
@@ -283,7 +283,7 @@ describe("DistributionFeature", () => {
   })
 
   it("marks only the outermost private regions and follows direct DOM policy changes", async () => {
-    document.body.innerHTML = '<section id="outer"><p id="inner">Private note</p></section><p>Public note</p>'
+    document.body.innerHTML = '<blockquote id="outer"><p id="inner">Private note</p></blockquote><p>Public note</p>'
     const outer = document.getElementById("outer")!
     const inner = document.getElementById("inner")!
     const markup = document.body.innerHTML
@@ -320,9 +320,9 @@ describe("DistributionFeature", () => {
   })
 
   it("validates malformed configs and executable palette templates without document side effects", () => {
-    document.body.innerHTML = "<article><p>Keep</p></article>"
+    document.body.innerHTML = "<blockquote><p>Keep</p></blockquote>"
     editor.doc.syncFromDOM()
-    const target = document.querySelector("article")!
+    const target = document.querySelector("blockquote")!
     const beforeBody = document.body.innerHTML
     const beforeHead = document.head.innerHTML
     const state = feature().getState(target)!

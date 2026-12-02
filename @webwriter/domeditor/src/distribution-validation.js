@@ -1,4 +1,5 @@
 import {tokenize} from "@csstools/css-tokenizer"
+import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 
 /** DOM-shaped snapshots are transient inputs to validation, never document state.
  * Both the browser DOM and the server HTML parser use this same comparison. */
@@ -31,10 +32,7 @@ export function validateDistributionChange(before, after, parseFragment) {
     const shape = (node, ids = new Map()) => {
       const attrs = {...node.attrs}
       if(attrs.id) { if(!ids.has(attrs.id)) ids.set(attrs.id, `copy-${ids.size}`); attrs.id = ids.get(attrs.id) }
-      for(const name of ["for", "aria-labelledby", "aria-describedby", "headers"]) if(attrs[name]) {
-        attrs[name] = attrs[name].split(/\s+/).map(id => ids.get(id) ?? id).join(" ")
-      }
-      if(attrs.href?.startsWith("#") && ids.has(attrs.href.slice(1))) attrs.href = `#${ids.get(attrs.href.slice(1))}`
+      for(const [name, value] of Object.entries(attrs)) attrs[name] = rewriteAuthoredIdReference(name, value, ids, true)
       return {...node, ...(node.attrs ? {attrs} : {}), children: node.children?.map(child => shape(child, ids))}
     }
     const templateShape = nodes => {

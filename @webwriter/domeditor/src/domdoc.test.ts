@@ -1986,6 +1986,46 @@ describe("Yjs to DOM synchronization", () => {
 })
 
 describe("relative selections and history", () => {
+  it("reattaches undo to all elected mirror scopes and discards the previous mirror's history", () => {
+    const {owner, shared} = createDocumentShared("<title>Original</title>", "<p>before</p>", "en")
+    owner.body.firstElementChild!.textContent = "previous local edit"
+    shared.syncFromDOM()
+    expect(shared.canUndo).toBe(true)
+
+    const {shared: replacement} = createDocumentShared("<title>Elected</title>", "<p>new body</p>", "de")
+    const mirror = new Y.Map<Y.XmlElement | Y.Map<unknown>>()
+    mirror.set("body", replacement.body.clone())
+    mirror.set("head", replacement.headElement!.clone())
+    mirror.set("attributes", replacement.documentAttributes!.clone())
+    const metadata = new Y.Map<unknown>()
+    metadata.set("language", "de")
+    mirror.set("metadata", metadata)
+    shared.doc.getMap("domeditor").set("document", mirror)
+    expect(shared.canUndo).toBe(false)
+    expect(owner.title).toBe("Elected")
+    expect(owner.body.textContent).toBe("new body")
+    expect(owner.documentElement.lang).toBe("de")
+
+    const paragraph = owner.body.firstElementChild!
+    const end = shared.beginUndoGroup()
+    paragraph.textContent = "local body"
+    owner.title = "Local title"
+    owner.documentElement.lang = "fr"
+    end()
+    shared.undo()
+    expect(owner.body.firstElementChild).toBe(paragraph)
+    expect(paragraph.textContent).toBe("new body")
+    expect(owner.title).toBe("Elected")
+    expect(owner.documentElement.lang).toBe("de")
+    expect(shared.canUndo).toBe(false)
+
+    shared.redo()
+    expect(owner.body.firstElementChild).toBe(paragraph)
+    expect(paragraph.textContent).toBe("local body")
+    expect(owner.title).toBe("Local title")
+    expect(owner.documentElement.lang).toBe("fr")
+  })
+
   it("keeps nested interactive DOM edits in one undo group when scopes end out of order", async () => {
     const {root, shared} = createShared("<p>before</p>")
     const paragraph = root.firstElementChild!

@@ -2349,6 +2349,35 @@ describe("formula formatting state", () => {
       expect(token.getAttribute("style")).toContain("color: red")
     }
   })
+
+  it("preserves individual decoration lines and colors on a mixed MathML selection", () => {
+    const math = load('<mrow><mi style="text-decoration-line: overline; color: red">x</mi><mi style="text-decoration-line: underline line-through; color: blue">y</mi></mrow>')
+    const [first, second] = Array.from(math.querySelectorAll("mi"))
+    $.selectElement(math)
+    expect(editor.features.mark.toggleMark("u")).toBe(true)
+    expect(first.getAttribute("style")).toContain("overline underline")
+    expect(second.getAttribute("style")).toContain("underline line-through")
+    expect(editor.features.mark.getState().marks).toContain("u")
+
+    expect(editor.features.mark.toggleMark("u")).toBe(true)
+    expect(first.getAttribute("style")).toContain("text-decoration-line: overline")
+    expect(second.getAttribute("style")).toContain("text-decoration-line: line-through")
+    expect(first.getAttribute("style")).toContain("color: red")
+    expect(second.getAttribute("style")).toContain("color: blue")
+    expect(editor.features.mark.getState().marks).not.toContain("u")
+  })
+
+  it("recognizes MathML oblique angles and preserves an authored angle on add", () => {
+    const math = load('<mi style="font-style: oblique 16deg">x</mi><mi>y</mi>')
+    const [first, second] = Array.from(math.querySelectorAll("mi"))
+    $.selectElement(first)
+    expect(editor.features.mark.getState().marks).toContain("i")
+    $.selectElement(math)
+    expect(editor.features.mark.addMark("i")).toBe(true)
+    expect(first.getAttribute("style")).toContain("oblique 16deg")
+    expect(second.hasAttribute("style")).toBe(false)
+    expect(editor.features.mark.getState().marks).toContain("i")
+  })
 })
 
 describe("formula input keyboard and autocomplete", () => {

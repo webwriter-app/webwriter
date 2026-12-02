@@ -1,4 +1,5 @@
 import workerModuleURL from "./proofreading-worker.ts?worker&url"
+import {trackWorkerRequests} from "./worker-requests"
 
 export type ProofreadingIssue = {
   start: number
@@ -37,54 +38,35 @@ export async function createProofreader(signal?: AbortSignal): Promise<Proofread
   signal?.throwIfAborted()
   const moduleURL = new URL(workerModuleURL, import.meta.url).href
   const worker = new Worker(moduleURL, {type: "module"})
-  const pending = new Map<number, {resolve: (value: ProofreadingIssue[][]) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout>}>()
-  let sequence = 0
-  let stopped: Error | null = null
-  const stop = (error: Error) => {
-    if(stopped) return
-    stopped = error
+  const requests = trackWorkerRequests<ProofreadingIssue[][]>(worker, 30_000, "Harper request timed out", () => {
     worker.removeEventListener("message", onMessage)
     worker.removeEventListener("error", onError)
     worker.removeEventListener("messageerror", onError)
     signal?.removeEventListener("abort", onAbort)
-    worker.terminate()
-    for(const request of pending.values()) {clearTimeout(request.timer); request.reject(error)}
-    pending.clear()
-  }
+  })
   const onMessage = (event: MessageEvent<ProofreadingWorkerResponse>) => {
     const data = event.data
-    const request = pending.get(data?.id)
-    if(!request) return
-    pending.delete(data.id)
-    clearTimeout(request.timer)
+    if(!data) return
     if(data.error) {
       const error = new Error(data.error)
-      request.reject(error)
-      stop(error)
+      if(requests.reply(data.id, error)) requests.stop(error)
     }
-    else request.resolve(data.result ?? [])
+    else requests.reply(data.id, data.result ?? [])
   }
   const onError = (event: Event) => {
     event.preventDefault()
-    stop(new Error("Could not start or communicate with the Harper worker"))
+    requests.stop(new Error("Could not start or communicate with the Harper worker"))
   }
-  const onAbort = () => stop(new Error("Proofreader has been disposed"))
+  const onAbort = () => requests.stop(new Error("Proofreader has been disposed"))
   worker.addEventListener("message", onMessage)
   worker.addEventListener("error", onError)
   worker.addEventListener("messageerror", onError)
   signal?.addEventListener("abort", onAbort, {once: true})
-  const request = (operation: ProofreadingWorkerOperation) => new Promise<ProofreadingIssue[][]>((resolve, reject) => {
-    if(stopped) {reject(stopped); return}
-    const id = ++sequence
-    const timer = setTimeout(() => stop(new Error("Harper request timed out")), 30_000)
-    pending.set(id, {resolve, reject, timer})
-    try { worker.postMessage({...operation, id} satisfies ProofreadingWorkerRequest) }
-    catch(error) {stop(error instanceof Error ? error : new Error(String(error)))}
-  })
+  const request = (operation: ProofreadingWorkerOperation) => requests.request(operation)
   try { await request({type: "setup"}) }
-  catch(error) {stop(error instanceof Error ? error : new Error(String(error))); throw error}
+  catch(error) {requests.stop(error); throw error}
   const checkBatch = async (runs: readonly ProofreadingText[], dictionary: readonly string[] = []) => {
-    if(stopped) throw stopped
+    if(requests.stopped) throw requests.stopped.reason
     const words = normalizeProofreadingDictionary(dictionary)
     const results: ProofreadingIssue[][] = []
     // Bound each RPC's work and payload while avoiding one round trip per run.
@@ -97,6 +79,6 @@ export async function createProofreader(signal?: AbortSignal): Promise<Proofread
   return {
     async check(text, language, dictionary = []) {return (await checkBatch([{text, language}], dictionary))[0]},
     checkBatch,
-    async dispose() {stop(new Error("Proofreader has been disposed"))},
+    async dispose() {onAbort()},
   }
 }

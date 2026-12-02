@@ -1,6 +1,7 @@
 import {closestElement, containsElement, descendantElements, elementById, hasClass, type ReadableElement} from "./dom-readers"
 import {boardColumns, boardLayoutRole, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup, isSlide, slideLayoutRole} from "./document-layout"
 import {widgetNameLabel, type PackageInsertionItem} from "./packages"
+import {imageMapAreas, imageMapFor, imageMapPopupAttributes, imageMapPopupTarget, isNativeImageMapElement} from "./media"
 
 /** Attributes that change outline membership, relationships or presentation. */
 export const documentTreeAttributeNames = new Set(["class", "is", "id", "name", "role", "usemap", "popovertarget", "interestfor", "popover", "display", "type", "src"])
@@ -118,31 +119,19 @@ const presentations: Record<string, ElementPresentation> = {
 const fallbackPresentation = {name: "Content", icon: "Section"}
 
 /** Native image-map relationships, projected in the UI without moving authored nodes. */
-const nativeAuthoredElement = (element: ReadableElement) => {
-  for(let current: ReadableElement | null = element; current; current = current.parentElement) {
-    if(current.namespaceURI !== "http://www.w3.org/1999/xhtml" || current.hasAttribute("is") || current.localName.includes("-")) return false
-  }
-  return true
-}
-
 export function imageMapPopups<T extends ReadableElement>(media: T): T[] {
-  if(!["img", "picture"].includes(media.localName) || !nativeAuthoredElement(media)) return []
-  const image = media.localName === "img" ? media : [...descendantElements(media)].find(node => node.localName === "img" && !node.hasAttribute("is"))
-  const name = image?.getAttribute("usemap")?.trim()
-  if(!image || !name?.startsWith("#") || name.length < 2 || !nativeAuthoredElement(image)) return []
-  const map = [...descendantElements(media.ownerDocument.documentElement as T)]
-    .find(map => map.localName === "map" && map.getAttribute("name") === name.slice(1))
-  if(!map || !nativeAuthoredElement(map)) return []
-  return [...new Set([...descendantElements(map)].flatMap(area => {
-    if(area.localName !== "area" || !nativeAuthoredElement(area) || closestElement(area, node => node.localName === "map", "map") !== map) return []
-    const id = area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")
-    const content = id ? elementById(media, id) : null
-    return content?.hasAttribute("popover") && nativeAuthoredElement(content) && !containsElement(content, media) ? [content] : []
-  }))]
+  if(!["img", "picture"].includes(media.localName) || !isNativeImageMapElement(media)) return []
+  const image = media.localName === "img" ? media : [...descendantElements(media)].find(node => node.localName === "img" && isNativeImageMapElement(node))
+  const map = image && imageMapFor(image)
+  if(!map) return []
+  return [...new Set(imageMapAreas(map).flatMap(area => imageMapPopupAttributes.flatMap(attribute => {
+    const target = imageMapPopupTarget(media, area, attribute)
+    return target ? [target] : []
+  })))]
 }
 
 export function imageMapPopupImage<T extends ReadableElement>(content: T): T | null {
-  if(!content.hasAttribute("popover") || !content.id || !nativeAuthoredElement(content)) return null
+  if(!content.hasAttribute("popover") || !content.id || !isNativeImageMapElement(content)) return null
   const image = [...descendantElements(content.ownerDocument.documentElement as T)]
     .find(image => image.localName === "img" && image.hasAttribute("usemap") && imageMapPopups(image).includes(content))
   return closestElement(image ?? null, node => node.localName === "picture", "picture") ?? image ?? null

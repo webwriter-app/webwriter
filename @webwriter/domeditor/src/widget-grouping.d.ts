@@ -35,6 +35,8 @@ export type WidgetGroupingResult = {
 }
 export const groupingTarget: "ww-grouping"
 export function distributionGroupingRevision(config: import("./distribution.js").DistributionConfig | null | undefined): string | undefined
+export function resolveGroupingRevision(config: import("./distribution.js").DistributionConfig | null | undefined,
+  legacyPolicyOwner: () => string | undefined, legacyWidget: () => string | undefined): string | undefined
 export function defaultGroupingRules(seed?: string): WidgetGroupingRules
 export function validateGroupingRules(value: unknown): WidgetGroupingRules
 export function formWidgetGroups(rules: WidgetGroupingRules, context: WidgetGroupingContext): WidgetGroupingResult

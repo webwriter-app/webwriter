@@ -3,6 +3,7 @@ import {
   LOCAL_PACKAGE_WORKER_STORE,
 } from "./local-package-worker-protocol"
 import type {LocalPackageDirectoryHandle} from "./local-package-worker"
+import {openIndexedDatabase, transactionDone} from "./indexed-db"
 
 export type StoredLocalPackageDirectory = {
   readonly id: string
@@ -28,35 +29,18 @@ export function isStoredLocalPackageDirectory(value: unknown): value is StoredLo
 }
 
 function openDatabase(indexedDatabase: IDBFactory | undefined = globalThis.indexedDB) {
-  if(!indexedDatabase) return Promise.resolve<IDBDatabase | null>(null)
-  return new Promise<IDBDatabase | null>(resolve => {
-    try {
-      const request = indexedDatabase.open(LOCAL_PACKAGE_WORKER_DB, 1)
-      request.onupgradeneeded = () => {
-        if(!request.result.objectStoreNames.contains(LOCAL_PACKAGE_WORKER_STORE)) {
-          request.result.createObjectStore(LOCAL_PACKAGE_WORKER_STORE, {keyPath: "id"})
-        }
-      }
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => resolve(null)
-    }
-    catch {
-      resolve(null)
-    }
-  })
+  return openIndexedDatabase(indexedDatabase, LOCAL_PACKAGE_WORKER_DB, 1, ({result}) => {
+    if(!result.objectStoreNames.contains(LOCAL_PACKAGE_WORKER_STORE)) result.createObjectStore(LOCAL_PACKAGE_WORKER_STORE, {keyPath: "id"})
+  }).catch(() => null)
 }
 
 async function runWrite(indexedDatabase: IDBFactory | undefined, operation: (store: IDBObjectStore) => void) {
   const database = await openDatabase(indexedDatabase)
   if(!database) throw new Error("IndexedDB is unavailable for local package persistence")
   try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_PACKAGE_WORKER_STORE, "readwrite")
-      operation(transaction.objectStore(LOCAL_PACKAGE_WORKER_STORE))
-      transaction.oncomplete = () => resolve()
-      transaction.onerror = () => reject(transaction.error ?? new Error("Local package storage transaction failed"))
-      transaction.onabort = () => reject(transaction.error ?? new Error("Local package storage transaction was aborted"))
-    })
+    const transaction = database.transaction(LOCAL_PACKAGE_WORKER_STORE, "readwrite")
+    operation(transaction.objectStore(LOCAL_PACKAGE_WORKER_STORE))
+    await transactionDone(transaction, "Local package storage transaction failed", "Local package storage transaction was aborted")
   }
   finally {
     database.close()

@@ -1814,6 +1814,24 @@ describe("fullscreen package reload", () => {
 })
 
 describe("DomEditor iframe setup", () => {
+  it("disposes the outgoing frame listeners and pending requests before replacement", async () => {
+    const {editor, iframe} = await mountEditor()
+    const host = editor as any
+    const saveSelection = vi.spyOn(host, "saveEditorSelection")
+    iframe.dispatchEvent(new Event("blur"))
+    expect(saveSelection).toHaveBeenCalledOnce()
+
+    const pending = Promise.allSettled([host.requestFrameControl("snapshot"), editor.execute({type: "removeMarks"})])
+    host.resetEditorFrame()
+    iframe.dispatchEvent(new Event("blur"))
+
+    expect(saveSelection).toHaveBeenCalledOnce()
+    expect(await pending).toEqual([
+      {status: "rejected", reason: new Error("The editor iframe was reloaded")},
+      {status: "rejected", reason: new Error("The editor iframe was reloaded")},
+    ])
+  })
+
   it("anchors update notifications to the app icon outside the authored document", async () => {
     const {editor, iframe} = await mountEditor()
     const notice = editor.shadowRoot!.querySelector<HTMLElement & {anchor: () => HTMLElement | null}>("app-update-notice")!
@@ -2064,6 +2082,33 @@ describe("DomEditor iframe setup", () => {
     expect(graphic.focusTextInput).toHaveBeenCalledOnce()
     expect(focusBody).not.toHaveBeenCalled()
     expect((editor as any).savedEditorSelection).toBeNull()
+  })
+
+  it("preserves active media controls when refocusing the same-origin editor", async () => {
+    const {editor, iframe, editorWindow} = await mountEditor()
+    const body = iframe.contentDocument!.body
+    Object.assign(editorWindow, {editor: {features: {media: {isPlaceholderInteraction: true}}}})
+    const focusBody = vi.spyOn(body, "focus")
+    const focusWindow = vi.spyOn(editorWindow, "focus")
+
+    ;(editor as any).focusEditor(true)
+
+    expect(focusWindow).toHaveBeenCalledOnce()
+    expect(focusBody).not.toHaveBeenCalled()
+  })
+
+  it("clears a saved selection when there is no longer an authored selection to save", async () => {
+    const {editor, iframe} = await mountEditor()
+    const doc = iframe.contentDocument!
+    const host = editor as any
+    doc.getSelection()!.setPosition(doc.body, 0)
+    host.saveEditorSelection()
+    expect(host.savedEditorSelection).not.toBeNull()
+    doc.getSelection()!.removeAllRanges()
+
+    host.saveEditorSelection()
+
+    expect(host.savedEditorSelection).toBeNull()
   })
 
   it("delegates captured widget focus without replacing its native input selection", async () => {
@@ -2645,8 +2690,7 @@ describe("DomEditor iframe setup", () => {
     committedDoc.getMap("domeditor").set("document", "committed")
     host.installedPackages = [{...demoPackage, scripts: [], styles: []}]
     host.editorOpaque = true
-    host.editorShellRevision = 0
-    host.editorShellInstanceId = "11111111-1111-4111-8111-111111111111"
+    host.frameLifecycle.rememberShell(0, "11111111-1111-4111-8111-111111111111")
     vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {})
     const ribbon = editor.shadowRoot!.querySelector("app-ribbon") as any
     const cancel = vi.spyOn(ribbon, "cancelAIWork").mockResolvedValue(undefined)
@@ -2685,22 +2729,18 @@ describe("DomEditor iframe setup", () => {
     host.editorDocument = source
     host.editorWindow = iframe.contentWindow
     host.editorOpaque = false
-    host.editorShellRevision = 0
-    host.editorShellInstanceId = oldInstance
-    host.editorInitializedRevision = 0
+    host.frameLifecycle.rememberShell(0, oldInstance)
+    host.frameLifecycle.initialize(0)
     host.frameState = {update: [new Uint8Array([1])], origin: "stale"}
     host.fileDirty = true
     host.fileName = "keep.html"
     host.backendDocumentId = "keep-document-id"
-    const rejectFrameRequest = vi.fn()
+    const frameRequest = host.frameLifecycle.request("stale-frame-request", () => {}, 60_000)
     const rejectExecution = vi.fn()
-    const rejectReady = vi.fn()
-    host.frameRequests.set("stale-frame-request", {
-      resolve: vi.fn(), reject: rejectFrameRequest, timer: setTimeout(() => {}, 60_000),
-    })
     host.pendingExecutions.set("stale-execution", {resolve: vi.fn(), reject: rejectExecution})
-    host.editorReadyPromise = Promise.resolve(iframe.contentWindow)
-    host.editorReadyReject = rejectReady
+    host.editorWindow = null
+    const waitingForEditor = host.waitForEditorWindow()
+    host.editorWindow = iframe.contentWindow
     const post = vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {})
     post.mockClear()
     const ready = (instanceId: string, origin = frameOrigin, eventSource: MessageEventSource | null = iframe.contentWindow) => host.handleEditorMessage(new MessageEvent("message", {
@@ -2731,14 +2771,11 @@ describe("DomEditor iframe setup", () => {
     expect(bootstrapped.querySelector('meta[data-webwriter-editor-only]')).toBeNull()
     expect(bootstrapped.querySelector('script:not([src])')?.textContent).not.toContain("bootstrap")
     expect(bootstrapped.body.querySelector("[contenteditable]")).toBeNull()
-    expect(host.editorInitializedRevision).toBe(-1)
     expect(host.frameState).toBeUndefined()
-    expect(rejectFrameRequest).toHaveBeenCalledWith(expect.any(Error))
+    await expect(frameRequest).rejects.toThrow("The editor iframe was reloaded")
     expect(rejectExecution).toHaveBeenCalledWith(expect.any(Error))
-    expect(rejectReady).toHaveBeenCalledWith(expect.any(Error))
-    expect(host.frameRequests.size).toBe(0)
+    await expect(waitingForEditor).rejects.toThrow("The editor iframe was reloaded")
     expect(host.pendingExecutions.size).toBe(0)
-    expect(host.editorReadyPromise).toBeNull()
     expect(host.fileDirty).toBe(true)
     expect(host.fileName).toBe("keep.html")
     expect(host.backendDocumentId).toBe("keep-document-id")
@@ -2968,10 +3005,8 @@ describe("DomEditor iframe setup", () => {
     const {editor, iframe} = await mountEditor()
     const host = editor as any
     const frameOrigin = host.frameShellURL("editor", host.frameRevision).split("/frame-shell.html")[0]
-    const rejectReady = vi.fn()
     host.editorWindow = null
-    host.editorReadyPromise = new Promise(() => {})
-    host.editorReadyReject = rejectReady
+    const waitingForEditor = host.waitForEditorWindow()
 
     host.handleEditorMessage(new MessageEvent("message", {
       origin: frameOrigin,
@@ -2982,7 +3017,7 @@ describe("DomEditor iframe setup", () => {
 
     expect(host.fileError).toBe("Unsupported refresh")
     expect(host.documentLoading).toBe(false)
-    expect(rejectReady).toHaveBeenCalledWith(expect.objectContaining({message: "Unsupported refresh"}))
+    await expect(waitingForEditor).rejects.toThrow("Unsupported refresh")
     await expect(host.waitForEditorWindow()).rejects.toThrow("Unsupported refresh")
   })
 

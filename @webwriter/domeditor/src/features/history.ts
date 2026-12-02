@@ -10,7 +10,7 @@ import {
   type UndoState,
 } from "../editor-bridge"
 import {authoredClassValue, isAppendixInteraction, isEditorOwnedAttribute, isEditorOwnedClass, isFormControlInteraction, isOnApple, isWidgetShadowInteraction, modifierKeyDown, widgetHostForShadowInteraction} from "../utility"
-import {userInitials} from "../user-identity"
+import {collaborationUserIdentity} from "../user-identity"
 import {hydrateWidgetGroupings} from "../widget-grouping-dom"
 import {safeCssColor} from "../css-color"
 import {isAuthoredContentEditableMutation, isEditorOnlyNode, isInsideEditorOnlyNode} from "../editor-artifacts"
@@ -959,12 +959,7 @@ export class HistoryFeature extends EditorFeature {
   }
 
   #user(clientId: number, value: unknown): VersionHistoryUser {
-    const user = value && typeof value === "object" ? value as {name?: unknown, color?: unknown} : {}
-    const name = typeof user.name === "string" && user.name.trim()
-      ? user.name.trim()
-      : `User ${clientId.toString(36).toUpperCase()}`
-    const color = safeCssColor(user.color)
-    return {clientId, name, initials: userInitials(name), color}
+    return {clientId, ...collaborationUserIdentity(clientId, value)}
   }
 
   #id(kind: string) {

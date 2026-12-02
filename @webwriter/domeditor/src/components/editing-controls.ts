@@ -7,7 +7,6 @@ import type {WidgetGroupingContext} from "../widget-grouping.js"
 import {graphicShapePresets, type GraphicShapePreset} from "../graphic-shape-presets"
 import {isGraphicPresetType} from "../graphic-shapes"
 import {LitElement, html, nothing} from "lit"
-import {styleMap} from "lit/directives/style-map.js"
 import type {RibbonButton} from "./ribbon-button"
 import type {RibbonCombobox} from "./ribbon-combobox"
 import type {ElementStyleEditor} from "./element-style-editor"
@@ -25,7 +24,6 @@ import {
   type ListSelectionState,
   type ListType,
   type VersionHistoryState,
-  type VersionHistoryCheckpoint,
   type WidgetConversionState,
 } from "../editor-bridge"
 import {widgetActionRows, type WidgetActionState, type WidgetOptionState, type WidgetOptionsState, type WidgetOptionValue} from "../widget-options"
@@ -50,17 +48,17 @@ import {
   emptyRubyState,
   fontFamilyOptions,
   fontSizeOptions,
+  markOptions,
   markShortcutLabel,
   mergedMarkGroupFor,
   moreDrawerMarkNames,
   primaryDrawerMarkNames,
-  primaryMarkOptions,
-  secondaryMarkOptions,
   textColorOptions,
   type MarkAttributeValues,
   type MarkName,
   type MarkOption,
   type RubyState,
+  type StyleMarkOption,
   type StyleMarkValues,
   type StyleMarkName,
   type WidgetMarkName,
@@ -100,25 +98,23 @@ import "./ribbon-drawer"
 import {type RibbonDrawer} from "./ribbon-drawer"
 import {type RibbonMenuGroup} from "./ribbon-menu"
 import {graphicAlignButtons, graphicDistributeButtons, graphicOrderButtons, type RibbonMenuName} from "./ribbon-menu-config"
+import {isRibbonInput, preserveEditorFocusOnPointerDown, ribbonInputFromEvent, type RibbonInputEventDetail} from "./ribbon-input"
+import {historyCheckpointIndex, renderHistoryChange, renderHistoryEntry, renderHistoryPreviewClear, versionChanges, versionHistoryProperties} from "./version-history-controls"
 
-type RibbonInputEventDetail = {
-  input: HTMLElement
-  relatedTarget?: EventTarget | null
-  relatedTargetIsInput?: boolean
+const styleMarkPickers: Record<StyleMarkName, {label: string, options: readonly StyleMarkOption[],
+  className: string, defaultLabel?: string, style?: string}> = {
+  "font-family": {label: "Font family", options: fontFamilyOptions, className: "font-family", defaultLabel: "Font"},
+  "font-size": {label: "Font size", options: fontSizeOptions, className: "font-size", defaultLabel: "Size"},
+  color: {label: "Text color", options: textColorOptions, className: "mark-text-color", style: "grid-column: 1; grid-row: 2"},
+  "background-color": {label: "Text background color", options: backgroundColorOptions,
+    className: "mark-background-color", style: "grid-column: 2; grid-row: 2"},
 }
 
-const isRibbonInput = (target: EventTarget | null): target is HTMLElement => {
-  if(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
-    return true
-  }
-  return target instanceof HTMLElement && (
-    target.isContentEditable ||
-    target.getAttribute("contenteditable") !== null && target.getAttribute("contenteditable") !== "false" ||
-    target.getAttribute("role") === "textbox"
-  )
+const markFormattingCommands = {
+  increaseFontSize: {label: "Increase font size", icon: "IncreaseFontSize"},
+  decreaseFontSize: {label: "Decrease font size", icon: "DecreaseFontSize"},
+  removeMarks: {label: "Remove formatting", icon: "RemoveMarks"},
 }
-
-const ribbonInputFromEvent = (event: Event) => event.composedPath().find(isRibbonInput)
 
 /** Selection controls shared by the top ribbon and side toolbox. Application
  * menus, AI, sharing and ribbon layout belong to AppRibbon. */
@@ -163,9 +159,7 @@ export abstract class EditingControls extends LitElement {
     selectedElementTypes: {attribute: false},
     widgetOptions: {attribute: false},
     widgetConversion: {attribute: false},
-    historyState: {attribute: false},
-    historyLoading: {type: Boolean, attribute: "history-loading"},
-    historyError: {type: String, attribute: "history-error"},
+    ...versionHistoryProperties,
     settings: {attribute: false},
   }
 
@@ -298,23 +292,7 @@ export abstract class EditingControls extends LitElement {
   settings: AppSettings = defaultAppSettings()
 
   protected readonly handleRibbonPointerDown = (event: MouseEvent) => {
-    if(event.button !== 0) return
-
-    const input = ribbonInputFromEvent(event)
-    if(input) {
-      this.dispatchEvent(new CustomEvent<RibbonInputEventDetail>("ribbon-input-pointerdown", {
-        detail: {input},
-        bubbles: true,
-        composed: true,
-      }))
-      return
-    }
-
-    if(this.usesNativePointerInteraction(event)) return
-
-    // Keep the editor iframe as the active element while the ribbon is used
-    // with a pointer. The click event still performs the ribbon action.
-    event.preventDefault()
+    preserveEditorFocusOnPointerDown(this, event, () => this.usesNativePointerInteraction(event))
   }
 
   protected readonly handleRibbonInputFocusIn = (event: FocusEvent) => {
@@ -404,7 +382,7 @@ export abstract class EditingControls extends LitElement {
   }
 
   protected markOption(name: MarkName) {
-    return [...primaryMarkOptions, ...secondaryMarkOptions].find(option => option.name === name)!
+    return markOptions.find(option => option.name === name)!
   }
 
   private renderMarkDropdownOption(option: {
@@ -567,82 +545,42 @@ export abstract class EditingControls extends LitElement {
     `
   }
 
+  protected renderStyleMarkPicker(name: StyleMarkName, collapsed = false) {
+    const {label, options, className, defaultLabel, style} = styleMarkPickers[name]
+    const font = name === "font-family" || name === "font-size"
+    return html`<ribbon-combobox
+      class=${collapsed ? nothing : className} style=${collapsed ? nothing : style ?? nothing}
+      name=${name} label=${label} default-value-label=${collapsed ? label : defaultLabel ?? nothing}
+      shortcut=${collapsed || font ? this.commandShortcut(`font-picker:${name}`) : nothing}
+      variant=${font ? collapsed ? "" : nothing : "color"}
+      .options=${options} .value=${this.markStyles[name] ?? ""}
+      .builtInFontsOnly=${(collapsed || name === "font-family") && !!this.widgetMarks}
+      .mathFontsOnly=${name === "font-family" && !!this.math?.active}
+      ?disabled=${this.styleMarkDisabled(name)}></ribbon-combobox>`
+  }
+
+  protected markFormattingButton(action: keyof typeof markFormattingCommands) {
+    return {...markFormattingCommands[action], action, shortcut: this.commandShortcut(action),
+      disabled: action === "removeMarks" ? !!this.widgetMarks || !this.canMark && !this.canRemoveMarks : this.styleMarkDisabled("font-size")}
+  }
+
+  private renderMarkFormattingButton(action: keyof typeof markFormattingCommands, className?: string, style?: string) {
+    const {label, icon, shortcut, disabled} = this.markFormattingButton(action)
+    return html`<ribbon-button compact class=${className ?? nothing} style=${style ?? nothing}
+      label=${label} action=${action} icon=${icon} shortcut=${shortcut} ?disabled=${disabled}></ribbon-button>`
+  }
+
   protected renderMarkDrawer() {
     return html`
-      <ribbon-drawer
-        label="Marks"
-        icon="MarkBold"
-        layout="marks"
-      >
-        <ribbon-combobox
-          class="font-family"
-          name="font-family"
-          label="Font family"
-          shortcut=${this.commandShortcut("font-picker:font-family")}
-          default-value-label="Font"
-          .options=${fontFamilyOptions}
-          .builtInFontsOnly=${!!this.widgetMarks}
-          .mathFontsOnly=${!!this.math?.active}
-          .value=${this.markStyles["font-family"] ?? ""}
-          ?disabled=${this.styleMarkDisabled("font-family")}
-        ></ribbon-combobox>
-        <ribbon-combobox
-          class="font-size"
-          name="font-size"
-          label="Font size"
-          shortcut=${this.commandShortcut("font-picker:font-size")}
-          default-value-label="Size"
-          .options=${fontSizeOptions}
-          .value=${this.markStyles["font-size"] ?? ""}
-          ?disabled=${this.styleMarkDisabled("font-size")}
-        ></ribbon-combobox>
-        <ribbon-button
-          compact
-          label="Increase font size"
-          action="increaseFontSize"
-          icon="IncreaseFontSize"
-          shortcut=${this.commandShortcut("increaseFontSize")}
-          ?disabled=${this.styleMarkDisabled("font-size")}
-        ></ribbon-button>
-        <ribbon-button
-          compact
-          label="Decrease font size"
-          action="decreaseFontSize"
-          icon="DecreaseFontSize"
-          shortcut=${this.commandShortcut("decreaseFontSize")}
-          ?disabled=${this.styleMarkDisabled("font-size")}
-        ></ribbon-button>
-        <ribbon-combobox
-          class="mark-text-color"
-          style="grid-column: 1; grid-row: 2"
-          name="color"
-          label="Text color"
-          variant="color"
-          .options=${textColorOptions}
-          .value=${this.markStyles.color ?? ""}
-          ?disabled=${this.styleMarkDisabled("color")}
-        ></ribbon-combobox>
-        <ribbon-combobox
-          class="mark-background-color"
-          style="grid-column: 2; grid-row: 2"
-          name="background-color"
-          label="Text background color"
-          variant="color"
-          .options=${backgroundColorOptions}
-          .value=${this.markStyles["background-color"] ?? ""}
-          ?disabled=${this.styleMarkDisabled("background-color")}
-        ></ribbon-combobox>
+      <ribbon-drawer label="Marks" icon="MarkBold" layout="marks">
+        ${this.renderStyleMarkPicker("font-family")}
+        ${this.renderStyleMarkPicker("font-size")}
+        ${this.renderMarkFormattingButton("increaseFontSize")}
+        ${this.renderMarkFormattingButton("decreaseFontSize")}
+        ${this.renderStyleMarkPicker("color")}
+        ${this.renderStyleMarkPicker("background-color")}
         ${primaryDrawerMarkNames.map(mark => this.visibleMarkButton(mark))}
-        <ribbon-button
-          class="mark-remove"
-          style="grid-column: 6; grid-row: 2"
-          compact
-          label="Remove formatting"
-          action="removeMarks"
-          icon="RemoveMarks"
-          shortcut=${this.commandShortcut("removeMarks")}
-          ?disabled=${!!this.widgetMarks || !this.canMark && !this.canRemoveMarks}
-        ></ribbon-button>
+        ${this.renderMarkFormattingButton("removeMarks", "mark-remove", "grid-column: 6; grid-row: 2")}
         ${this.renderMoreMarksButton()}
         ${this.renderFormulaButton()}
         ${this.renderLinkButton()}
@@ -2202,12 +2140,6 @@ export abstract class EditingControls extends LitElement {
     return "horizontal"
   }
 
-  protected get selectedHistoryCheckpointId() {
-    return this.historyState.preview?.checkpointId
-      ?? this.historyState.versions.find(version => version.isCurrent)?.id
-      ?? null
-  }
-
   protected scrollNewHistoryCardIntoView(previousState: unknown) {
     if(!this.renderRoot.querySelector('.history-timeline')) return
     const previousVersions = previousState && typeof previousState === "object"
@@ -2221,116 +2153,27 @@ export abstract class EditingControls extends LitElement {
     card?.scrollIntoView({behavior: previousVersions.length ? "smooth" : "auto", block: "nearest", inline: "nearest"})
   }
 
-  protected historyTime(timestamp: number) {
-    return new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"}).format(new Date(timestamp))
-  }
-
-  protected historyDate(timestamp: number) {
-    return new Intl.DateTimeFormat(undefined, {dateStyle: "medium"}).format(new Date(timestamp))
-  }
-
-  protected historyTimestamp(timestamp: number) {
-    return `${this.historyTime(timestamp)} · ${this.historyDate(timestamp)}`
-  }
-
-  protected historyAuthor(user: VersionHistoryState["checkpoints"][number]["user"]) {
-    return user.clientId === this.historyState.currentUserId ? "you" : user.name
-  }
-
-  protected historyChangeIds(version: VersionHistoryState["versions"][number], checkpoints: Map<string, VersionHistoryCheckpoint>) {
-    const initialId = this.historyState.checkpoints.at(-1)?.id
-    return version.checkpointIds.filter((id, index) => {
-      const checkpoint = checkpoints.get(id)
-      if(!checkpoint || id === initialId) return false
-      // The version card represents the newest checkpoint when the authors agree.
-      return index !== 0 || checkpoint.user.clientId !== version.user.clientId || checkpoint.user.name !== version.user.name
-    })
-  }
-
-  protected selectHistoryCheckpoint = (event: Event) => {
-    const checkpointId = (event.currentTarget as HTMLElement).dataset.checkpointId
-    if(!checkpointId) return
-    this.dispatchEvent(new CustomEvent("history-checkpoint-select", {
-      detail: {checkpointId},
-      bubbles: true,
-      composed: true,
-    }))
-  }
-
-  protected revertHistoryCheckpoint = (event: Event) => {
-    const checkpointId = (event.currentTarget as HTMLElement).dataset.checkpointId
-    if(!checkpointId) return
-    this.dispatchEvent(new CustomEvent("history-revert", {
-      detail: {checkpointId},
-      bubbles: true,
-      composed: true,
-    }))
-  }
-
-  protected renderHistoryEntry(entry: VersionHistoryCheckpoint, isVersion: boolean, isCurrent: boolean, isUnsaved = false, selected = this.selectedHistoryCheckpointId === entry.id) {
-    return html`
-      <div class=${isVersion ? "history-version-card" : "history-change-card"}
-        data-checkpoint-id=${entry.id} ?data-selected=${selected}>
-        <button class="history-checkpoint" type="button" data-checkpoint-id=${entry.id}
-          aria-pressed=${selected} title=${entry.label} ?disabled=${this.historyLoading}
-          @click=${this.selectHistoryCheckpoint}>
-          <span class="history-checkpoint-avatar" style=${styleMap({"--history-user-color": safeCssColor(entry.user.color)})}
-            aria-hidden="true">${entry.user.initials}</span>
-          <span class="history-checkpoint-label">${isUnsaved ? "Unsaved changes" : this.historyTimestamp(entry.timestamp)}</span>
-          <span class="history-checkpoint-meta">By ${this.historyAuthor(entry.user)}</span>
-          ${isVersion ? html`<span class="history-change-count" aria-label=${`${entry.changes.added + entry.changes.removed + entry.changes.modified} changes`}>
-            ${entry.changes.added + entry.changes.removed + entry.changes.modified}
-          </span>` : html`<span class="history-checkpoint-counts" aria-label=${`${entry.changes.added} added, ${entry.changes.removed} removed, ${entry.changes.modified} changed`}>
-            <span class="history-count" data-kind="added">+${entry.changes.added}</span>
-            <span class="history-count" data-kind="removed">−${entry.changes.removed}</span>
-            <span class="history-count" data-kind="modified">~${entry.changes.modified}</span>
-          </span>`}
-        </button>
-        <button class="history-card-restore-button" type="button" data-checkpoint-id=${entry.id}
-          aria-label=${`Restore ${isVersion ? "version" : "change"} from ${this.historyTimestamp(entry.timestamp)}`}
-          title=${isCurrent ? "Already active" : entry.label}
-          ?disabled=${this.historyLoading || isCurrent} @click=${this.revertHistoryCheckpoint}>
-          <span class="history-card-restore-icon" aria-hidden="true">${ribbonIcon("Restore")}</span>
-          ${isVersion ? html`<span>Restore</span>` : nothing}
-        </button>
-      </div>
-    `
-  }
-
-  protected renderHistoryPreviewClear() {
-    return this.historyState.preview ? html`
-      <button class="history-preview-clear" type="button" ?disabled=${this.historyLoading}
-        @click=${() => this.dispatchEvent(new Event("history-preview-clear", {bubbles: true, composed: true}))}>
-        Return to current document
-      </button>` : nothing
-  }
-
-  protected renderHistoryVersionsDrawer(expandedChanges = false, showPreviewClear = true) {
-    const checkpoints = new Map(this.historyState.checkpoints.map(checkpoint => [checkpoint.id, checkpoint]))
+  protected renderHistoryVersionsDrawer() {
+    const checkpoints = historyCheckpointIndex(this.historyState)
     return html`
       <ribbon-drawer label="Versions" icon="History" layout="history-versions">
         <div class="history-timeline" role="list" aria-label="Document versions">
-          ${showPreviewClear ? this.renderHistoryPreviewClear() : nothing}
+          ${renderHistoryPreviewClear(this)}
           ${this.historyError ? html`<div class="history-error" role="alert">${this.historyError}</div>`
           : this.historyLoading && !this.historyState.versions.length
             ? html`<div class="history-loading">Loading versions…</div>`
             : !this.historyState.versions.length
               ? html`<div class="history-empty">No versions yet</div>`
               : repeat(this.historyState.versions, version => version.id, version => {
-                const changeIds = this.historyChangeIds(version, checkpoints)
+                const changes = versionChanges(this.historyState, version, checkpoints)
                 return html`
                 <div class="history-version-group" role="listitem">
-                  ${this.renderHistoryEntry(version, true, version.isCurrent, version.isUnsaved)}
-                  ${changeIds.length ? html`
-                    <details class="history-version-changes" ?open=${expandedChanges}>
-                      <summary>${changeIds.length} ${changeIds.length === 1 ? "change" : "changes"}</summary>
+                  ${renderHistoryEntry(this, version, true, version.isCurrent, version.isUnsaved)}
+                  ${changes.length ? html`
+                    <details class="history-version-changes">
+                      <summary>${changes.length} ${changes.length === 1 ? "change" : "changes"}</summary>
                       <div role="list" aria-label=${`Changes in ${version.label}`}>
-                        ${changeIds.map(id => {
-                          const checkpoint = checkpoints.get(id)
-                          return checkpoint ? html`<div role="listitem">
-                            ${this.renderHistoryEntry(checkpoint, false, checkpoint.id === this.historyState.currentCheckpointId)}
-                          </div>` : nothing
-                        })}
+                        ${changes.map(checkpoint => html`<div role="listitem">${renderHistoryChange(this, checkpoint)}</div>`)}
                       </div>
                     </details>` : nothing}
                 </div>
