@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {clearPresentationState, hasPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import { DocumentListenerMap, EditorFeature } from "."
 import { $, closestAlignment, fixedClientX, clearInlinePlacement, editingFlowRoot, figureSelectionTarget, findContainingBlock, findScrollingAncestor, findStackingContainer, flowSibling, getDescendantsInStackingOrder, isElement, modifierKeyDown, removeEditorMarker, renderedParentElement, roundByDPR, roundTo, setPart } from "../utility"
@@ -1392,7 +1393,8 @@ export class TransformationFeature extends EditorFeature {
       this.#groupContext = document.createElement("button")
       this.#groupContext.type = "button"
       this.#groupContext.setAttribute("part", "transform-overlay transform-overlay-group-context")
-      this.#groupContext.setAttribute("aria-label", "Select group")
+      const context = this.#groupContext
+      localizeControl(context, () => context.setAttribute("aria-label", t("Select group")))
       for(const direction of ["up", "right", "down", "left"]) {
         const edge = document.createElement("span")
         edge.setAttribute("part", `transform-overlay-edge transform-overlay-edge-${direction} transform-overlay-group-context-edge`)

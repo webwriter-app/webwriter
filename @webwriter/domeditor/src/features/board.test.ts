@@ -637,8 +637,8 @@ describe("Board layout", () => {
     $.move(card.querySelector("p")!.firstChild!, 2); editor.features.selection.processSelection()
     expect(state().path).toEqual([
       {path: [], name: "Board", icon: "Columns"},
-      {path: [1], name: "Column 1", icon: "BoardColumn"},
-      {path: [1, 2], name: "Card 1", icon: "BoardCard"},
+      {path: [1], name: "Column 1", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 1}},
+      {path: [1, 2], name: "Card 1", icon: "BoardCard", numberedName: {source: "Card {number}", number: 1}},
       {path: [1, 2, 0], name: "Paragraph", icon: "Paragraph"},
     ])
     for(const [target, path] of [[card, [1, 2]], [column, [1]]] as const) {
@@ -649,8 +649,8 @@ describe("Board layout", () => {
       ])})
     }
     column.before(otherColumn); card.before(otherCard)
-    expect(getElementPresentation(column)).toEqual({name: "Column 2", icon: "BoardColumn"})
-    expect(getElementPresentation(card)).toEqual({name: "Card 2", icon: "BoardCard"})
+    expect(getElementPresentation(column)).toEqual({name: "Column 2", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 2}})
+    expect(getElementPresentation(card)).toEqual({name: "Card 2", icon: "BoardCard", numberedName: {source: "Card {number}", number: 2}})
     expect(column.querySelector("section")).toBeNull()
     const lookalike = document.createElement("article"); lookalike.className = "ww-board-card"
     card.append(lookalike)

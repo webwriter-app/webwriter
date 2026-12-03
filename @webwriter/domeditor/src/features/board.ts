@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {clearPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, atomicEditingContainer, clearEditorMarkerClasses, createAnchorPositioner, createStylesheet, isAppendixInteraction, isCaretAtBoundary, isFormControlInteraction, isWidgetShadowInteraction, setPart} from "../utility"
@@ -698,9 +699,14 @@ export class BoardFeature extends EditorFeature {
       this.permissionSignature = permissionSignature
       this.controls.replaceChildren(); this.placements = []
       this.anchorsDirty = true
-      const button = (label: string, text: string, target: HTMLElement, position: typeof this.placements[number]["position"], run: () => unknown) => {
+      const button = (label: string, text: string, target: HTMLElement, position: typeof this.placements[number]["position"], run: () => unknown, values = {}) => {
         const button = document.createElement("button")
-        button.type = "button"; button.title = label; button.setAttribute("aria-label", label); button.textContent = text; button.disabled = locked
+        button.type = "button"; button.disabled = locked
+        localizeControl(button, () => {
+          button.title = t(label, values)
+          button.setAttribute("aria-label", button.title)
+          button.textContent = t(text)
+        })
         button.hidden = !this.editor.allows("insert", position === "add-column" ? document.body : target)
         button.setAttribute("part", `board-${position}`)
         button.addEventListener("pointerdown", event => event.preventDefault())
@@ -708,7 +714,7 @@ export class BoardFeature extends EditorFeature {
         this.controls!.append(button); this.placements.push({button, target, position})
       }
       columns.forEach((column, i) => {
-        button(`Add card to column ${i + 1}`, "+ Add card", column, "add-card", () => this.addCard(column))
+        button("Add card to column {number}", "+ Add card", column, "add-card", () => this.addCard(column), {number: i + 1})
       })
       if(this.active) button("Add column", "+ Add column", document.body, "add-column", () => this.addColumn())
     }
@@ -722,7 +728,9 @@ export class BoardFeature extends EditorFeature {
     super.enable()
     if(this.active) this.ensureStyles()
     this.controls = document.createElement("div"); this.controls.setAttribute("part", "board-actions"); this.controls.contentEditable = "false"
-    this.controls.setAttribute("role", "toolbar"); this.controls.setAttribute("aria-label", "Board actions")
+    this.controls.setAttribute("role", "toolbar")
+    const controls = this.controls
+    localizeControl(controls, () => controls.setAttribute("aria-label", t("Board actions")))
     this.editor.addAppendix(this.controls)
     this.dropIndicator = document.createElement("div"); this.dropIndicator.setAttribute("part", "board-drop-indicator"); this.dropIndicator.hidden = true
     this.editor.addAppendix(this.dropIndicator)

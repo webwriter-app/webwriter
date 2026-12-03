@@ -3,6 +3,7 @@ import {styleMap} from "lit/directives/style-map.js"
 import {safeCssColor} from "../css-color"
 import type {VersionHistoryCheckpoint, VersionHistoryState} from "../editor-bridge"
 import {ribbonIcon} from "../ribbon-icons"
+import {t} from "../site-language"
 
 export const versionHistoryProperties = {
   historyState: {attribute: false},
@@ -54,8 +55,8 @@ export function renderHistoryEntry(surface: HistorySurface, entry: VersionHistor
         @click=${(event: Event) => dispatchHistoryCheckpoint(surface, event, "history-checkpoint-select")}>
         <span class="history-checkpoint-avatar" style=${styleMap({"--history-user-color": safeCssColor(entry.user.color)})}
           aria-hidden="true">${entry.user.initials}</span>
-        <span class="history-checkpoint-label">${isUnsaved ? "Unsaved changes" : historyTimestamp(entry.timestamp)}</span>
-        <span class="history-checkpoint-meta">By ${entry.user.clientId === surface.historyState.currentUserId ? "you" : entry.user.name}</span>
+        <span class="history-checkpoint-label">${isUnsaved ? t("Unsaved changes") : historyTimestamp(entry.timestamp)}</span>
+        <span class="history-checkpoint-meta">${t("By")} ${entry.user.clientId === surface.historyState.currentUserId ? t("you") : entry.user.name}</span>
         ${isVersion ? html`<span class="history-change-count" aria-label=${`${entry.changes.added + entry.changes.removed + entry.changes.modified} changes`}>
           ${entry.changes.added + entry.changes.removed + entry.changes.modified}
         </span>` : html`<span class="history-checkpoint-counts" aria-label=${`${entry.changes.added} added, ${entry.changes.removed} removed, ${entry.changes.modified} changed`}>
@@ -66,10 +67,10 @@ export function renderHistoryEntry(surface: HistorySurface, entry: VersionHistor
       </button>
       <button class="history-card-restore-button" type="button" data-checkpoint-id=${entry.id}
         aria-label=${`Restore ${isVersion ? "version" : "change"} from ${historyTimestamp(entry.timestamp)}`}
-        title=${isCurrent ? "Already active" : entry.label}
+        title=${isCurrent ? t("Already active") : entry.label}
         ?disabled=${surface.historyLoading || isCurrent} @click=${(event: Event) => dispatchHistoryCheckpoint(surface, event, "history-revert")}>
         <span class="history-card-restore-icon" aria-hidden="true">${ribbonIcon("Restore")}</span>
-        ${isVersion ? html`<span>Restore</span>` : nothing}
+        ${isVersion ? html`<span>${t("Restore")}</span>` : nothing}
       </button>
     </div>
   `
@@ -79,7 +80,7 @@ export function renderHistoryPreviewClear(surface: HistorySurface) {
   return surface.historyState.preview ? html`
     <button class="history-preview-clear" type="button" ?disabled=${surface.historyLoading}
       @click=${() => surface.dispatchEvent(new Event("history-preview-clear", {bubbles: true, composed: true}))}>
-      Return to current document
+      ${t("Return to current document")}
     </button>` : nothing
 }
 

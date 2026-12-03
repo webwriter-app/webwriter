@@ -11,23 +11,23 @@ import {EditorCombobox} from "./editor-combobox"
 import {documentLicenseOptions} from "./license-options"
 import {editorInteractionStyles} from "./editing-controls.styles"
 import {documentLanguageName, orderedLanguageOptions} from "../language-suggestions"
+import {t, SiteLanguageController} from "../site-language"
 
 /** Metadata presentation of the shared editor combobox. */
 export class DocumentHeadCombobox extends EditorCombobox {
   static styles = [EditorCombobox.styles, css`
-    :host([label="Language"]) { --metadata-listbox-width: 13rem; }
+    :host([language-picker]) { --metadata-listbox-width: 13rem; }
 
-    :host([label="License"]) .listbox {
+    :host(:not([language-picker])) .listbox {
       max-height: min(26rem, calc(100% - .8rem));
       position-try-order: most-height;
     }
 
-    :host([label="License"]) .listbox:has(.option:nth-of-type(5)) {
+    :host(:not([language-picker])) .listbox:has(.option:nth-of-type(5)) {
       min-height: min(9rem, 40dvh);
     }
 
-    :host([label="License"]) .listbox,
-    :host([label="Language"]) .listbox {
+    .listbox {
       width: max(anchor-size(width), var(--metadata-listbox-width, 22rem));
       position-area: bottom span-left;
       justify-self: end;
@@ -38,6 +38,7 @@ export class DocumentHeadCombobox extends EditorCombobox {
 /** Common metadata fields and detailed document options. */
 
 export class DocumentHeadEditor extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     mode: {type: String, reflect: true},
     state: {attribute: false},
@@ -275,8 +276,8 @@ export class DocumentHeadEditor extends LitElement {
         <button
           class="field-action"
           type="button"
-          aria-label=${`Remove ${label.toLocaleLowerCase()}`}
-          title=${`Remove ${label.toLocaleLowerCase()}`}
+          aria-label=${t("Remove {label}", {label: t(label.toLocaleLowerCase())})}
+          title=${t("Remove {label}", {label: t(label.toLocaleLowerCase())})}
           @click=${() => entry
             ? this.dispatchAction({type: "removeDocumentHeadElement", id: entry.id})
             : this.setField(field, "")}
@@ -287,15 +288,15 @@ export class DocumentHeadEditor extends LitElement {
 
   private renderCommon() {
     return html`
-      <div class="common-grid" aria-label="Common document metadata">
+      <div class="common-grid" aria-label=${t("Common document metadata")}>
         ${this.commonTextField("Title", "title", this.state.title)}
         ${this.commonTextField("Author", "author", this.state.author)}
         <label class="common-field">
-          <span class="field-label">License</span>
+          <span class="field-label">${t("License")}</span>
           <span class="field-control">
             <document-head-combobox
-              label="License"
-              placeholder="Enter a license"
+              label=${t("License")}
+              placeholder=${t("Enter a license")}
               .value=${this.state.license}
               .options=${documentLicenseOptions.options}
               .searchOptions=${documentLicenseOptions.searchOptions}
@@ -305,13 +306,13 @@ export class DocumentHeadEditor extends LitElement {
           </span>
         </label>
         <label class="common-field">
-          <span class="language-label"><span class="field-label">Language</span>
+          <span class="language-label"><span class="field-label">${t("Language")}</span>
             ${this.removeFieldButton("Language", "language", this.state.language)}</span>
           <span class="field-control">
             <document-head-combobox
               language-picker
-              label="Language"
-              placeholder="Enter a language"
+              label=${t("Language")}
+              placeholder=${t("Enter a language")}
               .value=${this.state.language}
               .options=${orderedLanguageOptions()}
               .formatValue=${documentLanguageName}
@@ -361,39 +362,39 @@ export class DocumentHeadEditor extends LitElement {
     const config = this.captionConfig()
     const kind = this.captionKind
     const series = config[kind]
-    const label = kind === "figure" ? "Figures" : "Tables"
-    return html`<section class="caption-enumeration" aria-label="Caption numbering">
-      <h3>Caption numbering</h3>
-      <div class="caption-tabs" role="tablist" aria-label="Caption type" @keydown=${this.handleCaptionTabKeydown}>
+    const label = kind === "figure" ? t("Figures") : t("Tables")
+    return html`<section class="caption-enumeration" aria-label=${t("Caption numbering")}>
+      <h3>${t("Caption numbering")}</h3>
+      <div class="caption-tabs" role="tablist" aria-label=${t("Caption type")} @keydown=${this.handleCaptionTabKeydown}>
         ${(["figure", "table"] as const).map(tabKind => html`<button class="caption-tab" type="button"
           id=${`caption-tab-${tabKind}`} role="tab" aria-selected=${String(kind === tabKind)}
           aria-controls="caption-panel" tabindex=${kind === tabKind ? "0" : "-1"}
-          @click=${() => this.captionKind = tabKind}>${tabKind === "figure" ? "Figures" : "Tables"}</button>`)}
+          @click=${() => this.captionKind = tabKind}>${tabKind === "figure" ? t("Figures") : t("Tables")}</button>`)}
       </div>
       <div class="caption-panel" id="caption-panel" role="tabpanel" aria-labelledby=${`caption-tab-${kind}`}>
-        <label><input type="checkbox" aria-label=${`Number ${label.toLowerCase()}`}
+        <label><input type="checkbox" aria-label=${kind === "figure" ? t("Number figures") : t("Number tables")}
             .checked=${series.enabled}
             @change=${(event: Event) => this.setCaptionSetting(kind, {enabled: (event.target as HTMLInputElement).checked})}
-        /> Automatic numbering</label>
-        <label class="common-field"><span class="field-label">Number format</span>
-            <select class="common-control" data-ribbon-input-persistent data-caption-kind=${kind} aria-label=${`${label} number format`}
+        /> ${t("Automatic numbering")}</label>
+        <label class="common-field"><span class="field-label">${t("Number format")}</span>
+            <select class="common-control" data-ribbon-input-persistent data-caption-kind=${kind} aria-label=${t("{label} number format", {label})}
               @change=${(event: Event) => this.setCaptionSetting(kind, {style: (event.target as HTMLSelectElement).value as CaptionSeries["style"]})}>
               ${captionNumberStyles.map(style => html`<option value=${style}>${({decimal: "1, 2, 3", "lower-alpha": "a, b, c", "upper-alpha": "A, B, C", "lower-roman": "i, ii, iii", "upper-roman": "I, II, III"})[style]}</option>`)}
             </select>
         </label>
-        <label class="common-field"><span class="field-label">Start at</span>
-            <input class="common-control" data-ribbon-input-persistent type="number" min="1" max="1000000" step="1" aria-label=${`${label} start at`}
+        <label class="common-field"><span class="field-label">${t("Start at")}</span>
+            <input class="common-control" data-ribbon-input-persistent type="number" min="1" max="1000000" step="1" aria-label=${t("{label} start at", {label})}
               .value=${String(series.start)} @change=${(event: Event) => {
                 const input = event.target as HTMLInputElement
                 this.setCaptionSetting(kind, {start: input.valueAsNumber}, input)
               }} />
         </label>
-        <label class="common-field"><span class="field-label">Separator</span>
-            <input class="common-control" data-ribbon-input-persistent aria-label=${`${label} separator`} .value=${series.separator}
+        <label class="common-field"><span class="field-label">${t("Separator")}</span>
+            <input class="common-control" data-ribbon-input-persistent aria-label=${t("{label} separator", {label})} .value=${series.separator}
               @change=${(event: Event) => this.setCaptionSetting(kind, {separator: (event.target as HTMLInputElement).value}, event.target as HTMLInputElement)} />
         </label>
-        <label class="common-field"><span class="field-label">Label</span>
-            <input class="common-control" data-ribbon-input-persistent maxlength="200" aria-label=${`${label} label`}
+        <label class="common-field"><span class="field-label">${t("Label")}</span>
+            <input class="common-control" data-ribbon-input-persistent maxlength="200" aria-label=${t("{label} label", {label})}
               .value=${series.labels.default}
               @change=${(event: Event) => {
                 const input = event.target as HTMLInputElement
@@ -407,12 +408,12 @@ export class DocumentHeadEditor extends LitElement {
   private commonTextField(label: string, field: DocumentHeadField, value: string) {
     return html`
       <label class="common-field">
-        <span class="field-label">${label}</span>
+        <span class="field-label">${t(label)}</span>
         <span class="field-control">
           <input
             class="common-control"
             name=${field}
-            aria-label=${label}
+            aria-label=${t(label)}
             data-ribbon-input-persistent
             .value=${value}
             @change=${this.handleCommonChange}
@@ -425,13 +426,13 @@ export class DocumentHeadEditor extends LitElement {
 
   private renderAdvanced() {
     return html`
-      <section class="advanced" aria-label="Document options">
-        <div class="advanced-metadata" aria-label="Advanced metadata options">
+      <section class="advanced" aria-label=${t("Document options")}>
+        <div class="advanced-metadata" aria-label=${t("Advanced metadata options")}>
           ${this.advancedTextField("Description", "description", this.state.description)}
           ${this.advancedTextField("Keywords", "keywords", this.state.keywords)}
           ${this.compact ? nothing : html`<span class="common-field generator-entry">
-            <span class="field-label">Generator</span>
-            <span class="generator-control" role="textbox" aria-label="Generator" aria-readonly="true">
+            <span class="field-label">${t("Generator")}</span>
+            <span class="generator-control" role="textbox" aria-label=${t("Generator")} aria-readonly="true">
               <code>${this.state.generator || WEBWRITER_GENERATOR}</code>
             </span>
           </span>`}
@@ -443,19 +444,19 @@ export class DocumentHeadEditor extends LitElement {
 
   private advancedTextField(label: string, field: "description" | "keywords", value: string) {
     if(field === "description") return html`<label class="common-field description-field">
-      <span class="description-label"><span class="field-label">${label}</span>
+      <span class="description-label"><span class="field-label">${t(label)}</span>
         ${this.removeFieldButton(label, field, value, true)}</span>
-      <textarea class="common-control" name=${field} aria-label=${label} rows="3" data-ribbon-input-persistent
+      <textarea class="common-control" name=${field} aria-label=${t(label)} rows="3" data-ribbon-input-persistent
         .value=${value} @change=${this.handleCommonChange}></textarea>
     </label>`
     return html`
       <label class="common-field">
-        <span class="field-label">${label}</span>
+        <span class="field-label">${t(label)}</span>
         <span class="field-control">
           <input
             class="common-control"
             name=${field}
-            aria-label=${label}
+            aria-label=${t(label)}
             data-ribbon-input-persistent
             .value=${value}
             @change=${this.handleCommonChange}

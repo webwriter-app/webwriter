@@ -16,13 +16,16 @@ export const canvasIcons = {
   reset: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-6 -6"/><path d="M3.268 12.043a7.017 7.017 0 0 0 6.634 4.957a7.012 7.012 0 0 0 7.043 -6.131a7 7 0 0 0 -5.314 -7.672a7.021 7.021 0 0 0 -8.241 4.403"/><path d="M3 4v4h4"/></svg>`,
 }
 
-export function groupCanvasZoomPresets(reset, fit) {
+const identity = source => source
+const applyCopy = (_element, apply) => apply()
+
+export function groupCanvasZoomPresets(reset, fit, t = identity, bind = applyCopy) {
   reset.innerHTML = canvasIcons.reset
   fit.innerHTML = canvasIcons.fit
   const group = document.createElement("div")
   group.className = "◆canvas-button-group"
   group.setAttribute("role", "group")
-  group.setAttribute("aria-label", "Zoom presets")
+  bind(group, () => group.setAttribute("aria-label", t("Zoom presets")))
   group.append(reset, fit)
   return group
 }
@@ -95,17 +98,29 @@ class CanvasMinimap {
     this.toggle.type = "button"
     this.toggle.name = "minimap-toggle"
     this.toggle.setAttribute("aria-controls", "◆canvas-minimap")
-    this.toggle.setAttribute("aria-label", "Canvas minimap")
+    const {t, bind} = viewer
+    this.updateToggleCopy = () => {
+      this.toggle.setAttribute("aria-label", t("Canvas minimap"))
+      this.toggle.title = t(this.toggle.getAttribute("aria-expanded") === "true" ? "Hide minimap" : "Show minimap")
+    }
+    bind(this.toggle, this.updateToggleCopy)
     this.toggle.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'
     this.map = document.createElement("button")
     this.map.type = "button"
     this.map.name = "minimap"
     this.map.id = "◆canvas-minimap"
     this.map.setAttribute("part", "canvas-minimap")
-    this.map.setAttribute("aria-label", "Center canvas here")
-    this.map.title = "Click or drag to move the canvas"
     this.map.disabled = true
-    this.map.innerHTML = '<span>Loading minimap…</span><svg aria-hidden="true"><clipPath id="◆canvas-minimap-bounds"><rect width="100%" height="100%"/></clipPath><rect width="100%" height="100%" fill="white"/><g clip-path="url(#◆canvas-minimap-bounds)"><image/></g></svg><div class="◆canvas-minimap-frame-layer ◆canvas-minimap-camera-layer" aria-hidden="true"><canvas class="◆canvas-minimap-camera"></canvas></div>'
+    this.map.innerHTML = '<span></span><svg aria-hidden="true"><clipPath id="◆canvas-minimap-bounds"><rect width="100%" height="100%"/></clipPath><rect width="100%" height="100%" fill="white"/><g clip-path="url(#◆canvas-minimap-bounds)"><image/></g></svg><div class="◆canvas-minimap-frame-layer ◆canvas-minimap-camera-layer" aria-hidden="true"><canvas class="◆canvas-minimap-camera"></canvas></div>'
+    this.empty = false
+    this.updateMapStatus = () => {
+      this.map.firstElementChild.textContent = t(this.empty ? "Empty canvas" : "Loading minimap…")
+    }
+    bind(this.map, () => {
+      this.map.setAttribute("aria-label", t("Center canvas here"))
+      this.map.title = t("Click or drag to move the canvas")
+      this.updateMapStatus()
+    })
     this.row = document.createElement("div")
     this.row.className = "◆canvas-minimap-row"
     this.surface = document.createElement("div")
@@ -173,14 +188,19 @@ class CanvasMinimap {
   }
 
   createStartingViewControls() {
+    const {t, bind} = this.viewer
     const layer = document.createElement("div")
     layer.className = "◆canvas-minimap-frame-layer"
     layer.innerHTML = `<div part="canvas-minimap-starting-view" hidden>
-      <button type="button" name="minimap-select-starting-view" aria-label="Select starting view" title="Select or drag starting view" aria-pressed="false"><span></span><span></span><span></span><span></span></button>
+      <button type="button" name="minimap-select-starting-view" aria-pressed="false"><span></span><span></span><span></span><span></span></button>
       <span data-corner="nw"></span><span data-corner="ne"></span><span data-corner="sw"></span><span data-corner="se"></span>
     </div>`
     this.startFrame = layer.firstElementChild
     this.selectFrame = this.startFrame.firstElementChild
+    bind(this.selectFrame, () => {
+      this.selectFrame.setAttribute("aria-label", t("Select starting view"))
+      this.selectFrame.title = t("Select or drag starting view")
+    })
     this.selectFrame.addEventListener("click", () => {
       const frame = canvasStartingView(this.viewer.body)
       if(frame && this.editStartingView?.canSelect(frame)) {
@@ -199,10 +219,19 @@ class CanvasMinimap {
     this.startControls = document.createElement("div")
     this.startControls.className = "◆canvas-starting-view-controls"
     this.startControls.setAttribute("role", "group")
-    this.startControls.setAttribute("aria-label", "Starting view")
-    this.startControls.innerHTML = '<button type="button"></button><button type="button" name="starting-view">Starting view</button>'
+    this.startControls.innerHTML = '<button type="button"></button><button type="button" name="starting-view"></button>'
     this.changeFrame = this.startControls.firstElementChild
     this.showFrame = this.startControls.lastElementChild
+    bind(this.startControls, () => {
+      this.startControls.setAttribute("aria-label", t("Starting view"))
+      this.showFrame.textContent = t("Starting view")
+    })
+    this.updateChangeFrameCopy = () => {
+      const label = t(this.changeFrame.name === "delete-starting-view" ? "Delete starting view" : "Add starting view")
+      this.changeFrame.title = label
+      this.changeFrame.setAttribute("aria-label", label)
+    }
+    bind(this.changeFrame, this.updateChangeFrameCopy)
     this.changeFrame.addEventListener("click", () => {
       const frame = canvasStartingView(this.viewer.body)
       if(frame) this.editStartingView?.remove()
@@ -220,14 +249,13 @@ class CanvasMinimap {
     const frame = canvasStartingView(this.viewer.body)
     const editing = this.editStartingView
     if(this.startingViewDrag && !this.canContinueStartingViewDrag()) this.stopStartingViewDrag()
-    const label = frame ? "Delete starting view" : "Add starting view"
+    const name = frame ? "delete-starting-view" : "add-starting-view"
     this.startControls.hidden = !editing && !frame
     this.changeFrame.hidden = !editing
     this.changeFrame.disabled = !(frame ? editing?.canRemove(frame) : editing?.canAdd())
-    if(this.changeFrame.title !== label) {
-      this.changeFrame.name = frame ? "delete-starting-view" : "add-starting-view"
-      this.changeFrame.title = label
-      this.changeFrame.setAttribute("aria-label", label)
+    if(this.changeFrame.name !== name) {
+      this.changeFrame.name = name
+      this.updateChangeFrameCopy()
       this.changeFrame.innerHTML = frame ? startingViewIcons.remove : startingViewIcons.add
     }
     const rect = this.startingViewDrag?.rect ?? this.viewer.startingViewBounds(frame)
@@ -335,7 +363,7 @@ class CanvasMinimap {
 
   setOpen(open) {
     this.toggle.setAttribute("aria-expanded", String(open))
-    this.toggle.title = open ? "Hide minimap" : "Show minimap"
+    this.updateToggleCopy()
     this.row.hidden = this.map.hidden = !open
     if(open) {
       // A close and reopen can happen before mutation observers are delivered.
@@ -516,7 +544,8 @@ class CanvasMinimap {
     this.map.disabled = !bounds
     if(!bounds) {
       this.stopDrag()
-      this.map.firstElementChild.textContent = "Empty canvas"
+      this.empty = true
+      this.updateMapStatus()
     }
     const meta = nativeRaster ? {clip: bounds, contentX: 0, contentY: 0, vbW: bounds.width, vbH: bounds.height} : snapshot?.meta
     if(meta?.clip && bounds) {
@@ -696,7 +725,7 @@ export class CanvasViewer {
     })
   }
 
-  constructor(slot, background, controls, panSurface = null, onChange = () => {}, loadSnapdom = null, isAuthoredMutation = null) {
+  constructor(slot, background, controls, panSurface = null, onChange = () => {}, loadSnapdom = null, isAuthoredMutation = null, t = identity, bind = applyCopy) {
     slot.dispatchEvent(new Event("webwriter-canvas-viewer-dispose"))
     this.body = document.body
     this.slot = slot
@@ -706,6 +735,8 @@ export class CanvasViewer {
     this.onChange = onChange
     this.loadSnapdom = loadSnapdom
     this.isAuthoredMutation = isAuthoredMutation
+    this.t = t
+    this.bind = bind
     this.minimap = null
     this.camera = {x: 32, y: 32, zoom: 1}
     this.appliedZoom = 1
@@ -1101,8 +1132,29 @@ body:state(ww-canvas-panning), body:state(ww-canvas-panning) * {
 }
 `
 
+/** Keep the standalone export catalog limited to copy its reader displays. */
+export const canvasReaderCopy = [
+  "Zoom presets",
+  "Canvas minimap",
+  "Center canvas here",
+  "Click or drag to move the canvas",
+  "Loading minimap…",
+  "Starting view",
+  "Hide minimap",
+  "Show minimap",
+  "Empty canvas",
+  "Document canvas",
+  "Pan",
+  "Toggle hand tool (middle-drag also pans)",
+  "Zoom out",
+  "Zoom in",
+  "Reset zoom to 100%",
+  "Fit to view",
+]
+
 /** Mount a disposable reader, keeping content in the body's light DOM. */
-export function mountCanvasReader(loadSnapdom) {
+export function mountCanvasReader(loadSnapdom, translations = {}) {
+  const t = source => Object.hasOwn(translations, source) ? translations[source] : source
   const body = document.body
   if(!body || documentLayoutMode(body) !== "canvas"
     || document.designMode === "on" || hasPresentationState(document.documentElement, "canvas-active")) return null
@@ -1122,19 +1174,19 @@ export function mountCanvasReader(loadSnapdom) {
   controls.append(toolbar)
   controls.setAttribute("part", "canvas-controls")
   controls.setAttribute("role", "toolbar")
-  controls.setAttribute("aria-label", "Document canvas")
+  controls.setAttribute("aria-label", t("Document canvas"))
   const style = new CSSStyleSheet()
   style.replaceSync(canvasControlsStyles + `
     @media print { [part=canvas-background] { display: none; } }
   `)
   appendix.adoptedStyleSheets = [...appendix.adoptedStyleSheets, style]
   appendix.append(background, panSurface, controls)
-  const viewer = new CanvasViewer(slot, background, controls, panSurface, undefined, loadSnapdom)
+  const viewer = new CanvasViewer(slot, background, controls, panSurface, undefined, loadSnapdom, null, t)
   let hand = false
   const button = (name, label, title = label) => {
     const el = document.createElement("button")
-    el.type = "button"; el.name = name; el.textContent = label; el.title = title
-    el.setAttribute("aria-label", title)
+    el.type = "button"; el.name = name; el.textContent = t(label); el.title = t(title)
+    el.setAttribute("aria-label", el.title)
     toolbar.append(el)
     return el
   }
@@ -1144,7 +1196,7 @@ export function mountCanvasReader(loadSnapdom) {
   button("zoom-out", "", "Zoom out").innerHTML = canvasIcons.zoomOut
   toolbar.append(document.createElement("output"))
   button("zoom-in", "", "Zoom in").innerHTML = canvasIcons.zoomIn
-  toolbar.append(groupCanvasZoomPresets(button("actual-size", "", "Reset zoom to 100%"), button("fit-content", "", "Fit to view")))
+  toolbar.append(groupCanvasZoomPresets(button("actual-size", "", "Reset zoom to 100%"), button("fit-content", "", "Fit to view"), t))
   const release = () => viewer.stopPan()
   const cancelPanning = () => { release(); viewer.endPinch(); viewer.stopWheelPan() }
   const setHand = active => {

@@ -1,3 +1,4 @@
+import {localizeControl, t} from "./site-language"
 import {hydrateWidgetGroupings, prepareWidgetGroupingsForSerialization, restoreWidgetGroupingClones} from "./widget-grouping-dom"
 import {SharedDOMDoc, type EditingMutation} from "./domdoc"
 import {writeClipboardTransfer} from "./clipboard"
@@ -1603,7 +1604,8 @@ export class DOMEditor {
     if(!scope) {
       scope = document.createElement("dialog")
       scope.className = "◆fullscreen-appendix"
-      scope.setAttribute("aria-label", "Fullscreen editor")
+      const dialog = scope
+      localizeControl(dialog, () => dialog.setAttribute("aria-label", t("Fullscreen editor")))
       // Escape belongs to native fullscreen; never leave an inert modal behind.
       scope.addEventListener("cancel", event => event.preventDefault())
       appendix.prepend(scope)

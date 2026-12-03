@@ -2,6 +2,7 @@ import {LitElement, css, html} from "lit"
 import {uiMotionDisabled} from "../utility"
 import {ribbonIcon} from "../ribbon-icons"
 import {styleMap} from "lit/directives/style-map.js"
+import {SiteLanguageController, t} from "../site-language"
 
 export type RibbonDrawerLayoutWidths = {
   collapsed: number
@@ -21,6 +22,7 @@ export type RibbonDrawerLayoutWidths = {
  * `--ribbon-drawer-min-width`, and `--ribbon-drawer-width`.
  */
 export class RibbonDrawer extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     collapsed: {type: Boolean, reflect: true},
     compact: {type: Boolean, reflect: true},
@@ -35,6 +37,7 @@ export class RibbonDrawer extends LitElement {
     iconPath: {type: String, attribute: "icon-path"},
     iconBadge: {type: String, attribute: "icon-badge"},
     label: {type: String},
+    displayLabel: {attribute: false},
     elementCount: {type: Number, attribute: "element-count"},
     showPaneIcon: {type: Boolean, attribute: "show-pane-icon"},
     selectableHeading: {type: Boolean, attribute: "selectable-heading"},
@@ -1159,6 +1162,7 @@ export class RibbonDrawer extends LitElement {
   iconPath = ""
   iconBadge = ""
   label = "Drawer"
+  displayLabel = ""
   elementCount = 1
   showPaneIcon = false
   selectableHeading = false
@@ -1592,19 +1596,21 @@ export class RibbonDrawer extends LitElement {
   }
 
   render() {
+    const label = this.displayLabel || (["element-style", "distribution", "popup"].includes(this.layout) ? this.label : t(this.label))
     const baseIcon = this.iconUrl ? html`<span class="image-icon" style=${styleMap({"--ribbon-drawer-image": `url(${JSON.stringify(this.iconUrl)})`})}><img src=${this.iconUrl} alt=""></span>`
       : this.iconPath ? html`<svg viewBox="-10 -10 120 120" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"><path d=${this.iconPath}></path></svg>`
         : ribbonIcon(this.icon || this.label)
     const icon = this.iconBadge ? html`<span class="icon-composite">${baseIcon}<span class="icon-badge">${ribbonIcon(this.iconBadge)}</span></span>` : baseIcon
     const packageIcon = this.icon === "Packages" || Boolean(this.iconUrl)
-    const elementCount = this.elementCount > 1 ? html`<span class="element-count" aria-label=${`${this.elementCount} elements`}>${this.elementCount}</span>` : ""
+    const elementCount = this.elementCount > 1 ? html`<span class="element-count" aria-label=${t("{count} elements", {count: this.elementCount})}>${this.elementCount}</span>` : ""
     const toggleUnavailable = (!this.collapsed && !this.expandable)
       || (this.layout === "elements" && !this.collapsed && !this.drawerOpen)
     const toggleLabel = this.collapsed
-      ? `${this.drawerOpen ? "Hide" : "Show"} ${this.label} controls`
+      ? this.drawerOpen ? t("Hide {label} controls", {label}) : t("Show {label} controls", {label})
       : (this.layout === "element-style" || this.layout === "float")
-        ? `${this.drawerOpen ? "Hide" : "Show"} advanced ${this.label.toLocaleLowerCase()} controls`
-        : `More ${this.label.toLocaleLowerCase()}`
+        ? this.drawerOpen ? t("Hide advanced {label} controls", {label: label.toLocaleLowerCase()})
+          : t("Show advanced {label} controls", {label: label.toLocaleLowerCase()})
+        : t("More {label}", {label: label.toLocaleLowerCase()})
     const stylePaneToggle = this.pane && (this.layout === "element-style" || this.layout === "float")
     const toggle = this.layout === "marks" && !this.collapsed ? "" : html`<button
       class="drawer-toggle"
@@ -1617,8 +1623,8 @@ export class RibbonDrawer extends LitElement {
       title=${toggleLabel}
       @click=${this.toggleDrawer}
     >
-      <span class="drawer-toggle-label">Options${this.advancedCount !== null ? html`<span
-        class="advanced-count" aria-label=${`${this.advancedCount} advanced options set`}>${this.advancedCount}</span>` : ""}</span>
+      <span class="drawer-toggle-label">${t("Options")}${this.advancedCount !== null ? html`<span
+        class="advanced-count" aria-label=${t("{count} advanced options set", {count: this.advancedCount})}>${this.advancedCount}</span>` : ""}</span>
       <span class="drawer-icon" aria-hidden="true"></span>
     </button>`
     return html`
@@ -1626,12 +1632,12 @@ export class RibbonDrawer extends LitElement {
         class=${(this.drawerOpen
           ? "drawer expanded"
           : this.drawerContentOpen ? "drawer expanded closing" : "drawer") + (this.layout === "element-style" || this.layout === "float" ? " options" : "")}
-        aria-label=${this.label}
+        aria-label=${label}
         @transitionend=${this.handleDrawerTransitionEnd}
       >
         <div class="summary">
           <span class="summary-icon" ?data-package-icon=${packageIcon} aria-hidden="true">${icon}</span>
-          <span class="summary-label">${this.label}${elementCount}</span>
+          <span class="summary-label">${label}${elementCount}</span>
         </div>
        <span class="pane-label">
          <slot name="heading-label">
@@ -1639,9 +1645,9 @@ export class RibbonDrawer extends LitElement {
              @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
              @click=${() => this.dispatchEvent(new CustomEvent("drawer-heading-select", {bubbles: true, composed: true}))}>
              ${this.showPaneIcon ? html`<span class="summary-icon pane-icon" ?data-package-icon=${packageIcon} aria-hidden="true">${icon}</span>` : ""}
-             <span class="pane-label-text">${this.label}${elementCount}</span></button>` : html`
+             <span class="pane-label-text">${label}${elementCount}</span></button>` : html`
              ${this.showPaneIcon ? html`<span class="summary-icon pane-icon" ?data-package-icon=${packageIcon} aria-hidden="true">${icon}</span>` : ""}
-             ${this.label}${elementCount}`}
+             ${label}${elementCount}`}
          </slot>
          <slot name="heading-control"></slot>
          <slot name="heading-action"></slot>

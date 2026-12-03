@@ -10,6 +10,7 @@ import {cssFontString, embedFontFiles, type DeviceFont, type EmbeddedFont, type 
 import {ribbonIcon} from "../ribbon-icons"
 import {embeddedMathFont, mathFontOptions} from "../math-fonts"
 import {fontPreview} from "../font-previews"
+import {t} from "../site-language"
 
 type LocalFontOption = ComboboxOption & {source: "installed" | "imported", devices?: DeviceFont[], record?: StoredFontFile}
 const isLocalOption = (option: ComboboxOption): option is LocalFontOption => "source" in option
@@ -171,14 +172,14 @@ export class FontCombobox extends StyleCombobox {
           <div class="font-section">
             <div class="section-label">${section.heading}</div>
             ${section.entries.length ? this.renderOptionEntries(section.entries, false) : section.source === "installed"
-              ? html`<span class="option-name" role="status">${this.deviceLoading ? "Loading installed fonts…" : "No matching installed fonts"}</span>`
+              ? html`<span class="option-name" role="status">${this.deviceLoading ? t("Loading installed fonts…") : t("No matching installed fonts")}</span>`
               : this.renderEmptyOptions(group)}
           </div>`)}
       `
     }
     return html`
       ${this.localError ? html`<span class="option-name local-error" role="status">${this.localError}</span>` : nothing}
-      ${this.selecting ? html`<span class="option-name" role="status">Adding font…</span>` : nothing}
+      ${this.selecting ? html`<span class="option-name" role="status">${t("Adding font…")}</span>` : nothing}
       <div class="search-results">
         ${[0, 1].map(section => {
           const results = entries.filter(({option}) => this.searchSection(option) === section)
@@ -186,7 +187,7 @@ export class FontCombobox extends StyleCombobox {
           return html`<div class="search-section" role="group" aria-label=${heading}>
             <div class="section-label" aria-hidden="true">${heading}</div>
             ${results.length ? this.renderOptionEntries(results, false) : section === 0
-              ? html`<span class="option-name" role="status">${this.deviceLoading ? "Loading installed fonts…" : "No matching installed fonts"}</span>`
+              ? html`<span class="option-name" role="status">${this.deviceLoading ? t("Loading installed fonts…") : t("No matching installed fonts")}</span>`
               : this.renderEmptyOptions(group)}
           </div>`
         })}
@@ -230,7 +231,7 @@ export class FontCombobox extends StyleCombobox {
   protected renderGroupHeading(group: string) {
     if(group !== "Custom fonts") return super.renderGroupHeading(group)
     return html`<div class="group-label"><span aria-hidden="true">${group}</span>
-      <button type="button" class="import-font" aria-label="Import font file" title="Import font file"
+      <button type="button" class="import-font" aria-label=${t("Import font file")} title=${t("Import font file")}
         ?disabled=${this.selecting} @mousedown=${(event: MouseEvent) => event.preventDefault()} @click=${this.importFont}>+</button></div>`
   }
 
@@ -239,9 +240,9 @@ export class FontCombobox extends StyleCombobox {
     if(group !== "Custom fonts") return nothing
     return html`
       ${this.localError ? html`<span class="option-name local-error" role="status">${this.localError}</span>` : nothing}
-      ${this.selecting ? html`<span class="option-name" role="status">Adding font…</span>` : nothing}
+      ${this.selecting ? html`<span class="option-name" role="status">${t("Adding font…")}</span>` : nothing}
       ${this.fontAccess.queryLocalFonts && !this.devicePermissionGranted ? html`<button class="browse-fonts" type="button" ?disabled=${this.deviceLoading}
-            @mousedown=${(event: MouseEvent) => event.preventDefault()} @click=${this.loadDeviceFonts}>${ribbonIcon("Family")}<span>Load installed fonts</span></button>`
+            @mousedown=${(event: MouseEvent) => event.preventDefault()} @click=${this.loadDeviceFonts}>${ribbonIcon("Family")}<span>${t("Load installed fonts")}</span></button>`
         : nothing}`
   }
 

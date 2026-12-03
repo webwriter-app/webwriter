@@ -1,5 +1,6 @@
 import {LitElement, css, html} from "lit"
 import qrcodejsSource from "qrcodejs/qrcode.js?raw"
+import {t, SiteLanguageController} from "../site-language"
 
 type QRCodeOptions = {
   text: string
@@ -51,6 +52,7 @@ const defaultExportSize = 512
 
 /** Renders a QR code with QRCode.js into a small, reusable custom element. */
 export class QRCodeElement extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     value: {type: String},
     size: {type: Number},
@@ -175,7 +177,7 @@ export class QRCodeElement extends LitElement {
       <div
         class="code"
         role="img"
-        aria-label=${this.value ? `QR code for ${this.value}` : "QR code"}
+        aria-label=${this.value ? `QR code for ${this.value}` : t("QR code")}
       ></div>
       <div class="export-code" aria-hidden="true"></div>
     `

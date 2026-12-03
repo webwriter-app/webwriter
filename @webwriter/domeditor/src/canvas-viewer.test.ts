@@ -46,6 +46,25 @@ const mockCameraCanvas = () => {
 }
 
 describe("standalone canvas reader", () => {
+  it("uses the supplied catalog for the toolbar and minimap states", () => {
+    reader = mountCanvasReader(() => Promise.resolve(vi.fn() as unknown as typeof import("@zumer/snapdom").snapdom), {
+      "Document canvas": "Canevas du document",
+      "Canvas minimap": "Minicarte du canevas",
+      "Hide minimap": "Masquer la minicarte",
+      "Show minimap": "Afficher la minicarte",
+      "Zoom presets": "Préréglages du zoom",
+    })
+    const root = document.body.shadowRoot!
+    expect(root.querySelector("[role=toolbar]")?.getAttribute("aria-label")).toBe("Canevas du document")
+    expect(root.querySelector(".◆canvas-button-group")?.getAttribute("aria-label")).toBe("Préréglages du zoom")
+    const toggle = control("minimap-toggle")
+    expect(toggle.getAttribute("aria-label")).toBe("Minicarte du canevas")
+    expect(toggle.title).toBe("Masquer la minicarte")
+    toggle.click()
+    expect(toggle.title).toBe("Afficher la minicarte")
+    expect(control("zoom-in").getAttribute("aria-label")).toBe("Zoom in")
+  })
+
   it.each(["native", "blank", "tainted"])("uses native rasterization when usable and cleans up the %s capture", async mode => {
     const {context} = mockCameraCanvas()
     const draw = vi.fn(), fallback = vi.fn(async () => ({src: "data:image/png,fallback"}))

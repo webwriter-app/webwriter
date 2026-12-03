@@ -8,6 +8,20 @@ import {distributionFragment, distributionSnapshot} from "./distribution-snapsho
 import {validateDistributionChange} from "./distribution-validation.js"
 import type {DistributionConfig, DistributionPermission} from "./distribution.js"
 import {widgetLookupForTags} from "./editor-artifacts"
+import {language, languageDirection, setReaderLanguage, t} from "./site-language"
+
+export const distributionReaderCopy = [
+  "Insert elements",
+  "Insertable elements",
+  "This change is not permitted. The accepted document was restored.",
+  "Move or delete content inside this editing region.",
+  "Group editing requires a connected session.",
+  "Changes are only available in memory.",
+  "IndexedDB is unavailable; widget changes remain in memory",
+  "Reader palette",
+  "Select an insertion container outside the widget.",
+  "Insert",
+] as const
 
 export type DistributionReaderContext = {
   root: Document
@@ -18,17 +32,21 @@ export type DistributionReaderContext = {
   allows: (permission: DistributionPermission, element?: Element | null) => boolean
   mutate: (operation: () => void, element?: Element | null) => boolean
   listen: (target: EventTarget, type: string, listener: EventListener) => void
+  t: (source: typeof distributionReaderCopy[number]) => string
   message: (text: string) => void
   destroy: () => void
 }
 
 /** Only in-frame primitives are imported here. Authoring controls never enter this graph. */
-export function mountDistributionReader(root: Document, options: Pick<DOMEditorOptions, "widgets" | "loadCanvasSnapdom"> = {}): DistributionReaderContext | null {
+export function mountDistributionReader(root: Document, options: Pick<DOMEditorOptions, "widgets" | "loadCanvasSnapdom"> = {}, translations: Record<string, string> = {}): DistributionReaderContext | null {
   hydrateDistributionInstructions(root)
   const configs = readDistributionConfigs(root)
   if(!configs.size || root.designMode === "on") return null
   const view = root.defaultView
   if(!view || !root.body || root.body.shadowRoot?.querySelector(".◆distribution-reader")) return null
+  setReaderLanguage(root.documentElement.lang, translations)
+  const locale = language()
+  const translate = (source: string) => t(source, {}, locale)
   const isWidget = widgetLookupForTags((options.widgets ?? []).map(widget => widget.tagName))
   const snapshot = (node: Node) => distributionSnapshot(node, isWidget)
   const appendix = root.body.shadowRoot ?? root.body.attachShadow({mode: "open"})
@@ -36,10 +54,12 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
   const initialDefaults = new Map([...configs.keys()].map(target => [target, snapshot(target === root.documentElement ? root.body : target)]))
   const dock = root.createElement("section")
   dock.className = "◆distribution-reader"
-  dock.setAttribute("aria-label", "Insert elements")
+  dock.lang = locale
+  dock.dir = languageDirection(locale)
+  dock.setAttribute("aria-label", translate("Insert elements"))
   const controls = root.createElement("div")
   controls.setAttribute("role", "toolbar")
-  controls.setAttribute("aria-label", "Insertable elements")
+  controls.setAttribute("aria-label", translate("Insertable elements"))
   const status = root.createElement("p")
   status.setAttribute("role", "status")
 
@@ -96,7 +116,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
   // Register validation first so invalid mutations are restored before scope mirrors observe them.
   const observer = new view.MutationObserver(() => {
     if(!ready || destroyed) return
-    if(!validate()) { restore(); status.textContent = "This change is not permitted. The accepted document was restored."; return }
+    if(!validate()) { restore(); status.textContent = translate("This change is not permitted. The accepted document was restored."); return }
     accepted = snapshot(root.documentElement)!
     position()
   })
@@ -115,7 +135,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
         operation()
         if(element === binding.root && (!element.isConnected || element.parentNode !== parent)) {
           parent?.insertBefore(element, following?.parentNode === parent ? following : null)
-          status.textContent = "Move or delete content inside this editing region."
+          status.textContent = translate("Move or delete content inside this editing region.")
         }
         else succeeded = validate()
         if(succeeded) binding.mirror.syncFromDOM()
@@ -130,7 +150,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       }
       return succeeded
     },
-    listen, message: text => { status.textContent = text; dock.hidden = false },
+    listen, t: translate, message: text => { status.textContent = text; dock.hidden = false },
     destroy: () => {
       if(destroyed) return
       destroyed = true; observer.disconnect()
@@ -180,7 +200,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     })) {
       if(destroyed) return
       const scopeRoot = (target === root.documentElement ? root.body : target) as HTMLElement
-      if(config.scope === "group") { status.textContent = "Group editing requires a connected session."; continue }
+      if(config.scope === "group") { status.textContent = translate("Group editing requires a connected session."); continue }
       const documentId = root.documentElement.id || root.URL
       const scopeKey = pathFromNode(root.documentElement, target)
       const revisionInput = JSON.stringify({
@@ -198,7 +218,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       })
       let channel: BroadcastChannel | undefined
       const unsubscribe = connection.observePersistence(state => {
-        if(state.state === "error") status.textContent = state.message ?? "Changes are only available in memory."
+        if(state.state === "error") status.textContent = translate(state.message ?? "Changes are only available in memory.")
       })
       const relay = (update: Uint8Array, origin: unknown) => { if(origin !== channel) channel?.postMessage({kind: "update", update}) }
       if(config.scope === "all" && view.BroadcastChannel) {

@@ -4,9 +4,11 @@ import {unsafeSVG} from "lit/directives/unsafe-svg.js"
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import {embeddablePlatformNames} from "../media"
 import {popupAnchorCSS} from "./popup-position"
+import {t, SiteLanguageController} from "../site-language"
 
 /** Source help lives in the editor UI and escapes clipped toolbox panes. */
 export class MediaSourceInfo extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {open: {state: true}}
   static styles = css`
     :host {display: inline-flex;}
@@ -46,11 +48,11 @@ export class MediaSourceInfo extends LitElement {
   }
 
   render() {
-    return html`<button type="button" aria-label="Supported link sources" aria-describedby="media-source-explanation"
+    return html`<button type="button" aria-label=${t("Supported link sources")} aria-describedby="media-source-explanation"
       @mouseenter=${() => this.show()} @mouseleave=${() => this.hide()}
       @focus=${() => this.show()} @blur=${() => this.hide()}>${unsafeSVG(infoCircle)}</button>
       <div id="media-source-explanation" class="popup" role="tooltip" popover="manual" ?hidden=${!this.open}>
-        <p>Paste a supported link to embed content from:</p>
+        <p>${t("Paste a supported link to embed content from:")}</p>
         <ul>${embeddablePlatformNames.map(name => html`<li>${name}</li>`)}</ul>
       </div>`
   }

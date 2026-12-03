@@ -1,9 +1,11 @@
 import {LitElement, css, html} from "lit"
 import {ribbonIcon} from "../ribbon-icons"
 import {editorInteractionStyles} from "./editing-controls.styles"
+import {SiteLanguageController, t} from "../site-language"
 
 /** A package-button-wide filter that fits directly in the ribbon grid. */
 export class PackageSearch extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     query: {type: String},
     loading: {type: Boolean, reflect: true},
@@ -225,7 +227,7 @@ export class PackageSearch extends LitElement {
   render() {
     return html`
       <div class="field">
-        <button class="refresh" type="button" aria-label="Refresh list" title="Refresh list"
+        <button class="refresh" type="button" aria-label=${t("Refresh list")} title=${t("Refresh list")}
           ?disabled=${this.loading} @click=${this.refreshCatalog}>
           ${this.loading ? html`<span class="icon loading" aria-hidden="true"></span>` : html`
             <span class="icon search-icon" aria-hidden="true">${ribbonIcon("Search")}</span>
@@ -234,29 +236,29 @@ export class PackageSearch extends LitElement {
         </button>
         <input
           type="search"
-          placeholder="Search widgets"
-          aria-label="Search widgets"
+          placeholder=${t("Search widgets")}
+          aria-label=${t("Search widgets")}
           aria-busy=${this.loading}
-          title=${this.error || "Search widgets"}
+          title=${this.error || t("Search widgets")}
           .value=${this.query}
           @focus=${this.requestCatalog}
           @input=${this.updateQuery}
         />
         ${this.query ? html`
-          <button class="clear" type="button" aria-label="Clear package search" title="Clear search" @click=${this.clearQuery}>
+          <button class="clear" type="button" aria-label=${t("Clear package search")} title=${t("Clear search")} @click=${this.clearQuery}>
             ${ribbonIcon("Reject")}
           </button>
         ` : ""}
-        <button class="local-package-actions-trigger" type="button" aria-label="Local package actions"
+        <button class="local-package-actions-trigger" type="button" aria-label=${t("Local package actions")}
           title=${this.error || "Local package actions"} popovertarget="local-package-actions" ?data-error=${Boolean(this.error)}>
           ${ribbonIcon("MoreVertical")}
         </button>
-        <div id="local-package-actions" class="local-package-actions" popover="auto" role="group" aria-label="Local package actions">
+        <div id="local-package-actions" class="local-package-actions" popover="auto" role="group" aria-label=${t("Local package actions")}>
           <button type="button" autofocus ?disabled=${this.localLoading} @click=${() => this.chooseLocalPackage("local-package-add")}>
-            ${ribbonIcon("Open")}Add from local folder
+            ${ribbonIcon("Open")}${t("Add from local folder")}
           </button>
           <button type="button" ?disabled=${this.localLoading} @click=${() => this.chooseLocalPackage("local-package-add-batch")}>
-            ${ribbonIcon("Open")}Add from parent folder
+            ${ribbonIcon("Open")}${t("Add from parent folder")}
           </button>
           ${this.error ? html`<p>${this.error}</p>` : ""}
         </div>

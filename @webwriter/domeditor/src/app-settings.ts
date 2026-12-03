@@ -15,6 +15,7 @@ export type AppCommand = {
   section: "Document" | "Editor" | "Text" | "Insert" | "Table" | "Graphic"
   label: string
   description: string
+  messages?: {subject: string, label?: string, description: string}
   icon: string
   action: string
   defaultShortcut?: (applePlatform: boolean) => string
@@ -64,6 +65,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Editor" as const,
     label: `Open ${label} toolbox`,
     description: `Show the ${label} toolbox`,
+    messages: {subject: label, label: "Open {subject} toolbox", description: "Show the {subject} toolbox"},
     icon,
     action: `toolbox:${label}`,
     defaultShortcut: alternate(shortcutKey),
@@ -73,6 +75,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Text" as const,
     label: option.label,
     description: `Toggle ${option.label.toLocaleLowerCase()} formatting`,
+    messages: {subject: option.label, description: "Toggle {subject} formatting"},
     icon: option.icon,
     action: `mark:${option.name}`,
     defaultShortcut: hasStandardMarkShortcut(option)
@@ -87,6 +90,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Text" as const,
     label: option.label,
     description: `Toggle ${option.label.toLocaleLowerCase()} formatting`,
+    messages: {subject: option.label, description: "Toggle {subject} formatting"},
     icon: option.icon,
     action: `mark-detail:${option.name}`,
   })),
@@ -117,6 +121,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Insert" as const,
     label,
     description: `Insert ${label.toLocaleLowerCase()} content`,
+    messages: {subject: label, description: "Insert {subject} content"},
     icon,
     action,
     defaultShortcut: key ? id === "formula" ? alternate(key) : primary(key) : undefined,
@@ -135,6 +140,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Table" as const,
     label,
     description: `${label} in the active table`,
+    messages: {subject: label, description: "{subject} in the active table"},
     icon,
     action,
   })),
@@ -143,6 +149,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Graphic" as const,
     label: `Insert ${shape.label}`,
     description: `Insert a graphic containing a ${shape.label.toLocaleLowerCase()}`,
+    messages: {subject: shape.label, label: "Insert {subject}", description: "Insert a graphic containing a {subject}"},
     icon: shape.icon,
     action: `insert-graphic-shape:${shape.type}`,
   }, {
@@ -150,6 +157,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Graphic" as const,
     label: `Add ${shape.label}`,
     description: `Add a ${shape.label.toLocaleLowerCase()} to the active graphic`,
+    messages: {subject: shape.label, label: "Add {subject}", description: "Add a {subject} to the active graphic"},
     icon: shape.icon,
     action: `add-graphic-shape:${shape.type}`,
   }]),
@@ -158,6 +166,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Graphic" as const,
     label: operationLabel(operation),
     description: `${operationLabel(operation)} in the active graphic`,
+    messages: {subject: operationLabel(operation), description: "{subject} in the active graphic"},
     icon: operationLabel(operation),
     action: `arrange-graphic:${operation}`,
   })),
@@ -166,6 +175,7 @@ export const appCommands: readonly AppCommand[] = [
     section: "Graphic" as const,
     label: operationLabel(operation),
     description: `${operationLabel(operation)} in the graphic canvas`,
+    messages: {subject: operationLabel(operation), description: "{subject} in the graphic canvas"},
     icon: operation === "fit-content" ? "Fullscreen" : "Zoom",
     action: `navigate-graphic:${operation}`,
   })),

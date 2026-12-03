@@ -25,9 +25,9 @@ function copy(fragment: DocumentFragment, destination: Document): DocumentFragme
 
 export function installInsert(context: DistributionReaderContext) {
   const picker = context.root.createElement("select")
-  picker.setAttribute("aria-label", "Reader palette")
+  picker.setAttribute("aria-label", context.t("Reader palette"))
   const insert = context.root.createElement("button")
-  insert.type = "button"; insert.textContent = "Insert"
+  insert.type = "button"; insert.textContent = context.t("Insert")
   const refresh = () => {
     const anchor = context.root.getSelection()?.anchorNode
     const target = context.selected() ?? (anchor && context.root.body.contains(anchor) ? getContainer(anchor) : context.root.body)
@@ -47,7 +47,7 @@ export function installInsert(context: DistributionReaderContext) {
     const target = context.selected() ?? (anchor && context.root.body.contains(anchor) ? getContainer(anchor) : context.root.body)
     const config = context.policy(target), item = config?.items.find(item => item.id === picker.value)
     if(!context.allows("insert", target) || !config || !item || !(config.add.includes(item.id) || config.add.includes("element:*") && item.id.startsWith("element:"))) return
-    if(target.localName.includes("-") || target.hasAttribute("is")) { context.message("Select an insertion container outside the widget."); return }
+    if(target.localName.includes("-") || target.hasAttribute("is")) { context.message(context.t("Select an insertion container outside the widget.")); return }
     const template = context.root.createElement("template")
     template.innerHTML = item.html
     const nodes = Array.from(copy(template.content, context.root).childNodes)

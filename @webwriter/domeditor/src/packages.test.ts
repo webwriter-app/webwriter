@@ -17,6 +17,7 @@ import {
   packageCompatibleSnippets,
   packageContents,
   packageInsertionItems,
+  packageDisplayText,
   packageMemberAction,
   packageSnippetDependencies,
   packageWidgetSchemaDefinitions,
@@ -378,7 +379,7 @@ describe("WebWriterPackageRegistry", () => {
             label: {_: "Demo Widget"}, content: "(p | flow)+", isolating: false,
             importFormats: [".txt"], exportFormats: ["text/javascript"],
           },
-          "./snippets/example": {label: {_: "Example Snippet"}},
+          "./snippets/example": {label: {_: "Example Snippet", de: "Beispielbaustein"}},
         })
       }
       throw new Error(`Unexpected request: ${url}`)
@@ -398,8 +399,11 @@ describe("WebWriterPackageRegistry", () => {
     })
     expect(pkg.members.map(member => [member.kind, member.label])).toEqual([
       ["widget", "Demo Widget"],
-      ["snippet", "Example Snippet"],
+      ["snippet", "Beispielbaustein"],
     ])
+    expect(packageDisplayText(pkg, "label", "en")).toBe("Demo Package")
+    expect(packageDisplayText(pkg, "description", "en")).toBe("Manifest description")
+    expect(packageDisplayText(pkg, "label", "en", pkg.members[1])).toBe("Example Snippet")
     expect(pkg.members.find(member => member.insertable)?.tagName).toBe("webwriter-demo")
     expect(Object.keys(pkg.manifest!.exports!)).toEqual([
       "./icon", "./editing-config.json", "./widgets/webwriter-demo.*", "./snippets/example.html",

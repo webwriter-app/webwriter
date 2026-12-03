@@ -66,12 +66,15 @@ it("zooms the miniature to fill its frame at any card width", async () => {
   vi.unstubAllGlobals()
 })
 
-it("shows German examples in German and other languages in English", async () => {
+it("shows authored German examples and translated French examples", async () => {
   setLanguage("de", false)
   expect((await loaded(mount("pendulum"))).querySelector("h2")?.textContent).toBe("Die Erdbeschleunigung im Wohnzimmer bestimmen")
   document.body.replaceChildren()
   setLanguage("fr", false)
-  expect((await loaded(mount("pendulum"))).querySelector("h2")?.textContent).toBe("Measure gravity in your living room")
+  const french = await loaded(mount("pendulum"))
+  expect(french.getAttribute("lang")).toBe("fr")
+  expect(french.getAttribute("dir")).toBe("ltr")
+  expect(french.querySelector("h2")?.textContent).toBe("Mesurez la pesanteur dans votre salon")
 })
 
 it("discards a preview that finishes loading after a newer choice", async () => {

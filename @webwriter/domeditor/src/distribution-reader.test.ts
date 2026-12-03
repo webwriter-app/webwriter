@@ -75,6 +75,38 @@ afterEach(() => {
 })
 
 describe("distribution reader runtime", () => {
+  it("uses the supplied offline copy and preserves palette recipes and document language", async () => {
+    const previousLanguage = document.documentElement.getAttribute("lang")
+    document.documentElement.lang = "en-US"
+    try {
+      document.body.innerHTML = '<p id="editable">Author text</p>'
+      const item = {id: "element:span", label: "Reader palette", html: "<span>Insert elements</span>"}
+      writeDistributionConfig(document.body, config(["edit", "insert"], [item.id], [item]))
+      const authoredConfig = document.body.outerHTML
+      context = mountDistributionReader(document, {}, {
+        "Insert elements": "Add approved content",
+        "Insertable elements": "Approved elements",
+        "Reader palette": "Available recipes",
+        "Insert": "Add selection",
+      })!
+      installInsert(context)
+      await waitForReady(context, document.querySelector("#editable")!)
+      expect(context.controls.parentElement?.getAttribute("aria-label")).toBe("Add approved content")
+      expect(context.controls.getAttribute("aria-label")).toBe("Approved elements")
+      const picker = context.controls.querySelector<HTMLSelectElement>("select")!
+      expect(picker.getAttribute("aria-label")).toBe("Available recipes")
+      expect(picker.options[0].textContent).toBe(item.label)
+      expect(picker.options[0].value).toBe(item.id)
+      expect(button(context, "Add selection")).toBeDefined()
+      expect(document.body.outerHTML).toBe(authoredConfig)
+      expect(document.documentElement.lang).toBe("en-US")
+    }
+    finally {
+      if(previousLanguage === null) document.documentElement.removeAttribute("lang")
+      else document.documentElement.lang = previousLanguage
+    }
+  })
+
   it("uses the actual editing features and appendix affordances without a separate select switch or text dialog", async () => {
     const {context} = setup('<p id="editable">Before<!--keep--></p><x-widget><button id="widget-action">Widget action</button></x-widget>')
     const paragraph = document.querySelector<HTMLParagraphElement>("#editable")!

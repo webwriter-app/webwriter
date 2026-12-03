@@ -11,6 +11,7 @@ import {nothing} from "lit"
 import {documentRecoveryMaxStalenessMs, documentRecoveryPollMs, documentRecoveryQuietMs, DomEditor} from "./dom-editor"
 import {excludedMarkNames} from "../marks"
 import {AppRibbon} from "./ribbon"
+import {language, setLanguage} from "../site-language"
 import {MediaSearchDialog} from "./media-search-dialog"
 import {elementDragType, ribbonInsertionDragType} from "./insertion-menu"
 import type {DomEditorToolbox} from "./toolbox"
@@ -3401,6 +3402,7 @@ describe("DomEditor iframe setup", () => {
 
   it("applies document language while retaining the English interface language", async () => {
     const {editor} = await mountEditor()
+    const originalLanguage = language()
     const execute = vi.spyOn(editor, "execute").mockResolvedValue(true)
     const settings = {...defaultAppSettings(), language: "de"}
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
@@ -3410,10 +3412,20 @@ describe("DomEditor iframe setup", () => {
       composed: true,
     }))
 
-    expect(editor.lang).toBe("en")
+    expect(editor.lang).toBe(originalLanguage)
     await editor.updateComplete
-    expect(ribbon.interfaceLanguage).toBe("en")
+    expect(ribbon.interfaceLanguage).toBe(originalLanguage)
     expect(execute).toHaveBeenCalledWith({type: "setDocumentHeadField", field: "language", value: "de"})
+
+    execute.mockClear()
+    try {
+      setLanguage("fr", false)
+      await editor.updateComplete
+      expect(editor.lang).toBe("fr")
+      expect(ribbon.interfaceLanguage).toBe("fr")
+      expect(execute).not.toHaveBeenCalledWith(expect.objectContaining({type: "setDocumentHeadField"}))
+    }
+    finally { setLanguage(originalLanguage, false) }
   })
 
   it("routes bridged document-head state and form actions", async () => {
@@ -10532,7 +10544,8 @@ describe("DomEditor.execute()", () => {
       }))
       await editor.updateComplete
       const bar = editor.shadowRoot!.querySelector<HTMLElement>(".document-layouts-bar")!
-      expect(bar.querySelector("h2")!.textContent).toBe("Layouts & Recently opened")
+      expect(bar.querySelector("h2 .document-layouts-main-title")!.textContent).toBe("Layouts")
+      expect(bar.querySelector("h2 .document-layouts-combined-title")!.textContent).toBe("Layouts & Recently opened")
       const cards = Array.from(bar.querySelectorAll<HTMLButtonElement>("button[data-mode]"))
       expect(cards.map(card => card.dataset.mode)).toEqual(["document", "canvas", "slides", "board"])
       expect(cards.filter(card => card.getAttribute("aria-pressed") === "true").map(card => card.dataset.mode)).toEqual([mode])

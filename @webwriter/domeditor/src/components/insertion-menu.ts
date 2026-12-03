@@ -2,8 +2,9 @@ import { LitElement, css, html } from "lit"
 import { property, state } from "lit/decorators.js"
 import {fixedClientX, uiMotionDisabled} from "../utility"
 import { ribbonIcon } from "../ribbon-icons"
-import {packageCategoryLabel, packageNameLabel} from "../packages"
+import {localizedText, packageCategoryLabel, packageInsertionLabel, packageNameLabel} from "../packages"
 import {groupInsertablesByCategory, insertSubmenuClickGrace, insertSubmenuHoverDelay, insertionMenuItems, type InsertionMenuItem} from "../insertion"
+import {language, t, SiteLanguageController} from "../site-language"
 export {
   deliberatelyUnsupportedInsertionTags, elementDragType, emptyElementHTML, headingInsertionTags,
   insertionMenuItems, nodeDragType, ribbonElementInsertionAction, ribbonElementTag,
@@ -14,6 +15,10 @@ export {
 /** A searchable element picker for the editor's element command. The editor
  * supplies the query from the text typed after the command trigger. */
 export class InsertionMenu extends LitElement {
+  private readonly locale = new SiteLanguageController(this, () => {
+    if(this.activeCategory) this.closeCategory()
+    this.resetCategoryHover()
+  })
   static styles = css`
     :host {
       position: fixed;
@@ -119,15 +124,20 @@ export class InsertionMenu extends LitElement {
 
   get filteredItems() {
     const query = this.query.trim().toLowerCase()
-    const locale = this.ownerDocument.documentElement.lang || this.ownerDocument.defaultView?.navigator.language || "en"
+    const locale = language()
     const items: InsertionMenuItem[] = this.items ?? [
       ...insertionMenuItems.filter(item => item.kind !== "html" && item.tag !== "pre"),
-      ...(globalThis.DOMEDITOR_PACKAGE_ITEMS ?? []).map(({category, ...item}) =>
-        ({...item, category: packageCategoryLabel(category, locale)})),
+      ...(globalThis.DOMEDITOR_PACKAGE_ITEMS ?? []).map(({category, packageLabel, ...item}) =>
+        ({...item, name: packageInsertionLabel(item, locale), category: packageCategoryLabel(category, locale),
+          packageLabel: localizedText(packageLabel, locale) ?? localizedText(packageLabel, "en")})),
     ]
-    return items.filter(item => (!("insertable" in item) || item.insertable !== false) && (!query || [item.name, item.id, item.tag, item.category, item.packageName,
+    return items.filter(item => (!("insertable" in item) || item.insertable !== false) && (!query || [this.itemLabel(item), item.name, item.id, item.tag, item.category, item.packageName, item.packageLabel,
       item.packageName && packageNameLabel(item.packageName), item.kind]
       .filter(Boolean).join(" ").toLowerCase().includes(query)))
+  }
+
+  private itemLabel(item: InsertionMenuItem) {
+    return item.section === "Packages" ? item.name : t(item.name)
   }
 
   private get sections() {
@@ -139,8 +149,8 @@ export class InsertionMenu extends LitElement {
       }]
     }
     return [
-      {label: "Elements", entries: items.filter(item => item.section !== "Packages").map(item => ({item}))},
-      {label: "Packages", entries: groupInsertablesByCategory(items.filter(item => item.section === "Packages"), item => item.category)},
+      {label: t("Elements"), entries: items.filter(item => item.section !== "Packages").map(item => ({item}))},
+      {label: t("Packages"), entries: groupInsertablesByCategory(items.filter(item => item.section === "Packages"), item => item.category)},
     ]
   }
 
@@ -299,8 +309,8 @@ export class InsertionMenu extends LitElement {
         <button
           class="close"
           type="button"
-          aria-label="Close element menu"
-          title="Close"
+          aria-label=${t("Close element menu")}
+          title=${t("Close")}
           @pointerdown=${(event: PointerEvent) => this.activateFromPointer(event, () => this.close())}
           @click=${this.close}
         >×</button>
@@ -308,7 +318,7 @@ export class InsertionMenu extends LitElement {
           ${sections.map(({label, entries}) => html`
             <section aria-label=${label}>
               ${this.activeCategory ? html`
-                <button class="item category-back" type="button" aria-label="Back to insert menu"
+                <button class="item category-back" type="button" aria-label=${t("Back to insert menu")}
                   @pointerdown=${(event: PointerEvent) => this.activateFromPointer(event, () => this.closeCategory())}
                   @click=${(event: MouseEvent) => this.activateFromClick(event, () => this.closeCategory())}>
                   <span class="item-icon" aria-hidden="true">${ribbonIcon("ChevronRight")}</span>
@@ -339,8 +349,8 @@ export class InsertionMenu extends LitElement {
                   >
                     ${this.renderItemIcon(item)}
                     <span class="item-text">
-                      <span class="item-name">${item.name}</span>
-                      ${item.packageName ? html`<span class="item-package">${packageNameLabel(item.packageName)}</span>` : ""}
+                      <span class="item-name">${this.itemLabel(item)}</span>
+                      ${item.packageName ? html`<span class="item-package">${item.packageLabel ?? packageNameLabel(item.packageName)}</span>` : ""}
                     </span>
                   </button>
                 `

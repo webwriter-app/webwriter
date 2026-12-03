@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import {EditorFeature} from "."
@@ -282,7 +283,8 @@ export class TableFeature extends EditorFeature {
     this.gapOverlay = document.createElement("div")
     this.gapOverlay.className = "◆table-gaps"
     this.gapOverlay.setAttribute("role", "group")
-    this.gapOverlay.setAttribute("aria-label", "Insert table rows and columns")
+    const overlay = this.gapOverlay
+    localizeControl(overlay, () => overlay.setAttribute("aria-label", t("Insert table rows and columns")))
     this.editor.addAppendix(this.gapOverlay)
     return this.gapOverlay
   }
@@ -409,7 +411,9 @@ export class TableFeature extends EditorFeature {
         Object.assign(control, {axis, index, map})
         control.button.dataset.axis = axis
         control.button.toggleAttribute("data-split-preview", axis === "row" && index === split)
-        control.button.setAttribute("aria-label", `Insert ${axis} ${index + 1}`)
+        const {button} = control
+        localizeControl(button, () => button.setAttribute("aria-label",
+          t(axis === "row" ? "Insert row {number}" : "Insert column {number}", {number: index + 1})))
         const x = axis === "column" ? position : -tableGapOffset
         const y = axis === "row" ? position : top - tableGapOffset
         control.button.style.left = `${left + matrix.a * x + matrix.c * y}px`

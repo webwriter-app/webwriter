@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {isRelativeURLInput, normalizeURLInput} from "../url-input.js"
 import {EditorFeature} from "."
@@ -1556,7 +1557,6 @@ export class MediaFeature extends EditorFeature {
         placeholder.contentEditable = "false"
         placeholder.setAttribute("part", "graphic-image-placeholder")
         placeholder.setAttribute("aria-hidden", "true")
-        placeholder.textContent = "Add an image"
         this.graphicImagePlaceholders.set(image, placeholder)
         this.editor.addAppendix(placeholder)
       }
@@ -1592,7 +1592,11 @@ export class MediaFeature extends EditorFeature {
       const icon = placeholder.querySelector<SVGSVGElement>("svg")!
       icon.style.cssText = "width:18px;height:18px;max-width:100%;max-height:100%;min-width:0;min-height:0"
     }
-    else placeholder.textContent = "Add an image"
+    else {
+      const label = document.createTextNode("")
+      placeholder.replaceChildren(label)
+      localizeControl(placeholder, () => { label.data = t("Add an image") })
+    }
     Object.assign(placeholder.style, {
       left: `${fixedClientX(rect.left)}px`, top: `${rect.top}px`,
       width: `${rect.width}px`, height: `${rect.height}px`, transform: "none",

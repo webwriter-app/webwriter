@@ -16,7 +16,7 @@ const entries = {
   attribution: {globalName: "attributionReader", contents: `
     import {mountAttributionReader} from "./src/attribution.js"
     import {createAnchorPositioner} from "./src/anchor-positioning.js"
-    export const mount = licenses => mountAttributionReader(licenses, createAnchorPositioner)
+    export const mount = (licenses, translations) => mountAttributionReader(licenses, createAnchorPositioner, translations)
   `},
   canvas: {globalName: "canvasReader", contents: 'export {mountCanvasReader as mount} from "./src/canvas-viewer.js"'},
   imageMap: {file: "./src/image-map-reader-runtime.ts"},

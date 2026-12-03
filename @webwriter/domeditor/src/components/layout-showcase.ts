@@ -19,11 +19,14 @@ const localizedVideos = import.meta.glob("../assets/layouts/*/*.mp4", {eager: tr
 export class LayoutShowcase extends LitElement {
   private languageController = new SiteLanguageController(this, () => this.stopPreview())
   private activeVideo: HTMLVideoElement | null = null
+  private activeAnimation: HTMLElement | null = null
   private playbackRequest = 0
 
   private stopPreview = (event?: Event) => {
     if((event as PointerEvent | undefined)?.pointerType === "touch") return
     this.playbackRequest++
+    this.activeAnimation?.removeAttribute("data-playing")
+    this.activeAnimation = null
     if(!this.activeVideo) return
     this.activeVideo.pause()
     this.activeVideo.currentTime = 0
@@ -35,7 +38,16 @@ export class LayoutShowcase extends LitElement {
     if(event.type === "pointerenter" && (event as PointerEvent).pointerType === "touch") return
     this.stopPreview()
     if(event.type !== "click" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
-    const video = (event.currentTarget as HTMLElement).querySelector("video")!
+    const target = event.currentTarget as HTMLElement
+    const video = target.querySelector("video")
+    if(!video) {
+      const animation = target.querySelector<HTMLElement>(".layout-motion")
+      if(animation) {
+        animation.setAttribute("data-playing", "")
+        this.activeAnimation = animation
+      }
+      return
+    }
     const request = this.playbackRequest
     this.activeVideo = video
     video.muted = true
@@ -68,7 +80,14 @@ export class LayoutShowcase extends LitElement {
     video.playing {opacity: 1}
     .play-icon {position: absolute; right: .65rem; bottom: .65rem; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid #d1dce8; border-radius: 50%; background: #ffffffed; color: #1b639c; pointer-events: none}
     .play-icon svg {width: .85rem; height: .85rem; margin-left: .1rem; fill: currentColor}
-    .visual:has(video.playing) .play-icon {opacity: 0}
+    .visual:has(video.playing, .layout-motion[data-playing]) .play-icon {opacity: 0}
+    .layout-motion {position: absolute; inset: .75rem; display: grid; align-content: end; justify-items: center; pointer-events: none; opacity: 0}
+    .layout-motion[data-playing] {opacity: 1}
+    .layout-motion .demo-label {border: 1px solid #d5dee8; border-radius: .35rem; padding: .25rem .55rem; background: white; font-size: .75rem; font-weight: 650}
+    .visual:has(.layout-motion[data-playing]) .layout-preset-item {animation: preview-move 1.15s ease-in-out 2 alternate}
+    .visual:has(.layout-motion[data-playing]) .board-card:nth-child(even) {animation-delay: .18s}
+    @keyframes preview-move {50%, 100% {transform: translateY(-.45rem); box-shadow: 0 .4rem .8rem #155e9b26}}
+    @media (prefers-reduced-motion: reduce) {.visual:has(.layout-motion[data-playing]) .layout-preset-item {animation: none}}
     .document-layout-preview {flex: none; width: 17rem; max-width: 100%; height: auto; min-height: 0; aspect-ratio: 16 / 9; padding: .5rem; border: 0; border-radius: .25rem; background-color: #f7f9fc}
     .layout-preset-item {padding: .5rem; border-radius: .25rem}
     .layout-preset-line {height: .25rem; margin-top: .3rem}
@@ -97,14 +116,23 @@ export class LayoutShowcase extends LitElement {
     @media (max-width: 50rem) {.cards {grid-template-columns: minmax(0, 31rem)} .details {padding: 1.25rem}}
   `]
   render() {
-    return html`<div class="cards">${documentLayoutModes.map(mode => html`<article aria-labelledby=${`${mode}-title`}
+    const locale = language()
+    const baseLocale = locale.split("-")[0]
+    return html`<div class="cards">${documentLayoutModes.map(mode => {
+      const label = t(documentLayoutLabel(mode))
+      const video = localizedVideos[`../assets/layouts/${locale}/${mode}.mp4`]
+        ?? localizedVideos[`../assets/layouts/${baseLocale}/${mode}.mp4`] ?? (baseLocale === "en" ? layouts[mode].video : undefined)
+      return html`<article aria-labelledby=${`${mode}-title`}
       @pointerenter=${this.playPreview} @pointerleave=${this.stopPreview} @focusin=${this.playPreview} @focusout=${this.stopPreview}>
-      <button class="visual" type="button" aria-label=${t("Play {layout} preview", {layout: t(documentLayoutLabel(mode))})} @click=${this.playPreview}>${renderDocumentLayoutPreview(mode)}<video src=${language() === "en" ? layouts[mode].video : localizedVideos[`../assets/layouts/${language()}/${mode}.mp4`]} muted playsinline preload="none" aria-hidden="true"></video>
+      <button class="visual" type="button" aria-label=${t("Play {layout} preview", {layout: label})} @click=${this.playPreview}>${renderDocumentLayoutPreview(mode)}
+        ${video ? html`<video src=${video} muted playsinline preload="none" aria-hidden="true"></video>`
+          : html`<span class="layout-motion" aria-hidden="true"><span class="demo-label">${label}</span></span>`}
         <span class="play-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 2.5a.5.5 0 0 1 .76-.43l9 5.5a.5.5 0 0 1 0 .86l-9 5.5A.5.5 0 0 1 4 13.5Z"/></svg></span>
       </button>
-      <div class="details"><h3 id=${`${mode}-title`}>${t(documentLayoutLabel(mode))}</h3><p>${t(layouts[mode].description)}</p>
+      <div class="details"><h3 id=${`${mode}-title`}>${label}</h3><p>${t(layouts[mode].description)}</p>
       <div class="related"><span>${t("Like")}</span><ul aria-label=${t("Related tools")}>${layouts[mode].tools.map(tool => html`<li>${tool}</li>`)}</ul></div></div>
-    </article>`)}</div>`
+    </article>`
+    })}</div>`
   }
 }
 if(!customElements.get("layout-showcase")) customElements.define("layout-showcase", LayoutShowcase)

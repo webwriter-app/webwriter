@@ -1,9 +1,11 @@
 import {LitElement, css, html, type PropertyValues} from "lit"
 import {styleMap} from "lit/directives/style-map.js"
 import {editorInteractionStyles} from "./editing-controls.styles"
+import {t, SiteLanguageController} from "../site-language"
 
 /** Compact video-style transport controls for a live session timeline. */
 export class LiveSessionControls extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     playing: {type: Boolean, reflect: true},
     currentTime: {type: Number, attribute: "current-time"},
@@ -273,17 +275,17 @@ export class LiveSessionControls extends LitElement {
     // A fixed range avoids native step rounding as the live duration grows.
     const position = timelineDuration > 0 ? Math.min(1, time / timelineDuration) : 1
     return html`
-      <div class="controls" role="group" aria-label="Playback controls">
-        <span class="status" role="status" aria-live="polite">${status}</span>
+      <div class="controls" role="group" aria-label=${t("Playback controls")}>
+        <span class="status" role="status" aria-live="polite">${t(status)}</span>
         <button
           type="button"
-          aria-label=${this.playing ? "Pause playback" : "Resume playback"}
-          title=${this.playing ? "Pause playback" : "Resume from this position"}
+          aria-label=${this.playing ? t("Pause playback") : t("Resume playback")}
+          title=${this.playing ? t("Pause playback") : t("Resume from this position")}
           @click=${this.togglePlayback}
         >${this.playing
           ? html`<span class="pause-icon" aria-hidden="true"></span>`
           : html`<span class="play-icon" aria-hidden="true"></span>`}</button>
-        <span class="time" title="Viewing position">${this.formatTime(time)}</span>
+        <span class="time" title=${t("Viewing position")}>${this.formatTime(time)}</span>
         <div class="timeline">
           <input
             type="range"
@@ -292,18 +294,22 @@ export class LiveSessionControls extends LitElement {
             step="any"
             .value=${String(position)}
             style=${styleMap({"--position": `${position * 100}%`})}
-            aria-label="Playback time"
+            aria-label=${t("Playback time")}
             aria-describedby="timeline-description"
-            aria-valuetext=${`${this.formatTime(time)} of ${this.formatTime(timelineDuration)}${frozen ? ` shown; latest ${this.formatTime(duration)}` : ""}`}
+            aria-valuetext=${frozen
+              ? t("{time} of {total} shown; latest {latest}", {time: this.formatTime(time), total: this.formatTime(timelineDuration), latest: this.formatTime(duration)})
+              : t("{time} of {total}", {time: this.formatTime(time), total: this.formatTime(timelineDuration)})}
             @input=${this.seek}
           />
-          <span class="endpoint" title=${frozen ? "Timeline end when paused" : "Latest available activity"}>${frozen || this.replay ? this.formatTime(timelineDuration) : "Now"}</span>
+          <span class="endpoint" title=${frozen ? t("Timeline end when paused") : t("Latest available activity")}>${frozen || this.replay ? this.formatTime(timelineDuration) : t("Now")}</span>
         </div>
-        <span class="lag">${behind > 0 ? `${this.formatTime(Math.ceil(behind))} ${this.replay ? "remaining" : "behind"}` : ""}</span>
+        <span class="lag">${behind > 0 ? t(this.replay ? "{time} remaining" : "{time} behind", {time: this.formatTime(Math.ceil(behind))}) : ""}</span>
         <button class="return" type="button" ?disabled=${this.replay ? time >= duration : following}
           @click=${() => this.dispatch("live-session-return-to-live")}
-        >${returnLabel}</button>
-        <span class="description" id="timeline-description">Blue shows viewed time; grey shows later available activity. The timeline scale stays fixed while paused. ${returnLabel} jumps to the newest activity${this.replay ? "." : " and resumes playback."}</span>
+        >${t(returnLabel)}</button>
+        <span class="description" id="timeline-description">${t("Blue shows viewed time; grey shows later available activity. The timeline scale stays fixed while paused.")} ${this.replay
+          ? t("{button} jumps to the newest activity.", {button: t(returnLabel)})
+          : t("{button} jumps to the newest activity and resumes playback.", {button: t(returnLabel)})}</span>
       </div>
     `
   }

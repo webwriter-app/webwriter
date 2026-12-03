@@ -40,6 +40,7 @@ import type {WidgetOptionState, WidgetOptionValue} from "../widget-options"
 import {getElementPresentation} from "../element-names"
 import {getSectionOption} from "../sections"
 import {toolboxTools, type ToolboxTool} from "../app-settings"
+import {SiteLanguageController, siteLanguageRevision, t} from "../site-language"
 
 export type {ToolboxTool} from "../app-settings"
 
@@ -48,6 +49,7 @@ export type {ToolboxTool} from "../app-settings"
  * commands, selection preservation, and specialized editors keep one event
  * contract. */
 export class DomEditorToolbox extends EditingControls {
+  private readonly locale = new SiteLanguageController(this)
   protected get commentReviewMode() { return this.activeTool === "Review" }
   protected get headingLevelEditable() { return this.documentLayout.mode !== "board" }
 
@@ -198,16 +200,16 @@ export class DomEditorToolbox extends EditingControls {
     .layout-action-controls button:focus-visible {outline: 2px solid #3977c7; outline-offset: 1px}
     .layout-action-row {display: flex; flex-wrap: wrap; gap: .25rem}
     .float-action-controls {grid-template-columns: minmax(0, 1fr); container-type: inline-size; padding: .4rem 0; gap: .125rem}
-    .float-placement-label {font-size: .65rem; color: var(--sl-color-neutral-600, #666)}
+    .float-placement-label {font-size: .65rem; color: var(--sl-color-neutral-600, #666); overflow-wrap: break-word}
     .float-placement-label > .field-label {justify-content: flex-start}
     .float-placement-label .field-label .field-clear {margin-left: 0; min-height: 0}
     .caption-label-row {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; margin-top: .4rem}
     :is(.caption-top, .float-pin, .float-full-width) {display: inline-flex; align-items: center; gap: .2rem; font: inherit; color: inherit; white-space: nowrap}
     :is(.caption-top, .float-pin, .float-full-width) input {width: .7rem; height: .7rem; margin: 0}
-    .attribution-field {display: grid; grid-template-columns: 4.4rem minmax(0, 1fr) minmax(0, 1fr); gap: .35rem; align-items: center; margin-top: .4rem}
+    .attribution-field {display: grid; grid-template-columns: 44% minmax(0, 1fr); gap: .35rem; align-items: center; margin-top: .4rem}
     .viewport-placement {border: 0; padding: 0; margin: 0; min-width: 0}
     .viewport-placement:disabled {opacity: .5}
-    .attribution-field:not(:has([aria-label="Edit attribution"])) .fill-page {grid-column: 2 / -1}
+    .attribution-field .fill-page {grid-column: 2}
     .attribution-field > button[aria-pressed="true"] {background: #e7f0fa; border-color: #8eb6df}
     .attribution-field > button {min-width: 0; min-height: 1.7rem; background: #f7f7f7; border-color: #c5ccd5; font: .68rem/1.2 system-ui, sans-serif}
     .float-button-group {display: flex; width: 100%; gap: 0}
@@ -902,27 +904,27 @@ export class DomEditorToolbox extends EditingControls {
     const cardsLocked = editingLocked || !state.ready || state.loading
     const checkingEnabled = state.enabled
     return html`<section class="proofreading-section" aria-labelledby="proofreading-title">
-      <h2 id="proofreading-title"><span class="proofreading-heading"><span class="proofreading-heading-icon" aria-hidden="true">${ribbonIcon("Spelling")}</span>Issues</span>
-        ${checkingEnabled && !state.error && (!state.ready || state.loading) ? html`<span class="proofreading-spinner" role="status" aria-label="Loading issue checker"></span>` : ""}
-        ${checkingEnabled && state.checking && state.ready && !state.loading && !state.error ? html`<span class="proofreading-spinner" role="status" aria-label="Checking for issues"></span>` : ""}
-        <button class="proofreading-check" type="button" title="Check for issues" aria-label="Check for issues"
+      <h2 id="proofreading-title"><span class="proofreading-heading"><span class="proofreading-heading-icon" aria-hidden="true">${ribbonIcon("Spelling")}</span>${t("Issues")}</span>
+        ${checkingEnabled && !state.error && (!state.ready || state.loading) ? html`<span class="proofreading-spinner" role="status" aria-label=${t("Loading issue checker")}></span>` : ""}
+        ${checkingEnabled && state.checking && state.ready && !state.loading && !state.error ? html`<span class="proofreading-spinner" role="status" aria-label=${t("Checking for issues")}></span>` : ""}
+        <button class="proofreading-check" type="button" title=${t("Check for issues")} aria-label=${t("Check for issues")}
           ?disabled=${!state.allowed || editingLocked || state.loading || state.checking}
           @click=${() => this.dispatchProofreadingAction({type: "checkProofreading"})}>${ribbonIcon("Refresh")}</button>
         <label class="proofreading-toggle"><input type="checkbox" .checked=${state.documentEnabled}
-          aria-label="Check for issues automatically" title="Check for issues automatically"
+          aria-label=${t("Check for issues automatically")} title=${t("Check for issues automatically")}
           ?disabled=${!state.allowed || editingLocked}
           @change=${(event: Event) => this.dispatchProofreadingAction({type: "setDocumentProofreadingEnabled", enabled: (event.currentTarget as HTMLInputElement).checked})}></label>
       </h2>
 
       <div class="proofreading-content">
-        ${!state.allowed ? html`<p class="proofreading-status">Issue checking is disabled in Settings.</p>` : ""}
-        ${state.allowed && !state.documentEnabled ? html`<p class="proofreading-status">Automatic checking is disabled for this document.</p>` : ""}
+        ${!state.allowed ? html`<p class="proofreading-status">${t("Issue checking is disabled in Settings.")}</p>` : ""}
+        ${state.allowed && !state.documentEnabled ? html`<p class="proofreading-status">${t("Automatic checking is disabled for this document.")}</p>` : ""}
         ${checkingEnabled && state.error ? html`<div class="proofreading-error" role="alert">
-          <span>Could not load the issue checker.</span>
+          <span>${t("Could not load the issue checker.")}</span>
           <button class="proofreading-retry" type="button" ?disabled=${editingLocked}
-            @click=${() => this.dispatchProofreadingAction({type: "retryProofreading"})}>Retry</button>
+            @click=${() => this.dispatchProofreadingAction({type: "retryProofreading"})}>${t("Retry")}</button>
         </div>` : ""}
-        ${checkingEnabled && state.ready && !state.error && !state.checking && state.issues.length === 0 ? html`<p class="proofreading-status">No issues found.</p>` : ""}
+        ${checkingEnabled && state.ready && !state.error && !state.checking && state.issues.length === 0 ? html`<p class="proofreading-status">${t("No issues found.")}</p>` : ""}
         <div class="proofreading-issues">
           ${checkingEnabled ? repeat(state.issues, issue => issue.id, issue => renderProofreadingCard(issue,
             action => this.dispatchProofreadingAction(action), {disabled: cardsLocked, hovered: issue.id === hoveredIssue?.id})) : nothing}
@@ -1017,11 +1019,12 @@ export class DomEditorToolbox extends EditingControls {
       ? ["border-width", "border-style", "border-color"].some(property => Object.hasOwn(setProperties, property))
       : Object.hasOwn(setProperties, name)).length
     return html`
-      <ribbon-drawer label=${documentTarget ? "Theme" : "Style"} icon=${documentTarget ? "Brush" : "Theme"} layout="element-style" show-pane-icon ?expandable=${!documentTarget} .advancedCount=${advancedCount}
+      <ribbon-drawer label=${documentTarget ? "Theme" : "Style"} .displayLabel=${t(documentTarget ? "Theme" : "Style")}
+        icon=${documentTarget ? "Brush" : "Theme"} layout="element-style" show-pane-icon ?expandable=${!documentTarget} .advancedCount=${advancedCount}
         ?theme-primary=${documentTarget}
         ?inert=${disabled} aria-disabled=${disabled ? "true" : "false"}
         style=${disabled ? "opacity: 0.5" : ""}>
-        <button type="button" class="style-reset" slot="heading-action" title="Reset styles" aria-label="Reset styles"
+        <button type="button" class="style-reset" slot="heading-action" title=${t("Reset styles")} aria-label=${t("Reset styles")}
           ?disabled=${disabled || (documentTarget
             ? !documentThemeProperties.some(name => this.elementStyle.inline[name] || this.documentThemeStyles[name])
             : !(style.hasInlineStyles ?? Object.keys(style.inline).length > 0))}
@@ -1041,7 +1044,7 @@ export class DomEditorToolbox extends EditingControls {
 
   private renderFieldLabel(label: string, hasValue: boolean, clear: () => void, id?: string, disabled = false) {
     return html`<span class="field-label"><span id=${id ?? nothing}>${label}</span>
-      <button type="button" class="field-clear" style=${hasValue ? "" : "visibility: hidden"} title=${`Clear ${label}`} aria-label=${`Clear ${label}`}
+      <button type="button" class="field-clear" style=${hasValue ? "" : "visibility: hidden"} title=${t("Clear {label}", {label})} aria-label=${t("Clear {label}", {label})}
         ?disabled=${disabled} @click=${clear}>×</button>
     </span>`
   }
@@ -1176,7 +1179,7 @@ export class DomEditorToolbox extends EditingControls {
         aria-label=${`Delete ${attributes.name}`} @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
         @click=${() => this.dispatchEvent(new CustomEvent("popup-delete", {
           detail: {path: attributes.path}, bubbles: true, composed: true,
-        }))}>${ribbonIcon("Delete")}Delete</button>
+        }))}>${ribbonIcon("Delete")}${t("Delete")}</button>
     </ribbon-drawer>`
     let style = group && (isWebsiteType(group.element.localName) || ["td", "th"].includes(group.element.localName))
       ? group.style : this.elementStyle
@@ -1272,7 +1275,7 @@ export class DomEditorToolbox extends EditingControls {
       ${conversionPicker(label, icon, iconUrl)}
       ${attributes ? html`<element-attribute-editor slot="heading-action" language-button .state=${attributes}
         .documentLanguage=${this.documentHead.language}></element-attribute-editor>` : nothing}
-      <button type="button" class="style-reset" slot="heading-action" title="Reset element styles" aria-label="Reset element styles"
+      <button type="button" class="style-reset" slot="heading-action" title=${t("Reset element styles")} aria-label=${t("Reset element styles")}
         ?disabled=${!Object.keys(resetStyles).length && !configuredWidgetOptions.length}
         @click=${(event: Event) => {
           if(Object.keys(resetStyles).length) event.currentTarget!.dispatchEvent(new CustomEvent("element-style-change", {
@@ -1280,21 +1283,21 @@ export class DomEditorToolbox extends EditingControls {
           }))
           configuredWidgetOptions.forEach(option => dispatchOption(option.name, null))
         }}>${ribbonIcon("Restore")}</button>
-      ${tableControls ? html`<div class="table-structure-controls" role="group" aria-label="Table structure">${this.renderTableStructureControls()}</div>` : nothing}
+      ${tableControls ? html`<div class="table-structure-controls" role="group" aria-label=${t("Table structure")}>${this.renderTableStructureControls()}</div>` : nothing}
       ${details && attributes ? html`<label class="specialized-widget-primary details-open-default">
         <input type="checkbox" data-ribbon-input-persistent .checked=${Object.hasOwn(attributes.attributes, "open")}
           @change=${(event: Event) => (event.currentTarget as HTMLInputElement).dispatchEvent(new CustomEvent("element-attribute-change", {
             detail: {path: attributes.path, targetId: attributes.targetId, localName, namespaceURI,
               name: "open", value: (event.currentTarget as HTMLInputElement).checked ? "" : null},
             bubbles: true, composed: true,
-          }))}>Open by default
+          }))}>${t("Open by default")}
       </label>` : nothing}
       ${heading && this.headingLevelEditable ? html`<div class="specialized-widget-primary heading-level"><div class="develop-field">
-        <span class="field-label" id=${`heading-level-${localName}`}>Level</span>
+        <span class="field-label" id=${`heading-level-${localName}`}>${t("Level")}</span>
         <div class="specialized-choice-group" style="--choice-columns: 3" role="group" aria-labelledby=${`heading-level-${localName}`}>
           ${[1, 2, 3, 4, 5, 6].map(level => html`<button type="button"
             ?data-top-right=${level === 3} ?data-bottom-left=${level === 4}
-            aria-label=${`Heading ${level}`} title=${`Heading ${level}`} aria-pressed=${localName === `h${level}`}
+            aria-label=${t("Heading {level}", {level})} title=${t("Heading {level}", {level})} aria-pressed=${localName === `h${level}`}
             @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
             @click=${() => this.dispatchEvent(new CustomEvent("heading-level-change", {
               detail: {level: `h${level}`, selectionType: selectionType ?? {localName, namespaceURI}},
@@ -1303,24 +1306,24 @@ export class DomEditorToolbox extends EditingControls {
         </div>
       </div></div>` : nothing}
       ${list ? html`<div class="specialized-widget-primary list-indent">
-        <div class="specialized-choice-group" style="--choice-columns: 2" role="group" aria-label="List indentation">
-          <button type="button" data-bottom-left aria-label="Dedent" title="Dedent"
+        <div class="specialized-choice-group" style="--choice-columns: 2" role="group" aria-label=${t("List indentation")}>
+          <button type="button" data-bottom-left aria-label=${t("Dedent")} title=${t("Dedent")}
             @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
             @click=${() => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
               detail: {label: "outdentListItems"}, bubbles: true, composed: true,
-            }))}><span aria-hidden="true">${ribbonIcon("ArrowLeft")}</span>Dedent</button>
-          <button type="button" data-top-right aria-label="Indent" title="Indent"
+            }))}><span aria-hidden="true">${ribbonIcon("ArrowLeft")}</span>${t("Dedent")}</button>
+          <button type="button" data-top-right aria-label=${t("Indent")} title=${t("Indent")}
             @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
             @click=${() => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
               detail: {label: "indentListItems"}, bubbles: true, composed: true,
-            }))}>Indent<span aria-hidden="true">${ribbonIcon("ArrowRight")}</span></button>
+            }))}>${t("Indent")}<span aria-hidden="true">${ribbonIcon("ArrowRight")}</span></button>
         </div>
       </div><div class="specialized-widget-primary list-type"><div class="develop-field">
-        <span class="field-label" id=${`list-type-${localName}`}>Type</span>
+        <span class="field-label" id=${`list-type-${localName}`}>${t("Type")}</span>
         <div class="specialized-choice-group" style="--choice-columns: 2" role="group" aria-labelledby=${`list-type-${localName}`}>
           ${(["ul", "ol"] as const).map(type => html`<button type="button"
             ?data-top-right=${type === "ol"} ?data-bottom-left=${type === "ul"}
-            aria-label=${type === "ul" ? "List" : "Enumeration"} title=${type === "ul" ? "List" : "Enumeration"}
+            aria-label=${type === "ul" ? t("List") : t("Enumeration")} title=${type === "ul" ? t("List") : t("Enumeration")}
             aria-pressed=${listScopes.every(scope => scope.localName === type)}
             @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
             @click=${() => this.dispatchEvent(new CustomEvent("list-type-change", {
@@ -1331,8 +1334,8 @@ export class DomEditorToolbox extends EditingControls {
       ${this.media && (!group || singleTarget) ? html`
         ${this.renderMediaSource()}
         ${this.media.type === "video" && this.media.videoPlaybackWarning ? html`<div class="video-playback-warning" role="status">${this.media.videoPlaybackWarning === "unsupported"
-          ? "This browser cannot play this video. Its format or codec may be unsupported. Try a WebM or MP4 version."
-          : "No video track can be played; only audio may be available. The video codec may be unsupported. Try a WebM or MP4 version."}</div>` : nothing}
+          ? t("This browser cannot play this video. Its format or codec may be unsupported. Try a WebM or MP4 version.")
+          : t("No video track can be played; only audio may be available. The video codec may be unsupported. Try a WebM or MP4 version.")}</div>` : nothing}
         ${mediaPrimaryOptions.length ? html`<div class="media-toolbox-controls media-primary-options">
           ${mediaPrimaryOptions.map(option => this.renderMediaAttribute(this.media!.type, option))}
         </div>` : nothing}
@@ -1379,18 +1382,18 @@ export class DomEditorToolbox extends EditingControls {
     return html`<div class="media-source" data-cover=${cover}>
       <div class="media-source-label"><label for=${id}>${label}</label>
         ${!cover && !resource ? html`<media-source-info></media-source-info>` : nothing}
-        ${!cover && !resource && media.sourceSize !== undefined && media.sourceSize > 50 * 1024 * 1024 ? html`<button type="button" class="large-source-warning" aria-label="Large source file warning" aria-describedby="large-source-warning-message">!
-          <span id="large-source-warning-message" class="large-source-warning-bubble" role="tooltip">Large source files can lead to performance issues for readers</span>
+        ${!cover && !resource && media.sourceSize !== undefined && media.sourceSize > 50 * 1024 * 1024 ? html`<button type="button" class="large-source-warning" aria-label=${t("Large source file warning")} aria-describedby="large-source-warning-message">!
+          <span id="large-source-warning-message" class="large-source-warning-bubble" role="tooltip">${t("Large source files can lead to performance issues for readers")}</span>
         </button>` : nothing}
       </div>
       <div class="media-source-controls">
         <div class="specialized-choice-group media-source-buttons" style=${`--choice-columns: ${1 + mediaCaptureOptions(inputType).length}`} role="group" aria-label=${`${label} input`}>
-          <button type="button" aria-label="Select file" title="Open file" @click=${() => resource ? resourceAction("pick-file") : action(cover ? "selected-media-cover-file" : "selected-media-file")}>
-            <span class="icon">${ribbonIcon("Select file")}</span><span class="label">File</span>
+          <button type="button" aria-label=${t("Select file")} title=${t("Open file")} @click=${() => resource ? resourceAction("pick-file") : action(cover ? "selected-media-cover-file" : "selected-media-file")}>
+            <span class="icon">${ribbonIcon("Select file")}</span><span class="label">${t("File")}</span>
           </button>
           ${mediaCaptureOptions(inputType).map(option => html`<button type="button" aria-label=${option.label} title=${option.label}
             @click=${() => resource ? resourceAction("capture", {mode: option.mode}) : action(`${cover ? "selected-media-cover-capture" : "selected-media-capture"}:${option.mode}`)}>
-            <span class="icon">${ribbonIcon(option.label)}</span><span class="label">${option.label === "Record" ? "Record" : "Capture"}</span>
+            <span class="icon">${ribbonIcon(option.label)}</span><span class="label">${option.label === "Record" ? t("Record") : t("Capture")}</span>
           </button>`)}
         </div>
         <div class="media-source-field"
@@ -1421,7 +1424,7 @@ export class DomEditorToolbox extends EditingControls {
               if(resource) resourceAction("set-attribute", {attribute: "src", value: normalizeURLInput((event.currentTarget as HTMLInputElement).value) || null})
               else this.dispatchMediaAttribute(type, {name: attribute, label, kind: "url"}, event)
             }}>
-          ${source ? html`<button type="button" aria-label=${resource ? "Remove source URL" : cover ? "Remove cover image" : "Remove source"} title=${resource ? "Remove source URL" : cover ? "Remove cover image" : "Remove source"} @click=${() => resource
+          ${source ? html`<button type="button" aria-label=${resource ? t("Remove source URL") : cover ? t("Remove cover image") : t("Remove source")} title=${resource ? t("Remove source URL") : cover ? t("Remove cover image") : t("Remove source")} @click=${() => resource
             ? resourceAction("set-attribute", {attribute: "src", value: null})
             : cover ? this.dispatchEvent(new CustomEvent("media-attribute-change", {detail: {type, attribute: "poster", value: null}, bubbles: true, composed: true}))
             : action("remove-media-source")}>×</button>` : nothing}
@@ -1498,24 +1501,24 @@ export class DomEditorToolbox extends EditingControls {
     const fillColor = paint.fill === "none" ? (selected ? this.selectedShapeFillColor : this.shapeFillColor) : paint.fill
     return html`<ribbon-drawer label=${label} icon=${option?.icon ?? "Shape"} icon-path=${option?.path ?? nothing}
       layout="shape-paint" show-pane-icon .elementCount=${count > 1 ? count : 1}>
-      <div class="shape-paint-controls" role="group" aria-label=${selected ? "Selected shape style" : "New shape style"}>
+      <div class="shape-paint-controls" role="group" aria-label=${selected ? t("Selected shape style") : t("New shape style")}>
         ${fillUnavailable ? nothing : html`
-        <div class="shape-fill-field"><span>Fill</span><span class="shape-color-control" role="group" aria-label="Fill color">
-          <input type="color" aria-label="Shape key fill color" data-ribbon-input-persistent
+        <div class="shape-fill-field"><span>${t("Fill")}</span><span class="shape-color-control" role="group" aria-label=${t("Fill color")}>
+          <input type="color" aria-label=${t("Shape key fill color")} data-ribbon-input-persistent
             .value=${/^#[0-9a-f]{6}$/i.test(fillColor) ? fillColor : "#ffffff"} ?disabled=${disabled}
             @input=${(event: Event) => this.setShapePaint("fill", (event.target as HTMLInputElement).value)}>
-          <button type="button" aria-label="No fill" title="No fill" aria-pressed=${String(paint.fill === "none")} ?disabled=${disabled}
+          <button type="button" aria-label=${t("No fill")} title=${t("No fill")} aria-pressed=${String(paint.fill === "none")} ?disabled=${disabled}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => this.setShapePaint("fill", paint.fill === "none" ? fillColor : "none")}>∅</button>
         </span></div>
         `}
-        <label><span>Stroke</span><span class="shape-color-control"><input type="color" aria-label="Shape key stroke color" data-ribbon-input-persistent
+        <label><span>${t("Stroke")}</span><span class="shape-color-control"><input type="color" aria-label=${t("Shape key stroke color")} data-ribbon-input-persistent
           .value=${/^#[0-9a-f]{6}$/i.test(paint.stroke) ? paint.stroke : "#334155"} ?disabled=${disabled}
           @input=${(event: Event) => this.setShapePaint("stroke", (event.target as HTMLInputElement).value)}></span></label>
-        <label><span>Width</span>${this.renderOptionSelect("Shape key stroke width", paint["stroke-width"],
+        <label><span>${t("Width")}</span>${this.renderOptionSelect("Shape key stroke width", paint["stroke-width"],
           [...new Set(["0", "1", "2", "4", "6", "8", "12", paint["stroke-width"]])].map(width => ({value: width, label: width === "0" ? "None" : width})),
           disabled, value => this.setShapePaint("stroke-width", value))}</label>
-        <label><span>Opacity</span>${this.renderOptionSelect("Shape key opacity", paint.opacity,
+        <label><span>${t("Opacity")}</span>${this.renderOptionSelect("Shape key opacity", paint.opacity,
           [...new Set(["1", "0.75", "0.5", "0.25", paint.opacity])].map(opacity => ({value: opacity, label: `${Number(opacity) * 100}%`})),
           disabled, value => this.setShapePaint("opacity", value))}</label>
         ${count === 1 && this.graphic.capture && this.graphic.canConvertToConnector ? html`
@@ -1538,12 +1541,12 @@ export class DomEditorToolbox extends EditingControls {
     const hasCaptions = Boolean(captions && (captions.figure.enabled || captions.table.enabled))
     const resettableLayout = this.documentLayout.mode !== "document" && this.documentLayout.canConvert
     const advancedCount = Number(Boolean(this.documentHead.description)) + Number(Boolean(this.documentHead.keywords)) + Number(hasCaptions)
-    return html`<ribbon-drawer label="Document" icon="Document" layout="element-style" show-pane-icon selectable-heading expandable
+    return html`<ribbon-drawer label="Document" .displayLabel=${t("Document")} icon="Document" layout="element-style" show-pane-icon selectable-heading expandable
       @drawer-heading-select=${() => this.dispatchEvent(new CustomEvent("breadcrumb-item-select", {
         detail: this.selectionPath[0] ?? {path: [], name: "Document"}, bubbles: true, composed: true,
       }))}
       data-specialized="document" .advancedCount=${advancedCount}>
-      <button type="button" class="style-reset document-reset" slot="heading-action" title="Reset document options" aria-label="Reset document options"
+      <button type="button" class="style-reset document-reset" slot="heading-action" title=${t("Reset document options")} aria-label=${t("Reset document options")}
         ?disabled=${!configured.length && !hasCaptions && !resettableLayout}
         @click=${() => {
           configured.forEach(field => this.dispatchEvent(new CustomEvent("document-head-action", {
@@ -1561,7 +1564,7 @@ export class DomEditorToolbox extends EditingControls {
       <div class="specialized-options document-primary">
       <document-head-editor mode="common" expanded compact .state=${this.documentHead}></document-head-editor>
           <div class="document-layout-controls">
-            <div class="document-layout-choices" role="group" aria-label="Layouts">
+            <div class="document-layout-choices" role="group" aria-label=${t("Layouts")}>
               ${documentLayoutModes.map(mode => renderDocumentLayoutCard(
                 mode, this.documentLayout, this.historyState.preview !== null || this.htmlPending,
                 selected => this.selectDocumentLayout(selected),
@@ -1629,20 +1632,20 @@ export class DomEditorToolbox extends EditingControls {
         <div class="layout-action-controls float-action-controls">
           ${this.documentLayout.mode === "document" ? html`
           <fieldset class="viewport-placement" ?disabled=${Boolean(target?.fillViewport)}>
-          <span class="float-placement-label caption-label-row">Placement
+          <span class="float-placement-label caption-label-row">${t("Placement")}
             <label class="float-full-width"><input type="checkbox" .checked=${live(Boolean(target?.fullWidth))}
               ?disabled=${!target?.canFullWidth && !target?.fullWidth || this.historyState.preview !== null || this.htmlPending}
               @change=${(event: Event) => this.dispatchEvent(new CustomEvent("layout-action", {
                 detail: {type: "setFullWidth", enabled: (event.currentTarget as HTMLInputElement).checked}, bubbles: true, composed: true,
-              }))}>Full width</label>
+              }))}>${t("Full width")}</label>
             <label class="float-pin"><input type="checkbox" .checked=${live(canPin && Boolean(target?.floatSticky))}
               ?disabled=${!canPin || this.historyState.preview !== null || this.htmlPending}
               @change=${(event: Event) => this.dispatchEvent(new CustomEvent("layout-action", {
                 detail: {type: "setFloatSticky", enabled: (event.currentTarget as HTMLInputElement).checked}, bubbles: true, composed: true,
-              }))}>Pin</label>
+              }))}>${t("Pin")}</label>
           </span>
-          <div class="float-button-group" role="group" aria-label="Placement">
-            <button type="button" class="float-move" aria-label="Move down" title="Move down"
+          <div class="float-button-group" role="group" aria-label=${t("Placement")}>
+            <button type="button" class="float-move" aria-label=${t("Move down")} title=${t("Move down")}
               ?disabled=${!target?.canMoveDown || this.historyState.preview !== null || this.htmlPending}
               @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
               @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {detail: {type: "moveFloat", direction: "down"}, bubbles: true, composed: true}))}>${ribbonIcon("ArrowDown")}</button>
@@ -1662,7 +1665,7 @@ export class DomEditorToolbox extends EditingControls {
                   || (placement.side === "far-right" && style.context.floatRightInFlow)
                   ? html`<float-info .side=${placement.side === "far-right" ? "right" : "left"} .badge=${float === placement.side}></float-info>` : nothing}
               </button>`)}
-            <button type="button" class="float-move" aria-label="Move up" title="Move up"
+            <button type="button" class="float-move" aria-label=${t("Move up")} title=${t("Move up")}
               ?disabled=${!target?.canMoveUp || this.historyState.preview !== null || this.htmlPending}
               @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
               @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {detail: {type: "moveFloat", direction: "up"}, bubbles: true, composed: true}))}>${ribbonIcon("ArrowUp")}</button>
@@ -1670,8 +1673,8 @@ export class DomEditorToolbox extends EditingControls {
           </fieldset>
           ` : nothing}
           ${["canvas", "slides"].includes(this.documentLayout.mode) ? html`
-          <span class="float-placement-label">Placement</span>
-          <div class="float-button-group placement-action-group" role="group" aria-label="Placement">
+          <span class="float-placement-label">${t("Placement")}</span>
+          <div class="float-button-group placement-action-group" role="group" aria-label=${t("Placement")}>
             ${([
               {direction: "front", label: "Move to front", icon: "Bring to front", enabled: target?.placement?.canMoveUp},
               {direction: "up", label: "Move up", icon: "Bring forward", enabled: target?.placement?.canMoveUp},
@@ -1684,8 +1687,8 @@ export class DomEditorToolbox extends EditingControls {
                 detail: {type: "movePlacement", direction}, bubbles: true, composed: true,
               }))}>${ribbonIcon(icon)}</button>`)}
           </div>
-          <span class="float-placement-label">Grouping</span>
-          <div class="float-button-group placement-action-group" role="group" aria-label="Grouping">
+          <span class="float-placement-label">${t("Grouping")}</span>
+          <div class="float-button-group placement-action-group" role="group" aria-label=${t("Grouping")}>
             ${([
               {mode: "group", label: "Group", icon: "Group", enabled: target?.spatialGrouping?.canGroup},
               {mode: "ungroup", label: "Ungroup", icon: "NoGroup", enabled: target?.spatialGrouping?.canUngroup},
@@ -1698,8 +1701,8 @@ export class DomEditorToolbox extends EditingControls {
           </div>
           ` : nothing}
           ${this.documentLayout.mode === "board" && target?.grouping ? html`
-          <span class="float-placement-label">Grouping</span>
-          <div class="float-button-group grouping-button-group" role="group" aria-label="Grouping">
+          <span class="float-placement-label">${t("Grouping")}</span>
+          <div class="float-button-group grouping-button-group" role="group" aria-label=${t("Grouping")}>
             ${([
               {mode: "none", label: "No group", icon: "NoGroup", enabled: target.grouping.canUngroup, pressed: !target.grouping.grouped},
               {mode: "left", label: "Join group to the left", icon: "ArrowLeft", enabled: target.grouping.canJoinLeft},
@@ -1713,7 +1716,7 @@ export class DomEditorToolbox extends EditingControls {
                 detail: {type: "setBoardGrouping", mode}, bubbles: true, composed: true,
               }))}>${ribbonIcon(icon)}</button>`)}
           </div>` : nothing}
-          ${!["hr", "h1", "h2", "h3", "h4", "h5", "h6"].includes(target?.localName ?? "") ? html`<span class="float-placement-label caption-label-row">${this.renderFieldLabel("Caption", hasCaption,
+          ${!["hr", "h1", "h2", "h3", "h4", "h5", "h6"].includes(target?.localName ?? "") ? html`<span class="float-placement-label caption-label-row">${this.renderFieldLabel(t("Caption"), hasCaption,
             () => this.dispatchEvent(new CustomEvent("layout-action", {
               detail: {type: "setCaption", position: "none"}, bubbles: true, composed: true,
             })), undefined, captionDisabled)}
@@ -1721,10 +1724,10 @@ export class DomEditorToolbox extends EditingControls {
               ?disabled=${!hasCaption || captionDisabled}
               @change=${(event: Event) => this.dispatchEvent(new CustomEvent("layout-action", {
                 detail: {type: "setCaption", position: (event.currentTarget as HTMLInputElement).checked ? "above" : "below"}, bubbles: true, composed: true,
-              }))}>Top</label>
+              }))}>${t("Top")}</label>
           </span>
-          <div class="float-button-group caption-button-group" role="group" aria-label="Caption" aria-disabled=${captionDisabled}>
-            <button type="button" class="caption-none" aria-label="No caption" title="No caption" aria-pressed=${captionPosition === "none"}
+          <div class="float-button-group caption-button-group" role="group" aria-label=${t("Caption")} aria-disabled=${captionDisabled}>
+            <button type="button" class="caption-none" aria-label=${t("No caption")} title=${t("No caption")} aria-pressed=${captionPosition === "none"}
               ?disabled=${captionDisabled}
               @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
               @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
@@ -1732,7 +1735,8 @@ export class DomEditorToolbox extends EditingControls {
               }))}>${this.captionIcon("none")}</button>
             ${(["left", "center", "right"] as const).map(alignment => html`<button type="button"
               class=${`caption-${captionPlacement}-${alignment}`}
-              aria-label=${`Caption ${captionPlacement}, align ${alignment}`} title=${`Caption ${captionPlacement}, align ${alignment}`}
+              aria-label=${t("Caption {position}, align {alignment}", {position: t(captionPlacement), alignment: t(alignment)})}
+              title=${t("Caption {position}, align {alignment}", {position: t(captionPlacement), alignment: t(alignment)})}
               aria-pressed=${hasCaption && (this.captionAlignment ?? "left") === alignment}
               ?disabled=${captionDisabled}
               @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
@@ -1748,20 +1752,20 @@ export class DomEditorToolbox extends EditingControls {
 
   private renderAttributionField(attribution = true) {
     return html`<div class="attribution-field">
-      ${attribution ? html`<span id="attribution-label" class="float-placement-label">Attribution</span>
-      <button type="button" aria-label="Edit attribution" aria-describedby="attribution-label" aria-haspopup="dialog"
+      ${attribution ? html`<span id="attribution-label" class="float-placement-label">${t("Attribution")}</span>
+      <button type="button" aria-label=${t("Edit attribution")} aria-describedby="attribution-label" aria-haspopup="dialog"
         ?disabled=${this.historyState.preview !== null || this.htmlPending}
         @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
         @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
           detail: {type: "openAttribution"}, bubbles: true, composed: true,
-        }))}>Edit…</button>` : html`<span class="float-placement-label">Page</span>`}
-      <button type="button" class="fill-page" aria-label="Fill page" title="Give this element the whole page. Available when this is the only content."
+        }))}>${t("Edit…")}</button>` : html`<span class="float-placement-label">${t("Page")}</span>`}
+      <button type="button" class="fill-page" aria-label=${t("Fill page")} title=${t("Give this element the whole page. Available when this is the only content.")}
         aria-pressed=${Boolean(this.elementStyle.target?.fillViewport)}
         ?disabled=${!this.elementSelected || this.documentLayout.mode !== "document" || !this.elementStyle.target?.canFillViewport || this.historyState.preview !== null || this.htmlPending}
         @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
         @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
           detail: {type: "setFillViewport", enabled: !this.elementStyle.target?.fillViewport}, bubbles: true, composed: true,
-        }))}>Fill page</button>
+        }))}>${t("Fill page")}</button>
     </div>`
   }
 
@@ -1803,7 +1807,7 @@ export class DomEditorToolbox extends EditingControls {
         @click=${() => this.toggleReviewPanel(event, !open)}>${ribbonIcon(icon)}<span>${label}</span></button>
     `
     return html`<footer class="edit-mode-footer">
-      <div class="review-panel-controls" role="group" aria-label="Review panels">
+      <div class="review-panel-controls" role="group" aria-label=${t("Review panels")}>
         ${tab("Versions", "History", this.versionsOpen, "versions-console-change")}
         ${this.hasLocalPackages ? tab("Checks & Tests", "Develop", this.checksOpen, "checks-panel-change") : nothing}
       </div>
@@ -1921,21 +1925,21 @@ export class DomEditorToolbox extends EditingControls {
       emit("close-document-recovery")
       ;(this.toolTabs ?? this.renderRoot).querySelector<HTMLButtonElement>("#toolbox-tab-review")?.focus()
     }
-    return html`<aside class="document-recovery-popover" popover="manual" role="region" aria-label="Recovered document"
+    return html`<aside class="document-recovery-popover" popover="manual" role="region" aria-label=${t("Recovered document")}
       @keydown=${(event: KeyboardEvent) => {
         if(event.key !== "Escape" || this.documentRecoveryBusy) return
         event.stopPropagation()
         close()
       }}>
-      <div class="document-recovery-header"><strong>Recovered document</strong>
-        <button type="button" aria-label="Close notification" title="Close" ?disabled=${this.documentRecoveryBusy}
+      <div class="document-recovery-header"><strong>${t("Recovered document")}</strong>
+        <button type="button" aria-label=${t("Close notification")} title=${t("Close")} ?disabled=${this.documentRecoveryBusy}
           @click=${close}>${ribbonIcon("Reject")}</button></div>
-      <p>${record.title || "Untitled document"} · ${new Date(record.updatedAt).toLocaleString()}<br>Unsaved changes were recovered on this device.</p>
+      <p>${record.title || t("Untitled document")} · ${new Date(record.updatedAt).toLocaleString()}<br>${t("Unsaved changes were recovered on this device.")}</p>
       <div class="document-recovery-actions">
         <button class="document-recovery-restore" type="button" ?disabled=${this.documentRecoveryBusy}
-          @click=${() => emit("restore-recovered-document")}>${this.documentRecoveryBusy ? "Working…" : "Restore"}</button>
+          @click=${() => emit("restore-recovered-document")}>${this.documentRecoveryBusy ? t("Working…") : t("Restore")}</button>
         <button type="button" ?disabled=${this.documentRecoveryBusy}
-          @click=${() => emit("discard-recovered-document")}>Discard</button>
+          @click=${() => emit("discard-recovered-document")}>${t("Discard")}</button>
       </div>
     </aside>`
   }
@@ -1944,9 +1948,9 @@ export class DomEditorToolbox extends EditingControls {
     const connected = this.feedbackParticipants.filter(participant => participant.connected)
     const canSend = this.feedbackActive && this.feedbackRole === "host"
       && connected.some(participant => participant.id === this.feedbackParticipant) && Boolean(this.feedbackDraft.trim())
-    return html`<section class="feedback-content" aria-label="Session feedback">
+    return html`<section class="feedback-content" aria-label=${t("Session feedback")}>
       ${this.feedbackRole === "learner" || this.feedbackReplay ? nothing : html`
-        ${!this.feedbackActive ? html`<p>Start sharing to give feedback to participants.</p>` : !connected.length ? html`<p>Waiting for participants</p>` : nothing}
+        ${!this.feedbackActive ? html`<p>${t("Start sharing to give feedback to participants.")}</p>` : !connected.length ? html`<p>${t("Waiting for participants")}</p>` : nothing}
         <form @submit=${(event: SubmitEvent) => {
           event.preventDefault()
           if(!canSend) return
@@ -1957,41 +1961,42 @@ export class DomEditorToolbox extends EditingControls {
           if(accepted) { this.feedbackDraft = ""; this.feedbackError = "" }
           else this.feedbackError = "Could not send feedback. Check that the participant is connected."
         }}>
-          <label>Participant<select aria-label="Feedback participant" .value=${this.feedbackParticipant}
+          <label>${t("Participant")}<select aria-label=${t("Feedback participant")} .value=${this.feedbackParticipant}
             ?disabled=${!this.feedbackActive || !connected.length}
             @change=${(event: Event) => { this.feedbackParticipant = (event.currentTarget as HTMLSelectElement).value; this.feedbackError = "" }}>
-            <option value="">Select participant</option>
+            <option value="">${t("Select participant")}</option>
             ${this.feedbackParticipants.map(participant => html`<option value=${participant.id} ?disabled=${!participant.connected}>${participant.name}</option>`)}
           </select></label>
-          <label>Feedback<textarea aria-label="Feedback message" maxlength="4000" .value=${this.feedbackDraft}
+          <label>${t("Feedback")}<textarea aria-label=${t("Feedback message")} maxlength="4000" .value=${this.feedbackDraft}
             ?disabled=${!this.feedbackActive || !connected.length}
             @input=${(event: Event) => { this.feedbackDraft = (event.currentTarget as HTMLTextAreaElement).value }}></textarea></label>
-          <button type="submit" ?disabled=${!canSend}>Send feedback</button>
+          <button type="submit" ?disabled=${!canSend}>${t("Send feedback")}</button>
         </form>
         ${this.feedbackError ? html`<p role="alert">${this.feedbackError}</p>` : nothing}
       `}
-      <ul class="feedback-messages" aria-label=${this.feedbackRole === "learner" ? "Received feedback" : "Sent feedback"} aria-live="polite">
+      <ul class="feedback-messages" aria-label=${this.feedbackRole === "learner" ? t("Received feedback") : t("Sent feedback")} aria-live="polite">
         ${this.feedbackMessages.map(message => html`<li>
-          ${this.feedbackRole === "host" ? html`<strong>${this.feedbackParticipants.find(participant => participant.id === message.participant)?.name ?? "Participant"}</strong>` : nothing}
+          ${this.feedbackRole === "host" ? html`<strong>${this.feedbackParticipants.find(participant => participant.id === message.participant)?.name ?? t("Participant")}</strong>` : nothing}
           <p>${message.text}</p>
           <time datetime=${new Date(message.time).toISOString()}>${new Date(message.time).toLocaleTimeString()}</time>
         </li>`)}
       </ul>
-      ${this.feedbackRole === "learner" && !this.feedbackMessages.length ? html`<p>No feedback yet</p>` : nothing}
+      ${this.feedbackRole === "learner" && !this.feedbackMessages.length ? html`<p>${t("No feedback yet")}</p>` : nothing}
     </section>`
   }
 
   /** Render the existing tool actions in either the pane or fullscreen bar. */
   renderToolTabs(compact = false) {
     return html`
-          <div class="toolbox-tabs" ${ref(this.captureToolTabs)} role=${compact ? "toolbar" : "tablist"} aria-label="Toolbox">
+          <div class="toolbox-tabs" ${ref(this.captureToolTabs)} role=${compact ? "toolbar" : "tablist"} aria-label=${t("Toolbox")}>
             ${toolboxTools.filter(tool => (tool.label === "Feedback") === this.preview
               && (tool.label !== "Style" || this.showStyleToolbox) && (tool.label !== "AI" || !this.disableAI)).map(tool => {
               const active = !this.collapsed && this.activeTool === tool.label
               const tabId = `toolbox-tab-${tool.label.toLowerCase()}`
               const contextualLabel = tool.label === "Edit" ? this.editTypeLabel : null
-              const toolLabel = tool.label === "AI" ? "Ask AI" : tool.label
-              const label = contextualLabel ?? toolLabel
+              const toolLabel = t(tool.label === "AI" ? "Ask AI" : tool.label)
+              const label = contextualLabel ? this.documentSelected ? t(contextualLabel) : contextualLabel : toolLabel
+              const accessibleLabel = contextualLabel ? t("Edit {element}", {element: label}) : toolLabel
               const commentCount = tool.label === "Review" ? this.commentState.count : 0
               const accessibilityCount = tool.label === "Review" && this.proofreadingState.enabled
                 ? this.proofreadingState.issues.filter(issue => issue.kind === "accessibility").length : 0
@@ -2015,11 +2020,11 @@ export class DomEditorToolbox extends EditingControls {
                     type="button"
                     role=${compact ? nothing : "tab"}
                     aria-label=${tool.label === "Review" && this.proofreadingState.error
-                      ? "Review. Issue checker unavailable"
-                      : contextualLabel ? `Edit ${contextualLabel}` : toolLabel}
+                      ? t("Review. Issue checker unavailable")
+                      : accessibleLabel}
                     title=${this.shortcutTitle(tool.label === "Review" && this.proofreadingState.error
                       ? "Issue checker unavailable"
-                      : contextualLabel ? `Edit ${contextualLabel}` : toolLabel, `toolbox:${tool.label}`)}
+                      : accessibleLabel, `toolbox:${tool.label}`)}
                     aria-description=${reviewDescription || nothing}
                     aria-controls=${compact ? nothing : "toolbox-pane"}
                     aria-selected=${compact ? nothing : active}
@@ -2042,13 +2047,14 @@ export class DomEditorToolbox extends EditingControls {
                       class="toolbox-tab-label"
                       ?data-contextual=${contextualLabel !== null}
                       aria-hidden=${!active}
-                    >${tool.label === "AI" ? html`<span class="ai-tab-label-prefix">Ask </span>AI` : label}</span>
+                      dir="auto"
+                    >${tool.label === "AI" && label === "Ask AI" ? html`<span class="ai-tab-label-prefix">${t("Ask")} </span>AI` : label}</span>
                   </button>
                   ${compact ? nothing : html`<button
                     class="toolbox-tab-close"
                     type="button"
-                    aria-label=${`Close ${toolLabel}`}
-                    title="Close"
+                    aria-label=${t("Close {tool}", {tool: toolLabel})}
+                    title=${t("Close")}
                     aria-hidden=${!active}
                     tabindex=${active ? 0 : -1}
                     ?disabled=${!active || this.htmlPending}
@@ -2087,24 +2093,24 @@ export class DomEditorToolbox extends EditingControls {
           class="toolbox-pane"
           role="tabpanel"
           aria-labelledby=${!this.tabsInRibbon && this.activeTool ? `toolbox-tab-${this.activeTool.toLowerCase()}` : nothing}
-          aria-label=${this.activeTool ? `${this.activeTool} tools` : "Toolbox"}
+          aria-label=${this.activeTool ? t("{tool} tools", {tool: t(this.activeTool)}) : t("Toolbox")}
           ?hidden=${this.activeTool === null || this.collapsed}
         >
           <div class="toolbox-pane-content" ?inert=${this.htmlPending || this.historyState.preview !== null && this.activeTool !== "Review"}>
-            ${this.activeTool === "Distribute" ? html`<ribbon-drawer class="distribution-drawer" label=${`${documentLayoutLabel(this.documentLayout.mode)} permissions`}
+            ${this.activeTool === "Distribute" ? html`<ribbon-drawer class="distribution-drawer" label=${t("{label} permissions", {label: t(documentLayoutLabel(this.documentLayout.mode))})}
               icon=${documentLayoutIcon(this.documentLayout.mode)} icon-badge="Checkbox" layout="distribution" show-pane-icon>
             <distribution-controls general hide-heading .state=${this.distributionGeneral}
               .insertDragActive=${this.distributionInsertDragActive}
               .items=${this.distributionItems} .pending=${this.distributionPending}
               .disabled=${this.htmlPending || this.historyState.preview !== null}></distribution-controls>
             </ribbon-drawer>
-            <ribbon-drawer class="distribution-drawer" label=${distributionSelected ? `${distributionPresentation.name} permissions` : "Permissions"}
+            <ribbon-drawer class="distribution-drawer" label=${distributionSelected ? t("{label} permissions", {label: distributionPresentation.name}) : t("Permissions")}
               icon=${distributionSelected ? distributionIcon : "Section"} .iconUrl=${distributionSelected ? distributionPresentation.iconUrl ?? "" : ""}
               icon-badge="Checkbox" ?data-selected=${distributionSelected} layout="distribution" show-pane-icon>
-            <distribution-controls heading="Grouping" view="grouping" .state=${this.distribution}
+            <distribution-controls heading=${t("Grouping")} view="grouping" .state=${this.distribution}
               .items=${this.distributionItems} .pending=${this.distributionPending}
               .disabled=${!this.elementSelected || this.htmlPending || this.historyState.preview !== null}></distribution-controls>
-            <distribution-controls heading="Permissions" view="permissions" compact .state=${this.distribution}
+            <distribution-controls heading=${t("Permissions")} view="permissions" compact .state=${this.distribution}
               .insertDragActive=${this.distributionInsertDragActive}
               .items=${this.distributionItems} .pending=${this.distributionPending}
               .disabled=${!this.elementSelected || this.htmlPending || this.historyState.preview !== null}></distribution-controls>
@@ -2113,7 +2119,7 @@ export class DomEditorToolbox extends EditingControls {
             ${this.activeTool === "Review" ? html`
               <div class="review-section review-comments">${this.renderCommentDrawer()}</div>
               <div class="review-section review-issues">${guard(
-                [this.proofreadingState, this.htmlPending, this.historyState.preview],
+                [siteLanguageRevision(), this.proofreadingState, this.htmlPending, this.historyState.preview],
                 () => this.renderProofreadingSection(),
               )}</div>
             ` : ""}

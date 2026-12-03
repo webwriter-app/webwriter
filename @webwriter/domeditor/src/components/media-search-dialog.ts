@@ -1,6 +1,7 @@
 import {LitElement, css, html, nothing} from "lit"
 import {ribbonIcon} from "../ribbon-icons"
 import {mediaSearchKinds, searchMedia, type MediaSearchKind, type MediaSearchLicense, type MediaSearchResult} from "../media-search"
+import {t, SiteLanguageController} from "../site-language"
 
 const kindLabels: Record<MediaSearchKind, string> = {image: "Images", audio: "Audio", video: "Video"}
 const kindIcons: Record<MediaSearchKind, string> = {image: "Image", audio: "Audio", video: "Video"}
@@ -15,6 +16,7 @@ type MediaSearchRequest = {resolve: (result: MediaSearchResult | null) => void, 
  * resolves with the result the author chose, or null when they close it.
  */
 export class MediaSearchDialog extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     kind: {state: true}, query: {state: true}, license: {state: true}, page: {state: true}, results: {state: true},
     hasNext: {state: true}, total: {state: true}, loading: {state: true}, error: {state: true}, selected: {state: true}, searched: {state: true},
@@ -226,8 +228,8 @@ export class MediaSearchDialog extends LitElement {
       : result.kind === "audio" ? html`<audio controls preload="none" src=${result.url}></audio>`
       : html`<video controls preload="none" muted src=${result.url} poster=${result.thumbnail ?? nothing}></video>`}
       <span class="credit">${result.attribution}<br>
-        <a href=${result.sourceUrl} target="_blank" rel="noopener noreferrer">Source</a>${result.licenseUrl
-          ? html` · <a href=${result.licenseUrl} target="_blank" rel="noopener noreferrer">License</a>` : nothing}</span>`
+        <a href=${result.sourceUrl} target="_blank" rel="noopener noreferrer">${t("Source")}</a>${result.licenseUrl
+          ? html` · <a href=${result.licenseUrl} target="_blank" rel="noopener noreferrer">${t("License")}</a>` : nothing}</span>`
   }
 
   render() {
@@ -236,33 +238,33 @@ export class MediaSearchDialog extends LitElement {
         if(this.request?.opened && !(event.currentTarget as HTMLDialogElement).open) this.close()
       }}>
       <form @submit=${this.submit}>
-        <h2 id="media-search-title">Find media</h2>
-        <button class="close" type="button" aria-label="Close" title="Close" @click=${() => this.close()}>×</button>
+        <h2 id="media-search-title">${t("Find media")}</h2>
+        <button class="close" type="button" aria-label=${t("Close")} title=${t("Close")} @click=${() => this.close()}>×</button>
         <div class="controls">
-          <div class="kinds" role="group" aria-label="Media type">${mediaSearchKinds.map(kind => html`
+          <div class="kinds" role="group" aria-label=${t("Media type")}>${mediaSearchKinds.map(kind => html`
             <button type="button" aria-pressed=${String(this.kind === kind)} @click=${() => this.chooseKind(kind)}>
               <span class="icon" aria-hidden="true">${ribbonIcon(kindIcons[kind])}</span>${kindLabels[kind]}</button>`)}</div>
-          <input type="search" aria-label="Search for" placeholder=${`Search ${kindLabels[this.kind].toLowerCase()}…`} enterkeyhint="search" autofocus
+          <input type="search" aria-label=${t("Search for")} placeholder=${`Search ${kindLabels[this.kind].toLowerCase()}…`} enterkeyhint="search" autofocus
             .value=${this.query} @input=${(event: Event) => { this.query = (event.currentTarget as HTMLInputElement).value }}>
-          <select aria-label="License" .value=${this.license}
+          <select aria-label=${t("License")} .value=${this.license}
             @change=${(event: Event) => { this.license = (event.currentTarget as HTMLSelectElement).value as MediaSearchLicense; void this.search(1) }}>
             ${Object.entries(licenseLabels).map(([value, label]) => html`<option value=${value}>${label}</option>`)}
           </select>
-          <button class="primary" type="submit" ?disabled=${!this.query.trim() || this.loading}>Search</button>
+          <button class="primary" type="submit" ?disabled=${!this.query.trim() || this.loading}>${t("Search")}</button>
         </div>
       </form>
       <p class="status" role="status" ?data-error=${Boolean(this.error)}>${this.status()}</p>
-      <ul class="results" data-kind=${this.kind} aria-label="Results" aria-busy=${String(this.loading)}>${this.results.map(result => this.renderResult(result))}</ul>
+      <ul class="results" data-kind=${this.kind} aria-label=${t("Results")} aria-busy=${String(this.loading)}>${this.results.map(result => this.renderResult(result))}</ul>
       <footer>
-        <div class="preview">${this.selected ? this.renderPreview(this.selected) : html`<p class="hint">Choose a result to see it with its credit.</p>`}</div>
+        <div class="preview">${this.selected ? this.renderPreview(this.selected) : html`<p class="hint">${t("Choose a result to see it with its credit.")}</p>`}</div>
         <div class="actions">
-          <nav class="pages" aria-label="Result pages" ?hidden=${!this.searched || !this.results.length && this.page === 1}>
-            <button type="button" ?disabled=${this.page <= 1 || this.loading} @click=${() => this.search(this.page - 1)}>Previous</button>
-            <span>Page ${this.page}</span>
-            <button type="button" ?disabled=${!this.hasNext || this.loading} @click=${() => this.search(this.page + 1)}>Next</button>
+          <nav class="pages" aria-label=${t("Result pages")} ?hidden=${!this.searched || !this.results.length && this.page === 1}>
+            <button type="button" ?disabled=${this.page <= 1 || this.loading} @click=${() => this.search(this.page - 1)}>${t("Previous")}</button>
+            <span>${t("Page")} ${this.page}</span>
+            <button type="button" ?disabled=${!this.hasNext || this.loading} @click=${() => this.search(this.page + 1)}>${t("Next")}</button>
           </nav>
-          <button type="button" @click=${() => this.close()}>Cancel</button>
-          <button class="primary insert" type="button" ?disabled=${!this.selected} @click=${() => this.close(this.selected)}>Insert</button>
+          <button type="button" @click=${() => this.close()}>${t("Cancel")}</button>
+          <button class="primary insert" type="button" ?disabled=${!this.selected} @click=${() => this.close(this.selected)}>${t("Insert")}</button>
         </div>
       </footer>
     </dialog>`

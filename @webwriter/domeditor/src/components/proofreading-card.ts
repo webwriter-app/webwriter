@@ -1,5 +1,6 @@
 import {css, html, nothing} from "lit"
 import type {ProofreadingAction, ProofreadingState} from "../editor-bridge"
+import {t} from "../site-language"
 
 type Issue = ProofreadingState["issues"][number]
 export const proofreadingKindLabels = {spelling: "Spelling", grammar: "Grammar", style: "Style", accessibility: "Accessibility"} as const
@@ -103,13 +104,13 @@ export function renderProofreadingCard(issue: Issue, onAction: (action: Proofrea
     })}</div>` : nothing}
     ${helpUrl ? html`<a class="proofreading-help" href=${helpUrl} target="_blank" rel="noopener noreferrer"
       aria-label=${`Learn more about ${issue.kind} issue: ${issue.message}`}
-      role=${popup ? "menuitem" : nothing}>Learn more</a>` : nothing}
+      role=${popup ? "menuitem" : nothing}>${t("Learn more")}</a>` : nothing}
     <div class="proofreading-actions">
       ${issue.kind === "spelling" ? html`<button class="proofreading-action proofreading-add-word" type="button" role=${popup ? "menuitem" : nothing}
         ?disabled=${disabled} aria-label=${`Add ${issue.text} to local dictionary`}
-        @click=${() => onAction({type: "addProofreadingWord", id: issue.id})}>Add to dictionary</button>` : nothing}
+        @click=${() => onAction({type: "addProofreadingWord", id: issue.id})}>${t("Add to dictionary")}</button>` : nothing}
       <button class="proofreading-action proofreading-ignore" type="button" role=${popup ? "menuitem" : nothing}
-        ?disabled=${disabled} @click=${() => onAction({type: "ignoreProofreadingIssue", id: issue.id})}>Ignore</button>
+        ?disabled=${disabled} @click=${() => onAction({type: "ignoreProofreadingIssue", id: issue.id})}>${t("Ignore")}</button>
     </div>
   </article>`
 }

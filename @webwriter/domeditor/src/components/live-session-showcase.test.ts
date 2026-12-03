@@ -2,7 +2,7 @@
 import {afterEach, expect, it, vi} from "vitest"
 import {LiveSessionShowcase} from "./live-session-showcase"
 import {setLanguage, siteLanguages} from "../site-language"
-import {siteTranslations} from "../site-translations"
+import {translationsFor} from "../site-translations"
 
 let view: LiveSessionShowcase
 async function mount(reducedMotion = true) {
@@ -128,8 +128,8 @@ it("pairs each card with the controls it explains", async () => {
 
 it("localizes the scene's controls in every site language", async () => {
   await mount()
-  for(const locale of Object.keys(siteLanguages).filter(locale => locale !== "en")) {
-    const copy = siteTranslations[locale]
+  for(const locale of Object.keys(siteLanguages).filter(locale => !locale.startsWith("en-"))) {
+    const copy = translationsFor(locale)!
     for(const key of ["Live session preview", "Share", "single", "pair", "groups", "All", "Smaller group", "Bigger group", "View", "Edit", "Move", "Learner view"]) {
       expect(copy[key], `${locale}: ${key}`).toBeTruthy()
     }

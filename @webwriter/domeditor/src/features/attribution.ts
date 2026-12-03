@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {normalizeURLInput} from "../url-input.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {attributionAttributes, attributionSelector, createAttributionController, type AttributionController, type AttributionValues} from "../attribution.js"
@@ -34,6 +35,8 @@ export class AttributionFeature extends EditorFeature {
     super.enable()
     this.controller = createAttributionController(document, {
       licenses: creativeCommonsLicenses,
+      t,
+      bind: localizeControl,
       normalizeURLInput,
       anchorFactory: createAnchorPositioner,
       createLicensePicker: input => {

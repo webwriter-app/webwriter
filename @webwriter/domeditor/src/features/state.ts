@@ -1,3 +1,4 @@
+import {t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, presentationStateElements, setPresentationState, setPresentationStates} from "../presentation-state.js"
 import {EditorFeature} from "."
 import {aiEditReviewEvent, type AIEditReviewAction} from "../editor-bridge"
@@ -657,12 +658,12 @@ export class StateFeature extends EditorFeature {
     const toolbar = document.createElement("aside")
     toolbar.className = "◆editor-only ◆ai-review-toolbar"
     toolbar.setAttribute("role", "dialog")
-    toolbar.setAttribute("aria-label", "Review AI document change")
+    toolbar.setAttribute("aria-label", t("Review AI document change"))
     toolbar.addEventListener("keydown", event => event.stopPropagation())
     const copy = document.createElement("div")
     copy.className = "◆ai-review-copy"
     const label = document.createElement("strong")
-    label.textContent = "AI change preview"
+    label.textContent = t("AI change preview")
     const description = document.createElement("span")
     description.textContent = summary
     copy.append(label, description)
@@ -672,7 +673,7 @@ export class StateFeature extends EditorFeature {
       const button = document.createElement("button")
       button.type = "button"
       button.dataset.action = action
-      button.textContent = text
+      button.textContent = t(text)
       button.addEventListener("click", () => this.postReviewChoice(editId, action))
       actions.append(button)
     }

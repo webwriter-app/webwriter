@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
+import {loadInterfaceTranslations, setLanguage} from "../site-language"
 import {RibbonMenu} from "./ribbon-menu"
 import {insertMathStructureButtons} from "./ribbon-menu-config"
 import {graphicShapeOptions} from "../graphic"
@@ -19,6 +20,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   document.body.replaceChildren()
+  setLanguage("en-US", false)
   if(originalShow) Object.defineProperty(HTMLElement.prototype, "showPopover", originalShow)
   else delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover
   if(originalHide) Object.defineProperty(HTMLElement.prototype, "hidePopover", originalHide)
@@ -47,6 +49,32 @@ async function open(menu: RibbonMenu, label: string) {
 }
 
 describe("nested ribbon menus", () => {
+  it("translates named commands in top-level and nested menus without changing their actions", async () => {
+    const menu = new RibbonMenu()
+    menu.groups = [{label: "Elements", buttons: [
+      {label: "Paragraph", action: "element:p"},
+      {label: "Heading", action: "element:h1", submenu: Array.from({length: 6}, (_, i) => ({
+        label: `Heading ${i + 1}`, action: `element:h${i + 1}`,
+      }))},
+      {label: "Paragraph", action: "package:paragraph", literalLabel: true},
+    ]}]
+    document.body.append(menu)
+    await menu.updateComplete
+    const submenu = await open(menu, "Heading")
+
+    setLanguage("de-DE", false)
+    await loadInterfaceTranslations("de-DE")
+    await menu.updateComplete
+    expect(menu.shadowRoot!.querySelector('[data-action="element:p"] .item-label')?.textContent).toBe("Absatz")
+    expect(menu.shadowRoot!.querySelector('[data-action="package:paragraph"] .item-label')?.textContent).toBe("Paragraph")
+    expect(Array.from(submenu.querySelectorAll("[data-action]"), button => button.getAttribute("aria-label")))
+      .toEqual(Array.from({length: 6}, (_, i) => `Überschrift ${i + 1}`))
+    const action = vi.fn()
+    menu.addEventListener("ribbon-button-click", action)
+    submenu.querySelector<HTMLButtonElement>('[data-action="element:h6"]')!.click()
+    expect(action).toHaveBeenCalledWith(expect.objectContaining({detail: expect.objectContaining({label: "element:h6"})}))
+  })
+
   it("clears insertion hover when the active menu row is removed", async () => {
     const menu = await mount()
     menu.groups = [{label: "Elements", buttons: [{label: "Paragraph", action: "element:p"}]}]

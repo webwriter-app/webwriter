@@ -208,7 +208,9 @@ export type PackageMember = {
 export type PackageInsertionItem = {
   section: "Packages"
   name: string
+  label?: LocalizedText
   packageName: string
+  packageLabel?: LocalizedText
   kind: "widget" | "snippet"
   category?: LocalizedText
   description?: string
@@ -397,6 +399,29 @@ export function packageMemberConfig(pkg: WebWriterPackage, member: PackageMember
   return member.editingConfig ?? pkg.editingConfig?.[key] ?? pkg.manifest?.editingConfig?.[key]
 }
 
+function packageRootConfig(pkg: WebWriterPackage) {
+  return pkg.editingConfig?.["."] ?? pkg.manifest?.editingConfig?.["."]
+}
+
+export function packageInsertionLabel(item: Pick<PackageInsertionItem, "label" | "name">, locale: string) {
+  return localizedText(item.label, locale) ?? localizedText(item.label, "en") ?? item.name
+}
+
+export function packageDisplayText(pkg: WebWriterPackage, field: "label", locale: string, member?: PackageMember): string
+export function packageDisplayText(pkg: WebWriterPackage, field: "description", locale: string, member?: PackageMember): string | undefined
+export function packageDisplayText(
+  pkg: WebWriterPackage,
+  field: "label" | "description",
+  locale: string,
+  member?: PackageMember,
+) {
+  const config = member ? packageMemberConfig(pkg, member) : packageRootConfig(pkg)
+  return localizedText(config?.[field], locale)
+    ?? localizedText(config?.[field], "en")
+    ?? (!member && field === "description" ? pkg.manifest?.description : undefined)
+    ?? (member ?? pkg)[field]
+}
+
 export function packageSnippetDependencies(pkg: WebWriterPackage, member: PackageMember) {
   const dependencies = packageMemberConfig(pkg, member)?.dependencies
   if(member.kind !== "snippet" || dependencies === undefined) return []
@@ -483,7 +508,8 @@ export function packageCompatibleSnippets(packages: readonly WebWriterPackage[])
           description: source.description,
           iconUrl: packageMemberIcon(pkg, source),
           insertable: true,
-          editingConfig: {category: host.category},
+          editingConfig: {category: host.category, label: packageMemberConfig(pkg, source)?.label,
+            description: packageMemberConfig(pkg, source)?.description},
           host: host.member,
           source,
         })
@@ -503,14 +529,17 @@ export function packageInsertionItems(packages: WebWriterPackage[], includeUnins
   return packages.flatMap(pkg => [...pkg.members, ...compatible.filter(member => member.packageName === pkg.name)]
     .filter(member => member.insertable || includeUninsertable)
     .map(member => {
-      const configuredCategory = member.editingConfig?.category
+      const {category: configuredCategory, label} = packageMemberConfig(pkg, member) ?? {}
+      const packageLabel = packageRootConfig(pkg)?.label
       const category = typeof configuredCategory === "string" ? configuredCategory.trim()
         : isLocalizedText(configuredCategory) ? configuredCategory : undefined
       return {
         section: "Packages" as const,
         name: member.kind === "widget" && member.tagName && (!member.label || member.label === member.tagName || member.label === titleCase(member.exportName))
           ? widgetNameLabel(member.tagName) : member.label,
+        ...(label ? {label} : {}),
         packageName: member.packageName,
+        ...(packageLabel ? {packageLabel} : {}),
         kind: member.kind,
         ...(category ? {category} : {}),
         description: member.description,

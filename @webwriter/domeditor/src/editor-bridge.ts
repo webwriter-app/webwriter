@@ -310,6 +310,7 @@ export type InitializeEditorMessage = {
   documentReplicaId?: string
   initialState?: EditorStateSnapshot
   language?: string
+  interfaceLanguage?: string
   username?: string
   disableAnimations?: boolean
   touchKeyboard?: boolean
@@ -369,7 +370,8 @@ export function isInitializeEditorMessage(value: unknown): value is InitializeEd
     && validSyncUrl
     && (message.bridgeNonce === undefined || typeof message.bridgeNonce === "string" && message.bridgeNonce.length >= 16)
     && isOptionalString(message.documentReplicaId)
-    && (message.language === undefined || typeof message.language === "string")
+    && isOptionalString(message.language)
+    && isOptionalString(message.interfaceLanguage)
     && (message.username === undefined || typeof message.username === "string")
     && (message.touchKeyboard === undefined || typeof message.touchKeyboard === "boolean")
     && (message.disableAnimations === undefined || typeof message.disableAnimations === "boolean")
@@ -430,6 +432,10 @@ export type SelectionPathItem = {
   targetSelected?: boolean
   /** The human-readable name shown in the breadcrumb. */
   name: string
+  /** A package-defined name that already reflects its own localization. */
+  literalName?: boolean
+  /** Translation source and ordinal for numbered layout items. */
+  numberedName?: {source: string, number: number}
   /** The key used by the shared icon renderer. */
   icon?: string
   /** An optional package-provided icon displayed instead of the shared icon. */

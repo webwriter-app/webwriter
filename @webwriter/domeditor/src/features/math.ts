@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, fixedClientX, createAnchorPositioner, cloneWithoutEditorMarkers, clearEditorMarkerClasses, authoredClassValue, isAppendixInteraction, isFormControlInteraction, isOnApple, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
@@ -1379,7 +1380,7 @@ export class MathFeature extends EditorFeature {
     const [slot, offset] = point
     const root = mathRoot(slot)
     const input = document.createElement("textarea")
-    input.setAttribute("aria-label", "Formula exponent input")
+    localizeControl(input, () => input.setAttribute("aria-label", t("Formula exponent input")))
     input.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none"
     this.deadPowerInput = input
     this.deadPowerTarget = point

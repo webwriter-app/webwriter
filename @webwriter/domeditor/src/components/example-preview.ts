@@ -88,7 +88,7 @@ export class ExamplePreview extends LitElement {
     const title = card.title || normalize(source.title) || normalize(source.querySelector("h1, h2")?.textContent)
     const hero = card.heroes.length ? heroTiles(card.heroes) : miniature?.hero
     const mini = miniature?.mini ?? html`<img class="drawn" src=${card.miniature ?? svgDataURL(documentMiniature(source))} alt="">`
-    return html`<div class=${`page${outgoing ? " outgoing" : ""}`} lang=${source.documentElement.lang} aria-hidden=${outgoing ? "true" : nothing} ?inert=${outgoing} @animationend=${(event: AnimationEvent) => {
+    return html`<div class=${`page${outgoing ? " outgoing" : ""}`} lang=${source.documentElement.lang} dir=${source.documentElement.dir || "ltr"} aria-hidden=${outgoing ? "true" : nothing} ?inert=${outgoing} @animationend=${(event: AnimationEvent) => {
       if(outgoing && event.target === event.currentTarget && this.outgoing === example) this.outgoing = null
     }}>
       ${hero ? html`<div class="hero">${hero}</div>` : nothing}

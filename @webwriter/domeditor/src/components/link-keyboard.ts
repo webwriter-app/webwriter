@@ -3,6 +3,7 @@ import {editorInteractionStyles} from "./editing-controls.styles"
 import {ribbonIcon} from "../ribbon-icons"
 import {parseReference} from "../document-viewer.js"
 import {linkKindFromAttributes, linkKindOptions, normalizeLinkHref, type AttachmentMediaPreview, type AttachmentSelectionState, type AttachmentSource, type InputLinkKind, type LinkEdit, type LinkSelectionState} from "../links"
+import {t, SiteLanguageController} from "../site-language"
 
 type LinkTarget = {href: string, label: string}
 type ReferenceValue = LinkTarget & {data: string}
@@ -22,6 +23,7 @@ const validHref = (href: unknown): href is string => {
 
 /** DOM-backed link choices with a disposable, local history of used sources. */
 export class LinkKeyboard extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     state: {attribute: false}, error: {type: String},
     search: {state: true}, webHref: {state: true}, referenceSearch: {state: true},
@@ -128,76 +130,77 @@ export class LinkKeyboard extends LitElement {
     if(this.attachment) return this.#renderAttachment(this.attachment)
     if(!this.state?.active) return nothing
     const kind = this.#kind()
-    const title = linkKindOptions[kind].label
-    const label = kind === "link" ? "Web address" : kind === "cross-reference" ? "Cross reference" : "Citation"
-    const inputLabel = kind === "link" ? "Web address" : kind === "cross-reference" ? "Search cross references" : "Search citations"
+    const title = t(linkKindOptions[kind].label)
+    const label = kind === "link" ? t("Web address") : kind === "cross-reference" ? t("Cross reference") : t("Citation")
+    const inputLabel = kind === "link" ? label : kind === "cross-reference" ? t("Search cross references") : t("Search citations")
+    const linkError = (kind === "link" ? this.validationError : "") || this.error
     const query = kind === "link" ? this.webHref : kind === "cross-reference" ? this.search : this.referenceSearch
     const values = this.#values(kind).filter(value => `${value.label} ${value.href} ${"data" in value ? value.data : ""}`.toLowerCase().includes(query.trim().toLowerCase()))
-    return html`<section aria-label=${`${title} keyboard`} @keydown=${this.#onKeydown}>
+    return html`<section aria-label=${t("{label} keyboard", {label: title})} @keydown=${this.#onKeydown}>
       <div class="header"><h2>${title}</h2>${this.#renderCloseButton(kind)}</div>
-      ${this.error && !this.dialogOpen ? html`<div role="alert">${this.error}</div>` : nothing}
+      ${linkError && !this.dialogOpen ? html`<div role="alert">${t(linkError)}</div>` : nothing}
       <div id="link-panel" class="panel">
         <div class="web-label-row"><label for="link-search">${label}</label>
-          ${kind === "link" && !this.state?.plainOnly ? html`<div class="web-options" role="group" aria-label="Link options">
-            <label class="check"><input type="checkbox" .checked=${this.openNewTab} @change=${(event: Event) => this.openNewTab = (event.target as HTMLInputElement).checked}>Open in new tab</label>
+          ${kind === "link" && !this.state?.plainOnly ? html`<div class="web-options" role="group" aria-label=${t("Link options")}>
+            <label class="check"><input type="checkbox" .checked=${this.openNewTab} @change=${(event: Event) => this.openNewTab = (event.target as HTMLInputElement).checked}>${t("Open in new tab")}</label>
           </div>` : nothing}
         </div>
         <div class="search-bar"><input id="link-search" type="search" aria-label=${inputLabel}
-          placeholder=${kind === "link" ? "Search or enter a web address" : kind === "cross-reference" ? "Search document targets" : "Search citations"}
+          placeholder=${kind === "link" ? t("Search or enter a web address") : kind === "cross-reference" ? t("Search document targets") : t("Search citations")}
           .value=${query} @input=${(event: Event) => this.#setQuery((event.target as HTMLInputElement).value, kind)}
           @keydown=${(event: KeyboardEvent) => this.#enterToApply(event, () => kind === "link" ? this.#applyWeb() : values[0] && this.#select(values[0], kind))}>
-          <button class="bar-action" type="button" aria-label=${kind === "citation" ? "Add citation" : kind === "link" ? "Apply web link" : "Apply cross reference"}
-            title=${kind === "citation" ? "Add citation" : "Apply link"}
+          <button class="bar-action" type="button" aria-label=${kind === "citation" ? t("Add citation") : kind === "link" ? t("Apply web link") : t("Apply cross reference")}
+            title=${kind === "citation" ? t("Add citation") : t("Apply link")}
             ?disabled=${kind === "cross-reference" && !values.length}
             @pointerdown=${this.#keepSelection} @click=${() => kind === "citation" ? this.#openReferenceDialog() : kind === "link" ? this.#applyWeb() : values[0] && this.#select(values[0], kind)}>
             ${ribbonIcon(kind === "citation" ? "Plus" : "ArrowRight")}
           </button>
         </div>
-        <div class="targets" role="list" aria-label=${`${label} suggestions`}>
+        <div class="targets" role="list" aria-label=${t("{label} suggestions", {label})}>
           ${values.length ? values.map(value => html`<div role="listitem"><button class="target" type="button" title=${value.href}
             aria-pressed=${String(this.state?.href === value.href)} @pointerdown=${this.#keepSelection} @click=${() => this.#select(value, kind)}>
             <span>${value.label}</span>${value.label !== value.href ? html`<small>${value.href}</small>` : nothing}
-          </button></div>`) : html`<div class="empty">No matching ${kind === "citation" ? "citations" : kind === "link" ? "recent addresses" : "targets"}</div>`}
+          </button></div>`) : html`<div class="empty">${kind === "citation" ? t("No matching citations") : kind === "link" ? t("No matching recent addresses") : t("No matching targets")}</div>`}
         </div>
       </div>
       <dialog aria-labelledby="reference-heading" @cancel=${(event: Event) => { event.preventDefault(); this.dialogOpen = false }}
         @close=${() => this.dialogOpen = false}>
-        <h2 id="reference-heading">Add citation</h2>
-        ${this.validationError || this.error ? html`<div role="alert">${this.validationError || this.error}</div>` : nothing}
+        <h2 id="reference-heading">${t("Add citation")}</h2>
+        ${this.validationError || this.error ? html`<div role="alert">${t(this.validationError || this.error)}</div>` : nothing}
         <div class="row">${this.#input("Title", "title", true)}${this.#input("Authors", "authors")}${this.#input("Year", "year")}
           ${this.#input("Link (optional)", "href")}${this.#input("Page or location", "locator")}</div>
         ${this.referenceDetails ? html`<div class="row">
-          <label class="field">Source type<select aria-label="Source type" .value=${this.reference.type}
+          <label class="field">${t("Source type")}<select aria-label=${t("Source type")} .value=${this.reference.type}
             @change=${(event: Event) => this.#setReference("type", (event.target as HTMLSelectElement).value)}>
-            <option value="book">Book</option><option value="article-journal">Journal article</option><option value="article">Article</option>
-            <option value="chapter">Book chapter</option><option value="webpage">Web page</option><option value="report">Report</option>
-            <option value="thesis">Thesis</option><option value="paper-conference">Conference paper</option><option value="other">Other</option>
+            <option value="book">${t("Book")}</option><option value="article-journal">${t("Journal article")}</option><option value="article">${t("Article")}</option>
+            <option value="chapter">${t("Book chapter")}</option><option value="webpage">${t("Web page")}</option><option value="report">${t("Report")}</option>
+            <option value="thesis">${t("Thesis")}</option><option value="paper-conference">${t("Conference paper")}</option><option value="other">${t("Other")}</option>
           </select></label>${this.#input("Publisher", "publisher")}${this.#input("Container source", "source")}${this.#input("DOI", "doi")}
         </div>` : nothing}
-        <div class="actions"><button type="button" aria-expanded=${String(this.referenceDetails)} @click=${() => this.referenceDetails = !this.referenceDetails}>More details</button>
-          <button type="button" @click=${() => this.dialogOpen = false}>Cancel</button>
-          <button type="button" @click=${this.#applyReference}>Add citation</button></div>
+        <div class="actions"><button type="button" aria-expanded=${String(this.referenceDetails)} @click=${() => this.referenceDetails = !this.referenceDetails}>${t("More details")}</button>
+          <button type="button" @click=${() => this.dialogOpen = false}>${t("Cancel")}</button>
+          <button type="button" @click=${this.#applyReference}>${t("Add citation")}</button></div>
       </dialog>
     </section>`
   }
 
   #renderAttachment(attachment: AttachmentSelectionState) {
-    return html`<section aria-label="Attachment keyboard" @keydown=${this.#onKeydown}>
+    return html`<section aria-label=${t("Attachment keyboard")} @keydown=${this.#onKeydown}>
       <div class="header">
-        <h2>Attachment</h2>${this.#renderCloseButton("attachment")}
+        <h2>${t("Attachment")}</h2>${this.#renderCloseButton("attachment")}
       </div>
-      ${this.error ? html`<div role="alert">${this.error}</div>` : nothing}
-      ${this.attachmentBusy ? html`<div role="status">Preparing attachment…</div>` : nothing}
+      ${this.error ? html`<div role="alert">${t(this.error)}</div>` : nothing}
+      ${this.attachmentBusy ? html`<div role="status">${t("Preparing attachment…")}</div>` : nothing}
       <div class="panel attachment-controls">
-        ${attachment.filename ? html`<div class="attachment-filename">Attached file <strong>${attachment.filename}</strong></div>` : nothing}
-        <label for="attachment-file">Local file</label>
+        ${attachment.filename ? html`<div class="attachment-filename">${t("Attached file")} <strong>${attachment.filename}</strong></div>` : nothing}
+        <label for="attachment-file">${t("Local file")}</label>
         <input id="attachment-file" type="file" ?disabled=${this.attachmentBusy} @change=${(event: Event) => {
           const input = event.currentTarget as HTMLInputElement
           const file = input.files?.[0]
           input.value = ""
           if(file) this.#attach({file})
         }}>
-        <label for="attachment-media">Media in this document</label>
+        <label for="attachment-media">${t("Media in this document")}</label>
         ${attachment.media.length ? html`<form class="row" @submit=${(event: SubmitEvent) => {
           event.preventDefault()
           const select = this.renderRoot.querySelector<HTMLSelectElement>("#attachment-media")
@@ -207,15 +210,20 @@ export class LinkKeyboard extends LitElement {
             ${attachment.media.map(media => html`<option value=${media.id}>${media.label}</option>`)}
           </select>
           <button type="button" ?disabled=${this.attachmentBusy} @pointerdown=${this.#keepSelection}
-            @click=${this.#previewAttachmentMedia}>Preview</button>
-          <button type="submit" ?disabled=${this.attachmentBusy}>Attach media</button>
-        </form>` : html`<div class="empty" id="attachment-media">No media sources available</div>`}
+            @click=${this.#previewAttachmentMedia}>${t("Preview")}</button>
+          <button type="submit" ?disabled=${this.attachmentBusy}>${t("Attach media")}</button>
+        </form>` : html`<div class="empty" id="attachment-media">${t("No media sources available")}</div>`}
       </div>
     </section>`
   }
 
   #renderCloseButton(kind: InputLinkKind | "attachment") {
-    const label = `Close ${linkKindOptions[kind].label.toLowerCase()} keyboard`
+    const label = t({
+      link: "Close link keyboard",
+      "cross-reference": "Close cross reference keyboard",
+      citation: "Close citation keyboard",
+      attachment: "Close attachment keyboard",
+    }[kind])
     return html`<button class="close" type="button" aria-label=${label} title=${label}
       @pointerdown=${this.#keepSelection} @click=${this.#close}>${ribbonIcon("Reject")}</button>`
   }
@@ -236,8 +244,8 @@ export class LinkKeyboard extends LitElement {
   }
 
   #input(label: string, key: keyof ReferenceDraft, wide = false) {
-    return html`<label class="field ${wide ? "wide" : ""}">${label}<input aria-label=${label} .value=${this.reference[key]}
-      placeholder=${key === "authors" ? "Smith, Alex; Organization" : key === "year" ? "2024" : ""}
+    return html`<label class="field ${wide ? "wide" : ""}">${t(label)}<input aria-label=${t(label)} .value=${this.reference[key]}
+      placeholder=${key === "authors" ? t("Smith, Alex; Organization") : key === "year" ? "2024" : ""}
       @input=${(event: Event) => this.#setReference(key, (event.target as HTMLInputElement).value)}
       @keydown=${(event: KeyboardEvent) => this.#enterToApply(event, () => this.#applyReference())}></label>`
   }

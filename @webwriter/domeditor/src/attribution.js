@@ -12,6 +12,9 @@ export const attributionSelector = Object.values(attributionAttributes).map(name
 
 /** Import-free so the same appendix UI can be embedded in saved HTML. */
 export function createAttributionController(doc, options = {}) {
+  const t = options.t ?? ((source, values = {}) =>
+    source.replace(/\{(\w+)\}/g, (match, key) => Object.hasOwn(values, key) ? String(values[key]) : match))
+  const bind = options.bind ?? ((_element, apply) => apply())
   const view = doc.defaultView
   const anchors = options.anchorFactory?.(doc)
   const body = doc.body
@@ -120,6 +123,18 @@ export function createAttributionController(doc, options = {}) {
   const footnotes = doc.createElement("section")
   footnotes.className = "attribution-footnotes"
   footnotes.setAttribute("aria-label", "Attributions")
+  // The sources come exclusively from the static template above.
+  const attributes = ["aria-label", "title", "placeholder"]
+  const labels = Array.from(root.querySelectorAll("[aria-label], [title], [placeholder]"))
+    .flatMap(element => attributes.filter(name => element.hasAttribute(name))
+      .map(name => ({element, name, source: element.getAttribute(name)})))
+  const text = Array.from(root.querySelectorAll("label, .credit-types button, .actions button"))
+    .map(element => ({node: element.firstChild, source: element.firstChild.nodeValue}))
+  bind(root, () => {
+    for(const {element, name, source} of labels) element.setAttribute(name, t(source))
+    for(const {node, source} of text) node.nodeValue = t(source)
+    footnotes.setAttribute("aria-label", t("Attributions"))
+  })
   root.append(footnotes)
   const error = root.querySelector(".error")
   const inputs = Object.fromEntries(fields.map(key => [key, form.elements.namedItem(key)]))
@@ -406,7 +421,8 @@ export function createAttributionController(doc, options = {}) {
         node.tabIndex = 0
         node.setAttribute("role", "button")
         node.setAttribute("aria-haspopup", "dialog")
-        node.setAttribute("aria-label", `${editable() ? "Edit" : "Show"} attribution: ${[first?.textContent, contact?.textContent].filter(Boolean).join(" ")}`)
+        const credit = [first?.textContent, contact?.textContent].filter(Boolean).join(" ")
+        bind(node, () => node.setAttribute("aria-label", t(editable() ? "Edit attribution: {credit}" : "Show attribution: {credit}", {credit})))
       }
       const {name, part, anchor} = record
       const position = (part, left) => `body::part(${part}) { position-anchor: ${name}; bottom: anchor(bottom); left: anchor(${left ? "left" : "right"}); }`
@@ -567,7 +583,7 @@ export function createAttributionController(doc, options = {}) {
     baseline = Object.fromEntries(fields.map(key => [key, elements.every(element => baselines.get(element)[key] === baselines.get(opened)[key]) ? baselines.get(opened)[key] : ""]))
     const summary = root.querySelector(".selection-summary")
     summary.hidden = elements.length === 1
-    summary.textContent = `Applies to ${elements.length} elements. Only changed fields are saved.`
+    bind(summary, () => { summary.textContent = t("Applies to {count} elements. Only changed fields are saved.", {count: elements.length}) })
     form.hidden = !editable(); details.hidden = editable(); error.hidden = true
     for(const key of fields) { inputs[key].value = baseline[key]; inputs[key].setCustomValidity("") }
     updateType()
@@ -606,7 +622,7 @@ export function createAttributionController(doc, options = {}) {
       const value = remove ? "" : inputs[key].value.trim()
       if(!remove && value === baseline[key]) continue
       if(openedElements.some(element => (element.getAttribute(attributionAttributes[key]) ?? "") !== baselines.get(element)[key])) {
-        error.textContent = "Attribution changed while editing. Close and reopen to use the latest values."
+        bind(error, () => { error.textContent = t("Attribution changed while editing. Close and reopen to use the latest values.") })
         error.hidden = false
         return
       }
@@ -614,7 +630,7 @@ export function createAttributionController(doc, options = {}) {
     }
     if(changed.contact) {
       const url = contactURL(changed.contact, options.normalizeURLInput)
-      inputs.contact.setCustomValidity(url ? "" : "Enter an http(s) website URL or an email address.")
+      inputs.contact.setCustomValidity(url ? "" : t("Enter an http(s) website URL or an email address."))
       if(!url) { inputs.contact.reportValidity(); return }
       changed.contact = url
     }
@@ -675,9 +691,16 @@ export function createAttributionController(doc, options = {}) {
   }}
 }
 
-export function mountAttributionReader(licenses = [], anchorFactory) {
+export const attributionReaderCopy = [
+  "Copyright and attribution", "Copyright or attribution", "Copyright", "Attribution", "Close", "Attributions",
+  "Show attribution: {credit}",
+]
+
+export function mountAttributionReader(licenses = [], anchorFactory, translations = {}) {
   if(!document.body || document.designMode === "on") return null
-  const controller = createAttributionController(document, {licenses, anchorFactory})
+  const t = (source, values = {}) => (Object.hasOwn(translations, source) ? translations[source] : source)
+    .replace(/\{(\w+)\}/g, (match, key) => Object.hasOwn(values, key) ? String(values[key]) : match)
+  const controller = createAttributionController(document, {licenses, anchorFactory, t})
   const types = ["pointerdown"]
   types.forEach(type => document.addEventListener(type, controller.handleEvent))
   const destroy = controller.destroy

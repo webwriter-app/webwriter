@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import {describe, expect, it} from "vitest"
-import {appendSerializedAssets, restoreOriginalResourceURLs, serializeDoctype} from "./serialization"
+import {appendSerializedAssets, portableControlCopy, restoreOriginalResourceURLs, serializeDoctype} from "./serialization"
+import {siteLanguages} from "./site-locales"
+import {translationsFor} from "./site-translations"
+import {writeDistributionConfig} from "./distribution-dom"
+import {emptyDistributionConfig} from "./distribution"
 import type {WebWriterPackage} from "./packages"
 import {parse} from "es-module-lexer"
 
@@ -35,6 +39,24 @@ it.each(["canvas", "board"])("embeds portable %s print support once and removes 
   expect(root.querySelector("#webwriter-layout-print")).toBeNull()
 })
 
+it("embeds the canvas controls catalog for the authored language", () => {
+  const root = new DOMParser().parseFromString('<html lang="fr"><body class="ww-canvas"><p>Texte</p></body></html>', "text/html")
+  appendSerializedAssets(root, [])
+  const source = root.querySelector("#webwriter-canvas-viewer")!.textContent!
+  expect(source).toContain('"Canvas minimap":"Minicarte du canevas"')
+  expect(root.documentElement.lang).toBe("fr")
+  expect(root.body.textContent).toBe("Texte")
+})
+
+it("ships the portable reader dictionaries for every non-English locale", () => {
+  const keys = new Set<string>(Object.values(portableControlCopy).flat())
+  for(const locale of Object.keys(siteLanguages)) {
+    if(locale.startsWith("en-")) continue
+    const catalog = translationsFor(locale)!
+    expect([...keys].filter(key => !Object.hasOwn(catalog, key)), locale).toEqual([])
+  }
+})
+
 it("adds fragment snap margins to existing Slides exports without scripting", () => {
   const root = new DOMParser().parseFromString('<body class="ww-slides"><div class="ww-slides-viewport"><section class="ww-slide"><p id="target">Target</p></section></div></body>', "text/html")
   const content = root.body.innerHTML
@@ -47,6 +69,35 @@ it("adds fragment snap margins to existing Slides exports without scripting", ()
   root.body.className = "ww-board"
   appendSerializedAssets(root, [])
   expect(root.querySelector("style#webwriter-slide-fragment-styles")).toBeNull()
+})
+
+it("embeds only editable reader and canvas copy from the document language", () => {
+  const root = new DOMParser().parseFromString('<html lang="fr"><body class="ww-canvas"><p>Texte</p></body></html>', "text/html")
+  writeDistributionConfig(root.body, {...emptyDistributionConfig(), permissions: ["edit", "insert"]})
+  const content = root.body.innerHTML
+  const catalog = translationsFor("fr")!
+  const copy = {
+    "Reader palette": "Palette de lecture",
+    "Canvas minimap": "Minicarte du canevas",
+    "Unrelated site copy": "Texte de test hors export",
+  }
+  const original = Object.entries(copy).map(([key]) => [key, catalog[key]] as const)
+  try {
+    Object.assign(catalog, copy)
+    appendSerializedAssets(root, [])
+    const reader = root.querySelector("#webwriter-distribution-reader")!.textContent!
+    expect(reader).toContain('"Reader palette":"Palette de lecture"')
+    expect(reader).toContain('"Canvas minimap":"Minicarte du canevas"')
+    expect(reader).not.toContain(copy["Unrelated site copy"])
+    expect(root.body.innerHTML).toBe(content)
+    expect(root.documentElement.lang).toBe("fr")
+  }
+  finally {
+    for(const [key, value] of original) {
+      if(value === undefined) delete catalog[key]
+      else catalog[key] = value
+    }
+  }
 })
 
 it.each(["", "ww-canvas", "ww-slides", "ww-board"])("embeds attribution reading controls once for layout '%s' without authored UI", layout => {
@@ -127,6 +178,16 @@ it("passes the document language dictionary into the import-free document reader
   expect(viewer.textContent).toContain('"Document information and actions":"Dokumentinformationen und Aktionen"')
   expect(viewer.textContent).toContain('"Print document":"Dokument drucken"')
   expect(viewer.textContent).not.toContain('import {')
+})
+
+it("keeps Chinese scripts distinct in exported reader controls", () => {
+  for(const [locale, printLabel] of [["zh-Hans", "打印文档"], ["zh-TW", "列印文件"]]) {
+    const root = new DOMParser().parseFromString(`<html lang="${locale}"><body><p>Text</p></body></html>`, "text/html")
+    appendSerializedAssets(root, [])
+    const viewer = root.querySelector("#webwriter-document-viewer")!
+    expect(viewer.textContent).toContain(`"Print document":"${printLabel}"`)
+    expect(root.documentElement.lang).toBe(locale)
+  }
 })
 
 describe("serializeDoctype()", () => {

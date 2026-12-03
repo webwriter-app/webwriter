@@ -50,9 +50,20 @@ const readerBuildOptions = addWatchFile => ({
   // @webwriter/graphic ship both, and esbuild's own order would bundle the .ts
   // copy beside the .js one their package exports resolve to.
   resolveExtensions: [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"],
-  define: {"import.meta.env.MODE": '"reader"', "import.meta.env.BASE_URL": '"./"'},
+  define: {
+    "import.meta.env.MODE": '"reader"',
+    "import.meta.env.BASE_URL": '"./"',
+    "import.meta.glob": "undefined",
+  },
   tsconfigRaw: {compilerOptions: {experimentalDecorators: true, useDefineForClassFields: false}},
   plugins: [{name: "reader-raw-assets", setup(build) {
+    // The exported document supplies its own compact catalog at mount time.
+    build.onResolve({filter: /(?:^|\/)site-translations(?:\.ts)?$/}, () => ({
+      path: "site-translations", namespace: "reader-site-translations",
+    }))
+    build.onLoad({filter: /.*/, namespace: "reader-site-translations"}, () => ({
+      contents: "export function translationsFor() {}", loader: "js",
+    }))
     build.onResolve({filter: /^virtual:document-theme-sources$/}, () => ({
       path: documentThemeSourcesId, namespace: "reader-theme-sources",
     }))

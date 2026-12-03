@@ -120,10 +120,25 @@ it.each(["order", "order-item", "pairing", "pairing-item", "mark", "text", "spee
   const members = tags.map(tag => member(`webwriter-${tag}`, tag, false))
   const quiz = pkg("@webwriter/quiz", "Quiz", members)
   const selected = members.find(item => item.tagName === `webwriter-${name}`)!
-  const html = galleryLessonExample({pkg: quiz, member: selected})!
+  const {html} = galleryLessonExample({pkg: quiz, member: selected})!
   const source = galleryDocument(html, name)
   expect(source.querySelector(`webwriter-task webwriter-${name}`)).not.toBeNull()
   expect(source.querySelector('webwriter-task-prompt[slot="prompt"]')?.textContent?.trim()).not.toBe("")
   if(name.startsWith("order")) expect(source.querySelectorAll("webwriter-order > webwriter-order-item").length).toBeGreaterThan(1)
   if(name.startsWith("pairing")) expect(source.querySelectorAll("webwriter-pairing > webwriter-pairing-item").length).toBeGreaterThan(1)
+})
+
+it("localizes a bundled quiz example without changing the order solution", () => {
+  const quiz = pkg("@webwriter/quiz", "Quiz", ["quiz", "task", "order"].map(tag => member(`webwriter-${tag}`)))
+  const translated = galleryLessonExample({pkg: quiz, member: quiz.members[2]}, source => ({
+    "Put the stages of a plant’s life in order.": "Ordena las etapas de la vida de una planta.",
+    Seed: "Semilla",
+  })[source] ?? source)!
+  expect(translated.localized).toBe(true)
+  const source = galleryDocument(translated.html, "Quiz", "ar")
+  expect(source.documentElement.lang).toBe("ar")
+  expect(source.documentElement.dir).toBe("rtl")
+  expect(source.querySelector("webwriter-task-prompt > p")?.textContent).toBe("Ordena las etapas de la vida de una planta.")
+  expect(source.querySelector("webwriter-order")?.getAttribute("solution")).toBe('["seed","sprout","flower"]')
+  expect(source.querySelector("webwriter-order-item#seed")?.textContent).toBe("Semilla")
 })

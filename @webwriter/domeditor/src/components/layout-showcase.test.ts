@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {afterEach, beforeEach, expect, it, vi} from "vitest"
 import {LayoutShowcase} from "./layout-showcase"
-import {setLanguage, siteLanguages} from "../site-language"
+import {setLanguage, t} from "../site-language"
 
 let view: LayoutShowcase
 let play: ReturnType<typeof vi.spyOn>
@@ -17,17 +17,32 @@ beforeEach(async () => {
 afterEach(() => {view.remove(); setLanguage("en", false); vi.restoreAllMocks()})
 const cards = () => [...view.shadowRoot!.querySelectorAll("article")]
 const videos = () => [...view.shadowRoot!.querySelectorAll("video")]
+const recordingLocales = {en: "en-US", de: "de-DE", es: "es", fr: "fr", it: "it", nl: "nl", pt: "pt-PT"}
 
 it("switches every recording with the language and stops active playback", async () => {
   cards()[0].dispatchEvent(new Event("pointerenter"))
   await Promise.resolve()
-  for(const locale of Object.keys(siteLanguages).filter(locale => locale !== "en")) {
+  for(const [directory, locale] of Object.entries(recordingLocales).filter(([directory]) => directory !== "en")) {
     setLanguage(locale, false)
     await view.updateComplete
-    expect(videos().map(video => video.getAttribute("src"))).toEqual(["document", "canvas", "slides", "board"].map(mode => `/src/assets/layouts/${locale}/${mode}.mp4`))
+    expect(videos().map(video => video.getAttribute("src"))).toEqual(["document", "canvas", "slides", "board"].map(mode => `/src/assets/layouts/${directory}/${mode}.mp4`))
     expect(videos().every(video => !video.classList.contains("playing"))).toBe(true)
   }
   expect(pause).toHaveBeenCalled()
+})
+
+it("plays a localized miniature when the selected language has no recording", async () => {
+  setLanguage("ja", false)
+  await view.updateComplete
+  expect(videos()).toHaveLength(0)
+  const [article] = cards()
+  const animation = article.querySelector(".layout-motion")!
+  expect(animation.textContent?.trim()).toBe(t("Document"))
+  article.querySelector("button")?.click()
+  expect(animation.hasAttribute("data-playing")).toBe(true)
+  article.dispatchEvent(new Event("pointerleave"))
+  expect(animation.hasAttribute("data-playing")).toBe(false)
+  expect(play).not.toHaveBeenCalled()
 })
 
 it("plays on hover, stops and rewinds on leave, and supports keyboard focus", async () => {
@@ -111,7 +126,7 @@ it("stops playback when the component is removed", async () => {
 const recordingSources = import.meta.glob("../../examples/layouts/**/*.html", {eager: true, query: "?raw", import: "default"}) as Record<string, string>
 
 it("provides a rich-text edit and embedded, accessible media for every localized recording", () => {
-  for(const locale of Object.keys(siteLanguages)) {
+  for(const locale of Object.keys(recordingLocales)) {
     for(const mode of ["document", "canvas", "slides", "board"]) {
       const path = `../../examples/layouts/${locale === "en" ? "" : `${locale}/`}${mode}.html`
       expect(recordingSources[path], path).toBeTruthy()

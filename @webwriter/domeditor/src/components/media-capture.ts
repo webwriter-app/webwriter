@@ -1,5 +1,6 @@
 import {mediaCaptureModes, type MediaCaptureMode} from "../media"
 import {adoptStylesheet, createStylesheet} from "../utility"
+import {siteLanguageCatalogEvent, siteLanguageChangeEvent, t, translateSiteTree} from "../site-language"
 
 const stylesheet = createStylesheet(`
   :host { font: 14px/1.4 system-ui, sans-serif; color: #343740; user-select: none; -webkit-user-select: none; }
@@ -72,6 +73,8 @@ export class MediaCapture {
   private state: CaptureState = "idle"
   private generation = 0
   private devicesGeneration = 0
+  private statusMessage = ""
+  private statusValues: Record<string, string | number> = {}
   private closed = false
   private timer: ReturnType<typeof setInterval> | null = null
   private trackListeners = new Map<MediaStreamTrack, () => void>()
@@ -93,21 +96,21 @@ export class MediaCapture {
       <dialog aria-labelledby="title" aria-describedby="status">
         <h2 id="title"></h2>
         <div class="devices">
-          <label class="camera">Camera<select aria-label="Camera"><option value="">Default camera</option></select></label>
-          <label class="sound"><input type="checkbox">Include audio</label>
-          <label class="microphone">Microphone<select aria-label="Microphone"><option value="">Default microphone</option></select></label>
+          <label class="camera"><span data-copy>Camera</span><select aria-label="Camera"><option value="">Default camera</option></select></label>
+          <label class="sound"><input type="checkbox"><span data-copy>Include audio</span></label>
+          <label class="microphone"><span data-copy>Microphone</span><select aria-label="Microphone"><option value="">Default microphone</option></select></label>
         </div>
         <div class="preview" hidden><video muted autoplay playsinline hidden></video></div>
-        <div class="rotation" role="group" aria-label="Source orientation" hidden>
+        <div class="rotation" data-copy role="group" aria-label="Source orientation" hidden>
           <button class="rotate-left" type="button">Rotate left</button>
           <button class="rotate-right" type="button">Rotate right</button>
         </div>
         <p id="status" class="status" role="status" aria-live="polite"></p>
         <div class="actions">
-          <button class="cancel" type="button">Cancel</button>
+          <button class="cancel" data-copy type="button">Cancel</button>
           <button class="connect" type="button"></button>
           <button class="capture primary" type="button" hidden></button>
-          <button class="stop primary" type="button" hidden>Stop and insert</button>
+          <button class="stop primary" data-copy type="button" hidden>Stop and insert</button>
         </div>
       </dialog>
     `
@@ -122,11 +125,9 @@ export class MediaCapture {
     this.connect = this.root.querySelector(".connect")!
     this.capture = this.root.querySelector(".capture")!
     this.stop = this.root.querySelector(".stop")!
-    this.root.querySelector("h2")!.textContent = mediaCaptureModes[mode].label
     this.sound.checked = mode === "screen-video"
     this.root.querySelector<HTMLElement>(".camera")!.hidden = !mode.startsWith("camera-")
     this.root.querySelector<HTMLElement>(".sound")!.hidden = this.media !== "video"
-    this.capture.textContent = this.media === "picture" ? "Capture and insert" : "Start recording"
     this.root.querySelector(".cancel")!.addEventListener("click", () => this.close())
     this.dialog.addEventListener("cancel", event => { event.preventDefault(); this.close() })
     this.dialog.addEventListener("close", () => this.close())
@@ -149,6 +150,10 @@ export class MediaCapture {
     })
     navigator.mediaDevices?.addEventListener("devicechange", () => void this.updateDevices(), {signal: this.events.signal})
     window.addEventListener("pagehide", () => this.close(), {signal: this.events.signal})
+    for(const event of [siteLanguageChangeEvent, siteLanguageCatalogEvent]) {
+      window.addEventListener(event, () => this.updateCopy(), {signal: this.events.signal})
+    }
+    this.updateCopy()
     this.setState("idle", this.screen
       ? this.media === "audio" ? "Choose a tab or screen and enable sharing audio in the browser picker." : "Choose the screen, window, or tab to share."
       : "Choose a device, then allow access when your browser asks.")
@@ -176,16 +181,33 @@ export class MediaCapture {
     this.onClose()
   }
 
-  private setState(state: CaptureState, message: string) {
+  private updateCopy() {
+    this.root.querySelectorAll("[data-copy]").forEach(translateSiteTree)
+    this.root.querySelector("h2")!.textContent = t(mediaCaptureModes[this.mode].label)
+    this.camera.setAttribute("aria-label", t("Camera"))
+    this.microphone.setAttribute("aria-label", t("Microphone"))
+    this.camera.options[0].textContent = t("Default camera")
+    this.microphone.options[0].textContent = t("Default microphone")
+    this.capture.textContent = this.media === "picture" ? t("Capture and insert") : t("Start recording")
+    this.updateStatusCopy()
+  }
+
+  private updateStatusCopy() {
+    this.status.textContent = t(this.statusMessage, this.statusValues)
+    this.connect.textContent = this.screen ? t("Choose screen") : this.state === "ready" ? t("Reconnect") : t("Enable device")
+  }
+
+  private setState(state: CaptureState, message: string, values: Record<string, string | number> = {}) {
     this.state = state
-    this.status.textContent = message
+    this.statusMessage = message
+    this.statusValues = values
+    this.updateStatusCopy()
     this.status.className = `status ${state}`
     const busy = state === "pending" || state === "recording" || state === "saving"
     this.camera.disabled = this.microphone.disabled = this.sound.disabled = busy
     this.root.querySelector<HTMLElement>(".microphone")!.hidden = !this.needsMicrophone
     this.connect.disabled = busy
     this.connect.hidden = state === "recording" || state === "saving"
-    this.connect.textContent = this.screen ? "Choose screen" : state === "ready" ? "Reconnect" : "Enable device"
     this.connect.classList.toggle("primary", state !== "ready")
     this.capture.hidden = state !== "ready"
     this.stop.hidden = state !== "recording"
@@ -226,9 +248,9 @@ export class MediaCapture {
       for(const [select, kind, noun] of [[this.camera, "videoinput", "camera"], [this.microphone, "audioinput", "microphone"]] as const) {
         const previous = select.value
         const inputs = devices.filter(device => device.kind === kind && device.deviceId)
-        const options = [{label: `Default ${noun}`, deviceId: ""}, ...inputs]
+        const options = [{label: noun === "camera" ? t("Default camera") : t("Default microphone"), deviceId: ""}, ...inputs]
         select.replaceChildren(...options.map((device, index) => Object.assign(document.createElement("option"), {
-          textContent: device.label || `${noun === "camera" ? "Camera" : "Microphone"} ${index}`,
+          textContent: device.label || t(noun === "camera" ? "Camera {number}" : "Microphone {number}", {number: index}),
           value: device.deviceId,
         })))
         select.value = inputs.some(device => device.deviceId === previous) ? previous : ""
@@ -356,7 +378,8 @@ export class MediaCapture {
       const started = Date.now()
       const tick = () => {
         const seconds = Math.floor((Date.now() - started) / 1000)
-        this.setState("recording", `Recording · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`)
+        const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+        this.setState("recording", "Recording · {time}", {time})
       }
       tick()
       this.timer = setInterval(tick, 1000)

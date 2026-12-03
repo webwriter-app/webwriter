@@ -6,6 +6,7 @@ import {captureEditorSelection, captureSnapshotTextNodeRuns, editorFrameControlM
 import {builtinShortcuts, commandForShortcutEvent, shortcutFromEvent} from "./app-settings"
 import {cloneInert, isAppendixInteraction, isTextFieldInteraction, isWidgetShadowInteraction, pathFromNode} from "./utility"
 import {serializeDoctype} from "./serialization-primitives"
+import {refreshControlCopy, setLanguage, siteLanguageCatalogEvent, siteLanguageChangeEvent} from "./site-language"
 import {prepareWidgetGroupingsForSerialization, restoreWidgetGroupingClones} from "./widget-grouping-dom"
 
 /** Whether a frame-level shortcut belongs to the editor document. */
@@ -24,6 +25,9 @@ const connectHost = (editor: DOMEditor, origin: string, nonce: string, settings:
 }) => {
   const listeners = new AbortController()
   const {signal} = listeners
+  const localize = () => refreshControlCopy(editor.appendix)
+  window.addEventListener(siteLanguageChangeEvent, localize, {signal})
+  window.addEventListener(siteLanguageCatalogEvent, localize, {signal})
   const previewEditingLock = Symbol("preview editing")
   let bookmark: SelectionBookmark | null = null
   let motionSheet: CSSStyleSheet | null = null
@@ -103,7 +107,7 @@ const connectHost = (editor: DOMEditor, origin: string, nonce: string, settings:
     if(event.source !== window.parent || event.origin !== origin || event.data?.bridgeNonce !== nonce
       || event.data?.type !== editorFrameControlMessage) return
     const data = event.data as {command?: string, requestId?: string, disabled?: boolean, enabled?: boolean, restoreSelection?: boolean, locked?: boolean,
-      shortcuts?: Record<string, string>, tags?: string[], username?: string}
+      shortcuts?: Record<string, string>, tags?: string[], username?: string, interfaceLanguage?: string}
     if(data.command === "sync-document") {
       documentSync.reset()
       if(data.requestId) post({type: "editor-frame-response", requestId: data.requestId})
@@ -157,6 +161,10 @@ const connectHost = (editor: DOMEditor, origin: string, nonce: string, settings:
     else if(data.command === "print") window.print()
     else if(data.command === "motion") setMotion(data.disabled === true)
     else if(data.command === "shortcuts" && data.shortcuts) shortcuts = data.shortcuts
+    else if(data.command === "interface-language" && typeof data.interfaceLanguage === "string") {
+      setLanguage(data.interfaceLanguage, false)
+      editor.postSelectionPath()
+    }
     else if(data.command === "username" && typeof data.username === "string") setUsername(data.username)
     else if(data.command === "drag") replayHostDrag(event.data)
     else if(data.command === "pointer") replayHostPointer(event.data)
@@ -168,6 +176,7 @@ const initialize = (event: MessageEvent) => {
   if(!isInitializeEditorMessage(event.data)) return
   if(typeof event.data.bridgeNonce !== "string") return
   window.removeEventListener("message", initialize)
+  if(event.data.interfaceLanguage) setLanguage(event.data.interfaceLanguage, false)
   const editor = new DOMEditor({
     syncUrl: event.data.syncUrl,
     touchKeyboard: event.data.touchKeyboard === true,

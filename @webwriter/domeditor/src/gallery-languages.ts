@@ -27,7 +27,7 @@ export function galleryLanguageOptions(locale: string) {
   if(cachedLocale === locale) return cachedOptions
   const names = new Intl.DisplayNames([locale], {type: "language", fallback: "none", languageDisplay: "standard"})
   cachedOptions = languageCodes.map(code => {
-    const label = specificNames[code] ?? (locale === "en" ? documentNames.get(code) : names.of(code))
+    const label = specificNames[code] ?? (locale === "en" || locale.startsWith("en-") ? documentNames.get(code) : names.of(code))
       ?? documentNames.get(code) ?? englishNames.of(code) ?? code
     return {code, label}
   }).sort((a, b) => a.label.localeCompare(b.label, locale))

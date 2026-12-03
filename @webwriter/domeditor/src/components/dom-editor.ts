@@ -103,6 +103,7 @@ import {
   type StyleMarkValues,
 } from "../marks"
 import {authoredClassValue, clearEditorArtifacts, clearInlinePlacement, isWidgetShadowInteraction, isTextFieldInteraction, getInertDocument} from "../utility"
+import {language, siteLanguageRevision, SiteLanguageController, t} from "../site-language"
 import {
   imageMapAreaAttributeOptions,
   isImageMapHotspotShape,
@@ -417,6 +418,11 @@ export type EmbeddedAIService = {
  * runs the editor module there, keeping editor styles, selection and DOM
  * mutations isolated from the host document. */
 export class DomEditor extends LitElement {
+  private readonly locale = new SiteLanguageController(this, () => {
+    this.lang = language()
+    this.invalidateDocumentTree()
+    this.postFrameControl("interface-language", {interfaceLanguage: language()})
+  })
   static properties = {
     embedded: {type: Boolean, reflect: true},
     closeLabel: {type: String, attribute: "close-label"},
@@ -1429,6 +1435,7 @@ export class DomEditor extends LitElement {
     @media (max-height: 600px) {
       .document-layouts-bar {padding-block: .25rem; min-height: 5.85rem}
       .document-layouts-heading {min-height: 1rem; margin-bottom: .2rem}
+      .document-layouts-main-title {display: none}
       .document-layouts-combined-title {display: inline}
       .document-layouts-main-heading {width: calc(100% - 1.8rem)}
       .document-layouts-bar .recent-documents-title {display: none}
@@ -2724,6 +2731,7 @@ export class DomEditor extends LitElement {
         bridgeNonce: this.bridgeNonce,
         documentReplicaId: this.documentReplicaId,
         language: this.settings.language,
+        interfaceLanguage: language(),
         username: this.username,
         disableAnimations: this.settings.disableAnimations,
         shortcuts: {...this.settings.shortcuts},
@@ -3240,7 +3248,7 @@ export class DomEditor extends LitElement {
     if(import.meta.env.MODE !== "test" && !this.backendSession) await this.loginToBackend()
     if(!this.isConnected) return
     if(!this.backendSession?.collaborationUrl) {
-      this.reportFileError(new Error("Connect to a collaboration server to join a live session"))
+      this.reportFileError(new Error(t("Connect to a collaboration server to join a live session")))
       return
     }
     const identity = this.learnerIdentity(sessionId)
@@ -3249,7 +3257,7 @@ export class DomEditor extends LitElement {
     const fragment = new URLSearchParams(url.hash.slice(1))
     const hostPublicKey = fragment.get("liveKey") ?? "", secret = fragment.get("liveSecret") ?? ""
     if(hostPublicKey ? !/^[A-Za-z0-9_-]{87}$/.test(hostPublicKey) || !/^[A-Za-z0-9_-]{32}$/.test(secret) : !/^[A-Za-z0-9_-]{24,256}$/.test(token)) {
-      this.reportFileError(new Error("This live-session link is missing its host identity"))
+      this.reportFileError(new Error(t("This live-session link is missing its host identity")))
       return
     }
     const session = new LiveSession({
@@ -3443,7 +3451,7 @@ export class DomEditor extends LitElement {
     try {
       if(!this.editorWindow) await this.waitForEditorWindow()
       if(generation !== this.previewGeneration) return
-      if(this.distributionPendingConfigs.size && !await this.distributionWriteQueue) throw new Error("Distribution settings could not be saved before preview")
+      if(this.distributionPendingConfigs.size && !await this.distributionWriteQueue) throw new Error(t("Distribution settings could not be saved before preview"))
       if(generation !== this.previewGeneration) return
       const lock = this.setPreviewEditingLocked(true)
       if(lock) await lock
@@ -3462,7 +3470,7 @@ export class DomEditor extends LitElement {
         ? await this.currentPreviewHTMLFromFrame()
         : this.currentPreviewHTML()
       if(generation !== this.previewGeneration) return
-      if(frameRevision !== this.frameRevision) throw new Error("The editor document changed while opening preview")
+      if(frameRevision !== this.frameRevision) throw new Error(t("The editor document changed while opening preview"))
       if(this.fullscreenEditing) {
         this.setPreviewEditingLocked(false)
         this.savedEditorSelection = this.previewSelection
@@ -4185,7 +4193,6 @@ export class DomEditor extends LitElement {
     }
     this.updateCloudExpiry()
     this.updateUserIdentity()
-    this.lang = "en"
     this.updateMotionPreference()
     this.localPackageManager.autoReload = settings.autoReloadPackages
     if(settings.autoUpdatePackages && !previous.autoUpdatePackages) {
@@ -4501,7 +4508,7 @@ export class DomEditor extends LitElement {
       const blob = await worker.save(replay, handle ?? undefined)
       worker.close()
       this.replaySavingWorker = null
-      if(!handle && !blob) throw new Error("Could not create the replay file")
+      if(!handle && !blob) throw new Error(t("Could not create the replay file"))
       if(!handle && blob) {
         const url = URL.createObjectURL(blob)
         const link = document.createElement("a")
@@ -4715,7 +4722,7 @@ export class DomEditor extends LitElement {
         }
         if(!this.activeDocumentRecovery) {
           const claim = await this.claimDocumentRecovery(crypto.randomUUID())
-          if(!claim) throw new Error("Could not claim the recovery draft")
+          if(!claim) throw new Error(t("Could not claim the recovery draft"))
           if(!current()) { claim.release(); return }
           this.activeDocumentRecovery = claim
         }
@@ -4795,12 +4802,12 @@ export class DomEditor extends LitElement {
       try {
         await this.documentRecoveryWrite
         claim = this.activeDocumentRecovery?.id === id ? this.activeDocumentRecovery : await this.claimDocumentRecovery(id)
-        if(!claim) throw new Error("This recovery draft is open in another tab")
+        if(!claim) throw new Error(t("This recovery draft is open in another tab"))
         if(restore) {
           const latest = this.documentRecoveryCheckpoint?.id === id ? this.documentRecoveryCheckpoint : record
           const {html, assets} = await readDocumentRecoverySnapshot(id)
           if(!this.isConnected || revision !== this.documentChangeSequence || frame !== this.frameRevision) {
-            throw new Error("The document changed while opening the recovery draft. Try again.")
+            throw new Error(t("The document changed while opening the recovery draft. Try again."))
           }
           if(await this.reloadDocument(html, false, null, undefined, {
             recovery: claim, discardRecovery, assets, beforeSwitch: () => this.clearDocumentCollaboration(),
@@ -4849,7 +4856,7 @@ export class DomEditor extends LitElement {
   /** Returns whether the switch discards unsaved changes, or null if cancelled. */
   private confirmDocumentSwitch(): boolean | null {
     if(!this.fileDirty) return false
-    return window.confirm("Discard the unsaved changes to this document?") ? true : null
+    return window.confirm(t("Discard the unsaved changes to this document?")) ? true : null
   }
 
   private get documentProofreadingEnabled() {
@@ -4889,7 +4896,7 @@ export class DomEditor extends LitElement {
     await ribbon?.cancelAIWork()
     if(!this.isConnected || revision !== this.documentChangeSequence || frameRevision !== this.frameRevision
       || installed !== this.installedPackages) {
-      throw new Error("The document changed while loading its widgets. Open the file again.")
+      throw new Error(t("The document changed while loading its widgets. Open the file again."))
     }
     this.dismissGuidedTour()
     this.freshDocumentLayoutSnapshot = null
@@ -4981,7 +4988,7 @@ export class DomEditor extends LitElement {
   private openDocument() {
     if(this.settings.activeCloudServiceId) {
       if(this.fileOperationActive) return Promise.resolve()
-      if(!this.backendClient) {this.reportFileError(new Error("Connect to the configured cloud service in Settings to open a file.")); return Promise.resolve()}
+      if(!this.backendClient) {this.reportFileError(new Error(t("Connect to the configured cloud service in Settings to open a file."))); return Promise.resolve()}
       return this.showOpenDocumentMenu()
     }
     return this.runFileOperation(() => this.performOpenDocument())
@@ -5091,7 +5098,7 @@ export class DomEditor extends LitElement {
     try {
       const {exampleDocumentLayout, findExampleDocument, loadExampleDocument} = await import("../example-documents")
       const example = findExampleDocument(id)
-      if(!example) throw new Error("This example could not be found.")
+      if(!example) throw new Error(t("This example could not be found."))
       const layout = exampleDocumentLayout(new URL(location.href).searchParams.get("layout"))
       const source = await loadExampleDocument(id, layout)
       await startupReady
@@ -5130,7 +5137,7 @@ export class DomEditor extends LitElement {
         const document = await client.getSharedDocument(token)
         await startupReady
         if(!this.isConnected || this.liveSessionActive || !currentLink()) return
-        if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening the editing link. Open the link again.")
+        if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening the editing link. Open the link again."))
         if(await this.reloadDocument(document.content, false, this.backendDocumentReference(document.id, client), true, {
           beforeSwitch: () => {
             this.backendClient = client
@@ -5151,7 +5158,7 @@ export class DomEditor extends LitElement {
         this.focusEditor()
         return
       }
-      if(!reference) throw new Error("The document link is invalid.")
+      if(!reference) throw new Error(t("The document link is invalid."))
       if(!this.isConnected || this.liveSessionActive || !currentLink()) return
       const beforeLoad = async () => {
         await startupReady
@@ -5162,8 +5169,8 @@ export class DomEditor extends LitElement {
           const document = this.recentDocuments.find(document => document.kind === "local" && document.id === reference.id)
             ?? await readLocalDocumentReference(reference.id)
           if(!this.isConnected || !currentLink()) return
-          if(!document || document.kind !== "local") throw new Error("This local document is not stored in this browser. Open the file again to create a new link.")
-          if(!await recentDocumentAccessible(document, null, new Set())) throw new Error("This browser no longer has access to the linked local file. Open the file again to grant access.")
+          if(!document || document.kind !== "local") throw new Error(t("This local document is not stored in this browser. Open the file again to create a new link."))
+          if(!await recentDocumentAccessible(document, null, new Set())) throw new Error(t("This browser no longer has access to the linked local file. Open the file again to grant access."))
           if(!this.isConnected || !currentLink()) return
           await this.performOpenDocument(document.handle, document.id, beforeLoad)
         }
@@ -5176,7 +5183,7 @@ export class DomEditor extends LitElement {
             await this.loginToBackend(reference.apiBaseUrl)
             if(!this.isConnected || !currentLink()) return
           }
-          if(this.backendClient?.apiBaseUrl !== reference.apiBaseUrl) throw new Error("Could not connect to the document storage in this link.")
+          if(this.backendClient?.apiBaseUrl !== reference.apiBaseUrl) throw new Error(t("Could not connect to the document storage in this link."))
           await this.openBackendDocument(reference.documentId, beforeLoad)
           if(this.documentsError) throw new Error(this.documentsError)
         }
@@ -5259,7 +5266,7 @@ export class DomEditor extends LitElement {
     const client = this.backendClient
     const summary = this.savedDocuments.find(document => document.id === event.detail.id)
     if(!client || !summary || this.documentsLoading || this.fileOperationActive) return
-    if(!window.confirm(`Delete “${summary.title}”? This will remove the saved document.`)) return
+    if(!window.confirm(t("Delete “{title}”? This will remove the saved document.", {title: summary.title}))) return
     void this.runFileOperation(async() => {
       this.documentsError = ""
       try {
@@ -5289,14 +5296,14 @@ export class DomEditor extends LitElement {
     const existing = event.detail.id ? this.savedDocuments.find(document => document.id === event.detail.id)
       : this.savedDocuments.find(document => this.baseFileName(document.title) === this.baseFileName(name))
     if(event.detail.id && !existing) return
-    if(existing && !window.confirm(`Replace “${existing.title}”?`)) return
+    if(existing && !window.confirm(t("Replace “{title}”?", {title: existing.title}))) return
     void this.runFileOperation(async () => {
       this.documentsError = ""
       const saved = await this.saveBackendDocument(true, this.formatForFileName(name, this.documentDialogFormat), undefined,
         {name: this.baseFileName(name), id: existing?.id})
       if(client !== this.backendClient) return
       if(saved) this.renderRoot.querySelector<OpenDocumentMenu>("open-document-menu")?.close()
-      else this.documentsError = this.fileError || "Could not save the document."
+      else this.documentsError = this.fileError || t("Could not save the document.")
     })
   }
 
@@ -5356,7 +5363,7 @@ export class DomEditor extends LitElement {
   /** Embedded: the host page saves the document (`saveHandler`). */
   private async saveEmbeddedDocument() {
     const save = this.saveHandler
-    if(!save) {this.reportFileError(new Error("This page cannot save the document.")); return}
+    if(!save) {this.reportFileError(new Error(t("This page cannot save the document."))); return}
     const revision = this.documentChangeSequence
     try {
       const snapshot = await this.prepareSave(this.fileFormat)
@@ -5372,7 +5379,7 @@ export class DomEditor extends LitElement {
     if(this.fileOperationActive) return Promise.resolve()
     if(this.embedded) return this.runFileOperation(() => this.saveEmbeddedDocument())
     if(this.settings.activeCloudServiceId) {
-      if(!this.backendClient) {this.reportFileError(new Error("Connect to the configured cloud service in Settings to save a file.")); return Promise.resolve()}
+      if(!this.backendClient) {this.reportFileError(new Error(t("Connect to the configured cloud service in Settings to save a file."))); return Promise.resolve()}
       if(saveAs || !this.backendDocumentId) return this.showOpenDocumentMenu("save", requestedFormat)
       return this.runFileOperation(async () => {await this.saveBackendDocument(false, requestedFormat)})
     }
@@ -5429,7 +5436,7 @@ export class DomEditor extends LitElement {
       this.documentLoading = true
       const source = await file.text()
       if(beforeLoad && !await beforeLoad()) return
-      if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening a file. Open it again to discard those changes.")
+      if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening a file. Open it again to discard those changes."))
       let localDocument: RecentDocument | null = handle ? {
         id: storedId ?? crypto.randomUUID(), title: file.name || handle.name, openedAt: Date.now(), kind: "local", handle,
       } : null
@@ -5439,7 +5446,7 @@ export class DomEditor extends LitElement {
         await this.recentDocumentsReady
         localDocument = (await rememberRecentDocument(this.recentDocuments, localDocument))[0]
       }
-      if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening a file. Open it again to discard those changes.")
+      if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening a file. Open it again to discard those changes."))
       if(await this.reloadDocument(source, false, localDocument ? documentOpenReference(localDocument) : null, true, {
         discardRecovery, beforeSwitch: () => this.clearDocumentCollaboration(),
       }) === false) return
@@ -5544,7 +5551,7 @@ export class DomEditor extends LitElement {
           name = handle.name
         }
         else if(saveAs || !this.downloadedFileName || this.formatForFileName(this.downloadedFileName) !== requestedFormat) {
-          const chosen = window.prompt("File name", this.fileNameForFormat(requestedFormat) || `document${requestedFormat === "offline" ? ".offline" : ""}.html`)
+          const chosen = window.prompt(t("File name"), this.fileNameForFormat(requestedFormat) || `document${requestedFormat === "offline" ? ".offline" : ""}.html`)
           if(chosen === null || !chosen.trim()) return
           name = chosen.trim()
           if(!/\.html?$/i.test(name)) name += requestedFormat === "offline" ? ".offline.html" : ".html"
@@ -5597,8 +5604,8 @@ export class DomEditor extends LitElement {
         }) : Promise.resolve({enabled: false}),
       ])
       if(beforeLoad && !await beforeLoad()) return
-      if(this.backendClient !== client) throw new Error("The document storage connection changed while opening the file.")
-      if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening a file. Open it again to discard those changes.")
+      if(this.backendClient !== client) throw new Error(t("The document storage connection changed while opening the file."))
+      if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening a file. Open it again to discard those changes."))
       if(await this.reloadDocument(document.content, false, this.backendDocumentReference(document.id, client), true, {
         discardRecovery,
         beforeSwitch: () => {
@@ -5645,7 +5652,7 @@ export class DomEditor extends LitElement {
     const client = this.backendClient
     try {
       const snapshot = await this.prepareSave(requestedFormat)
-      if(this.backendClient !== client) throw new Error("The cloud service changed while saving the document.")
+      if(this.backendClient !== client) throw new Error(t("The cloud service changed while saving the document."))
       if(expectedDocument && (!this.settings.autosaveCloudOnBundleChange || this.backendClient !== expectedDocument.client
         || this.backendDocumentId !== expectedDocument.id || this.storageLocation !== "development-server")) return
       const title = target?.name ?? (this.fileName.trim() || "Untitled")
@@ -5653,11 +5660,11 @@ export class DomEditor extends LitElement {
       const document = targetId
         ? await client.updateDocument(targetId, {title, content: snapshot.source, format: requestedFormat})
         : await client.createDocument({title, content: snapshot.source, format: requestedFormat})
-      if(this.backendClient !== client) throw new Error("The cloud service changed while saving the document.")
+      if(this.backendClient !== client) throw new Error(t("The cloud service changed while saving the document."))
       if(expectedDocument && (this.backendClient !== expectedDocument.client || this.backendDocumentId !== expectedDocument.id)) return
       const historyUpdate = snapshot.recordCheckpoint()
       if(historyUpdate) this.updateHistoryState(await historyUpdate)
-      if(this.backendClient !== client) throw new Error("The cloud service changed while saving the document.")
+      if(this.backendClient !== client) throw new Error(t("The cloud service changed while saving the document."))
       if(this.backendDocumentId !== document.id) {
         this.sharedDocumentToken = null
         this.collaborationLink = ""
@@ -5739,9 +5746,9 @@ export class DomEditor extends LitElement {
       if(enabled && (!this.backendDocumentId || this.storageLocation !== "development-server")) {
         const ribbon = this.renderRoot.querySelector<AppRibbon>("app-ribbon")
         if(!await ribbon?.confirmLinkSharing() || !this.isConnected || revision !== this.sharingRequestRevision) return
-        if(!this.backendClient) throw new Error("Connect to a server in Settings before enabling link sharing.")
+        if(!this.backendClient) throw new Error(t("Connect to a server in Settings before enabling link sharing."))
         await this.runFileOperation(async () => { await this.saveBackendDocument(true, this.fileFormat) })
-        if(!this.backendDocumentId || this.storageLocation !== "development-server") throw new Error("Save the document on the server before enabling link sharing.")
+        if(!this.backendDocumentId || this.storageLocation !== "development-server") throw new Error(t("Save the document on the server before enabling link sharing."))
         this.fileHandle = null
         this.downloadedFileName = null
       }
@@ -5919,13 +5926,13 @@ export class DomEditor extends LitElement {
         const matchedFormat = group.formats.find(key => matchesWidgetFileFormat(file, key))
         if(!matchedFormat) throw new TypeError(`Choose a file in ${group.label} format.`)
         if(await this.execute({type: "importWidgetFile", sourceId, format: matchedFormat, file}) !== true) {
-          throw new Error("The file could not be imported into the selected widget.")
+          throw new Error(t("The file could not be imported into the selected widget."))
         }
       }
       else {
         const file = await this.execute({type: "exportWidgetFile", sourceId, format})
         if(!this.isConnected || revision !== this.frameRevision) return
-        if(!(file instanceof File)) throw new Error("The selected widget could not export this file.")
+        if(!(file instanceof File)) throw new Error(t("The selected widget could not export this file."))
         this.triggerFileDownload(file, file.name)
       }
     }
@@ -5965,9 +5972,9 @@ export class DomEditor extends LitElement {
       const [, sourceId, target] = label.split(":")
       if(this.widgetConversion?.sourceId !== sourceId || !this.widgetConversion.targets.some(item => item.tag === target)) return
       void this.execute({type: "convertWidgetElement", sourceId, target})
-        .then(result => { if(result !== true) this.fileError = "The selected element could not be converted." })
+        .then(result => { if(result !== true) this.fileError = t("The selected element could not be converted.") })
         // The widget words and localizes its own message.
-        .catch(error => { this.fileError = (error instanceof Error ? error.message : String(error)).trim() || "The selected element could not be converted." })
+        .catch(error => { this.fileError = (error instanceof Error ? error.message : String(error)).trim() || t("The selected element could not be converted.") })
         .finally(() => this.focusEditor())
       return
     }
@@ -6703,21 +6710,21 @@ export class DomEditor extends LitElement {
     try {
       const insertion = target ?? await this.execute({type: "capturePackageInsertion"})
       if(!isPackageInsertionSelection(insertion) && !(target && "layout" in target)) {
-        throw new Error("The snippet insertion target is no longer available.")
+        throw new Error(t("The snippet insertion target is no longer available."))
       }
       const [packages, html] = await Promise.all([
         this.resolveSnippetPackages(pkg, member, installed), this.packageMemberHTML(member),
       ])
       if(!html) throw new Error(`Package member '${member.label}' has no insertable content`)
-      if(installed !== this.installedPackages || revision !== this.frameRevision) throw new Error("The editor changed while preparing the snippet. Try again.")
+      if(installed !== this.installedPackages || revision !== this.frameRevision) throw new Error(t("The editor changed while preparing the snippet. Try again."))
       await this.loadSnippetPackages(installed, packages)
       if(this.frameRevision !== revision + Number(packages !== installed) || this.installedPackages !== packages) {
-        throw new Error("The editor changed while loading snippet packages. Try again.")
+        throw new Error(t("The editor changed while loading snippet packages. Try again."))
       }
       const result = target && "layout" in target
         ? await this.execute({type: "insertRibbonDrop", html, position: target, packageSnippet: true})
         : await this.execute({type: "insertPackageSnippet", html, selection: insertion as PackageInsertionSelection})
-      if(result === false) throw new Error("The snippet no longer fits its insertion target.")
+      if(result === false) throw new Error(t("The snippet no longer fits its insertion target."))
     }
     catch(error) { this.packageError = error instanceof Error ? error.message : String(error) }
     finally { this.focusEditor() }
@@ -6851,7 +6858,7 @@ export class DomEditor extends LitElement {
     const changed = snapshot.replicaSequence === undefined ? this.documentChangeSequence !== documentRevision
       : this.documentReplicaSyncPending || this.documentReplicaSequence !== snapshot.replicaSequence
     if(this.installedPackages !== currentPackages || this.frameRevision !== revision || changed) {
-      throw new Error("The editor changed while loading packages. Try again.")
+      throw new Error(t("The editor changed while loading packages. Try again."))
     }
     const shouldRefocus = this.isEditorFocused() || this.savedEditorSelection !== null
     this.resetEditorFrame(new Error("The editor iframe was reloaded for a package change"))
@@ -8039,7 +8046,7 @@ export class DomEditor extends LitElement {
     void convert().then(async changed => {
       if(revision !== this.frameRevision) return
       if(changed === false) {
-        this.documentLayoutError = "The document layout changed before conversion could be applied. Try again."
+        this.documentLayoutError = t("The document layout changed before conversion could be applied. Try again.")
         return
       }
       if(fresh && this.fileHandle === null && this.backendDocumentId === null) {
@@ -8232,21 +8239,21 @@ export class DomEditor extends LitElement {
               @local-package-test-run=${this.handleLocalPackageTestRun}
             ></bottom-detail-panel>
           `)}
-          ${cache(this.htmlMode ? html`<section class="html-source-editor" aria-label="Selected HTML source">
+          ${cache(this.htmlMode ? html`<section class="html-source-editor" aria-label=${t("Selected HTML source")}>
             <header class="html-source-header">
               <strong>HTML</strong>
               ${this.htmlPending ? html`
-                <button type="button" class="html-source-action discard" @click=${this.handleHTMLSourceDiscard}>Discard</button>
-                <button type="button" class="html-source-action apply" @click=${this.handleHTMLSourceApply}>Apply</button>
+                <button type="button" class="html-source-action discard" @click=${this.handleHTMLSourceDiscard}>${t("Discard")}</button>
+                <button type="button" class="html-source-action apply" @click=${this.handleHTMLSourceApply}>${t("Apply")}</button>
               ` : ""}
-              <button type="button" class="html-source-close" aria-label="Close HTML" title="Close HTML"
+              <button type="button" class="html-source-close" aria-label=${t("Close HTML")} title=${t("Close HTML")}
                 ?disabled=${this.htmlPending} @click=${() => void this.setHTMLMode(false)}>${ribbonIcon("Reject")}</button>
             </header>
             <div class="html-source-field">
               <pre class="html-source-highlight" aria-hidden="true">${cache(this.htmlSource ? html`${this.renderHTMLSourceHighlight()}` : nothing)}${"\n"}</pre>
               <textarea
                 class="html-source-input"
-                aria-label="Selected HTML"
+                aria-label=${t("Selected HTML")}
                 .value=${this.htmlSource}
                 spellcheck="false"
                 @input=${this.handleHTMLSourceInput}
@@ -8426,7 +8433,7 @@ export class DomEditor extends LitElement {
         : await this.execute({type: "selectLinkKind", kind, toggle: mode === "toggle"})
       this.dismissEditorMenus()
       this.linkKeyboardError = ""
-      if(!changed && kind === "attachment" && mode !== "remove") throw new Error("Place the caret or select text within one paragraph to attach a file.")
+      if(!changed && kind === "attachment" && mode !== "remove") throw new Error(t("Place the caret or select text within one paragraph to attach a file."))
       if(changed && kind !== "popup" && mode !== "remove" && this.hasLinkKeyboard) await this.focusLinkKeyboard()
       else this.focusEditor()
     }
@@ -9830,7 +9837,7 @@ export class DomEditor extends LitElement {
     })
     this.layoutResizeObserver.observe(this)
     this.recentDocumentsReady = this.restoreRecentDocuments()
-    this.lang = "en"
+    this.lang = language()
     this.localPackageManager.autoReload = this.settings.autoReloadPackages
     this.updateMotionPreference()
     this.updateCloudExpiry()
@@ -10177,12 +10184,19 @@ export class DomEditor extends LitElement {
   }
 
   render() {
+    const keyboardKind = this.linkKeyboardKind
+    const showLinkKeyboard = t({
+      link: "Show link keyboard",
+      "cross-reference": "Show cross reference keyboard",
+      citation: "Show citation keyboard",
+      attachment: "Show attachment keyboard",
+    }[keyboardKind])
     const documentLoading = (this.documentLoading || this.linkedDocumentLoading) && !this.linkedSignIn
     const recentDocumentsDependencies = [this.recentDocuments, this.accessibleRecentDocumentIds,
       this.savedDocuments, this.backendClient, this.backendClient?.session]
     return html`
       <dialog class="fullscreen-scope" open role=${this.fullscreenEditing ? "dialog" : "presentation"}
-        aria-label=${this.fullscreenEditing ? "WebWriter fullscreen editor" : nothing} @cancel=${(event: Event) => {
+        aria-label=${this.fullscreenEditing ? t("WebWriter fullscreen editor") : nothing} @cancel=${(event: Event) => {
           if(this.fullscreenEditing) {
             event.preventDefault()
             void this.ownerDocument.exitFullscreen()
@@ -10192,19 +10206,19 @@ export class DomEditor extends LitElement {
       <header class="app-bar">
         <div class="ribbon-header">
           ${this.sizeWarningDismissed ? "" : html`<div class="size-warning environment-warning" role="alert">
-            <button type="button" aria-label="Dismiss size warning" title="Dismiss" @click=${() => {this.sizeWarningDismissed = true}}>×</button>
-            <span>WebWriter may not work correctly at this size.</span>
+            <button type="button" aria-label=${t("Dismiss size warning")} title=${t("Dismiss")} @click=${() => {this.sizeWarningDismissed = true}}>×</button>
+            <span>${t("WebWriter may not work correctly at this size.")}</span>
           </div>`}
           ${!this.safariWarningDismissed && isOutdatedSafari(this.ownerDocument.defaultView?.navigator.userAgent ?? "") ? html`<div class="safari-warning environment-warning" role="status">
-            <button type="button" aria-label="Dismiss Safari warning" title="Dismiss" @click=${() => {this.safariWarningDismissed = true}}>×</button>
-            <span>WebWriter may not work correctly in this outdated version of Safari. Please update to Safari 26 or later.</span>
+            <button type="button" aria-label=${t("Dismiss Safari warning")} title=${t("Dismiss")} @click=${() => {this.safariWarningDismissed = true}}>×</button>
+            <span>${t("WebWriter may not work correctly in this outdated version of Safari. Please update to Safari 26 or later.")}</span>
           </div>` : nothing}
           ${this.replaySizeWarning ? html`<div class="replay-size-warning" role="status">
-            <span>This replay is larger than 256 MiB. Playback may be slow on this device.</span>
-            <button type="button" aria-label="Dismiss replay size warning" title="Dismiss" @click=${() => {this.replaySizeWarning = false}}>×</button>
+            <span>${t("This replay is larger than 256 MiB. Playback may be slow on this device.")}</span>
+            <button type="button" aria-label=${t("Dismiss replay size warning")} title=${t("Dismiss")} @click=${() => {this.replaySizeWarning = false}}>×</button>
           </div>` : nothing}
           ${this.liveSessionActive && this.liveSessionRole === "host" && !this.replayActive && this.liveRecoveryFailed ? html`<div class="replay-recovery-notice" role="status">
-            <span>Local recovery is unavailable; session activity is not currently being saved for recovery.</span>
+            <span>${t("Local recovery is unavailable; session activity is not currently being saved for recovery.")}</span>
           </div>` : nothing}
         <app-ribbon
           ${bindEditingUI(this.editingUIProperties, this.editingUIListeners)}
@@ -10224,7 +10238,7 @@ export class DomEditor extends LitElement {
           .collaborationStatus=${this.collaborationStatus}
           .collaborationError=${this.collaborationError}
           .packages=${this.packages}
-          .interfaceLanguage=${this.lang}
+          .interfaceLanguage=${language()}
           .documentLanguage=${this.documentLanguage}
           .localPackages=${this.localPackages}
           .installedPackages=${this.installedPackages}
@@ -10350,16 +10364,16 @@ export class DomEditor extends LitElement {
           <guided-tour .anchor=${this.guidedTourAnchor} .packages=${[...this.installedPackages, ...this.packages].filter((pkg, index, list) => list.findIndex(item => item.name === pkg.name) === index)} @tour-dismiss=${this.dismissGuidedTour}></guided-tour>
         ` : nothing}
         ${documentLoading ? html`
-          <div class="document-loading" role="status" aria-label="Loading document">
+          <div class="document-loading" role="status" aria-label=${t("Loading document")}>
             <div class="document-loading-spinner" aria-hidden="true"></div>
           </div>
         ` : ""}
         ${this.linkedSignIn ? html`
           <div class="linked-sign-in" role="alertdialog" aria-labelledby="linked-sign-in-text">
-            <span id="linked-sign-in-text">Sign in to ${this.linkedSignIn.host} to open this document. WebWriter never sees your password.</span>
+            <span id="linked-sign-in-text">${t("Sign in to {host} to open this document. WebWriter never sees your password.", {host: this.linkedSignIn.host})}</span>
             <span class="linked-sign-in-actions">
-              <button type="button" ?disabled=${this.linkedSignInBusy} @click=${this.acceptLinkedSignIn}>${this.linkedSignInBusy ? "Signing in…" : "Sign in"}</button>
-              <button type="button" @click=${this.declineLinkedSignIn}>Cancel</button>
+              <button type="button" ?disabled=${this.linkedSignInBusy} @click=${this.acceptLinkedSignIn}>${this.linkedSignInBusy ? t("Signing in…") : t("Sign in")}</button>
+              <button type="button" @click=${this.declineLinkedSignIn}>${t("Cancel")}</button>
             </span>
             ${this.linkedSignInMessage ? html`<span class="linked-sign-in-message" role="alert">${this.linkedSignInMessage}</span>` : ""}
           </div>
@@ -10367,7 +10381,7 @@ export class DomEditor extends LitElement {
         ${this.fileError || this.documentRecoveryError ? html`
           <div class="file-error" role="alert">
             <span>${this.fileError || this.documentRecoveryError}</span>
-            <button type="button" @click=${() => { if(this.fileError) this.fileError = ""; else this.documentRecoveryError = "" }}>Dismiss</button>
+            <button type="button" @click=${() => { if(this.fileError) this.fileError = ""; else this.documentRecoveryError = "" }}>${t("Dismiss")}</button>
           </div>
         ` : ""}
         ${this.previewActive && !this.previewFramePending ? html`
@@ -10375,7 +10389,7 @@ export class DomEditor extends LitElement {
             class="preview-frame"
             allow="camera; microphone; display-capture; geolocation; clipboard-read; clipboard-write; accelerometer; gyroscope; magnetometer"
             allowfullscreen
-            title=${this.replayActive ? "Session replay" : this.liveSessionActive ? "Live document preview" : "Document preview"}
+            title=${this.replayActive ? t("Session replay") : this.liveSessionActive ? t("Live document preview") : t("Document preview")}
             sandbox="allow-scripts allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"
             referrerpolicy="no-referrer"
             src=${import.meta.env.MODE === "test" ? nothing : this.frameShellURL("preview", this.previewFrameRevision)}
@@ -10387,7 +10401,7 @@ export class DomEditor extends LitElement {
           class=${`editor-frame${documentLoading || this.documentFramePending ? " loading" : ""}${this.documentRootHovered ? " root-hovered" : ""}${this.documentRootSelected ? " root-selected" : ""}`}
           allow="camera; microphone; display-capture"
           allowfullscreen
-          title="DOM editor"
+          title=${t("DOM editor")}
           sandbox="allow-scripts allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox"
           referrerpolicy="no-referrer"
           src=${import.meta.env.MODE === "test" ? nothing : this.frameShellURL("editor", this.frameRevision)}
@@ -10411,14 +10425,14 @@ export class DomEditor extends LitElement {
           ></live-session-overlay>
         ` : ""}
         ${this.hasTextKeyboard ? this.textKeyboardDisplay !== "open" || this.nativeTextKeyboard ? html`
-          <button class="math-keyboard-open" type="button" aria-label="Show text keyboard" title="Show text keyboard"
+          <button class="math-keyboard-open" type="button" aria-label=${t("Show text keyboard")} title=${t("Show text keyboard")}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => {
               this.textKeyboardDisplay = "open"
               if(this.nativeTextKeyboard) this.setNativeTextKeyboard(false)
               else this.focusEditor()
             }}>${ribbonIcon("Shortcuts")}</button>` : html`
-          <section class="text-keyboard-area" aria-label="Text input">
+          <section class="text-keyboard-area" aria-label=${t("Text input")}>
             <dom-editor-text-keyboard .deviceKeyboardAvailable=${supportsTouchKeyboard(window)} @text-keyboard-command=${this.handleTextKeyboardCommand}
               @text-keyboard-native=${() => this.setNativeTextKeyboard(true)}
               @text-keyboard-close=${() => { this.textKeyboardDisplay = "closed"; this.focusEditor() }}>
@@ -10426,10 +10440,10 @@ export class DomEditor extends LitElement {
           </section>` : nothing}
         ${this.graphicSelection?.capture && !this.previewActive && !this.liveSessionActive ? html`
           ${this.shapeKeyboardHidden ? html`<button class="math-keyboard-open" type="button"
-            title="Show shape keyboard" aria-label="Show shape keyboard"
+            title=${t("Show shape keyboard")} aria-label=${t("Show shape keyboard")}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => { this.shapeKeyboardHidden = false; this.focusEditor() }}>${ribbonIcon("Graphic")}</button>` : nothing}
-          <section class="shape-keyboard-area" aria-label="Shape input" ?hidden=${this.shapeKeyboardHidden}>
+          <section class="shape-keyboard-area" aria-label=${t("Shape input")} ?hidden=${this.shapeKeyboardHidden}>
             <dom-editor-shape-keyboard .paint=${this.shapePaint} .mode=${this.graphicSelection.mode ?? "select"}
               .insertionDisabled=${this.svgText}
               @shape-keyboard-command=${this.handleShapeKeyboardCommand}
@@ -10443,12 +10457,12 @@ export class DomEditor extends LitElement {
         ` : nothing}
         ${this.hasLinkKeyboard && !this.previewActive && !this.liveSessionActive ? html`
           ${this.linkKeyboardHidden ? html`<button class="math-keyboard-open" type="button"
-            title=${`Show ${linkKindOptions[this.linkKeyboardKind].label.toLowerCase()} keyboard`}
-            aria-label=${`Show ${linkKindOptions[this.linkKeyboardKind].label.toLowerCase()} keyboard`}
+            title=${showLinkKeyboard}
+            aria-label=${showLinkKeyboard}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
-            @click=${() => { void this.focusLinkKeyboard() }}>${ribbonIcon(linkKindOptions[this.linkKeyboardKind].icon)}</button>` : nothing}
+            @click=${() => { void this.focusLinkKeyboard() }}>${ribbonIcon(linkKindOptions[keyboardKind].icon)}</button>` : nothing}
           <section class=${`link-keyboard-area${this.attachmentSelection ? " attachment-keyboard-area" : ""}`}
-            aria-label=${`${linkKindOptions[this.linkKeyboardKind].label} input`} ?hidden=${this.linkKeyboardHidden}>
+            aria-label=${t("{label} input", {label: t(linkKindOptions[keyboardKind].label)})} ?hidden=${this.linkKeyboardHidden}>
             <dom-editor-link-keyboard .state=${this.linkSelection} .error=${this.linkKeyboardError}
               .attachment=${this.attachmentSelection} .attachmentBusy=${this.attachmentBusy}
               @link-keyboard-command=${this.handleLinkKeyboardCommand}
@@ -10459,13 +10473,13 @@ export class DomEditor extends LitElement {
           </section>
         ` : nothing}
         ${this.isMathEditing && this.mathKeyboardHidden && !this.previewActive && !this.liveSessionActive ? html`
-          <button class="math-keyboard-open" type="button" title="Show formula keyboard" aria-label="Show formula keyboard"
+          <button class="math-keyboard-open" type="button" title=${t("Show formula keyboard")} aria-label=${t("Show formula keyboard")}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => { this.mathKeyboardHidden = false; this.focusEditor() }}
           >${ribbonIcon("Shortcuts")}</button>
         ` : ""}
         ${this.isMathEditing && !this.mathKeyboardHidden && !this.previewActive && !this.liveSessionActive ? html`
-          <section class="math-keyboard-area" aria-label="Formula input">
+          <section class="math-keyboard-area" aria-label=${t("Formula input")}>
             <dom-editor-math-keyboard
               .display=${this.mathSelection!.display}
               @math-keyboard-command=${this.handleMathKeyboardCommand}
@@ -10540,19 +10554,19 @@ export class DomEditor extends LitElement {
         <div class="document-layouts-panel" ?inert=${this.documentLayoutsDismissed} aria-hidden=${String(this.documentLayoutsDismissed)}>
           <div class="document-layouts-clip">
             ${when(!this.documentLayoutsDismissed && !documentLoading, () => guard([
-              this.documentLayout, this.historyState.preview, this.htmlPending, this.fileOperationActive,
+              this.documentLayout, this.historyState.preview, this.htmlPending, this.fileOperationActive, siteLanguageRevision(),
               this.documentLayoutError, this.documentThemeSignature, ...recentDocumentsDependencies,
             ], () => html`<section class="document-layouts-bar" aria-labelledby="document-layouts-title">
               <div class="document-layouts-heading">
-                <div class="document-layouts-main-heading"><h2 id="document-layouts-title">Layouts<span class="document-layouts-combined-title"> &amp; Recently opened</span></h2>
+                <div class="document-layouts-main-heading"><h2 id="document-layouts-title"><span class="document-layouts-main-title">${t("Layouts")}</span><span class="document-layouts-combined-title">${t("Layouts & Recently opened")}</span></h2>
                   <document-theme-presets select-only .themeStyles=${this.documentThemeStyles} ?disabled=${this.fileOperationActive || this.htmlPending || this.historyState.preview !== null}
                     @document-theme-customize=${() => void this.openDocumentThemeOptions()}
                     @document-theme-apply=${(event: CustomEvent<{styles: Record<string, ElementStyleMutation>}>) => {
                       void this.execute({type: "setDocumentThemeStyles", styles: event.detail.styles})
                         .then(() => this.refreshElementStyleState()).catch(() => this.refreshElementStyleState())
                     }}></document-theme-presets></div>
-                <h2 id="recent-documents-title" class="recent-documents-title"><span class="recent-documents-full-title">Recently opened</span><span class="recent-documents-short-title">Recent</span></h2>
-                <button class="document-layouts-close" type="button" aria-label="Hide layouts" title="Hide layouts"
+                <h2 id="recent-documents-title" class="recent-documents-title"><span class="recent-documents-full-title">${t("Recently opened")}</span><span class="recent-documents-short-title">${t("Recent")}</span></h2>
+                <button class="document-layouts-close" type="button" aria-label=${t("Hide layouts")} title=${t("Hide layouts")}
                   @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
                   @mousedown=${(event: MouseEvent) => { if(event.button === 0) event.preventDefault() }}
                   @click=${async () => {
@@ -10564,7 +10578,7 @@ export class DomEditor extends LitElement {
                 >×</button>
               </div>
               <div class="document-layouts-options">
-                <div class="document-layout-cards" role="group" aria-label="Layouts">
+                <div class="document-layout-cards" role="group" aria-label=${t("Layouts")}>
                   ${documentLayoutModes.map(mode => renderDocumentLayoutCard(mode, this.documentLayout,
                     this.historyState.preview !== null || this.htmlPending,
                     selected => this.handleDocumentLayoutChange(new CustomEvent("document-layout-change", {detail: {mode: selected}})),
@@ -10572,11 +10586,11 @@ export class DomEditor extends LitElement {
                 </div>
                 <nav class="document-layouts-documents" aria-labelledby="recent-documents-title">
                   ${this.visibleRecentDocuments.length ? html`<ul>${this.visibleRecentDocuments.map(document => html`<li>
-                    <button class="document-layout-document" type="button" aria-label=${`Open ${document.title}`} title=${document.title}
+                    <button class="document-layout-document" type="button" aria-label=${t("Open {title}", {title: document.title})} title=${document.title}
                       ?disabled=${this.fileOperationActive || this.htmlPending || this.historyState.preview !== null}
                       @click=${() => this.openRecentDocument(document.id)}
                     >${ribbonIcon("Document")}<span>${document.title}</span></button>
-                  </li>`)}</ul>` : html`<p>No recently opened documents</p>`}
+                  </li>`)}</ul>` : html`<p>${t("No recently opened documents")}</p>`}
                 </nav>
               </div>
               ${this.documentLayoutError ? html`<p class="document-layout-error" role="alert">${this.documentLayoutError}</p>` : ""}

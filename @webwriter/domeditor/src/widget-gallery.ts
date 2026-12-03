@@ -1,8 +1,24 @@
-import {sanitizePackageSnippet, type PackageMember, type WebWriterPackage} from "./packages"
+import {localizedText, sanitizePackageSnippet, type PackageMember, type WebWriterPackage} from "./packages"
 import {defaultDocumentTheme} from "./document-themes"
 import {packageKeywordPresentations, type PackageKeywordPresentation} from "./package-keywords"
+import {languageDirection, supportedLanguage} from "./site-locales"
 
 export type GalleryWidget = {pkg: WebWriterPackage, member: PackageMember}
+
+/** Use the publisher's localized metadata already present in the registry result. */
+export function galleryPackageLabels(pkg: WebWriterPackage, locale: string): WebWriterPackage {
+  const config = pkg.editingConfig?.["."]
+  return {
+    ...pkg,
+    label: localizedText(config?.label, locale) ?? pkg.label,
+    description: localizedText(config?.description, locale) ?? pkg.manifest?.description ?? pkg.description,
+    members: pkg.members.map(member => ({
+      ...member,
+      label: localizedText(member.editingConfig?.label, locale) ?? member.label,
+      description: localizedText(member.editingConfig?.description, locale) ?? member.description,
+    })),
+  }
+}
 
 type GalleryTagFilter = Pick<PackageKeywordPresentation, "kind" | "label" | "icon"> & {keyword: string, packages: Set<string>}
 
@@ -58,10 +74,12 @@ export function galleryExample(html: string, {pkg, member}: GalleryWidget): stri
 }
 
 /** Detached demo content, with ordinary learner interaction and no editing mode. */
-export function galleryDocument(html: string, title: string): Document {
+export function galleryDocument(html: string, title: string, locale = document.documentElement.lang || "en"): Document {
   const source = new DOMParser().parseFromString(sanitizePackageSnippet(html), "text/html")
   source.title = title
-  source.documentElement.lang = document.documentElement.lang || "en"
+  source.documentElement.lang = locale
+  const supported = supportedLanguage(locale)
+  if(supported) source.documentElement.dir = languageDirection(supported)
   source.querySelectorAll("[contenteditable]").forEach(element => element.removeAttribute("contenteditable"))
   source.body.contentEditable = "false"
   source.designMode = "off"

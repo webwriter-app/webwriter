@@ -1,9 +1,11 @@
 import {LitElement, css, html} from "lit"
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import {popupAnchorCSS} from "./popup-position"
+import {t, SiteLanguageController} from "../site-language"
 
 /** Shared responsive-float explanation, rendered only in editor UI. */
 export class FloatInfo extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {badge: {type: Boolean}, open: {state: true}, placement: {reflect: true}, side: {}}
   static styles = css`
     :host {display: inline-flex; align-items: center; font: 600 10px/1 system-ui;}
@@ -67,10 +69,10 @@ export class FloatInfo extends LitElement {
   }
 
   render() {
-    return html`<span class="info" ?hidden=${!this.badge} tabindex="0" aria-label="Float placement information" aria-describedby="float-explanation"
+    return html`<span class="info" ?hidden=${!this.badge} tabindex="0" aria-label=${t("Float placement information")} aria-describedby="float-explanation"
       @mouseenter=${() => this.show()} @mouseleave=${() => {if(!this.pinned) this.hide()}}
       @focus=${() => this.show()} @blur=${() => {if(!this.pinned) this.hide()}}>i</span>
-      <span id="float-explanation" class="popup" role="tooltip" popover="manual" ?hidden=${!this.open}>Element will be placed ${this.side} on wider screens.</span>`
+      <span id="float-explanation" class="popup" role="tooltip" popover="manual" ?hidden=${!this.open}>${this.side === "left" ? t("Element will be placed left on wider screens.") : t("Element will be placed right on wider screens.")}</span>`
   }
 }
 if(!customElements.get("float-info")) customElements.define("float-info", FloatInfo)

@@ -4,11 +4,35 @@ import "./breadcrumb"
 import type {DomEditorBreadcrumb} from "./breadcrumb"
 import "./ribbon-menu"
 import type {RibbonMenu} from "./ribbon-menu"
+import {loadInterfaceTranslations, setLanguage} from "../site-language"
 import {getElementPresentation} from "../element-names"
 
 afterEach(() => {
   document.querySelectorAll("dom-editor-breadcrumb").forEach(element => element.remove())
+  setLanguage("en-US", false)
   vi.unstubAllGlobals()
+})
+
+it("updates the breadcrumb and open outline while preserving authored paths and widget names", async () => {
+  const breadcrumb = document.createElement("dom-editor-breadcrumb") as DomEditorBreadcrumb
+  const root = {path: [], ...getElementPresentation("body")}
+  const paragraph = {path: [0], ...getElementPresentation("p")}
+  const widget = {path: [1], name: "Paragraph", icon: "Packages", literalName: true}
+  breadcrumb.path = [root, paragraph]
+  breadcrumb.tree = {...root, children: [{...paragraph, children: []}, {...widget, children: []}]}
+  document.body.append(breadcrumb)
+  await breadcrumb.updateComplete
+  breadcrumb.shadowRoot!.querySelector<HTMLButtonElement>(".separator-trigger")!.click()
+  await breadcrumb.updateComplete
+  const menu = breadcrumb.shadowRoot!.querySelector<RibbonMenu>("#document-tree")!
+
+  setLanguage("de-DE", false)
+  await loadInterfaceTranslations("de-DE")
+  await breadcrumb.updateComplete
+  await menu.updateComplete
+  expect(Array.from(breadcrumb.shadowRoot!.querySelectorAll(".item-label"), label => label.textContent)).toEqual(["Dokument", "Absatz"])
+  expect(menu.shadowRoot!.querySelector('[data-action="outline:0"] .item-label')?.textContent).toBe("Absatz")
+  expect(menu.shadowRoot!.querySelector('[data-action="outline:1"] .item-label')?.textContent).toBe("Paragraph")
 })
 
 describe("generic element icons", () => {

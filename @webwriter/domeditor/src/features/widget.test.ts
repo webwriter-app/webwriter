@@ -10,6 +10,7 @@ import {isDataBlockType, stripActiveContent} from "../active-content"
 import {isWidgetOptionsState} from "../widget-options"
 import {effectiveDistribution} from "../distribution-dom"
 import {hasPresentationState} from "../presentation-state.js"
+import {language, setLanguage} from "../site-language"
 import type {ActionDeclaration, OptionDeclaration, PermissionDeclaration} from "../../../lit/index"
 
 class OptionsWidget extends HTMLElement {
@@ -861,10 +862,12 @@ describe("widget options", () => {
   })
 
   it("describes the options and actions of the selected widget", () => {
-    document.documentElement.lang = "de"
     document.body.innerHTML = '<p>Before</p><demo-options count="3" shuffled widget-data="[1,2]" mode="b"></demo-options>'
     const widget = document.querySelector("demo-options")!
+    const originalLanguage = language()
+    setLanguage("de", false)
     const state = editor.features.widget.getOptionsState([document.body, widget])!
+    setLanguage(originalLanguage, false)
     expect(state.path).toEqual([1])
     expect(state.options).toEqual([
       {name: "count", type: "number", label: "Anzahl", attribute: "count", value: 3, min: 0},
@@ -876,7 +879,6 @@ describe("widget options", () => {
     ])
     expect(state.actions).toEqual([{name: "reset", label: "Reset"}])
     expect(editor.features.widget.getOptionsState([document.body, document.querySelector("p")!])).toBeNull()
-    document.documentElement.removeAttribute("lang")
   })
 
   it("writes options to their reflected attributes", () => {

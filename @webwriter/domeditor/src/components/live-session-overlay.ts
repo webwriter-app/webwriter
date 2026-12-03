@@ -4,6 +4,7 @@ import {keyed} from "lit/directives/keyed.js"
 import {styleMap} from "lit/directives/style-map.js"
 import {safeCssColor} from "../css-color"
 import type {LiveWidgetView} from "../widget-aggregate"
+import {t, SiteLanguageController} from "../site-language"
 
 export type LiveSessionPoint = {
   x: number
@@ -60,6 +61,7 @@ const percentage = (value: number) => `${Math.max(0, Math.min(1, Number.isFinite
  * normalized to that host, which means learner state can be rendered without
  * touching the authored DOM or retaining document nodes. */
 export class LiveSessionOverlay extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     learners: {attribute: false},
     widgets: {attribute: false},
@@ -242,8 +244,8 @@ export class LiveSessionOverlay extends LitElement {
       >
         ${widget.aggregateOptions?.length ? html`<optgroup label="Aggregated views">
           ${widget.aggregateOptions.map(option => html`<option value=${`@aggregate:${option.id}`} ?selected=${selected === `@aggregate:${option.id}`}>${option.title}</option>`)}
-        </optgroup>` : html`<option value="">Aggregate</option>`}
-        <option value="@thumbnails" ?selected=${selected === "@thumbnails"}>Thumbnail wall</option>
+        </optgroup>` : html`<option value="">${t("Aggregate")}</option>`}
+        <option value="@thumbnails" ?selected=${selected === "@thumbnails"}>${t("Thumbnail wall")}</option>
         ${widget.learners.map(learner => html`
           <option value=${learner.id} ?selected=${selected === learner.id}>${learner.name}</option>
         `)}
@@ -253,7 +255,7 @@ export class LiveSessionOverlay extends LitElement {
 
   render() {
     return html`
-      <div class="overlay" role="group" aria-label="Live learner visualization">
+      <div class="overlay" role="group" aria-label=${t("Live learner visualization")}>
         ${this.learners.map(learner => this.renderLearner(learner))}
         ${this.widgets.map(widget => this.renderWidget(widget))}
       </div>

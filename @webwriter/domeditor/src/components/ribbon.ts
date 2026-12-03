@@ -32,11 +32,12 @@ import {primaryDrawerMarkNames} from "../marks"
 import {packageKeywordPresentations} from "../package-keywords"
 import {packagePreviewCandidates} from "../package-preview"
 import type {PackageMember, WebWriterPackage} from "../packages"
-import {isCompatibleSnippet, packageAction, packageCompatibleSnippets, packageMemberAction, packageMemberCategory, packageMemberIcon, packageToggleAction, packageUpdateAction, packageUpdateKind} from "../packages"
+import {isCompatibleSnippet, packageAction, packageCompatibleSnippets, packageDisplayText, packageMemberAction, packageMemberCategory, packageMemberIcon, packageToggleAction, packageUpdateAction, packageUpdateKind} from "../packages"
 import {groupInsertablesByCategory} from "../insertion"
 import {safeCssColor} from "../css-color"
 import {ribbonIcon} from "../ribbon-icons"
 import {uiMotionDisabled} from "../utility"
+import {t, SiteLanguageController, language, siteLanguageRevision} from "../site-language"
 import "./ai-settings"
 import "./element-attribute-editor"
 import "./element-style-editor"
@@ -95,7 +96,7 @@ type QueuedAIPrompt = {prompt: string, chatId: string, messageId: string, attach
 
 type AIChat = {
   id: string
-  title: string
+  title?: string
   messages: AIChatMessage[]
   prompt?: string
   attachments?: AIAttachment[]
@@ -150,6 +151,7 @@ export function embeddedFileButtons(buttons: RibbonMenuButton[]): RibbonMenuButt
 
 /** The editor's tabbed, responsive ribbon toolbar. */
 export class AppRibbon extends EditingControls {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     ...EditingControls.properties,
     expanded: {type: Boolean, reflect: true},
@@ -1402,7 +1404,7 @@ export class AppRibbon extends EditingControls {
 
 
 
-  private aiChats: AIChat[] = [{id: "chat-1", title: "New chat", messages: []}]
+  private aiChats: AIChat[] = [{id: "chat-1", messages: []}]
 
   private activeAIChatId = "chat-1"
 
@@ -1799,9 +1801,13 @@ export class AppRibbon extends EditingControls {
   }
 
   private renderAIPromptChips(label: string, prompts: {label: string, prompt: string}[], kind: "stock" | "next") {
-    return html`<div class="ai-prompt-chips" role="group" aria-label=${label} data-kind=${kind}>
-      ${prompts.map(item => html`<button class="ai-prompt-chip" type="button" title=${item.prompt}
-        @click=${() => this.useAIPrompt(item.prompt)}>${item.label}</button>`)}
+    return html`<div class="ai-prompt-chips" role="group" aria-label=${t(label)} data-kind=${kind}>
+      ${prompts.map(item => {
+        const prompt = kind === "stock" ? t(item.prompt) : item.prompt
+        const label = kind === "stock" ? t(item.label) : item.label
+        return html`<button class="ai-prompt-chip" type="button" title=${prompt}
+          @click=${() => this.useAIPrompt(prompt)}>${label}</button>`
+      })}
     </div>`
   }
 
@@ -1959,7 +1965,7 @@ export class AppRibbon extends EditingControls {
   private submitAIPrompt(event: SubmitEvent) {
     event.preventDefault()
     if(this.aiUnavailable) return
-    const prompt = this.aiPrompt.trim() || (this.aiAttachments.length ? "Please review the attached file(s)." : "")
+    const prompt = this.aiPrompt.trim() || (this.aiAttachments.length ? t("Please review the attached file(s).") : "")
     if(!prompt) return
     if(this.aiBusy || this.pendingAIEdit) {
       const attachments = this.aiAttachments.map(attachment => ({...attachment}))
@@ -1995,9 +2001,9 @@ export class AppRibbon extends EditingControls {
 
   private startNewAIChat = () => {
     const activeChat = this.activeAIChat
-    if(activeChat?.title === "New chat" && activeChat.messages.length === 0 && !this.aiPrompt && !this.aiAttachments.length && !this.aiError) return
+    if(activeChat && !activeChat.title && activeChat.messages.length === 0 && !this.aiPrompt && !this.aiAttachments.length && !this.aiError) return
     const id = `chat-${++this.aiChatSequence}`
-    this.aiChats = [{id, title: "New chat", messages: []}, ...this.aiChats]
+    this.aiChats = [{id, messages: []}, ...this.aiChats]
     this.activeAIChatId = id
     void this.updateComplete.then(() => {
       (this.aiToolboxTarget ?? this.renderRoot).querySelector<HTMLTextAreaElement>(".ai-prompt-input")?.focus()
@@ -2543,7 +2549,7 @@ export class AppRibbon extends EditingControls {
     if(
       changed.has("activeMenu") || changed.has("expanded") || changed.has("packages") ||
       changed.has("installedPackages") || changed.has("packageSearchQuery") ||
-      changed.has("localPackages") || changed.has("historyState") ||
+      changed.has("localPackages") || changed.has("historyState") || changed.has("interfaceLanguage") ||
       changed.has("widgetConversion") && Boolean(changed.get("widgetConversion")) !== Boolean(this.widgetConversion)
     ) this.scheduleResponsiveLayout()
   }
@@ -2570,12 +2576,14 @@ export class AppRibbon extends EditingControls {
       const members = [...pkg.members.filter(member => member.insertable),
         ...compatible.filter(member => member.packageName === pkg.name && member.packageVersion === pkg.version)]
       if(!query) return [{pkg, members}]
-      const packageText = [pkg.name, pkg.label, pkg.description, ...pkg.keywords].join(" ").toLowerCase()
+      const locale = this.interfaceLanguage
+      const packageText = [pkg.name, packageDisplayText(pkg, "label", locale),
+        packageDisplayText(pkg, "description", locale), ...pkg.keywords].join(" ").toLowerCase()
       const packageMatches = words.map(word => packageText.includes(word))
       const ranked = members.map(member => {
-        const label = member.label.toLowerCase()
+        const label = packageDisplayText(pkg, "label", locale, member).toLowerCase()
         const labelWords = label.split(/[^\p{L}\p{N}]+/u)
-        const metadata = [member.exportName, member.tagName, member.description].join(" ").toLowerCase()
+        const metadata = [member.exportName, member.tagName, packageDisplayText(pkg, "description", locale, member)].join(" ").toLowerCase()
         const scores = words.map(word => label.startsWith(word) ? 4
           : labelWords.some(part => part.startsWith(word)) ? 3
           : label.includes(word) ? 2
@@ -2611,13 +2619,15 @@ export class AppRibbon extends EditingControls {
     const previewCandidates = packagePreviewCandidates(pkg, previewLocale)
     // Compare values rather than array identities: local package editing can
     // change metadata in place, and changing UI language must update labels.
-    const key = JSON.stringify([locale, preferredLocales, pkg.label, pkg.name, pkg.version, pkg.description, pkg.authors, pkg.keywords, previewCandidates])
+    const label = packageDisplayText(pkg, "label", locale)
+    const description = packageDisplayText(pkg, "description", locale)
+    const key = JSON.stringify([locale, preferredLocales, label, pkg.name, pkg.version, description, pkg.authors, pkg.keywords, previewCandidates])
     const cached = this.packageDetailsCache.get(pkg)
     if(cached?.key === key) return cached.details
     const details = {
-      heading: pkg.label,
+      heading: label,
       subheading: `${pkg.name}@${pkg.version}`,
-      description: pkg.description,
+      description,
       authors: pkg.authors,
       keywords: packageKeywordPresentations(pkg.keywords, locale, preferredLocales),
       previewCandidates,
@@ -2642,7 +2652,7 @@ export class AppRibbon extends EditingControls {
 
   private packageMemberButtons(pkg: WebWriterPackage, members: PackageMember[]): RibbonMenuButton[] {
     const primary = members[0]
-    const locale = this.documentLanguage || this.interfaceLanguage
+    const locale = this.interfaceLanguage
     const categoryOf = (member: PackageMember) => packageMemberCategory(member, locale)
     const menuMembers = members.some(categoryOf)
       ? [...pkg.members, ...members.filter(isCompatibleSnippet)]
@@ -2651,7 +2661,8 @@ export class AppRibbon extends EditingControls {
     const memberButton = (member: PackageMember): RibbonMenuButton => {
       const conversion = this.packageConversion(pkg, member)
       return {
-        label: member.label,
+        label: packageDisplayText(pkg, "label", locale, member),
+        literalLabel: true,
         action: conversion ?? packageMemberAction(member),
         insertionDisabled: !conversion && this.packageInsertionDisabled(member),
         dragHTML: this.packageDragHTML(pkg, member),
@@ -2659,10 +2670,11 @@ export class AppRibbon extends EditingControls {
         iconUrl: packageMemberIcon(pkg, member),
       }
     }
-    return groupInsertablesByCategory(menuMembers, categoryOf).map(entry => "item" in entry
+    return groupInsertablesByCategory(menuMembers, member => packageMemberCategory(member, "en") ?? categoryOf(member)).map(entry => "item" in entry
       ? memberButton(entry.item)
       : {
-        label: entry.category,
+        label: categoryOf(entry.items[0]) ?? entry.category,
+        literalLabel: true,
         action: `package-category:${entry.category}`,
         icon: "Packages",
         iconUrl: packageMemberIcon(pkg, entry.items[0]),
@@ -2680,7 +2692,7 @@ export class AppRibbon extends EditingControls {
     return {
       installed, busy, conversion,
       insertionDisabled: installed && !busy && !conversion && this.packageInsertionDisabled(members[0]),
-      label: match?.label ?? pkg.label,
+      label: packageDisplayText(pkg, "label", this.interfaceLanguage, match),
       iconUrl: pkg.iconUrl,
       action: conversion ?? (installed && !busy && matchAction ? matchAction : packageAction(pkg)),
       dragAction: conversion ? undefined : matchAction,
@@ -2694,7 +2706,7 @@ export class AppRibbon extends EditingControls {
     const installed = this.installedPackages.find(candidate => candidate.name === pkg.name)
     const latest = this.packages.find(candidate => candidate.name === pkg.name)
     if(installed && latest && packageUpdateKind(installed.version, latest.version)) {
-      return {action: packageUpdateAction(pkg), label: `Update ${pkg.label} to ${latest.version}`}
+      return {action: packageUpdateAction(pkg), label: t("Update {name} to {version}", {name: packageDisplayText(pkg, "label", this.interfaceLanguage), version: latest.version})}
     }
   }
 
@@ -2706,6 +2718,7 @@ export class AppRibbon extends EditingControls {
       <ribbon-button
         slot=${slot}
         variant="package"
+        .literalLabel=${true}
         ?developer-package=${this.isDeveloperPackage(pkg)}
         label=${label}
         icon="Packages"
@@ -2715,7 +2728,7 @@ export class AppRibbon extends EditingControls {
         .dragHTML=${dragHTML}
         .submenu=${submenu}
         .corner=${management && installed ? "close" : ""}
-        .cornerLabel=${installed ? `Remove ${pkg.label}` : `Add ${pkg.label}`}
+        .cornerLabel=${t(installed ? "Remove {name}" : "Add {name}", {name: packageDisplayText(pkg, "label", this.interfaceLanguage)})}
         .cornerAction=${management && installed ? packageToggleAction(pkg) : ""}
         .packageUpdate=${management ? this.packageUpdate(pkg) : undefined}
         .details=${this.packageDetails(pkg)}
@@ -2800,7 +2813,7 @@ export class AppRibbon extends EditingControls {
         ${this.renderUserSnippetButton()}
         ${visiblePackages.map(pkg => this.renderPackageButton(pkg))}
         ${overflowPackages.map(pkg => this.renderPackageButton(pkg, "more"))}
-        ${!this.packagesLoading && !displayPackages.length ? html`<span class="package-status">No packages</span>` : ""}
+        ${!this.packagesLoading && !displayPackages.length ? html`<span class="package-status">${t("No packages")}</span>` : ""}
       </ribbon-drawer>
     `
   }
@@ -2808,6 +2821,7 @@ export class AppRibbon extends EditingControls {
   private get userSnippetButtons(): RibbonMenuButton[] {
     return [{label: "Add snippet", action: "pin-snippet", icon: "Plus"}, ...this.userSnippets.map(snippet => ({
       label: snippet.label,
+      literalLabel: true,
       action: `user-snippet:${snippet.id}`,
       insertionDisabled: this.unavailableInsertions.has(`user-snippet:${snippet.id}`),
       dragHTML: snippet.html,
@@ -2820,7 +2834,7 @@ export class AppRibbon extends EditingControls {
   private get userSnippetGroups(): RibbonMenuGroup[] {
     return [{label: "Snippets", buttons: this.userSnippetButtons}, ...(!this.userSnippets.length ? [{
       label: "Empty snippets",
-      content: html`<div class="snippet-empty-hint">Select something and click to store it here as a snippet to use later</div>`,
+      content: html`<div class="snippet-empty-hint">${t("Select something and click to store it here as a snippet to use later")}</div>`,
       buttons: [],
     }] : [])]
   }
@@ -2829,10 +2843,11 @@ export class AppRibbon extends EditingControls {
     return html`
       <ribbon-button
         variant="package"
-        label="Snippets"
+        label=${t("Snippets")}
+        action="Snippets"
         icon="FileHorizontal"
         icon-action="pin-snippet"
-        icon-action-label="Add snippet"
+        icon-action-label=${t("Add snippet")}
         hover-icon="Plus"
         dropdown-on-click
         dropdown-compact
@@ -2867,10 +2882,10 @@ export class AppRibbon extends EditingControls {
       <div
         class="table-size-picker"
         role="group"
-        aria-label="Table size"
+        aria-label=${t("Table size")}
         @pointerleave=${() => this.setTableGridSize(2, 2)}
       >
-        <span class="table-size-label">${this.tableGridColumns} × ${this.tableGridRows} table</span>
+        <span class="table-size-label">${this.tableGridColumns} × ${this.tableGridRows} ${t("table")}</span>
         <div class="table-size-grid">
           ${Array.from({length: size * size}, (_, index) => {
             const row = Math.floor(index / size) + 1
@@ -2879,7 +2894,7 @@ export class AppRibbon extends EditingControls {
               <button
                 class="table-size-cell"
                 type="button"
-                aria-label=${`Insert ${column} by ${row} table`}
+                aria-label=${t("Insert {columns} by {rows} table", {columns: column, rows: row})}
                 title=${`${column} × ${row}`}
                 ?disabled=${disabled}
                 ?data-selected=${!disabled && row <= this.tableGridRows && column <= this.tableGridColumns}
@@ -3028,8 +3043,8 @@ export class AppRibbon extends EditingControls {
           <span class="file-name-field">
             <input
               class="file-name"
-              aria-label="File name"
-              placeholder="Unnamed File"
+              aria-label=${t("File name")}
+              placeholder=${t("Unnamed File")}
               ?readonly=${this.embedded}
               .value=${this.fileName}
               @input=${this.handleFileNameInput}
@@ -3037,7 +3052,7 @@ export class AppRibbon extends EditingControls {
           </span>
           ${this.embedded ? nothing : html`<span class="storage-location">
             <span class="storage-location-icon" aria-hidden="true">${ribbonIcon(selectedStorageLocation.icon)}</span>
-            <span>${selectedStorageLocation.label}</span>
+            <span>${activeService ? selectedStorageLocation.label : t("Local")}</span>
           </span>`}
         </div>
         ${this.fileButtonsForStorage(drawer.buttons).map(button => {
@@ -3058,7 +3073,7 @@ export class AppRibbon extends EditingControls {
 
   private get recentDocumentButtons(): RibbonMenuButton[] {
     return this.recentDocuments.length ? this.recentDocuments.slice(0, 10).map(document => ({
-      label: document.title, action: `recent-document:${encodeURIComponent(document.id)}`, icon: "Document",
+      label: document.title, literalLabel: true, action: `recent-document:${encodeURIComponent(document.id)}`, icon: "Document",
     })) : [{label: "No recently opened documents", disabled: true}]
   }
 
@@ -3194,10 +3209,10 @@ export class AppRibbon extends EditingControls {
       const {pkg} = result
       const {installed, label, iconUrl, action, dragAction, dragHTML, submenu, insertionDisabled} = this.packageButton(result)
       return {
-        label, italic: this.isDeveloperPackage(pkg), icon: "Packages", iconUrl,
+        label, literalLabel: true, italic: this.isDeveloperPackage(pkg), icon: "Packages", iconUrl,
         action, dragAction, dragHTML, submenu, insertionDisabled,
         removeAction: installed ? packageToggleAction(pkg) : undefined,
-        removeLabel: `Remove ${pkg.label}`,
+        removeLabel: t("Remove {name}", {name: packageDisplayText(pkg, "label", this.interfaceLanguage)}),
         packageUpdate: this.packageUpdate(pkg),
       }
     }))
@@ -3206,7 +3221,7 @@ export class AppRibbon extends EditingControls {
       {label: "Insert", icon: "Paragraph", menuOnly: true, hoverSubmenus: true, submenu: this.markElementConversions(insert)},
       ...this.widgetConversionGroups.map(({label, icon, buttons}) => ({label, icon, menuOnly: true, submenu: buttons})),
       {label: "Packages", icon: "Packages", menuOnly: true, hoverSubmenus: true, submenuGroups: [{label: "Packages", buttons: packages,
-        content: !this.packagesLoading && !results.length ? html`<span>No packages</span>` : undefined}],
+        content: !this.packagesLoading && !results.length ? html`<span>${t("No packages")}</span>` : undefined}],
         submenuHeader: html`<package-search .query=${this.packageSearchQuery} .loading=${this.packagesLoading || this.localPackagesLoading} .localLoading=${this.localPackagesLoading}
           .error=${this.localPackageError || this.packageError} @package-search-change=${this.handlePackageSearch}></package-search>`},
     ]}]
@@ -3253,26 +3268,26 @@ export class AppRibbon extends EditingControls {
     const record = this.recoveredReplay
     if(!this.previewActive || !this.expanded || !record) return nothing
     return html`
-        <aside class="recovery-popover" popover="manual" role="status" aria-label="Recovered session recording"
+        <aside class="recovery-popover" popover="manual" role="status" aria-label=${t("Recovered session recording")}
           @keydown=${(event: KeyboardEvent) => {
             if(event.key === "Escape" && !this.recoveryBusy) {
               event.preventDefault(); event.stopPropagation()
               this.dispatchEvent(new CustomEvent("discard-recovered-replay", {detail: {id: record.id}, bubbles: true, composed: true}))
             }
           }}>
-          <div class="recovery-popover-header"><strong>Recovered recording</strong>
-            <button class="recovery-close" type="button" aria-label="Close notification and delete recovered recording" title="Delete recovered recording"
+          <div class="recovery-popover-header"><strong>${t("Recovered recording")}</strong>
+            <button class="recovery-close" type="button" aria-label=${t("Close notification and delete recovered recording")} title=${t("Delete recovered recording")}
               ?disabled=${this.recoveryBusy}
               @click=${() => this.dispatchEvent(new CustomEvent("discard-recovered-replay", {detail: {id: record.id}, bubbles: true, composed: true}))}>×</button>
           </div>
-          <p>${record.title || "Untitled session"} · ${new Date(record.startedAt).toLocaleString()}
+          <p>${record.title || t("Untitled session")} · ${new Date(record.startedAt).toLocaleString()}
             ${this.recoveredReplayCount > 1 ? ` · ${this.recoveredReplayCount - 1} more available` : ""}<br>
-            ${this.restoredRecoveryId === record.id ? "Recording restored. " : ""}Closing deletes this recording from this device.</p>
+            ${this.restoredRecoveryId === record.id ? t("Recording restored. ") : ""}${t("Closing deletes this recording from this device.")}</p>
           <button class="recovery-restore" type="button"
             ?disabled=${this.recoveryBusy || this.restoredRecoveryId === record.id || this.liveSessionActive && !this.replayActive || record.locked}
-            title=${this.liveSessionActive && !this.replayActive ? "Stop the live session to restore a recording" : record.locked ? "This session is still active" : "Restore recording"}
+            title=${this.liveSessionActive && !this.replayActive ? t("Stop the live session to restore a recording") : record.locked ? t("This session is still active") : t("Restore recording")}
             @click=${() => this.dispatchEvent(new CustomEvent("restore-recovered-replay", {detail: {id: record.id}, bubbles: true, composed: true}))}>
-            ${this.recoveryBusy ? "Working…" : this.restoredRecoveryId === record.id ? "Restored" : "Restore"}
+            ${this.recoveryBusy ? t("Working…") : this.restoredRecoveryId === record.id ? t("Restored") : t("Restore")}
           </button>
         </aside>`
   }
@@ -3293,7 +3308,7 @@ export class AppRibbon extends EditingControls {
       </header>
       ${listFirst ? [list, detail] : [detail, list]}
       <footer>
-        <button type="button" autofocus @click=${cancel}>Cancel</button>
+        <button type="button" autofocus @click=${cancel}>${t("Cancel")}</button>
         <button class="primary" type="button" @click=${() => this.finishConfirmation(id, true)}>${confirmLabel}</button>
       </footer>
     </dialog>`
@@ -3304,31 +3319,31 @@ export class AppRibbon extends EditingControls {
       ${this.renderRecoveryNotice()}
       <dialog id="lrs-dialog" class="document-dialog confirmation-dialog" aria-labelledby="lrs-dialog-title"
         @close=${(event: Event) => (event.currentTarget as HTMLDialogElement).querySelector<HTMLFormElement>("form")?.reset()}>
-        <header><h2 id="lrs-dialog-title">Connect analytics store</h2>
-          <button class="dialog-close" type="button" aria-label="Close analytics store" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>${ribbonIcon("Reject")}</button>
+        <header><h2 id="lrs-dialog-title">${t("Connect analytics store")}</h2>
+          <button class="dialog-close" type="button" aria-label=${t("Close analytics store")} @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>${ribbonIcon("Reject")}</button>
         </header>
         ${this.replayActive && this.replayLrsStatus ? html`
           <p role="status">${this.replayLrsStatus.message || (this.replayLrsStatus.state === "done"
             ? `Delivery complete: ${this.replayLrsStatus.confirmed} statements confirmed.`
             : `Sending replay: at least ${this.replayLrsStatus.confirmed} statements confirmed.`)}
             ${this.replayLrsStatus.message && this.replayLrsStatus.confirmed ? `At least ${this.replayLrsStatus.confirmed} statements confirmed.` : ""}</p>
-          <footer><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>Close</button>
+          <footer><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>${t("Close")}</button>
             ${["sending", "retrying"].includes(this.replayLrsStatus.state) ? html`<button type="button"
-              @click=${() => this.dispatchEvent(new CustomEvent("stop-replay-lrs", {bubbles: true, composed: true}))}>Stop delivery</button>`
-              : html`<button type="button" @click=${() => this.dispatchEvent(new CustomEvent("reset-replay-lrs", {bubbles: true, composed: true}))}>Send again</button>`}
+              @click=${() => this.dispatchEvent(new CustomEvent("stop-replay-lrs", {bubbles: true, composed: true}))}>${t("Stop delivery")}</button>`
+              : html`<button type="button" @click=${() => this.dispatchEvent(new CustomEvent("reset-replay-lrs", {bubbles: true, composed: true}))}>${t("Send again")}</button>`}
           </footer>
         ` : this.lrsStatus && !this.replayActive ? html`
           <p role="status">${this.lrsStatus.message || (this.lrsStatus.state === "sending" ? "Sending activity to the LRS." : "Live delivery is active.")}
             ${this.lrsStatus.queued ? `${this.lrsStatus.queued} events awaiting confirmation.` : ""}</p>
           <footer>
-            <button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>Close</button>
-            ${this.lrsStatus.canRetry ? html`<button type="button" @click=${() => this.dispatchEvent(new CustomEvent("retry-live-lrs", {bubbles: true, composed: true}))}>Retry</button>` : nothing}
-            <button type="button" @click=${() => {this.dispatchEvent(new CustomEvent("stop-live-lrs", {bubbles: true, composed: true})); this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}}>Stop delivery</button>
+            <button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>${t("Close")}</button>
+            ${this.lrsStatus.canRetry ? html`<button type="button" @click=${() => this.dispatchEvent(new CustomEvent("retry-live-lrs", {bubbles: true, composed: true}))}>${t("Retry")}</button>` : nothing}
+            <button type="button" @click=${() => {this.dispatchEvent(new CustomEvent("stop-live-lrs", {bubbles: true, composed: true})); this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}}>${t("Stop delivery")}</button>
           </footer>
         ` : html`
-          <p>${this.replayActive ? "Send all recorded session activity directly to this LRS. Resending uses the same statement IDs."
-            : "Send future session activity directly to this LRS. Earlier activity stays in the replay."}
-            Statements include pseudonymous participant IDs and any custom widget event data. Credentials are kept in memory only.</p>
+          <p>${this.replayActive ? t("Send all recorded session activity directly to this LRS. Resending uses the same statement IDs.")
+            : t("Send future session activity directly to this LRS. Earlier activity stays in the replay.")}
+            ${t("Statements include pseudonymous participant IDs and any custom widget event data. Credentials are kept in memory only.")}</p>
           <form class="lrs-form" @submit=${(event: Event) => {
             event.preventDefault()
             const form = event.currentTarget as HTMLFormElement, data = new FormData(form)
@@ -3336,12 +3351,12 @@ export class AppRibbon extends EditingControls {
               detail: {endpoint: normalizeURLInput(String(data.get("endpoint") ?? "")), username: String(data.get("username") ?? ""), password: String(data.get("password") ?? "")}}))
             if(accepted) { form.reset(); if(!this.replayActive) this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close() }
           }}>
-            <label>LRS base URL<input name="endpoint" inputmode="url" required placeholder="https://lrs.example/xapi/" autocomplete="off"></label>
-            <label>Key<input name="username" required autocomplete="off"></label>
-            <label>Secret<input name="password" type="password" required autocomplete="off"></label>
+            <label>${t("LRS base URL")}<input name="endpoint" inputmode="url" required placeholder="https://lrs.example/xapi/" autocomplete="off"></label>
+            <label>${t("Key")}<input name="username" required autocomplete="off"></label>
+            <label>${t("Secret")}<input name="password" type="password" required autocomplete="off"></label>
             ${this.lrsError ? html`<p class="lrs-error" role="alert">${this.lrsError}</p>` : nothing}
-            <footer><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>Cancel</button>
-              <button class="primary" type="submit">Start delivery</button></footer>
+            <footer><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.close()}>${t("Cancel")}</button>
+              <button class="primary" type="submit">${t("Start delivery")}</button></footer>
           </form>
         `}
       </dialog>
@@ -3367,28 +3382,28 @@ export class AppRibbon extends EditingControls {
         @cancel=${(event: Event) => { event.preventDefault(); (event.currentTarget as HTMLDialogElement).close() }}
         @close=${() => { this.documentDialog = null }}>
         ${this.documentDialog === "settings" ? html`
-        <nav class="settings-dialog-nav" aria-label="Settings">
+        <nav class="settings-dialog-nav" aria-label=${t("Settings")}>
           <div class="settings-dialog-heading">
-            <h2 id="settings-dialog-title">Settings</h2>
-            <div class="settings-tabs" role="tablist" aria-label="Settings categories">
+            <h2 id="settings-dialog-title">${t("Settings")}</h2>
+            <div class="settings-tabs" role="tablist" aria-label=${t("Settings categories")}>
               ${(["Editor", "AI", "Cloud", "Commands"] as const).map(tab => html`<button type="button" role="tab"
                 id=${`settings-tab-${tab.toLowerCase()}`} aria-selected=${this.settingsTab === tab}
                 aria-controls="settings-content" tabindex=${this.settingsTab === tab ? "0" : "-1"}
-                @click=${() => { this.settingsTab = tab }} @keydown=${this.handleSettingsTabKeydown}>${tab}</button>`)}
+                @click=${() => { this.settingsTab = tab }} @keydown=${this.handleSettingsTabKeydown}>${t(tab)}</button>`)}
             </div>
           </div>
           <form method="dialog">
             <div class="settings-version-info">
               <span class="settings-version">WebWriter ${version}</span>
               <button class="licenses-link" type="button" aria-haspopup="dialog"
-                @click=${() => this.renderRoot.querySelector<SettingsPanel>("settings-panel")?.showLicenses()}>View licenses</button>
+                @click=${() => this.renderRoot.querySelector<SettingsPanel>("settings-panel")?.showLicenses()}>${t("View licenses")}</button>
             </div>
             <button
               class="reset-settings-button"
               type="button"
               @click=${() => this.renderRoot.querySelector<SettingsPanel>("settings-panel")?.resetSettings()}
-            >Reset</button>
-            <button class="settings-close-button" aria-label="Close settings" title="Close settings">
+            >${t("Reset")}</button>
+            <button class="settings-close-button" aria-label=${t("Close settings")} title=${t("Close settings")}>
               ${ribbonIcon("Reject")}
             </button>
           </form>
@@ -3408,45 +3423,45 @@ export class AppRibbon extends EditingControls {
 
   private renderSharingDropdown(link: string, sessionShare = false) {
     return html`
-      <div class="sharing-dropdown" role="group" aria-label="Collaboration">
+      <div class="sharing-dropdown" role="group" aria-label=${t("Collaboration")}>
         ${sessionShare ? nothing : html`
-          <button class="sharing-toggle" type="button" role="switch" aria-label="Invite to edit or review"
+          <button class="sharing-toggle" type="button" role="switch" aria-label=${t("Invite to edit or review")}
               aria-checked=${this.linkSharingEnabled} ?disabled=${this.linkSharingBusy}
               @click=${() => this.dispatchEvent(new CustomEvent("link-sharing-change", {
                 detail: {enabled: !this.linkSharingEnabled}, bubbles: true, composed: true,
               }))}>
             <span class="sharing-invite-icon" aria-hidden="true">${ribbonIcon("UserEdit")}</span>
-            <strong>Invite to edit or review</strong>
+            <strong>${t("Invite to edit or review")}</strong>
             <span class="sharing-switch" aria-hidden="true" ?data-checked=${this.linkSharingEnabled}></span>
           </button>`}
         ${link && (sessionShare || this.linkSharingEnabled) ? html`<label class="sharing-link-field">
-          <span class="sharing-link-label">Editing link</span>
+          <span class="sharing-link-label">${t("Editing link")}</span>
           <span class="sharing-link-input-row">
-            <input class="sharing-link-input" aria-label="Sharing link" readonly .value=${link}
+            <input class="sharing-link-input" aria-label=${t("Sharing link")} readonly .value=${link}
               @click=${(event: Event) => (event.currentTarget as HTMLInputElement).select()} />
-            <button class="sharing-link-copy" type="button" aria-label="Copy link"
-              title=${this.sharingCopyLinkSuccess ? "Copied link" : "Copy link"}
+            <button class="sharing-link-copy" type="button" aria-label=${t("Copy link")}
+              title=${t(this.sharingCopyLinkSuccess ? "Copied link" : "Copy link")}
               @click=${() => void this.copySharingLinkAndShowFeedback(link)}>${ribbonIcon("Copy")}</button>
           </span>
         </label>` : nothing}
         ${this.collaborationError ? html`<p role="alert">${this.collaborationError}</p>` : nothing}
-        ${this.collaborationStatus === "disconnected" ? nothing : html`<p class="collaboration-status" role="status">${this.collaborationStatus === "connected" ? "Connected" : "Connecting…"}</p>`}
-        <ul class="collaboration-authors" aria-label="Connected authors">
+        ${this.collaborationStatus === "disconnected" ? nothing : html`<p class="collaboration-status" role="status">${t(this.collaborationStatus === "connected" ? "Connected" : "Connecting…")}</p>`}
+        <ul class="collaboration-authors" aria-label=${t("Connected authors")}>
           ${this.presenceUsers.map(user => html`<li>
             <span class="presence-user" style=${styleMap({"--presence-color": safeCssColor(user.color)})}>${user.initials}</span>
-            <span><strong>${user.name}</strong>${user.connectionStatus === "disconnected" ? nothing : html`<span class="author-status">Connected</span>`}
-              <span class="author-change">${user.lastChange ? `Last change: ${new Date(user.lastChange).toLocaleString()}` : "No changes yet"}</span></span>
+            <span><strong>${user.name}</strong>${user.connectionStatus === "disconnected" ? nothing : html`<span class="author-status">${t("Connected")}</span>`}
+              <span class="author-change">${user.lastChange ? `Last change: ${new Date(user.lastChange).toLocaleString()}` : t("No changes yet")}</span></span>
           </li>`)}
         </ul>
-        ${!this.presenceUsers.length ? html`<p class="collaboration-empty">No other authors connected</p>` : nothing}
+        ${!this.presenceUsers.length ? html`<p class="collaboration-empty">${t("No other authors connected")}</p>` : nothing}
         ${sessionShare ? nothing : html`
           <p class="sharing-reader-hint">
-            <button class="sharing-preview-button" type="button" aria-label="Share with readers: open preview" title="Open preview"
+            <button class="sharing-preview-button" type="button" aria-label=${t("Share with readers")} title=${t("Open preview")}
               ?disabled=${Boolean(this.pendingAIEdit) || this.historyState.preview !== null}
               @click=${() => {
                 this.renderRoot.querySelector<RibbonButton>(".file-share-action")?.closeSubmenu()
                 if(!this.previewActive) this.handleTopButtonClick("Preview")
-              }}><span>Share with readers</span><span class="sharing-preview-icon" aria-hidden="true">${ribbonIcon("Preview")}</span></button>
+              }}><span>${t("Share with readers")}</span><span class="sharing-preview-icon" aria-hidden="true">${ribbonIcon("Preview")}</span></button>
           </p>`}
       </div>
     `
@@ -3502,13 +3517,13 @@ export class AppRibbon extends EditingControls {
     return html`<label class="sharing-link-field" slot=${slot} ?data-cloud-disabled=${this.cloudDisabledReason}
       title=${this.cloudDisabledReason || nothing}>
       <span class="sharing-link-input-row">
-        <input class="sharing-link-input" aria-label="Reader sharing link" readonly .value=${link}
+        <input class="sharing-link-input" aria-label=${t("Reader sharing link")} readonly .value=${link}
           ?disabled=${!link || this.cloudDisabledReason}
-          placeholder="Sharing link"
+          placeholder=${t("Sharing link")}
           @click=${(event: Event) => (event.currentTarget as HTMLInputElement).select()} />
         <button class=${`sharing-link-copy${this.sharingCopyLinkSuccess ? " is-success" : ""}`}
-          type="button" aria-label="Copy reader link" ?disabled=${!link || this.cloudDisabledReason}
-          title=${this.sharingCopyLinkSuccess ? "Copied link" : "Copy link"}
+          type="button" aria-label=${t("Copy reader link")} ?disabled=${!link || this.cloudDisabledReason}
+          title=${this.sharingCopyLinkSuccess ? t("Copied link") : t("Copy link")}
           @click=${() => void this.copyReaderSharing(link)}>${ribbonIcon("Copy")}</button>
       </span>
     </label>`
@@ -3607,15 +3622,15 @@ export class AppRibbon extends EditingControls {
     return html`
       <ribbon-button class="session-share" label="QR" action="QR" icon="QR" compact icon-only variant="reader-sharing"
         dropdown-on-click
-        .dropdown=${html`<div class="sharing-dropdown" role="group" aria-label="Share">
-          <div class="sharing-qr-group" role="group" aria-label="QR code">
+        .dropdown=${html`<div class="sharing-dropdown" role="group" aria-label=${t("Share")}>
+          <div class="sharing-qr-group" role="group" aria-label=${t("QR code")}>
             <webwriter-qr-code class="sharing-qr-code" .value=${link} .size=${224}></webwriter-qr-code>
             <div class="sharing-dropdown-actions">
               <button class="sharing-dropdown-action" type="button" @click=${() => void this.downloadSharingQRCode()}>
-                ${ribbonIcon("FileDownload")}<span>Download QR code</span>
+                ${ribbonIcon("FileDownload")}<span>${t("Download QR code")}</span>
               </button>
               <button class="sharing-dropdown-action" type="button" @click=${() => void this.copySharingQRCode()}>
-                ${ribbonIcon("Copy")}<span>Copy QR code</span>
+                ${ribbonIcon("Copy")}<span>${t("Copy QR code")}</span>
               </button>
             </div>
           </div>
@@ -3642,14 +3657,14 @@ export class AppRibbon extends EditingControls {
   private renderLearnersDrawer() {
     return html`
       <ribbon-drawer label="Learners" icon="Plus" layout="learners">
-        <div class="reader-sharing-bar" role="group" aria-label="Session controls">
+        <div class="reader-sharing-bar" role="group" aria-label=${t("Session controls")}>
           ${this.replayActive ? nothing : html`
           <label class="live-session-switch" ?data-cloud-disabled=${this.cloudDisabledReason} title=${this.cloudDisabledReason || nothing}>
             <span class="live-session-share-icon" aria-hidden="true">${ribbonIcon("Share")}</span>
-            <input type="checkbox" role="switch" aria-label="Share"
+            <input type="checkbox" role="switch" aria-label=${t("Share")}
               ?disabled=${this.cloudDisabledReason} aria-description=${this.cloudDisabledReason || nothing}
               .checked=${this.liveSessionActive} @change=${this.handleLiveSessionToggle} />
-            <span class="live-session-switch-label">Share</span>
+            <span class="live-session-switch-label">${t("Share")}</span>
           </label>
           ${this.renderSharingButton()}
           <ribbon-button class="reader-link-popup" label="Reader sharing link" icon="Link" compact
@@ -3657,48 +3672,48 @@ export class AppRibbon extends EditingControls {
             keep-drawer-open dropdown-no-scroll ?disabled=${!this.liveSessionActive || !this.liveSessionLink || this.cloudDisabledReason}
             .disabledTitle=${this.cloudDisabledReason}></ribbon-button>
           `}
-          ${this.replayActive ? html`<button class="reader-xapi-export" type="button" aria-label="Export xAPI" aria-busy=${this.exportingReplayDataset ? "true" : "false"}
-            title=${this.exportingReplayDataset ? "Exporting xAPI statements" : "Export xAPI statements"}
+          ${this.replayActive ? html`<button class="reader-xapi-export" type="button" aria-label=${t("Export xAPI")} aria-busy=${this.exportingReplayDataset ? "true" : "false"}
+            title=${this.exportingReplayDataset ? t("Exporting xAPI statements") : t("Export xAPI statements")}
             ?disabled=${this.exportingReplayDataset}
             @click=${() => this.dispatchEvent(new CustomEvent("export-replay-xapi", {bubbles: true, composed: true}))}>
-            ${ribbonIcon("Save as")}<span>${this.exportingReplayDataset ? "Exporting…" : "Export xAPI"}</span>
+            ${ribbonIcon("Save as")}<span>${this.exportingReplayDataset ? t("Exporting…") : t("Export xAPI")}</span>
           </button>` : nothing}
-          <button class="reader-lrs" type="button" aria-label="Connect analytics store"
+          <button class="reader-lrs" type="button" aria-label=${t("Connect analytics store")}
             ?disabled=${!this.replayActive && (!this.liveSessionActive || this.liveSessionRole !== "host")}
             ?data-error=${this.replayActive ? this.replayLrsStatus?.state === "error" : this.lrsStatus?.state === "error"}
             ?data-active=${this.replayActive ? ["sending", "retrying", "error"].includes(this.replayLrsStatus?.state ?? "") : Boolean(this.lrsStatus)}
-            aria-description=${(this.replayActive ? this.replayLrsStatus?.state === "error" : this.lrsStatus?.state === "error") ? "Delivery needs attention" : (this.lrsStatus || this.replayLrsStatus?.state === "sending") ? "Delivery active" : nothing}
+            aria-description=${(this.replayActive ? this.replayLrsStatus?.state === "error" : this.lrsStatus?.state === "error") ? t("Delivery needs attention") : (this.lrsStatus || this.replayLrsStatus?.state === "sending") ? t("Delivery active") : nothing}
             title=${(this.replayActive ? this.replayLrsStatus?.message : this.lrsStatus?.message) || (this.lrsStatus || this.replayLrsStatus?.state === "sending" ? "Connect analytics store: delivery active" : "Connect analytics store")}
             @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#lrs-dialog")?.showModal()}>
-            ${ribbonIcon("MarkData")}<span>Connect analytics store</span>
+            ${ribbonIcon("MarkData")}<span>${t("Connect analytics store")}</span>
           </button>
-          <button class="reader-replay-save" type="button" aria-label="Save replay" aria-busy=${this.savingLiveReplay ? "true" : "false"}
-            title=${this.savingLiveReplay ? "Saving replay" : this.liveSessionActive && this.liveSessionRole === "host" && !this.replayActive ? "Save replay of the session so far" : "Save replay"}
+          <button class="reader-replay-save" type="button" aria-label=${t("Save replay")} aria-busy=${this.savingLiveReplay ? "true" : "false"}
+            title=${this.savingLiveReplay ? t("Saving replay") : this.liveSessionActive && this.liveSessionRole === "host" && !this.replayActive ? t("Save replay of the session so far") : t("Save replay")}
             ?disabled=${this.savingLiveReplay || !(this.replayActive || this.completedLiveReplayCount || this.liveSessionActive && this.liveSessionRole === "host")}
             @click=${() => this.dispatchEvent(new CustomEvent("save-live-replay", {bubbles: true, composed: true}))}>
-            ${ribbonIcon("FileDownload")}<span>${this.savingLiveReplay ? "Saving…" : "Save replay"}</span>
+            ${ribbonIcon("FileDownload")}<span>${this.savingLiveReplay ? t("Saving…") : t("Save replay")}</span>
           </button>
-          <button class="reader-replay-open" type="button" aria-label="Open replay" title="Open replay"
+          <button class="reader-replay-open" type="button" aria-label=${t("Open replay")} title=${t("Open replay")}
             ?disabled=${this.liveSessionActive && !this.replayActive}
             @click=${() => this.dispatchEvent(new CustomEvent("open-live-replay", {bubbles: true, composed: true}))}>
-            ${ribbonIcon("Open")}<span>Open replay</span>
+            ${ribbonIcon("Open")}<span>${t("Open replay")}</span>
           </button>
         </div>
         <div class="reader-learners">
-          ${this.replayActive ? html`<label class="replay-document-select">Document
-            <select aria-label="Replay participant document" .value=${this.replaySelectedLearner}
+          ${this.replayActive ? html`<label class="replay-document-select">${t("Document")}
+            <select aria-label=${t("Replay participant document")} .value=${this.replaySelectedLearner}
               @change=${(event: Event) => this.dispatchEvent(new CustomEvent("replay-learner-select", {
                 detail: {id: (event.currentTarget as HTMLSelectElement).value}, bubbles: true, composed: true,
               }))}>
-              <option value="">Original</option>
+              <option value="">${t("Original")}</option>
               ${this.liveLearners.map(learner => html`<option value=${learner.id}>${learner.name}</option>`)}
             </select>
           </label>` : nothing}
-          ${this.replayActive && this.replayPackageNote ? html`<span class="replay-package-note" title="Widgets use installed packages and may look different.">Widgets use installed packages and may look different.</span>` : nothing}
+          ${this.replayActive && this.replayPackageNote ? html`<span class="replay-package-note" title=${t("Widgets use installed packages and may look different.")}>${t("Widgets use installed packages and may look different.")}</span>` : nothing}
           ${this.liveSessionActive && !this.replayActive && !this.liveLearners.length ? html`
-            <div class="learners-summary" role="status">Waiting for participants</div>
+            <div class="learners-summary" role="status">${t("Waiting for participants")}</div>
           ` : nothing}
-          <div class="learner-list" role="group" aria-label="Session learners">
+          <div class="learner-list" role="group" aria-label=${t("Session learners")}>
             ${this.liveLearners.map(learner => html`
               <button
                 class="learner-toggle"
@@ -3789,7 +3804,8 @@ export class AppRibbon extends EditingControls {
     const packageButtons: RibbonMenuButton[] = this.packageSearchResults.map(({pkg, members}) => {
       const member = members[0]
       return {
-        label: pkg.label,
+        label: packageDisplayText(pkg, "label", this.interfaceLanguage),
+        literalLabel: true,
         italic: this.isDeveloperPackage(pkg),
         action: member && isCompatibleSnippet(member) ? packageMemberAction(member) : packageAction(pkg),
         dragHTML: this.packageDragHTML(pkg, member),
@@ -3811,7 +3827,7 @@ export class AppRibbon extends EditingControls {
         slot="icon"
         class="presence-users"
         role="group"
-        aria-label="Active collaborators"
+        aria-label=${t("Active collaborators")}
         data-user-count=${this.presenceUsers.length}
       >
         ${visibleUsers.map(user => html`
@@ -3834,17 +3850,17 @@ export class AppRibbon extends EditingControls {
       {label: "Go to", icon: "Goto", kind: "goto", click: this.gotoPendingAIEdit},
       {label: "Reject", icon: "Reject", kind: "reject", click: this.rejectAIEdit},
     ]
-    return html`<div class=${compact ? "ai-prompt-review-actions" : "ai-edit-actions ai-toolbox-review"} aria-label="Review pending AI change">
+    return html`<div class=${compact ? "ai-prompt-review-actions" : "ai-edit-actions ai-toolbox-review"} aria-label=${t("Review pending AI change")}>
       ${buttons.map(button => html`<button type="button" class=${compact ? "ai-prompt-review-action" : "ai-edit-action"}
-        data-kind=${button.kind} aria-label=${`${button.label} AI change`} title=${button.label}
+        data-kind=${button.kind} aria-label=${t("{label} AI change", {label: t(button.label)})} title=${t(button.label)}
         ?disabled=${pending.previewing || pending.deciding} @click=${button.click}>
-        ${ribbonIcon(button.icon)}${compact ? nothing : html`<span>${button.kind === "approve" && pending.deciding ? "Saving…" : button.label}</span>`}
+        ${ribbonIcon(button.icon)}${compact ? nothing : html`<span>${button.kind === "approve" && pending.deciding ? t("Saving…") : t(button.label)}</span>`}
       </button>`)}
     </div>`
   }
 
   private get aiChatRenderDependencies() {
-    return [this.settings.disableAI, this.commandShortcut("focus-ai-bar"), this.previewActive, this.historyState.preview,
+    return [siteLanguageRevision(), this.settings.disableAI, this.commandShortcut("focus-ai-bar"), this.previewActive, this.historyState.preview,
       this.aiChats, this.activeAIChatId, this.aiChatOpen, this.aiBusy, this.aiRequestChatId,
       this.aiProviders, this.activeAIProvider, this.aiModel, this.aiEffort, this.aiProgress, this.aiInstallProgress, this.pendingAIEdit]
   }
@@ -3861,8 +3877,8 @@ export class AppRibbon extends EditingControls {
       ? JSON.stringify([activeProvider.id, this.aiModel, this.aiEffort])
       : ""
     const selectedModelLabel = this.aiModel
-      ? `${this.aiModel} · ${aiEfforts.find(option => option.value === this.aiEffort)?.label ?? this.aiEffort}`
-      : "Set up AI…"
+      ? `${this.aiModel} · ${t(aiEfforts.find(option => option.value === this.aiEffort)?.label ?? this.aiEffort)}`
+      : t("Set up AI…")
     const modelCount = this.aiProviders.reduce((count, provider) => count + provider.models.length, 0)
     const historyPreviewPending = this.historyState.preview !== null
     return html`
@@ -3870,7 +3886,7 @@ export class AppRibbon extends EditingControls {
           id=${expanded ? "ai-toolbox-chat" : "ai-chat-panel"}
           class="ai-chat-panel"
           role=${expanded ? "region" : "presentation"}
-          aria-label="AI chat"
+          aria-label=${t("AI chat")}
           ?data-open=${expanded}
           ?hidden=${this.previewActive}
           ?inert=${historyPreviewPending}
@@ -3878,8 +3894,8 @@ export class AppRibbon extends EditingControls {
           <button
             class="ai-chat-brand-button"
             type="button"
-            aria-label=${this.aiChatOpen ? "Collapse AI chat" : "Expand AI chat"}
-            title=${this.aiChatOpen ? "Collapse chat" : "Expand chat"}
+            aria-label=${this.aiChatOpen ? t("Collapse AI chat") : t("Expand AI chat")}
+            title=${this.aiChatOpen ? t("Collapse chat") : t("Expand chat")}
             aria-expanded=${this.aiChatOpen}
             aria-controls="ai-toolbox-chat"
             @click=${this.toggleAIChat}
@@ -3887,29 +3903,29 @@ export class AppRibbon extends EditingControls {
           <header class="ai-chat-header" ?hidden=${!expanded} ?inert=${!expanded}>
             <select
               class="ai-chat-switcher"
-              aria-label="Current AI chat"
-              title=${this.activeAIChat?.title ?? "Current AI chat"}
+              aria-label=${t("Current AI chat")}
+              title=${this.activeAIChat?.title ?? t("New chat")}
               data-ribbon-input-persistent
               .value=${this.activeAIChatId}
               @change=${this.switchAIChat}
             >${this.aiChats.map(chat => html`
-              <option value=${chat.id}>${chat.title}</option>
+              <option value=${chat.id}>${chat.title ?? t("New chat")}</option>
             `)}</select>
             <button
               class="ai-chat-header-button"
               type="button"
-              aria-label="New chat"
-              title="New chat"
+              aria-label=${t("New chat")}
+              title=${t("New chat")}
               @click=${this.startNewAIChat}
             >
               <span class="ai-chat-new-icon" aria-hidden="true">${ribbonIcon("Plus")}</span>
-              <span class="ai-chat-header-button-label">New chat</span>
+              <span class="ai-chat-header-button-label">${t("New chat")}</span>
             </button>
             <button
               class="ai-chat-header-button ai-chat-settings-button"
               type="button"
-              aria-label="AI settings"
-              title="AI settings"
+              aria-label=${t("AI settings")}
+              title=${t("AI settings")}
               ?disabled=${Boolean(pending)}
               @click=${this.showAISettings}
             ><span class="ai-chat-settings-icon" aria-hidden="true">${ribbonIcon("AISettings")}</span></button>
@@ -3924,45 +3940,45 @@ export class AppRibbon extends EditingControls {
           >
             ${this.activeAIChat?.messages.length ? this.activeAIChat.messages.map(message => html`
               <article class="ai-chat-message" data-role=${message.role} data-edit-phase=${message.edit?.decision ?? nothing}>
-                <span class="ai-chat-message-role">${message.role === "user" ? message.queueState === "queued" ? "You · Queued" : message.queueState === "cancelled" ? "You · Cancelled" : "You" : message.role === "assistant" ? "AI" : "Document change"}</span>
+                <span class="ai-chat-message-role">${message.role === "user" ? message.queueState === "queued" ? t("You · Queued") : message.queueState === "cancelled" ? t("You · Cancelled") : t("You") : message.role === "assistant" ? "AI" : t("Document change")}</span>
                 <div class="ai-chat-message-content">${message.content}</div>
                 ${message.attachments?.length ? html`
-                  <div class="ai-message-attachments" aria-label="Attachments">
+                  <div class="ai-message-attachments" aria-label=${t("Attachments")}>
                     ${message.attachments.map(attachment => html`
                       <span class="ai-message-attachment" title=${attachment.name}>${attachment.name}</span>
                     `)}
                   </div>
                 ` : ""}
                 ${message.edit?.decision === "accepted" ? html`
-                  <div class="ai-edit-actions" aria-label="Document change actions">
+                  <div class="ai-edit-actions" aria-label=${t("Document change actions")}>
                       <button
                         class="ai-edit-action"
                         type="button"
                         ?disabled=${message.edit.busy || Boolean(this.pendingAIEdit)}
                         @click=${() => this.gotoProtocolAIEdit(message.edit!)}
-                      >${ribbonIcon("Goto")}<span>Go to</span></button>
+                      >${ribbonIcon("Goto")}<span>${t("Go to")}</span></button>
                       <button
                         class="ai-edit-action"
                         data-kind="undo"
                         type="button"
                         ?disabled=${message.edit.busy || Boolean(this.pendingAIEdit)}
                         @click=${() => this.undoProtocolAIEdit(message.id, message.edit!)}
-                      >${ribbonIcon("Undo")}<span>${message.edit.busy ? "Undoing…" : "Undo change"}</span></button>
+                      >${ribbonIcon("Undo")}<span>${message.edit.busy ? t("Undoing…") : t("Undo change")}</span></button>
                   </div>
                 ` : ""}
                 ${message.edit?.decision === "undone" && message.edit.unusedPackages?.length ? html`
-                  <div class="ai-edit-actions" aria-label="Unused widget packages">
-                    <span class="ai-edit-note">No longer used: ${message.edit.unusedPackages.map(item => item.label).join(", ")}</span>
+                  <div class="ai-edit-actions" aria-label=${t("Unused widget packages")}>
+                    <span class="ai-edit-note">${t("No longer used:")} ${message.edit.unusedPackages.map(item => item.label).join(", ")}</span>
                     <button class="ai-edit-action" type="button" ?disabled=${message.edit.busy}
                       @click=${() => this.removeUnusedAIPackages(message.id, message.edit!)}
-                    >${ribbonIcon("Delete")}<span>${message.edit.busy ? "Removing…" : "Remove"}</span></button>
+                    >${ribbonIcon("Delete")}<span>${message.edit.busy ? t("Removing…") : t("Remove")}</span></button>
                   </div>
                 ` : ""}
               </article>
             `) : html`<div class="ai-chat-empty">${this.aiProviders.length
-              ? html`<p>Start a conversation with your AI model, or apply a prompt to the whole document.</p>
+              ? html`<p>${t("Start a conversation with your AI model, or apply a prompt to the whole document.")}</p>
                 ${this.renderAIPromptChips("Prompts for the whole document", aiStockPrompts, "stock")}`
-              : "Open AI settings to connect a provider."}</div>`}
+              : t("Open AI settings to connect a provider.")}</div>`}
             ${this.activeAIChat?.messages.length && !requestBusy && !pending && this.aiNextPromptSuggestion
               ? this.renderAIPromptChips("Suggested next prompt", [{label: this.aiNextPromptSuggestion, prompt: this.aiNextPromptSuggestion}], "next") : ""}
             ${this.activeAIChat?.messages.length && this.aiStockPromptsOpen && !pending
@@ -3970,9 +3986,9 @@ export class AppRibbon extends EditingControls {
             ${requestBusy && !pending ? this.aiInstallProgress
               ? html`<div class="ai-chat-working ai-install-progress" role="status">
                   <span>${this.aiInstallProgress}</span>
-                  <button class="ai-edit-action" type="button" @click=${this.stopAIRequest}>Cancel</button>
+                  <button class="ai-edit-action" type="button" @click=${this.stopAIRequest}>${t("Cancel")}</button>
                 </div>`
-              : html`<div class="ai-chat-working" role="status"><span title=${this.aiProgress}>Thinking...</span></div>` : ""}
+              : html`<div class="ai-chat-working" role="status"><span title=${this.aiProgress}>${t("Thinking...")}</span></div>` : ""}
             ${this.aiError ? html`<div class="ai-chat-error" role="alert">${this.aiError}</div>` : ""}
           </div>
           `)}
@@ -3989,14 +4005,14 @@ export class AppRibbon extends EditingControls {
               ?data-review-pending=${Boolean(pending) && !expanded}
             >
               ${this.aiAttachments.length ? html`
-                <div class="ai-pending-attachments" aria-label="Pending attachments">
+                <div class="ai-pending-attachments" aria-label=${t("Pending attachments")}>
                   ${this.aiAttachments.map(attachment => html`
                     <span class="ai-pending-attachment" title=${attachment.name}>
                       <span class="ai-pending-attachment-name">${attachment.name}</span>
                       <button
                         class="ai-attachment-remove"
                         type="button"
-                        aria-label=${`Remove ${attachment.name}`}
+                        aria-label=${t("Remove {label}", {label: attachment.name})}
                         @click=${() => this.removeAIAttachment(attachment.id)}
                       >×</button>
                     </span>
@@ -4005,18 +4021,18 @@ export class AppRibbon extends EditingControls {
               ` : ""}
               <textarea
                 class="ai-prompt-input ai-chat-input"
-                aria-label=${expanded ? "Chat message" : "AI prompt"}
-                placeholder=${pending ? "Accept or reject the document change…" : expanded ? "Message AI…" : "Ask AI…"}
+                aria-label=${expanded ? t("Chat message") : t("AI prompt")}
+                placeholder=${pending ? t("Accept or reject the document change…") : expanded ? t("Message AI…") : t("Ask AI…")}
                 .rows=${expanded ? 3 : 1}
                 autocomplete="off"
                 data-ribbon-input-persistent
                 .value=${this.aiPrompt}
                 ?disabled=${Boolean(pending)}
-                title=${expanded ? "" : this.shortcutTitle(barThinking && this.aiProgress ? this.aiProgress : "AI prompt", "focus-ai-bar")}
+                title=${expanded ? "" : this.shortcutTitle(barThinking && this.aiProgress ? this.aiProgress : t("AI prompt"), "focus-ai-bar")}
                 @input=${this.updateAIPrompt}
                 @keydown=${this.handleAIChatPromptKeydown}
               ></textarea>
-              ${barThinking ? html`<span class="ai-bar-status" role="status" title=${this.aiProgress}>Thinking...</span>` : nothing}
+              ${barThinking ? html`<span class="ai-bar-status" role="status" title=${this.aiProgress}>${t("Thinking...")}</span>` : nothing}
               <input
                 class="ai-attachment-input"
                 type="file"
@@ -4028,16 +4044,16 @@ export class AppRibbon extends EditingControls {
                 <button
                   class="ai-composer-attachment"
                   type="button"
-                  aria-label="Add attachments"
-                  title="Attachments"
+                  aria-label=${t("Add attachments")}
+                  title=${t("Attachments")}
                   ?disabled=${Boolean(pending)}
                   @click=${this.chooseAIAttachments}
                 ><span class="ai-composer-attachment-icon" aria-hidden="true">${ribbonIcon("Attachment")}</span></button>
                 <button
                   class="ai-composer-attachment ai-composer-prompts"
                   type="button"
-                  aria-label="Prompts for the whole document"
-                  title="Prompts for the whole document"
+                  aria-label=${t("Prompts for the whole document")}
+                  title=${t("Prompts for the whole document")}
                   aria-expanded=${this.aiStockPromptsOpen}
                   aria-controls="ai-stock-prompts"
                   ?hidden=${!this.activeAIChat?.messages.length}
@@ -4051,20 +4067,20 @@ export class AppRibbon extends EditingControls {
                   >
                     <select
                       class="ai-composer-select"
-                      aria-label="AI model and effort"
+                      aria-label=${t("AI model and effort")}
                       title=${selectedModelLabel}
                       data-ribbon-input-persistent
                       .value=${selectedModelValue}
                       ?disabled=${this.aiBusy || modelCount === 0}
                       @change=${this.updateAIModelAndEffort}
                     >
-                      ${modelCount === 0 ? html`<option value="">Set up AI…</option>` : ""}
+                      ${modelCount === 0 ? html`<option value="">${t("Set up AI…")}</option>` : ""}
                       ${this.aiProviders.flatMap(provider => provider.models.map(model => html`
                         <optgroup label=${`${model} (${provider.name})`}>
                           ${aiEfforts.map(effort => html`
                             <option value=${JSON.stringify([provider.id, model, effort.value])}
                               ?selected=${activeProvider?.id === provider.id && this.aiModel === model && this.aiEffort === effort.value}
-                            >${model} · ${effort.label}</option>
+                            >${model} · ${t(effort.label)}</option>
                           `)}
                         </optgroup>
                       `))}
@@ -4077,8 +4093,8 @@ export class AppRibbon extends EditingControls {
                 <button
                   class="ai-prompt-submit ai-chat-send"
                   type="button"
-                  aria-label=${stopButton ? "Stop AI request" : waiting ? "Queue chat message" : expanded ? "Send chat message" : "Enter AI prompt"}
-                  title=${stopButton ? "Stop" : waiting ? "Queue" : expanded ? "Send" : "Enter"}
+                  aria-label=${stopButton ? t("Stop AI request") : waiting ? t("Queue chat message") : expanded ? t("Send chat message") : t("Enter AI prompt")}
+                  title=${stopButton ? t("Stop") : waiting ? t("Queue") : expanded ? t("Send") : t("Enter")}
                   ?data-busy=${stopButton}
                   ?disabled=${Boolean(pending) || !stopButton && !hasDraft}
                   @click=${(event: MouseEvent) => stopButton
@@ -4092,8 +4108,8 @@ export class AppRibbon extends EditingControls {
         </section>
         ${!expanded && !this.aiChatOpen && !this.previewActive && !requestBusy && !pending
           && (this.aiError || this.latestAIBarReply && this.latestAIBarReply.id !== this.dismissedAIBarReplyId)
-          ? html`<aside class="ai-bar-reply" popover="manual" role=${this.aiError ? "alert" : "status"} aria-label=${this.aiError ? "AI error" : "AI reply"}>
-            <button type="button" class="ai-bar-reply-close" aria-label="Dismiss AI reply" title="Dismiss" @click=${this.dismissAIBarReply}>×</button>
+          ? html`<aside class="ai-bar-reply" popover="manual" role=${this.aiError ? "alert" : "status"} aria-label=${this.aiError ? t("AI error") : t("AI reply")}>
+            <button type="button" class="ai-bar-reply-close" aria-label=${t("Dismiss AI reply")} title=${t("Dismiss")} @click=${this.dismissAIBarReply}>×</button>
             <div class="ai-bar-reply-content">${this.aiError || this.latestAIBarReply?.content}</div>
           </aside>` : nothing}
     `
@@ -4129,9 +4145,12 @@ export class AppRibbon extends EditingControls {
     const visibleTabs = this.previewActive ? ["File"] : menuTabs
     const aiReviewPending = Boolean(this.pendingAIEdit)
     const historyPreviewPending = this.historyState.preview !== null
+    const ribbonControlLabel = t(this.heightConstrained ? this.menuOpen ? "Close File menu" : "Open File menu"
+      : this.previewActive ? "Return to editing" : this.expanded ? "Collapse ribbon" : "Expand ribbon")
     return html`
       <div
         class=${this.previewActive ? "ribbon preview" : "ribbon"}
+        lang=${language()}
         @pointerdown=${this.handleRibbonPointerDown}
         @mousedown=${this.handleRibbonPointerDown}
         @focusin=${this.handleRibbonInputFocusIn}
@@ -4157,14 +4176,14 @@ export class AppRibbon extends EditingControls {
             aria-expanded=${this.heightConstrained ? this.menuOpen : this.expanded}
             aria-haspopup=${this.heightConstrained ? "menu" : nothing}
             ?disabled=${!this.previewActive && (this.previewTransitioning || aiReviewPending)}
-            aria-label=${this.heightConstrained ? this.menuOpen ? "Close File menu" : "Open File menu" : this.previewActive ? "Return to editing" : this.expanded ? "Collapse ribbon" : "Expand ribbon"}
-            title=${this.heightConstrained ? this.menuOpen ? "Close File menu" : "Open File menu" : this.previewActive ? "Return to editing" : this.expanded ? "Collapse ribbon" : "Expand ribbon"}
+            aria-label=${ribbonControlLabel}
+            title=${ribbonControlLabel}
             @click=${this.toggleExpanded}
           >
             ${this.logoUrl ? html`<img class="brand-logo" src=${this.logoUrl} alt="WebWriter" />` : ""}
           </button>
-          <nav class="ribbon-navigation" aria-label="Editor navigation">
-            <div class="tabs" role="group" aria-label="File controls" ?inert=${aiReviewPending}>
+          <nav class="ribbon-navigation" aria-label=${t("Editor navigation")}>
+            <div class="tabs" role="group" aria-label=${t("File controls")} ?inert=${aiReviewPending}>
               ${visibleTabs.map(tab => html`
                 <ribbon-tab
                   label=${tab}
@@ -4175,7 +4194,7 @@ export class AppRibbon extends EditingControls {
                   .ribbonCollapsed=${true}
                 ></ribbon-tab>
                 ${tab === "File" ? html`
-                  <div class="file-quick-actions" role="group" aria-label="File actions" ?inert=${aiReviewPending}>
+                  <div class="file-quick-actions" role="group" aria-label=${t("File actions")} ?inert=${aiReviewPending}>
                     <ribbon-button
                       class="file-quick-action file-save-action"
                       label="Save"
@@ -4213,24 +4232,24 @@ export class AppRibbon extends EditingControls {
             class="login-button"
             data-state=${this.backendState}
             type="button"
-            title=${this.backendState === "connected"
-              ? this.backendClient?.session.kind === "webwriter-dev-server" ? "Open local development server" : "Cloud service settings"
-            : this.backendState === "probing" ? "Connecting to cloud service" : "Open settings to sign in"}
+            title=${t(this.backendState === "connected"
+              ? this.backendClient?.session.kind === "webwriter-dev-server" ? "Open local development server" : "Open cloud settings"
+            : this.backendState === "probing" ? "Connecting to cloud service" : "Open settings to sign in")}
             ?disabled=${this.backendState === "probing"}
             @click=${() => this.backendClient?.session.kind === "webwriter-dev-server"
               ? this.dispatchEvent(new Event("backend-admin-request", {bubbles: true, composed: true}))
               : void this.showRibbonDialog("settings")}
-          >${this.backendState === "connected" ? this.backendClient?.session.kind === "webwriter-dev-server" ? "Local dev" : "Cloud"
-            : this.backendState === "probing" ? "Connecting…" : "Sign in"}</button>
+          >${t(this.backendState === "connected" ? this.backendClient?.session.kind === "webwriter-dev-server" ? "Local dev" : "Cloud"
+            : this.backendState === "probing" ? "Connecting…" : "Sign in")}</button>
 
           <div class="ribbon-top-actions">
             ${this.previewActive ? "" : html`
-              <div class="history-controls" role="group" aria-label="Undo and redo">
+              <div class="history-controls" role="group" aria-label=${t("Undo and redo")}>
                 <button
                   class="history-button"
                   type="button"
-                  aria-label="Undo"
-                  title=${this.shortcutTitle("Undo")}
+                  aria-label=${t("Undo")}
+                  title=${this.shortcutTitle(t("Undo"), "Undo")}
                   ?disabled=${!this.undoState.canUndo || aiReviewPending || historyPreviewPending}
                   @click=${() => this.handleTopButtonClick("Undo")}
                 >
@@ -4239,8 +4258,8 @@ export class AppRibbon extends EditingControls {
                 <button
                   class="history-button"
                   type="button"
-                  aria-label="Redo"
-                  title=${this.shortcutTitle("Redo")}
+                  aria-label=${t("Redo")}
+                  title=${this.shortcutTitle(t("Redo"), "Redo")}
                   ?disabled=${!this.undoState.canRedo || aiReviewPending || historyPreviewPending}
                   @click=${() => this.handleTopButtonClick("Redo")}
                 >
@@ -4253,10 +4272,10 @@ export class AppRibbon extends EditingControls {
               class="preview-button"
               type="button"
               ?active=${this.previewActive}
-              aria-label=${this.previewActive ? "Exit preview" : "Preview"}
-              title=${this.shortcutTitle(this.previewActive ? "Exit preview" : "Preview", "Preview")}
+              aria-label=${t(this.previewActive ? "Exit preview" : "Preview")}
+              title=${this.shortcutTitle(t(this.previewActive ? "Exit preview" : "Preview"), "Preview")}
               aria-pressed=${this.previewActive}
-              aria-description=${this.recoveredReplay ? "A recovered session recording is available" : nothing}
+              aria-description=${this.recoveredReplay ? t("A recovered session recording is available") : nothing}
               ?disabled=${aiReviewPending || historyPreviewPending || this.fullscreenControls}
               @click=${() => this.handleTopButtonClick("Preview")}
             >
@@ -4290,7 +4309,7 @@ export class AppRibbon extends EditingControls {
           id="ribbon-content"
           class="ribbon-content"
           role="tabpanel"
-          aria-label=${this.replayActive ? "Session replay" : this.previewActive && this.liveSessionActive ? "Live session" : this.activeMenu}
+          aria-label=${t(this.replayActive ? "Session replay" : this.previewActive && this.liveSessionActive ? "Live session" : this.activeMenu)}
           ?hidden=${!this.expanded}
           ?inert=${aiReviewPending || historyPreviewPending && this.activeMenu !== "History"}
         >

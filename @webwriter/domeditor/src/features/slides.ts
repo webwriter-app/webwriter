@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {clearPresentationState, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {canvasControlsStyles, canvasIcons, edgePanDelta, groupCanvasZoomPresets, updateCanvasZoomControls, type CanvasNavigation} from "../canvas-viewer.js"
@@ -603,10 +604,14 @@ export class SlidesFeature extends EditorFeature {
       this.signature = signature
       this.navigationVisibility?.disconnect()
       this.controls.replaceChildren()
-      const button = (name: string, label: string, text: string, run: () => void) => {
+      const button = (name: string, label: string, text: string, run: () => void, values = {}) => {
         const button = document.createElement("button")
         button.type = "button"; button.name = name; button.textContent = text; button.setAttribute("draggable", "false")
-        button.title = label; button.setAttribute("aria-label", label); button.disabled = this.editor.isEditingLocked
+        localizeControl(button, () => {
+          button.title = t(label, values)
+          button.setAttribute("aria-label", button.title)
+        })
+        button.disabled = this.editor.isEditingLocked
         button.addEventListener("pointerdown", event => event.preventDefault())
         button.addEventListener("click", run)
         this.controls!.append(button)
@@ -616,7 +621,7 @@ export class SlidesFeature extends EditorFeature {
       button("scroll-forward", "Scroll slide tabs forward", "›", () => this.scrollTabs(1))
       button("add", "Add slide", "+", () => this.actions.addSlide({type: "addSlide"})).hidden = !canInsert
       this.removalTargets = targets.map(({slide, link}, i) => ({slide, link,
-        button: Object.assign(button("remove", `Remove slide ${i + 1}`, "×", () => this.edit("remove", slide)), {
+        button: Object.assign(button("remove", "Remove slide {number}", "×", () => this.edit("remove", slide), {number: i + 1}), {
           hidden: !this.editor.allows("delete", slide),
         })}))
     }
@@ -662,24 +667,31 @@ export class SlidesFeature extends EditorFeature {
     `)
     document.adoptedStyleSheets = [this.layoutStylesheet, ...document.adoptedStyleSheets]
     this.controls = document.createElement("div"); this.controls.setAttribute("part", "slide-navigation-actions"); this.controls.contentEditable = "false"
-    this.controls.setAttribute("role", "toolbar"); this.controls.setAttribute("aria-label", "Slide actions")
+    this.controls.setAttribute("role", "toolbar")
+    const controls = this.controls
+    localizeControl(controls, () => controls.setAttribute("aria-label", t("Slide actions")))
     this.editor.addAppendix(this.controls)
     this.zoomControls = document.createElement("div")
     this.zoomControls.className = "◆canvas-controls ◆canvas-toolbar"
     this.zoomControls.setAttribute("part", "slide-zoom-controls")
     this.zoomControls.contentEditable = "false"
-    this.zoomControls.setAttribute("role", "toolbar"); this.zoomControls.setAttribute("aria-label", "Slide zoom")
+    this.zoomControls.setAttribute("role", "toolbar")
+    const zoomControls = this.zoomControls
+    localizeControl(zoomControls, () => zoomControls.setAttribute("aria-label", t("Slide zoom")))
     const zoomButton = (operation: CanvasNavigation, label: string, icon = "") => {
       const button = document.createElement("button")
       button.type = "button"; button.name = operation; button.innerHTML = icon
-      button.title = label; button.setAttribute("aria-label", label)
+      localizeControl(button, () => {
+        button.title = t(label)
+        button.setAttribute("aria-label", button.title)
+      })
       button.addEventListener("pointerdown", event => event.preventDefault())
       button.addEventListener("click", () => this.actions.navigateSlides({type: "navigateSlides", operation}))
       return button
     }
     this.zoomControls.append(
       zoomButton("zoom-out", "Zoom out", canvasIcons.zoomOut), document.createElement("output"), zoomButton("zoom-in", "Zoom in", canvasIcons.zoomIn),
-      groupCanvasZoomPresets(zoomButton("actual-size", "Reset zoom to 100%"), zoomButton("fit-content", "Fit slide")),
+      groupCanvasZoomPresets(zoomButton("actual-size", "Reset zoom to 100%"), zoomButton("fit-content", "Fit slide"), t, localizeControl),
     )
     this.editor.addAppendix(this.zoomControls)
     this.stylesheet = createStylesheet(canvasControlsStyles + `

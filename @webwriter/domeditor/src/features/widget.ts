@@ -12,6 +12,7 @@ import {getDocumentRoot} from "../document-template"
 import {boardLayoutRole, slideLayoutRole} from "../document-layout"
 import {captionedFigureContent} from "../figure-layout.js"
 import {getElementPresentation} from "../element-names"
+import {language} from "../site-language"
 import {$, atomicEditingContainer, clearEditorArtifacts, cloneInert, getInertDocument, pathFromNode, removeEditorMarker} from "../utility"
 import type {Schema} from "../schema"
 import type {OfflineImportRule} from "../offline-module-bundler"
@@ -446,7 +447,7 @@ export class WidgetFeature extends EditorFeature {
   }
 
   #locale() {
-    return document.documentElement.lang || navigator.language || "en"
+    return language()
   }
 
   #baseTag(name: string) {

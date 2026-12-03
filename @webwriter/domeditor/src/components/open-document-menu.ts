@@ -2,9 +2,11 @@ import {LitElement, css, html} from "lit"
 import {editorInteractionStyles} from "./editing-controls.styles"
 import type {BackendDocumentSummary} from "../backend-client"
 import {ribbonIcon} from "../ribbon-icons"
+import {t, SiteLanguageController} from "../site-language"
 
 /** A native-dialog menu for opening and deleting saved documents. */
 export class OpenDocumentMenu extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     documents: {attribute: false},
     mode: {type: String},
@@ -277,37 +279,37 @@ export class OpenDocumentMenu extends LitElement {
         <div class="shell">
           <header>
             <div>
-              <h2 id="open-document-title">${this.mode === "save" ? "Save as" : "Open"}</h2>
-              <p class="subtitle">Saved documents</p>
+              <h2 id="open-document-title">${this.mode === "save" ? t("Save as") : t("Open")}</h2>
+              <p class="subtitle">${t("Saved documents")}</p>
             </div>
-            <button class="close" type="button" aria-label="Close" @click=${this.close}>${ribbonIcon("Reject")}</button>
+            <button class="close" type="button" aria-label=${t("Close")} @click=${this.close}>${ribbonIcon("Reject")}</button>
           </header>
           <div class="content" aria-busy=${this.loading || this.busy ? "true" : "false"}>
             ${this.loading ? html`
-              <div class="state" role="status"><p>Loading saved documents…</p></div>
+              <div class="state" role="status"><p>${t("Loading saved documents…")}</p></div>
             ` : html`
               ${this.error ? html`
                 <div class="state" role="alert">
                   <p>${this.error}</p>
-                  <button class="retry" type="button" ?disabled=${this.busy} @click=${this.retry}>Retry</button>
+                  <button class="retry" type="button" ?disabled=${this.busy} @click=${this.retry}>${t("Retry")}</button>
                 </div>
               ` : ""}
               ${this.documents.length === 0 && !this.error ? html`
-                <div class="state"><p>Save a document to find it here.</p></div>
+                <div class="state"><p>${t("Save a document to find it here.")}</p></div>
               ` : this.documents.length > 0 ? html`
                 <ul class="rows">
                   ${this.documents.map(document => html`
                     <li class="row">
-                      <button class="open" type="button" aria-label=${`${this.mode === "save" ? "Select" : "Open"} ${document.title}`}
+                      <button class="open" type="button" aria-label=${this.mode === "save" ? t("Select {title}", {title: document.title}) : t("Open {title}", {title: document.title})}
                         ?disabled=${this.busy || this.loading} @click=${() => this.openDocument(document.id)}>
                         <span class="title" title=${document.title}>${document.title}</span>
                         <span class="meta">
                           ${this.formatDate(document.updatedAt)} · ${document.format.toUpperCase()}
-                          ${document.id === this.currentDocumentId ? html`<span class="current" aria-label="Current document">Current</span>` : ""}
+                          ${document.id === this.currentDocumentId ? html`<span class="current" aria-label=${t("Current document")}>${t("Current")}</span>` : ""}
                         </span>
                       </button>
-                      <button class="delete" type="button" aria-label=${`Delete ${document.title}`}
-                        title=${`Delete ${document.title}`} ?disabled=${this.busy}
+                      <button class="delete" type="button" aria-label=${t("Delete {title}", {title: document.title})}
+                        title=${t("Delete {title}", {title: document.title})} ?disabled=${this.busy}
                         @click=${(event: Event) => this.deleteDocument(event, document.id)}>${ribbonIcon("Delete")}</button>
                     </li>
                   `)}
@@ -317,10 +319,10 @@ export class OpenDocumentMenu extends LitElement {
           </div>
           ${this.mode === "save" ? html`
             <form class="save-form" @submit=${this.saveDocument}>
-              <input class="file-name" aria-label="File name" placeholder="File name" required .value=${this.fileName}
+              <input class="file-name" aria-label=${t("File name")} placeholder=${t("File name")} required .value=${this.fileName}
                 ?disabled=${this.busy}
                 @input=${(event: InputEvent) => { this.fileName = (event.currentTarget as HTMLInputElement).value; this.selectedDocumentId = undefined }}>
-              <button type="submit" ?disabled=${this.busy || this.loading}>Save</button>
+              <button type="submit" ?disabled=${this.busy || this.loading}>${t("Save")}</button>
             </form>
           ` : ""}
         </div>

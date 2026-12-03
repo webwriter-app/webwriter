@@ -3,6 +3,7 @@ import {guard} from "lit/directives/guard.js"
 import {documentLayoutConversionReason, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
 import {documentLayoutLabel} from "../document-template"
 import {ribbonIcon} from "../ribbon-icons"
+import {language, t} from "../site-language"
 
 export {documentLayoutLabel, documentLayoutModes} from "../document-template"
 export const documentLayoutIcon = (mode: DocumentLayoutMode) => ({document: "Document", canvas: "Canvas", slides: "Presentation", board: "Columns"}[mode])
@@ -151,23 +152,24 @@ export function renderDocumentLayoutPreview(mode: DocumentLayoutMode) {
           </span>`)
         : html`<span class="layout-preset-item ${mode === "document" ? "mock-page" : "mock-slide"}">${lines}<span class="mock-image"></span></span>`}
     </span>
-    <span class="layout-preset-name">${documentLayoutLabel(mode)}</span>
+    <span class="layout-preset-name">${t(documentLayoutLabel(mode))}</span>
   `
 }
 
 export function renderDocumentLayoutCard(mode: DocumentLayoutMode, state: DocumentLayoutState, disabled: boolean, select: (mode: DocumentLayoutMode) => void) {
   const selected = mode === state.mode
   const reason = documentLayoutConversionReason(state, mode)
+  const label = t(documentLayoutLabel(mode))
   return html`<button
     class="layout-preset document-layout-change"
     data-mode=${mode}
     type="button"
     aria-pressed=${String(selected)}
-    title=${reason ?? (selected ? `Current layout: ${documentLayoutLabel(mode)}` : documentLayoutLabel(mode))}
-    aria-label=${reason ? `${documentLayoutLabel(mode)}: ${reason}` : documentLayoutLabel(mode)}
+    title=${reason ?? (selected ? `Current layout: ${label}` : label)}
+    aria-label=${reason ? `${label}: ${reason}` : label}
     ?disabled=${disabled || selected || Boolean(reason)}
     @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
     @mousedown=${(event: MouseEvent) => { if(event.button === 0) event.preventDefault() }}
     @click=${() => select(mode)}
-  >${guard([mode], () => html`<span class="layout-preset-icon" aria-hidden="true">${ribbonIcon(documentLayoutIcon(mode))}</span>${renderDocumentLayoutPreview(mode)}`)}</button>`
+  >${guard([mode, language()], () => html`<span class="layout-preset-icon" aria-hidden="true">${ribbonIcon(documentLayoutIcon(mode))}</span>${renderDocumentLayoutPreview(mode)}`)}</button>`
 }

@@ -124,6 +124,7 @@ export type MediaAttributeOption = {
   label: string
   kind?: "text" | "url" | "number" | "boolean" | "select"
   placeholder?: string
+  translatePlaceholder?: true
   options?: Array<{label: string, value: string}>
 }
 
@@ -142,7 +143,7 @@ export const timedMediaResourceAttributeOptions: Record<TimedMediaResourceType, 
       {label: "Metadata", value: "metadata"},
     ]},
     {name: "srclang", label: "Language", placeholder: "en"},
-    {name: "label", label: "Label", placeholder: "English"},
+    {name: "label", label: "Label", placeholder: "English", translatePlaceholder: true},
     {name: "src", label: "Track URL", kind: "url", placeholder: "./captions.vtt"},
     {name: "default", label: "Default", kind: "boolean"},
   ],
@@ -161,9 +162,9 @@ export const imageMapAreaAttributeOptions: MediaAttributeOption[] = [
 
 const imageAttributes: MediaAttributeOption[] = [
   {name: "src", label: "Source URL", kind: "url", placeholder: "https://…"},
-  {name: "alt", label: "Alternative text", placeholder: "Describe the image"},
-  {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-  {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+  {name: "alt", label: "Alternative text", placeholder: "Describe the image", translatePlaceholder: true},
+  {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+  {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
   {name: "loading", label: "Loading", kind: "select", options: [
     {label: "Browser default", value: ""},
     {label: "Lazy", value: "lazy"},
@@ -180,7 +181,7 @@ const imageAttributes: MediaAttributeOption[] = [
     {label: "Anonymous", value: "anonymous"},
     {label: "Use credentials", value: "use-credentials"},
   ]},
-  {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default"},
+  {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default", translatePlaceholder: true},
   {name: "sizes", label: "Sizes", placeholder: "(max-width: 600px) 100vw"},
   {name: "srcset", label: "Source set", placeholder: "image-2x.png 2x"},
 ]
@@ -210,21 +211,21 @@ const timedMediaAttributes: MediaAttributeOption[] = [
 export const mediaAttributeOptions: Record<MediaType, MediaAttributeOption[]> = {
   picture: imageAttributes,
   img: imageAttributes,
-  audio: [...timedMediaAttributes, {name: "aria-label", label: "Alternative text", placeholder: "Describe the audio"}],
+  audio: [...timedMediaAttributes, {name: "aria-label", label: "Alternative text", placeholder: "Describe the audio", translatePlaceholder: true}],
   video: [
     ...timedMediaAttributes,
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the video"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the video", translatePlaceholder: true},
     {name: "poster", label: "Cover image", kind: "url", placeholder: "https://…"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
     {name: "playsinline", label: "Play inline", kind: "boolean"},
   ],
   iframe: [
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website", translatePlaceholder: true},
     {name: "src", label: "Source URL", kind: "url", placeholder: "https://…"},
-    {name: "name", label: "Name", placeholder: "Embedded website"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "name", label: "Name", placeholder: "Embedded website", translatePlaceholder: true},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
     {name: "loading", label: "Loading", kind: "select", options: [
       {label: "Browser default", value: ""},
       {label: "Lazy", value: "lazy"},
@@ -232,26 +233,26 @@ export const mediaAttributeOptions: Record<MediaType, MediaAttributeOption[]> = 
     ]},
     {name: "sandbox", label: "Sandbox", placeholder: "allow-scripts allow-forms"},
     {name: "allow", label: "Permissions", placeholder: "fullscreen; clipboard-write"},
-    {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default"},
+    {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default", translatePlaceholder: true},
     {name: "allowfullscreen", label: "Allow fullscreen", kind: "boolean"},
   ],
   embed: [
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website", translatePlaceholder: true},
     {name: "allowfullscreen", label: "Allow fullscreen", kind: "boolean"},
     {name: "src", label: "Source URL", kind: "url", placeholder: "https://…"},
     {name: "type", label: "MIME type", placeholder: "text/html"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
   ],
   object: [
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website", translatePlaceholder: true},
     {name: "allowfullscreen", label: "Allow fullscreen", kind: "boolean"},
     {name: "data", label: "Data URL", kind: "url", placeholder: "https://…"},
     {name: "type", label: "MIME type", placeholder: "text/html"},
-    {name: "name", label: "Name", placeholder: "Embedded website"},
+    {name: "name", label: "Name", placeholder: "Embedded website", translatePlaceholder: true},
     {name: "form", label: "Form ID", placeholder: "form-id"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
     {name: "usemap", label: "Image map", placeholder: "#map-name"},
   ],
 }

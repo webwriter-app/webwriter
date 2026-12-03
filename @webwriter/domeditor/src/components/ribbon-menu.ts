@@ -6,17 +6,20 @@ import {editorInteractionStyles, packageUpdateStyles} from "./editing-controls.s
 import { ribbonIcon } from "../ribbon-icons"
 import {insertSubmenuClickGrace, insertSubmenuHoverDelay, isRibbonInsertionDragAction, ribbonElementTag, ribbonInsertionAction, startInsertionDrag} from "../insertion"
 import {InsertionHover, showsInsertionHover, type InsertionHoverSource} from "./insertion-hover"
+import {SiteLanguageController, t} from "../site-language"
 
 export const isWidgetConversionAction = (action: string) => /^widget-(conversion|import|export):/.test(action)
 
 export type RibbonMenuGroup = {
   label: string
+  literalLabel?: boolean
   content?: TemplateResult
   buttons: RibbonMenuButton[]
 }
 
 export type RibbonMenuButton = string | {
   label: string
+  literalLabel?: boolean
   shortcut?: string
   italic?: boolean
   selected?: boolean
@@ -52,6 +55,7 @@ export type RibbonMenuButton = string | {
 
 /** A dropdown view of the commands in a collapsed ribbon menu. */
 export class RibbonMenu extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static styles = css`
     ${editorInteractionStyles}
     ${dropdownContentStyles}
@@ -613,6 +617,11 @@ export class RibbonMenu extends LitElement {
     openSubmenu: {state: true},
   }
 
+  private displayButtonLabel(button: RibbonMenuButton) {
+    const label = this.buttonLabel(button)
+    return typeof button !== "string" && button.literalLabel ? label : t(label)
+  }
+
   private buttonLabel(button: RibbonMenuButton) {
     return typeof button === "string" ? button : button.label
   }
@@ -882,7 +891,7 @@ export class RibbonMenu extends LitElement {
       if(!key) return
       event.preventDefault()
       event.stopPropagation()
-      void this.showSubmenu(key, trigger, true, rowButton?.textContent?.trim() || key)
+      void this.showSubmenu(key, trigger, true, rowButton?.dataset.label ?? trigger.dataset.label ?? key)
       return
     }
     if(event.key === "Escape" || event.key === "ArrowLeft") {
@@ -923,6 +932,8 @@ export class RibbonMenu extends LitElement {
     let itemIndex = 0
     return html`
       ${ordered.map((submenuButton, submenuIndex) => {
+          const action = this.buttonAction(submenuButton)
+          const displayLabel = this.displayButtonLabel(submenuButton)
           const nextCategory = this.buttonCategory(submenuButton)
           const divider = gallery && itemIndex > 0 && nextCategory && nextCategory !== category
             ? html`<div class="gallery-divider" role="separator"></div>`
@@ -936,15 +947,15 @@ export class RibbonMenu extends LitElement {
               draggable=${String(Boolean(this.dragTag(submenuButton) || this.buttonDragAction(submenuButton)) && !(typeof submenuButton !== "string" && (submenuButton.disabled || submenuButton.insertionDisabled)))}
               aria-disabled=${typeof submenuButton !== "string" && submenuButton.insertionDisabled ? "true" : nothing}
               role="menuitem"
-              aria-label=${this.buttonLabel(submenuButton)}
-              data-action=${this.buttonAction(submenuButton)}
+              aria-label=${displayLabel}
+              data-action=${action}
               tabindex=${submenuIndex === 0 ? "0" : "-1"}
               ?disabled=${typeof submenuButton !== "string" && submenuButton.disabled}
-              title=${this.buttonLabel(submenuButton)}
+              title=${displayLabel}
               @click=${() => this.handleClick(submenuButton)}
               @dragstart=${(event: DragEvent) => this.startDrag(event, submenuButton)}>
               ${this.renderButtonIcon(submenuButton)}
-              <span class="item-label">${this.buttonLabel(submenuButton)}</span>
+              <span class="item-label" dir="auto">${displayLabel}</span>
             </button>`
         })}
     `
@@ -980,15 +991,17 @@ export class RibbonMenu extends LitElement {
       <div
         class="menu"
         role=${this.customContent ? "dialog" : "menu"}
-        aria-label=${this.label || nothing}
+        aria-label=${this.label ? t(this.label) : nothing}
         @keydown=${this.customContent ? nothing : this.handleMenuKeydown}
       >
         ${this.customContent ? html`<slot></slot>` : ""}
         ${this.groups.map((group, groupIndex) => html`
-          <section aria-label=${group.label} class=${group.buttons.some(button => this.buttonCategory(button)) ? "shape-gallery" : ""}>
+          <section aria-label=${group.literalLabel ? group.label : t(group.label)} class=${group.buttons.some(button => this.buttonCategory(button)) ? "shape-gallery" : ""}>
             ${group.content ? html`<div class="button-dropdown-content">${group.content}</div>` : nothing}
             ${group.buttons.some(button => this.buttonCategory(button)) ? this.renderSubmenu(group.buttons) : group.buttons.map((button, buttonIndex) => {
               const label = this.buttonLabel(button)
+              const action = this.buttonAction(button)
+              const displayLabel = this.displayButtonLabel(button)
               const submenu = this.buttonSubmenu(button)
               const item = typeof button === "string" ? {label: button} : button
               const hasSubmenu = submenu.length > 0 || Boolean(item.submenuGroups || item.submenuHeader)
@@ -1009,8 +1022,8 @@ export class RibbonMenu extends LitElement {
                         type="button"
                         role="menuitem"
                         tabindex="-1"
-                        aria-label=${item.iconActionLabel ?? item.iconAction}
-                        title=${item.iconActionLabel ?? item.iconAction}
+                        aria-label=${item.iconActionLabel ? t(item.iconActionLabel) : item.iconAction}
+                        title=${item.iconActionLabel ? t(item.iconActionLabel) : item.iconAction}
                         ?disabled=${item.disabled}
                         @mouseenter=${() => this.dispatchIconHover(true)}
                         @mouseleave=${() => this.dispatchIconHover(false)}
@@ -1027,7 +1040,7 @@ export class RibbonMenu extends LitElement {
                     ${item.editingLabel ? html`
                       <div class="item label-editor">
                         ${this.renderButtonIcon(button)}
-                        <textarea class="item-label-input" aria-label="Snippet name" rows="1"
+                        <textarea class="item-label-input" aria-label=${t("Snippet name")} rows="1"
                           maxlength=${SNIPPET_LABEL_MAX_LENGTH}
                           data-ribbon-input-persistent data-action=${this.buttonAction(button)}
                           .value=${label.slice(0, SNIPPET_LABEL_MAX_LENGTH)}
@@ -1042,8 +1055,9 @@ export class RibbonMenu extends LitElement {
                       aria-disabled=${item.insertionDisabled ? "true" : nothing}
                       role="menuitem"
                       tabindex=${groupIndex === 0 && buttonIndex === 0 ? "0" : "-1"}
-                      title=${this.buttonAction(button).startsWith("widget-conversion:") ? `Convert to ${label}` : item.shortcut ? `${label} (${item.shortcut})` : label}
+                      title=${this.buttonAction(button).startsWith("widget-conversion:") ? t("Convert to {label}", {label: displayLabel}) : item.shortcut ? `${displayLabel} (${item.shortcut})` : displayLabel}
                       data-action=${this.buttonAction(button)}
+                      data-label=${label}
                       ?data-conversion=${isWidgetConversionAction(this.buttonAction(button))}
                       ?disabled=${item.disabled}
                       aria-haspopup=${item.menuOnly ? "menu" : nothing}
@@ -1059,7 +1073,7 @@ export class RibbonMenu extends LitElement {
                         <span class="item-icon-default">${this.renderButtonIcon(button)}</span>
                         <span class="item-icon-hover">${this.renderButtonIcon(button, true)}</span>
                       ` : this.renderButtonIcon(button)}
-                      <span class=${`item-label${item.italic ? " italic" : ""}`}>${label}</span>
+                      <span class=${`item-label${item.italic ? " italic" : ""}`} dir="auto">${displayLabel}</span>
                       ${item.warning ? html`<span class="warning-bubble" role="img" aria-label=${item.warning} title=${item.warning}>!</span>` : nothing}
                       ${chevronInItem ? html`<span class="submenu-toggle-chevron" aria-hidden="true"></span>` : nothing}
                     </button>`}
@@ -1069,19 +1083,19 @@ export class RibbonMenu extends LitElement {
                         @click=${() => this.handleClick(item.packageUpdate!, true)}>${ribbonIcon("Refresh")}</button>
                     ` : nothing}
                     ${item.editingLabel ? html`<button class="item label-confirm" type="button" role="menuitem" tabindex="-1"
-                      aria-label="Confirm snippet name" title="Confirm snippet name" ?disabled=${item.disabled}
+                      aria-label=${t("Confirm snippet name")} title=${t("Confirm snippet name")} ?disabled=${item.disabled}
                       @pointerdown=${(event: Event) => event.preventDefault()}
                       @mousedown=${(event: Event) => event.preventDefault()}
                       @click=${(event: Event) => this.handleLabelConfirm(button, event)}
-                    >${ribbonIcon("Accept")}</button>` : item.removeAction ? html`<button class="item remove" role="menuitem" tabindex="-1" aria-label=${item.removeLabel ?? `Remove ${label}`} ?disabled=${item.disabled} @click=${() => this.handleClick({label, action: item.removeAction})}>${ribbonIcon("Reject")}</button>` : nothing}
+                    >${ribbonIcon("Accept")}</button>` : item.removeAction ? html`<button class="item remove" role="menuitem" tabindex="-1" aria-label=${item.removeLabel ?? t("Remove {label}", {label: displayLabel})} ?disabled=${item.disabled} @click=${() => this.handleClick({label, action: item.removeAction})}>${ribbonIcon("Reject")}</button>` : nothing}
                     ${hasSubmenu && !chevronInItem ? html`
                       <button
                         class="submenu-toggle"
                         type="button"
                         role="menuitem"
                         tabindex="-1"
-                        aria-label=${`Show more ${label} options`}
-                        title=${`Show more ${label} options`}
+                        aria-label=${t("Show more {label} options", {label: displayLabel})}
+                        title=${t("Show more {label} options", {label: displayLabel})}
                         ?disabled=${item.disabled}
                         aria-haspopup="menu"
                         aria-expanded=${isOpen}
@@ -1096,7 +1110,7 @@ export class RibbonMenu extends LitElement {
                       popover="manual"
                       class=${`submenu${item.submenuGroups?.some(group => group.content && !group.buttons.length) ? " form-submenu" : ""}${submenu.some(candidate => Boolean(this.buttonPath(candidate) || this.buttonCategory(candidate))) ? " shape-gallery" : ""}`}
                       role="menu"
-                      aria-label=${`${label} options`}
+                      aria-label=${t("{label} options", {label: displayLabel})}
                       data-submenu-key=${this.buttonAction(button)}
                       style=${`position-anchor: ${anchorName}`}
                       @keydown=${this.handleMenuKeydown}

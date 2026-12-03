@@ -1,3 +1,4 @@
+import {localizeControl, supportedLanguage, t} from "../site-language"
 import {clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
 import {CanvasViewer, canvasControlsStyles, canvasIcons, canvasStartingView, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
 import {isAuthoredMutation} from "../editor-artifacts"
@@ -159,7 +160,10 @@ export class CanvasFeature extends EditorFeature {
     const frame = existing ?? createLayoutPrimitive(document, "startingView")
     const end = this.editor.doc.beginUndoGroup()
     try {
-      frame.setAttribute("aria-label", "Starting view")
+      if(!frame.hasAttribute("aria-label")) {
+        const locale = supportedLanguage(document.documentElement.lang) ?? "en-US"
+        frame.setAttribute("aria-label", t("Starting view", {}, locale))
+      }
       this.writeStartingView(frame, {...origin, width: window.innerWidth / this.zoom, height: window.innerHeight / this.zoom})
       if(!frame.parentElement) document.body.append(frame)
     }
@@ -561,7 +565,8 @@ export class CanvasFeature extends EditorFeature {
     if(this.background) this.background.hidden = !this.active
     if(this.active && !this.slot) {
       this.slot = this.editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
-      this.viewer = new CanvasViewer(this.slot, this.background!, this.controls!, this.panSurface, this.cameraChanged, this.editor.options.loadCanvasSnapdom, isAuthoredMutation)
+      this.viewer = new CanvasViewer(this.slot, this.background!, this.controls!, this.panSurface,
+        this.cameraChanged, this.editor.options.loadCanvasSnapdom, isAuthoredMutation, t, localizeControl)
       if(!this.viewer.startView()) this.viewer.applyCamera()
       this.viewer.revealFragment()
       this.viewer.mountMinimap(this.controlButtons!.parentElement!, {
@@ -587,8 +592,12 @@ export class CanvasFeature extends EditorFeature {
     buttons.replaceChildren()
     const button = (name: string, label: string, title = label) => {
       const button = document.createElement("button")
-      button.type = "button"; button.name = name; button.textContent = label; button.title = title
-      button.setAttribute("aria-label", title)
+      button.type = "button"; button.name = name
+      localizeControl(button, () => {
+        if(label) button.textContent = t(label)
+        button.title = t(title)
+        button.setAttribute("aria-label", button.title)
+      })
       buttons.append(button)
       return button
     }
@@ -599,7 +608,7 @@ export class CanvasFeature extends EditorFeature {
       button("zoom-out", "", "Zoom out").innerHTML = canvasIcons.zoomOut
       buttons.append(document.createElement("output"))
       button("zoom-in", "", "Zoom in").innerHTML = canvasIcons.zoomIn
-      buttons.append(groupCanvasZoomPresets(button("actual-size", "", "Reset zoom to 100%"), button("fit-content", "", "Fit to view")))
+      buttons.append(groupCanvasZoomPresets(button("actual-size", "", "Reset zoom to 100%"), button("fit-content", "", "Fit to view"), t, localizeControl))
       updateCanvasZoomControls(this.controls, this.zoom)
     }
     this.controls!.hidden = !buttons.childElementCount
@@ -633,7 +642,8 @@ export class CanvasFeature extends EditorFeature {
     this.controls.setAttribute("part", "canvas-controls")
     this.controls.contentEditable = "false"
     this.controls.setAttribute("role", "toolbar")
-    this.controls.setAttribute("aria-label", "Document canvas")
+    const controls = this.controls
+    localizeControl(controls, () => controls.setAttribute("aria-label", t("Document canvas")))
     this.controlButtons = document.createElement("div")
     this.controlButtons.className = "◆canvas-control-buttons"
     const toolbar = document.createElement("div")

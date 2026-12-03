@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {adjustGraphicPreset, graphicConnectorRole, graphicPresetAngle, graphicPresetHandles, graphicPresetPath, graphicPresetFillRule, isGraphicPresetType, readGraphicPreset, writeGraphicPreset} from "../graphic-shapes"
 import {copyGraphicTextLayoutCache, wrapGraphicShapeLabel} from "../graphic-text-layout"
 import {graphicShapePresets, type GraphicShapePreset} from "../graphic-shape-presets"
@@ -2177,7 +2178,7 @@ export class GraphicFeature extends EditorFeature {
     // text/IME events; selection and formatting live in the authored text.
     const element = document.createElement("textarea")
     element.classList.add("◆graphic-label-input")
-    element.setAttribute("aria-label", "Edit shape text")
+    localizeControl(element, () => element.setAttribute("aria-label", t("Edit shape text")))
     element.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"
     const caret = document.createElement("div")
     caret.setAttribute("part", "graphic-text-caret")

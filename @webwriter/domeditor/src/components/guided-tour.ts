@@ -11,6 +11,7 @@ import "./package-search"
 import "./distribution-controls"
 import {documentLayoutModes, documentLayoutPreviewStyles, renderDocumentLayoutCard} from "./layout-preview"
 import {createAnchorPositioner} from "../anchor-positioning.js"
+import {t, SiteLanguageController} from "../site-language"
 
 const steps = [
   {title: "Content", text: "Write and make changes here."},
@@ -27,6 +28,7 @@ const steps = [
 
 /** Host UI only: the tour never touches the authored document or selection. */
 export class GuidedTour extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     anchor: {attribute: false},
     packages: {attribute: false},
@@ -357,28 +359,28 @@ export class GuidedTour extends LitElement {
     const activeTab = ["Edit", "AI", "Review", "Distribute"][this.step - 4]
     const tabs = html`<div class=${`mock-tabs ${this.step === 5 ? "wide" : this.step >= 6 ? "wider" : ""}`}><div class=${`mock-tabs-inner ${activeTab ? "has-active" : ""}`}>
       ${tabNames.map(tab => html`<span class=${`mock-tab ${tab.name === activeTab ? "active" : ""}`} data-tool=${tab.name}>
-        <span class="mock-tab-button"><span class="mock-tab-icon">${ribbonIcon(tab.icon)}</span>${tab.name === activeTab ? html`<span class="mock-tab-label">${tab.name === "Edit" ? "Heading" : tab.name === "AI" ? "Ask AI" : tab.name}</span>` : ""}</span>
+        <span class="mock-tab-button"><span class="mock-tab-icon">${ribbonIcon(tab.icon)}</span>${tab.name === activeTab ? html`<span class="mock-tab-label">${tab.name === "Edit" ? t("Heading") : tab.name === "AI" ? t("Ask AI") : t(tab.name)}</span>` : ""}</span>
         ${tab.name === activeTab ? html`<span class="mock-tab-close">${ribbonIcon("Reject")}</span>` : ""}
       </span>`)}
     </div></div>`
     const ribbon = html`<div class="ribbon-window"><div class="ribbon-scale" inert>${marks}${elements}${packages}</div></div>`
     switch(this.step) {
-      case 0: return html`<div class="mock-document content-document"><p><span class="typing">Write an idea</span></p></div>`
-      case 1: return html`${ribbon}<div class="mock-document"><p><span class="selected-text bold-text">A useful idea</span></p><p>More text follows here.</p></div>`
-      case 2: return html`${ribbon}<div class="mock-document"><h3 class="insert-heading">Heading</h3><p>Start writing here.</p></div>`
-      case 3: return html`${ribbon}<div class="mock-document">${quiz ? html`<div class="widget-result"><div class="quiz-question">What is 2 + 2?</div><div class="quiz-option"><span class="quiz-checkbox"></span>3</div><div class="quiz-option"><span class="quiz-checkbox"></span>4</div></div>` : html`<div class="package-unavailable">Quiz package unavailable</div>`}</div>`
-      case 4: return html`<div class="toolbox-demo">${tabs}<div class="mock-document edit-document"><div class="edit-selected"><h3>My heading</h3></div></div><div class="mock-pane"><div class="pane-title">${ribbonIcon("Heading")} Heading</div><div class="pane-field">Level</div><div class="heading-choices">${[1, 2, 3, 4, 5, 6].map(level => html`<span class="heading-choice">${ribbonIcon(`Heading ${level}`)}</span>`)}</div></div></div>`
-      case 5: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p class="ai-heading">My heading</p></div><div class="mock-pane ai-pane"><div class="pane-title">${ribbonIcon("AI")} Ask AI</div><div class="ai-review"><span>Accept</span><span>Reject</span></div><div class="ai-prompt">Make this a heading</div></div></div>`
-      case 6: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p><span class="issue-text">A sentance</span></p></div><div class="mock-pane review-pane"><div class="pane-title">${ribbonIcon("Comments")} Comments</div><div class="review-comment">Add a comment…</div><div class="pane-title">${ribbonIcon("Spelling")} Issues</div><div class="review-issue">sentence</div></div></div>`
-      case 7: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p>Reader content</p></div><div class="mock-pane distribution-pane"><div class="pane-title">${ribbonIcon("Document")} Document permissions</div><div class="distribution-scale" inert>${[[], ["edit"]].map((permissions, index) => html`<div class=${index ? "distribution-after" : "distribution-before"}><distribution-controls general hide-heading .state=${{identity: "document", local: {version: 1, scope: "individual", permissions, add: [], items: []}, effective: null}}></distribution-controls></div>`)}</div></div></div>`
-      case 8: return html`${tabs}<div class="layouts-demo"><div class="layouts-label">Layouts</div><div class="layouts-cards" inert>${documentLayoutModes.map(mode => renderDocumentLayoutCard(mode, {mode: "document", canConvert: true, zoom: 100}, false, () => {}))}</div></div>`
+      case 0: return html`<div class="mock-document content-document"><p><span class="typing">${t("Write an idea")}</span></p></div>`
+      case 1: return html`${ribbon}<div class="mock-document"><p><span class="selected-text bold-text">${t("A useful idea")}</span></p><p>${t("More text follows here.")}</p></div>`
+      case 2: return html`${ribbon}<div class="mock-document"><h3 class="insert-heading">${t("Heading")}</h3><p>${t("Start writing here.")}</p></div>`
+      case 3: return html`${ribbon}<div class="mock-document">${quiz ? html`<div class="widget-result"><div class="quiz-question">${t("What is 2 + 2?")}</div><div class="quiz-option"><span class="quiz-checkbox"></span>3</div><div class="quiz-option"><span class="quiz-checkbox"></span>4</div></div>` : html`<div class="package-unavailable">${t("Quiz package unavailable")}</div>`}</div>`
+      case 4: return html`<div class="toolbox-demo">${tabs}<div class="mock-document edit-document"><div class="edit-selected"><h3>${t("My heading")}</h3></div></div><div class="mock-pane"><div class="pane-title">${ribbonIcon("Heading")} ${t("Heading")}</div><div class="pane-field">${t("Level")}</div><div class="heading-choices">${[1, 2, 3, 4, 5, 6].map(level => html`<span class="heading-choice">${ribbonIcon(`Heading ${level}`)}</span>`)}</div></div></div>`
+      case 5: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p class="ai-heading">${t("My heading")}</p></div><div class="mock-pane ai-pane"><div class="pane-title">${ribbonIcon("AI")} ${t("Ask AI")}</div><div class="ai-review"><span>${t("Accept")}</span><span>${t("Reject")}</span></div><div class="ai-prompt">${t("Make this a heading")}</div></div></div>`
+      case 6: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p><span class="issue-text">${t("A sentance")}</span></p></div><div class="mock-pane review-pane"><div class="pane-title">${ribbonIcon("Comments")} ${t("Comments")}</div><div class="review-comment">${t("Add a comment…")}</div><div class="pane-title">${ribbonIcon("Spelling")} ${t("Issues")}</div><div class="review-issue">${t("sentence")}</div></div></div>`
+      case 7: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p>${t("Reader content")}</p></div><div class="mock-pane distribution-pane"><div class="pane-title">${ribbonIcon("Document")} ${t("Document permissions")}</div><div class="distribution-scale" inert>${[[], ["edit"]].map((permissions, index) => html`<div class=${index ? "distribution-after" : "distribution-before"}><distribution-controls general hide-heading .state=${{identity: "document", local: {version: 1, scope: "individual", permissions, add: [], items: []}, effective: null}}></distribution-controls></div>`)}</div></div></div>`
+      case 8: return html`${tabs}<div class="layouts-demo"><div class="layouts-label">${t("Layouts")}</div><div class="layouts-cards" inert>${documentLayoutModes.map(mode => renderDocumentLayoutCard(mode, {mode: "document", canConvert: true, zoom: 100}, false, () => {}))}</div></div>`
       default: return html`<div class="play-demo">
         <div class="play-topbar"><span class="play-preview">${ribbonIcon("Preview")}</span></div>
         <div class="play-ribbon"><div class="ribbon-scale" inert><ribbon-drawer label="Learners" icon="Plus" layout="learners">
-          <div class="play-sharing"><span class="play-share-icon">${ribbonIcon("Share")}</span><span class="play-switch"></span><span>Share</span><span class="play-link">webwriter.app/join/…</span><span class="play-qr">${ribbonIcon("QR")}</span></div>
+          <div class="play-sharing"><span class="play-share-icon">${ribbonIcon("Share")}</span><span class="play-switch"></span><span>${t("Share")}</span><span class="play-link">webwriter.app/join/…</span><span class="play-qr">${ribbonIcon("QR")}</span></div>
           <div class="play-learners"><div class="play-learner"><span class="play-avatar">A</span>Alex<span class="play-connected"></span></div></div>
         </ribbon-drawer><ribbon-drawer label="Sharing" icon="Share" layout="sharing-preview"><ribbon-button label="Download" action="Download"></ribbon-button><ribbon-button label="Print" action="Print"></ribbon-button></ribbon-drawer></div></div>
-        <div class="play-document"><div class="play-question">What is 2 + 2?</div><div class="play-answer">Alex: 4</div></div>
+        <div class="play-document"><div class="play-question">${t("What is 2 + 2?")}</div><div class="play-answer">Alex: 4</div></div>
       </div>`
     }
   }
@@ -386,24 +388,24 @@ export class GuidedTour extends LitElement {
   render() {
     const step = steps[this.step]
     return html`
-      <section aria-label="Guided tour" @keydown=${(event: KeyboardEvent) => {
+      <section aria-label=${t("Guided tour")} @keydown=${(event: KeyboardEvent) => {
         if(event.key === "Escape") { event.stopPropagation(); this.dismiss() }
       }}>
         <div class="target" hidden aria-hidden="true"></div>
         <div aria-live="polite" aria-atomic="true">
           <header>
-            <h2>${step.title}</h2>
-            <button class="close" type="button" aria-label="Dismiss tour" title="Dismiss tour"
+            <h2>${t(step.title)}</h2>
+            <button class="close" type="button" aria-label=${t("Dismiss tour")} title=${t("Dismiss tour")}
               @click=${this.dismiss}>${ribbonIcon("Reject")}</button>
           </header>
-          <p>${step.text}</p>
+          <p>${t(step.text)}</p>
         </div>
         <div class="demo" aria-hidden="true">${this.renderDemo()}</div>
         <footer>
-          <span class="progress" aria-label=${`Step ${this.step + 1} of ${steps.length}`}>${this.step + 1} / ${steps.length}</span>
-          <button type="button" ?disabled=${this.step === 0} @click=${() => this.step--}>Back</button>
+          <span class="progress" aria-label=${t("Step {step} of {total}", {step: this.step + 1, total: steps.length})}>${this.step + 1} / ${steps.length}</span>
+          <button type="button" ?disabled=${this.step === 0} @click=${() => this.step--}>${t("Back")}</button>
           <button class="next" type="button" @click=${() => this.step === steps.length - 1 ? this.dismiss() : this.step++}>
-            ${this.step === steps.length - 1 ? "Done" : "Next"}
+            ${this.step === steps.length - 1 ? t("Done") : t("Next")}
           </button>
         </footer>
       </section>`

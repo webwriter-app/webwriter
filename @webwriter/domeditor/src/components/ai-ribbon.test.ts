@@ -4,11 +4,13 @@ import {AppRibbon} from "./ribbon"
 import {DomEditorToolbox} from "./toolbox"
 import {AI_KEYS_STORAGE_KEY, AI_PROVIDERS_STORAGE_KEY, createAIProvider, type AIProviderStore} from "../ai-provider"
 import {BackendClient, type BackendSession} from "../backend-client"
+import {loadInterfaceTranslations, setLanguage} from "../site-language"
 
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.removeItem(AI_PROVIDERS_STORAGE_KEY)
   localStorage.removeItem(AI_KEYS_STORAGE_KEY)
+  setLanguage("en-US", false)
   vi.restoreAllMocks()
 })
 
@@ -698,7 +700,7 @@ describe("AI prompt ribbon", () => {
     expect(getComputedStyle(providers).flexGrow).toBe("0")
     expect(getComputedStyle(providers).overflow).toBe("visible")
     const presetLabels = Array.from(settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button"), button => button.textContent?.trim())
-    expect(presetLabels).toEqual(["OpenAI", "Claude", "Gemini", "Mistral", "DeepSeek", "xAI", "OpenRouter", "Ollama", "Custom"])
+    expect(presetLabels).toEqual(["OpenAI", "Claude", "Gemini", "Mistral", "DeepSeek", "xAI", "OpenRouter", "Ollama", "Custom provider"])
     expect(settings.shadowRoot!.querySelector<HTMLInputElement>('input[inputmode="url"]')!.value).toBe("https://api.openai.com/v1")
     expect(settings.shadowRoot!.textContent).not.toContain("Temperature")
     expect(settings.shadowRoot!.textContent).not.toContain("Max output tokens")
@@ -1080,6 +1082,32 @@ describe("AI widget package installation", () => {
 })
 
 describe("AI prompt suggestions", () => {
+  it("uses the interface language for untitled chats, suggestions and the inserted stock prompt", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    ribbon.aiChatOpen = true
+    setLanguage("de-DE", false)
+    await loadInterfaceTranslations()
+    await ribbon.updateComplete
+
+    const chat = ribbon.aiToolboxTarget!
+    const composer = chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
+    const chip = [...chat.querySelectorAll<HTMLButtonElement>(".ai-prompt-chip")]
+      .find(button => button.textContent === "Interaktiv gestalten")!
+    expect(chat.querySelector(".ai-chat-switcher option")?.textContent).toBe("Neuer Chat")
+    expect(chat.querySelector(".ai-chat-empty p")?.textContent).toBe("Mit eigenem KI-Modell sprechen oder gesamtes Dokument anpassen.")
+    expect(chip.title).toMatch(/^Das Dokument interaktiv gestalten\./)
+    chip.click()
+    await ribbon.updateComplete
+    expect(composer.value).toBe(chip.title)
+    const draft = composer.value
+
+    setLanguage("en-US", false)
+    await ribbon.updateComplete
+    expect(chat.querySelector(".ai-chat-switcher option")?.textContent).toBe("New chat")
+    expect(composer.value).toBe(draft)
+  })
+
   it("offers prompts for the whole document in an empty chat and later from the composer", async () => {
     const ribbon = await mountRibbon()
     await configureProvider(ribbon)

@@ -62,10 +62,12 @@ describe("editor page startup", () => {
     expect(document.querySelector("dom-editor")).toBeNull()
   })
 
-  it("loads the editor for ordinary pages", async () => {
+  it("loads the editor with the interface language from the link", async () => {
+    locationState.href = "https://app.test/editor/?lang=zh-TW"
     const {startEditorPage} = await import("./editor-page")
     await startEditorPage()
     expect(document.querySelector("dom-editor")).not.toBeNull()
+    expect(document.documentElement.lang).toBe("zh-Hant")
   })
 
   it("starts with an empty body in the editor HTML", () => {

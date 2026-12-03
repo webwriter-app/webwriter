@@ -1,6 +1,7 @@
 import {closestElement, containsElement, descendantElements, elementById, hasClass, type ReadableElement} from "./dom-readers"
 import {boardColumns, boardLayoutRole, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup, isSlide, slideLayoutRole} from "./document-layout"
-import {widgetNameLabel, type PackageInsertionItem} from "./packages"
+import {packageInsertionLabel, widgetNameLabel, type PackageInsertionItem} from "./packages"
+import {language} from "./site-language"
 import {imageMapAreas, imageMapFor, imageMapPopupAttributes, imageMapPopupTarget, isNativeImageMapElement} from "./media"
 
 /** Attributes that change outline membership, relationships or presentation. */
@@ -10,6 +11,8 @@ export type ElementPresentation = {
   name: string
   icon: string
   iconUrl?: string
+  literalName?: boolean
+  numberedName?: {source: string, number: number}
 }
 
 export const isLineBreakElement = (elementOrTagName: Element | string): boolean => {
@@ -209,8 +212,10 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     if(boardRole) {
       const peers = boardRole === "column" ? boardColumns(elementOrTagName.ownerDocument.body)
         : Array.from(elementOrTagName.parentElement!.children).filter(isBoardCard)
-      return {name: `${boardRole === "column" ? "Column" : "Card"} ${peers.indexOf(elementOrTagName) + 1}`,
-        icon: boardRole === "column" ? "BoardColumn" : "BoardCard"}
+      const number = peers.indexOf(elementOrTagName) + 1
+      return boardRole === "column"
+        ? {name: `Column ${number}`, icon: "BoardColumn", numberedName: {source: "Column {number}", number}}
+        : {name: `Card ${number}`, icon: "BoardCard", numberedName: {source: "Card {number}", number}}
     }
     if(elementOrTagName === elementOrTagName.ownerDocument.body) {
       const mode = documentLayoutMode(elementOrTagName as HTMLElement)
@@ -221,7 +226,8 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     if(role === "root") return {name: "Slides", icon: "Presentation"}
     if(role === "slide") {
       const slides = Array.from(elementOrTagName.parentElement!.children).filter(isSlide)
-      return {name: `Slide ${slides.indexOf(elementOrTagName) + 1}`, icon: "Rectangle"}
+      const number = slides.indexOf(elementOrTagName) + 1
+      return {name: `Slide ${number}`, icon: "Rectangle", numberedName: {source: "Slide {number}", number}}
     }
   }
   const tagName = typeof elementOrTagName === "string"
@@ -229,9 +235,12 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     : elementOrTagName.localName
   const normalizedTagName = tagName.toLowerCase()
   const packageItem = packageItems?.find(item => item.kind === "widget" && item.tag?.toLowerCase() === normalizedTagName)
-  if(packageItem) return {name: packageItem.name, icon: "Packages", ...(packageItem.iconUrl ? {iconUrl: packageItem.iconUrl} : {})}
+  if(packageItem) return {
+    name: packageInsertionLabel(packageItem, language()), literalName: true, icon: "Packages",
+    ...(packageItem.iconUrl ? {iconUrl: packageItem.iconUrl} : {}),
+  }
   const known = presentations[normalizedTagName]
   if(known) return known
 
-  return normalizedTagName.includes("-") ? {name: widgetNameLabel(normalizedTagName), icon: "Packages"} : fallbackPresentation
+  return normalizedTagName.includes("-") ? {name: widgetNameLabel(normalizedTagName), literalName: true, icon: "Packages"} : fallbackPresentation
 }

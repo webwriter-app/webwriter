@@ -1,13 +1,16 @@
 import appIconSource from "../static-assets/assets/app-icon-transparent.svg?raw"
 import canvasSnapdomSource from "virtual:canvas-snapdom-source"
-import {attributionSelector} from "./attribution.js"
+import {attributionReaderCopy, attributionSelector} from "./attribution.js"
 import listMarkerStyleSource from "./document-list-markers.css?raw"
 import referenceFormatterSource from "virtual:reference-formatter-source"
 import {collectReferences} from "./document-viewer.js"
 import {documentLayoutMode, slideFragmentStyles} from "./document-layout"
 import {getDocumentRoot} from "./document-template"
 import {creativeCommonsLicenses} from "./document-head"
-import {siteTranslations} from "./site-translations"
+import {canvasReaderCopy} from "./canvas-viewer.js"
+import {translationsFor} from "./site-translations"
+import {distributionReaderCopy} from "./distribution-reader"
+import {mathCompletionCopy} from "./math-input"
 import distributionReaderSources from "virtual:distribution-reader-sources"
 import readerRuntimeSources from "virtual:reader-runtime-sources"
 import {readDistributionConfigs, visitSerializableElements} from "./distribution-dom"
@@ -22,6 +25,25 @@ import {scopedCustomElementRegistryScript} from "./scoped-custom-element-registr
 export {scopedCustomElementRegistryScript} from "./scoped-custom-element-registry-script"
 
 const legacyScopedRegistryPolyfillURL = "https://cdn.jsdelivr.net/npm/@webcomponents/scoped-custom-element-registry@0.0.10/scoped-custom-element-registry.min.js"
+
+/** Layout tools reuse editor controls in a permission-enabled export. */
+export const portableControlCopy = {
+  common: [
+    ...distributionReaderCopy, ...attributionReaderCopy,
+    "Fullscreen editor", "Select group", "Edit shape text", "Add an image",
+    "Insert table rows and columns", "Insert row {number}", "Insert column {number}",
+    "Formula exponent input", "Formula completions", "Variable", "Function", ...mathCompletionCopy,
+  ],
+  canvas: [
+    ...canvasReaderCopy, "Select starting view", "Select or drag starting view", "Add starting view", "Delete starting view",
+  ],
+  slides: [
+    "Slide actions", "Slide zoom", "Scroll slide tabs backward", "Scroll slide tabs forward", "Add slide",
+    "Remove slide {number}", "Zoom out", "Zoom in", "Zoom presets", "Reset zoom to 100%", "Fit slide",
+  ],
+  board: ["Board actions", "Add card to column {number}", "+ Add card", "Add column", "+ Add column"],
+  document: [],
+}
 
 const serializedReaderScriptIds = [
   "webwriter-figure-layout", "webwriter-attribution-reader", "webwriter-image-map-popovers",
@@ -102,7 +124,9 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     const script = owner.createElement("script")
     script.id = "webwriter-attribution-reader"
     script.type = "module"
-    script.textContent = `${readerRuntimeSources.attribution}attributionReader.mount(${JSON.stringify(creativeCommonsLicenses)});`
+    const translations = translationsFor(documentElement.lang)
+    const attributionCopy = Object.fromEntries(attributionReaderCopy.flatMap(key => translations && Object.hasOwn(translations, key) ? [[key, translations[key]]] : []))
+    script.textContent = `${readerRuntimeSources.attribution}attributionReader.mount(${JSON.stringify(creativeCommonsLicenses)},${JSON.stringify(attributionCopy)});`
       .replace(/<\/script/gi, "<\\/script")
     head.append(script)
   }
@@ -142,8 +166,7 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     script.id = "webwriter-document-viewer"
     script.type = "module"
     const hasReferences = collectReferences(body).length > 0
-    const locale = (documentElement.lang || "").toLowerCase().split(/[-_]/)[0]
-    const translations = siteTranslations[locale] ?? {}
+    const translations = translationsFor(documentElement.lang) ?? {}
     script.textContent = `${hasReferences ? referenceFormatterSource : ""}${readerRuntimeSources.document}documentReader.mount(${JSON.stringify(creativeCommonsLicenses)},${JSON.stringify(`data:image/svg+xml,${encodeURIComponent(appIconSource)}`)},${hasReferences ? "referenceFormatter.formatReferences" : "null"},${JSON.stringify(translations)});`
       .replace(/<\/script/gi, "<\\/script")
     head.append(script)
@@ -155,7 +178,9 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     script.type = "module"
     // Evaluate the initial camera before the browser paints authored content.
     script.setAttribute("blocking", "render")
-    script.textContent = `${permissions.size ? "" : `${readerRuntimeSources.canvas}${canvasSnapdomSource}canvasReader.mount(loadCanvasSnapdom);`}${readerRuntimeSources.print}`
+    const translations = translationsFor(documentElement.lang)
+    const canvasCopy = Object.fromEntries(canvasReaderCopy.flatMap(key => translations && Object.hasOwn(translations, key) ? [[key, translations[key]]] : []))
+    script.textContent = `${permissions.size ? "" : `${readerRuntimeSources.canvas}${canvasSnapdomSource}canvasReader.mount(loadCanvasSnapdom,${JSON.stringify(canvasCopy)});`}${readerRuntimeSources.print}`
       .replace(/<\/script/gi, "<\\/script")
     head.append(script)
   }
@@ -185,7 +210,10 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     const insert = permissions.has("insert")
       ? `if(distributionContext){${distributionReaderSources.insert}distributionAction.install(distributionContext);}`
       : ""
-    script.textContent = `${distributionReaderSources.core}${canvas ? canvasSnapdomSource : ""}const distributionContext=distributionReader.mountDistributionReader(document,{widgets:${JSON.stringify(widgets)}${canvas ? ",loadCanvasSnapdom" : ""}});${insert}`
+    const translations = translationsFor(documentElement.lang)
+    const keys = [...portableControlCopy.common, ...portableControlCopy[layout]]
+    const readerCopy = Object.fromEntries(keys.flatMap(key => translations && Object.hasOwn(translations, key) ? [[key, translations[key]]] : []))
+    script.textContent = `${distributionReaderSources.core}${canvas ? canvasSnapdomSource : ""}const distributionContext=distributionReader.mountDistributionReader(document,{widgets:${JSON.stringify(widgets)}${canvas ? ",loadCanvasSnapdom" : ""}},${JSON.stringify(readerCopy)});${insert}`
       .replace(/<\/script/gi, "<\\/script")
     head.append(script)
   }

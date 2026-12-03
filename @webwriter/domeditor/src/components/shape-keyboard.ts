@@ -3,6 +3,7 @@ import {graphicShapeDragType, defaultGraphicShapePaint, graphicShapeIsOpen, grap
 import {ribbonIcon} from "../ribbon-icons"
 import {themeColorColumns, colorHex} from "../css-color"
 import type {ShapeKeyboardInput} from "../editor-bridge"
+import {t, SiteLanguageController} from "../site-language"
 
 const shapePages = graphicShapeSections.map(section => section.label)
 const shapePageIcons = {Basic: "Geometry", Advanced: "Graphic", Arrows: "ArrowBigRight", Flowchart: "ArrowRotaryRight"}
@@ -28,6 +29,7 @@ type CustomBrush = Pick<Required<GraphicShapePaint>, "stroke" | "stroke-width">
 
 /** Insertion paint belongs to the keyboard, independently of selected shapes. */
 export class ShapeKeyboard extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     activePage: {state: true},
     activeShape: {state: true},
@@ -297,35 +299,35 @@ export class ShapeKeyboard extends LitElement {
     const options = this.pageKeys(this.activePage)
     const surplus = options.slice(rows.flat().length).filter((option): option is ShapeOption => !!option)
     let offset = 0
-    return html`<section aria-label="Shapes">
+    return html`<section aria-label=${t("Shapes")}>
       <div class="header">
-        <div class="tabs" role="group" aria-label="Shape pages">
+        <div class="tabs" role="group" aria-label=${t("Shape pages")}>
           ${shapePages.map(page => html`<button type="button" aria-label=${page} title=${page} aria-pressed=${String(this.activePage === page)}
             @pointerdown=${this.keepSelection} @click=${() => this.selectPage(page)}><span class="tab-icon" aria-hidden="true">${ribbonIcon(shapePageIcons[page])}</span><span class="tab-label">${page}</span></button>`)}
         </div>
-        <div class="drawing-modes" role="group" aria-label="Drawing modes">
+        <div class="drawing-modes" role="group" aria-label=${t("Drawing modes")}>
           ${(["draw", "lines", "curves"] as const).map(mode => html`<button class="drawing-mode ${mode === "draw" ? "freehand" : ""}" type="button"
             aria-label=${this.modeLabel(mode)} aria-pressed=${String(this.activePage === this.modePage(mode))} title=${`${this.modeLabel(mode)}: ${this.modeHint(mode)}`} aria-description=${this.modeHint(mode)}
             @pointerdown=${this.keepSelection} @click=${() => this.selectPage(this.modePage(mode))}>
             <span class="tab-icon" aria-hidden="true">${ribbonIcon(this.modeLabel(mode))}</span><strong class="tab-label">${this.modeLabel(mode)}</strong>
           </button>`)}
         </div>
-        <button class="close" type="button" aria-label="Hide shape keyboard" title="Hide shape keyboard"
+        <button class="close" type="button" aria-label=${t("Hide shape keyboard")} title=${t("Hide shape keyboard")}
           @pointerdown=${this.keepSelection} @click=${() => { this.closeBrushDialog(); this.dispatchEvent(new CustomEvent("shape-keyboard-close", {bubbles: true, composed: true})) }}>${ribbonIcon("Reject")}</button>
       </div>
       ${this.isDrawingPage(this.activePage) ? html`<div class="drawing-panel" role="group" aria-label=${`${this.modeLabel(this.pageMode(this.activePage))} drawing`}>
-        <div class="presets"><table class="brush-grid" aria-label="Brush presets by color and size">
+        <div class="presets"><table class="brush-grid" aria-label=${t("Brush presets by color and size")}>
           <tbody>${brushSizes.map((size, row) => html`<tr>
             ${themeColorColumns.map(([base], column) => html`<td>${this.brushButton({stroke: `#${base}`, "stroke-width": String(size)}, false, brushRows[row][column]?.key)}</td>`)}
           </tr>`)}</tbody>
         </table></div>
-        <div class="brush-footer"><div class="custom-brushes" role="group" aria-label="Custom brushes">
+        <div class="brush-footer"><div class="custom-brushes" role="group" aria-label=${t("Custom brushes")}>
           ${this.customBrushes.map(brush => this.brushButton(brush, true))}
-          <button class="add-brush" type="button" aria-label="Add brush" title="Add brush"
+          <button class="add-brush" type="button" aria-label=${t("Add brush")} title=${t("Add brush")}
             @pointerdown=${this.keepSelection} @click=${this.openBrushDialog}>${ribbonIcon("Plus")}</button>
         </div>
-          <label class="opacity" title="Opacity">
-            <input type="range" aria-label="Drawing opacity" min="0" max="1" step="0.05"
+          <label class="opacity" title=${t("Opacity")}>
+            <input type="range" aria-label=${t("Drawing opacity")} min="0" max="1" step="0.05"
               .value=${this.paint.opacity} @input=${(event: Event) => this.setPaint({opacity: (event.currentTarget as HTMLInputElement).value})}>
             <output>${Math.round(Number(this.paint.opacity) * 100)}%</output>
           </label>
@@ -339,33 +341,33 @@ export class ShapeKeyboard extends LitElement {
               ${options.slice(start, offset).map((option, column) => option
                 ? this.shapeButton(option, row[column].key)
                 : this.activePage === "Basic" && rowIndex === 0 && column === 8
-                  ? html`<span class="shape-hint" style="grid-column: 9 / span 3">Hold key and click to insert</span>`
+                  ? html`<span class="shape-hint" style="grid-column: 9 / span 3">${t("Hold key and click to insert")}</span>`
                   : this.activePage === "Basic" && rowIndex === 0 && column > 8
                     ? nothing : html`<span aria-hidden="true"></span>`)}
             </div>`
           })}
         </div>
-        ${surplus.length ? html`<div class="surplus" role="group" aria-label="More shapes" style=${`--columns: ${Math.ceil(surplus.length / 4)}`}>
+        ${surplus.length ? html`<div class="surplus" role="group" aria-label=${t("More shapes")} style=${`--columns: ${Math.ceil(surplus.length / 4)}`}>
           ${surplus.map(option => this.shapeButton(option))}
         </div>` : nothing}
       </div>`}
     </section>
     ${this.brushDialogOpen ? html`<dialog aria-labelledby="brush-heading" @cancel=${this.closeBrushDialog} @close=${() => this.brushDialogOpen = false}>
       <form @submit=${this.addCustomBrush}>
-        <h2 id="brush-heading">Add brush</h2>
-        <svg class="brush-preview" viewBox="0 0 280 140" role="img" aria-label="Brush preview">
+        <h2 id="brush-heading">${t("Add brush")}</h2>
+        <svg class="brush-preview" viewBox="0 0 280 140" role="img" aria-label=${t("Brush preview")}>
           <path d="M 55 80 Q 95 20 140 70 T 225 65" fill="none" stroke=${this.customColor}
             stroke-width=${this.validCustomWidth ? this.customWidth : "1"} opacity=${this.paint.opacity} stroke-linecap="round" stroke-linejoin="round"></path>
         </svg>
         <div class="custom-controls">
-          <label>Color <input type="color" aria-label="Custom brush color" .value=${this.customColor}
+          <label>${t("Color")} <input type="color" aria-label=${t("Custom brush color")} .value=${this.customColor}
             @input=${(event: Event) => { this.customColor = (event.currentTarget as HTMLInputElement).value }}></label>
-          <label>Width <input type="number" aria-label="Custom brush width" min="0.5" max="100" step="any" required .value=${this.customWidth}
+          <label>${t("Width")} <input type="number" aria-label=${t("Custom brush width")} min="0.5" max="100" step="any" required .value=${this.customWidth}
             @input=${(event: Event) => { this.customWidth = (event.currentTarget as HTMLInputElement).value }}> px</label>
         </div>
         <div class="dialog-actions">
-          <button type="button" @click=${this.closeBrushDialog}>Cancel</button>
-          <button type="submit" ?disabled=${!this.validCustomWidth}>Add brush</button>
+          <button type="button" @click=${this.closeBrushDialog}>${t("Cancel")}</button>
+          <button type="submit" ?disabled=${!this.validCustomWidth}>${t("Add brush")}</button>
         </div>
       </form>
     </dialog>` : null}`

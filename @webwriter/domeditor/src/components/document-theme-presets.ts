@@ -6,9 +6,11 @@ import {connectPopup, popupAnchorCSS} from "./popup-position"
 import {connectedComboboxStyles} from "./dropdown-content.styles"
 import {ribbonIcon} from "../ribbon-icons"
 import {colorHex, defaultThemeAccents, safeCssColor, themeAccentProperties} from "../css-color"
+import {t, SiteLanguageController} from "../site-language"
 
 /** Browser-local document theme presets, accessible from the Style options row. */
 export class DocumentThemePresets extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {state: {attribute: false}, themeStyles: {attribute: false}, selectOnly: {type: Boolean, attribute: "select-only", reflect: true}, heading: {type: Boolean, reflect: true}, disabled: {type: Boolean}, open: {type: Boolean, reflect: true}, saving: {state: true}, error: {state: true}}
   static styles = css`
     :host { display: inline-flex; color: #526b86; font: .68rem/1.2 system-ui, sans-serif; }
@@ -171,28 +173,29 @@ export class DocumentThemePresets extends LitElement {
       return !current && !preset || Boolean(current && preset && current.priority === preset.priority
         && normalize(property, current.value) === normalize(property, preset.value))
     }))
-    const label = active === defaultDocumentThemes.find(theme => theme.name === "Standard") ? "Theme" : active?.name ?? (Object.keys(this.themeStyles).length ? "Custom" : "Theme")
+    const label = active && themes.includes(active) ? active.name
+      : active?.name === "Standard" ? t("Theme") : active ? t(active.name) : Object.keys(this.themeStyles).length ? t("Custom") : t("Theme")
     const renderTheme = (theme: SavedDocumentTheme, saved: boolean) => html`<div class="theme">
       <button type="button" class="apply" @click=${() => {
         this.dispatchEvent(new CustomEvent(this.selectOnly ? "document-theme-apply" : "element-style-change", {detail: {styles: Object.fromEntries(documentThemeProperties.map(property => [property, theme.styles[property] ?? null]))}, bubbles: true, composed: true}))
         this.close()
-      }}><span>${theme.name}</span><span class="theme-preview" aria-hidden="true"><span class="theme-ribbon">${themeAccentProperties.map((name, index) => html`<span style=${`background:${safeCssColor(theme.styles[name]?.value, defaultThemeAccents[index])}`}></span>`)}</span><span class="theme-text" style=${`color:${safeCssColor(theme.styles["--ww-text-color"]?.value, "#2f3742")};background:${safeCssColor(theme.styles["background-color"]?.value, "#ffffff")}`}>Aa</span></span></button>
-      ${saved ? html`<button type="button" class="delete" aria-label=${`Delete ${theme.name}`} title=${`Delete ${theme.name}`} @click=${() => this.write(themes.filter(item => item.name !== theme.name))}>×</button>` : nothing}
+      }}><span>${saved ? theme.name : t(theme.name)}</span><span class="theme-preview" aria-hidden="true"><span class="theme-ribbon">${themeAccentProperties.map((name, index) => html`<span style=${`background:${safeCssColor(theme.styles[name]?.value, defaultThemeAccents[index])}`}></span>`)}</span><span class="theme-text" style=${`color:${safeCssColor(theme.styles["--ww-text-color"]?.value, "#2f3742")};background:${safeCssColor(theme.styles["background-color"]?.value, "#ffffff")}`}>Aa</span></span></button>
+      ${saved ? html`<button type="button" class="delete" aria-label=${t("Delete {title}", {title: theme.name})} title=${t("Delete {title}", {title: theme.name})} @click=${() => this.write(themes.filter(item => item.name !== theme.name))}>×</button>` : nothing}
     </div>`
-    return html`<button type="button" class=${this.selectOnly ? "icon trigger control" : "icon trigger"} aria-label="Choose theme" title=${this.selectOnly ? `Theme: ${label}` : "Choose theme"} aria-haspopup="dialog" ?disabled=${this.disabled} aria-expanded=${String(this.open)} @click=${this.toggle}>${this.heading ? html`<span class="chevron" aria-hidden="true"></span>` : ribbonIcon("Brush")}${this.selectOnly ? html`<span class="trigger-label">${label}</span><span class="chevron" aria-hidden="true"></span>` : nothing}</button>
-    ${this.open ? html`<div class=${this.selectOnly ? "popup listbox" : "popup"} popover="manual" role="dialog" aria-label="Saved themes">
-      ${this.selectOnly ? nothing : html`<div class="heading"><h3>Themes</h3><button type="button" class="icon" aria-label="Save theme" title="Save theme" @click=${this.beginSave}>${ribbonIcon("Save")}</button></div>`}
+    return html`<button type="button" class=${this.selectOnly ? "icon trigger control" : "icon trigger"} aria-label=${t("Choose theme")} title=${this.selectOnly ? t("Theme: {label}", {label}) : t("Choose theme")} aria-haspopup="dialog" ?disabled=${this.disabled} aria-expanded=${String(this.open)} @click=${this.toggle}>${this.heading ? html`<span class="chevron" aria-hidden="true"></span>` : ribbonIcon("Brush")}${this.selectOnly ? html`<span class="trigger-label">${label}</span><span class="chevron" aria-hidden="true"></span>` : nothing}</button>
+    ${this.open ? html`<div class=${this.selectOnly ? "popup listbox" : "popup"} popover="manual" role="dialog" aria-label=${t("Saved themes")}>
+      ${this.selectOnly ? nothing : html`<div class="heading"><h3>${t("Themes")}</h3><button type="button" class="icon" aria-label=${t("Save theme")} title=${t("Save theme")} @click=${this.beginSave}>${ribbonIcon("Save")}</button></div>`}
       ${this.saving ? html`<form @submit=${this.save}>
-          <input id="theme-name" aria-label="Theme name" placeholder="Theme name" autocomplete="off">
-          <button type="submit" class="save">Save</button>
+          <input id="theme-name" aria-label=${t("Theme name")} placeholder=${t("Theme name")} autocomplete="off">
+          <button type="submit" class="save">${t("Save")}</button>
         </form>` : nothing}
         ${defaultDocumentThemes.map(theme => renderTheme(theme, false))}
-        ${themes.length ? themes.map(theme => renderTheme(theme, true)) : html`<p class="empty">No saved themes</p>`}
+        ${themes.length ? themes.map(theme => renderTheme(theme, true)) : html`<p class="empty">${t("No saved themes")}</p>`}
       ${this.selectOnly ? html`<button type="button" class="customize" @click=${() => {
         this.close()
         this.dispatchEvent(new CustomEvent("document-theme-customize", {bubbles: true, composed: true}))
-      }}><span>Make your own theme</span><span aria-hidden="true">${ribbonIcon("ArrowRight")}</span></button>` : nothing}
-      ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
+      }}><span>${t("Make your own theme")}</span><span aria-hidden="true">${ribbonIcon("ArrowRight")}</span></button>` : nothing}
+      ${this.error ? html`<p class="error" role="alert">${t(this.error)}</p>` : nothing}
     </div>` : nothing}`
   }
 }
