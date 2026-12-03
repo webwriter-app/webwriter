@@ -17,9 +17,11 @@ import {
   requestsReadOnlyAI,
   completeAIConversation,
   planAIConversation,
+  prepareAIConversation,
   reviewAIConversation,
   type AIAttachment,
   type AIConversationMessage,
+  type AIConversationMemory,
   type AIDocumentToolCall,
   type AIDocumentToolHandler,
   type AIEffort,
@@ -110,6 +112,7 @@ type AIChat = {
   id: string
   title?: string
   messages: AIChatMessage[]
+  memory?: AIConversationMemory
   prompt?: string
   attachments?: AIAttachment[]
   error?: string
@@ -2202,6 +2205,7 @@ export class AppRibbon extends EditingControls {
     return chat?.messages
       .filter(message => !message.queueState && !message.todos)
       .map(message => ({
+      id: message.id,
       role: message.role === "event" ? "assistant" as const : message.role,
       content: message.edit ? `Document change ${message.edit.editId}: ${message.edit.decision}. ${message.edit.summary}` : message.content,
       ...(message.attachments?.length
@@ -2493,9 +2497,14 @@ export class AppRibbon extends EditingControls {
     for(let repair = 0; repair <= maximumRepairs; repair++) {
       options.signal?.throwIfAborted()
       updateReview("working", findings)
-      findings = await reviewAIConversation(options)
+      const review = await reviewAIConversation(options)
+      findings = review.findings
       if(!findings.length) {
-        updateReview("done")
+        if(review.unverified.length) {
+          updateReview("failed", review.unverified)
+          this.updateAIChat(chatId, {error: t("Some requirements could not be verified against the finished document.")})
+        }
+        else updateReview("done")
         return
       }
       if(repair === maximumRepairs) {
@@ -2576,9 +2585,7 @@ export class AppRibbon extends EditingControls {
         fetch: this.aiProviderStore.fetchFor(provider),
         model: this.aiModel,
         effort: this.aiEffort,
-        // Earlier document edits are observed through fresh tool reads. Keep recent chat
-        // instructions, plus the complete current prompt, without replaying the entire history.
-        messages: readOnly ? messages : messages.slice(-9),
+        messages,
         readOnly,
         toolHandler: (call, toolOptions) => this.handleAIDocumentTool(call, chatId, toolOptions?.signal, toolOptions?.progress),
         onProgress: message => {
@@ -2586,6 +2593,9 @@ export class AppRibbon extends EditingControls {
         },
         signal: controller.signal,
       }
+      options.context = await prepareAIConversation(options, this.aiChats.find(chat => chat.id === chatId)?.memory)
+      controller.signal.throwIfAborted()
+      if(options.context.memory) this.updateAIChat(chatId, {memory: options.context.memory})
       if(readOnly) {
         const response = await completeAIConversation(options)
         if(this.aiAbortController === controller) this.appendAIResponse(response, chatId)

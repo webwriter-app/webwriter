@@ -202,6 +202,17 @@ describe("document state operation boundaries", () => {
     })
   })
 
+  it("finds phrased text in an authored block without paging through the body", async () => {
+    const filler = "<p>Other content.</p>".repeat(100)
+    await withAIEditor(filler + '<p id="marker">Appendix <em>MARKER</em>: Final.</p>', editor => {
+      const state = editor.features.state.actions
+      expect(state.inspectAIElements({type: "inspectAIElements", text: " appendix   marker "})).toMatchObject({
+        total: 1, elements: [{attributes: {id: "marker"}, html: '<p id="marker">Appendix <em>MARKER</em>: Final.</p>', truncated: false}],
+      })
+      expect(state.inspectAIElements({type: "inspectAIElements", selector: "h2", text: "marker"})).toMatchObject({total: 0})
+    })
+  })
+
   it.each(["smooth", "instant"] as const)("locates and accepts a reviewed element with %s scrolling", async behavior => {
     vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]})
     try {
@@ -765,7 +776,7 @@ describe("StateFeature", () => {
       const result = state.readAIDocument({type: "readAIDocument", target, mode: "outline", includeHead: true})
       expect(result).toMatchObject({nodes: [], total: 0, truncated: false, headWritable: ["title"]})
       expect(result.head).toBeDefined()
-      expect(result.nextOffset).toBeUndefined()
+      expect(result).toHaveProperty("nextOffset", undefined)
       expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities", topic: "styles"})).toMatchObject({writes: expect.stringContaining("read-only")})
     })
   })
@@ -1047,6 +1058,7 @@ describe("StateFeature", () => {
     const second = read({type: "readAIDocument", offset: first.nextOffset}) as any
     expect(first.truncated).toBe(true)
     expect(first).toMatchObject({nodeType: Node.ELEMENT_NODE, tagName: "body", htmlScope: "contents", language: "en-GB"})
+    expect(first).not.toHaveProperty("text")
     expect(first.html + second.html).toBe(editor.toHTML(true))
     const outline = read({type: "readAIDocument", mode: "outline", limit: 1}) as any
     expect(outline.nodes[0].tagName).toBe("hgroup")
@@ -1055,6 +1067,25 @@ describe("StateFeature", () => {
     document.documentElement.removeAttribute("lang")
     expect(read({type: "readAIDocument"})).not.toHaveProperty("language")
     editor.destroy()
+  })
+
+  it("reads compact head metadata with a title-only BODY target", async () => {
+    await withAIEditor("<p>Large body content</p>", editor => {
+      const state = editor.features.state.actions
+      const read = state.readAIDocument({type: "readAIDocument", mode: "head"})
+      expect(read).toMatchObject({mode: "head", head: {title: editor.features.head.title}, headWritable: ["title"]})
+      expect(read).not.toHaveProperty("html")
+      expect(read).not.toHaveProperty("review")
+      const operations: AIChangeOperation[] = [{type: "set_document_title", target: read.target, text: "New title"}]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations})).toEqual({status: "checked", findings: []})
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "head-title", summary: "Set title", operations}))
+        .toMatchObject({status: "previewing"})
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "head-title"})
+      const fresh = state.readAIDocument({type: "readAIDocument", mode: "head"})
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "forbidden", summary: "Try body", operations: [
+        {type: "set_text", target: fresh.target, text: "Oops"},
+      ]})).toThrow("title-only")
+    })
   })
 
   it("inspects exact targets independently of the selection and excludes widget internals", () => {
@@ -1285,9 +1316,9 @@ describe("StateFeature", () => {
     document.body.innerHTML = "<h1>Before</h1><p>Keep me informed</p>"
     const editor = new DOMEditor()
 
-    const context = editor.getActionHandler("readAIDocument")({type: "readAIDocument"}) as {html: string, text: string}
-    expect(context.html).toContain('<h1 id="before">Before</h1>')
-    expect(context.text).toContain("Keep me informed")
+    const context = editor.getActionHandler("readAIDocument")({type: "readAIDocument"})
+    expect(context).toHaveProperty("html", expect.stringContaining('<h1 id="before">Before</h1>'))
+    expect(context).not.toHaveProperty("text")
 
     const result = editor.getActionHandler("replaceAIDocument")({
       type: "replaceAIDocument",

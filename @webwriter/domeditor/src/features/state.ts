@@ -54,7 +54,7 @@ const serializeFragment = (fragment: DocumentFragment) => {
 export class StateFeature extends EditorFeature {
   private readonly aiReadPrefix = crypto.randomUUID()
   private aiReadSequence = 0
-  private readonly aiTargets = new Map<string, {node: Node, parent: Node | null, html: string, complete: boolean, layout: DocumentLayoutMode, title?: string}>()
+  private readonly aiTargets = new Map<string, {node: Node, parent: Node | null, html: string, complete: boolean, layout: DocumentLayoutMode, title?: string, titleOnly?: boolean}>()
   private readonly aiRanges = new Map<string, {range: Range, html: string, identity: Set<Node>}>()
   private activeAIEditId: string | null = null
   private aiEditSequence = 0
@@ -77,21 +77,22 @@ export class StateFeature extends EditorFeature {
     return this.serializeHTMLRange(range)
   }
 
-  private aiTarget(node: Node, complete = true) {
+  private aiTarget(node: Node, complete = true, options: {titleOnly?: boolean, saveHTML?: boolean} = {}) {
     const id = `${this.aiReadPrefix}/${++this.aiReadSequence}`
     this.aiTargets.set(id, {
-      node, parent: node.parentNode, html: this.aiHTML(node), complete, layout: documentLayoutMode(),
+      node, parent: node.parentNode, html: options.saveHTML === false ? "" : this.aiHTML(node), complete, layout: documentLayoutMode(), titleOnly: options.titleOnly,
       ...(node === document.body ? {title: this.editor.features.head.title} : {}),
     })
     if(this.aiTargets.size > 1000) this.aiTargets.delete(this.aiTargets.keys().next().value!)
     return id
   }
 
-  private resolveAITarget(id: string, verify = false) {
+  private resolveAITarget(id: string, verify = false, allowTitleOnly = false) {
     const target = this.aiTargets.get(id)
     if(!target) throw new Error(`Unknown target ${JSON.stringify(id)}: copy a target ID that a read or inspection returned in this turn, or omit target to read the whole BODY`)
+    if(target.titleOnly && !allowTitleOnly) throw new Error("This title-only target can be used only with set_document_title")
     if(!document.body.contains(target.node) || target.node.parentNode !== target.parent
-      || verify && (!target.complete || documentLayoutMode() !== target.layout || this.aiHTML(target.node) !== target.html)) {
+      || verify && (!target.complete || documentLayoutMode() !== target.layout || !target.titleOnly && this.aiHTML(target.node) !== target.html)) {
       throw new Error("The target changed or the read was incomplete; read the current target again")
     }
     const atomic = atomicEditingContainer(target.node, this.editor.schema)
@@ -102,7 +103,7 @@ export class StateFeature extends EditorFeature {
   private aiNodeInfo(node: Node, complete = false) {
     const element = node instanceof Element ? node : null
     return {
-      target: this.aiTarget(node, complete),
+      target: this.aiTarget(node, complete, {saveHTML: complete}),
       nodeType: node.nodeType,
       tagName: element?.localName ?? null,
       namespaceURI: element?.namespaceURI ?? null,
@@ -126,14 +127,22 @@ export class StateFeature extends EditorFeature {
   }
 
   private readAIDocument(options: AIReadDocumentOptions) {
-    if(options.mode !== undefined && !["html", "outline"].includes(options.mode)) throw new TypeError("Unknown document read mode")
+    if(options.mode !== undefined && !["html", "outline", "head"].includes(options.mode)) throw new TypeError("Unknown document read mode")
     if(options.includeHead !== undefined && typeof options.includeHead !== "boolean") throw new TypeError("includeHead must be boolean")
     // Models that fill every parameter send an empty target, or the word BODY, for the whole body.
     const node = options.target === undefined || /^\s*(body)?\s*$/i.test(options.target) ? document.body : this.resolveAITarget(options.target)
     const outline = options.mode === "outline"
+    const headOnly = options.mode === "head"
     const {offset, limit} = aiPage(options, outline ? 50 : 200000)
-    const html = this.aiHTML(node)
-    const children = node instanceof Element && atomicEditingContainer(node, this.editor.schema) === node ? [] : Array.from(node.childNodes)
+    if(headOnly && options.target !== undefined && !/^\s*(body)?\s*$/i.test(options.target)) throw new TypeError("Head mode reads BODY metadata only")
+    if(headOnly) {
+      const target = this.aiTarget(document.body, true, {titleOnly: true, saveHTML: false})
+      const head = this.editor.features.head.state()
+      const language = document.documentElement.getAttribute("lang")?.trim()
+      return {target, mode: "head", layout: documentLayoutMode(), head: {title: head.title, description: head.description, keywords: head.keywords, author: head.author, language: head.language}, headWritable: ["title"], ...(language ? {language} : {})}
+    }
+    const html = outline ? "" : this.aiHTML(node)
+    const children = outline && !(node instanceof Element && atomicEditingContainer(node, this.editor.schema) === node) ? Array.from(node.childNodes) : []
     const total = outline ? children.length : html.length
     const nextOffset = offset + limit < total ? offset + limit : undefined
     // The language that content in this document is written in, which the authoring guide asks for.
@@ -145,23 +154,28 @@ export class StateFeature extends EditorFeature {
       layout: documentLayoutMode(),
       ...(language ? {language} : {}),
       ...(outline ? {nodes: children.slice(offset, offset + limit).map(child => this.aiNodeInfo(child))}
-        : {html: html.slice(offset, offset + limit), text: (node.textContent ?? "").slice(offset, offset + limit)}),
+        : {html: html.slice(offset, offset + limit)}),
       offset, total, nextOffset, truncated: offset > 0 || nextOffset !== undefined,
       ...(options.includeHead && node === document.body ? {review: aiDocumentReviewFacts(document.body)} : {}),
-      ...(options.includeHead ? {head: this.editor.features.head.state(), headWritable: ["title"]} : {}),
+      ...(options.includeHead ? {head: (() => { const {title, description, keywords, author, language} = this.editor.features.head.state(); return {title, description, keywords, author, language} })(), headWritable: ["title"]} : {}),
     }
   }
 
   private inspectAIElements(options: AIInspectOptions) {
     const {offset, limit} = aiPage(options)
     if(options.selector !== undefined && (typeof options.selector !== "string" || options.selector.length > 1000)) throw new TypeError("Provide a bounded CSS selector")
+    if(options.text !== undefined && (typeof options.text !== "string" || options.text.length > 300 || !options.text.trim())) throw new TypeError("Provide a nonblank text search of up to 300 characters")
     if(options.targets !== undefined && (!Array.isArray(options.targets) || options.targets.length > 50 || options.targets.some(id => typeof id !== "string"))) throw new TypeError("Provide up to 50 target IDs")
     const properties = options.properties ?? []
     if(!Array.isArray(properties) || properties.length > 50 || properties.some(name => typeof name !== "string" || name.length > 100)) throw new TypeError("Provide up to 50 CSS property names")
-    if(!options.targets && !options.selector) throw new TypeError("Provide target IDs or a CSS selector")
-    const nodes = options.targets ? options.targets.map(id => this.resolveAITarget(id)) : Array.from(document.body.querySelectorAll(options.selector!))
+    if(!options.targets && !options.selector && !options.text) throw new TypeError("Provide target IDs, a CSS selector, or text to find")
+    const searchable = "h1,h2,h3,h4,h5,h6,p,blockquote,pre,li,dt,dd,summary,th,td,caption,figcaption"
+    const nodes = options.targets ? options.targets.map(id => this.resolveAITarget(id)) : Array.from(document.body.querySelectorAll(options.selector ?? searchable))
+    const normalizeText = (text: string) => text.replace(/\s+/gu, " ").trim().toLowerCase()
+    const text = options.text ? normalizeText(options.text) : ""
     const elements = nodes.filter((node): node is Element => node instanceof Element
-      && (!atomicEditingContainer(node, this.editor.schema) || atomicEditingContainer(node, this.editor.schema) === node))
+      && (!atomicEditingContainer(node, this.editor.schema) || atomicEditingContainer(node, this.editor.schema) === node)
+      && (!text || normalizeText(node.textContent ?? "").includes(text)))
     return {
       elements: elements.slice(offset, offset + limit).map(element => {
         const html = this.aiHTML(element)
@@ -304,7 +318,7 @@ export class StateFeature extends EditorFeature {
         }
       }
       if(operation.type === "set_document_title") {
-        if(this.resolveAITarget(operation.target, true) !== document.body) throw new Error("set_document_title needs the BODY target returned by a complete document read")
+        if(this.resolveAITarget(operation.target, true, true) !== document.body) throw new Error("set_document_title needs a current BODY target from a document or head read")
         const head = this.editor.features.head
         if(this.aiTargets.get(operation.target)?.title !== head.title) throw new Error("The document title changed; read the current document again")
         return () => head.writeTitle(operation.text.trim())
@@ -790,7 +804,8 @@ export class StateFeature extends EditorFeature {
       // The latest selected text read in this turn, if it is still in place, is what the request is about.
       const selection = (Array.isArray(selectionIds) ? selectionIds : []).map(id => this.aiRanges.get(id)?.range)
         .filter((range): range is Range => Boolean(range && !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected)).at(-1)
-      const changes = operations.map(operation => ({...operation, target: "target" in operation && typeof operation.target === "string" ? this.resolveAITarget(operation.target) : undefined}))
+      const changes = operations.filter(operation => operation.type !== "set_document_title")
+        .map(operation => ({...operation, target: "target" in operation ? this.resolveAITarget(operation.target) : undefined}))
       return {status: "checked", findings: aiChangeFindings(document.body, changes, selection)}
     },
     snapshotState: async ({}: {type: "snapshotState"}) => {
@@ -805,13 +820,17 @@ export class StateFeature extends EditorFeature {
     readAIDocument: (options: {type: "readAIDocument"} & AIReadDocumentOptions) => this.readAIDocument(options),
     inspectAIElements: (options: {type: "inspectAIElements"} & AIInspectOptions) => this.inspectAIElements(options),
     readAIEditorCapabilities: ({topic = "overview"}: {type: "readAIEditorCapabilities", topic?: string}) => {
+      if(topic === "context") return {
+        layout: documentLayoutMode(), topLevelElements: document.body.childElementCount,
+        ...this.aiSelectionOverview(),
+      }
       if(!["overview", "elements", "styles"].includes(topic)) throw new TypeError("Unknown capability topic")
       return {
         documentModel: "The live authored DOM is authoritative. Preserve unfamiliar valid content and custom elements.",
         ...(topic === "overview" ? {
           topics: ["elements", "styles"],
           proposalTool: "queue_document_change",
-          restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read the package with read_widget_reference before configuring hosts", "Head writes are unavailable", "Do not add unsupported active content"],
+          restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read the package with read_widget_reference before configuring hosts", "Use set_document_title to edit title metadata", "Do not add unsupported active content"],
           authoring: aiAuthoringGuide(),
           ...this.aiSelectionOverview(),
         } : {}),
@@ -820,7 +839,7 @@ export class StateFeature extends EditorFeature {
           aiInsertion: aiHTMLInsertion(tag),
           ...(["dialog", "hgroup"].includes(tag) ? {aiNote: "The AI proposal path preserves this element without transfer/schema unwrapping"} : {}),
         }]))} : {}),
-        ...(topic === "styles" ? {categories: elementStyleCategories, writes: "Use set_styles on an exact target; computed CSS is read-only. Use set_document_title with the complete BODY target to edit the document title"} : {}),
+        ...(topic === "styles" ? {categories: elementStyleCategories, writes: "Use set_styles on an exact target; computed CSS is read-only. Use set_document_title with a head or complete BODY target to edit the title"} : {}),
       }
     },
     readAISelection: ({}: {type: "readAISelection"}) => {

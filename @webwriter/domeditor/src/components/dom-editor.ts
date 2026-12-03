@@ -218,6 +218,7 @@ import {LOCAL_PACKAGE_ROUTE_PREFIX} from "../local-package-worker"
 import {LocalPackageManager} from "../local-package-manager"
 import {defaultDocumentTheme} from "../document-themes"
 import type {AIDocumentToolCall, AIDocumentToolHandler} from "../ai-client"
+import {AI_HTML_CHARACTERS} from "../ai-context"
 import {aiPage, type AIChangeOperation} from "../ai-tools"
 import {readmeAuthorNotes, shareAttributes, widgetReferenceExamples, widgetReferenceFromManifest, widgetReferenceFromReadme, type AIWidgetElementReference} from "../ai-widget-reference"
 import {aiWidgetMarkupProblems} from "../ai-widget-checks"
@@ -3975,9 +3976,17 @@ export class DomEditor extends LitElement {
 
   private readonly handleAIDocumentTool: AIDocumentToolHandler = async (call: AIDocumentToolCall, options = {}) => {
     if(call.name === "read_editor_capabilities") {
-      if(call.id.endsWith("/context")) this.aiDocumentedPackages.clear()
-      const capabilities = await this.execute({...call.arguments, type: "readAIEditorCapabilities"}, options) as Record<string, unknown>
+      const prefetch = call.id.endsWith("/context")
+      if(prefetch) this.aiDocumentedPackages.clear()
+      const capabilities = await this.execute({...call.arguments, ...(prefetch ? {topic: "context"} : {}),
+        type: "readAIEditorCapabilities"}, options) as Record<string, unknown>
       if((call.arguments.topic ?? "overview") !== "overview") return capabilities
+      if(prefetch) return {...capabilities,
+        guidance: "Find named passages with inspect_elements text in long documents. Call read_editor_capabilities for detailed authoring and native layout guidance.",
+        widgets: this.aiWidgetOverview().map(({packageName, version, members}) =>
+          ({packageName, version, members: members.map(member => member.label)})).slice(0, 12),
+        widgetCatalog: "Use list_widgets to search installed and available packages when needed.",
+      }
       const catalog = this.aiWidgetCatalogOverview()
       return {...capabilities, widgets: this.aiWidgetOverview(), ...(catalog.length ? {widgetCatalog: {
         note: "Not installed yet. Read a package's reference, then install what the change needs with install_widget_packages.",
@@ -3986,12 +3995,18 @@ export class DomEditor extends LitElement {
     }
     if(call.name === "read_widget_reference") return this.readAIWidgetReference(call.arguments, options)
     if(call.name === "install_widget_packages") return this.installAIWidgetPackages(call, options)
-    if(call.name === "inspect_elements") return this.execute({...call.arguments, type: "inspectAIElements"}, options)
+    if(call.name === "inspect_elements") return this.execute({limit: 8, ...call.arguments, type: "inspectAIElements"}, options)
     if(call.name === "list_widgets") return this.listAIWidgets(call.arguments)
     if(call.name === "search_media") return this.searchAIMedia(call.arguments, options.signal)
     if(call.name === "read_widget_documentation") return this.readAIWidgetDocumentation(call.arguments, options)
     if(call.name === "read_current_document") {
-      return await this.execute({...call.arguments, type: "readAIDocument"}, options)
+      const {mode, limit} = call.arguments
+      if(limit !== undefined && typeof limit !== "number") throw new TypeError("Use a numeric document read limit")
+      return await this.execute({...call.arguments, type: "readAIDocument",
+        ...(mode === "outline" || mode === "head" ? {} : {
+          limit: Math.min(limit ?? AI_HTML_CHARACTERS, AI_HTML_CHARACTERS),
+        }),
+      }, options)
     }
     if(call.name === "read_current_selection") {
       return await this.execute({type: "readAISelection"}, options)
