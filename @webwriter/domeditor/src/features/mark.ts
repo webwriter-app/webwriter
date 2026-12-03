@@ -2927,8 +2927,9 @@ export class MarkFeature extends EditorFeature {
     const block = this.closestBlock(range.startContainer)
     if(!block || !document.body.contains(block) || !this.isEditableHTMLContext(range.startContainer, block)) return null
 
-    if(range.startContainer instanceof Element
-      && !this.editor.schema.findValidContentTypes(range.startContainer).includes("#text")) return null
+    // The slide background is an insertion point. Typing there creates the text box.
+    if(range.startContainer instanceof Element && (slideLayoutRole(range.startContainer) === "slide"
+      || !this.editor.schema.findValidContentTypes(range.startContainer).includes("#text"))) return null
 
     return {selection, range, block}
   }

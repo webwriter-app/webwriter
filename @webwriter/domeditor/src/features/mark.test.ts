@@ -441,6 +441,17 @@ describe("MarkFeature DOM state", () => {
     expect(feature.getState()).toEqual({canMark: true, marks: []})
   })
 
+  it.each([
+    ["a slide with a text box", '<p style="position: absolute">Text</p>'],
+    ["an empty slide", ""],
+  ])("disables formatting on the background of %s", (_label, html) => {
+    const viewport = setContent(`<div class="ww-slides-viewport"><section class="ww-slide">${html}</section></div>`)
+    document.body.classList.add("ww-slides")
+    $.move(viewport.firstElementChild!, 0)
+
+    expect(feature.getState()).toEqual({canMark: false, marks: []})
+  })
+
   it("enables selections containing editable text and disables gaps and non-editable content", () => {
     let paragraph = setContent("<p>Text</p>")
 
