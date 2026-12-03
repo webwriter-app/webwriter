@@ -3534,7 +3534,7 @@ export class SelectionFeature extends EditorFeature {
       const root = getDocumentRoot()
       const isInRoot = (node: Node | null) => node === root || Boolean(node && root.contains(node))
       if(!sel?.rangeCount || sel.isCollapsed && (!isInRoot(sel.anchorNode) || !isInRoot(sel.focusNode))) {
-        if(!this.editor.features.slides.active) $.selectDocumentStart()
+        if(!this.editor.features.slides.active && !this.editor.features.board.isEmpty) $.selectDocumentStart()
         sel = document.getSelection()
       }
       if(!inDragSelection || $.isEmpty) this.#normalizeNativeSelection()

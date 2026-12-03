@@ -2014,6 +2014,139 @@ beforeEach(async () => {
 
 afterEach(() => editor.destroy())
 
+describe("Board editing boundaries", () => {
+  const heading = () => document.querySelector<HTMLHeadingElement>("#board-heading")!
+  const firstCard = () => document.querySelector<HTMLElement>("#first-card")!
+  const secondCard = () => document.querySelector<HTMLElement>("#second-card")!
+  const manipulation = () => editor.features.manipulation
+
+  beforeEach(() => {
+    document.body.classList.add("ww-board")
+    document.body.innerHTML = '<section class="ww-board-column" id="first-column"><!--keep--><h2 id="board-heading">Column <em>title</em></h2><article class="ww-board-card" id="first-card"><p>One</p><picture id="source"><img alt="Card image"></picture></article><article class="ww-board-card" id="next-card"><p>Next</p></article></section>'
+      + '<section class="ww-board-column"><h2>Other column</h2><article class="ww-board-card" id="second-card"><p>Two</p></article></section>'
+  })
+
+  it.each([false, true])("applies paragraph styles to the live heading and keeps column sizing separate (grouped: %s)", grouped => {
+    const column = heading().parentElement!
+    if(grouped) expect(editor.features.board.setGrouping("new", column)).toBe(true)
+    column.style.textAlign = "left"
+    $.move(heading().querySelector("em")!.firstChild!, 1)
+    manipulation().actions.setStyle({type: "setStyle", topLevel: true, styles: {
+      "text-align": "right", "text-transform": "uppercase", width: "300px",
+    }})
+    expect(heading().style.textAlign).toBe("right")
+    expect(heading().style.textTransform).toBe("uppercase")
+    expect(column.style.textAlign).toBe("left")
+    expect(column.style.textTransform).toBe("")
+    expect(firstCard().getAttribute("style")).toBeNull()
+    expect(column.style.width).toBe("300px")
+    const state = manipulation().actions.getStyleState({type: "getStyleState", topLevel: true, properties: ["text-align", "text-transform", "width"]})
+    expect(state.inline).toMatchObject({"text-align": {value: "right"}, "text-transform": {value: "uppercase"}, width: {value: "300px"}})
+    expect(state.authoredProperties).toContain("text-align")
+
+    $.move(heading().firstChild!, 1)
+    manipulation().actions.resetStyle({type: "resetStyle", topLevel: true})
+    expect(heading().style.textAlign).toBe("")
+    expect(heading().parentElement!.style.width).toBe("")
+    expect(column.style.textAlign).toBe("left")
+
+    editor.features.selection.selectElement(heading().parentElement!)
+    manipulation().actions.setStyle({type: "setStyle", topLevel: true, styles: {"text-align": "center"}})
+    expect(heading().parentElement!.style.textAlign).toBe("center")
+    expect(heading().style.textAlign).toBe("")
+  })
+
+  it.each([false, true])("rejects element commands in a column heading (whole heading selected: %s)", selected => {
+    const title = heading()
+    if(selected) editor.features.selection.selectElement(title)
+    else $.move(title.querySelector("em")!.firstChild!, 2)
+    const html = document.body.innerHTML
+    const unavailable = manipulation().unavailableInsertions()
+    expect(unavailable).toEqual(expect.arrayContaining(["element:svg", "element:math", "element:table", "element:details"]))
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    editor.features.math.actions.insertMath({type: "insertMath"})
+    editor.features.table.actions.insertTable({type: "insertTable", rows: 2, columns: 2})
+    editor.features.list.actions.insertDetails({type: "insertDetails"})
+    editor.features.media.actions.insertMedia({type: "insertMedia", media: "picture"})
+    manipulation().actions.insert({type: "insert", html: "<h2>Another heading</h2>"})
+    expect(document.body.innerHTML).toBe(html)
+
+    $.move(firstCard().querySelector("p")!.firstChild!, 1)
+    expect(manipulation().unavailableInsertions()).not.toContain("element:svg")
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    expect(firstCard().querySelector("svg")).not.toBeNull()
+  })
+
+  it.each(["<strong>Rich title</strong>", "<p>First line</p><p>Second line<svg></svg></p>"])(
+    "pastes heading-safe content into the existing heading from %s", html => {
+      const title = heading(), column = title.parentElement!
+      const structure = Array.from(column.childNodes)
+      const data = new DataTransfer()
+      data.setData("text/html", html)
+      editor.features.selection.selectElement(title)
+      editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+      title.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+      expect(Array.from(column.childNodes)).toEqual(structure)
+      expect(heading()).toBe(title)
+      expect(title.innerHTML).toBe(html.startsWith("<strong>") ? "<b>Rich title</b>" : "First line<br>Second line")
+      editor.doc.undo()
+      expect(heading().innerHTML).toBe("Column <em>title</em>")
+    },
+  )
+
+  it("encodes only live card hits as drop destinations and keeps the original element on a valid move", () => {
+    vi.spyOn(DataTransfer.prototype, "setDragImage").mockImplementation(() => {})
+    const source = firstCard().querySelector("picture")!, target = secondCard()
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(heading())
+    const caret = vi.spyOn($, "pointFromCoords").mockReturnValue({node: target, offset: 1})
+    const begin = () => {
+      editor.features.selection.selectElement(source)
+      const data = new DataTransfer()
+      manipulation().startNodeDrag(transferEvent("dragstart", data) as DragEvent, source)
+      expect(manipulation().hasNodeDrag).toBe(true)
+      return data
+    }
+
+    for(const outside of [heading(), heading().parentElement!, document.body]) {
+      const data = begin()
+      hit.mockReturnValue(outside)
+      outside.dispatchEvent(transferEvent("dragover", data))
+      expect(data.dropEffect).toBe("none")
+      expect(hasPresentationState(document.body, "drop-selection-active")).toBe(false)
+      outside.dispatchEvent(transferEvent("drop", data))
+      expect(source.parentElement).toBe(firstCard())
+    }
+
+    const stale = begin()
+    hit.mockReturnValue(target)
+    target.dispatchEvent(transferEvent("dragover", stale))
+    expect(stale.dropEffect).toBe("move")
+    hit.mockReturnValue(document.body)
+    document.body.dispatchEvent(transferEvent("drop", stale))
+    expect(source.parentElement).toBe(firstCard())
+
+    const snapped = begin()
+    hit.mockReturnValue(target)
+    caret.mockReturnValue({node: heading().firstChild!, offset: 1})
+    target.dispatchEvent(transferEvent("dragover", snapped))
+    expect(snapped.dropEffect).toBe("none")
+    target.dispatchEvent(transferEvent("drop", snapped))
+    expect(source.parentElement).toBe(firstCard())
+
+    for(const destination of [document.querySelector<HTMLElement>("#next-card")!, target]) {
+      const data = begin()
+      hit.mockReturnValue(destination)
+      caret.mockReturnValue({node: destination, offset: 1})
+      destination.dispatchEvent(transferEvent("dragover", data))
+      expect(data.dropEffect).toBe("move")
+      destination.dispatchEvent(transferEvent("drop", data))
+      expect(source.parentElement).toBe(destination)
+      expect(document.querySelectorAll("picture")).toHaveLength(1)
+    }
+    expect(hasPresentationState(document.body, "drop-selection-active")).toBe(false)
+  })
+})
+
 describe("legacy column groups", () => {
   const groupHTML = '<div class="ww-column-group"><p class="ww-column-left">left</p><p class="ww-column-right">right</p></div><p>outside</p>'
   const mutationsDelivered = () => new Promise<void>(resolve => setTimeout(resolve))

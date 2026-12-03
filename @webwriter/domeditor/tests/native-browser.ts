@@ -5429,6 +5429,102 @@ await check("triple clicks preserve native paragraph selections in Document and 
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 })
 
+await check("Board heading edits and card drops stay in scope", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:850px;height:420px"
+  frame.srcdoc = `<!doctype html><body class="ww-board">
+    <section class="ww-board-column" style="width:260px"><h2 id="board-title">Column <em>title</em></h2>
+      <article class="ww-board-card" id="board-source"><p>One</p><picture id="board-image"><img width="80" height="50" alt="Example"></picture></article>
+    </section>
+    <section class="ww-board-column" style="width:260px"><h2>Other column</h2>
+      <article class="ww-board-card" id="board-target"><p>Two</p></article>
+    </section>
+    <script type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow as Window & typeof globalThis
+    await waitForFixtureEditor(view)
+    const editor = view.editor!
+    assert(editor, `board editing fixture did not initialize: ${view.editorError}`)
+    const doc = frame.contentDocument!, selection = doc.getSelection()!
+    const title = doc.querySelector<HTMLHeadingElement>("#board-title")!
+    const card = doc.getElementById("board-source")!, target = doc.getElementById("board-target")!
+    const picture = doc.getElementById("board-image")!
+    const manipulation = editor.features.manipulation
+    selection.collapse(title.querySelector("em")!.firstChild!, 1)
+    await layoutFrame()
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    manipulation.actions.setStyle({type: "setStyle", topLevel: true, styles: {"text-align": "right", "text-transform": "uppercase", width: "300px"}})
+    assert(title.style.textAlign === "right" && title.style.textTransform === "uppercase", "the Board title did not receive text styles")
+    assert(title.parentElement!.style.getPropertyValue("width") === "300px" && view.getComputedStyle(card).textTransform === "none", "the Board card inherited title styles")
+    editor.doc.undo(); await layoutFrame()
+    assert(!title.style.textAlign && title.parentElement!.style.getPropertyValue("width") === "260px", "undo retained a Board title edit")
+    editor.doc.redo(); await layoutFrame()
+    assert(title.style.textAlign === "right" && title.parentElement!.style.getPropertyValue("width") === "300px", "redo lost a Board title edit")
+
+    editor.features.selection.selectElement(title)
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    assert(title.isConnected && !title.parentElement!.querySelector("svg"), "graphic insertion changed Board heading structure")
+    const clipboard = new view.DataTransfer()
+    clipboard.setData("text/html", "<p>First line</p><p>Second line</p>")
+    title.dispatchEvent(new view.ClipboardEvent("paste", {clipboardData: clipboard, bubbles: true, cancelable: true}))
+    assert(title.innerHTML === "First line<br>Second line" && card.parentElement === title.parentElement, "block paste escaped the Board heading")
+
+    for(const destination of [title, target]) {
+      editor.features.selection.selectElement(picture)
+      await layoutFrame()
+      const box = destination.getBoundingClientRect()
+      const data = new view.DataTransfer()
+      const event = (type: string) => new view.DragEvent(type, {dataTransfer: data, bubbles: true, cancelable: true,
+        clientX: box.left + box.width / 2, clientY: box.top + box.height / 2})
+      manipulation.startNodeDrag(event("dragstart"), picture)
+      destination.dispatchEvent(event("dragover"))
+      assert(hasPresentationState(doc.body, "drop-selection-active") === (destination === target), "wrong Board drop preview")
+      destination.dispatchEvent(event("drop"))
+      assert(picture.closest(".ww-board-card") === (destination === target ? target : card), "Board move used the wrong card")
+    }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
+await check("Board columns keep a responsive resize minimum and empty deletion focus", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "position:fixed;left:0;top:0;width:520px;height:420px;border:0"
+  frame.srcdoc = '<!doctype html><body><p>Board card</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow as Window & typeof globalThis
+    for(let attempt = 0; !view.editor && !view.editorError && attempt < 160; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert(view.editor, `board fixture did not initialize: ${view.editorError}`)
+    const editor = view.editor!, doc = frame.contentDocument!
+    assert(editor.features.board.convert("board"), "could not convert fixture to Board")
+    await layoutFrame()
+    const column = doc.querySelector<HTMLElement>(".ww-board-column")!
+    column.style.width = "34px"
+    await layoutFrame()
+    const minimum = Number.parseFloat(doc.defaultView!.getComputedStyle(column).minWidth)
+    assert(minimum >= 159 && column.getBoundingClientRect().width >= 159,
+      `column resized below its responsive editor minimum (${minimum}px computed, ${column.getBoundingClientRect().width}px rendered)`)
+    const cardButton = editor.appendix.querySelector<HTMLButtonElement>("[part~=board-add-card]")!
+    assert(doc.defaultView!.getComputedStyle(cardButton).whiteSpace === "normal", "localized Board action labels cannot wrap")
+    const bounds = column.getBoundingClientRect(), buttonBounds = cardButton.getBoundingClientRect()
+    assert(buttonBounds.left >= bounds.left && buttonBounds.right <= bounds.right && cardButton.scrollWidth <= cardButton.clientWidth,
+      "the Add card control overflowed the minimum-width column")
+    assert(editor.features.board.removeColumn(column), "could not remove the last column")
+    await layoutFrame()
+    const addColumn = editor.appendix.querySelector<HTMLButtonElement>("[part~=board-add-column]")!
+    assert(doc.getSelection()?.rangeCount === 0, "deleting the last column left a body selection")
+    assert(editor.appendix.activeElement === addColumn, "deleting the last column did not focus Add column")
+    addColumn.blur()
+    doc.getSelection()?.collapse(doc.body, 0)
+    editor.features.selection.processSelection(false, {scrollIntoView: false})
+    assert(doc.getSelection()?.rangeCount === 0, "an empty Board regained a body caret")
+    addColumn.click()
+    assert(editor.features.board.columns().length === 1, "the focused control could not add a column")
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
 await check("character deletion preserves adjacent spaces", async () => {
   const paragraph = document.createElement("p")
   document.body.append(paragraph)

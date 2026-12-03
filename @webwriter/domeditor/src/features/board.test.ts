@@ -418,6 +418,17 @@ describe("Board layout", () => {
     expect(columns()).toHaveLength(1)
   })
 
+  it("leaves an empty Board after deleting the last group locally", async () => {
+    convert("board"); await settle()
+    board().setGrouping("new", columns()[0]); await settle()
+    const group = board().groups()[0]
+    editor.features.selection.selectElement(group)
+    board().transformOverlay(group)!.querySelector<HTMLButtonElement>('[part~="transform-overlay-delete"]')!.click()
+    await settle()
+    expect(board().groups()).toHaveLength(0)
+    expect(columns()).toHaveLength(0)
+  })
+
   it("keeps a generic paste out of the board root", () => {
     convert("board")
     expect(board().removeColumn(columns()[0])).toBe(true)
@@ -972,6 +983,7 @@ describe("Board layout", () => {
     // The canonical layout must also work when CSP blocks authored <style>.
     expect(Array.from(layout.cssRules).some(rule => (rule as CSSStyleRule).selectorText === "body.ww-board"
       && (rule as CSSStyleRule).style.display === "flex")).toBe(true)
+    expect(Array.from(layout.cssRules).some(rule => rule.cssText.includes("min-width: min(10rem, calc(100vw - 2.5rem))"))).toBe(true)
     const controls = editor.appendix.querySelector<HTMLElement>("[part=board-actions]")!
     expect(controls.querySelector('[part~=board-add-card]')?.textContent).toBe("+ Add card")
     expect(controls.querySelector('[part~=board-add-column]')?.textContent).toBe("+ Add column")

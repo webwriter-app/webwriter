@@ -17,7 +17,7 @@ import {boardLayoutRole, documentLayoutMode, isBoardCard, isDocumentFlowChild, i
 import { DocumentListenerMap, EditorFeature } from "."
 import { $, caretRect, fixedClientX, renderedClientRect, widgetHostForShadowInteraction, authoredClassValue, figureSelectionTarget, isCaretAtBoundary, isAppendixInteraction, isWidgetShadowInteraction, isFormControlInteraction, isAtomicEditingElement, atomicEditingContainer, isOutOfFlow, flowSibling, clearEditorMarkerClasses, pathFromNode, nodeAtPath, cloneRangeContents, cloneRangeIn, cloneWithoutEditorMarkers, captureRangeIdentity, getInertDocument, focusedWidgetHost, modifierKeyDown, getContainer, getIndexBefore, getSelectionAnchorBlock, getSelectionFocusBlock, getSidesOfPoint, isContentfulWidget, isElement, isOnApple, textOffsetIn, textPointAtOffset } from "../utility"
 import {areEquivalentMarkElements, isMarkElement, isStyleMarkSpan} from "../marks"
-import {isEmptyParagraph, isParagraphContent, isPointAtBoundary} from "../utility"
+import {isEmptyParagraph, isParagraphContent, isPointAtBoundary, plainTextFromDOM} from "../utility"
 import {childNodesInRange, createAnchorPositioner, cssZoomFactor} from "../utility"
 import {
   isBlockFormatTag,
@@ -52,6 +52,7 @@ import {
 /** Unit by which a collapsed selection is extended before deleting. */
 type Granularity = "character" | "word" | "line" | "lineboundary" | "paragraphboundary" | "block"
 type DropPoint = ReturnType<typeof $.pointFromCoords>
+type BoardDropTarget = {hit: Element, card: HTMLElement}
 
 type FloatDropZone = {container: Element, parent: Element, side: "left" | "right", center: number, rect: DOMRect, column?: {left: number, right: number}, allowed?: boolean, order: number}
 type FloatDropTargets = {source: Element, key: Element | string, zones: FloatDropZone[], scrollX: number, scrollY: number, currentScrollX: number, currentScrollY: number,
@@ -80,6 +81,15 @@ type FloatPreviewMeasurements = {
 const borderSides = ["top", "right", "bottom", "left"] as const
 const borderParts = ["width", "style", "color"] as const
 const cellBorderProperty = /^border(?:-(top|right|bottom|left))?(?:-(width|style|color))?$/
+
+function isBoardHeadingContent(node: Node): boolean {
+  if(node.nodeType === Node.TEXT_NODE || node.nodeType === Node.COMMENT_NODE) return true
+  if(node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) return Array.from(node.childNodes).every(isBoardHeadingContent)
+  return isElement(node) && node.namespaceURI === "http://www.w3.org/1999/xhtml"
+    && !node.matches("[is], [popover], .ww-popup")
+    && (isMarkElement(node) || node.matches("br, wbr, rt, rp"))
+    && Array.from(node.childNodes).every(isBoardHeadingContent)
+}
 
 const websiteDimensions = [
   {size: "width", sides: ["left", "right"]},
@@ -335,7 +345,8 @@ export class ManipulationFeature extends EditorFeature {
   }
 
   startNodeDrag(event: DragEvent, element: Element) {
-    if(!this.editor.allows("move", element)) { event.preventDefault(); return }
+    const board = this.editor.features.board
+    if(!this.editor.allows("move", element) || board.active && !board.containingCard(element)) { event.preventDefault(); return }
     const origin = event.composedPath()[0]
     const nativeHandle = widgetHostForShadowInteraction(event, this.editor.schema) === element
       && origin instanceof HTMLElement && origin.draggable && !isWidgetShadowInteraction(event, this.editor.schema)
@@ -363,7 +374,7 @@ export class ManipulationFeature extends EditorFeature {
     // already handle hovering back over the source surface.
     this.nodeDrag = {element: dragElement, token}
     this.snippetDrag = this.nodeDrag
-    this.prepareFloatDropTargets(dragElement)
+    if(!board.active) this.prepareFloatDropTargets(dragElement)
   }
 
   private acceptsDrop(event: DragEvent) {
@@ -464,7 +475,13 @@ export class ManipulationFeature extends EditorFeature {
     event.preventDefault()
     const shapeDetail = graphicShape ? readGraphicShapeDrag(event.dataTransfer!) : null
     const source = this.nodeDrag?.element ?? (graphicShape || ribbonShape ? this.editor.features.graphic.createGraphic(shapeDetail?.shape ?? ribbonShape ?? "rectangle", shapeDetail?.paint) : ribbonTag ? this.ribbonElement(ribbonTag) : ribbonInsertion ? this.insertionPreviewSource ?? document.createElement("div") : null)
-    const media = source && this.mediaReplacementTarget(event, source)
+    const boardTarget = this.boardDropTarget(event, source)
+    if(boardTarget === null) {
+      event.dataTransfer!.dropEffect = "none"
+      this.clearDropSelection()
+      return
+    }
+    const media = source && this.mediaReplacementTarget(event, source, boardTarget)
     if(media) {
       this.clearFloatDropPreview("transfer")
       const rect = media.getBoundingClientRect(), overlay = this.dropRangeCaret ?? document.createElement("div")
@@ -478,7 +495,7 @@ export class ManipulationFeature extends EditorFeature {
       event.dataTransfer!.dropEffect = this.nodeDrag && !event.ctrlKey && !event.altKey ? "move" : "copy"
       return
     }
-    const point = this.dropPointResolver(event)
+    const point = this.dropPointResolver(event, boardTarget)
     const floatContainer = source && this.floatDropTarget(event, source, point)
     if(floatContainer) {
       this.dropRangeCaret?.remove()
@@ -487,7 +504,7 @@ export class ManipulationFeature extends EditorFeature {
         this.nodeDrag?.element ?? (ribbonTag || graphicShape || ribbonShape ? source! : this.insertionPreviewSource))
     }
     else {
-      const range = this.flowDropRange(event, ribbonTag || ribbonInsertion || graphicShape ? null : this.nodeDrag?.element ?? null, point)
+      const range = this.contentDropRange(event, ribbonTag || ribbonInsertion || graphicShape ? null : this.nodeDrag?.element ?? null, point, boardTarget)
       if(!range) {
         event.dataTransfer!.dropEffect = "none"
         this.clearDropSelection()
@@ -691,7 +708,7 @@ export class ManipulationFeature extends EditorFeature {
 
   floatDropTarget(event: MouseEvent, source: Element, pointAtDrop = this.dropPointResolver(event)) {
     this.floatDropHit = null
-    if(this.editor.features.canvas.active || this.editor.features.slides.active || source.namespaceURI === MATH_NAMESPACE) return null
+    if(this.editor.features.board.active || this.editor.features.canvas.active || this.editor.features.slides.active || source.namespaceURI === MATH_NAMESPACE) return null
     if(source.localName.includes("-") && !this.editor.schema.get(source).group?.includes("flow") && !this.editor.schema.isPhrasing(source)) return null
     if(event.target instanceof Node && source.contains(event.target)) return null
     // A widget's authored children reorder in its slots. Floating a child
@@ -1489,10 +1506,20 @@ export class ManipulationFeature extends EditorFeature {
       && !atomicEditingContainer(source, this.editor.schema) && !atomicEditingContainer(node, this.editor.schema)
   }
 
-  private dropPoint(event: MouseEvent) {
-    const root = getDocumentRoot()
+  private boardDropTarget(event: MouseEvent, source: Element | null): BoardDropTarget | null | undefined {
+    const board = this.editor.features.board
+    if(!board.active) return undefined
+    if(source && (source.isConnected || source === this.nodeDrag?.element)
+      && (!board.containingCard(source) || !this.editor.allows("move", source))) return null
+    const hit = this.editor.hitTestBeneathAppendix(() => document.elementFromPoint(event.clientX, event.clientY))
+    const card = board.containingCard(hit)
+    return hit && card && this.editor.allows("insert", card) ? {hit, card} : null
+  }
+
+  private dropPoint(event: MouseEvent, boardTarget?: BoardDropTarget) {
+    const root = boardTarget?.card ?? getDocumentRoot()
     const hitTest = () => $.pointFromCoords(
-      event.clientX, event.clientY, event.target, this.editor.schema, root, root,
+      event.clientX, event.clientY, boardTarget?.hit ?? event.target, this.editor.schema, root, root,
     )
     // Host-relayed events can target BODY because elementFromPoint retargets
     // an appendix hit. Trusted events carry the original composed path.
@@ -1500,9 +1527,9 @@ export class ManipulationFeature extends EditorFeature {
   }
 
   // Reuse one live hit test for float and flow placement within this event.
-  private dropPointResolver(event: MouseEvent): () => DropPoint {
+  private dropPointResolver(event: MouseEvent, boardTarget?: BoardDropTarget): () => DropPoint {
     let hit: {point: DropPoint} | undefined
-    return () => (hit ??= {point: this.dropPoint(event)}).point
+    return () => (hit ??= {point: this.dropPoint(event, boardTarget)}).point
   }
 
   /** An otherwise empty page has one flow slot, including the caret paragraph
@@ -1635,9 +1662,9 @@ export class ManipulationFeature extends EditorFeature {
     }
   }
 
-  dropRange(event: MouseEvent, source: Element | null) {
-    if(source && !getDocumentRoot().contains(source)) return null
-    const pointAtDrop = this.dropPointResolver(event)
+  dropRange(event: MouseEvent, source: Element | null, boardTarget = this.boardDropTarget(event, source)) {
+    if(boardTarget === null || source && !getDocumentRoot().contains(source)) return null
+    const pointAtDrop = this.dropPointResolver(event, boardTarget)
     const float = source && this.floatDropTarget(event, source, pointAtDrop)
     if(float) {
       const range = document.createRange()
@@ -1645,7 +1672,14 @@ export class ManipulationFeature extends EditorFeature {
       range.collapse(true)
       return range
     }
-    return this.flowDropRange(event, source, pointAtDrop)
+    return this.contentDropRange(event, source, pointAtDrop, boardTarget)
+  }
+
+  private contentDropRange(event: MouseEvent, source: Element | null, pointAtDrop: () => DropPoint, boardTarget?: BoardDropTarget) {
+    const range = this.flowDropRange(event, source, pointAtDrop)
+    if(range && boardTarget && (!boardTarget.card.contains(range.startContainer)
+      || !this.editor.allows("insert", getContainer(range.startContainer)))) return null
+    return range
   }
 
   /** Promote a hit on a slotted descendant to a sibling gap in its widget.
@@ -2000,7 +2034,7 @@ export class ManipulationFeature extends EditorFeature {
     if(!selection?.rangeCount || this.editor.isEditingLocked) return false
     const range = selection.getRangeAt(0).cloneRange()
     const root = getDocumentRoot()
-    if(!this.allowsInsertionAt([document.createElement(tag)], range.startContainer)) return true
+    if(!this.insertionPlacementCheck(range.startContainer, true, this.boardHeadingSelection(range))([document.createElement(tag)])) return true
     if($.excludedFlowElements.length && !$.selectedElement && !this.editor.features.selection.captureSelectedElement) return true
     if(!root.contains(range.startContainer) || !root.contains(range.endContainer)
       || atomicEditingContainer(range.startContainer, this.editor.schema)
@@ -2381,11 +2415,13 @@ export class ManipulationFeature extends EditorFeature {
       // Only this live drag session can bypass import processing. An external
       // application cannot grant trust merely by supplying our MIME type.
       const source = this.nodeDrag?.token === data.getData(this.dragType) ? this.nodeDrag.element : null
-      if(source && this.replaceDroppedMedia(source, event, event.ctrlKey || event.altKey)) {
+      const boardTarget = this.boardDropTarget(event, source)
+      if(boardTarget === null) return
+      if(source && this.replaceDroppedMedia(source, event, event.ctrlKey || event.altKey, boardTarget)) {
         dropped = true
         return
       }
-      const range = this.dropRange(event, source)
+      const range = this.dropRange(event, source, boardTarget)
       if(!range) return
       if(source) {
         const sourceParent = source.parentElement
@@ -2495,7 +2531,8 @@ export class ManipulationFeature extends EditorFeature {
     }
   }
 
-  private mediaReplacementTarget(event: MouseEvent, source: Element) {
+  private mediaReplacementTarget(event: MouseEvent, source: Element, boardTarget = this.boardDropTarget(event, source)) {
+    if(boardTarget === null) return null
     const content = source.matches(mediaElementSelector) ? source : captionedFigureContent(source)
     if(!content?.matches(mediaElementSelector) || source.hasAttribute("is")
       || source.isConnected && (!getDocumentRoot().contains(source) || atomicEditingContainer(source.parentElement, this.editor.schema))) return null
@@ -2511,6 +2548,7 @@ export class ManipulationFeature extends EditorFeature {
     }
     const parent = target.parentElement
     if(!parent || source.contains(target) || target.contains(source)) return null
+    if(boardTarget && (!boardTarget.card.contains(parent) || !this.editor.allows("insert", parent))) return null
     const copy = event.ctrlKey || event.altKey || !source.isConnected
     const children = Array.from(parent.childNodes).filter(node => copy || node !== source)
     children.splice(children.indexOf(target), 1, source)
@@ -2524,8 +2562,8 @@ export class ManipulationFeature extends EditorFeature {
     return target
   }
 
-  private replaceDroppedMedia(source: Element, event: MouseEvent, copy = false) {
-    const target = this.mediaReplacementTarget(event, source)
+  private replaceDroppedMedia(source: Element, event: MouseEvent, copy = false, boardTarget?: BoardDropTarget) {
+    const target = this.mediaReplacementTarget(event, source, boardTarget)
     if(!target) return false
     const sourceParent = source.parentElement
     const inserted = copy ? cloneWithoutEditorMarkers(source, true) : source
@@ -3079,9 +3117,17 @@ export class ManipulationFeature extends EditorFeature {
     return count
   }
 
-  /** Returns authored declarations and the requested computed values without
-   * retaining or exposing a live CSSStyleDeclaration across the editor bridge. */
+  private boardStyleHeading(target: Element) {
+    const heading = this.boardHeadingSelection()
+    return heading && (heading.parentElement === target || heading.contains(target)) ? heading : null
+  }
+
+  /** Resolve declarations shared by the style controls and their commands. */
   private stylePropertyTarget(target: Element, name: string, wholeFigure = false) {
+    if(wholeFigure && paragraphStylePropertyNameSet.has(name)) {
+      const heading = this.boardStyleHeading(target)
+      if(heading) return heading
+    }
     if(themeAccentProperties.includes(name) && (target === document.documentElement || target === document.body || isDocumentRoot(target))) return document.documentElement
     if(wholeFigure && target.matches("figure:not([is])")) return target
     if(target.matches("figure:not([is])") && target.querySelector(":scope > figcaption")
@@ -3126,8 +3172,11 @@ export class ManipulationFeature extends EditorFeature {
       value: source.getPropertyValue(name),
       priority: source.getPropertyPriority(name) === "important" ? "important" as const : "" as const,
     })
+    const boardHeading = wholeFigure ? this.boardStyleHeading(target) : null
+    const scopedHeading = boardHeading !== target ? boardHeading : null
+    const belongsToTarget = (name: string) => !scopedHeading || !paragraphStylePropertyNameSet.has(name)
     if(legacy) for(const name of legacyProperties) inline[name] = readInline(name, legacy)
-    for(const name of Array.from(style)) {
+    for(const name of Array.from(style).filter(belongsToTarget)) {
       inline[name] = readInline(name, style)
     }
     const declarationsByTarget = new Map<Element, Map<string, {value: string, priority: "" | "important"}>>()
@@ -3139,8 +3188,10 @@ export class ManipulationFeature extends EditorFeature {
       }
       return declarations
     }
-    const authoredProperties = [...new Set([...legacyProperties, ...declarationsFor(target).keys()])]
-    const requested = Array.from(new Set(properties.filter(name => typeof name === "string" && name.trim())))
+    const scopedProperties = scopedHeading ? [...declarationsFor(scopedHeading).keys()].filter(name => !belongsToTarget(name)) : []
+    const targetProperties = [...declarationsFor(target).keys()].filter(belongsToTarget)
+    const authoredProperties = [...new Set([...legacyProperties, ...targetProperties, ...scopedProperties])]
+    const requested = [...new Set([...properties.filter(name => typeof name === "string" && name.trim()), ...scopedProperties])]
     // CSSOM may enumerate border sides rather than the aggregate control's
     // property. Read requested shorthand values from the same inline style.
     for(const name of requested) {
@@ -3212,7 +3263,7 @@ export class ManipulationFeature extends EditorFeature {
         ...(isDocumentRoot(target) || target === document.body || target === document.documentElement && documentLayoutMode() === "document"
           ? {documentRoot: true as const} : {})},
       inline,
-      hasInlineStyles: target.hasAttribute("style") || legacyProperties.length > 0,
+      hasInlineStyles: target.hasAttribute("style") || legacyProperties.length > 0 || scopedProperties.length > 0,
       authoredProperties,
       computed,
       context: {display: computedStyle.display, parentDisplay, positioning: this.editor.features.canvas.active || this.editor.features.slides.active,
@@ -3383,6 +3434,16 @@ export class ManipulationFeature extends EditorFeature {
       for(const element of elements) {
         const target = this.documentStyleTarget(element)
         if(!target.isConnected || !(root.contains(target) || target === document.documentElement && documentLayoutMode() === "document")) continue
+        const heading = wholeFigure ? this.boardStyleHeading(target) : null
+        if(heading && heading !== target) {
+          for(const [owner, paragraph] of [[heading, true], [target, false]] as const) {
+            const declarations = authoredStyleDeclarations(owner.getAttribute("style") ?? "")
+            const entries = [...declarations.keys()].filter(name => paragraphStylePropertyNameSet.has(name) === paragraph)
+              .map(name => ({name, value: null, priority: "" as const}))
+            if(entries.length) changed = this.applyElementStyleEntries(owner, entries) || changed
+          }
+          continue
+        }
         const content = wholeFigure ? captionedFigureContent(target) : null
         if(content) changed = this.transferFigureDecoration(content, target) || changed
         if(target.hasAttribute("style")) {
@@ -3520,6 +3581,8 @@ export class ManipulationFeature extends EditorFeature {
     if(!this.editor.features.selection.normalizePopupSelection()) return
     if(!this.editor.features.slides.allowsSelection() || !this.editor.features.board.allowsSelection()) return
     if(!nodes.length || this.nestedPopupAtSelection(nodes)) return
+    const heading = this.boardHeadingSelection()
+    if(heading && (!heading.contains($.range.startContainer) || !nodes.every(isBoardHeadingContent))) return
     const selection = document.getSelection()
     const popupToggleAt = (node: Node | null) => {
       const element = node instanceof Element ? node : node?.parentElement
@@ -3689,6 +3752,18 @@ export class ManipulationFeature extends EditorFeature {
     const end = this.editor.doc.beginUndoGroup()
     try {
       this.editor.features.mark.allowAutomaticLinksAfterPaste()
+      const heading = this.boardHeadingSelection()
+      if(heading) {
+        if(!isBoardHeadingContent(fragment)) {
+          if(Array.from(fragment.childNodes).some(hasDistributionInstructions)) return false
+          const text = plainTextFromDOM(fragment, element => this.editor.schema.isBlock(element))
+          if(!text.trim()) return false
+          fragment = plainTextClipboardFragment(document, text)
+        }
+        remapPastedAuthoredIds(fragment, document, undefined, this.editor.features.widget.isWidget)
+        if(!heading.contains($.range.startContainer)) $.selectRange(heading, 0, heading, heading.childNodes.length)
+        return this.insertClipboardFragment(fragment, false, true)
+      }
       for(const math of Array.from(fragment.querySelectorAll("math"))) {
         if(math.namespaceURI !== MATH_NAMESPACE) continue
         let ancestor = math.parentElement
@@ -4357,17 +4432,41 @@ export class ManipulationFeature extends EditorFeature {
     }
   }
 
-  /** Check contextual schema and caption rules before mutating the document. */
-  allowsInsertionAt(nodes: Node[], container: Node | null = $.ranges[0]?.startContainer ?? null) {
-    return this.insertionPlacementCheck(container)(nodes)
+  private boardHeadingAt(node: Node | null) {
+    const board = this.editor.features.board
+    const scope = board.active ? board.editingScope(node) : null
+    return scope?.matches("h2") ? scope : null
   }
 
-  private insertionPlacementCheck(container: Node | null, checkNewSubtree = true) {
+  private boardHeadingSelection(range?: Range | null) {
+    if(!this.editor.features.board.active) return null
+    if(range === undefined) range = $.ranges[0]
+    if(!range) return null
+    const {startContainer, endContainer, startOffset, endOffset} = range
+    if(startContainer === endContainer && endOffset === startOffset + 1) {
+      const selected = startContainer.childNodes[startOffset]
+      const heading = this.boardHeadingAt(selected ?? null)
+      if(heading && selected === heading) return heading
+    }
+    const heading = this.boardHeadingAt(startContainer)
+    return heading && heading.contains(endContainer) ? heading : null
+  }
+
+  /** Check contextual schema and caption rules before mutating the document. */
+  allowsInsertionAt(nodes: Node[], container?: Node | null) {
+    const range = container === undefined ? $.ranges[0] : undefined
+    const destination = container === undefined ? range?.startContainer ?? null : container
+    const heading = range ? this.boardHeadingSelection(range) : this.boardHeadingAt(destination)
+    return this.insertionPlacementCheck(destination, true, heading)(nodes)
+  }
+
+  private insertionPlacementCheck(container: Node | null, checkNewSubtree = true, heading: HTMLElement | null = null) {
     const schema = this.editor.schema
     const allowsPlacement = schema.placementCheck(container, checkNewSubtree)
     const parent = container instanceof Element ? container : container?.parentElement
     const caption = parent?.closest("caption:not([is]), figcaption:not([is])")
     return (nodes: Node[]) => {
+      if(heading && !nodes.every(isBoardHeadingContent)) return false
       if(!allowsPlacement(nodes)) return false
       if(nodes.some(node => node instanceof Element && node.localName === "figure" && node.namespaceURI === "http://www.w3.org/1999/xhtml" && node.matches("figure:not([is]):has(> figcaption)") && !schema.hasFigureContent(Array.from(node.childNodes)))) return false
       const captions = nodes.filter((node): node is Element => node instanceof Element && (node.localName === "caption" || node.localName === "figcaption")
@@ -4408,7 +4507,7 @@ export class ManipulationFeature extends EditorFeature {
     const spatial = (features.canvas.active || features.slides.active) && !this.hasNestedInsertionSelection() ? document.body : null
     const selected = features.selection.captureSelectedElement ?? $.selectedElement
     const point = spatial ?? selected?.parentElement ?? range?.startContainer ?? root
-    const placement = this.insertionPlacementCheck(point, false)
+    const placement = this.insertionPlacementCheck(point, false, this.boardHeadingSelection(range))
     const locked = this.editor.isEditingLocked || !root.contains(point) && !spatial || !features.board.allowsSelection(range)
       || !spatial && Boolean(atomicEditingContainer(point, schema))
     const inList = !spatial && [range?.startContainer, range?.endContainer].some(node => node && getContainer(node)?.closest?.("li, dt, dd"))

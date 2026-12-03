@@ -618,6 +618,7 @@ export class MathFeature extends EditorFeature {
     this.editor.features.manipulation.ensureTextBlock()
     if(!this.textBlockAt(selection.anchorNode)) return false
     const math = mathElement("math", mathElement("mrow"))
+    if(this.editor.features.board.active && !this.editor.features.manipulation.allowsInsertionAt([math])) return false
     selection.getRangeAt(0).insertNode(math)
     $.move(math.firstChild!, 0)
     if(structure) this.insertStructure(selection.getRangeAt(0).cloneRange(), structure)

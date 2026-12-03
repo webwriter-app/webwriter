@@ -33,6 +33,7 @@ export class BoardFeature extends EditorFeature {
   private permissionSignature = ""
   private placements: Array<{button: HTMLButtonElement, target: HTMLElement, position: "add-card" | "add-column"}> = []
   get active() { return documentLayoutMode() === "board" }
+  get isEmpty() { return this.active && !this.columns().length && !this.groups().length }
   groups() { return Array.from(document.body.children).filter(isBoardGroup) }
   columns() { return boardColumns() }
   cards(column: HTMLElement) { return Array.from(column.children).filter(isBoardCard) }
@@ -59,7 +60,6 @@ export class BoardFeature extends EditorFeature {
   allowsSelection(range = document.getSelection()?.rangeCount ? $.range : null) {
     if(!this.active) return true
     if(!range || !document.body.contains(range.startContainer) || !document.body.contains(range.endContainer)) return false
-    if(!this.columns().length && !this.groups().length) return range.collapsed && range.startContainer === document.body
     const selected = range.startContainer === range.endContainer && range.endOffset === range.startOffset + 1
       ? range.startContainer.childNodes[range.startOffset] : null
     if(isBoardGroup(selected) || isBoardColumn(selected) || isBoardCard(selected) || selected && this.editingScope(selected) === selected) return true
@@ -75,7 +75,7 @@ export class BoardFeature extends EditorFeature {
     else {
       const first = this.columns()[0]?.firstElementChild
       if(first) $.move(first)
-      else selection?.removeAllRanges()
+      else if(selection?.rangeCount) selection.removeAllRanges()
     }
   }
   /** Do not let text deletion join adjacent cards or erase a column heading. */
@@ -192,10 +192,17 @@ export class BoardFeature extends EditorFeature {
     try { target = run() }
     finally { end() }
     if(!target) return false
-    $.move(target)
-    this.editor.features.selection.processSelection()
-    target.scrollIntoView?.({block: "nearest", inline: "nearest"})
+    const emptyBoard = target === document.body && this.isEmpty
+    if(!emptyBoard) {
+      $.move(target)
+      this.editor.features.selection.processSelection()
+      target.scrollIntoView?.({block: "nearest", inline: "nearest"})
+    }
     this.refresh(); this.editor.postSelectionPath()
+    if(emptyBoard) {
+      this.controls?.querySelector<HTMLButtonElement>("[part~=board-add-column]")?.focus({preventScroll: true})
+      document.getSelection()?.removeAllRanges()
+    }
     return true
   }
   addColumn() {
@@ -513,7 +520,7 @@ export class BoardFeature extends EditorFeature {
     },
     beforeinput: event => {
       if(!this.active || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
-      if(!this.columns().length && !this.groups().length || !this.allowsSelection() || event.inputType.startsWith("delete") && this.atBoundary(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")) {
+      if(!this.allowsSelection() || event.inputType.startsWith("delete") && this.atBoundary(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")) {
         event.preventDefault(); event.stopImmediatePropagation()
       }
       else if(event.inputType === "insertParagraph" && this.editingScope($.anchor)?.matches("h2")) {
@@ -739,7 +746,7 @@ export class BoardFeature extends EditorFeature {
       [part=board-drop-indicator][hidden] {display:none}
       [part=board-actions] {position:fixed;inset:0;z-index:2;pointer-events:none}
       [part=board-actions][hidden], [part=board-actions] button[hidden] {display:none}
-      [part=board-actions] button {position:fixed;pointer-events:auto;padding:1rem;border:1px dashed #9299a2;background:transparent;color:#707780;font:13px/1.2 system-ui;cursor:pointer;box-sizing:border-box;user-select:none;-webkit-user-select:none;transition:background-color .12s,border-color .12s,color .12s}
+      [part=board-actions] button {position:fixed;pointer-events:auto;padding:1rem;border:1px dashed #9299a2;background:transparent;color:#707780;font:13px/1.2 system-ui;cursor:pointer;box-sizing:border-box;white-space:normal;overflow-wrap:break-word;user-select:none;-webkit-user-select:none;transition:background-color .12s,border-color .12s,color .12s}
       [part~=board-add-card] {border-radius:.5rem}
       [part~=board-add-column] {border-radius:.75rem}
       [part=board-actions] button:hover:enabled {background:#7077800c;border-color:#626972;color:#4e555e}
@@ -755,7 +762,7 @@ export class BoardFeature extends EditorFeature {
       body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {--ww-placeholder:"Group heading"}
       body.ww-board {padding-right:1.25rem}
       body.ww-board::after {content:"";box-sizing:border-box;flex:0 0 min(450px, calc(100vw - 2.5rem));width:min(450px, calc(100vw - 2.5rem));height:10rem;align-self:flex-start;border-radius:.75rem;pointer-events:none}
-      ${boardColumnSelector()} {padding-bottom:1rem}
+      ${boardColumnSelector()} {min-width:min(10rem, calc(100vw - 2.5rem));padding-bottom:1rem}
       ${boardColumnSelector("::after")} {content:"";box-sizing:border-box;flex:0 0 auto;width:100%;height:calc(1.5rem + 1lh + 6px);border-radius:.5rem;pointer-events:none}
       @media print {body.ww-board::after, ${boardColumnSelector("::after")} {display:none}}
     `)
