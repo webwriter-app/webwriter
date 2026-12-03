@@ -492,6 +492,14 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
     opened.set(target, {area, image, rule: `@layer webwriter-theme {${appearanceRules}}${selector}{${base}left:0!important;top:0!important}`})
     apply()
     const box = target.getBoundingClientRect()
+    // Viewport bounds are in screen pixels. Fixed insets use the popup's CSS zoom.
+    let zoom = target.currentCSSZoom
+    if(!zoom) {
+      zoom = 1
+      for(let element: HTMLElement | null = target; element; element = element.parentElement) {
+        zoom *= Number(view.getComputedStyle(element).zoom) || 1
+      }
+    }
     let left = bounds.left, top = bounds.bottom + gap
     const above = top + box.height > vy + vh - padding && bounds.top - gap - box.height >= vy + padding
     if(above) top = bounds.top - gap - box.height
@@ -502,7 +510,7 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
       ? Math.max(0, view.innerWidth - doc.documentElement.clientWidth) : 0
     const arrowRight = bounds.left > left + box.width / 2
     const arrow = `${selector}::before{${appearance.arrow}${arrowRight ? "left:auto;right:calc(anchor(right) + 1.25rem);" : "left:calc(anchor(left) + 1.25rem);"}top:${above ? "calc(anchor(bottom) - 0.35rem - 1.5px)" : "calc(anchor(top) - 0.35rem + 0.5px)"};${above ? "transform:rotate(225deg);" : ""}}`
-    opened.get(target)!.rule = `@layer webwriter-theme {${appearanceRules}${arrow}}${selector}{${base}left:${left - gutter}px!important;top:${top}px!important}`
+    opened.get(target)!.rule = `@layer webwriter-theme {${appearanceRules}${arrow}}${selector}{${base}left:${(left - gutter) / zoom}px!important;top:${top / zoom}px!important}`
     apply()
     return true
   }

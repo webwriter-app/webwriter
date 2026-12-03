@@ -49,6 +49,17 @@ afterEach(() => {
 })
 
 describe("canvas document layout", () => {
+  it.each(["canvas", "slides"] as const)("preserves authored popover positioning through %s conversion", mode => {
+    document.body.innerHTML = '<p><button popovertarget="details">Open</button></p><div id="details" popover style="position:fixed;inset:auto">Popup</div>'
+    const popup = document.getElementById("details")!
+    const style = popup.getAttribute("style")
+    expect(editor.setDocumentLayout(mode, "document")).toBe(true)
+    expect(document.getElementById("details")).toBe(popup)
+    expect(popup.getAttribute("style")).toBe(style)
+    expect(editor.setDocumentLayout("document", mode)).toBe(true)
+    expect(popup.getAttribute("style")).toBe(style)
+  })
+
   it("repairs loose native text as a Canvas item before synchronizing", () => {
     document.body.innerHTML = "<p>Original</p>"
     expect(editor.setDocumentLayout("canvas", "document")).toBe(true)

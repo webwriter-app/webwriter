@@ -630,7 +630,7 @@ describe("CSS-only Slides layout", () => {
   it("positions existing flow content on opening a deck and leaves later authored placements intact", async () => {
     editor.destroy()
     document.body.className = "ww-slides"
-    document.body.innerHTML = '<div class="ww-slides-viewport"><section class="ww-slide"><h1>Title</h1><!--keep--><custom-card><p>Private</p></custom-card></section></div><nav class="ww-slides-navigation"></nav>'
+    document.body.innerHTML = '<div class="ww-slides-viewport"><section class="ww-slide"><h1>Title</h1><!--keep--><custom-card><p>Private</p></custom-card><div popover id="details">Popup</div></section></div><nav class="ww-slides-navigation"></nav>'
     const slide = slides()[0], heading = slide.querySelector("h1")!, widget = slide.querySelector<HTMLElement>("custom-card")!
     vi.spyOn(slide, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 800, 450))
     vi.spyOn(heading, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 120, 760, 60))
@@ -640,6 +640,7 @@ describe("CSS-only Slides layout", () => {
     expect(widget.style.left).toBe("20px"); expect(widget.style.top).toBe("100px")
     expect(widget.style.width).toBe("760px")
     expect(widget.querySelector("p")?.hasAttribute("style")).toBe(false)
+    expect(slide.querySelector("[popover]")?.hasAttribute("style")).toBe(false)
     expect(slide.innerHTML).toContain("<!--keep-->")
     widget.style.left = "35%"
     await settle()

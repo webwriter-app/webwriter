@@ -280,7 +280,26 @@ div.ww-canvas-starting-view:not([is]) { visibility: hidden; pointer-events: none
 export const slideClass = "ww-slide"
 export const slideWidth = 1280
 export const slideHeight = 720
+const slideFitScale = (headerHeight: number) => `min(1, calc(100vw / ${slideWidth}px), calc(max(0px, 100dvh - ${headerHeight}px) / ${slideHeight}px))`
 export const slideFragmentStyles = `@media screen {
+  body.ww-slides { --ww-slide-scale: ${slideFitScale(52)}; }
+  @media (max-width: 600px) {
+    body.ww-slides { --ww-slide-scale: ${slideFitScale(96)}; }
+  }
+  /* Popovers inside a slide already inherit its zoom. */
+  :where(body.ww-slides [popover]:popover-open:not(
+    body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) *, :popover-open *
+  )) { zoom: var(--ww-slide-scale); }
+  /* The anchored popup is fixed to viewport coordinates, including when
+   * it is a direct child of the scrolled slide. */
+  body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > [popover]:popover-open {
+    position: fixed;
+  }
+  :where(body.ww-slides [popover]:popover-open),
+  body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > [popover]:popover-open {
+    max-inline-size: calc((100vw - 1rem) / var(--ww-slide-scale, 1));
+  }
+
   /* A small native fragment scroll can snap back to the preceding slide.
    * Expand the target by half a viewport on each side, accounting for zoom. */
   :where(body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) :target) {
@@ -303,7 +322,7 @@ body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
 }
 @media screen {
   body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
-    --ww-slide-scale: min(1, calc(100vw / ${slideWidth}px), calc(max(0px, 100dvh - 52px) / ${slideHeight}px));
+    --ww-slide-scale: ${slideFitScale(52)};
     zoom: var(--ww-slide-scale);
     margin-inline: max(0px, calc((100vw / var(--ww-slide-scale) - ${slideWidth}px) / 2));
   }
@@ -331,7 +350,7 @@ body.ww-slides > nav.ww-slides-navigation::-webkit-scrollbar { display: none; }
 @media screen and (max-width: 600px) {
   html > body.ww-slides { padding-top: 96px; }
   body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
-    --ww-slide-scale: min(1, calc(100vw / ${slideWidth}px), calc(max(0px, 100dvh - 96px) / ${slideHeight}px));
+    --ww-slide-scale: ${slideFitScale(96)};
   }
   body.ww-slides > nav.ww-slides-navigation { max-width: max(0px, calc(100% - 176px)); }
 }

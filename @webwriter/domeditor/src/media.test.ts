@@ -135,6 +135,28 @@ describe("image-map reading mode", () => {
     finally { controller.dispose() }
   })
 
+  it.each([{native: true}, {native: false}])("positions hotspot popovers at inherited zoom (native API: $native)", ({native}) => {
+    const {image} = fixture()
+    const target = document.getElementById("details")!
+    const area = document.querySelector("area")!
+    const wrapper = document.createElement("div")
+    wrapper.style.zoom = ".5"
+    target.before(wrapper)
+    wrapper.append(target)
+    Object.defineProperty(target, "currentCSSZoom", {value: native ? .5 : undefined})
+    target.showPopover = vi.fn()
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 80, 40))
+    const controller = createImageMapPopoverController(document)
+    try {
+      expect(controller.open(area, image)).toBe(true)
+      const bounds = imageMapHotspotBounds(area, image)!
+      const rules = Array.from(document.adoptedStyleSheets.at(-1)!.cssRules, rule => rule.cssText)
+      expect(rules.join("\n")).toMatch(new RegExp(`left:\\s*${bounds.left * 2}px\\s*!important`))
+      expect(rules.join("\n")).toMatch(new RegExp(`top:\\s*${(bounds.bottom + 8) * 2}px\\s*!important`))
+    }
+    finally { controller.dispose() }
+  })
+
   it.each(["ww-hotspot-transparent", "ww-hotspot-no-border", "ww-hotspot-no-background"])("applies %s without disabling hotspot actions", name => {
     const {root, controller, image} = fixture()
     const area = document.querySelector("area")!

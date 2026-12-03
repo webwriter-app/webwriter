@@ -985,6 +985,7 @@ export class CanvasViewer {
     if(this.zoom !== this.appliedZoom) {
       const previousZoom = this.appliedZoom
       this.appliedZoom = this.zoom
+      this.slot.style.setProperty("--ww-canvas-scale", String(this.zoom))
       document.dispatchEvent(new CustomEvent("webwriter-canvas-zoom", {detail: {previousZoom, zoom: this.zoom}}))
     }
     if(this.background) {
@@ -1121,6 +1122,15 @@ html:state(ww-canvas-active) body {
  * native text/link cursors and any cursor supplied by their own styles. */
 :where(html:state(ww-canvas-active) body > *) {
   cursor: auto;
+}
+
+/* Top-layer popovers escape the slot transform. Zoom the outermost open
+ * popover so nested popovers inherit the scale through CSS layout. */
+:where(body.ww-canvas [popover]:popover-open:not(:popover-open *)) {
+  zoom: var(--ww-canvas-scale, 1);
+}
+:where(body.ww-canvas [popover]:popover-open) {
+  max-inline-size: calc((100vw - 1rem) / var(--ww-canvas-scale, 1));
 }
 
 body:state(ww-canvas-hand), body:state(ww-canvas-hand) * {

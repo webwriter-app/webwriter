@@ -6475,6 +6475,86 @@ await check("structural formula carets match inserted text without duplicate cap
   finally { paragraph.remove(); editor.features.math.refresh() }
 })
 
+await check("native text popups track canvas and slide zoom", async () => {
+  const {previewFrameHTML} = await import("../src/frame-document")
+  for(const mode of ["canvas", "slides"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:1000px;height:680px;max-width:none;border:0"
+    const content = `<p style="position:absolute;left:${mode === "slides" ? 560 : 120}px;top:125px"><span class="ww-popup"><button type="button" popovertarget="zoom-popup" style="anchor-name:--zoom-popup">Open popup</button></span></p>`
+    const popup = '<div id="zoom-popup" class="ww-popup-content" popover="auto" style="position-anchor:--zoom-popup"><p>Popup body text</p></div>'
+    const source = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-${mode}">`
+    const slide = (children: string) => `<div class="ww-slides-viewport"><section class="ww-slide" id="slide">${children}</section></div>`
+    const load = async (html: string) => {
+      const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+      frame.srcdoc = html
+      await loaded
+      await layoutFrame()
+    }
+    const measure = (stage: string) => {
+      const doc = frame.contentDocument!
+      const trigger = doc.querySelector<HTMLButtonElement>('[popovertarget="zoom-popup"]')!.getBoundingClientRect()
+      const target = doc.getElementById("zoom-popup")!
+      const rect = target.getBoundingClientRect()
+      assert(target.matches(":popover-open"), `${mode}: popup closed during zoom`)
+      assert(rect.left >= 0 && rect.top >= 0 && rect.right <= frame.clientWidth && rect.bottom <= frame.clientHeight,
+        `${mode}: popup outside the frame: ${JSON.stringify(rect)}`)
+      assert(Math.abs(rect.top - trigger.bottom) <= 5 || Math.abs(rect.bottom - trigger.top) <= 5,
+        `${mode} ${stage}: popup detached from its trigger: ${JSON.stringify({rect, trigger})}`)
+      return {width: rect.width, height: rect.height, triggerWidth: trigger.width}
+    }
+    const assertScale = (base: ReturnType<typeof measure>, current: ReturnType<typeof measure>, zoom: number) => {
+      for(const dimension of ["width", "height", "triggerWidth"] as const) {
+        assert(Math.abs(current[dimension] - base[dimension] * zoom) < 3,
+          `${mode}: ${dimension} changed from ${base[dimension]} to ${current[dimension]} at ${zoom}× zoom`)
+      }
+    }
+    nativeRootEditor.addAppendix(frame)
+    try {
+      await load(source + (mode === "slides" ? slide(content + popup) : content + popup)
+        + '<script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>')
+      const editor = frame.contentWindow!.editor!
+      assert(editor, `${mode}: missing editor`)
+      const navigate = (operation: "actual-size" | "zoom-in" | "zoom-out") => mode === "canvas"
+        ? editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation})
+        : editor.features.slides.actions.navigateSlides({type: "navigateSlides", operation})
+      navigate("actual-size")
+      await layoutFrame()
+      const doc = frame.contentDocument!
+      const target = doc.getElementById("zoom-popup")!
+      target.showPopover()
+      await layoutFrame()
+      const baseline = measure("actual size")
+      navigate("zoom-out")
+      navigate("zoom-out")
+      await layoutFrame()
+      assertScale(baseline, measure("zoomed out"), 1 / 1.2 ** 2)
+      navigate("actual-size")
+      navigate("zoom-in")
+      await layoutFrame()
+      assertScale(baseline, measure("zoomed in"), 1.2)
+      editor.destroy()
+      frame.contentWindow!.editor = undefined
+
+      // Exercise the real preview runtime. Imported slide popovers can live
+      // outside the slide that contains their trigger.
+      const parsed = new DOMParser().parseFromString(source + (mode === "slides" ? slide(content) + popup : content + popup), "text/html")
+      await load(previewFrameHTML(parsed, {bridgeNonce: "popup-zoom-check", hostOrigin: location.origin, frameOrigin: location.origin,
+        entryURL: new URL("../src/preview-entry.ts", import.meta.url).href, packages: [], importMap: null, executeScripts: true}))
+      const preview = frame.contentDocument!
+      const controls = preview.body.shadowRoot
+      const previewTrigger = preview.querySelector<HTMLButtonElement>('[popovertarget="zoom-popup"]')!
+      previewTrigger.click()
+      await layoutFrame()
+      const previewBaseline = measure("initial preview")
+      if(mode === "canvas") controls!.querySelector<HTMLButtonElement>('button[name="zoom-out"]')!.click()
+      else frame.style.width = "800px"
+      await layoutFrame()
+      assertScale(previewBaseline, measure("zoomed preview"), mode === "canvas" ? 1 / 1.2 : 800 / 1000)
+    }
+    finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+  }
+})
+
 await check("formula carets follow canvas and slide zoom", async () => {
   for(const mode of ["canvas", "slides"]) {
     const frame = document.createElement("iframe")
@@ -10736,8 +10816,17 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       assert(up.closest<SVGAElement>("a") === link, "canvas hotspot moved away from the pointer")
       up.dispatchEvent(new view.PointerEvent("pointerup", {bubbles:true, composed:true, cancelable:true, button:0, ...point}))
       up.dispatchEvent(new view.MouseEvent("click", {bubbles:true, composed:true, cancelable:true, button:0, ...point}))
-      assert(doc.querySelector("#details")!.matches(":popover-open"), "canvas hotspot click did not open its popover")
+      const popup = doc.querySelector("#details")!
+      assert(popup.matches(":popover-open"), "canvas hotspot click did not open its popover")
       assert(slot.style.transform === camera, "opening the canvas hotspot popover moved the camera")
+      const popupWidth = popup.getBoundingClientRect().width
+      appendix.querySelector<HTMLButtonElement>('button[name="zoom-out"]')!.click()
+      await layoutFrame()
+      const scaled = popup.getBoundingClientRect(), scaledHotspot = link.getBoundingClientRect()
+      assert(popup.matches(":popover-open") && Math.abs(scaled.width - popupWidth / 1.2) < 2,
+        "open hotspot popup did not follow canvas zoom")
+      assert(Math.abs(scaled.left - scaledHotspot.left) < 2 && Math.abs(scaled.top - scaledHotspot.bottom - 8) < 2,
+        `hotspot popup moved away from its anchor during zoom: ${JSON.stringify({scaled, scaledHotspot})}`)
       assert(doc.body.innerHTML === authored, "canvas hotspot interaction changed authored content")
     }
   }

@@ -74,8 +74,11 @@ export class SlidesFeature extends EditorFeature {
     if(changed) {
       this.removeZoomStyle?.()
       this.removeZoomStyle = this.editor.addMainDOMStyleRule(`@media screen {
+        body.ww-slides,
         body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
           --ww-slide-scale: ${this.viewZoom};
+        }
+        body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
           zoom: var(--ww-slide-scale); margin-inline: max(0px, calc((100vw / var(--ww-slide-scale) - ${slideWidth}px) / 2));
         }
       }`)
@@ -288,7 +291,8 @@ export class SlidesFeature extends EditorFeature {
     const geometry = this.slides().flatMap(slide => {
       const origin = slide.getBoundingClientRect()
       return this.content(slide).flatMap(item => (item instanceof HTMLElement || item instanceof SVGSVGElement)
-        && getComputedStyle(item).position !== "absolute" ? [{item, slide, origin, rect: item.getBoundingClientRect()}] : [])
+        && !item.hasAttribute("popover") && getComputedStyle(item).position !== "absolute"
+        ? [{item, slide, origin, rect: item.getBoundingClientRect()}] : [])
     })
     if(!Array.from(document.head.querySelectorAll("style")).some(style => style.textContent === slidesStyles)) {
       const style = document.createElement("style"); style.textContent = slidesStyles; document.head.append(style)
@@ -309,7 +313,7 @@ export class SlidesFeature extends EditorFeature {
         const empty = this.editor.features.canvas.emptyParagraph()
         const bodyRect = document.body.getBoundingClientRect()
         const geometry = !this.viewport() && !empty ? Array.from(document.body.children)
-          .filter((item): item is HTMLElement | SVGSVGElement => (item instanceof HTMLElement || item instanceof SVGSVGElement) && !item.matches("style,script,link,meta,template"))
+          .filter((item): item is HTMLElement | SVGSVGElement => (item instanceof HTMLElement || item instanceof SVGSVGElement) && !item.matches("style,script,link,meta,template,[popover]"))
           .map(item => ({item, rect: item.getBoundingClientRect()})) : []
         this.ensureStyles()
         if(!this.viewport()) {
@@ -345,7 +349,7 @@ export class SlidesFeature extends EditorFeature {
         this.navigation()?.remove()
         for(const slide of this.slides()) {
           for(const directions of slide.querySelectorAll(":scope > nav.ww-slide-directions:not([is])")) directions.remove()
-          for(const item of this.content(slide)) if(item instanceof Element) clearInlinePlacement(item)
+          for(const item of this.content(slide)) if(item instanceof Element && !item.hasAttribute("popover")) clearInlinePlacement(item)
           slide.replaceWith(...slide.childNodes)
         }
         const viewport = this.viewport()

@@ -239,7 +239,7 @@ export class CanvasFeature extends EditorFeature {
 
   convert(mode: "canvas" | "document", captureUndo = true) {
     if(this.editor.isEditingLocked || !this.editor.allows("edit", document.body) || !this.getState().canConvert || this.getState().mode === mode) return false
-    const items = this.items()
+    const items = this.items().filter(item => !item.hasAttribute("popover"))
     const empty = this.emptyParagraph()
     const bodyRect = document.body.getBoundingClientRect()
     // Read all geometry before writing styles, so conversion cannot reflow
