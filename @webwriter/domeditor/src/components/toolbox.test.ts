@@ -1952,7 +1952,26 @@ it("toggles Fill viewport beside Attribution and disables conflicting controls",
   await toolbox.updateComplete
   expect(toggle().disabled).toBe(true)
   toolbox.elementStyle = {...toolbox.elementStyle, target: {...toolbox.elementStyle.target!, canFillViewport: true}}
-  toolbox.documentLayout = {...toolbox.documentLayout, mode: "canvas"}
+  for(const mode of ["canvas", "slides", "board"] as const) {
+    toolbox.documentLayout = {...toolbox.documentLayout, mode}
+    await toolbox.updateComplete
+    expect(toolbox.shadowRoot!.querySelector('[aria-label="Fill page"]')).toBeNull()
+    expect(toolbox.shadowRoot!.querySelector('[aria-label="Edit attribution"]')).not.toBeNull()
+  }
+  toolbox.documentLayout = {...toolbox.documentLayout, mode: "document"}
   await toolbox.updateComplete
-  expect(toggle().disabled).toBe(true)
+  expect(toggle().disabled).toBe(false)
+})
+
+it("omits the standalone Page row for headings when Fill page is unavailable", async () => {
+  const toolbox = await mountToolbox()
+  toolbox.selectTool("Edit")
+  toolbox.elementSelected = true
+  toolbox.elementStyle = {target: {localName: "h2", namespaceURI: "http://www.w3.org/1999/xhtml", canFillViewport: false}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
+  await toolbox.updateComplete
+  const controls = () => toolbox.shadowRoot!.querySelector(".layout-action-controls")!
+  expect(controls().querySelector<HTMLButtonElement>(".fill-page")?.disabled).toBe(true)
+  toolbox.documentLayout = {mode: "slides", canConvert: true, zoom: 100}
+  await toolbox.updateComplete
+  expect(controls().querySelector(".attribution-field")).toBeNull()
 })

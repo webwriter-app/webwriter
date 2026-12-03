@@ -1751,6 +1751,8 @@ export class DomEditorToolbox extends EditingControls {
   }
 
   private renderAttributionField(attribution = true) {
+    const showFillPage = this.documentLayout.mode === "document"
+    if(!attribution && !showFillPage) return nothing
     return html`<div class="attribution-field">
       ${attribution ? html`<span id="attribution-label" class="float-placement-label">${t("Attribution")}</span>
       <button type="button" aria-label=${t("Edit attribution")} aria-describedby="attribution-label" aria-haspopup="dialog"
@@ -1759,13 +1761,13 @@ export class DomEditorToolbox extends EditingControls {
         @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
           detail: {type: "openAttribution"}, bubbles: true, composed: true,
         }))}>${t("Edit…")}</button>` : html`<span class="float-placement-label">${t("Page")}</span>`}
-      <button type="button" class="fill-page" aria-label=${t("Fill page")} title=${t("Give this element the whole page. Available when this is the only content.")}
+      ${showFillPage ? html`<button type="button" class="fill-page" aria-label=${t("Fill page")} title=${t("Give this element the whole page. Available when this is the only content.")}
         aria-pressed=${Boolean(this.elementStyle.target?.fillViewport)}
-        ?disabled=${!this.elementSelected || this.documentLayout.mode !== "document" || !this.elementStyle.target?.canFillViewport || this.historyState.preview !== null || this.htmlPending}
+        ?disabled=${!this.elementSelected || !this.elementStyle.target?.canFillViewport || this.historyState.preview !== null || this.htmlPending}
         @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
         @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
           detail: {type: "setFillViewport", enabled: !this.elementStyle.target?.fillViewport}, bubbles: true, composed: true,
-        }))}>${t("Fill page")}</button>
+        }))}>${t("Fill page")}</button>` : nothing}
     </div>`
   }
 
