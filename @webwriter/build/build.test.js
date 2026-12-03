@@ -2,13 +2,14 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
-import {mkdtemp, mkdir, writeFile, readFile, readdir, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, dirname} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {JSDOM} from 'jsdom'
 import xliff2js from 'xliff/xliff2js'
 import {xliffFromUnits} from './localize.js'
+import {widgetLocales} from './widget-locales.js'
 import {resolveCustomElementsManifestPath} from './package-manifest.js'
 import {README_MARKERS, analyzerGlobs, editingConfigKey, inheritancePlugin, mergeEditingConfig, readmeManualPart, renderReadme, snippetExamples, widgetReference, widgetSources} from './document.js'
 import {declarationsPlugin, parseDataTag, settingDefaultProblem} from './manifest-plugin.js'
@@ -91,6 +92,49 @@ test('prebuild threshold requires the shared-dependencies opt-in', async () => {
       error => error.code === 1 && error.stderr.includes('requires --shared-dependencies'))
   }
   finally {await rm(directory, {recursive: true, force: true})}
+})
+
+test('localize scaffolds the supported locales and applies manual exchanges without a provider', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'webwriter-localize-'))
+  const manifestPath = join(directory, 'package.json')
+  const env = {...process.env, DEEPL_API_KEY: ''}
+  const localize = () => run(process.execPath, [buildScript, 'localize', '--yes'], {cwd: directory, env})
+  try {
+    const localizePackage = fileURLToPath(import.meta.resolve('@lit/localize/package.json'))
+    await mkdir(join(directory, 'node_modules', '@lit'), {recursive: true})
+    await symlink(dirname(localizePackage), join(directory, 'node_modules', '@lit', 'localize'), 'junction')
+    await writeFile(manifestPath, JSON.stringify({
+      name: '@webwriter/test', description: 'Explore a topic.',
+      editingConfig: {'.': {label: {'en-US': 'Explore'}}},
+    }))
+    await writeFile(join(directory, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: {module: 'NodeNext', moduleResolution: 'NodeNext', skipLibCheck: true},
+      files: ['widget.ts'],
+    }))
+    await writeFile(join(directory, 'widget.ts'), 'import {msg} from "@lit/localize"; export const text = msg("Explore");')
+    const {stderr} = await localize()
+    assert.equal(stderr, '')
+    const configPath = join(directory, 'lit-localize.json')
+    const config = JSON.parse(await readFile(configPath, 'utf8'))
+    assert.equal(config.sourceLocale, 'en-US')
+    assert.deepEqual([config.sourceLocale, ...config.targetLocales], widgetLocales.map(({code}) => code))
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')).keywords, ['widget-lang-en-US'])
+    const exchange = join(directory, 'localization', 'pkg', 'de-AT.xliff')
+    const original = await readFile(exchange, 'utf8')
+    assert.match(original, /srcLang="en-US" trgLang="de-AT"/)
+    assert.match(original, /<source>Explore<\/source>/)
+    await writeFile(exchange, xliffFromUnits({'.': {label: 'Explore', description: 'Explore a topic.'}},
+      'de-AT', {'.': {label: 'Erkunden'}}, 'en-US'))
+    config.targetLocales = ['de-AT']
+    await writeFile(configPath, JSON.stringify(config))
+    assert.equal((await localize()).stderr, '')
+    const metadata = JSON.parse(await readFile(join(directory, 'editing-config.json'), 'utf8'))
+    assert.deepEqual(metadata['.'].label, {'en-US': 'Explore', 'de-AT': 'Erkunden'})
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')).keywords, ['widget-lang-en-US', 'widget-lang-de-AT'])
+  }
+  finally {
+    await rm(directory, {recursive: true, force: true})
+  }
 })
 
 test('snippet XLIFF preserves multiline IDs, XML text, and existing translations', async () => {

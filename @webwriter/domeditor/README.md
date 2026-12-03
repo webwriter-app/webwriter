@@ -63,14 +63,14 @@ Keep the build base at `/`: moving the application entry to `/editor/` does not 
 
 Legacy root and `/index.html` URLs with document, collaboration, or live-session parameters redirect in the browser to `/editor/`, retaining the complete query and fragment. Newly created document and invitation links use `/editor/` directly. A plain root URL displays the landing page.
 
-The public pages support English, German, French, Dutch, Spanish, Portuguese,
-and Italian. The first supported browser language is selected automatically;
-the footer switcher saves an explicit choice for future visits. A `?lang=de`
-query can override that choice for a link. Shared site copy lives in
-`src/site-translations.ts`; curated documents and layout recordings have locale
-subdirectories in `examples/subjects/` and `src/assets/layouts/`. Example dialogs,
-downloads, and “Edit in WebWriter” use the selected language. Documentation
-content and the published widget catalog remain English.
+The public pages and editor share an interface language preference. The first
+supported browser preference is selected automatically. Choose a language in
+the site footer or under Settings → Editor. A link can override the saved
+preference with a tag such as `?lang=de-CH` or `?lang=zh-Hant`. The editor's
+document language is configured separately. Locale tags and names live in
+`src/site-locales.ts`, with shared translations in `src/site-translations.ts`
+and `src/locales/`. Site copy falls back to English when a translation is
+missing. Curated documents and recordings use the closest bundled language.
 
 ### Local packages behind HTTP Basic Auth
 

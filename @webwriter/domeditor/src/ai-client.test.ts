@@ -489,9 +489,9 @@ describe("OpenAI-compatible AI client", () => {
   })
 
   describe("attached files in a change", () => {
-    const messages = [{role: "user" as const, content: "Use my photo", attachments: [
-      {name: "Fox photo.png", kind: "image" as const, mimeType: "image/png", size: 4, data: "data:image/png;base64,Zm94"},
-      {name: "notes.pdf", kind: "file" as const, mimeType: "application/pdf", size: 4, data: "data:application/pdf;base64,cGRm"},
+    const messages: AIConversationMessage[] = [{role: "user", content: "Use my photo", attachments: [
+      {id: "fox-photo", name: "Fox photo.png", kind: "image", mimeType: "image/png", size: 4, data: "data:image/png;base64,Zm94"},
+      {id: "notes", name: "notes.pdf", kind: "file", mimeType: "application/pdf", size: 4, data: "data:application/pdf;base64,cGRm"},
     ]}]
 
     it("puts in the data of files the change names with attachment:", () => {

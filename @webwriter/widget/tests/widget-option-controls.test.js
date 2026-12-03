@@ -23,13 +23,14 @@ test("a language picker works through its markup, properties and change event", 
 
     const changes = []
     host.addEventListener("change", event => changes.push([event.target.value, event.composed]))
-    select.value = "fr-CA"
+    select.value = "fr"
     select.dispatchEvent(new Event("change"))
-    assert.equal(picker.getAttribute("value"), "fr-CA")
+    assert.equal(picker.getAttribute("value"), "fr")
+    assert.equal([...select.options].some(option => option.value === "fr-CA"), false)
     select.value = ""
     select.dispatchEvent(new Event("change"))
     assert.equal(picker.hasAttribute("value"), false)
-    assert.deepEqual(changes, [["fr-CA", true], ["", true]])
+    assert.deepEqual(changes, [["fr", true], ["", true]])
 
     picker.value = "de-AT"
     picker.placeholder = "From the document"

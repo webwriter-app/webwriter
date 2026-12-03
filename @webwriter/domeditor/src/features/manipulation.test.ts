@@ -4373,6 +4373,43 @@ describe("delete()", () => {
     expect($.anchor).toBe(document.querySelector("b")!.firstChild)
     expect($.anchorOffset).toBe(5)
   })
+  it("joins equivalent inline marks immediately after deleting their separator and keeps the caret at the join", () => {
+    document.body.innerHTML = '<p><code class="literal">aaa</code> <code class="literal">bbb</code></p>'
+    const paragraph = document.querySelector("p")!, first = paragraph.firstElementChild!
+    const separator = first.nextSibling!
+    $.selectRange(separator, 0, separator, 1)
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+
+    editor.features.manipulation.delete("backward")
+
+    expect(paragraph.innerHTML).toBe('<code class="literal">aaabbb</code>')
+    expect(paragraph.firstElementChild).toBe(first)
+    expect($.anchor).toBe(first.firstChild)
+    expect($.anchorOffset).toBe(3)
+
+    editor.doc.syncFromDOM()
+    const after = editor.toHTML(true)
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    editor.doc.redo()
+    expect(editor.toHTML(true)).toBe(after)
+  })
+
+  it.each([
+    ['<code title="one">aaa</code>', '<code title="two">bbb</code>', ""],
+    ["<code>aaa</code>", "<code>bbb</code>", "<!--keep-->"],
+  ])("preserves distinct marks and authored separators after deleting intervening text", (left, right, between) => {
+    document.body.innerHTML = `<p>${left} ${between}${right}</p>`
+    const paragraph = document.querySelector("p")!
+    const separator = paragraph.firstElementChild!.nextSibling!
+    $.selectRange(separator, 0, separator, 1)
+
+    editor.features.manipulation.delete("backward")
+
+    expect(paragraph.innerHTML).toBe(left + between + right)
+  })
   it("merges two blocks on forward delete at the gap between them", () => {
     document.body.innerHTML = "<p>hello</p><p>world</p>"
     $.selectGap(document.body.firstElementChild!)

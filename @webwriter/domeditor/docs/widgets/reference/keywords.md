@@ -40,6 +40,8 @@ Add the keywords for your widget to the [`keywords` array](https://docs.npmjs.co
 
 Replace the text in brackets with a value. For example, use `widget-lang-en-US` for a language tag. Use `widget-migrates-from-1.2.0` for a version.
 
+Use the [supported widget locale tags](../guides/localization.md#supported-widget-locales) for new translations and add a keyword when the package provides that language.
+
 For `widget-convertible-to-…` and `widget-convertible-from-…`, use one of three forms. The form is the same as the keys of the [conversion maps](runtime.md#conversions).
 
 | Form | Use it for | Examples |

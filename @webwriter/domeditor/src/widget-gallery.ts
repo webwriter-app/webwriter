@@ -46,12 +46,15 @@ export function galleryTagFilters(packages: WebWriterPackage[]) {
 /** One searchable card per published WebWriter package. */
 export function galleryPackages(packages: WebWriterPackage[], query = "", language = ""): WebWriterPackage[] {
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-  const languageKeyword = language && `widget-lang-${language.toLowerCase()}`
+  const languagePrefix = "widget-lang-"
+  const locale = language.toLowerCase()
   return packages.filter(pkg => {
     if(pkg.deprecated || !pkg.name.startsWith("@webwriter/")) return false
-    if(languageKeyword && !pkg.keywords.some(keyword => {
+    if(locale && !pkg.keywords.some(keyword => {
       const normalized = keyword.toLowerCase()
-      return normalized === languageKeyword || normalized.startsWith(languageKeyword + "-")
+      if(!normalized.startsWith(languagePrefix)) return false
+      const tag = normalized.slice(languagePrefix.length)
+      return tag !== "" && (tag === locale || tag.startsWith(locale + "-") || locale.startsWith(tag + "-"))
     })) return false
     const text = [pkg.name, pkg.label, pkg.description, ...pkg.keywords,
       ...pkg.members.flatMap(member => [member.label, member.description, member.tagName])].join(" ").toLocaleLowerCase()
