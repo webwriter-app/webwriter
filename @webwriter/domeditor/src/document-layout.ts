@@ -250,6 +250,10 @@ export function boardLayoutRole(node: ReadableNode | null): "column" | "card" | 
 const disclosureOrigin = "{ transform-origin: 50% 0; }"
 const canvasDisclosureOrigin = `:where(body.ww-canvas > details:not([is])) ${disclosureOrigin}\n`
 const slidesDisclosureOrigin = `:where(body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > details:not([is])) ${disclosureOrigin}\n`
+const canvasDisclosureBackground = `@layer webwriter-theme {
+  body.ww-canvas > details:where(:not([is])) { background-color: white; }
+}
+`
 
 /** Authored layout, retained in shared and exported HTML. Navigation is local. */
 export const canvasStyles = `
@@ -263,7 +267,7 @@ body.ww-canvas {
 }
 body.ww-canvas > :not(style, script, link, meta, template) { position: absolute; }
 body.ww-canvas > p:not([is]) { inline-size: max-content; min-inline-size: 25px; max-inline-size: none; }
-${canvasDisclosureOrigin}/* This rectangle records the reader's starting bounds. Its editing outline
+${canvasDisclosureOrigin}${canvasDisclosureBackground}/* This rectangle records the reader's starting bounds. Its editing outline
  * lives in the shadow appendix, not in the exported document content. */
 div.ww-canvas-starting-view:not([is]) { visibility: hidden; pointer-events: none; }
 @media print {
@@ -441,7 +445,8 @@ export function isPristineDocumentLayout(body: ReadableElement, owner: Document 
   return Array.from(body.childNodes).every(node => visit(node, mode === "document" ? null : mode))
 }
 
-const legacyCanvasStyles = canvasStyles.replace(canvasDisclosureOrigin, "")
+const canvasStylesWithoutDisclosureBackground = canvasStyles.replace(canvasDisclosureBackground, "")
+const legacyCanvasStyles = canvasStylesWithoutDisclosureBackground.replace(canvasDisclosureOrigin, "")
 const legacySlidesStyles = slidesStyles.replace(slidesDisclosureOrigin, "")
 
 /** Restore or update the portable CSS for the authored layout. */
@@ -451,7 +456,7 @@ export function ensurePortableLayoutStyles(root: Pick<Document, "head" | "body">
   if(!css) return
   const styles = Array.from(root.head.querySelectorAll("style"))
   if(styles.some(style => style.textContent === css)) return
-  const previous = mode === "canvas" ? [legacyCanvasStyles]
+  const previous = mode === "canvas" ? [legacyCanvasStyles, canvasStylesWithoutDisclosureBackground]
     : mode === "slides" ? [legacySlidesStyles] : []
   const generated = styles.find(style => previous.includes(style.textContent ?? ""))
   if(generated) {
@@ -469,7 +474,8 @@ export function normalizePristineDocumentLayout(doc: Pick<Document, "head" | "bo
   const {head, body} = doc
   if(!isPristineDocumentLayout(body, body.ownerDocument)) return false
   for(const style of head.querySelectorAll("style")) {
-    if(style.attributes.length === 0 && [canvasStyles, slidesStyles, boardStyles, legacyCanvasStyles, legacySlidesStyles].includes(style.textContent ?? "")) style.remove()
+    if(style.attributes.length === 0 && [canvasStyles, slidesStyles, boardStyles,
+      legacyCanvasStyles, canvasStylesWithoutDisclosureBackground, legacySlidesStyles].includes(style.textContent ?? "")) style.remove()
   }
   body.classList.remove(canvasClass, slidesClass, boardClass)
   if(!body.classList.length) body.removeAttribute("class")

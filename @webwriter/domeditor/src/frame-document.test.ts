@@ -36,11 +36,14 @@ it.each([
   expect(Array.from(preview.head.querySelectorAll("style"), style => style.textContent)).toContain(css)
 })
 
+const canvasBeforeWhiteDetails = canvasStyles.replace(/^@layer webwriter-theme \{\n  [^\n]*\{ background-color: white; \}\n\}\n/m, "")
+const beforeDetailsPivot = (css: string) => css.replace(/^.*\{ transform-origin: 50% 0; \}\n/m, "")
+const rotatedDetails = '<details style="rotate:60deg"><summary>Heading</summary></details>'
 it.each([
-  ["canvas", canvasStyles, '<details style="rotate:60deg"><summary>Heading</summary></details>'],
-  ["slides", slidesStyles, '<div class="ww-slides-viewport"><section class="ww-slide"><details style="rotate:60deg"><summary>Heading</summary></details></section></div>'],
-])("updates the existing %s stylesheet with a stable Details pivot in previews", (mode, css, body) => {
-  const previous = css.replace(/^.*\{ transform-origin: 50% 0; \}\n/m, "")
+  ["canvas", canvasStyles, beforeDetailsPivot(canvasBeforeWhiteDetails), rotatedDetails],
+  ["canvas", canvasStyles, canvasBeforeWhiteDetails, rotatedDetails],
+  ["slides", slidesStyles, beforeDetailsPivot(slidesStyles), `<div class="ww-slides-viewport"><section class="ww-slide">${rotatedDetails}</section></div>`],
+])("updates generated %s Details styles in place in previews", (mode, css, previous, body) => {
   const authored = parse(`<!doctype html><head><style id="layout">${previous}</style></head><body class="ww-${mode}">${body}</body>`)
   const preview = parse(previewFrameHTML(authored, previewOptions({executeScripts: false})))
   expect(preview.getElementById("layout")?.textContent).toBe(css)

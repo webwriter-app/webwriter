@@ -3281,6 +3281,40 @@ for(let attempt = 0; !lifecycleFrame.contentWindow?.editor && attempt < 200; att
 assert(lifecycleFrame.contentWindow?.editor, "lifecycle fixture did not initialize")
 document.body.focus({preventScroll: true})
 
+await check("Canvas Details defaults to white in editing and saved HTML", async () => {
+  const frame = document.createElement("iframe"), saved = document.createElement("iframe")
+  frame.style.cssText = saved.style.cssText = "width:760px;height:520px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style>
+    <style>:where(.custom) { background-color: linen; }</style></head>
+    <body class="ww-canvas">
+    <details open style="left:205px;top:125px;width:232px;rotate:-20deg"><summary>Default</summary><p>Body</p></details>
+    <details class="custom" style="left:70px;top:300px;width:180px"><summary>Custom stylesheet</summary><p>Body</p></details>
+    <details style="left:430px;top:300px;width:180px;background-color:transparent"><summary>Transparent</summary><p>Body</p></details>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  nativeRootEditor.addAppendix(frame)
+  const view = frame.contentWindow!
+  const assertColors = (current: Window) => {
+    const [white, custom, transparent] = current.document.querySelectorAll("details")
+    assert(current.getComputedStyle(white).backgroundColor === "rgb(255, 255, 255)" && !white.style.backgroundColor,
+      "Canvas Details did not get white from the layout stylesheet")
+    assert(current.getComputedStyle(custom).backgroundColor === "rgb(250, 240, 230)", "the Canvas default overrode authored CSS")
+    assert(current.getComputedStyle(transparent).backgroundColor === "rgba(0, 0, 0, 0)", "the Canvas default overrode inline transparency")
+  }
+  try {
+    await loaded
+    assert(view.editor?.features.canvas.active, `Canvas background fixture did not initialize: ${view.editorError}`)
+    assertColors(view)
+    const savedLoaded = new Promise<void>(resolve => saved.addEventListener("load", () => resolve(), {once: true}))
+    saved.setAttribute("sandbox", "allow-same-origin")
+    saved.srcdoc = view.editor!.toHTML(false, false)
+    nativeRootEditor.addAppendix(saved)
+    await savedLoaded
+    assertColors(saved.contentWindow!)
+  }
+  finally { view.editor?.destroy(); frame.remove(); saved.remove() }
+})
+
 await check("rotated editing keeps the Details chevron clickable and stationary", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width:760px;height:560px;max-width:none;border:0"

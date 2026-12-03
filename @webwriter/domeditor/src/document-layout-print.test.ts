@@ -29,8 +29,8 @@ afterEach(() => {
 })
 
 describe("layout printing", () => {
-  it("does not force white details backgrounds in spatial layouts", () => {
-    expect(canvasStyles).not.toMatch(/details[^{}]*\{[^}]*background-color:\s*white/)
+  it("provides a white Details default in the Canvas theme layer", () => {
+    expect(canvasStyles).toContain("@layer webwriter-theme {\n  body.ww-canvas > details:where(:not([is])) { background-color: white; }")
     expect(slidesStyles).not.toMatch(/details[^{}]*\{[^}]*background-color:\s*white/)
   })
 
