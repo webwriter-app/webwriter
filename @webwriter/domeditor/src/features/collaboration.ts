@@ -12,6 +12,7 @@ type CaretLayout = {
   initials: string
   elementSelection?: Element
   gapPlacement?: "before" | "after"
+  gapTransform?: string
   rect: DOMRect
 }
 
@@ -95,7 +96,9 @@ export class CollaborationFeature extends EditorFeature {
       const gap = !selectedElement && selection.anchorNode === selection.focusNode &&
         selection.anchorOffset === selection.focusOffset
         ? $.gapAnchorAt(point.node, point.offset) : null
-      const edge = gap ? nodeEdgeRect(gap.element, gap.placement === "before" ? "first" : "last") : null
+      const gapPosition = gap && this.editor.features.selection.transformedGapCaretPosition(gap.element, gap.placement,
+        gap.placement === "after" ? parseFloat(getComputedStyle(gap.element).marginBottom) || 0 : 0)
+      const edge = gap && !gapPosition ? nodeEdgeRect(gap.element, gap.placement === "before" ? "first" : "last") : null
       carets.push({
         clientId,
         color: user.color,
@@ -103,8 +106,11 @@ export class CollaborationFeature extends EditorFeature {
         initials: user.initials,
         elementSelection: selectedElement,
         gapPlacement: gap?.placement,
+        gapTransform: gapPosition?.transform,
         rect: selectedElement
           ? selectedElement.getBoundingClientRect()
+          : gapPosition
+          ? new DOMRect(gapPosition.x, gapPosition.y, 0, 0)
           : edge
           ? new DOMRect(edge.left, gap!.placement === "before" ? edge.top : edge.bottom, 0, 0)
           : caretRect(point.node, point.offset),
@@ -136,7 +142,7 @@ export class CollaborationFeature extends EditorFeature {
         "part",
         isElementSelection
           ? "presence-element-selection"
-          : isGapCaret ? "gap-caret presence-gap-caret" : "presence-caret",
+          : isGapCaret ? `gap-caret presence-gap-caret${caret.gapTransform ? " gap-caret-transformed" : ""}` : "presence-caret",
       )
       element.setAttribute("aria-hidden", "true")
       element.dataset.clientId = String(caret.clientId)
@@ -149,6 +155,7 @@ export class CollaborationFeature extends EditorFeature {
       else if(isGapCaret) {
         element.style.setProperty("--presence-gap-caret-size", getComputedStyle(document.body).fontSize || "16px")
         element.style.setProperty("position-anchor", "auto")
+        if(caret.gapTransform) element.style.setProperty("--gap-caret-transform", caret.gapTransform)
       }
       else {
         element.style.setProperty("--presence-caret-height", `${caret.rect.height}px`)

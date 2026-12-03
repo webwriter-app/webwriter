@@ -3281,6 +3281,113 @@ for(let attempt = 0; !lifecycleFrame.contentWindow?.editor && attempt < 200; att
 assert(lifecycleFrame.contentWindow?.editor, "lifecycle fixture did not initialize")
 document.body.focus({preventScroll: true})
 
+await check("rotated editing keeps the Details chevron clickable and stationary", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:760px;height:560px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}${canvasStyles}</style>
+    <body class="ww-canvas"><details style="left:240px;top:185px;width:220px">
+    <summary>Heading <span style="position:absolute;pointer-events:none;width:0;height:0"></span></summary>
+    <!-- keep --><p>A disclosure body with enough text to wrap and change the height.</p></details>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  nativeRootEditor.addAppendix(frame)
+  const view = frame.contentWindow as Window & typeof globalThis
+  try {
+    await loaded
+    assert(view.editor?.features.canvas.active, `Canvas disclosure fixture did not initialize: ${view.editorError}`)
+    const doc = view.document, details = doc.querySelector("details")!, summary = details.querySelector("summary")!
+    const probe = summary.querySelector("span")!
+    const children = [...details.childNodes]
+    for(const direction of ["ltr", "rtl"]) for(const angle of [0, 60, 90, 150, 180, 270, -45]) {
+      details.dir = direction
+      details.style.rotate = `${angle}deg`
+      await layoutFrame()
+      const icon = view.getComputedStyle(summary, "::after")
+      const summaryText = doc.createRange()
+      summaryText.selectNode(summary.firstChild!)
+      const text = summaryText.getBoundingClientRect()
+      const clickAt = (x: number, y: number, label: string) => {
+        const hit = doc.elementFromPoint(x, y)
+        assert(hit && summary.contains(hit), `${direction}/${angle}: ${label} hit ${hit?.localName} at (${x}, ${y})`)
+        const down = new view.PointerEvent("pointerdown", {clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true, composed: true})
+        hit!.dispatchEvent(down)
+        hit!.dispatchEvent(new view.MouseEvent("click", {clientX: x, clientY: y, detail: 1, bubbles: true, cancelable: true, composed: true}))
+        return down.defaultPrevented
+      }
+      clickAt(text.left + text.width / 2, text.top + text.height / 2, "title")
+      assert(!details.open, `${direction}/${angle}: clicking the title opened Details`)
+      const side = direction === "rtl" ? "left" : "right"
+      Object.assign(probe.style, {left: "", right: "", top: `calc(${icon.top} + ${icon.height} / 2)`})
+      probe.style.setProperty(side, `calc(${icon[side]} + ${icon.width} / 2)`)
+      const closed = summary.getBoundingClientRect()
+      const marker = probe.getBoundingClientRect()
+      assert(clickAt(marker.x, marker.y, "closed chevron") && details.open, `${direction}/${angle}: clicking the chevron did not open Details`)
+      const open = summary.getBoundingClientRect()
+      assert(Math.hypot(open.x - closed.x, open.y - closed.y) < 1, `${direction}/${angle}: opening shifted the summary`)
+      assert(clickAt(marker.x, marker.y, "open chevron") && !details.open, `${direction}/${angle}: clicking the same point did not close Details`)
+      assert(children.length === details.childNodes.length && children.every((node, index) => node === details.childNodes[index]),
+        "toggling edited the disclosure structure")
+    }
+  }
+  finally { view.editor?.destroy(); frame.remove() }
+})
+
+await check("rotated editing keeps insertion carets on Details and widget boundaries", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:760px;height:560px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}${canvasStyles}</style>
+    <body class="ww-canvas">
+    <details open style="left:155px;top:140px;width:180px;padding:12px"><summary>Heading</summary></details>
+    <rotated-gap-widget style="display:block;left:435px;top:210px;width:180px"></rotated-gap-widget>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  nativeRootEditor.addAppendix(frame)
+  const view = frame.contentWindow as Window & typeof globalThis
+  try {
+    await loaded
+    const editor = view.editor!, doc = view.document
+    assert(editor?.features.canvas.active, `Canvas insertion caret fixture did not initialize: ${view.editorError}`)
+    const details = doc.querySelector("details")!, widget = doc.querySelector<HTMLElement>("rotated-gap-widget")!
+    view.customElements.define("rotated-gap-widget", class extends view.HTMLElement {
+      constructor() {
+        super()
+        this.attachShadow({mode: "open"}).innerHTML = '<div style="padding:12px;border:2px solid"><slot></slot></div>'
+      }
+    })
+    editor.schema.extendWidgets([{tagName: widget.localName, editingConfig: {content: "p*"}}])
+    for(const container of [details, widget]) {
+      container.querySelector("p")?.remove()
+      const paragraph = doc.createElement("p")
+      paragraph.style.cssText = "position:relative;margin:0 0 14px;padding:0;border:0"
+      paragraph.innerHTML = 'First block <span style="position:absolute;left:0;bottom:-14px"></span>'
+      container.append(paragraph, Object.assign(doc.createElement("p"), {textContent: "Second block"}))
+      const probe = paragraph.querySelector("span")!
+      const selection = doc.getSelection()!
+      selection.setPosition(container, Array.from(container.childNodes).indexOf(paragraph) + 1)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      for(const angle of [60, 135, 270, 0]) {
+        container.style.rotate = `${angle}deg`
+        await layoutFrame()
+        const caret = editor.features.selection.gapCaret!, style = view.getComputedStyle(caret)
+        assert(!caret.hasAttribute("visibility"), `${container.localName}: gap caret is hidden`)
+        const actual = caret.getBoundingClientRect(), expected = probe.getBoundingClientRect()
+        assert(Math.hypot(actual.x - expected.x, actual.y - expected.y) < 1.5,
+          `${container.localName}/${angle}: caret (${actual.x}, ${actual.y}) misses boundary (${expected.x}, ${expected.y})`)
+        const matrix = new view.DOMMatrix(style.transform === "none" ? undefined : style.transform)
+        assert(Math.abs(Math.atan2(matrix.b, matrix.a) - (angle === 270 ? -90 : angle) * Math.PI / 180) < .01,
+          `${container.localName}/${angle}: caret does not follow the flow angle`)
+      }
+      container.style.rotate = "60deg"
+      await layoutFrame()
+      const caret = editor.features.selection.gapCaret!
+      selection.setPosition(paragraph.firstChild, 2)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      assert(!caret.style.getPropertyValue("--gap-caret-transform"), "leaving the gap retained its rotation")
+    }
+  }
+  finally { view.editor?.destroy(); frame.remove() }
+})
+
 await check("widget-owned marks work through the ribbon and built-in font picker", async () => {
   const {AppRibbon} = await import("../src/components/ribbon")
   const ribbon = new AppRibbon()

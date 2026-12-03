@@ -36,6 +36,17 @@ it.each([
   expect(Array.from(preview.head.querySelectorAll("style"), style => style.textContent)).toContain(css)
 })
 
+it.each([
+  ["canvas", canvasStyles, '<details style="rotate:60deg"><summary>Heading</summary></details>'],
+  ["slides", slidesStyles, '<div class="ww-slides-viewport"><section class="ww-slide"><details style="rotate:60deg"><summary>Heading</summary></details></section></div>'],
+])("updates the existing %s stylesheet with a stable Details pivot in previews", (mode, css, body) => {
+  const previous = css.replace(/^.*\{ transform-origin: 50% 0; \}\n/m, "")
+  const authored = parse(`<!doctype html><head><style id="layout">${previous}</style></head><body class="ww-${mode}">${body}</body>`)
+  const preview = parse(previewFrameHTML(authored, previewOptions({executeScripts: false})))
+  expect(preview.getElementById("layout")?.textContent).toBe(css)
+  expect(preview.querySelector("details")?.getAttribute("style")).toBe("rotate:60deg")
+})
+
 it("repairs an imported board while preserving authored card and widget content", () => {
   const source = '<body class="ww-board"><p>Loose note</p><!--keep--><section class="ww-board-column">'
     + '<article class="ww-board-card" id="saved"><test-widget value="7"><div>Private</div></test-widget></article></section></body>'

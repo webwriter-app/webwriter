@@ -246,6 +246,11 @@ export function boardLayoutRole(node: ReadableNode | null): "column" | "card" | 
   return isBoardColumn(node) ? "column" : isBoardCard(node) ? "card" : isBoardGroup(node) ? "group" : null
 }
 
+// Keep the pivot at the summary end of a disclosure as its body resizes.
+const disclosureOrigin = "{ transform-origin: 50% 0; }"
+const canvasDisclosureOrigin = `:where(body.ww-canvas > details:not([is])) ${disclosureOrigin}\n`
+const slidesDisclosureOrigin = `:where(body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > details:not([is])) ${disclosureOrigin}\n`
+
 /** Authored layout, retained in shared and exported HTML. Navigation is local. */
 export const canvasStyles = `
 html:has(> body.ww-canvas) {
@@ -258,7 +263,7 @@ body.ww-canvas {
 }
 body.ww-canvas > :not(style, script, link, meta, template) { position: absolute; }
 body.ww-canvas > p:not([is]) { inline-size: max-content; min-inline-size: 25px; max-inline-size: none; }
-/* This rectangle records the reader's starting bounds. Its editing outline
+${canvasDisclosureOrigin}/* This rectangle records the reader's starting bounds. Its editing outline
  * lives in the shadow appendix, not in the exported document content. */
 div.ww-canvas-starting-view:not([is]) { visibility: hidden; pointer-events: none; }
 @media print {
@@ -303,7 +308,7 @@ body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > :not(style, 
   position: absolute; box-sizing: border-box; margin: 0; max-width: none; max-inline-size: none;
 }
 body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > p:not([is]) { inline-size: max-content; min-inline-size: 25px; }
-body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]):focus { outline: none; }
+${slidesDisclosureOrigin}body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]):focus { outline: none; }
 @media screen and (prefers-reduced-motion: no-preference) {
   body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]):target {
     animation: var(--ww-ui-animation, ww-slide-arrive 120ms ease-out);
@@ -436,12 +441,23 @@ export function isPristineDocumentLayout(body: ReadableElement, owner: Document 
   return Array.from(body.childNodes).every(node => visit(node, mode === "document" ? null : mode))
 }
 
-/** Restore the portable CSS when the author supplied native layout markup
- * without using the layout conversion control. */
+const legacyCanvasStyles = canvasStyles.replace(canvasDisclosureOrigin, "")
+const legacySlidesStyles = slidesStyles.replace(slidesDisclosureOrigin, "")
+
+/** Restore or update the portable CSS for the authored layout. */
 export function ensurePortableLayoutStyles(root: Pick<Document, "head" | "body">) {
   const mode = documentLayoutMode(root.body)
   const css = {board: boardStyles, canvas: canvasStyles, slides: slidesStyles, document: null}[mode]
-  if(!css || Array.from(root.head.querySelectorAll("style")).some(style => style.textContent === css)) return
+  if(!css) return
+  const styles = Array.from(root.head.querySelectorAll("style"))
+  if(styles.some(style => style.textContent === css)) return
+  const previous = mode === "canvas" ? [legacyCanvasStyles]
+    : mode === "slides" ? [legacySlidesStyles] : []
+  const generated = styles.find(style => previous.includes(style.textContent ?? ""))
+  if(generated) {
+    generated.textContent = css
+    return
+  }
   const style = root.head.ownerDocument.createElement("style")
   style.textContent = css
   // The native layout supplies defaults before the document's own style rules.
@@ -453,7 +469,7 @@ export function normalizePristineDocumentLayout(doc: Pick<Document, "head" | "bo
   const {head, body} = doc
   if(!isPristineDocumentLayout(body, body.ownerDocument)) return false
   for(const style of head.querySelectorAll("style")) {
-    if(style.attributes.length === 0 && (style.textContent === canvasStyles || style.textContent === slidesStyles || style.textContent === boardStyles)) style.remove()
+    if(style.attributes.length === 0 && [canvasStyles, slidesStyles, boardStyles, legacyCanvasStyles, legacySlidesStyles].includes(style.textContent ?? "")) style.remove()
   }
   body.classList.remove(canvasClass, slidesClass, boardClass)
   if(!body.classList.length) body.removeAttribute("class")

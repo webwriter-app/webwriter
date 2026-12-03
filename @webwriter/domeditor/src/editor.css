@@ -1790,7 +1790,12 @@ body::part(gap-caret) {
   overflow: visible;
   position: fixed;
   position-anchor: --gap-anchor;
+  transform: var(--gap-caret-transform, none);
+  transform-origin: 0 0;
   --size: 1em;
+}
+body::part(gap-caret-transformed) {
+  width: 0;
 }
 body::part(gap-caret-drop-caret-before), body::part(gap-caret-drop-caret-after) {
     color: var(--sl-color-primary-400);
@@ -1807,15 +1812,17 @@ body::part(gap-caret-gap-before-selected), body::part(gap-caret-gap-after-select
     left: var(--gap-caret-inline-position, anchor(left));
 }
 body::part(gap-caret-gap-before-selected) {
-    top: anchor(top);
+    top: var(--gap-caret-block-position, anchor(top));
 }
 body::part(gap-caret-gap-after-selected) {
-    top: anchor(bottom);
+    top: var(--gap-caret-block-position, anchor(bottom));
 }
 body::part(gap-caret-drop-caret-before), body::part(gap-caret-drop-caret-after) {
     top: auto;
     left: auto;
+    width: auto;
     margin-top: 0;
+    transform: none;
 }
 body::part(gap-caret-drop-caret-before) {
     position-area: top center;

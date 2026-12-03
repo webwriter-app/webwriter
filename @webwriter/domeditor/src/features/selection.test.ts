@@ -4075,6 +4075,28 @@ describe("processSelection()", () => {
     expect(feature.selectionCaret!.style.getPropertyValue("--gap-caret-block-offset")).toBe("")
     expect(hasPresentationState(paragraph, "gap-before-selected") || hasPresentationState(paragraph, "gap-after-selected")).toBe(false)
   })
+  it("uses the rotated flow's content edge and trailing margin for a gap", () => {
+    document.body.innerHTML = '<details open style="width:200px;height:120px;rotate:90deg">'
+      + '<summary>Heading</summary><p style="width:200px;height:20px;margin-bottom:12px">Body</p></details>'
+    const details = document.querySelector("details")!, paragraph = details.querySelector("p")!
+    const parentRect = vi.spyOn(details, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 100, 120, 200))
+    const paragraphRect = vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(new DOMRect(160, 100, 20, 200))
+    try {
+      $.selectGap(paragraph, "after")
+      feature.processSelection()
+      const style = feature.gapCaret!.style
+      expect(style.getPropertyValue("--gap-caret-inline-position")).toBe("148px")
+      expect(style.getPropertyValue("--gap-caret-block-position")).toBe("100px")
+      expect(style.getPropertyValue("--gap-caret-block-offset")).toBe("0px")
+      expect(new DOMMatrix(style.getPropertyValue("--gap-caret-transform")).b).toBeCloseTo(1)
+
+      $.move(paragraph.firstChild!, 1)
+      feature.processSelection()
+      expect(style.getPropertyValue("--gap-caret-block-position")).toBe("")
+      expect(style.getPropertyValue("--gap-caret-transform")).toBe("")
+    }
+    finally { parentRect.mockRestore(); paragraphRect.mockRestore() }
+  })
   it("keeps resized block and widget gaps in the live content column", async () => {
     document.body.style.cssText = "--ww-float-width: 100px; --ww-prose-max: 720px; padding: 0 20px; border: 2px solid"
     vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 1004, 500))

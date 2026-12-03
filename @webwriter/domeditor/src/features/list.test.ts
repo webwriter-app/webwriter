@@ -2163,6 +2163,24 @@ describe("semantic list editing", () => {
     finally { styles.mockRestore() }
   })
 
+  it("hit-tests the native summary marker in the rotated disclosure's coordinates", () => {
+    document.body.innerHTML = '<details style="rotate:90deg"><summary style="width:160px;height:24px">Heading</summary><p>Body</p></details>'
+    const details = document.querySelector("details")!, summary = details.querySelector("summary")!
+    const rect = vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 120, 24, 160))
+    try {
+      const clickAt = (clientX: number, clientY: number) => summary.dispatchEvent(new MouseEvent("click", {
+        clientX, clientY, detail: 1, bubbles: true, cancelable: true,
+      }))
+      clickAt(94, 190)
+      expect(details.open).toBe(false)
+      clickAt(94, 128)
+      expect(details.open).toBe(true)
+      clickAt(94, 128)
+      expect(details.open).toBe(false)
+    }
+    finally { rect.mockRestore() }
+  })
+
   it("keeps RTL marker activation and non-pointer activation available", () => {
     document.body.innerHTML = '<details><summary style="direction: rtl; padding: 10px">Heading</summary></details>'
     const summary = document.querySelector("summary")!

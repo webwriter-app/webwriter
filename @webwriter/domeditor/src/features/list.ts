@@ -1357,18 +1357,22 @@ export class ListFeature extends EditorFeature {
     if(!summary) return null
     // Keyboard and assistive activation has no pointer position.
     if(event.type === "click" && event.detail === 0 && event.clientX === 0 && event.clientY === 0) return summary
-    const rect = summary.getBoundingClientRect()
-    if(event.clientY < rect.top || event.clientY > rect.bottom) return null
+    const box = this.editor.features.transformation.boxGeometry(summary, false)
+    const {matrix, rect, corners: [origin]} = box
+    const {width, height} = matrix.is2D ? box : rect
+    const {x, y} = matrix.is2D
+      ? matrix.inverse().transformPoint({x: event.clientX - origin.x, y: event.clientY - origin.y})
+      : {x: event.clientX - rect.left, y: event.clientY - rect.top}
+    if(!(y >= 0 && y <= height)) return null
     const style = getComputedStyle(summary)
     const icon = getComputedStyle(summary, "::after")
     const hasChevron = icon.display !== "none" && icon.backgroundImage && icon.backgroundImage !== "none"
     const positionedMarker = hasChevron && icon.position === "absolute"
     const floatedMarker = hasChevron && (icon.cssFloat === "left" || icon.cssFloat === "right")
-    const zoom = positionedMarker ? summary.currentCSSZoom || 1 : 1
-    const pixels = (value: string) => (Number.parseFloat(value) || 0) * zoom
+    const pixels = (value: string) => Number.parseFloat(value) || 0
     if(positionedMarker) {
-      const top = rect.top + pixels(style.borderTopWidth) + pixels(icon.top)
-      if(event.clientY < top || event.clientY > top + pixels(icon.height)) return null
+      const top = pixels(style.borderTopWidth) + pixels(icon.top)
+      if(y < top || y > top + pixels(icon.height)) return null
     }
     // The native triangle occupies roughly one em. Keep this deliberately
     // narrower than the summary's text inset so clicking its first character
@@ -1378,12 +1382,10 @@ export class ListFeature extends EditorFeature {
     const onRight = positionedMarker ? style.direction !== "rtl"
       : floatedMarker ? icon.cssFloat === "right" : style.direction === "rtl"
     const edge = onRight
-      ? rect.right - pixels(style.borderRightWidth) - pixels(positionedMarker ? icon.right : style.paddingRight)
-      : rect.left + pixels(style.borderLeftWidth) + pixels(positionedMarker ? icon.left : style.paddingLeft)
-    const inMarker = onRight
-      ? event.clientX >= edge - markerHitWidth && event.clientX <= edge
-      : event.clientX >= edge && event.clientX <= edge + markerHitWidth
-    return inMarker ? summary : null
+      ? width - pixels(style.borderRightWidth) - pixels(positionedMarker ? icon.right : style.paddingRight)
+      : pixels(style.borderLeftWidth) + pixels(positionedMarker ? icon.left : style.paddingLeft)
+    const distance = onRight ? edge - x : x - edge
+    return distance >= 0 && distance <= markerHitWidth ? summary : null
   }
 
   /** SUMMARY text remains editable. Disclosure activation is handled here so

@@ -182,7 +182,7 @@ export class SelectionFeature extends EditorFeature {
       flushPresentationStyles(document)
       // Text edits cannot change which elements float.
       if(records.some(record => record.type !== "characterData" && isAuthoredMutation(record))) this.#invalidateFloatCandidates()
-      this.#refreshGapCaretInlinePosition()
+      this.#refreshGapCaretPosition()
       // Geometry changes leave native anchor bindings intact. Refresh the
       // rules if a mutation could change anchor names or remove a marker.
       if(this.#atomicOverlays.size && this.editor.features.transformation.isResizingOrRotatingGroup
@@ -1233,7 +1233,7 @@ export class SelectionFeature extends EditorFeature {
       subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true,
     })
     window.addEventListener("resize", this.#invalidateFloatCandidates)
-    window.addEventListener("resize", this.#refreshGapCaretInlinePosition)
+    window.addEventListener("resize", this.#refreshGapCaretPosition)
     document.addEventListener("load", this.#invalidateFloatCandidates, true)
     document.addEventListener("pointerover", this.#trackNativeHover, {capture: true, passive: true})
     document.addEventListener("pointerout", this.#trackNativeHover, {capture: true, passive: true})
@@ -1252,7 +1252,7 @@ export class SelectionFeature extends EditorFeature {
     this.#floatObserver = null
     this.#invalidateFloatCandidates()
     window.removeEventListener("resize", this.#invalidateFloatCandidates)
-    window.removeEventListener("resize", this.#refreshGapCaretInlinePosition)
+    window.removeEventListener("resize", this.#refreshGapCaretPosition)
     document.removeEventListener("load", this.#invalidateFloatCandidates, true)
     document.removeEventListener("pointerover", this.#trackNativeHover, true)
     document.removeEventListener("pointerout", this.#trackNativeHover, true)
@@ -2016,7 +2016,7 @@ export class SelectionFeature extends EditorFeature {
 
   captureListeners: DocumentListenerMap = {
     fullscreenchange: () => {
-      this.#refreshGapCaretInlinePosition()
+      this.#refreshGapCaretPosition()
       this.#atomicAnchors.refresh()
     },
     resize: event => {
@@ -2291,7 +2291,7 @@ export class SelectionFeature extends EditorFeature {
       this.#handleWidgetScroll(event)
       if(!isWidgetShadowInteraction(event, this.editor.schema) && !isAppendixInteraction(event)) {
         this.#touchTap = null
-        this.#refreshGapCaretInlinePosition()
+        this.#refreshGapCaretPosition()
         if(this.#boxDrag && event.target instanceof Node && event.target.contains(this.#boxDrag.root)) this.refreshBoxSelection()
       }
     },
@@ -2813,6 +2813,8 @@ export class SelectionFeature extends EditorFeature {
     caret.style.removeProperty("font-size")
     caret.style.removeProperty("--gap-caret-block-offset")
     caret.style.removeProperty("--gap-caret-inline-position")
+    caret.style.removeProperty("--gap-caret-block-position")
+    caret.style.removeProperty("--gap-caret-transform")
     caret.style.removeProperty("--math-caret-top")
     caret.style.removeProperty("--math-caret-height")
     caret.style.removeProperty("--popup-caret-top")
@@ -2821,6 +2823,7 @@ export class SelectionFeature extends EditorFeature {
     for(const property of ["width", "position-area", "position-anchor", "translate", "transform", "transform-origin"]) caret.style.removeProperty(property)
     ;["node", "capture", "gap", "text"].forEach(state => setPart(caret, `selection-caret-${state}`, false))
     setPart(caret, "gap-caret", false)
+    setPart(caret, "gap-caret-transformed", false)
     ;["gap-before-selected", "gap-after-selected", "drop-caret-before", "drop-caret-after"]
       .forEach(state => setPart(caret, `gap-caret-${state}`, false))
   }
@@ -3013,20 +3016,52 @@ export class SelectionFeature extends EditorFeature {
     return this.editor.appendix.querySelector<HTMLElement>(".◆empty-document-caret")
   }
 
-  /** Gap insertion belongs to the rendered parent's content column, even when the
-   * adjacent block is empty or changes width after layout. Only the vertical
-   * position uses that block's CSS anchor; horizontal placement is independent. */
-  readonly #refreshGapCaretInlinePosition = () => {
+  /** Position the gap in the flow where the new sibling would be inserted. */
+  readonly #refreshGapCaretPosition = () => {
     const caret = this.gapCaret
     const element = Array.from(this.#selectionMarkers).find(element =>
       element.isConnected && (hasPresentationState(element, "gap-before-selected") || hasPresentationState(element, "gap-after-selected")))
     if(!caret || !element) return
-    caret.style.setProperty("--gap-caret-inline-position", this.gapCaretInlinePosition(element))
+    const placement = hasPresentationState(element, "gap-after-selected") ? "after" : "before"
+    const margin = placement === "after" ? parseFloat(getComputedStyle(element).marginBottom) || 0 : 0
+    const transformed = this.transformedGapCaretPosition(element, placement, margin)
+    setPart(caret, "gap-caret-transformed", Boolean(transformed))
+    caret.style.setProperty("--gap-caret-inline-position", transformed
+      ? `${fixedClientX(transformed.x)}px` : this.gapCaretInlinePosition(element))
+    caret.style.setProperty("--gap-caret-block-offset", `${transformed ? 0 : margin}px`)
+    caret.style.setProperty("--gap-caret-block-position", transformed ? `${transformed.y}px` : "")
+    caret.style.setProperty("--gap-caret-transform", transformed?.transform ?? "")
+  }
+
+  #gapCaretParent(element: Element) {
+    let parent = renderedParentElement(element)
+    while(parent && getComputedStyle(parent).display === "contents") parent = renderedParentElement(parent)
+    return parent
+  }
+
+  /** CSS anchors provide viewport-aligned edges. Use the rendered flow's
+   * local axes when a gap lies inside a rotated or skewed container. */
+  transformedGapCaretPosition(element: Element, placement: "before" | "after", margin = 0) {
+    const parent = this.#gapCaretParent(element)
+    if(!(parent instanceof HTMLElement)
+      || !(element instanceof HTMLElement || element instanceof SVGSVGElement || element instanceof MathMLElement)) return null
+    const transformation = this.editor.features.transformation
+    const matrices = new WeakMap<Element, DOMMatrix>()
+    const {matrix, styles, corners: [origin]} = transformation.boxGeometry(parent, false, matrices)
+    if(!matrix.is2D || Math.abs(matrix.a * matrix.d - matrix.b * matrix.c) < 1e-8
+      || matrix.b === 0 && matrix.c === 0 && matrix.a > 0 && matrix.d > 0) return null
+    const inverse = matrix.inverse()
+    const {corners} = transformation.boxGeometry(element, false, matrices)
+    const edges = corners.map(point => inverse.transformPoint({x: point.x - origin.x, y: point.y - origin.y}).y)
+    const style = getComputedStyle(parent)
+    const left = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0)
+    const top = placement === "before" ? Math.min(...edges) : Math.max(...edges) + margin
+    const point = matrix.transformPoint({x: left, y: top})
+    return {x: origin.x + point.x, y: origin.y + point.y, transform: styles.transform}
   }
 
   gapCaretInlinePosition(element: Element) {
-    let parent = renderedParentElement(element)
-    while(parent && getComputedStyle(parent).display === "contents") parent = renderedParentElement(parent)
+    const parent = this.#gapCaretParent(element)
     if(!parent) return `${fixedClientX(element.getBoundingClientRect().left)}px`
     const style = getComputedStyle(parent), rect = parent.getBoundingClientRect()
     const left = rect.left + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0)
@@ -3660,13 +3695,8 @@ export class SelectionFeature extends EditorFeature {
         const {element, placement} = gap
         const gapCaret = this.#showSelectionCaret("gap")
         this.#markSelection(element, `gap-${placement}-selected`)
-        this.#refreshGapCaretInlinePosition()
-        // Include the trailing margin in the insertion position. The gap
-        // marker previews the theme's spacing even on its current last block.
-        gapCaret.style.setProperty("--gap-caret-block-offset", placement === "after"
-          ? `${parseFloat(getComputedStyle(element).marginBottom) || 0}px` : "0px")
-
         setPart(gapCaret, `gap-caret-gap-${placement}-selected`)
+        this.#refreshGapCaretPosition()
         this.#markSelection(document.body, "gap-caret-visible")
         // Chromium paints at the nearest caret position; iPad Safari takes
         // the color from the editable root instead (HTML in designMode).

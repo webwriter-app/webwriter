@@ -372,6 +372,23 @@ describe("collaboration presence", () => {
     expect(labelParts).toContain("presence-gap-caret-label")
   })
 
+  it("rotates a remote gap caret with the disclosure holding the gap", () => {
+    document.body.innerHTML = '<details open style="width:200px;height:120px;rotate:90deg">'
+      + '<summary>Heading</summary><p style="width:200px;height:20px;margin-bottom:12px">Body</p></details>'
+    const details = document.querySelector("details")!, paragraph = details.querySelector("p")!
+    const parentRect = vi.spyOn(details, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 100, 120, 200))
+    const paragraphRect = vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(new DOMRect(160, 100, 20, 200))
+    try {
+      editor.doc.syncFromDOM()
+      const clientId = addRemoteSelection("Ada", "#ff3366", details, details.childNodes.length)
+      const caret = editor.appendix.querySelector<HTMLElement>(`.◆presence-caret[data-client-id="${clientId}"]`)!
+      expect(caret.style.left).toBe("148px")
+      expect(caret.style.top).toBe("100px")
+      expect(new DOMMatrix(caret.style.getPropertyValue("--gap-caret-transform")).b).toBeCloseTo(1)
+    }
+    finally { parentRect.mockRestore(); paragraphRect.mockRestore() }
+  })
+
   it("uses the first in-flow block as a remote starting gap anchor", () => {
     const paragraph = document.querySelector("p")!
     const floated = document.createElement("figure")
