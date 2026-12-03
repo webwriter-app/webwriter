@@ -994,6 +994,9 @@ export class TransformationFeature extends EditorFeature {
     }
     const target = this.target
     if(!target) { if(this.#target) this.clearTransform(); return }
+    const overlay = this.overlay
+    const canvasZoom = this.#group.length ? 1 : this.editor.features.canvas.zoom
+    overlay.style.zoom = canvasZoom === 1 ? "" : String(canvasZoom)
     if(this.#group.length) {
       this.#clearGroupContext()
       this.#anchors.release(this.overlay); this.#anchored = false
@@ -1013,7 +1016,6 @@ export class TransformationFeature extends EditorFeature {
     this.#observeGeometry(members.length > 1 ? members : [target])
     const matrices = new WeakMap<Element, DOMMatrix>()
     const {rect, width, height, matrix, styles, corners} = this.boxGeometry(target, true, matrices, measuredRect)
-    const overlay = this.overlay
     // A custom element can paint an out-of-flow shadow child while its host
     // has no box. Its own controls own that geometry; do not draw at BODY@0.
     if(rect.width <= 0 || rect.height <= 0) {
@@ -1053,8 +1055,16 @@ export class TransformationFeature extends EditorFeature {
     }
     else {
       this.#anchors.release(overlay)
-      Object.assign(overlay.style, {...styles, left: fixedLeft})
-      this.editor.features.selection.positionTransformCaret(target, overlay.style, floats)
+      const placement = {...styles, left: fixedLeft}
+      // Rasterize the controls at the canvas zoom. The remaining matrix
+      // carries the item's own transform, and the caret uses viewport geometry.
+      Object.assign(overlay.style, canvasZoom === 1 ? placement : {
+        ...placement,
+        left: `${(parseFloat(fixedLeft) + width / 2) / canvasZoom - width / 2}px`,
+        top: `${(parseFloat(styles.top) + height / 2) / canvasZoom - height / 2}px`,
+        transform: `matrix(${matrix.a / canvasZoom}, ${matrix.b / canvasZoom}, ${matrix.c / canvasZoom}, ${matrix.d / canvasZoom}, 0, 0)`,
+      })
+      this.editor.features.selection.positionTransformCaret(target, placement, floats)
     }
     this.#narrow = rect.width < 120
     const centerY = rect.top + rect.height / 2

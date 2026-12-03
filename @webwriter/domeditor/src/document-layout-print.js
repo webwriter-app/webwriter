@@ -44,7 +44,7 @@ export function createLayoutPrint(root) {
       shadowSheet.replaceSync(hideAppendix)
       appendix.adoptedStyleSheets = [...appendix.adoptedStyleSheets, shadowSheet]
       if(mode === "canvas") {
-        shadowSheet.replaceSync("slot:not([name]) { transform: none !important; zoom: 1 !important; }")
+        shadowSheet.replaceSync("slot:not([name]) { transform: none !important; zoom: 1 !important; left: 0 !important; top: 0 !important; }")
         const origin = slot.getBoundingClientRect()
         const rects = Array.from(body.children).filter(item => !item.matches("style, script, link, meta, template")
           && view.getComputedStyle(item).visibility !== "hidden").map(item => item.getBoundingClientRect())
@@ -54,7 +54,7 @@ export function createLayoutPrint(root) {
         const width = rects.length ? Math.max(...rects.map(rect => rect.right)) - origin.left - left : 1
         const height = rects.length ? Math.max(...rects.map(rect => rect.bottom)) - origin.top - top : 1
         shadowSheet.replaceSync(`${hideAppendix}\n@media print {
-          slot:not([name]) { display: block !important; position: absolute !important; left: 0; top: 0;
+          slot:not([name]) { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important;
             transform-origin: 0 0 !important; transform: scale(${scale(width, height, "1, ")}) translate(${-left}px, ${-top}px) !important;
             zoom: 1 !important; }
           [part=canvas-background] { display: none !important; }

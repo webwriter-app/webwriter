@@ -67,7 +67,7 @@ import {checkGraphicBrushes} from "./graphic-brushes"
 import {checkGraphicResizeMirror} from "./graphic-resize-mirror"
 import {checkGraphicResizeAspect} from "./graphic-resize-aspect"
 import {checkGraphicPOIRotation} from "./graphic-poi-rotation"
-import {checkLayoutGrid} from "./layout-grid"
+import {checkCanvasCamera, checkLayoutGrid} from "./layout-grid"
 import {checkSlideEditing} from "./slide-editing"
 import {checkCanvasStartingView} from "./canvas-starting-view"
 import {checkSavedDocumentChecker} from "./saved-document-checker"
@@ -8735,8 +8735,8 @@ await check("bundled layouts render under the strict editor CSP without widgets"
         else if(mode === "canvas") {
           assert(view.getComputedStyle(doc.body).position === "relative", "canvas has no positioning context")
           assert(view.getComputedStyle(doc.querySelector("h1")!).position === "absolute", "canvas content is not positioned")
-          const background = doc.body.shadowRoot!.querySelector<HTMLElement>('[part=canvas-background]')!
-          assert(view.getComputedStyle(background).backgroundImage.includes("radial-gradient"), "canvas background is missing")
+          const background = doc.body.shadowRoot!.querySelector<HTMLCanvasElement>('canvas[part=canvas-background]')!
+          assert(background.width === Math.round(view.innerWidth * view.devicePixelRatio), "canvas background is missing")
         }
         else {
           assert(view.getComputedStyle(doc.body).display === "grid", "slides did not use their viewport layout")
@@ -9485,7 +9485,7 @@ await check("repeated canvas middle-click selections preserve item placement and
           slot.dispatchEvent(new view.WheelEvent("wheel", {bubbles: true, composed: true, cancelable: true, deltaX: 40, deltaY: 20}))
           await layoutFrame()
         }
-        const camera = slot.style.transform, initial = item.getBoundingClientRect()
+        const camera = slot.getAttribute("style"), initial = item.getBoundingClientRect()
         const mark = item.querySelector("em")!
         const path = tag === "ul" ? [mark, mark.parentElement!, item] : tag === "p" ? [mark, item] : [item]
         for(let i = 0; i < 6; i++) {
@@ -9499,7 +9499,7 @@ await check("repeated canvas middle-click selections preserve item placement and
           const expected = path[i % path.length]
           assert(path.every(target => hasPresentationState(target, "element-selected") === (target === expected)),
             `${tag}: middle-click did not select ${expected.localName}`)
-          assert(slot.style.transform === camera, `${tag} at ${zoom}: selection ${i} moved the camera: ${camera} -> ${slot.style.transform}`)
+          assert(slot.getAttribute("style") === camera, `${tag} at ${zoom}: selection ${i} moved the camera: ${camera} -> ${slot.getAttribute("style")}`)
           const after = item.getBoundingClientRect()
           assert(Math.abs(after.left - initial.left) < .01 && Math.abs(after.top - initial.top) < .01,
             `${tag} at ${zoom}: selection ${i} moved the rendered item`)
@@ -9726,15 +9726,15 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       target.dispatchEvent(event)
       return event.defaultPrevented
     }
-    const before = slot.style.transform, authored = editor.toHTML()
-    assert(wheelAt(40, 400) && slot.style.transform !== before, "background wheel did not pan")
+    const before = slot.getAttribute("style"), authored = editor.toHTML()
+    assert(wheelAt(40, 400) && slot.getAttribute("style") !== before, "background wheel did not pan")
     const shield = appendix.querySelector<HTMLElement>('[part="canvas-pan-surface"]')!
     assert(appendix.elementFromPoint(x, y) === shield, "the embedded page would receive wheel input during the Canvas gesture")
     const hand = appendix.querySelector<HTMLButtonElement>('button[name="hand"]')!, controlRect = hand.getBoundingClientRect()
     assert(hand.contains(appendix.elementFromPoint(controlRect.x + controlRect.width / 2, controlRect.y + controlRect.height / 2)),
       "the wheel gesture blocked the Canvas toolbar")
-    const panned = slot.style.transform
-    assert(wheelAt(x, y) && slot.style.transform !== panned, "the camera stopped at the embedded page")
+    const panned = slot.getAttribute("style")
+    assert(wheelAt(x, y) && slot.getAttribute("style") !== panned, "the camera stopped at the embedded page")
     const settleWheel = async () => {
       for(let attempt = 0; !shield.hidden && attempt < 20; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
     }
@@ -9751,15 +9751,15 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       return event
     }
     assert(wheelAt(40, 400), "background touchpad wheel did not start a Canvas pan before the map event")
-    const callsBeforePanWheel = map.wheelCalls ?? 0, cameraDuringPanWheel = slot.style.transform
+    const callsBeforePanWheel = map.wheelCalls ?? 0, cameraDuringPanWheel = slot.getAttribute("style")
     assert(directMapWheel().defaultPrevented && (map.wheelCalls ?? 0) === callsBeforePanWheel
-      && slot.style.transform !== cameraDuringPanWheel,
+      && slot.getAttribute("style") !== cameraDuringPanWheel,
       "a composed wheel over the captured map reached its handler or failed to pan during the active Canvas gesture")
     await settleWheel()
     assert(shield.hidden, "the Canvas wheel gesture did not become idle")
-    const callsBeforeIdleWheel = map.wheelCalls ?? 0, cameraBeforeIdleWheel = slot.style.transform
+    const callsBeforeIdleWheel = map.wheelCalls ?? 0, cameraBeforeIdleWheel = slot.getAttribute("style")
     directMapWheel()
-    assert((map.wheelCalls ?? 0) === callsBeforeIdleWheel + 1 && slot.style.transform === cameraBeforeIdleWheel,
+    assert((map.wheelCalls ?? 0) === callsBeforeIdleWheel + 1 && slot.getAttribute("style") === cameraBeforeIdleWheel,
       "an idle wheel over the captured map did not reach its native handler")
 
     editor.features.selection.captureElement(embed)
@@ -9778,7 +9778,7 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       const point = center(media)
       const target = hit(point)
       assert(target === shield, `Hand mode does not cover ${media.localName}`)
-      const camera = slot.style.transform
+      const camera = slot.getAttribute("style")
       const pointer = (type: string, clientX: number, buttons: number) => new view.PointerEvent(type, {
         ...point, clientX, button: 0, buttons, pointerType: "mouse", pointerId: 71, bubbles: true, composed: true, cancelable: true,
       })
@@ -9787,7 +9787,7 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       assert(view.getComputedStyle(shield).cursor === "grabbing", "dragging did not show the grabbing cursor")
       target!.dispatchEvent(pointer("pointermove", point.clientX + 16, 1))
       target!.dispatchEvent(pointer("pointerup", point.clientX + 16, 0))
-      assert(down.defaultPrevented && slot.style.transform !== camera, `dragging over ${media.localName} did not pan`)
+      assert(down.defaultPrevented && slot.getAttribute("style") !== camera, `dragging over ${media.localName} did not pan`)
     }
     appendix.querySelector('button[name="hand"]')!.dispatchEvent(new view.KeyboardEvent("keydown", {key: "Escape", bubbles: true, composed: true}))
     const framePoint = center(embed)
@@ -9796,6 +9796,8 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 })
+
+await check("canvas zoom keeps text, fractional grid dots and image credits aligned", () => checkCanvasCamera(nativeRootEditor))
 
 await check("canvas slot preserves hit testing and document coordinates at different zoom levels", async () => {
   const paragraph = document.createElement("p")
@@ -9899,14 +9901,14 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
     editor.features.selection.processSelection(undefined, {scrollIntoView: false})
     mover.addEventListener("mousedown", event => editor.features.transformation.handleMoveStart(event), {once: true})
     mover.dispatchEvent(new MouseEvent("mousedown", {bubbles: true, composed: true, button: 0, clientX: window.innerWidth - 20, clientY: 200}))
-    const cameraBeforeEdge = slot.style.transform
+    const cameraBeforeEdge = slot.getAttribute("style")
     editor.features.transformation.handleMoveDrag(new MouseEvent("mousemove", {buttons: 1, clientX: window.innerWidth - 1, clientY: 200}))
     await layoutFrame()
-    assert(slot.style.transform !== cameraBeforeEdge, "dragging at the edge did not pan the canvas")
+    assert(slot.getAttribute("style") !== cameraBeforeEdge, "dragging at the edge did not pan the canvas")
     editor.features.transformation.handleMoveEnd()
-    const cameraAfterDrag = slot.style.transform
+    const cameraAfterDrag = slot.getAttribute("style")
     await layoutFrame()
-    assert(slot.style.transform === cameraAfterDrag, "edge panning continued after release")
+    assert(slot.getAttribute("style") === cameraAfterDrag, "edge panning continued after release")
     paragraph.style.height = "120px"
     for(const direction of ["left", "right", "up", "down", "diagonal"]) {
       const current = paragraph.getBoundingClientRect()
@@ -9924,22 +9926,22 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
       editor.features.transformation.handleMoveDrag(new MouseEvent("mousemove", {buttons: 1, altKey: true, clientX: x + dx, clientY: y + dy}))
       const atEdge = paragraph.getBoundingClientRect()
       await layoutFrame()
-      const firstPan = slot.style.transform
+      const firstPan = slot.getAttribute("style")
       await layoutFrame()
-      assert(slot.style.transform !== firstPan, `${direction}: panning stopped while holding the item at the edge`)
+      assert(slot.getAttribute("style") !== firstPan, `${direction}: panning stopped while holding the item at the edge`)
       const panned = editor.features.canvas.clientPoint(0, 0)
       assert(dx ? (panned.x - camera.x) * dx > 0 : Math.abs(panned.x - camera.x) < .01, `${direction}: wrong horizontal pan`)
       assert(dy ? (panned.y - camera.y) * dy > 0 : Math.abs(panned.y - camera.y) < .01, `${direction}: wrong vertical pan`)
       const held = paragraph.getBoundingClientRect()
       assert(Math.abs(held.left - atEdge.left) < 1 && Math.abs(held.top - atEdge.top) < 1, `${direction}: panning displaced the item from the pointer`)
       editor.features.transformation.handleMoveDrag(new MouseEvent("mousemove", {buttons: 1, altKey: true, clientX: x, clientY: y}))
-      const centered = slot.style.transform
+      const centered = slot.getAttribute("style")
       await layoutFrame()
-      assert(slot.style.transform === centered, `${direction}: panning continued after moving away from the edge`)
+      assert(slot.getAttribute("style") === centered, `${direction}: panning continued after moving away from the edge`)
       editor.features.transformation.handleMoveEnd()
-      const released = slot.style.transform
+      const released = slot.getAttribute("style")
       await layoutFrame()
-      assert(slot.style.transform === released, `${direction}: panning continued after release`)
+      assert(slot.getAttribute("style") === released, `${direction}: panning continued after release`)
     }
     const deletionTarget = document.createElement("p")
     deletionTarget.textContent = "Text"
@@ -9948,11 +9950,11 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
     try {
       $.selectRange(deletionTarget.firstChild!, 1, deletionTarget.firstChild!, 3)
       editor.features.selection.processSelection(false, {scrollIntoView: false})
-      const beforeDelete = slot.style.transform
+      const beforeDelete = slot.getAttribute("style")
       deletionTarget.dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true}))
       await layoutFrame()
       assert(deletionTarget.textContent === "Tt", "Backspace did not delete selected canvas text")
-      assert(slot.style.transform === beforeDelete, "Backspace moved the canvas while deleting text")
+      assert(slot.getAttribute("style") === beforeDelete, "Backspace moved the canvas while deleting text")
       $.selectElement(deletionTarget)
       editor.features.selection.processSelection(false, {scrollIntoView: false})
       editor.features.manipulation.actions.hoverSnippet({type: "hoverSnippet", hovered: true})
@@ -9963,7 +9965,7 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
       deletionTarget.dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true}))
       await layoutFrame()
       assert(!deletionTarget.isConnected, "Backspace did not delete the canvas root")
-      assert(slot.style.transform === beforeDelete, "Backspace moved the canvas while deleting a root")
+      assert(slot.getAttribute("style") === beforeDelete, "Backspace moved the canvas while deleting a root")
     }
     finally { deletionTarget.remove() }
     const exported = new DOMParser().parseFromString(editor.toHTML(), "text/html")
@@ -10435,7 +10437,7 @@ await check("a clean canvas retains its initial item when moving and typing with
       const hit = canvasEditor.appendix.elementFromPoint(x, y) ?? doc.elementFromPoint(x, y)!
       const slot = canvasEditor.appendix.querySelector<HTMLSlotElement>("slot")!
       assert(hit === slot || hit === doc.body || hit === doc.documentElement, "background test point hits authored content")
-      const camera = slot.style.transform
+      const camera = slot.getAttribute("style")
       const down = new PointerEvent("pointerdown", {bubbles: true, composed: true, cancelable: true, button: 0, pointerId: 41, clientX: x, clientY: y})
       hit.dispatchEvent(down)
       const mouse = new MouseEvent("mousedown", {bubbles: true, composed: true, cancelable: true, button: 0, clientX: x, clientY: y})
@@ -10446,7 +10448,7 @@ await check("a clean canvas retains its initial item when moving and typing with
       assert(down.defaultPrevented && mouse.defaultPrevented, "blank canvas permits native nearest-text selection")
       assert(doc.getSelection()!.isCollapsed && doc.getSelection()!.anchorNode === doc.body
         && canvasEditor.features.transformation.target === null, "blank canvas selected a nearby item")
-      assert(slot.style.transform === camera, "blank canvas click moved the camera")
+      assert(slot.getAttribute("style") === camera, "blank canvas click moved the camera")
     }
     const lastEmpty = doc.createElement("p")
     doc.body.replaceChildren(lastEmpty)
@@ -10799,7 +10801,7 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       const appendix = doc.body.shadowRoot!, slot = appendix.querySelector("slot")!
       const root = appendix.querySelector(".◆image-map-reader")!.shadowRoot!
       const link = root.querySelector<SVGAElement>('a[aria-label="Details"]')!
-      const camera = slot.style.transform, before = image.getBoundingClientRect(), authored = doc.body.innerHTML
+      const camera = slot.getAttribute("style"), before = image.getBoundingClientRect(), authored = doc.body.innerHTML
       const hotspot = link.getBoundingClientRect()
       const point = {clientX:hotspot.left + 4, clientY:hotspot.top + 4}
       const down = root.elementFromPoint(point.clientX, point.clientY)!
@@ -10810,7 +10812,7 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       assert(root.activeElement === link && doc.activeElement === doc.body, "hotspot focus was not retargeted through the appendix")
       await layoutFrame()
       const after = image.getBoundingClientRect()
-      assert(slot.style.transform === camera && after.left === before.left && after.top === before.top,
+      assert(slot.getAttribute("style") === camera && after.left === before.left && after.top === before.top,
         "focusing the canvas hotspot moved the camera before pointerup")
       const up = root.elementFromPoint(point.clientX, point.clientY)!
       assert(up.closest<SVGAElement>("a") === link, "canvas hotspot moved away from the pointer")
@@ -10818,7 +10820,7 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       up.dispatchEvent(new view.MouseEvent("click", {bubbles:true, composed:true, cancelable:true, button:0, ...point}))
       const popup = doc.querySelector("#details")!
       assert(popup.matches(":popover-open"), "canvas hotspot click did not open its popover")
-      assert(slot.style.transform === camera, "opening the canvas hotspot popover moved the camera")
+      assert(slot.getAttribute("style") === camera, "opening the canvas hotspot popover moved the camera")
       const popupWidth = popup.getBoundingClientRect().width
       appendix.querySelector<HTMLButtonElement>('button[name="zoom-out"]')!.click()
       await layoutFrame()
@@ -10931,14 +10933,14 @@ await check("exported canvas runs its standalone viewer without editor dependenc
     context.strokeRect = (x, y, width, height) => { rectangles.push([x, y, width, height]); stroke(x, y, width, height) }
     view.dispatchEvent(new Event("resize"))
     const width = rectangles.at(-1)![2]
-    const before = slot.style.transform
+    const before = slot.getAttribute("style")
     appendix.querySelector<HTMLButtonElement>('button[name="zoom-in"]')!.click()
     await layoutFrame()
-    assert(slot.style.transform !== before && appendix.querySelector("output")!.textContent === "120%", "reader zoom control did not move the camera")
+    assert(slot.getAttribute("style") !== before && appendix.querySelector("output")!.textContent === "120%", "reader zoom control did not move the camera")
     assert(rectangles.at(-1)![2] < width && thumbnail.getAttribute("href") === image, "zoom did not update the viewport independently of the snapshot")
-    const zoomed = slot.style.transform
+    const zoomed = slot.getAttribute("style")
     slot.dispatchEvent(new WheelEvent("wheel", {bubbles: true, composed: true, cancelable: true, deltaY: 100}))
-    assert(slot.style.transform !== zoomed, "reader did not pan with the wheel")
+    assert(slot.getAttribute("style") !== zoomed, "reader did not pan with the wheel")
     await layoutFrame()
     assert(svg.outerHTML === originalSVG, "panning or zooming changed the static thumbnail SVG")
     const minimapRect = map.getBoundingClientRect()
@@ -10946,7 +10948,7 @@ await check("exported canvas runs its standalone viewer without editor dependenc
     const centered = item.getBoundingClientRect()
     // Pointer coordinates can round by one minimap pixel, which projects to
     // several document pixels when the thumbnail is small.
-    const zoom = Number(slot.style.transform.match(/scale\(([^)]+)\)/)![1])
+    const zoom = Number(slot.style.getPropertyValue("--ww-canvas-scale"))
     const clickTolerance = 1 + zoom / scale
     assert(Math.abs((centered.left + centered.right) / 2 - view.innerWidth / 2) < clickTolerance
       && Math.abs((centered.top + centered.bottom) / 2 - view.innerHeight / 2) < clickTolerance, "minimap click did not center the camera")

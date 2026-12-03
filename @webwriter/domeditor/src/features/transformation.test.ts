@@ -2739,15 +2739,25 @@ describe("transform controls and geometry", () => {
     const caret = editor.features.selection.selectionCaret!
     const expectGeometry = () => {
       const overlay = feature.overlay
+      const zoom = parseFloat(overlay.style.zoom) || 1
+      expect(zoom).toBe(mode === "canvas" ? editor.features.canvas.zoom : 1)
       for(const property of ["left", "top", "width", "height", "transform"] as const) {
-        expect(caret.style[property]).toBe(overlay.style[property])
         expect(caret.style.getPropertyPriority(property)).toBe("important")
+      }
+      for(const [position, size] of [["left", "width"], ["top", "height"]] as const) {
+        expect(caret.style[size]).toBe(overlay.style[size])
+        const halfSize = parseFloat(caret.style[size]) / 2
+        expect((parseFloat(overlay.style[position]) + halfSize) * zoom)
+          .toBeCloseTo(parseFloat(caret.style[position]) + halfSize)
       }
       expect(caret.style.width).toBe("160px")
       expect(caret.style.height).toBe("80px")
       expect(caret.style.getPropertyValue("position-anchor")).toBe("auto")
       expect(caret.style.transformOrigin).toBe("center")
-      expect(new DOMMatrix(caret.style.transform).b).not.toBe(0)
+      const frame = new DOMMatrix(overlay.style.transform).scale(zoom)
+      const outline = new DOMMatrix(caret.style.transform)
+      for(const component of ["a", "b", "c", "d"] as const) expect(outline[component]).toBeCloseTo(frame[component])
+      expect(outline.b).not.toBe(0)
     }
     expectGeometry()
     if(mode === "canvas") editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "zoom-in"})

@@ -2707,12 +2707,12 @@ describe("canvas and slide box selection", () => {
     editor.features.canvas.refresh()
     const root = document.body, item = root.querySelector("p")!
     const slot = editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
-    const camera = () => new DOMMatrix(slot.style.transform)
+    const camera = () => ({x: parseFloat(slot.style.left), y: parseFloat(slot.style.top)})
     const initial = camera()
     const width = window.innerWidth, height = window.innerHeight
-    vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => new DOMRect(camera().e, camera().f, width, height))
+    vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => new DOMRect(camera().x, camera().y, width, height))
     vi.spyOn(item, "getBoundingClientRect").mockImplementation(() =>
-      new DOMRect(width + 10 + camera().e - initial.e, height + 10 + camera().f - initial.f, 12, 12))
+      new DOMRect(width + 10 + camera().x - initial.x, height + 10 + camera().y - initial.y, 12, 12))
     const previews = () => editor.appendix.querySelectorAll('[part~="box-selection-preview"]')
     const frames = new Map<number, FrameRequestCallback>()
     let frameId = 0
@@ -2727,40 +2727,40 @@ describe("canvas and slide box selection", () => {
 
     pointer("pointerdown", width - 31, height - 31, root)
     tick()
-    expect(camera().e).toBe(initial.e)
+    expect(camera().x).toBe(initial.x)
     pointer("pointermove", width / 2, height / 2, root)
     tick()
-    expect(camera().e).toBe(initial.e)
+    expect(camera().x).toBe(initial.x)
 
     pointer("pointermove", width - 31, height - 31, root)
     tick()
-    const slow = initial.e - camera().e
+    const slow = initial.x - camera().x
     expect(slow).toBeGreaterThan(0)
-    expect(initial.f - camera().f).toBeCloseTo(slow)
+    expect(initial.y - camera().y).toBeCloseTo(slow)
     expect(previews()).toHaveLength(0)
 
     pointer("pointermove", width - 2, height - 2, root)
     tick()
-    const fast = initial.e - slow - camera().e
+    const fast = initial.x - slow - camera().x
     expect(fast).toBeGreaterThan(slow)
     tick()
     tick()
     expect(previews()).toHaveLength(1)
     const box = editor.appendix.querySelector<HTMLElement>('[part="selection-box"]')!
-    expect(parseFloat(box.style.left)).toBeCloseTo(width - 31 + camera().e - initial.e)
+    expect(parseFloat(box.style.left)).toBeCloseTo(width - 31 + camera().x - initial.x)
     expect(parseFloat(box.style.left) + parseFloat(box.style.width)).toBeCloseTo(width - 2)
 
     pointer("pointermove", width / 2, height / 2, root)
-    const centered = slot.style.transform
+    const centered = slot.getAttribute("style")
     tick()
-    expect(slot.style.transform).toBe(centered)
+    expect(slot.getAttribute("style")).toBe(centered)
     pointer("pointermove", width - 2, height - 2, root)
     tick()
     pointer(ending, width - 2, height - 2, root)
     expect($.selectedElements).toEqual(ending === "pointerup" ? [item] : [])
-    const released = slot.style.transform
+    const released = slot.getAttribute("style")
     tick()
-    expect(slot.style.transform).toBe(released)
+    expect(slot.getAttribute("style")).toBe(released)
     expect(box.isConnected).toBe(false)
   })
 

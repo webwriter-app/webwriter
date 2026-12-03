@@ -1,6 +1,6 @@
 import {localizeControl, supportedLanguage, t} from "../site-language"
 import {clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
-import {CanvasViewer, canvasControlsStyles, canvasIcons, canvasStartingView, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
+import {CanvasViewer, canvasControlsStyles, canvasIcons, canvasStartingView, createCanvasBackground, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, clearInlinePlacement, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
@@ -20,7 +20,7 @@ export class CanvasFeature extends EditorFeature {
   private slot: HTMLSlotElement | null = null
   private controls: HTMLElement | null = null
   private controlButtons: HTMLElement | null = null
-  private background: HTMLElement | null = null
+  private background: HTMLCanvasElement | null = null
   private panSurface: HTMLElement | null = null
   private stylesheet: CSSStyleSheet | null = null
   private layoutStylesheet: CSSStyleSheet | null = null
@@ -630,10 +630,7 @@ export class CanvasFeature extends EditorFeature {
     // Keep the layout working when CSP blocks its portable <style> element.
     this.layoutStylesheet = createStylesheet(canvasStyles)
     document.adoptedStyleSheets = [this.layoutStylesheet, ...document.adoptedStyleSheets]
-    this.background = document.createElement("div")
-    this.background.setAttribute("part", "canvas-background")
-    this.background.setAttribute("aria-hidden", "true")
-    Object.assign(this.background.style, {position: "fixed", inset: "0", zIndex: "-1", pointerEvents: "none"})
+    this.background = createCanvasBackground()
     this.editor.addAppendix(this.background)
     this.panSurface = createCanvasPanSurface()
     this.editor.addAppendix(this.panSurface)

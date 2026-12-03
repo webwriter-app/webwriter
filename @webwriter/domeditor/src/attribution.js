@@ -205,10 +205,10 @@ export function createAttributionController(doc, options = {}) {
   }
   const exceedsTwoLines = (part, size) => size > 2 * parseFloat(view.getComputedStyle(part).lineHeight) + .1
   const syncNotes = (zoomOnly = false) => {
-    const canvasTransform = hasPresentationState(doc.documentElement, "canvas-active")
-      && appendix.querySelector("slot:not([name])")?.style.transform
+    const canvas = hasPresentationState(doc.documentElement, "canvas-active")
+    const canvasZoom = canvas && Number(appendix.querySelector("slot:not([name])")?.style.getPropertyValue("--ww-canvas-scale"))
     // Anchors follow the camera, but labels use at most the item's 100% bounds.
-    const scale = canvasTransform ? Math.max(1, new view.DOMMatrix(canvasTransform).a) : 1
+    const scale = Math.max(1, canvasZoom || 1)
     const labelBounds = element => {
       const box = element.getBoundingClientRect()
       return scale === 1 ? box : {width: box.width / scale, height: box.height / scale}
@@ -426,7 +426,7 @@ export function createAttributionController(doc, options = {}) {
       }
       const {name, part, anchor} = record
       const position = (part, left) => `body::part(${part}) { position-anchor: ${name}; bottom: anchor(bottom); left: anchor(${left ? "left" : "right"}); }`
-      const horizontalWidth = canvasTransform ? `${box.width}px` : "anchor-size(width)"
+      const horizontalWidth = canvas ? `${box.width}px` : "anchor-size(width)"
       const horizontalPosition = `body::part(${part}) { position-anchor: ${name}; left: auto; right: anchor(right); width: ${horizontalWidth}; ${below ? "top: calc(anchor(bottom) + 2px); bottom: auto;" : "bottom: calc(anchor(top) + 2px); top: auto;"} }`
       record.before = horizontal && !below ? annotationSpace : 0
       record.rules = `:where(${record.selector})${presentationSpecificity} { anchor-name: ${anchor && anchor !== "none" ? `${anchor}, ` : ""}${name} !important; --ww-attribution-after: ${horizontal && below ? annotationSpace : 0}px; }\n${horizontal ? horizontalPosition : position(part, left)}${wrapped && contact && !compact ? `\n${position(`${part}-contact`, horizontal ? left : !left)}` : ""}`

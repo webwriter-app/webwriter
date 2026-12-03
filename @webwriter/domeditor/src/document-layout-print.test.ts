@@ -36,7 +36,7 @@ describe("layout printing", () => {
 
   it("fits canvas bounds at any camera zoom without changing authored content or the screen camera", () => {
     const slot = document.body.shadowRoot!.querySelector("slot")!
-    slot.style.cssText = "transform:translate(120px,-80px) scale(2);width:1280px;height:720px"
+    slot.style.cssText = "left:60px;top:-40px;zoom:2;width:1280px;height:720px"
     const camera = slot.getAttribute("style"), content = document.body.innerHTML
     vi.spyOn(slot, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1280, 720))
     const [negative, widget, hidden] = document.body.children
@@ -50,6 +50,8 @@ describe("layout printing", () => {
     expect(css).toContain("translate(20000px, 10000px)")
     expect(css).toContain("40400px")
     expect(css).toContain("20200px")
+    expect(css).toMatch(/left: 0(?:px)? !important/)
+    expect(css).toMatch(/top: 0(?:px)? !important/)
     expect(css).not.toContain("0.1")
     expect(document.body.innerHTML).toBe(content)
     expect(slot.getAttribute("style")).toBe(camera)

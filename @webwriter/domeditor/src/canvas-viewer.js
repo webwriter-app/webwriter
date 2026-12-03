@@ -51,6 +51,14 @@ export function isCanvasStartingView(element) {
   return element.matches(startingViewSelector) && element.parentElement === element.ownerDocument.body
 }
 
+export function createCanvasBackground() {
+  const background = document.createElement("canvas")
+  background.setAttribute("part", "canvas-background")
+  background.setAttribute("aria-hidden", "true")
+  Object.assign(background.style, {position: "fixed", inset: "0", width: "100vw", height: "100vh", zIndex: "-1", pointerEvents: "none"})
+  return background
+}
+
 export function createCanvasPanSurface() {
   const surface = document.createElement("div")
   surface.setAttribute("part", "canvas-pan-surface")
@@ -718,6 +726,17 @@ class CanvasMinimap {
 export class CanvasViewer {
   #pinch = new TouchPinch()
   #fragmentFrame = null
+  #gridFrame = null
+  #gridContext
+  #gridTileSize = 0
+  #gridPattern = null
+  #scheduleGrid = () => {
+    if(!this.#gridContext || this.#gridFrame !== null) return
+    this.#gridFrame = requestAnimationFrame(() => {
+      this.#gridFrame = null
+      if(this.active) this.#paintGrid()
+    })
+  }
   #scheduleFragmentReveal = () => {
     if(this.#fragmentFrame !== null) return
     this.#fragmentFrame = requestAnimationFrame(() => {
@@ -731,6 +750,7 @@ export class CanvasViewer {
     this.body = document.body
     this.slot = slot
     this.background = background
+    this.#gridContext = background.getContext("2d")
     this.controls = controls
     this.panSurface = panSurface
     this.onChange = onChange
@@ -744,7 +764,11 @@ export class CanvasViewer {
     this.panning = null
     this.wheelPanTimer = null
     this.slotStyle = slot.getAttribute("style")
-    Object.assign(slot.style, {display: "block", position: "relative", width: "1280px", height: "720px", transformOrigin: "0 0"})
+    // Keep the containing block for fixed descendants. Layout zoom paints
+    // text at its displayed size, and layout offsets move its CSS anchors.
+    Object.assign(slot.style, {display: "block", position: "relative", width: "1280px", height: "720px",
+      left: "0px", top: "0px", transformOrigin: "0 0", transform: "translate(0)", zoom: "var(--ww-canvas-scale)"})
+    slot.style.setProperty("--ww-canvas-scale", "1")
     this.stylesheet = new CSSStyleSheet()
     this.stylesheet.replaceSync(canvasViewportStyles)
     this.untrackStyles = trackPresentationStyles(document, this.stylesheet)
@@ -753,6 +777,7 @@ export class CanvasViewer {
     // Reopening the current fragment can fire popstate without hashchange.
     window.addEventListener("popstate", this.#scheduleFragmentReveal)
     window.addEventListener("hashchange", this.#scheduleFragmentReveal)
+    window.addEventListener("resize", this.#scheduleGrid)
   }
 
   get active() { return this.slot.isConnected && document.body === this.body }
@@ -768,7 +793,9 @@ export class CanvasViewer {
   destroy() {
     window.removeEventListener("popstate", this.#scheduleFragmentReveal)
     window.removeEventListener("hashchange", this.#scheduleFragmentReveal)
+    window.removeEventListener("resize", this.#scheduleGrid)
     if(this.#fragmentFrame !== null) cancelAnimationFrame(this.#fragmentFrame)
+    if(this.#gridFrame !== null) cancelAnimationFrame(this.#gridFrame)
     this.minimap?.destroy()
     this.stopPan()
     this.endPinch()
@@ -981,23 +1008,71 @@ export class CanvasViewer {
 
   applyCamera() {
     if(!this.slot || !this.active) return
-    this.slot.style.transform = `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.camera.zoom})`
+    // CSS zoom also scales inset lengths. The camera stores viewport pixels.
+    this.slot.style.left = `${this.camera.x / this.zoom}px`
+    this.slot.style.top = `${this.camera.y / this.zoom}px`
     if(this.zoom !== this.appliedZoom) {
       const previousZoom = this.appliedZoom
       this.appliedZoom = this.zoom
       this.slot.style.setProperty("--ww-canvas-scale", String(this.zoom))
       document.dispatchEvent(new CustomEvent("webwriter-canvas-zoom", {detail: {previousZoom, zoom: this.zoom}}))
     }
-    if(this.background) {
-      this.background.style.backgroundPosition = `${this.camera.x - canvasGridSize * this.zoom / 2}px ${this.camera.y - canvasGridSize * this.zoom / 2}px`
-      const size = `${canvasGridSize * this.zoom}px ${canvasGridSize * this.zoom}px`
-      const image = `radial-gradient(#ccd7e3 ${this.zoom}px, transparent ${this.zoom}px)`
-      if(this.background.style.backgroundSize !== size) this.background.style.backgroundSize = size
-      if(this.background.style.backgroundImage !== image) this.background.style.backgroundImage = image
-    }
+    this.#scheduleGrid()
     updateCanvasZoomControls(this.controls, this.zoom)
     this.minimap?.cameraChanged()
     this.onChange()
+  }
+
+  #paintGrid() {
+    const {innerWidth, innerHeight, devicePixelRatio} = window
+    if(!innerWidth || !innerHeight) return
+    const canvas = this.background, context = this.#gridContext
+    const width = Math.max(1, Math.round(innerWidth * devicePixelRatio))
+    const height = Math.max(1, Math.round(innerHeight * devicePixelRatio))
+    if(canvas.width !== width) canvas.width = width
+    if(canvas.height !== height) canvas.height = height
+    context.setTransform(width / innerWidth, 0, 0, height / innerHeight, 0, 0)
+    context.clearRect(0, 0, innerWidth, innerHeight)
+
+    const spacing = canvasGridSize * this.zoom
+    const origin = this.slot.getBoundingClientRect()
+    const x = origin.left % spacing, y = origin.top % spacing
+    const tileSize = Math.ceil(spacing * devicePixelRatio)
+    // Very small authored starting views can zoom far beyond the toolbar's
+    // range. Draw their sparse dots directly to avoid allocating a large tile.
+    if(tileSize > 512) {
+      context.fillStyle = "#ccd7e3"
+      context.beginPath()
+      for(let dotY = y - spacing; dotY < innerHeight + this.zoom; dotY += spacing) {
+        for(let dotX = x - spacing; dotX < innerWidth + this.zoom; dotX += spacing) {
+          context.moveTo(dotX + this.zoom, dotY)
+          context.arc(dotX, dotY, this.zoom, 0, Math.PI * 2)
+        }
+      }
+      context.fill()
+      return
+    }
+
+    if(this.#gridTileSize !== tileSize) {
+      const tile = document.createElement("canvas")
+      tile.width = tile.height = tileSize
+      const drawing = tile.getContext("2d")
+      if(!drawing) return
+      drawing.fillStyle = "#ccd7e3"
+      drawing.beginPath()
+      drawing.arc(tileSize / 2, tileSize / 2, tileSize / canvasGridSize, 0, Math.PI * 2)
+      drawing.fill()
+      const pattern = context.createPattern(tile, "repeat")
+      if(!pattern) return
+      this.#gridPattern = pattern
+      this.#gridTileSize = tileSize
+    }
+    // Use a fractional transform so device-pixel rounding does not accumulate
+    // across repeated CSS background tiles.
+    const scale = spacing / tileSize
+    this.#gridPattern.setTransform({a: scale, d: scale, e: x - spacing / 2, f: y - spacing / 2})
+    context.fillStyle = this.#gridPattern
+    context.fillRect(0, 0, innerWidth, innerHeight)
   }
 
   stopPan(pointerId) {
@@ -1124,10 +1199,10 @@ html:state(ww-canvas-active) body {
   cursor: auto;
 }
 
-/* Top-layer popovers escape the slot transform. Zoom the outermost open
- * popover so nested popovers inherit the scale through CSS layout. */
-:where(body.ww-canvas [popover]:popover-open:not(:popover-open *)) {
-  zoom: var(--ww-canvas-scale, 1);
+/* Popovers inherit the slot's layout zoom. Modal dialogs keep their viewport
+ * size when they leave the canvas for the top layer. */
+:where(body.ww-canvas dialog:modal) {
+  zoom: calc(1 / var(--ww-canvas-scale, 1));
 }
 :where(body.ww-canvas [popover]:popover-open) {
   max-inline-size: calc((100vw - 1rem) / var(--ww-canvas-scale, 1));
@@ -1175,10 +1250,7 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
   let slot = Array.from(appendix.children).find(el => el.matches("slot:not([name])"))
   if(!slot) { slot = document.createElement("slot"); appendix.append(slot) }
   // Retain the default slot on teardown so the authored content stays visible.
-  const background = document.createElement("div")
-  background.setAttribute("part", "canvas-background")
-  background.setAttribute("aria-hidden", "true")
-  Object.assign(background.style, {position: "fixed", inset: "0", zIndex: "-1", pointerEvents: "none"})
+  const background = createCanvasBackground()
   const panSurface = createCanvasPanSurface()
   const controls = document.createElement("div")
   controls.className = "◆canvas-controls ◆canvas-viewer-controls"
