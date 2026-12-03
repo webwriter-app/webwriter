@@ -32,7 +32,8 @@ export const colorPaletteStyles = css`
       background: white; box-shadow: 0 0 0 2px var(--compact-focus-color, #8eb6df), 0 3px 6px #0002;
     }
     .color-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
-    .color-column { display: grid; gap: 0; }
+    /* Fill each row so fractional sizes cannot leave seams between shades. */
+    .color-column { display: grid; gap: 0; align-items: stretch; }
     .color-column .color-swatch:first-child { margin-bottom: 0.4rem; }
     .border-color-palette .color-swatch {
       width: 100%; height: auto; aspect-ratio: 1; min-width: 0; border: 0; border-radius: 0;

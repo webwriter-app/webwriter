@@ -1983,6 +1983,16 @@ await check("Ribbon text colors share the toolbox palette and commit chosen colo
       assert(combo.shadowRoot!.querySelector('[aria-label="Color #000000"]')!.getAttribute("aria-pressed") === "true", `${name}: explicit black was not selected`)
       const swatch = swatches[0].getBoundingClientRect()
       assert(swatch.width > 10 && Math.abs(swatch.width - swatch.height) < .1, "palette swatches are not visible squares")
+      const columns = combo.shadowRoot!.querySelectorAll(".color-column")
+      assert(columns.length === 10, "palette is missing theme color columns")
+      for(const column of columns) {
+        const [base, ...shades] = Array.from(column.querySelectorAll(".color-swatch"), button => button.getBoundingClientRect())
+        assert(shades.length === 5 && base.bottom < shades[0].top, "theme color is not separated from its shades")
+        for(let i = 1; i < shades.length; i++) {
+          const gap = shades[i].top - shades[i - 1].bottom
+          assert(gap === 0, `theme shades have a ${gap}px gap or overlap`)
+        }
+      }
       const icon = custom.querySelector("svg")!.getBoundingClientRect()
       assert(icon.width === 16 && icon.height === 16, "Custom icon does not match the toolbox size")
       const input = combo.shadowRoot!.querySelector<HTMLInputElement>('input[type="color"]')!
