@@ -3566,7 +3566,7 @@ describe("transform controls and geometry", () => {
       const target = targetElement(tag)
       target.innerHTML = tag === "table" ? '<tbody><tr><td>Cell<!--keep--></td></tr></tbody>' : 'Content<!--keep-->'
       if(tag === "demo-widget") target.attachShadow({mode: "open"}).innerHTML = '<button>Widget control</button>'
-      target.style.cssText = "width:200px;height:100px"
+      target.style.cssText = "width:240px;height:100px"
       if(mode === "canvas") target.style.position = "absolute"
       mockRect(target)
       captureNode(target)
@@ -3576,13 +3576,13 @@ describe("transform controls and geometry", () => {
       const original = editor.toHTML(true), content = target.innerHTML
       const handle = feature.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-down-right")!
       handle.hidden = false
-      handle.dispatchEvent(pointer("pointerdown", {pointerId: 3, clientX: 300, clientY: 200}))
-      const move = (shiftKey: boolean) => movePointer(pointer("pointermove", {pointerId: 3, clientX: 270, clientY: 185, altKey: true, shiftKey}))
+      handle.dispatchEvent(pointer("pointerdown", {pointerId: 3, clientX: 340, clientY: 200}))
+      const move = (shiftKey: boolean) => movePointer(pointer("pointermove", {pointerId: 3, clientX: 310, clientY: 185, altKey: true, shiftKey}))
       move(false)
       const resizedStyle = target.style.cssText
       move(true)
       expect(target.style.cssText).toBe(resizedStyle)
-      expect(target.style.maxWidth).toBe("170px")
+      expect(target.style.maxWidth).toBe("210px")
       expect(target.style.getPropertyValue("scale")).toBe("")
       move(false)
       expect(target.style.cssText).toBe(resizedStyle)
@@ -3614,6 +3614,50 @@ describe("transform controls and geometry", () => {
       expect(target.style.getPropertyValue("scale")).toBe("1.5")
       document.dispatchEvent(pointer("pointercancel", {pointerId: 3}))
       expect(target.style.cssText).toBe(original)
+    })
+  })
+
+  describe.each(["canvas", "slides"] as const)("%s resize minimums", mode => {
+    function scene() {
+      editor.setDocumentLayout(mode, "document")
+      return mode === "canvas" ? document.body : document.querySelector<HTMLElement>("section.ww-slide")!
+    }
+
+    it.each([
+      ["h2", "<h2>Section title</h2>", "96px"],
+      ["table", "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>", "192px"],
+      ["demo-widget", '<demo-widget style="min-width: 52px"></demo-widget>', "52px"],
+    ])("stops shrinking %s at its CSS minimum", (_tag, html, minimum) => {
+      const root = scene()
+      root.insertAdjacentHTML("beforeend", html)
+      const target = root.lastElementChild as HTMLElement
+      Object.assign(target.style, {position: "absolute", width: "240px", height: "100px"})
+      mockRect(target, {width: 240, height: 100})
+      captureNode(target)
+
+      const handle = feature.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-right-right")!
+      expect(handle.hidden).toBe(false)
+      handle.dispatchEvent(pointer("pointerdown", {pointerId: 3, clientX: 340, clientY: 150}))
+      movePointer(pointer("pointermove", {pointerId: 3, clientX: 101, clientY: 150, altKey: true}))
+      document.dispatchEvent(pointer("pointerup", {pointerId: 3}))
+
+      expect(target.style.width).toBe(minimum)
+      expect(target.style.maxWidth).toBe(minimum)
+    })
+
+    it("only gives direct native headings and tables default minimums", () => {
+      const root = scene()
+      root.insertAdjacentHTML("beforeend", `
+        <h1 is="demo-heading">Widget</h1>
+        <table is="demo-table"></table>
+        <demo-widget></demo-widget>
+        <div><h2>Nested</h2><table></table></div>
+        <h6 style="min-width: 40px">Authored</h6>
+      `)
+      for(const element of root.querySelectorAll("[is], demo-widget, div > h2, div > table")) {
+        expect(getComputedStyle(element).minWidth).toBe("")
+      }
+      expect(getComputedStyle(root.querySelector("h6")!).minWidth).toBe("40px")
     })
   })
 

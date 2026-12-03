@@ -136,6 +136,19 @@ body > :last-child:not(:where(:state(ww-gap-after-selected))) {
   }
 }
 
+/* Keep native headings and tables usable when resized on a canvas or slide. */
+:where(body.ww-canvas) > :where(:is(h1, h2, h3, h4, h5, h6):not([is])),
+:where(body.ww-slides) > :where(div.ww-slides-viewport:not([is])) > :where(section.ww-slide:not([is]))
+  > :where(:is(h1, h2, h3, h4, h5, h6):not([is])) {
+  min-width: 6rem;
+}
+
+:where(body.ww-canvas) > :where(table:not([is])),
+:where(body.ww-slides) > :where(div.ww-slides-viewport:not([is])) > :where(section.ww-slide:not([is]))
+  > :where(table:not([is])) {
+  min-width: 12rem;
+}
+
 /* Forms have little useful authoring presentation without a site stylesheet.
  * These zero-specificity editor defaults keep controls legible and make
  * structural containers easy to address while authored CSS remains able to
