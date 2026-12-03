@@ -1,10 +1,16 @@
 import * as Y from "yjs"
 import type {SharedDOMDoc} from "./domdoc"
-import {decodeSharedDOMAttribute, INTERNAL_NAMESPACE, INTERNAL_NODE_KIND} from "./domdoc-codec"
+import {
+  COMMENT_NODE_KIND, decodeSharedDOMAttribute, INTERNAL_NAMESPACE, INTERNAL_NODE_KIND, PROCESSING_INSTRUCTION_NODE_KIND,
+  readSharedDOMMetadata, readSharedDOMScope, SHARED_DOCUMENT_KEY, SHARED_DOCUMENT_LANGUAGE, SHARED_DOCUMENT_MAP,
+  sharedDOMElementKind, sharedDOMNodeIdentityAttribute, sharedDOMPaletteScope,
+} from "./domdoc-codec"
 import type {ReadableElement, ReadableNode} from "./dom-readers"
 import {hasClass} from "./dom-readers"
 import {clearInlinePlacement} from "./utility"
-import {boardLayoutRole, documentLayoutMode, emptyLayoutPlacementValues, slideLayoutRole} from "./document-layout"
+import {boardLayoutRole, documentLayoutMode, isPristineDocumentLayout, slideLayoutRole} from "./document-layout"
+
+const isSharedMap = (value: unknown): value is Y.Map<any> => value instanceof Y.Map
 
 export type DocumentDoctype = {name: string, publicId: string, systemId: string} | null
 export type EditorDocumentUpdate = {
@@ -91,7 +97,7 @@ export class EditorDocumentReplica {
           if([...keys].some(key => key !== null)) this.#attributes.delete(type)
           if(keys.has(INTERNAL_NODE_KIND) && type.parent instanceof Y.XmlElement) this.#children.delete(type.parent)
         }
-        else if(type instanceof Y.Map && keys.has("language")) {
+        else if(type instanceof Y.Map && keys.has(SHARED_DOCUMENT_LANGUAGE)) {
           const root = this.#scope("attributes")
           if(root) this.#attributes.delete(root)
         }
@@ -102,8 +108,7 @@ export class EditorDocumentReplica {
   }
 
   #scope(name: "body" | "head" | "attributes"): Y.XmlElement | null {
-    const mirror = this.doc.getMap("domeditor").get("document")
-    const scope = mirror instanceof Y.Map ? mirror.get(name) : this.doc.getXmlElement(name === "head" ? "document-head" : name === "attributes" ? "document-attributes" : name)
+    const scope = readSharedDOMScope(this.doc, name, isSharedMap)
     return scope instanceof Y.XmlElement ? scope : null
   }
 
@@ -113,6 +118,24 @@ export class EditorDocumentReplica {
 
   apply(update: Uint8Array) { Y.applyUpdate(this.doc, update, this) }
   destroy() { this.doc.destroy() }
+
+  /** Classifies replica changes without exposing the Yjs wire keys to views. */
+  changedViews(transaction: Y.Transaction, treeAttributes: ReadonlySet<string>) {
+    let content = false, tree = false, palette = false
+    for(const [type, keys] of transaction.changed) {
+      if(type instanceof Y.Map) {
+        if(type === this.doc.getMap(SHARED_DOCUMENT_MAP) && keys.has(SHARED_DOCUMENT_KEY)) content = tree = palette = true
+        if(keys.has(SHARED_DOCUMENT_LANGUAGE)) content = true
+        continue
+      }
+      if(!(type instanceof Y.XmlElement || type instanceof Y.XmlText)) continue
+      content = true
+      if(keys.has(null) && type instanceof Y.XmlElement || [...keys].some(key => key !== null
+        && (treeAttributes.has(decodeSharedDOMAttribute(key)?.name ?? key) || sharedDOMNodeIdentityAttribute(key)))) tree = true
+      if(type instanceof Y.XmlElement && keys.has("style") && sharedDOMPaletteScope(type.nodeName)) palette = true
+    }
+    return {content, tree, palette}
+  }
 
   #readChildren(node: Y.XmlElement) {
     const cached = this.#children.get(node)
@@ -142,37 +165,13 @@ export class EditorDocumentReplica {
   /** Non-mutating counterpart of the empty-layout check used by the chooser. */
   isPristineLayout() {
     const body = this.body
-    if(!body || this.hasAuthoredText()) return false
-    const mode = documentLayoutMode(body)
-    const empty = (node: ReadableNode): boolean => {
-      if(node.nodeType === 3) return !node.textContent?.trim()
-      if(node.nodeType !== 1) return false
-      const element = node as ReadableElement
-      const attrs = Array.from(element.attributes)
-      if(mode === "slides" && slideLayoutRole(element) === "navigation") return true
-      const slideRole = slideLayoutRole(element)
-      const boardRole = boardLayoutRole(element)
-      const generatedClass = slideRole === "viewport" ? "ww-slides-viewport" : slideRole === "slide" ? "ww-slide"
-        : boardRole === "column" ? "ww-board-column" : boardRole === "group" ? "ww-board-group" : boardRole === "card" ? "ww-board-card" : null
-      if(generatedClass) {
-        if(element.getAttribute("class") !== generatedClass || attrs.some(attr => attr.name !== "class" && !(mode === "slides" && element.localName === "section"
-          && (attr.name === "tabindex" && attr.value === "-1" || attr.name === "id" && /^slide-[0-9a-f-]{36}$/i.test(attr.value))))) return false
-        return Array.from(element.childNodes).every(empty)
-      }
-      if(element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !["p", "h1", "h2", "h3", "h4", "h5", "h6"].includes(element.localName) || attrs.some(attr => attr.name !== "style")) return false
-      const style = document.createElement("span").style
-      style.cssText = element.getAttribute("style") ?? ""
-      if(Array.from(style).some(name => !emptyLayoutPlacementValues[name]?.includes(style.getPropertyValue(name)) || style.getPropertyPriority(name))) return false
-      return Array.from(element.childNodes).every(child => child.nodeType === 3 ? !child.textContent?.trim()
-        : child.nodeType === 1 && (child as ReadableElement).localName === "br" && !(child as ReadableElement).attributes.length)
-    }
-    return Array.from(body.childNodes).every(empty)
+    return !!body && !this.hasAuthoredText() && isPristineDocumentLayout(body)
   }
 
   #view(node: Y.XmlElement | Y.XmlText): ReadableNode {
     const replica = this
-    const kind = node instanceof Y.XmlText ? 3 : node.getAttribute(INTERNAL_NODE_KIND) === "comment" ? 8
-      : node.getAttribute(INTERNAL_NODE_KIND) === "processing-instruction" ? 7 : 1
+    const elementKind = node instanceof Y.XmlText ? undefined : sharedDOMElementKind(node)
+    const kind = node instanceof Y.XmlText ? 3 : elementKind === COMMENT_NODE_KIND ? 8 : elementKind === PROCESSING_INSTRUCTION_NODE_KIND ? 7 : 1
     const cached = this.#nodes.get(node)
     if(cached?.nodeType === kind) return cached
     const parent = () => {
@@ -197,9 +196,8 @@ export class EditorDocumentReplica {
           return attr ? [{...attr, value: String(value)}] : []
         })
         if(node === replica.#scope("attributes")) {
-          const mirror = replica.doc.getMap("domeditor").get("document")
-          const metadata = mirror instanceof Y.Map ? mirror.get("metadata") : replica.doc.getMap("head")
-          const language = metadata instanceof Y.Map ? metadata.get("language") : null
+          const metadata = readSharedDOMMetadata(replica.doc, isSharedMap)
+          const language = metadata instanceof Y.Map ? metadata.get(SHARED_DOCUMENT_LANGUAGE) : null
           if(typeof language === "string" && language) attrs.push({name: "lang", namespaceURI: null, value: language})
         }
         replica.#attributes.set(node as Y.XmlElement, attrs)

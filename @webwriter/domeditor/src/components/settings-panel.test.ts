@@ -20,6 +20,8 @@ import {SettingsPanel} from "./settings-panel"
 import {appIconUrl} from "../ribbon-icons"
 import type {RibbonMenu} from "./ribbon-menu"
 import {openCloudSignInWindow, startCloudSignIn} from "../cloud-sign-in"
+import {language, setLanguage, siteLanguageKey} from "../site-language"
+import {translationsFor} from "../site-translations"
 
 // The provider's login window is a real browser window; the tests check what goes in and out.
 vi.mock("../cloud-sign-in", async importOriginal => ({...await importOriginal<typeof import("../cloud-sign-in")>(),
@@ -53,6 +55,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   document.body.replaceChildren()
   localStorage.removeItem(APP_SETTINGS_STORAGE_KEY)
+  localStorage.removeItem(siteLanguageKey)
+  setLanguage("en-US", false)
 })
 
 describe("settings panel", () => {
@@ -369,8 +373,7 @@ describe("settings panel", () => {
     expect(language.value).toBe("en-US")
     expect(root.querySelector('[aria-label="Language"]')!.textContent)
       .toContain("Language for new documents and widgets.")
-    expect(root.querySelector('[aria-label="Language"]')!.textContent)
-      .toContain("The editor interface is currently available in English.")
+    expect(root.querySelector('site-language-switcher[label="Editor language"]')).not.toBeNull()
     expect(root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true)
     expect(root.querySelectorAll(".command-row")).toHaveLength(appCommands.length)
     expect(root.textContent).toContain("Save the active document")
@@ -390,12 +393,30 @@ describe("settings panel", () => {
     expect(picker.value).toBe("de")
     expect(picker.selectedOptions[0].disabled).toBe(true)
     expect(picker.selectedOptions[0].textContent).toBe("German (current)")
-    expect([...picker.options].filter(option => !option.disabled)).toHaveLength(101)
+    expect([...picker.options].filter(option => !option.disabled)).toHaveLength(60)
 
     panel.settings = {...panel.settings, language: "sr-Latn"}
     await panel.updateComplete
     expect(picker.value).toBe("sr-Latn")
+    expect(picker.selectedOptions[0].disabled).toBe(true)
     expect([...picker.options].some(option => option.value === "de")).toBe(false)
+  })
+
+  it("switches the editor locale without changing the configured document language", async () => {
+    const panel = await mountPanel({...defaultAppSettings(), language: "ja"})
+    const switcher = panel.shadowRoot!.querySelector("site-language-switcher")!
+    const select = switcher.shadowRoot!.querySelector("select")!
+    const settingsChange = vi.fn()
+    panel.addEventListener("settings-change", settingsChange)
+    expect(select.options).toHaveLength(60)
+
+    select.value = "zh-Hant"
+    select.dispatchEvent(new Event("change", {bubbles: true}))
+    await panel.updateComplete
+    expect(language()).toBe("zh-Hant")
+    expect(localStorage.getItem(siteLanguageKey)).toBe("zh-Hant")
+    expect(panel.shadowRoot!.querySelector<HTMLSelectElement>("#document-language")?.value).toBe("ja")
+    expect(settingsChange).not.toHaveBeenCalled()
   })
 
   it("places element-specific shortcuts in collapsed categories after general commands", async () => {
@@ -1153,4 +1174,35 @@ it("detects shortcut conflicts against the actual physical history key", async (
   expect(panel.settings.shortcuts["editor.redo"]).toBe("Ctrl+Y")
   expect(panel.shadowRoot!.querySelector(".status")?.textContent).not.toContain("swapped")
   vi.restoreAllMocks()
+})
+
+it("localizes generated command copy without changing the shortcut command", async () => {
+  const panel = await mountPanel()
+  panel.tab = "Commands"
+  const command = appCommands.find(command => command.id === "toolbox.edit")!
+  const catalog = translationsFor("fr")!
+  const messages = {
+    "Open {subject} toolbox": "Ouvrir la boîte à outils « {subject} »",
+    "Show the {subject} toolbox": "Afficher la boîte à outils « {subject} »",
+    "Edit": "Modifier",
+  }
+  const previous = Object.fromEntries(Object.keys(messages).map(key => [key, catalog[key]]))
+  try {
+    Object.assign(catalog, messages)
+    setLanguage("fr", false)
+    await panel.updateComplete
+    const row = Array.from(panel.shadowRoot!.querySelectorAll(".command-row"))
+      .find(row => row.querySelector(".command-label")?.textContent === "Ouvrir la boîte à outils « Modifier »")!
+    expect(row.querySelector(".command-description")?.textContent).toBe("Afficher la boîte à outils « Modifier »")
+    expect(row.querySelector("button")?.getAttribute("aria-label")).toContain("Ouvrir la boîte à outils « Modifier »")
+    expect(command.label).toBe("Open Edit toolbox")
+    expect(command.action).toBe("toolbox:Edit")
+  }
+  finally {
+    for(const [key, value] of Object.entries(previous)) {
+      if(value === undefined) delete catalog[key]
+      else catalog[key] = value
+    }
+    setLanguage("en-US", false)
+  }
 })

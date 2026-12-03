@@ -5,6 +5,7 @@ import type {ElementStyleState} from "../editor-bridge"
 import {elementStyleCategories, specializedElementStyle, specializedStyleDefinitions} from "../element-styles"
 import {ElementStyleEditor, type ElementStyleChangeDetail} from "./element-style-editor"
 import {colorPaletteStyles} from "./color-palette"
+import {loadInterfaceTranslations, setLanguage} from "../site-language"
 
 const state = (inline: ElementStyleState["inline"] = {}): ElementStyleState => ({
   target: {localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml"},
@@ -21,6 +22,7 @@ const state = (inline: ElementStyleState["inline"] = {}): ElementStyleState => (
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.removeItem(filterPresetsStorageKey)
+  setLanguage("en-US", false)
   vi.restoreAllMocks()
 })
 
@@ -97,12 +99,12 @@ it.each(["border-width", "border-style", "border-color", "border-top-color"])("s
   let change: ElementStyleChangeDetail | undefined
   editor.addEventListener("element-style-change", event => {change = (event as CustomEvent<ElementStyleChangeDetail>).detail})
   const clear = editor.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Clear Border"]')!
-  expect(clear.style.visibility).not.toBe("hidden")
+  expect(clear.hidden).toBe(false)
   clear.click()
   expect(change).toEqual({styles: {"border-width": null, "border-style": null, "border-color": null}})
   editor.state = state()
   await editor.updateComplete
-  expect(editor.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Clear Border"]')!.style.visibility).toBe("hidden")
+  expect(editor.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Clear Border"]')!.hidden).toBe(true)
 })
 
 it("distinguishes computed defaults from explicit choices of the same value", async () => {
@@ -234,6 +236,25 @@ it("omits overflow wrap, word break, and white space controls", () => {
     const specialized = specializedElementStyle(localName)!
     expect([...specialized.primary, ...specialized.advanced].filter(name => hidden.includes(name))).toEqual([])
   }
+})
+
+it("marks an element as important in the advanced layout styles", async () => {
+  const layout = elementStyleCategories.find(category => category.id === "layout")!
+  const miniature = layout.advanced.find(definition => definition.name === "--ww-miniature")!
+  const editor = await mount([miniature], state(), "advanced")
+  const changes: ElementStyleChangeDetail[] = []
+  editor.addEventListener("element-style-change", event => changes.push((event as CustomEvent<ElementStyleChangeDetail>).detail))
+  const control = editor.shadowRoot!.querySelector<HTMLElement>('[data-property="--ww-miniature"] .toggle-control')!
+  expect(control.textContent?.trim()).toBe("normal")
+  const checkbox = control.querySelector<HTMLInputElement>("input")!
+  checkbox.checked = true
+  checkbox.dispatchEvent(new Event("change"))
+  checkbox.checked = false
+  checkbox.dispatchEvent(new Event("change"))
+  expect(changes).toEqual([
+    {property: "--ww-miniature", mutation: {value: "important", priority: ""}},
+    {property: "--ww-miniature", mutation: null},
+  ])
 })
 
 async function mount(
@@ -788,10 +809,28 @@ it("applies Tiny and Huge presets to box properties", async () => {
   }
 })
 
+it("uses the German style names and retains the original CSS property keys", async () => {
+  setLanguage("de-DE", false)
+  await loadInterfaceTranslations()
+  const editor = await mount([], state(), "compact")
+  const labels = {
+    color: "Farbe", "border-width": "Rand…", "border-radius": "Abrundung…", padding: "Innenabstand…",
+    width: "Breite", height: "Höhe", margin: "Außenabstand…", opacity: "Deckkraft", "box-shadow": "Schatten", filter: "Filter",
+  }
+  editor.propertyNames = [...Object.keys(labels), "background-color"]
+  await editor.updateComplete
+  for(const [property, label] of Object.entries(labels)) {
+    expect(editor.shadowRoot!.querySelector(`#style-label-${property}, #label-${property}`)?.textContent).toBe(label)
+  }
+  expect(comboInput(editor, "border-width").getAttribute("aria-label")).toBe("Rand")
+  expect(combo(editor, "border-width").unit).toBe("px")
+})
+
 it("offers fixed border colors, Automatic, and the custom picker", async () => {
   const editor = await mount([], state(), "compact")
   const root = editor.shadowRoot!
   const picker = root.querySelector<HTMLDetailsElement>(".border-color-picker")!
+  const trigger = picker.querySelector<HTMLElement>(".palette-trigger")!
   const changes: ElementStyleChangeDetail[] = []
   editor.addEventListener("element-style-change", event => changes.push((event as CustomEvent<ElementStyleChangeDetail>).detail))
   expect(picker.querySelectorAll(".color-swatch")).toHaveLength(70)
@@ -823,8 +862,11 @@ it("offers fixed border colors, Automatic, and the custom picker", async () => {
   document.body.dispatchEvent(new Event("pointerdown", {bubbles: true}))
   expect(picker.open).toBe(false)
   picker.open = true
-  picker.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+  const escape = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})
+  picker.dispatchEvent(escape)
   expect(picker.open).toBe(false)
+  expect(escape.defaultPrevented).toBe(true)
+  expect(root.activeElement).toBe(trigger)
 })
 
 
@@ -1205,10 +1247,10 @@ it.each([["background-color", "color"], ["color", "background-color"]])("combine
   expect(changes.at(-1)).toEqual({styles: {color: null, "background-color": null}})
   editor.state = state({"background-color": {value: "red", priority: ""}})
   await editor.updateComplete
-  expect(clear.style.visibility).not.toBe("hidden")
+  expect(clear.hidden).toBe(false)
   editor.state = state()
   await editor.updateComplete
-  expect(clear.style.visibility).toBe("hidden")
+  expect(clear.hidden).toBe(true)
 })
 
 it("shows text color as an Abc preview and changes or resets it through the palette", async () => {

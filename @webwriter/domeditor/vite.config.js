@@ -5,7 +5,6 @@ import {build} from 'esbuild'
 import { defineConfig, loadEnv, normalizePath } from 'vite'
 import {configDefaults} from 'vitest/config'
 import {componentLicensesPlugin} from './scripts/component-licenses.mjs'
-import {referenceFormatterPlugin} from './scripts/reference-formatter-plugin.mjs'
 import {distributionReaderPlugin} from './scripts/distribution-reader-plugin.mjs'
 import {documentationPlugin} from './scripts/documentation-plugin.mjs'
 import {liveExampleRuntimes} from './scripts/live-example-runtimes.mjs'
@@ -18,6 +17,7 @@ import {documentThemeStylesheetsPlugin, documentThemesPlugin} from './scripts/do
 import {embedModuleName, embedModulePlugin, entryFileNames} from './scripts/embed-module-plugin.mjs'
 import {minifiedReaderSourcePlugin} from './scripts/minified-reader-source-plugin.mjs'
 import {packageGalleryPath, packageNameFromPath} from './src/package-gallery-route.ts'
+import {LOCAL_PACKAGE_WORKER_FILE as localPackageWorkerFile} from './src/local-package-worker-protocol.ts'
 
 function packageGalleryRoutes() {
   const install = server => { server.middlewares.use((request, response, next) => {
@@ -35,7 +35,6 @@ function packageGalleryRoutes() {
 }
 
 const localPackageWorkerSource = fileURLToPath(new URL('./src/local-package-service-worker.ts', import.meta.url))
-const localPackageWorkerFile = 'local-package-service-worker.js'
 
 function classicFrameShellPlugin() {
   const shell = fileURLToPath(new URL('./frame-shell.html', import.meta.url))
@@ -138,7 +137,6 @@ export default defineConfig(({mode}) => {
   const privatePaths = [...new Set(privateDirectories)].map(path => `${normalizePath(path).replace(/[?*\[\]{}()!+@]/g, "\\$&")}/**`)
   return {
     plugins: [appVersionPlugin(), runtimeConfigPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
-      referenceFormatterPlugin(fileURLToPath(new URL('./src/reference-format.ts', import.meta.url))),
       distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), documentThemeStylesheetsPlugin(), embedModulePlugin(), minifiedReaderSourcePlugin()],
     appType: "mpa",
     experimental: {
@@ -162,18 +160,22 @@ export default defineConfig(({mode}) => {
       include: ["onnxruntime-web/wasm", "axe-core"],
     },
     test: {
-      exclude: [...configDefaults.exclude, "**/dist/**"],
+      // Hidden tooling directories can contain complete worktrees with stale tests.
+      exclude: [...configDefaults.exclude, "**/dist/**", "**/.*/**"],
       coverage: {
         provider: "v8",
-        include: ["src/**/*.ts"],
-        exclude: ["src/**/*.test.ts", "src/**/*.d.ts"],
+        include: ["src/**/*.{js,ts}"],
+        exclude: ["src/**/*.{test,spec,test-utils}.{js,ts}", "src/**/*.d.ts"],
+        reportOnFailure: true,
         reporter: ["text", "html", "json", "json-summary"],
         reportsDirectory: "./coverage",
         thresholds: {
-          statements: 87.18,
-          branches: 81.75,
-          functions: 89.5,
-          lines: 90.85,
+          "src/**/*.ts": {
+            statements: 87.18,
+            branches: 81.75,
+            functions: 89.5,
+            lines: 90.85,
+          },
         },
       },
       execArgv: ["--max-old-space-size=8192"],

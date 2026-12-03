@@ -1,4 +1,6 @@
-import { type LocalizedText } from "./index.js";
+import { localizedText } from "./locale.js";
+export { formatDuration as formatWidgetDuration, parseDuration as parseWidgetDuration } from "./duration.js";
+export { localizedText };
 /** JSON-compatible option value, as shown and edited by the options panel. */
 export type WidgetOptionValue = string | number | boolean | null | WidgetOptionValue[] | {
     [key: string]: WidgetOptionValue;
@@ -22,9 +24,6 @@ export type WidgetFileInput = {
 /** File conversions accept literal extensions and concrete MIME types. */
 export declare function isWidgetFileFormat(value: unknown): value is string;
 export declare function matchesWidgetFileFormat(file: File, format: string): boolean;
-/** Durations use numeric seconds, independent of the displayed time fields. */
-export declare function formatWidgetDuration(value: number): string;
-export declare function parseWidgetDuration(text: string): number | undefined;
 type Availability = {
     hidden?: boolean;
     disabled?: boolean;
@@ -115,7 +114,6 @@ export declare function widgetActionState(name: string, declaration: unknown, lo
 /** The attribute value Lit's default converters read back as `value`, or
  * null to remove the attribute. */
 export declare function widgetOptionAttributeValue(type: WidgetOptionType, value: WidgetOptionValue, multiple?: boolean, inverted?: boolean): string | null;
-export declare function localizedText(value: LocalizedText | undefined, locale: string): string | undefined;
 /**
  * An instance map, including an empty map, takes precedence over its class map.
  * A text or a `hidden`, `disabled` or `readOnly` flag that is a function is asked
@@ -204,4 +202,3 @@ export declare function widgetReferenceOption(widget: Element, option: WidgetOpt
 } | WidgetOptionState;
 export declare function widgetActionRows(actions: WidgetActionState[]): WidgetActionState[][];
 export declare function widgetConversionMethod(widget: Element, declaration: unknown): Function | undefined;
-export {};

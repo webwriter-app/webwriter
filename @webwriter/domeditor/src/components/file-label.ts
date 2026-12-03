@@ -1,7 +1,9 @@
 import {LitElement, css, html} from "lit"
+import {SiteLanguageController, t} from "../site-language"
 
 /** A compact, interactive document label used by the File ribbon tab. */
 export class FileLabel extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     fileName: {type: String, attribute: "file-name"},
     fileDirty: {type: Boolean, attribute: "file-dirty"},
@@ -65,16 +67,16 @@ export class FileLabel extends LitElement {
   }
 
   render() {
-    const name = this.fileName || "Unnamed File"
+    const name = this.fileName || t("Unnamed File")
     return html`
       <span
         class="file-label"
-        aria-label=${`${name}${this.fileDirty ? " (unsaved changes)" : ""}`}
+        aria-label=${this.fileDirty ? t("{name} (unsaved changes)", {name}) : name}
         @pointerdown=${this.stopLabelPointer}
         @mousedown=${this.stopLabelPointer}
       >
-        <strong class="file-name" title=${name}>${name}</strong>
-        <strong class="file-menu-label" title=${name}>File</strong>
+        <strong class="file-name" title=${name} dir="auto">${name}</strong>
+        <strong class="file-menu-label" title=${name} dir="auto">${t("File")}</strong>
         <span
           class="dirty-indicator"
           aria-hidden="true"

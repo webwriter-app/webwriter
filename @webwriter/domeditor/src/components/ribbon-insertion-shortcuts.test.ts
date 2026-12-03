@@ -6,7 +6,7 @@ import {SettingsPanel} from "./settings-panel"
 import type {RibbonButton} from "./ribbon-button"
 import {RibbonMenu} from "./ribbon-menu"
 import {insertionMenuGroups} from "./ribbon-menu-config"
-import {ribbonInsertionDragType} from "./insertion-menu"
+import {elementDragType, ribbonInsertionDragType} from "./insertion-menu"
 
 const insertionShortcuts = [
   ["List", "list", "1"],
@@ -116,11 +116,11 @@ describe("insertion ribbon shortcuts", () => {
     main.dispatchEvent(down)
     expect(down.defaultPrevented).toBe(false)
     const paragraphData = drag(main)
-    expect(Array.from(paragraphData.types)).toEqual([ribbonInsertionDragType])
+    expect(Array.from(paragraphData.types)).toEqual([ribbonInsertionDragType, `${elementDragType}-p`])
     expect(paragraphData.getData(ribbonInsertionDragType)).toBe("element:p")
     expect(image.mock.calls.at(-1)?.[0]).toBe(main.querySelector(".button-icon"))
     const paragraphIconData = drag(main.querySelector(".button-icon svg path")!)
-    expect(Array.from(paragraphIconData.types)).toEqual([ribbonInsertionDragType])
+    expect(Array.from(paragraphIconData.types)).toEqual([ribbonInsertionDragType, `${elementDragType}-p`])
     expect(paragraphIconData.getData(ribbonInsertionDragType)).toBe("element:p")
     expect(paragraphIconData.effectAllowed).toBe("copy")
     const headingButton = ribbon.shadowRoot!.querySelector<RibbonButton>('ribbon-drawer[label="Elements"] ribbon-button[label="Heading"]')!
@@ -148,7 +148,7 @@ describe("insertion ribbon shortcuts", () => {
     expect(heading2.getAttribute("draggable")).toBe("true")
     expect(drag(heading2).getData(ribbonInsertionDragType)).toBe("element:h2")
     const headingIconData = drag(heading2.querySelector(".item-icon svg path")!)
-    expect(Array.from(headingIconData.types)).toEqual([ribbonInsertionDragType])
+    expect(Array.from(headingIconData.types)).toEqual([ribbonInsertionDragType, `${elementDragType}-h2`])
     expect(headingIconData.getData(ribbonInsertionDragType)).toBe("element:h2")
     expect(image.mock.calls.at(-1)?.[0]).toBe(heading2.querySelector(".item-icon"))
   })
@@ -164,7 +164,7 @@ describe("insertion ribbon shortcuts", () => {
     const event = new Event("dragstart", {bubbles: true, cancelable: true, composed: true})
     Object.assign(event, {dataTransfer: data})
     main.dispatchEvent(event)
-    expect(Array.from(data.types)).toEqual([ribbonInsertionDragType])
+    expect(Array.from(data.types)).toEqual([ribbonInsertionDragType, `${elementDragType}-${tag}`])
     expect(data.getData(ribbonInsertionDragType)).toBe(`element:${tag}`)
     expect(data.effectAllowed).toBe("copy")
   })

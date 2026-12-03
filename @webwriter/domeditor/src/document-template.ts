@@ -1,21 +1,29 @@
-import type {ReadableElement, ReadableNode} from "./dom-readers"
+import {hasClass, type ReadableElement, type ReadableNode} from "./dom-readers"
+
+export const documentLayoutModes = ["document", "canvas", "slides", "board"] as const
+export type DocumentLayoutMode = typeof documentLayoutModes[number]
+export const isDocumentLayoutMode = (value: unknown): value is DocumentLayoutMode => documentLayoutModes.some(mode => mode === value)
+export const documentLayoutLabel = (mode: DocumentLayoutMode) => mode[0].toUpperCase() + mode.slice(1)
+
+export const boardClass = "ww-board"
+export const canvasClass = "ww-canvas"
+export const slidesClass = "ww-slides"
 
 /** Empty text containers do not prevent a lone item from owning the viewport.
  * Widgets and native media remain content even without light-DOM text. */
-function hasDocumentContent(node: ReadableNode): boolean {
+function hasDocumentContent(node: ReadableNode, body: ReadableElement): boolean {
   if(node.nodeType === 3) return Boolean(node.textContent?.trim())
   if(node.nodeType !== 1) return false
   const element = node as ReadableElement
-  if(isViewportDocument(element)) return true
+  if(element.parentElement === body && hasViewportDocumentRole(element)) return true
   if(element.localName.includes("-") || element.hasAttribute("is")) return true
   if(["script", "style", "link", "meta", "template"].includes(element.localName)) return false
   if(["img", "video", "audio", "iframe", "embed", "object", "canvas", "svg", "math", "hr", "input", "select", "textarea", "button", "meter", "progress", "details"].includes(element.localName)) return true
-  return Array.from(element.childNodes).some(hasDocumentContent)
+  return Array.from(element.childNodes).some(child => hasDocumentContent(child, body))
 }
 
-export function isSoleDocumentContent(element: ReadableElement) {
-  const body = element.ownerDocument.body
-  return element.parentElement === body && Array.from(body.childNodes).every(node => node === element || !hasDocumentContent(node))
+export function isSoleDocumentContent(element: ReadableElement, body = element.ownerDocument.body) {
+  return element.parentElement === body && Array.from(body.childNodes).every(node => node === element || !hasDocumentContent(node, body))
 }
 
 export function isViewportDocument(element: ReadableElement) {
@@ -51,7 +59,7 @@ export const viewportDocumentStyles = `
 export function getDocumentTemplate(body?: HTMLElement): Element | null
 export function getDocumentTemplate<T extends ReadableElement>(body: T): T | null
 export function getDocumentTemplate(body: ReadableElement = document.body): ReadableElement | null {
-  const candidate = Array.from(body.children).find(element => isViewportDocument(element) && isSoleDocumentContent(element))
+  const candidate = Array.from(body.children).find(element => hasViewportDocumentRole(element) && isSoleDocumentContent(element, body))
   const isWidget = candidate?.localName.includes("-") || candidate?.hasAttribute("is")
   return candidate && isWidget ? candidate : null
 }
@@ -61,6 +69,12 @@ export function getDocumentRoot(body?: HTMLElement): Element
 export function getDocumentRoot<T extends ReadableElement>(body: T): T
 export function getDocumentRoot(body: ReadableElement = document.body): ReadableElement {
   return getDocumentTemplate(body) ?? body
+}
+
+/** Use one authored layout and let a viewport widget own its document. */
+export function documentLayoutMode(body: ReadableElement = document.body): DocumentLayoutMode {
+  const modes = ([["board", boardClass], ["slides", slidesClass], ["canvas", canvasClass]] as const).filter(([, name]) => hasClass(body, name))
+  return modes.length === 1 && getDocumentRoot(body) === body ? modes[0][0] : "document"
 }
 
 /** Whether an element is the current body-equivalent editing root. */

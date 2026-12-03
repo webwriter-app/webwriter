@@ -1683,24 +1683,24 @@ function graphicContainerForNode(node) {
   const graphic = element?.closest("svg") ?? null;
   return graphic?.namespaceURI === SVG_NAMESPACE ? graphic : null;
 }
+var numberPattern2 = "[-+]?(?:\\d*\\.)?\\d+(?:[eE][-+]?\\d+)?";
+var numberList = new RegExp(numberPattern2, "g");
 function graphicStrokePoints(element) {
   if (element.namespaceURI !== SVG_NAMESPACE || element.localName !== "path" || element.getAttribute("fill") !== "none") return null;
-  const number = "[-+]?(?:\\d*\\.)?\\d+(?:[eE][-+]?\\d+)?";
-  const pair = `${number}[ ,]+${number}`;
+  const pair = `${numberPattern2}[ ,]+${numberPattern2}`;
   const path = element.getAttribute("d") ?? "";
   if (!new RegExp(`^M\\s*${pair}(?:\\s*Q\\s*${pair}[ ,]+${pair})*\\s*L\\s*${pair}\\s*$`).test(path)) return null;
-  const values = path.match(new RegExp(number, "g")).map(Number);
+  const values = path.match(numberList).map(Number);
   if (!values.every(Number.isFinite) || !path.includes("Q") && (values[0] !== values[2] || values[1] !== values[3])) return null;
   return Array.from({ length: values.length / 2 }, (_, index) => ({ x: values[index * 2], y: values[index * 2 + 1] }));
 }
 function graphicPathGeometry(element) {
   if (element.namespaceURI !== SVG_NAMESPACE || element.localName !== "path") return null;
-  const number = "[-+]?(?:\\d*\\.)?\\d+(?:[eE][-+]?\\d+)?";
-  const pair = `${number}[ ,]+${number}`;
+  const pair = `${numberPattern2}[ ,]+${numberPattern2}`;
   const path = element.getAttribute("d") ?? "";
   const cubic = new RegExp(`^M\\s*${pair}(?:\\s*C\\s*${pair}[ ,]+${pair}[ ,]+${pair})+\\s*Z?\\s*$`).test(path);
   if (!cubic && !new RegExp(`^M\\s*${pair}(?:\\s*L\\s*${pair})+\\s*Z?\\s*$`).test(path)) return null;
-  const values = path.match(new RegExp(number, "g")).map(Number);
+  const values = path.match(numberList).map(Number);
   if (!values.every(Number.isFinite)) return null;
   return {
     kind: cubic ? "curves" : "lines",
@@ -1724,7 +1724,7 @@ function primitiveGraphicShapeType(element) {
   if (element.localName === "image") return "image";
   if (element.localName === "polyline") return "connector";
   if (element.localName !== "polygon") return null;
-  const coordinateCount = element.getAttribute("points")?.match(/[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?/g)?.length ?? 0;
+  const coordinateCount = element.getAttribute("points")?.match(numberList)?.length ?? 0;
   const pointCount = Math.floor(coordinateCount / 2);
   if (pointCount === 3) return "triangle";
   if (pointCount === 4) return "diamond";
@@ -1744,6 +1744,104 @@ function graphicShapeGeometry(element) {
 }
 function graphicShapeType(element) {
   return primitiveGraphicShapeType(graphicShapeGeometry(element));
+}
+var attributeNumber = (element, name, fallback = 0) => {
+  const value = Number.parseFloat(element.getAttribute(name) ?? "");
+  return Number.isFinite(value) ? value : fallback;
+};
+var graphicPolygonPoints = (element) => {
+  const values = element.getAttribute("points")?.match(numberList)?.map(Number) ?? [];
+  const points = [];
+  for (let index = 0; index + 1 < values.length; index += 2) {
+    if (Number.isFinite(values[index]) && Number.isFinite(values[index + 1])) {
+      points.push({ x: values[index], y: values[index + 1] });
+    }
+  }
+  return points;
+};
+var quadraticStrokeBounds = (points) => {
+  const extrema = [points[0], points.at(-1)];
+  for (let index = 1; index + 1 < points.length; index += 2) {
+    const start = points[index - 1], control = points[index], end = points[index + 1];
+    extrema.push(end);
+    for (const axis of ["x", "y"]) {
+      const denominator = start[axis] - 2 * control[axis] + end[axis];
+      const t = denominator ? (start[axis] - control[axis]) / denominator : 0;
+      if (t > 0 && t < 1) extrema.push({
+        x: (1 - t) ** 2 * start.x + 2 * (1 - t) * t * control.x + t ** 2 * end.x,
+        y: (1 - t) ** 2 * start.y + 2 * (1 - t) * t * control.y + t ** 2 * end.y
+      });
+    }
+  }
+  return boundsForPoints(extrema);
+};
+var cubicBounds = (points) => {
+  const extrema = [points[0]];
+  for (let index = 1; index + 2 < points.length; index += 3) {
+    const [start, a2, b, end] = points.slice(index - 1, index + 3);
+    extrema.push(end);
+    for (const axis of ["x", "y"]) {
+      const qa = -start[axis] + 3 * a2[axis] - 3 * b[axis] + end[axis];
+      const qb = 2 * (start[axis] - 2 * a2[axis] + b[axis]);
+      const qc = a2[axis] - start[axis];
+      const discriminant = qb * qb - 4 * qa * qc;
+      const roots = Math.abs(qa) < 1e-10 ? Math.abs(qb) < 1e-10 ? [] : [-qc / qb] : discriminant < 0 ? [] : [(-qb + Math.sqrt(discriminant)) / (2 * qa), (-qb - Math.sqrt(discriminant)) / (2 * qa)];
+      roots.filter((t) => t > 0 && t < 1).forEach((t) => extrema.push({
+        x: (1 - t) ** 3 * start.x + 3 * (1 - t) ** 2 * t * a2.x + 3 * (1 - t) * t ** 2 * b.x + t ** 3 * end.x,
+        y: (1 - t) ** 3 * start.y + 3 * (1 - t) ** 2 * t * a2.y + 3 * (1 - t) * t ** 2 * b.y + t ** 3 * end.y
+      }));
+    }
+  }
+  return boundsForPoints(extrema);
+};
+function graphicShapeBounds(shape) {
+  const geometry = graphicShapeGeometry(shape);
+  if (!geometry) return null;
+  const preset = readGraphicPreset(geometry);
+  if (preset) {
+    try {
+      const { x, y, width, height } = geometry.getBBox();
+      if ([x, y, width, height].every(Number.isFinite) && width >= 0 && height >= 0 && (width || height)) return { x, y, width, height };
+    } catch {
+    }
+    return preset.bounds;
+  }
+  switch (geometry.localName) {
+    case "image":
+    case "rect":
+      return {
+        x: attributeNumber(geometry, "x"),
+        y: attributeNumber(geometry, "y"),
+        width: Math.max(0, attributeNumber(geometry, "width")),
+        height: Math.max(0, attributeNumber(geometry, "height"))
+      };
+    case "circle":
+    case "ellipse": {
+      const circle = geometry.localName === "circle";
+      const cx = attributeNumber(geometry, "cx");
+      const cy = attributeNumber(geometry, "cy");
+      const rx = Math.max(0, attributeNumber(geometry, circle ? "r" : "rx"));
+      const ry = Math.max(0, attributeNumber(geometry, circle ? "r" : "ry", rx));
+      return { x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2 };
+    }
+    case "line":
+      return boundsForPoints([
+        { x: attributeNumber(geometry, "x1"), y: attributeNumber(geometry, "y1") },
+        { x: attributeNumber(geometry, "x2"), y: attributeNumber(geometry, "y2") }
+      ]);
+    case "path": {
+      const stroke = graphicStrokePoints(geometry);
+      if (stroke) return quadraticStrokeBounds(stroke);
+      const path = graphicPathGeometry(geometry);
+      if (!path) return null;
+      return path.kind === "curves" ? cubicBounds(path.points) : boundsForPoints(path.points);
+    }
+    case "polygon":
+    case "polyline":
+      return boundsForPoints(graphicPolygonPoints(geometry));
+    default:
+      return null;
+  }
 }
 function graphicShapeForNode(node) {
   let element = node instanceof Element ? node : node?.parentElement ?? null;
@@ -1804,46 +1902,6 @@ var ALLOWED_SHAPE_ATTRS = /* @__PURE__ */ new Set([
 ]);
 function roundCoord(value) {
   return Math.round(value * 10) / 10;
-}
-function shapeBounds(shape) {
-  const geom = graphicShapeGeometry(shape) ?? shape;
-  const tag = geom.localName;
-  if (tag === "rect") {
-    return {
-      x: Number(geom.getAttribute("x") ?? 0),
-      y: Number(geom.getAttribute("y") ?? 0),
-      width: Number(geom.getAttribute("width") ?? 0),
-      height: Number(geom.getAttribute("height") ?? 0)
-    };
-  }
-  if (tag === "ellipse" || tag === "circle") {
-    const cx = Number(geom.getAttribute("cx") ?? 0);
-    const cy = Number(geom.getAttribute("cy") ?? 0);
-    const rx = Number(geom.getAttribute(tag === "circle" ? "r" : "rx") ?? 0);
-    const ry = Number(geom.getAttribute(tag === "circle" ? "r" : "ry") ?? 0);
-    return { x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2 };
-  }
-  if (tag === "line") {
-    return boundsForPoints([
-      { x: Number(geom.getAttribute("x1") ?? 0), y: Number(geom.getAttribute("y1") ?? 0) },
-      { x: Number(geom.getAttribute("x2") ?? 0), y: Number(geom.getAttribute("y2") ?? 0) }
-    ]);
-  }
-  const points = graphicStrokePoints(geom);
-  if (points?.length) return boundsForPoints(points);
-  if (geom.localName === "path") {
-    const d = geom.getAttribute("d") ?? "";
-    const coords = Array.from(d.matchAll(/-?\d*\.?\d+/g), (m) => Number(m[0]));
-    const pairs = [];
-    for (let i = 0; i + 1 < coords.length; i += 2) pairs.push({ x: coords[i], y: coords[i + 1] });
-    if (pairs.length) return boundsForPoints(pairs);
-  }
-  try {
-    const box = geom.getBBox?.();
-    if (box && (box.width > 0 || box.height > 0)) return box;
-  } catch {
-  }
-  return null;
 }
 function sanitizeSvgNode(doc, node) {
   const tag = node.localName;
@@ -2015,7 +2073,7 @@ var GraphicCanvas = class {
       const shapes = graphicShapeRoots(this.svg);
       const pad = Math.max(6, this.#strokeWidth);
       for (let i = shapes.length - 1; i >= 0; i--) {
-        const box = shapeBounds(shapes[i]);
+        const box = graphicShapeBounds(shapes[i]);
         if (!box) continue;
         if (pt.x >= box.x - pad && pt.x <= box.x + box.width + pad && pt.y >= box.y - pad && pt.y <= box.y + box.height + pad) {
           hit = shapes[i];
@@ -2142,11 +2200,13 @@ export {
   graphicContainerForNode,
   graphicLayerOperations,
   graphicPathGeometry,
+  graphicPolygonPoints,
   graphicPresetAngle,
   graphicPresetFillRule,
   graphicPresetHandles,
   graphicPresetOptions,
   graphicPresetPath,
+  graphicShapeBounds,
   graphicShapeCategories,
   graphicShapeDragType,
   graphicShapeForNode,

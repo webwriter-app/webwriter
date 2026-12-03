@@ -40,14 +40,16 @@ export function mathOutsidePoint(math: Element, after = false) {
 }
 
 /** The padding around a formula addresses the surrounding document. */
-export function mathBoundaryPoint(math: Element, x: number, y: number) {
+export function mathBoundaryPoint(math: Element, x: number, y: number,
+  box?: {width: number, height: number, toLocal: DOMMatrixReadOnly}) {
   if(!math.parentNode || mathRoot(math) !== math) return null
-  const rect = math.getBoundingClientRect()
-  if(!rect.width || !rect.height) return null
+  const bounds = box ?? math.getBoundingClientRect()
+  if(!bounds.width || !bounds.height) return null
+  const point = "toLocal" in bounds ? bounds.toLocal.transformPoint({x, y}) : {x: x - bounds.left, y: y - bounds.top}
   const block = math.getAttribute("display") === "block"
   const rtl = getComputedStyle(math).direction === "rtl"
-  const start = block ? y <= rect.top + 2 : y < rect.top || y <= rect.bottom && (rtl ? x >= rect.right - 2 : x <= rect.left + 2)
-  const end = block ? y >= rect.bottom - 2 : y > rect.bottom || y >= rect.top && (rtl ? x <= rect.left + 2 : x >= rect.right - 2)
+  const start = block ? point.y <= 2 : point.y < 0 || point.y <= bounds.height && (rtl ? point.x >= bounds.width - 2 : point.x <= 2)
+  const end = block ? point.y >= bounds.height - 2 : point.y > bounds.height || point.y >= 0 && (rtl ? point.x <= 2 : point.x >= bounds.width - 2)
   if(!start && !end) return null
   return mathOutsidePoint(math, !start)
 }

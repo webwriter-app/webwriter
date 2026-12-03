@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import {afterEach, expect, it, vi} from "vitest"
 import {mount} from "./live-example-editing"
-import {widgetLookupForTags} from "../src/editor-artifacts"
-import type {DOMEditorOptions} from "../src/domeditor-core"
+import {widgetLookupForTags} from "./editor-artifacts"
+import type {DOMEditorOptions} from "./domeditor-core"
 
 const {createEditor} = vi.hoisted(() => ({createEditor: vi.fn()}))
-vi.mock("../src/domeditor-core", () => ({
+vi.mock("./domeditor-core", () => ({
   DOMEditor: class {
     constructor(options: DOMEditorOptions) { createEditor(options) }
     destroy() {}

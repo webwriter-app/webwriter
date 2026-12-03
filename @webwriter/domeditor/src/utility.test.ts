@@ -10,12 +10,50 @@ import {
   findScrollingAncestor, compareStackingOrder, getDescendantsInStackingOrder,
   createsStackingContext, findStackingContainer,
   isContentfulWidget, isAtomicEditingElement, atomicEditingContainer, authoredClassValue, removeEditorMarker,
-  pathFromNode, nodeAtPath, textOffsetIn, textPointAtOffset, createInertScript, clearInlinePlacement, setPart
+  pathFromNode, nodeAtPath, captureNeighborBoundary, textOffsetIn, textPointAtOffset, createInertScript, clearInlinePlacement, setPart
 } from "./utility"
 import { Schema } from "./schema"
 import {clearEditorArtifacts, clearEditorMarkerClasses, clearEditorOwnedAttributes, nodeEdgeRect, isTextFieldInteraction} from "./utility"
 import {childNodesInRange, nodesInRange, renderedBoxNodes, renderedClientRect} from "./utility"
 import {authoredDetailsOpen, hasTemporaryDetailsState, markTemporaryDetailsState, widgetLookupForTags} from "./editor-artifacts"
+
+describe("selection direction", () => {
+  it("orders ancestor and descendant endpoints by their boundary offsets", () => {
+    const paragraph = document.createElement("p")
+    paragraph.innerHTML = "<b>Text</b> after"
+    document.body.append(paragraph)
+    const text = paragraph.firstChild!.firstChild!
+    const selection = document.getSelection()!
+    try {
+      selection.setBaseAndExtent(paragraph, 1, text, 1)
+      expect($.isBackwards).toBe(true)
+      selection.setBaseAndExtent(paragraph, 0, text, 1)
+      expect($.isBackwards).toBe(false)
+      selection.setBaseAndExtent(text, 1, paragraph, 0)
+      expect($.isBackwards).toBe(true)
+    }
+    finally { selection.removeAllRanges(); paragraph.remove() }
+  })
+})
+
+it("keeps a bookmarked boundary with surviving nodes through wrapping and marker removal", () => {
+  document.body.innerHTML = "<p><b>Before</b><!--marker--><em>After</em></p>"
+  const paragraph = document.body.firstElementChild!
+  const [before, marker, after] = Array.from(paragraph.childNodes)
+  const restore = captureNeighborBoundary(paragraph, 1, {excluding: new Set([marker])})
+  const wrapper = document.createElement("span")
+  paragraph.append(wrapper)
+  wrapper.append(after)
+  marker.remove()
+
+  expect(restore()).toEqual([wrapper, 0])
+  wrapper.remove()
+  expect(restore()).toEqual([paragraph, 1])
+  before.remove()
+  expect(restore()).toEqual([paragraph, 0])
+  paragraph.remove()
+  expect(restore()).toBeNull()
+})
 
 describe("native text field interactions", () => {
   it.each([

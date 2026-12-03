@@ -26,12 +26,25 @@ import {forgetCloudSignIn, openCloudSignInWindow, startCloudSignIn} from "../clo
 import {normalizeProofreadingDictionary} from "../proofreading"
 import componentLicenses from "virtual:component-licenses"
 import {editorInteractionStyles} from "./editing-controls.styles"
+import {language as interfaceLanguage, languageDirection, SiteLanguageController, t} from "../site-language"
+import "./site-language-switcher"
 
 const EDUMIX_HOST = new URL(EDUMIX_URL).host
+
+function commandCopy(command: AppCommand) {
+  const subject = command.messages ? t(command.messages.subject) : ""
+  const translate = (source: string, template?: string) =>
+    template && t(template) !== template ? t(template, {subject}) : t(source)
+  return {
+    label: translate(command.label, command.messages?.label),
+    description: translate(command.description, command.messages?.description),
+  }
+}
 
 export type SettingsTab = "Editor" | "AI" | "Cloud" | "Commands"
 
 export class SettingsPanel extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     settings: {attribute: false},
     tab: {attribute: false},
@@ -106,7 +119,8 @@ export class SettingsPanel extends LitElement {
       box-sizing: border-box;
       width: 100%;
       min-height: 2.25rem;
-      padding: 0.35rem 2rem 0.35rem 0.55rem;
+      padding-block: 0.35rem;
+      padding-inline: 0.55rem 2rem;
       border: 1px solid #c4ccd6;
       border-radius: 0.35rem;
       color: #2f3742;
@@ -119,6 +133,8 @@ export class SettingsPanel extends LitElement {
       font: inherit;
       font-size: 0.75rem;
     }
+
+    .settings-tab-panel[dir="rtl"] select {background-position: left .875rem center}
 
     .setting-description,
     .command-description,
@@ -502,18 +518,19 @@ export class SettingsPanel extends LitElement {
 
   private renderCredentials(service?: CloudService) {
     if(service?.authentication !== "none" && this.signsInWithProvider(service)) {
-      return html`<p class="setting-description">You sign in on ${service ? new URL(service.oidc?.issuer ?? service.url).host : EDUMIX_HOST}; WebWriter never sees your password.</p>`
+      const host = service ? new URL(service.oidc?.issuer ?? service.url).host : EDUMIX_HOST
+      return html`<p class="setting-description">${t("You sign in on {host}; WebWriter never sees your password.", {host})}</p>`
     }
     const required = (service?.type ?? this.providerType) === "edumix" && service?.authentication !== "none"
     return html`
-      <label class="setting-label">Username
-        <input name="username" autocomplete="username" aria-label=${service ? `Username for ${service.url}` : "Username"}
+      <label class="setting-label">${t("Username")}
+        <input name="username" autocomplete="username" aria-label=${service ? `Username for ${service.url}` : t("Username")}
           ?required=${required} .value=${service?.username ?? ""}
           @input=${(event: Event) => service && this.changeCloudServices(this.settings.cloudServices.map(value => value.id === service.id
             ? {...value, username: (event.currentTarget as HTMLInputElement).value, accessToken: undefined, expiresAt: undefined} : value))}>
       </label>
-      ${service?.authentication !== "none" ? html`<label class="setting-label">Password
-        <input name="password" type="password" autocomplete="current-password" aria-label=${service ? `Password for ${service.url}` : "Password"} ?required=${required}>
+      ${service?.authentication !== "none" ? html`<label class="setting-label">${t("Password")}
+        <input name="password" type="password" autocomplete="current-password" aria-label=${service ? `Password for ${service.url}` : t("Password")} ?required=${required}>
       </label>` : ""}`
   }
 
@@ -594,54 +611,54 @@ export class SettingsPanel extends LitElement {
   }
 
   private renderCloudSettings() {
-    return html`<section class="setting-card" aria-label="Identity and cloud services">
-      <h2 class="cloud-heading">Cloud services</h2>
+    return html`<section class="setting-card" aria-label=${t("Identity and cloud services")}>
+      <h2 class="cloud-heading">${t("Cloud services")}</h2>
       <div class="cloud-service local-settings" ?data-active=${!this.settings.activeCloudServiceId}>
         <label class="setting-label"><input type="radio" name="active-cloud" .checked=${!this.settings.activeCloudServiceId}
-          @change=${() => this.changeCloudServices(this.settings.cloudServices, null)}> Local</label>
-        <input id="local-username" aria-label="Local username" placeholder="Username" autocomplete="nickname"
+          @change=${() => this.changeCloudServices(this.settings.cloudServices, null)}> ${t("Local")}</label>
+        <input id="local-username" aria-label=${t("Local username")} placeholder=${t("Username")} autocomplete="nickname"
           ?disabled=${Boolean(this.settings.activeCloudServiceId)} .value=${this.settings.localUsername}
           @input=${(event: Event) => this.emitSettings({...this.settings, localUsername: (event.currentTarget as HTMLInputElement).value})}>
       </div>
       ${repeat(this.settings.cloudServices, service => service.id, service => html`<div class="cloud-service" ?data-active=${this.settings.activeCloudServiceId === service.id}>
-        <button class="cloud-remove" type="button" aria-label=${`Remove ${service.type === "edumix" ? EDUMIX_HOST : service.url}`}
-          title="Remove provider" @click=${() => this.removeCloudService(service)}>×</button>
+        <button class="cloud-remove" type="button" aria-label=${t("Remove {label}", {label: service.type === "edumix" ? EDUMIX_HOST : service.url})}
+          title=${t("Remove provider")} @click=${() => this.removeCloudService(service)}>×</button>
         <label class="setting-label cloud-service-header"><input type="radio" name="active-cloud"
           .checked=${this.settings.activeCloudServiceId === service.id}
           @change=${() => this.changeCloudServices(this.settings.cloudServices, service.id)}>
           ${this.renderProviderIcon(service.type)}
           ${service.type === "edumix" ? EDUMIX_HOST : service.url}</label>
         ${service.authentication === "none" ? html`
-          <p class="setting-description">Available on this host · no sign-in required</p>
+          <p class="setting-description">${t("Available on this host · no sign-in required")}</p>
           <div class="cloud-identity">${this.renderCredentials(service)}</div>` : html`
           <form @submit=${(event: SubmitEvent) => this.signIn(service, event)}>
             ${this.renderCredentials(service)}
-            <p class="setting-description">${cloudServiceExpired(service) ? "Session expired. Sign in again."
-              : service.accessToken ? "Signed in" : "Sign in to connect."}</p>
+            <p class="setting-description">${cloudServiceExpired(service) ? t("Session expired. Sign in again.")
+              : service.accessToken ? t("Signed in") : t("Sign in to connect.")}</p>
             <div class="cloud-actions"><button class="cloud-button primary" type="submit" ?disabled=${Boolean(this.signingIn)}>
-              ${this.signingIn === service.id ? "Signing in…" : "Sign in"}</button>
-              ${service.accessToken ? html`<button class="cloud-button" type="button" @click=${() => this.signOut(service)}>Sign out</button>` : ""}
+              ${this.signingIn === service.id ? t("Signing in…") : t("Sign in")}</button>
+              ${service.accessToken ? html`<button class="cloud-button" type="button" @click=${() => this.signOut(service)}>${t("Sign out")}</button>` : ""}
             </div>
           </form>`}
       </div>`)}
       <div class="add-cloud-service">
-      <p class="setting-label add-provider-label">Add a cloud service</p>
-      <div class="provider-types" role="group" aria-label="Provider type">
+      <p class="setting-label add-provider-label">${t("Add a cloud service")}</p>
+      <div class="provider-types" role="group" aria-label=${t("Provider type")}>
         <button type="button" aria-pressed=${this.providerType === "edumix"} aria-controls="new-cloud-provider"
           ?disabled=${Boolean(this.signingIn)} @click=${() => this.chooseProvider("edumix")}>${this.renderProviderIcon("edumix")}${EDUMIX_HOST}</button>
         <button type="button" aria-pressed=${this.providerType === "url"} aria-controls="new-cloud-provider"
-          ?disabled=${Boolean(this.signingIn)} @click=${() => this.chooseProvider("url")}>${this.renderProviderIcon("url")}Custom provider</button>
+          ?disabled=${Boolean(this.signingIn)} @click=${() => this.chooseProvider("url")}>${this.renderProviderIcon("url")}${t("Custom provider")}</button>
       </div>
       </div>
       <div id="new-cloud-provider">
         ${this.providerType ? keyed(this.providerType, html`<form class="new-provider" @submit=${this.addCloudService}>
-          ${this.providerType === "url" ? html`<label class="setting-label">Provider URL
-            <input name="url" inputmode="url" aria-label="Provider URL" placeholder="https://cloud.example.org" required>
+          ${this.providerType === "url" ? html`<label class="setting-label">${t("Provider URL")}
+            <input name="url" inputmode="url" aria-label=${t("Provider URL")} placeholder="https://cloud.example.org" required>
           </label>` : ""}
           ${this.renderCredentials()}
           <div class="cloud-actions">
-            <button class="cloud-button primary" type="submit">Sign in</button>
-            <button class="cloud-button" type="button" @click=${() => this.chooseProvider(null)}>Cancel</button>
+            <button class="cloud-button primary" type="submit">${t("Sign in")}</button>
+            <button class="cloud-button" type="button" @click=${() => this.chooseProvider(null)}>${t("Cancel")}</button>
           </div>
         </form>`) : ""}
       </div>
@@ -671,19 +688,19 @@ export class SettingsPanel extends LitElement {
 
   private renderProofreadingDictionary() {
     const words = this.settings.proofreadingDictionary
-    return html`<section class="setting-card" aria-label="Local dictionary">
-      <h2 class="cloud-heading">Local dictionary</h2>
-      <p class="setting-description">Words in this list are accepted by proofreading for this browser.</p>
+    return html`<section class="setting-card" aria-label=${t("Local dictionary")}>
+      <h2 class="cloud-heading">${t("Local dictionary")}</h2>
+      <p class="setting-description">${t("Words in this list are accepted by proofreading for this browser.")}</p>
       ${words.length ? html`<ul class="dictionary-words">${words.map((word, index) => html`<li class="dictionary-word">
-        <span>${word}</span><button type="button" aria-label=${`Remove ${word}`} @click=${() => this.emitSettings({...this.settings,
+        <span>${word}</span><button type="button" aria-label=${t("Remove {label}", {label: word})} @click=${() => this.emitSettings({...this.settings,
           proofreadingDictionary: this.settings.proofreadingDictionary.filter((_, wordIndex) => wordIndex !== index)})}>×</button>
-      </li>`)}</ul>` : html`<p class="setting-description">No words added.</p>`}
+      </li>`)}</ul>` : html`<p class="setting-description">${t("No words added.")}</p>`}
       <form class="dictionary-form" @submit=${this.addDictionaryWord}>
-        <input aria-label="Add dictionary word" autocomplete="off" placeholder="Add a word" required>
-        <button class="cloud-button primary" type="submit">Add</button>
+        <input aria-label=${t("Add dictionary word")} autocomplete="off" placeholder=${t("Add a word")} required>
+        <button class="cloud-button primary" type="submit">${t("Add")}</button>
       </form>
       <div class="cloud-actions"><button class="cloud-button" type="button" ?disabled=${!words.length}
-        @click=${() => this.emitSettings({...this.settings, proofreadingDictionary: []})}>Clear dictionary</button></div>
+        @click=${() => this.emitSettings({...this.settings, proofreadingDictionary: []})}>${t("Clear dictionary")}</button></div>
     </section>`
   }
 
@@ -791,19 +808,19 @@ export class SettingsPanel extends LitElement {
 
   private renderShortcut(commandId: string) {
     if(this.recordingCommandId === commandId) {
-      return html`<span class="shortcut-recording">Press shortcut…</span>`
+      return html`<span class="shortcut-recording">${t("Press shortcut…")}</span>`
     }
     const shortcut = this.settings.shortcuts[commandId] ?? ""
     const layout = isDefaultHistoryShortcut(commandId, shortcut) ? undefined : effectiveShortcutLayout(this.settings.keyboardLayout, this.shortcutLayout)
     return shortcut
       ? shortcutParts(shortcut, undefined, layout).map(part => html`<kbd>${part}</kbd>`)
-      : html`<span class="shortcut-empty">Not set</span>`
+      : html`<span class="shortcut-empty">${t("Not set")}</span>`
   }
 
   protected updated() {
     const keyboard = this.renderRoot.querySelector<HTMLSelectElement>("#keyboard-layout")
     if(keyboard && keyboard.value !== (this.settings.keyboardLayout ?? "auto")) keyboard.value = this.settings.keyboardLayout ?? "auto"
-    const language = this.renderRoot.querySelector<HTMLSelectElement>('select[aria-label="Document language"]')
+    const language = this.renderRoot.querySelector<HTMLSelectElement>("#document-language")
     if(language && language.value !== this.settings.language) language.value = this.settings.language
     const layout = this.renderRoot.querySelector<HTMLSelectElement>("#default-layout")
     if(layout && layout.value !== this.settings.defaultLayout) layout.value = this.settings.defaultLayout
@@ -812,24 +829,27 @@ export class SettingsPanel extends LitElement {
   private renderCommands(section: AppCommand["section"]) {
     return html`
       <div class="command-list">
-        ${appCommands.filter(command => command.section === section).map(command => html`
-          <div class="command-row">
-            <div class="command-details">
-              <span class="command-icon" aria-hidden="true">${ribbonIcon(command.icon)}</span>
-              <span class="command-label">${command.label}</span>
-              <span class="command-description">${command.description}</span>
+        ${appCommands.filter(command => command.section === section).map(command => {
+          const {label, description} = commandCopy(command)
+          return html`
+            <div class="command-row">
+              <div class="command-details">
+                <span class="command-icon" aria-hidden="true">${ribbonIcon(command.icon)}</span>
+                <span class="command-label">${label}</span>
+                <span class="command-description">${description}</span>
+              </div>
+              <button
+                class="shortcut-button"
+                type="button"
+                aria-label=${t("Configure shortcut for {command}", {command: label})}
+                aria-pressed=${this.recordingCommandId === command.id}
+                ?data-recording=${this.recordingCommandId === command.id}
+                @click=${(event: MouseEvent) => this.startRecording(command.id, event)}
+                @keydown=${(event: KeyboardEvent) => this.recordShortcut(command.id, event)}
+              >${this.renderShortcut(command.id)}</button>
             </div>
-            <button
-              class="shortcut-button"
-              type="button"
-              aria-label=${`Configure shortcut for ${command.label}`}
-              aria-pressed=${this.recordingCommandId === command.id}
-              ?data-recording=${this.recordingCommandId === command.id}
-              @click=${(event: MouseEvent) => this.startRecording(command.id, event)}
-              @keydown=${(event: KeyboardEvent) => this.recordShortcut(command.id, event)}
-            >${this.renderShortcut(command.id)}</button>
-          </div>
-        `)}
+          `
+        })}
       </div>
     `
   }
@@ -843,162 +863,164 @@ export class SettingsPanel extends LitElement {
       <div class="settings-panel">
         ${this.message || this.error ? html`
           <div class="status" role="status" aria-live="polite" ?data-error=${Boolean(this.error)}>
-            ${this.error || this.message}
+            ${t(this.error || this.message)}
           </div>
         ` : ""}
-        <section id="settings-editor" role="tabpanel" aria-label="Editor" class="settings-tab-panel" ?hidden=${this.tab !== "Editor"}>
-        <section class="setting-card" aria-label="Language">
-          <select aria-label="Document language" .value=${language} @change=${this.changeLanguage}>
+        <section id="settings-editor" role="tabpanel" aria-label=${t("Editor")} dir=${languageDirection(interfaceLanguage())} class="settings-tab-panel" ?hidden=${this.tab !== "Editor"}>
+        <div class="setting-card"><site-language-switcher label=${t("Editor language")}></site-language-switcher></div>
+        <section class="setting-card" aria-label=${t("Language")}>
+          <label class="setting-label" for="document-language">${t("Document language")}</label>
+          <select id="document-language" aria-label=${t("Document language")} .value=${language} @change=${this.changeLanguage}>
             ${language && !languageOptions.some(option => option.value === language)
-              ? html`<option value=${language} selected disabled>${documentLanguageName(language)} (current)</option>` : ""}
+              ? html`<option value=${language} selected disabled>${documentLanguageName(language)} ${t("(current)")}</option>` : ""}
             ${languageOptions.map(option => html`
               ${option.dividerBefore ? html`<hr>` : ""}
               <option value=${option.value} ?selected=${option.value === language}>${option.label}</option>
             `)}
           </select>
-          <p class="setting-description">Language for new documents and widgets. The editor interface is currently available in English.</p>
+          <p class="setting-description">${t("Language for new documents and widgets.")}</p>
           <label class="checkbox-setting">
             <input
               type="checkbox"
               .checked=${this.settings.updateDocumentLanguage}
               @change=${this.changeDocumentLanguageUpdate}
             />
-            <span class="checkbox-label">Update language across document</span>
-            <span class="checkbox-description">When the language changes, update the active document language so its content and widgets inherit it.</span>
+            <span class="checkbox-label">${t("Update language across document")}</span>
+            <span class="checkbox-description">${t("When the language changes, update the active document language so its content and widgets inherit it.")}</span>
           </label>
         </section>
 
-        <section class="setting-card" aria-label="New documents">
-          <label class="setting-label" for="default-layout">Default layout</label>
+        <section class="setting-card" aria-label=${t("New documents")}>
+          <label class="setting-label" for="default-layout">${t("Default layout")}</label>
           <select id="default-layout" .value=${this.settings.defaultLayout} @change=${this.changeDefaultLayout}>
-            ${documentLayoutModes.map(mode => html`<option value=${mode}>${documentLayoutLabel(mode)}</option>`)}
+            ${documentLayoutModes.map(mode => html`<option value=${mode}>${t(documentLayoutLabel(mode))}</option>`)}
           </select>
-          <p class="setting-description">Layout used when creating a new document.</p>
+          <p class="setting-description">${t("Layout used when creating a new document.")}</p>
         </section>
 
-        <section class="setting-card" aria-label="Text keyboard">
+        <section class="setting-card" aria-label=${t("Text keyboard")}>
           <label class="checkbox-setting">
             <input type="checkbox" .checked=${this.settings.alwaysShowTextKeyboard}
               @change=${(event: Event) => this.emitSettings({...this.settings, alwaysShowTextKeyboard: (event.currentTarget as HTMLInputElement).checked})}
             />
-            <span class="checkbox-label">Offer the text keyboard on all devices</span>
-            <span class="checkbox-description">Use the on-screen keyboard for text editing on desktop as well as touch devices.</span>
+            <span class="checkbox-label">${t("Offer the text keyboard on all devices")}</span>
+            <span class="checkbox-description">${t("Use the on-screen keyboard for text editing on desktop as well as touch devices.")}</span>
           </label>
         </section>
 
-        <section class="setting-card" aria-label="Guided tour">
+        <section class="setting-card" aria-label=${t("Guided tour")}>
           <label class="checkbox-setting">
             <input
               type="checkbox"
               .checked=${this.settings.showGuidedTour}
               @change=${(event: Event) => this.emitSettings({...this.settings, showGuidedTour: (event.currentTarget as HTMLInputElement).checked})}
             />
-            <span class="checkbox-label">Show guided tour</span>
-            <span class="checkbox-description">A quick tour of the editor. Editing dismisses it.</span>
+            <span class="checkbox-label">${t("Show guided tour")}</span>
+            <span class="checkbox-description">${t("A quick tour of the editor. Editing dismisses it.")}</span>
           </label>
         </section>
 
-        <section class="setting-card" aria-label="Widget updates">
+        <section class="setting-card" aria-label=${t("Widget updates")}>
           <label class="checkbox-setting">
             <input type="checkbox" .checked=${this.settings.autoUpdatePackages}
               @change=${(event: Event) => this.emitSettings({...this.settings, autoUpdatePackages: (event.currentTarget as HTMLInputElement).checked})}
             />
-            <span class="checkbox-label">Automatically update installed widgets</span>
-            <span class="checkbox-description">Install minor and patch updates for published widgets.</span>
+            <span class="checkbox-label">${t("Automatically update installed widgets")}</span>
+            <span class="checkbox-description">${t("Install minor and patch updates for published widgets.")}</span>
           </label>
         </section>
 
-        <section class="setting-card" aria-label="Motion">
+        <section class="setting-card" aria-label=${t("Motion")}>
           <label class="checkbox-setting">
             <input
               type="checkbox"
               .checked=${this.settings.disableAnimations}
               @change=${this.changeDisableAnimations}
             />
-            <span class="checkbox-label">Disable animations and transitions</span>
-            <span class="checkbox-description">Make the editing interface respond instantly, including menus, panels, and selection indicators.</span>
+            <span class="checkbox-label">${t("Disable animations and transitions")}</span>
+            <span class="checkbox-description">${t("Make the editing interface respond instantly, including menus, panels, and selection indicators.")}</span>
           </label>
         </section>
 
-        <section class="setting-card" aria-label="Issues">
+        <section class="setting-card" aria-label=${t("Issues")}>
           <label class="checkbox-setting">
             <input type="checkbox" .checked=${!this.settings.proofreadingEnabledByDefault}
               @change=${(event: Event) => this.emitSettings({...this.settings, proofreadingEnabledByDefault: !(event.currentTarget as HTMLInputElement).checked})}
             />
-            <span class="checkbox-label">Disable checking for issues</span>
-            <span class="checkbox-description">Disable spelling, grammar, style, and accessibility checks.</span>
+            <span class="checkbox-label">${t("Disable checking for issues")}</span>
+            <span class="checkbox-description">${t("Disable spelling, grammar, style, and accessibility checks.")}</span>
           </label>
         </section>
         ${this.renderProofreadingDictionary()}
         <details class="command-category developer-settings">
-          <summary>Developer settings</summary>
-          <section class="setting-card" aria-label="Local packages">
+          <summary>${t("Developer settings")}</summary>
+          <section class="setting-card" aria-label=${t("Local packages")}>
             <label class="checkbox-setting">
               <input type="checkbox" .checked=${this.settings.autoReloadPackages}
                 @change=${(event: Event) => this.emitSettings({...this.settings, autoReloadPackages: (event.currentTarget as HTMLInputElement).checked})}
               />
-              <span class="checkbox-label">Auto-reload packages</span>
-              <span class="checkbox-description">Reload installed local packages when their files change.</span>
+              <span class="checkbox-label">${t("Auto-reload packages")}</span>
+              <span class="checkbox-description">${t("Reload installed local packages when their files change.")}</span>
             </label>
             <label class="checkbox-setting">
               <input type="checkbox" .checked=${this.settings.autosaveCloudOnBundleChange}
                 @change=${(event: Event) => this.emitSettings({...this.settings, autosaveCloudOnBundleChange: (event.currentTarget as HTMLInputElement).checked})}
               />
-              <span class="checkbox-label">Autosave cloud on bundle change</span>
-              <span class="checkbox-description">Advanced: When a bundle inside a package changes and a cloud-saved document is open, automatically save that document (use to debug on remote devices, e.g. mobile).</span>
+              <span class="checkbox-label">${t("Autosave cloud on bundle change")}</span>
+              <span class="checkbox-description">${t("Advanced: When a bundle inside a package changes and a cloud-saved document is open, automatically save that document (use to debug on remote devices, e.g. mobile).")}</span>
             </label>
           </section>
         </details>
 
         </section>
         <section id="settings-ai" role="tabpanel" aria-label="AI" class="settings-tab-panel" ?hidden=${this.tab !== "AI"}>
-        <section class="setting-card" aria-label="AI availability">
+        <section class="setting-card" aria-label=${t("AI availability")}>
           <label class="checkbox-setting">
             <input type="checkbox" .checked=${this.settings.disableAI}
               @change=${(event: Event) => this.emitSettings({...this.settings, disableAI: (event.currentTarget as HTMLInputElement).checked})}
             />
-            <span class="checkbox-label">Disable AI</span>
-            <span class="checkbox-description">Hide the AI bar and AI toolbox tab.</span>
+            <span class="checkbox-label">${t("Disable AI")}</span>
+            <span class="checkbox-description">${t("Hide the AI bar and AI toolbox tab.")}</span>
           </label>
           <label class="checkbox-setting">
             <input type="checkbox" .checked=${this.settings.allowAIPackageInstall}
               @change=${(event: Event) => this.emitSettings({...this.settings, allowAIPackageInstall: (event.currentTarget as HTMLInputElement).checked})}
             />
-            <span class="checkbox-label">Let AI install widget packages</span>
-            <span class="checkbox-description">The AI can add up to three packages from the widget catalog for a change. Rejecting the change removes them again.</span>
+            <span class="checkbox-label">${t("Let AI install widget packages")}</span>
+            <span class="checkbox-description">${t("The AI can add up to three packages from the widget catalog for a change. Rejecting the change removes them again.")}</span>
           </label>
         </section>
           <slot name="ai"></slot>
         </section>
-        <section id="settings-cloud" role="tabpanel" aria-label="Cloud" class="settings-tab-panel" ?hidden=${this.tab !== "Cloud"}>
+        <section id="settings-cloud" role="tabpanel" aria-label=${t("Cloud")} class="settings-tab-panel" ?hidden=${this.tab !== "Cloud"}>
           ${this.renderCloudSettings()}
         </section>
-        <section id="settings-commands" role="tabpanel" aria-label="Commands" class="settings-tab-panel" ?hidden=${this.tab !== "Commands"}>
-        <p class="shortcut-help">Select a shortcut, then press its replacement. Reserved system and browser shortcuts cannot be assigned.</p>
-        <section class="setting-card" aria-label="Keyboard layout">
-          <label class="setting-label" for="keyboard-layout">Keyboard layout</label>
+        <section id="settings-commands" role="tabpanel" aria-label=${t("Commands")} class="settings-tab-panel" ?hidden=${this.tab !== "Commands"}>
+        <p class="shortcut-help">${t("Select a shortcut, then press its replacement. Reserved system and browser shortcuts cannot be assigned.")}</p>
+        <section class="setting-card" aria-label=${t("Keyboard layout")}>
+          <label class="setting-label" for="keyboard-layout">${t("Keyboard layout")}</label>
           <select id="keyboard-layout" .value=${this.settings.keyboardLayout ?? "auto"}
             @change=${(event: Event) => this.emitSettings({...this.settings, keyboardLayout: (event.currentTarget as HTMLSelectElement).value as KeyboardLayoutPreference})}>
-            <option value="auto">Automatic</option>
-            <option value="qwerty">QWERTY</option>
-            <option value="qwertz">QWERTZ (German)</option>
-            <option value="azerty">AZERTY (French)</option>
-            <option value="awerty">ÄWERTY (Turkmen)</option>
-            <option value="querty">QÜERTY (Azerbaijani Latin)</option>
-            <option value="dvorak">Dvorak (US)</option>
-            <option value="colemak">Colemak</option>
-            <option value="workman">Workman</option>
+            <option value="auto">${t("Automatic")}</option>
+            <option value="qwerty">${t("QWERTY")}</option>
+            <option value="qwertz">${t("QWERTZ (German)")}</option>
+            <option value="azerty">${t("AZERTY (French)")}</option>
+            <option value="awerty">${t("ÄWERTY (Turkmen)")}</option>
+            <option value="querty">${t("QÜERTY (Azerbaijani Latin)")}</option>
+            <option value="dvorak">${t("Dvorak (US)")}</option>
+            <option value="colemak">${t("Colemak")}</option>
+            <option value="workman">${t("Workman")}</option>
           </select>
-          <p class="setting-description">Controls shortcut labels. Automatic uses your browser's keyboard layout when available, or guesses from your browser language.</p>
+          <p class="setting-description">${t("Controls shortcut labels. Automatic uses your browser's keyboard layout when available, or guesses from your browser language.")}</p>
         </section>
         ${sections.map(section => html`
-          <section class="command-section" aria-label=${`${section} commands`}>
+          <section class="command-section" aria-label=${t("{section} commands", {section: t(section)})}>
             ${this.renderCommands(section)}
           </section>
         `)}
         ${elementSections.map(section => html`
           <details class="command-category">
-            <summary>${section} commands</summary>
+            <summary>${section} ${t("commands")}</summary>
             ${this.renderCommands(section)}
           </details>
         `)}
@@ -1006,8 +1028,8 @@ export class SettingsPanel extends LitElement {
       </div>
       <dialog id="licenses-dialog" aria-labelledby="licenses-title">
         <header>
-          <h2 id="licenses-title">Licenses of components</h2>
-          <button class="licenses-close" type="button" aria-label="Close licenses" title="Close licenses"
+          <h2 id="licenses-title">${t("Licenses of components")}</h2>
+          <button class="licenses-close" type="button" aria-label=${t("Close licenses")} title=${t("Close licenses")}
             @click=${() => this.renderRoot.querySelector<HTMLDialogElement>("#licenses-dialog")?.close()}
           >${ribbonIcon("Reject")}</button>
         </header>

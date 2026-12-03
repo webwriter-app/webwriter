@@ -1,6 +1,7 @@
 import {discoverHostBackend, probeDevelopmentBackend} from "./backend-client"
 import {editorFrameOrigin} from "./frame-origins"
 import {liveLearnerURL} from "./page-routing"
+import {language, loadInterfaceTranslations, siteLanguageChangeEvent, syncLanguagePreference, t} from "./site-language"
 
 function showStartupError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error)
@@ -10,8 +11,11 @@ function showStartupError(error: unknown) {
   document.body.replaceChildren(alert)
 }
 
+function localizeEditorPage() { document.documentElement.lang = language() }
+
 export async function startEditorPage() {
   const current = new URL(location.href)
+  const translations = loadInterfaceTranslations()
   if(current.searchParams.has("liveSession")) {
     try {
       let serverUrl = current.searchParams.get("liveServer") ?? undefined
@@ -20,14 +24,22 @@ export async function startEditorPage() {
         const session = await discoverHostBackend(signal) ?? await probeDevelopmentBackend(signal)
         serverUrl = session?.collaborationUrl
       }
-      if(!serverUrl) throw new Error("Could not find the collaboration server for this learner link.")
-      location.replace(liveLearnerURL(current, editorFrameOrigin(), import.meta.env.BASE_URL, serverUrl).href)
+      if(!serverUrl) {
+        await translations
+        throw new Error(t("Could not find the collaboration server for this learner link."))
+      }
+      const learner = liveLearnerURL(current, editorFrameOrigin(), import.meta.env.BASE_URL, serverUrl)
+      learner.searchParams.set("lang", language())
+      location.replace(learner.href)
     }
     catch(error) {showStartupError(error)}
     return
   }
   try {
-    await import("./components/dom-editor")
+    localizeEditorPage()
+    window.addEventListener(siteLanguageChangeEvent, localizeEditorPage)
+    window.addEventListener("storage", syncLanguagePreference)
+    await Promise.all([import("./components/dom-editor"), translations])
     document.body.append(document.createElement("dom-editor"))
   }
   catch(error) {showStartupError(error)}

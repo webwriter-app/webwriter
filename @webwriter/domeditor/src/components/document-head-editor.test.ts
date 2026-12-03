@@ -4,6 +4,7 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import "@testing-library/jest-dom/vitest"
 import {AppRibbon} from "./ribbon"
 import {DocumentHeadEditor, DocumentHeadCombobox} from "./document-head-editor"
+import {setLanguage} from "../site-language"
 
 it("omits theme, generator and add-element affordances from compact document options", async () => {
   const editor = await mount("advanced", state({theme: "base", generator: WEBWRITER_GENERATOR,
@@ -75,23 +76,7 @@ afterEach(() => {
 })
 
 describe("document head form", () => {
-  it("anchors the theme listbox to its control without inline coordinates", async () => {
-    const picker = document.createElement("document-theme-picker") as HTMLElement & {updateComplete: Promise<unknown>}
-    document.body.append(picker)
-    await picker.updateComplete
-    picker.shadowRoot!.querySelector<HTMLButtonElement>(".control")!.click()
-    await picker.updateComplete
-
-    const listbox = picker.shadowRoot!.querySelector<HTMLElement>(".listbox")!
-    expect(listbox.style.left).toBe("")
-    expect(listbox.style.top).toBe("")
-
-    picker.shadowRoot!.querySelector<HTMLButtonElement>(".control")!.click()
-    await picker.updateComplete
-    expect(picker.shadowRoot!.querySelector(".listbox")).toBeNull()
-  })
-
-  it("uses editable language suggestions without offering authored themes", async () => {
+  it("uses editable language suggestions for common metadata", async () => {
     const editor = await mount("common", state({
       title: "Old",
       generator: WEBWRITER_GENERATOR,
@@ -117,7 +102,6 @@ describe("document head form", () => {
     languageInput.dispatchEvent(new InputEvent("input", {bubbles: true}))
     languageInput.dispatchEvent(new Event("change", {bubbles: true}))
 
-    expect(editor.shadowRoot!.querySelector("document-theme-picker")).toBeNull()
     expect(actions).toContainEqual({type: "setDocumentHeadField", field: "title", value: "New title"})
     expect(actions).toContainEqual({type: "setDocumentHeadField", field: "language", value: "x-klingon"})
     expect(editor.shadowRoot!.querySelector('input[name="description"]')).toBeNull()
@@ -496,4 +480,19 @@ it("displays the saved caption number format", async () => {
   config.figure.style = "upper-roman"
   const editor = await mount("advanced", state({captionEnumeration: config}))
   expect(editor.shadowRoot!.querySelector<HTMLSelectElement>('[aria-label="Figures number format"]')!.value).toBe("upper-roman")
+})
+
+it("updates editor labels when the interface language changes and preserves document metadata", async () => {
+  const editor = await mount("common", state({title: "Language", license: ""}))
+  const combo = () => editor.shadowRoot!.querySelector<DocumentHeadCombobox>("document-head-combobox[language-picker]")!
+  expect(combo().label).toBe("Language")
+  try {
+    setLanguage("de-DE", false)
+    await editor.updateComplete
+    expect(combo().label).toBe("Sprache")
+    expect(editor.shadowRoot!.querySelector<HTMLInputElement>('input[name="title"]')!.value).toBe("Language")
+  }
+  finally {
+    setLanguage("en-US", false)
+  }
 })

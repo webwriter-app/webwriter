@@ -5,10 +5,8 @@ import { isAbsolute, normalize, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {documentThemeSourcesId, loadDocumentThemeSources} from "./document-themes-plugin.mjs"
 
-const virtualId = "virtual:distribution-reader-sources"
-const resolvedVirtualId = `\0${virtualId}`
 const editingPreviewId = "virtual:live-example-editing"
-const actions = {insert: "installInsert"}
+const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 
 const blockedInputs = [
   /\/src\/components\/(?!media-capture\.ts$|media-source\.styles\.ts$)/,
@@ -37,10 +35,10 @@ function assertAllowedInputs(result, projectRoot, label) {
   }
 }
 
-function watchInputs(pluginContext, result, projectRoot) {
+function watchInputs(addWatchFile, result, projectRoot) {
   for (const input of Object.keys(result.metafile.inputs)) {
     const path = absoluteInput(input, projectRoot)
-    if (existsSync(path)) pluginContext.addWatchFile(path)
+    if (existsSync(path)) addWatchFile(path)
   }
 }
 
@@ -50,9 +48,20 @@ const readerBuildOptions = addWatchFile => ({
   // @webwriter/graphic ship both, and esbuild's own order would bundle the .ts
   // copy beside the .js one their package exports resolve to.
   resolveExtensions: [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"],
-  define: {"import.meta.env.MODE": '"reader"', "import.meta.env.BASE_URL": '"./"'},
+  define: {
+    "import.meta.env.MODE": '"reader"',
+    "import.meta.env.BASE_URL": '"./"',
+    "import.meta.glob": "undefined",
+  },
   tsconfigRaw: {compilerOptions: {experimentalDecorators: true, useDefineForClassFields: false}},
   plugins: [{name: "reader-raw-assets", setup(build) {
+    // The exported document supplies its own compact catalog at mount time.
+    build.onResolve({filter: /(?:^|\/)site-translations(?:\.ts)?$/}, () => ({
+      path: "site-translations", namespace: "reader-site-translations",
+    }))
+    build.onLoad({filter: /.*/, namespace: "reader-site-translations"}, () => ({
+      contents: "export function translationsFor() {}", loader: "js",
+    }))
     build.onResolve({filter: /^virtual:document-theme-sources$/}, () => ({
       path: documentThemeSourcesId, namespace: "reader-theme-sources",
     }))
@@ -117,39 +126,31 @@ async function bundleAction(name, exportName, actionEntry, projectRoot, addWatch
   return result
 }
 
-/** Build the reader and its independent action modules into self-contained iframe sources. */
-export function distributionReaderPlugin() {
-  const projectRoot = fileURLToPath(new URL("../", import.meta.url))
+/** Build the standalone permission reader and its optional insertion action. */
+export async function buildDistributionReaderSources(addWatchFile) {
   const coreEntry = resolve(projectRoot, "src/distribution-reader.ts")
   const actionEntry = resolve(projectRoot, "src/distribution-reader-actions.ts")
-  const previewEntry = resolve(projectRoot, "dev-server/live-example-editing.ts")
+  const [core, insert] = await Promise.all([
+    bundleEntry(coreEntry, projectRoot, "distributionReader", addWatchFile),
+    bundleAction("insert", "installInsert", actionEntry, projectRoot, addWatchFile),
+  ])
+  for(const result of [core, insert]) watchInputs(addWatchFile, result, projectRoot)
+  return {core: core.outputFiles[0].text, insert: insert.outputFiles[0].text}
+}
+
+export function distributionReaderPlugin() {
+  const previewEntry = resolve(projectRoot, "src/live-example-editing.ts")
   return {
     name: "distribution-reader-sources",
     resolveId(source) {
-      if (source === virtualId) return resolvedVirtualId
       if (source === editingPreviewId) return `\0${editingPreviewId}`
     },
     async load(source) {
-      if (source === `\0${editingPreviewId}`) {
-        const result = await bundleEntry(previewEntry, projectRoot, "__liveExampleEditing", file => this.addWatchFile(file))
-        watchInputs(this, result, projectRoot)
-        return `export default ${JSON.stringify(result.outputFiles[0].text)}`
-      }
-      if (source !== resolvedVirtualId) return
-
+      if (source !== `\0${editingPreviewId}`) return
       const addWatchFile = file => this.addWatchFile(file)
-      const coreResult = await bundleEntry(coreEntry, projectRoot, "distributionReader", addWatchFile)
-      watchInputs(this, coreResult, projectRoot)
-      const core = coreResult.outputFiles[0].text
-      const sources = { core }
-
-      for (const [name, exportName] of Object.entries(actions)) {
-        const result = await bundleAction(name, exportName, actionEntry, projectRoot, addWatchFile)
-        watchInputs(this, result, projectRoot)
-        sources[name] = result.outputFiles[0].text
-      }
-
-      return `export default ${JSON.stringify(sources)}`
+      const result = await bundleEntry(previewEntry, projectRoot, "__liveExampleEditing", addWatchFile)
+      watchInputs(addWatchFile, result, projectRoot)
+      return `export default ${JSON.stringify(result.outputFiles[0].text)}`
     },
   }
 }

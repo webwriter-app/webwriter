@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import {describe, expect, it} from "vitest"
+import {createHash} from "node:crypto"
+import {parse} from "es-module-lexer"
 import {appendSerializedAssets} from "./serialization"
+import layoutRuntime from "virtual:layout-runtime-bundles"
 import type {WebWriterPackage} from "./packages"
 import {writeDistributionConfig} from "./distribution-dom"
 import {emptyDistributionConfig} from "./distribution.js"
@@ -29,12 +32,37 @@ describe("distribution export", () => {
     expect(root.querySelector('[src="/unused.js"], [href="/unused.css"]')).toBeNull()
   })
 
-  it("emits the optional insert action once when insert permission is present", () => {
+  it("links a signed core and supplies the signed insert bundle only when permitted", () => {
     const root = setup(["insert"])
+    appendSerializedAssets(root, [])
     appendSerializedAssets(root, [])
     const runtime = root.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
     expect(root.querySelectorAll("#webwriter-distribution-reader")).toHaveLength(1)
-    expect(runtime.textContent?.match(/Reader palette/g)).toHaveLength(1)
+    expect(runtime.type).toBe("module")
+    expect(runtime.src).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@webwriter\/runtime@\d+\.\d+\.\d+\/dist\/distribution-reader\.js$/)
+    expect(runtime.integrity).toBe(`sha384-${createHash("sha384").update(layoutRuntime.assets["distribution-reader"].source).digest("base64")}`)
+    expect(runtime.crossOrigin).toBe("anonymous")
+    expect(runtime.getAttribute("referrerpolicy")).toBe("no-referrer")
+    expect(runtime.textContent).toBe("")
+    expect(runtime.dataset.webwriterInsertSrc).toBe(runtime.src.replace("distribution-reader.js", "distribution-insert.js"))
+    expect(runtime.dataset.webwriterInsertIntegrity).toMatch(/^sha384-/)
+    expect(root.querySelector('script[src$="distribution-insert.js"]')).toBeNull()
+    const edit = setup(["edit"])
+    appendSerializedAssets(edit, [])
+    const editRuntime = edit.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
+    expect(editRuntime.src).toBe(runtime.src)
+    expect(editRuntime.hasAttribute("data-webwriter-insert-src")).toBe(false)
+  })
+
+  it.each([false, true])("embeds a self-contained offline reader with insert=%s", async insert => {
+    const root = setup(insert ? ["edit", "insert"] : ["edit"])
+    appendSerializedAssets(root, [], null, {inlineLayoutRuntime: true})
+    const script = root.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
+    expect(script.hasAttribute("src")).toBe(false)
+    expect(script.hasAttribute("data-webwriter-insert-src")).toBe(false)
+    expect(script.textContent?.includes("var distributionReader=")).toBe(true)
+    expect(script.textContent?.match(/var distributionAction=/g)?.length ?? 0).toBe(insert ? 1 : 0)
+    expect((await parse(script.textContent!))[0]).toHaveLength(0)
   })
 
   it("includes resources for inserted and authored widgets, but omits unused template widget resources", () => {
@@ -72,20 +100,23 @@ describe("distribution export", () => {
     expect(root.querySelector('script[src="/unused.js"]')).toBeNull()
     expect(root.querySelector('link[href="/unused.css"]')).toBeNull()
   })
-  it("bundles widget editing declarations for authored and insertable widgets with the shared engine", () => {
+  it("serializes widget editing declarations as data for the shared engine", () => {
     const root = setup(["edit"], [], [], '<x-authored></x-authored>')
     const resources = pkg([{tagName: "x-authored", scriptUrl: "/authored.js", styleUrl: "/authored.css"}])
     resources.members[0].editingConfig = {content: "p*", inline: false}
     appendSerializedAssets(root, [resources])
-    const script = root.querySelector("#webwriter-distribution-reader")!.textContent!
-    expect(script).toContain('widgets:[{"tagName":"x-authored","editingConfig":{"content":"p*","inline":false}}]')
+    const script = root.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
+    expect(JSON.parse(script.dataset.webwriterWidgets!)).toEqual([{tagName: "x-authored", editingConfig: {content: "p*", inline: false}}])
   })
 
-  it("uses one shared canvas viewer when reader editing is enabled", () => {
+  it.each([false, true])("uses one shared canvas viewer when reader editing is enabled (offline=%s)", inlineLayoutRuntime => {
     const root = setup(["move", "delete"])
     root.body.className = "ww-canvas"
-    appendSerializedAssets(root, [])
-    expect(root.querySelector("#webwriter-distribution-reader")).not.toBeNull()
+    appendSerializedAssets(root, [], null, {inlineLayoutRuntime})
+    const script = root.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
+    expect(script.textContent?.includes("function loadCanvasSnapdom()")).toBe(inlineLayoutRuntime)
+    expect(script.hasAttribute("data-webwriter-snapshot-src")).toBe(!inlineLayoutRuntime)
+    expect(Boolean(root.querySelector("#webwriter-canvas-fallback"))).toBe(!inlineLayoutRuntime)
     expect(root.querySelector("#webwriter-layout-print")).not.toBeNull()
     expect(root.querySelector("#webwriter-canvas-viewer")).toBeNull()
   })

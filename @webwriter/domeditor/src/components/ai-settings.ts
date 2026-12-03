@@ -24,6 +24,7 @@ import {ribbonIcon} from "../ribbon-icons"
 import {unsafeSVG} from "lit/directives/unsafe-svg.js"
 import openAILogo from "@tabler/icons/outline/brand-openai.svg?raw"
 import {siClaude, siDeepseek, siGooglegemini, siMistralai, siOllama, siOpenrouter} from "simple-icons"
+import {t, SiteLanguageController} from "../site-language"
 
 // Tabler has only OpenAI's mark; simple-icons (CC0) supplies the others.
 // Neither has xAI's mark, so xAI shares the generic AI icon with custom endpoints.
@@ -50,6 +51,7 @@ const isAbortError = (error: unknown) => error instanceof DOMException && error.
   || Boolean(error && typeof error === "object" && (error as {name?: unknown}).name === "AbortError")
 
 export class AISettingsDialog extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     open: {type: Boolean, reflect: true},
     embedded: {type: Boolean, reflect: true},
@@ -891,7 +893,7 @@ export class AISettingsDialog extends LitElement {
         class="model-default"
         type="button"
         aria-label=${isDefault ? `${model} is the default model` : `Set ${model} as default model`}
-        title=${isDefault ? "Default model" : "Set as default model"}
+        title=${isDefault ? t("Default model") : t("Set as default model")}
         aria-pressed=${isDefault}
         ?disabled=${this.loading || readOnly}
         @click=${(event: MouseEvent) => {
@@ -902,16 +904,16 @@ export class AISettingsDialog extends LitElement {
       ><span class="model-default-icon" aria-hidden="true">${ribbonIcon("Star")}</span></button>
     `
     const remove = this.draft && !readOnly && !this.hostedPreset(this.draft) ? html`
-      <button class="model-remove" type="button" aria-label=${`Remove ${model}`} title="Remove model"
+      <button class="model-remove" type="button" aria-label=${t("Remove {label}", {label: model})} title=${t("Remove model")}
         ?disabled=${this.loading} @click=${() => this.removeModel(model)}
       ><span class="model-default-icon" aria-hidden="true">${ribbonIcon("Reject")}</span></button>` : nothing
     const effort = readOnly ? nothing : html`
-      <select class="model-effort" aria-label=${`Default effort for ${model}`} title="Default effort"
+      <select class="model-effort" aria-label=${t("Default effort for {model}", {model})} title=${t("Default effort")}
         .value=${live(aiModelEffort(this.draft!, model))} ?disabled=${this.loading}
         @change=${(event: Event) => this.setModelEffort(model, (event.currentTarget as HTMLSelectElement).value as AIEffort)}>
-        <option value="low">Low effort</option>
-        <option value="medium">Medium effort</option>
-        <option value="high">High effort</option>
+        <option value="low">${t("Low effort")}</option>
+        <option value="medium">${t("Medium effort")}</option>
+        <option value="high">${t("High effort")}</option>
       </select>`
     const cardHeader = html`
       <span class="model-card-summary">
@@ -1171,11 +1173,11 @@ export class AISettingsDialog extends LitElement {
 
   private renderEndpointField() {
     return html`<label>
-      OpenAI-compatible base URL
+      ${t("OpenAI-compatible base URL")}
       <input required inputmode="url" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="endpoint-hint"
         ?disabled=${this.loading} .value=${this.draft!.baseUrl}
         @input=${this.updateBaseUrl} @change=${this.scheduleAutoFetchModels}>
-      <span class="hint" id="endpoint-hint">The editor calls <code>/models</code> and <code>/chat/completions</code> on this endpoint directly from this browser.${
+      <span class="hint" id="endpoint-hint">${t("The editor calls")} <code>/models</code> and <code>/chat/completions</code> ${t("on this endpoint directly from this browser.")}${
         this.draft!.preset === "ollama" ? this.ollamaHint() : nothing}</span>
     </label>`
   }
@@ -1185,8 +1187,8 @@ export class AISettingsDialog extends LitElement {
     // origin has to be listed in OLLAMA_ORIGINS when Ollama starts.
     const {origin, hostname} = globalThis.location
     return ["localhost", "127.0.0.1", "[::1]"].includes(hostname)
-      ? html` Ollama accepts requests from this local page by default.`
-      : html` Start Ollama with <code>OLLAMA_ORIGINS=${origin}</code> so it accepts requests from this site.`
+      ? html` ${t("Ollama accepts requests from this local page by default.")}`
+      : html` ${t("Start Ollama with")} <code>OLLAMA_ORIGINS=${origin}</code> ${t("so it accepts requests from this site.")}`
   }
 
   private keyStorageHint() {
@@ -1205,29 +1207,29 @@ export class AISettingsDialog extends LitElement {
     const host = this.store?.backendHost || "your cloud service"
     return html`
       <div class="managed-provider">
-        <p class="hint">Provided by ${host}. The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.</p>
+        <p class="hint">${t("Provided by")} ${host}${t(". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.")}</p>
         ${this.store?.credentialStatus(draft) === "missing"
-          ? html`<p class="feedback error" role="status">${host} cannot run this provider right now. Choose another provider, or try again later.</p>`
+          ? html`<p class="feedback error" role="status">${host} ${t("cannot run this provider right now. Choose another provider, or try again later.")}</p>`
           : nothing}
         <section class="models-section" aria-labelledby="models-title">
           <div class="models-header">
-            <span id="models-title">Models</span>
-            <button class="models-refresh" type="button" aria-label="Refresh models"
-              title=${this.loading ? "Loading models…" : "Refresh models"}
+            <span id="models-title">${t("Models")}</span>
+            <button class="models-refresh" type="button" aria-label=${t("Refresh models")}
+              title=${this.loading ? t("Loading models…") : t("Refresh models")}
               ?disabled=${this.loading || !this.canFetchModels()} ?data-loading=${this.loading}
               @click=${this.fetchModels}
             ><span class="models-refresh-icon" aria-hidden="true">${ribbonIcon("Refresh")}</span></button>
           </div>
           ${draft.models.length ? html`
-            <div class="model-list" role="list" aria-label="Available models">
+            <div class="model-list" role="list" aria-label=${t("Available models")}>
               ${draft.models.map(model => this.renderModelCard(model))}
             </div>
-          ` : html`<p class="model-empty">The cloud service lists no models for this provider.</p>`}
+          ` : html`<p class="model-empty">${t("The cloud service lists no models for this provider.")}</p>`}
         </section>
         ${this.error ? html`<p class="feedback error" role="alert">${this.error}</p>` : nothing}
         ${this.notice ? html`<p class="feedback notice" role="status">${this.notice}</p>` : nothing}
         ${this.embedded ? nothing : html`<div class="actions">
-          <button class="dialog-button" type="button" @click=${this.close}>Close</button>
+          <button class="dialog-button" type="button" @click=${this.close}>${t("Close")}</button>
         </div>`}
       </div>
     `
@@ -1245,16 +1247,16 @@ export class AISettingsDialog extends LitElement {
     return html`
             <form @submit=${this.save}>
               <label>
-                Name
+                ${t("Name")}
                 <input required .value=${this.draft.name} @input=${(event: Event) => this.updateDraft("name", (event.currentTarget as HTMLInputElement).value)}>
               </label>
               ${hosted ? nothing : this.renderEndpointField()}
 
               ${this.draft.auth !== "none" ? html`
                 <fieldset class="credential-panel">
-                  <legend>API key</legend>
+                  <legend>${t("API key")}</legend>
                   <span class="credential-status" id="credential-status">${this.credentialText()}</span>
-                  <label for="api-key">${existing ? "Replace API key (leave blank to keep it)" : "API key"}</label>
+                  <label for="api-key">${existing ? t("Replace API key (leave blank to keep it)") : t("API key")}</label>
                   <div class="secret-field">
                     <input
                       id="api-key"
@@ -1270,11 +1272,11 @@ export class AISettingsDialog extends LitElement {
                     >
                     <button class="secret-toggle" type="button" aria-pressed=${this.keyVisible}
                       ?disabled=${this.loading}
-                      @click=${() => { this.keyVisible = !this.keyVisible }}>${this.keyVisible ? "Hide" : "Show"}</button>
+                      @click=${() => { this.keyVisible = !this.keyVisible }}>${this.keyVisible ? t("Hide") : t("Show")}</button>
                   </div>
-                  ${keyUrl ? html`<a class="key-link" href=${keyUrl} target="_blank" rel="noopener noreferrer">Get an API key from ${AI_PROVIDER_PRESETS[this.draft.preset].name}</a>` : nothing}
+                  ${keyUrl ? html`<a class="key-link" href=${keyUrl} target="_blank" rel="noopener noreferrer">${t("Get an API key from")} ${AI_PROVIDER_PRESETS[this.draft.preset].name}</a>` : nothing}
                   <fieldset class="key-storage" aria-describedby="key-storage-hint">
-                    <legend>Key storage</legend>
+                    <legend>${t("Key storage")}</legend>
                     ${([["device", "Save in this browser"], ["encrypted", "Encrypted with a passphrase"], ["memory", "None"]] as const).map(([mode, label]) => html`
                       <label class="choice">
                         <input type="radio" name="key-storage" value=${mode} .checked=${live(this.draft!.keyMode === mode)}
@@ -1285,7 +1287,7 @@ export class AISettingsDialog extends LitElement {
                   </fieldset>
                   ${this.draft.keyMode === "encrypted" || encryptedStored ? html`
                     <label>
-                      ${encryptedStored && !this.apiKey ? "Unlock passphrase" : "Encryption passphrase"}
+                      ${encryptedStored && !this.apiKey ? t("Unlock passphrase") : t("Encryption passphrase")}
                       <input
                         type="password"
                         minlength="8"
@@ -1295,7 +1297,7 @@ export class AISettingsDialog extends LitElement {
                       >
                     </label>
                     ${encryptedStored ? html`
-                      <button class="dialog-button" type="button" ?disabled=${this.loading || !this.passphrase} @click=${this.unlock}>Unlock existing key</button>
+                      <button class="dialog-button" type="button" ?disabled=${this.loading || !this.passphrase} @click=${this.unlock}>${t("Unlock existing key")}</button>
                     ` : nothing}
                   ` : nothing}
                 </fieldset>
@@ -1303,26 +1305,26 @@ export class AISettingsDialog extends LitElement {
 
               <section class="models-section" aria-labelledby="models-title">
                 <div class="models-header">
-                  <span id="models-title">Models</span>
+                  <span id="models-title">${t("Models")}</span>
                   <button
                     class="models-refresh"
                     type="button"
-                    aria-label="Refresh models"
-                    title=${this.loading ? "Loading models…" : "Refresh models"}
+                    aria-label=${t("Refresh models")}
+                    title=${this.loading ? t("Loading models…") : t("Refresh models")}
                     ?disabled=${this.loading || !modelFetchReady}
                     ?data-loading=${this.loading}
                     @click=${this.fetchModels}
                   ><span class="models-refresh-icon" aria-hidden="true">${ribbonIcon("Refresh")}</span></button>
                 </div>
                 ${this.draft.models.length ? html`
-                  <div class="model-list" role="list" aria-label="Available models">
+                  <div class="model-list" role="list" aria-label=${t("Available models")}>
                     ${this.draft.models.map(model => this.renderModelCard(model))}
                   </div>
                 ` : html`<p class="model-empty">${hosted
-                  ? "Enter your API key to load the models available to you."
-                  : "Load the models from the endpoint, or add model IDs below."}</p>`}
+                  ? t("Enter your API key to load the models available to you.")
+                  : t("Load the models from the endpoint, or add model IDs below.")}</p>`}
                 ${hosted ? nothing : html`
-                  <label for="model-entry">Add a model ID</label>
+                  <label for="model-entry">${t("Add a model ID")}</label>
                   <div class="model-entry">
                     <input id="model-entry" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
                       enterkeyhint="done" .value=${this.modelEntry} ?disabled=${this.loading}
@@ -1334,25 +1336,25 @@ export class AISettingsDialog extends LitElement {
                         this.addModel()
                       }}>
                     <button class="dialog-button" type="button" ?disabled=${this.loading || !this.modelEntry.trim()}
-                      @click=${() => this.addModel()}>Add</button>
+                      @click=${() => this.addModel()}>${t("Add")}</button>
                   </div>`}
               </section>
 
               <details class="advanced-options">
-                <summary>Advanced options</summary>
+                <summary>${t("Advanced options")}</summary>
                 <div class="advanced-options-content">
                   ${hosted ? this.renderEndpointField() : nothing}
                   <label>
-                    Authentication
+                    ${t("Authentication")}
                     <select ?disabled=${this.loading} .value=${this.draft.auth} @change=${this.updateAuth}>
-                      <option value="bearer">Bearer API key</option>
-                      <option value="api-key">api-key header</option>
-                      <option value="x-api-key">x-api-key header</option>
-                      <option value="none">No authentication</option>
+                      <option value="bearer">${t("Bearer API key")}</option>
+                      <option value="api-key">${t("api-key header")}</option>
+                      <option value="x-api-key">${t("x-api-key header")}</option>
+                      <option value="none">${t("No authentication")}</option>
                     </select>
                   </label>
                   <label>
-                    Additional model instructions (optional)
+                    ${t("Additional model instructions (optional)")}
                     <textarea ?disabled=${this.loading} .value=${this.draft.customInstructions ?? ""} @input=${(event: Event) => this.updateDraft("customInstructions", (event.currentTarget as HTMLTextAreaElement).value)}></textarea>
                   </label>
                 </div>
@@ -1363,11 +1365,11 @@ export class AISettingsDialog extends LitElement {
               <div class="actions">
                 ${existing ? html`
                   <button class="dialog-button danger" type="button" ?disabled=${this.loading} @click=${this.removeProvider}>
-                    ${this.pendingDelete ? "Confirm delete" : "Delete provider"}
+                    ${this.pendingDelete ? t("Confirm delete") : t("Delete provider")}
                   </button>
                 ` : nothing}
-                <button class="dialog-button" type="button" @click=${this.embedded ? this.cancelProviderDraft : this.close}>Cancel</button>
-                <button class="dialog-button primary" type="submit" ?disabled=${this.loading}>${this.loading ? "Saving…" : "Save provider"}</button>
+                <button class="dialog-button" type="button" @click=${this.embedded ? this.cancelProviderDraft : this.close}>${t("Cancel")}</button>
+                <button class="dialog-button primary" type="submit" ?disabled=${this.loading}>${this.loading ? t("Saving…") : t("Save provider")}</button>
               </div>
             </form>
     `
@@ -1377,20 +1379,20 @@ export class AISettingsDialog extends LitElement {
     return html`<div class="presets">${AI_PROVIDER_PRESET_CHOICES.map(preset => html`
       <button class="preset-button" type="button" ?disabled=${this.loading}
         aria-pressed=${this.embedded && (this.addingProvider || !this.store?.providers.length) && this.draft?.preset === preset ? "true" : "false"}
-        @click=${() => this.startProvider(preset)}>${providerLogo(preset)}<span>${preset === "custom" ? "Custom" : AI_PROVIDER_PRESETS[preset].name}</span></button>`)}</div>`
+        @click=${() => this.startProvider(preset)}>${providerLogo(preset)}<span>${preset === "custom" ? t("Custom provider") : AI_PROVIDER_PRESETS[preset].name}</span></button>`)}</div>`
   }
 
   private renderProviderCards() {
     const providers = this.store?.providers ?? []
     return html`<section class="provider-cards" aria-labelledby="ai-settings-title">
-      <h2 id="ai-settings-title">AI providers</h2>
-      <p class="hint provider-intro">Use your own API key. The editor sends AI requests straight from this browser to the provider; documents and widgets cannot read your key.${
+      <h2 id="ai-settings-title">${t("AI providers")}</h2>
+      <p class="hint provider-intro">${t("Use your own API key. The editor sends AI requests straight from this browser to the provider; documents and widgets cannot read your key.")}${
         providers.some(provider => provider.managed) ? ` Providers from ${this.store?.backendHost || "your cloud service"} run on the service's key instead.` : ""}</p>
       <div>
-        <div class="providers" aria-label="Configured providers">
+        <div class="providers" aria-label=${t("Configured providers")}>
           ${repeat(providers.filter(provider => !(this.loading && provider.id === this.draft?.id)), provider => provider.id, provider => html`
             <div class="provider-row" ?data-active=${this.store?.activeProviderId === provider.id}>
-            <input type="radio" class="provider-radio" name="active-ai-provider" aria-label=${`Use ${provider.name}`}
+            <input type="radio" class="provider-radio" name="active-ai-provider" aria-label=${t("Use {provider}", {provider: provider.name})}
               .checked=${live(this.store?.activeProviderId === provider.id)} ?disabled=${this.loading}
               @change=${() => this.activateProvider(provider.id)}>
             <details class="provider-card"
@@ -1405,8 +1407,8 @@ export class AISettingsDialog extends LitElement {
               <summary class="provider-card-header">
                 ${providerLogo(provider.preset)}
                 <span class="provider-card-name">${provider.name}</span>
-                ${provider.managed ? html`<span class="provider-badge managed">Cloud service</span>` : nothing}
-                ${this.store?.activeProviderId === provider.id ? html`<span class="provider-badge">In use</span>` : nothing}
+                ${provider.managed ? html`<span class="provider-badge managed">${t("Cloud service")}</span>` : nothing}
+                ${this.store?.activeProviderId === provider.id ? html`<span class="provider-badge">${t("In use")}</span>` : nothing}
               </summary>
               <ai-settings-dialog embedded .providerId=${provider.id} .store=${this.store}
                 .open=${this.open && this.expandedProviders.has(provider.id)}></ai-settings-dialog>
@@ -1414,10 +1416,10 @@ export class AISettingsDialog extends LitElement {
             </div>
           `)}
         </div>
-        <h3>Add an AI provider</h3>
+        <h3>${t("Add an AI provider")}</h3>
         ${this.renderPresetButtons()}
         ${this.addingProvider || !providers.length ? html`<div class="content new-provider-card">
-          <header class="content-header"><h2>Add ${this.draft?.name}</h2></header>${this.renderProviderForm()}
+          <header class="content-header"><h2>${t("Add")} ${this.draft?.name}</h2></header>${this.renderProviderForm()}
         </div>` : nothing}
         ${!this.addingProvider && providers.length && this.error ? html`<p class="feedback error" role="alert">${this.error}</p>` : nothing}
         ${!this.addingProvider && providers.length && this.notice ? html`<p class="feedback notice" role="status">${this.notice}</p>` : nothing}
@@ -1433,8 +1435,8 @@ export class AISettingsDialog extends LitElement {
     const content = html`
         <section class="dialog" tabindex="-1" @click=${(event: Event) => event.stopPropagation()}>
           <aside class="sidebar">
-            <h2 id="ai-settings-title">AI providers</h2>
-            <div class="providers" aria-label="Configured providers">
+            <h2 id="ai-settings-title">${t("AI providers")}</h2>
+            <div class="providers" aria-label=${t("Configured providers")}>
               ${providers.length ? providers.map(provider => html`
                 <button
                   type="button"
@@ -1442,15 +1444,15 @@ export class AISettingsDialog extends LitElement {
                   ?disabled=${this.loading}
                   @click=${() => this.selectProvider(provider.id)}
                 >${this.embedded ? html`<span class="provider-icon" aria-hidden="true">${ribbonIcon("AI")}</span>` : nothing}${provider.name}</button>
-              `) : html`<p class="hint">No providers configured yet.</p>`}
+              `) : html`<p class="hint">${t("No providers configured yet.")}</p>`}
             </div>
-            <h3>Add provider</h3>
+            <h3>${t("Add provider")}</h3>
             ${this.renderPresetButtons()}
           </aside>
           <main class="content">
             <header class="content-header">
               <h2>${this.draft.managed ? this.draft.name : existing ? `Edit ${this.draft.name}` : `Add ${this.draft.name}`}</h2>
-              ${this.embedded ? nothing : html`<button class="close" type="button" aria-label="Close AI settings" title="Close AI settings" @click=${this.close}>${ribbonIcon("Reject")}</button>`}
+              ${this.embedded ? nothing : html`<button class="close" type="button" aria-label=${t("Close AI settings")} title=${t("Close AI settings")} @click=${this.close}>${ribbonIcon("Reject")}</button>`}
             </header>
             ${this.renderProviderForm()}
           </main>

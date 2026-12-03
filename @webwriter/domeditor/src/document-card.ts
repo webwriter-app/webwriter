@@ -17,7 +17,7 @@
 //   <meta property="og:image:width" content="…">       properties, the lead picture first
 //   <meta property="og:image:height" content="…">
 //   <meta property="og:image:alt" content="…">
-//   <meta property="schema:thumbnailUrl" content="data:image/svg+xml,…">
+//   <meta property="schema:thumbnailUrl" content="data:image/…">
 //                                                     schema.org: the miniature, the
 //                                                     document's layout drawn 327 px wide
 //
@@ -37,9 +37,12 @@ export const heroMaxSide = 640
 // --- Reading -------------------------------------------------------------------------------
 
 const decodeEntities = (value: string) => value
-  .replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-  .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-  .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+  .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&#(?:(\d+)|x([0-9a-f]+));/gi, (_, decimal: string | undefined, hexadecimal: string | undefined) => {
+    const code = hexadecimal ? Number.parseInt(hexadecimal, 16) : Number(decimal)
+    if(code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD"
+    return String.fromCodePoint(code)
+  })
   .replace(/&amp;/g, "&")
 
 /** The attributes of one start tag, names lowercased, values decoded. */
@@ -197,7 +200,7 @@ const C = {
 const FONT = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
 const MONO = "ui-monospace, Menlo, Consolas, monospace"
 
-const xml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+const xml = (text: string) => escapeAttribute(text).replace(/'/g, "&#39;")
 const n = (value: number) => Number(value.toFixed(1))
 const clean = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim()
 
@@ -556,11 +559,30 @@ export async function documentHeroes(doc: Document) {
   return Promise.all(documentPictures(doc).map(hero))
 }
 
-/** A saved document with its card written into its head, from the live document it was saved from. Never fails: the source is kept as it was if anything goes wrong. */
-export async function withDocumentCard(html: string, doc: Document) {
+const thumbnailCaptureTimeout = 5_000
+
+async function capturedThumbnail(capture: (signal: AbortSignal) => Promise<string | undefined>) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => resolve(undefined), thumbnailCaptureTimeout)
+  })
   try {
-    const heroes = await documentHeroes(doc)
-    return writeDocumentCard(html, {heroes, miniature: svgDataURL(documentMiniature(doc))})
+    const image = await Promise.race([capture(controller.signal), timeout])
+    if(image && /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(image)) return image
+  }
+  catch { /* The SVG drawing remains available when the capture fails. */ }
+  finally {
+    clearTimeout(timer)
+    controller.abort()
+  }
+}
+
+/** Write the card from the document being saved, falling back to SVG when capture is unavailable. */
+export async function withDocumentCard(html: string, doc: Document, capture?: (signal: AbortSignal) => Promise<string | undefined>) {
+  try {
+    const [heroes, miniature] = await Promise.all([documentHeroes(doc), capture && capturedThumbnail(capture)])
+    return writeDocumentCard(html, {heroes, miniature: miniature ?? svgDataURL(documentMiniature(doc))})
   }
   catch(error) {
     console.warn("The document's card could not be written.", error)

@@ -1,3 +1,5 @@
+import {compileVue} from "../docs/widgets/examples/vue/compile.mjs"
+
 const runtimes = {
   widget: () => import("virtual:live-example-runtime/widget"),
   lit: () => import("virtual:live-example-runtime/lit"),
@@ -39,28 +41,12 @@ async function loadCompiler(language) {
     })).code
   }
   if(language === "vue") {
-    const {parse, compileScript, compileStyle, compileTemplate} = await import("@vue/compiler-sfc/dist/compiler-sfc.esm-browser.js")
+    const compiler = await import("@vue/compiler-sfc/dist/compiler-sfc.esm-browser.js")
     return (source, registration) => {
-      const filename = "Widget.vue"
-      const id = "live-widget"
-      const {descriptor, errors} = parse(source, {filename})
-      if(errors.length) throw errors[0]
-      let component
-      if(descriptor.script || descriptor.scriptSetup) {
-        component = compileScript(descriptor, {id, inlineTemplate: true, customElement: true, genDefaultAs: "LiveWidget"}).content
-      } else {
-        const template = compileTemplate({source: descriptor.template.content, filename, id})
-        if(template.errors.length) throw template.errors[0]
-        component = `${template.code}\nconst LiveWidget = {render}`
-      }
-      const styles = descriptor.styles.map(style => {
-        const result = compileStyle({source: style.content, filename, id})
-        if(result.errors.length) throw result.errors[0]
-        return result.code
-      })
+      const code = compileVue(compiler, source, "Widget.vue", {id: "live-widget", component: "LiveWidget", module: false})
       const register = registration?.replace(/\bimport\s+(\w+)\s+from\s+["'][^"']+\.vue["'];?/, "const $1 = LiveWidget;")
       if(!register || register === registration) throw new Error("A Vue example needs a registration module that imports its component.")
-      return `${component}\nLiveWidget.styles = ${JSON.stringify(styles)}\n${register}`
+      return `${code}\n${register}`
     }
   }
   if(language === "svelte") {

@@ -1,8 +1,24 @@
-import {sanitizePackageSnippet, type PackageMember, type WebWriterPackage} from "./packages"
+import {localizedText, sanitizePackageSnippet, type PackageMember, type WebWriterPackage} from "./packages"
 import {defaultDocumentTheme} from "./document-themes"
 import {packageKeywordPresentations, type PackageKeywordPresentation} from "./package-keywords"
+import {languageDirection, supportedLanguage} from "./site-locales"
 
 export type GalleryWidget = {pkg: WebWriterPackage, member: PackageMember}
+
+/** Use the publisher's localized metadata already present in the registry result. */
+export function galleryPackageLabels(pkg: WebWriterPackage, locale: string): WebWriterPackage {
+  const config = pkg.editingConfig?.["."]
+  return {
+    ...pkg,
+    label: localizedText(config?.label, locale) ?? pkg.label,
+    description: localizedText(config?.description, locale) ?? pkg.manifest?.description ?? pkg.description,
+    members: pkg.members.map(member => ({
+      ...member,
+      label: localizedText(member.editingConfig?.label, locale) ?? member.label,
+      description: localizedText(member.editingConfig?.description, locale) ?? member.description,
+    })),
+  }
+}
 
 type GalleryTagFilter = Pick<PackageKeywordPresentation, "kind" | "label" | "icon"> & {keyword: string, packages: Set<string>}
 
@@ -30,12 +46,15 @@ export function galleryTagFilters(packages: WebWriterPackage[]) {
 /** One searchable card per published WebWriter package. */
 export function galleryPackages(packages: WebWriterPackage[], query = "", language = ""): WebWriterPackage[] {
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-  const languageKeyword = language && `widget-lang-${language.toLowerCase()}`
+  const languagePrefix = "widget-lang-"
+  const locale = language.toLowerCase()
   return packages.filter(pkg => {
     if(pkg.deprecated || !pkg.name.startsWith("@webwriter/")) return false
-    if(languageKeyword && !pkg.keywords.some(keyword => {
+    if(locale && !pkg.keywords.some(keyword => {
       const normalized = keyword.toLowerCase()
-      return normalized === languageKeyword || normalized.startsWith(languageKeyword + "-")
+      if(!normalized.startsWith(languagePrefix)) return false
+      const tag = normalized.slice(languagePrefix.length)
+      return tag !== "" && (tag === locale || tag.startsWith(locale + "-") || locale.startsWith(tag + "-"))
     })) return false
     const text = [pkg.name, pkg.label, pkg.description, ...pkg.keywords,
       ...pkg.members.flatMap(member => [member.label, member.description, member.tagName])].join(" ").toLocaleLowerCase()
@@ -58,10 +77,12 @@ export function galleryExample(html: string, {pkg, member}: GalleryWidget): stri
 }
 
 /** Detached demo content, with ordinary learner interaction and no editing mode. */
-export function galleryDocument(html: string, title: string): Document {
+export function galleryDocument(html: string, title: string, locale = document.documentElement.lang || "en"): Document {
   const source = new DOMParser().parseFromString(sanitizePackageSnippet(html), "text/html")
   source.title = title
-  source.documentElement.lang = document.documentElement.lang || "en"
+  source.documentElement.lang = locale
+  const supported = supportedLanguage(locale)
+  if(supported) source.documentElement.dir = languageDirection(supported)
   source.querySelectorAll("[contenteditable]").forEach(element => element.removeAttribute("contenteditable"))
   source.body.contentEditable = "false"
   source.designMode = "off"

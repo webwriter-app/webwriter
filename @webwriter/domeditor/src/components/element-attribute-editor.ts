@@ -13,6 +13,7 @@ import {
   type ElementAttributeOption,
   type ElementAttributeState,
 } from "../element-attributes"
+import {t, SiteLanguageController} from "../site-language"
 
 type AttributeChangeDetail = {
   path: number[] | null
@@ -51,6 +52,7 @@ const numericAttributeValue = (name: string, value: string): string | null | und
 
 /** A schema-free attribute editor for the currently selected authored element. */
 export class ElementAttributeEditor extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     state: {attribute: false},
     disabled: {type: Boolean, reflect: true},
@@ -350,9 +352,9 @@ export class ElementAttributeEditor extends LitElement {
 
   private renderFieldLabel(option: ElementAttributeOption, state: ElementAttributeState) {
     const editable = elementAttributeEditability(option.name, state.localName, state.namespaceURI).editable
-    return html`<span class="field-label"><span id=${`attribute-label-${option.name}`}>${option.label}</span>
+    return html`<span class="field-label"><span id=${`attribute-label-${option.name}`}>${t(option.label)}</span>
       <button type="button" class="field-clear" style=${Object.hasOwn(state.attributes, option.name) && editable ? "" : "visibility: hidden"}
-        title=${`Clear ${option.label}`} aria-label=${`Clear ${option.label}`} ?disabled=${this.disabled || !editable}
+        title=${t("Clear {label}", {label: t(option.label)})} aria-label=${t("Clear {label}", {label: t(option.label)})} ?disabled=${this.disabled || !editable}
         @click=${(event: Event) => { event.preventDefault(); this.dispatchAttribute(option.name, null) }}>×</button>
     </span>`
   }
@@ -365,10 +367,10 @@ export class ElementAttributeEditor extends LitElement {
         <div class="field">
           ${this.renderFieldLabel(option, state)}
           <style-combobox language-picker
-            aria-label=${`${state.name}: ${option.label}`}
-            .label=${`${state.name}: ${option.label}`}
+            aria-label=${`${state.name}: ${t(option.label)}`}
+            .label=${`${state.name}: ${t(option.label)}`}
             .value=${value}
-            .placeholder=${option.placeholder ?? ""}
+            .placeholder=${t(option.placeholder ?? "")}
             .options=${orderedLanguageOptions()} .formatValue=${documentLanguageName}
             .disabled=${this.disabled || !editability.editable}
             @combobox-change=${(event: CustomEvent<{value: string}>) => this.dispatchAttribute("lang", event.detail.value || null)}
@@ -382,10 +384,10 @@ export class ElementAttributeEditor extends LitElement {
           ${this.renderFieldLabel(option, state)}
           <div class="numeric-control">
             <style-combobox
-              aria-label=${`${state.name}: ${option.label}`}
-              .label=${`${state.name}: ${option.label}`}
+              aria-label=${`${state.name}: ${t(option.label)}`}
+              .label=${`${state.name}: ${t(option.label)}`}
               .value=${value}
-              .placeholder=${option.placeholder ?? "Enter a number"}
+              .placeholder=${option.placeholder ?? t("Enter a number")}
               .options=${numericSuggestions(option.name)}
               .showValue=${true}
               .disabled=${this.disabled || !editability.editable}
@@ -414,7 +416,7 @@ export class ElementAttributeEditor extends LitElement {
           <input
             data-ribbon-input-persistent
             type="checkbox"
-            aria-label=${`${state.name}: ${option.label}`}
+            aria-label=${`${state.name}: ${t(option.label)}`}
             .checked=${Object.hasOwn(state.attributes, option.name)}
             ?disabled=${this.disabled || !editability.editable}
             @change=${(event: Event) => this.dispatchPrimary(option, event)}
@@ -430,17 +432,17 @@ export class ElementAttributeEditor extends LitElement {
         <div class="choice-group" ?data-default=${!Object.hasOwn(state.attributes, option.name)} style=${`--choice-columns: ${columns}`} role="group" aria-labelledby=${`attribute-label-${option.name}`}>
           ${option.options.map((item, index) => html`<button type="button"
             ?data-top-right=${index === columns - 1} ?data-bottom-left=${index === Math.floor((option.options!.length - 1) / columns) * columns}
-            aria-label=${item.label} title=${item.label} aria-pressed=${value === item.value}
+            aria-label=${t(item.label)} title=${t(item.label)} aria-pressed=${value === item.value}
             ?disabled=${this.disabled || !editability.editable}
             @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-            @click=${() => this.dispatchAttribute(option.name, item.value || null)}>${renderRibbonOption(option.name, item.value, item.label)}</button>`)}
+            @click=${() => this.dispatchAttribute(option.name, item.value || null)}>${renderRibbonOption(option.name, item.value, t(item.label))}</button>`)}
         </div>
       </div>`
     }
     if(option.kind === "select") {
-      const options = option.options ?? []
+      const options = (option.options ?? []).map(item => ({...item, label: t(item.label)}))
       return html`<div class="field">${this.renderFieldLabel(option, state)}
-        <style-combobox .label=${`${state.name}: ${option.label}`} .editable=${false}
+        <style-combobox .label=${`${state.name}: ${t(option.label)}`} .editable=${false}
           .value=${value} .disabled=${this.disabled || !editability.editable}
           .options=${[...(value && !options.some(item => item.value === value) ? [{value, label: value}] : []), ...options]}
           @combobox-change=${(event: CustomEvent<{value: string}>) => this.dispatchAttribute(option.name, event.detail.value || null)}
@@ -454,7 +456,7 @@ export class ElementAttributeEditor extends LitElement {
           data-ribbon-input-persistent
           type=${option.kind === "number" ? "number" : "text"}
           inputmode=${option.kind === "url" ? "url" : nothing}
-          aria-label=${`${state.name}: ${option.label}`}
+          aria-label=${`${state.name}: ${t(option.label)}`}
           placeholder=${option.placeholder ?? ""}
           .value=${value}
           ?disabled=${this.disabled || !editability.editable}
@@ -490,13 +492,13 @@ export class ElementAttributeEditor extends LitElement {
       const documentName = documentLanguageName(documentLanguage)
       const current = value ? documentLanguageName(value) : `Inherit document language${documentName ? `: ${documentName}` : ""}`
       return html`<div class="language-control">
-        <button type="button" class="language-trigger" aria-label=${`Set ${state.name} language`} title=${`Language: ${current}`}
+        <button type="button" class="language-trigger" aria-label=${t("Set {name} language", {name: state.name})} title=${t("Language: {language}", {language: current})}
           aria-haspopup="listbox" aria-expanded=${this.languageOpen} ?data-different=${different} ?disabled=${this.disabled}
           @click=${this.openLanguage}>${ribbonIcon("Language")}</button>
         <div class="language-popup" popover="auto" ?hidden=${!this.languageOpen}
           @toggle=${(event: ToggleEvent) => { if(event.newState === "closed") this.closeLanguage() }}>
-          <style-combobox language-picker="popup" aria-label=${`${state.name}: Language`} .label=${`${state.name}: Language`}
-            .value=${value} .placeholder=${documentName || "Language"} .options=${orderedLanguageOptions()} .formatValue=${documentLanguageName}
+          <style-combobox language-picker="popup" aria-label=${t("{name}: Language", {name: state.name})} .label=${t("{name}: Language", {name: state.name})}
+            .value=${value} .placeholder=${documentName || t("Language")} .options=${orderedLanguageOptions()} .formatValue=${documentLanguageName}
             .disabled=${this.disabled || !elementAttributeEditability("lang", state.localName, state.namespaceURI).editable}
             @combobox-toggle=${(event: CustomEvent<{open: boolean}>) => {
               if(event.detail.open) this.languageListOpened = true
@@ -522,7 +524,7 @@ export class ElementAttributeEditor extends LitElement {
     return html`
       <div class="language-row">
         ${options.filter(option => option.name === "lang").map(option => this.renderPrimary(option, state))}
-        ${this.showOtherAttributes ? html`<button type="button" class="more-attributes" aria-label="Other attributes" title="Other attributes"
+        ${this.showOtherAttributes ? html`<button type="button" class="more-attributes" aria-label=${t("Other attributes")} title=${t("Other attributes")}
           aria-haspopup="dialog" aria-controls="attributes-dialog" ?disabled=${this.disabled}
           @click=${() => this.shadowRoot!.querySelector<HTMLDialogElement>("dialog")!.showModal()}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
@@ -530,21 +532,21 @@ export class ElementAttributeEditor extends LitElement {
       </div>
       ${this.showOtherAttributes ? html`<dialog id="attributes-dialog" aria-labelledby="attributes-heading">
         <div class="dialog-heading">
-          <h2 id="attributes-heading">${state.name} attributes</h2>
-          <button type="button" aria-label="Close attributes" title="Close attributes" ?disabled=${this.disabled}
+          <h2 id="attributes-heading">${state.name} ${t("attributes")}</h2>
+          <button type="button" aria-label=${t("Close attributes")} title=${t("Close attributes")} ?disabled=${this.disabled}
             @click=${() => this.shadowRoot!.querySelector<HTMLDialogElement>("dialog")!.close()}>${ribbonIcon("Reject")}</button>
         </div>
         ${limitation ? html`
-          <aside class="limitation" aria-label=${`${state.name} editing limitation`}>
+          <aside class="limitation" aria-label=${t("{name} editing limitation", {name: state.name})}>
             <strong>${limitation.title}</strong>
             <span>${limitation.description}</span>
             <span class="limitation-guidance">${limitation.guidance}</span>
           </aside>
         ` : nothing}
-        <div class="fields" role="group" aria-label=${`${state.name} common attributes`}>
+        <div class="fields" role="group" aria-label=${t("{name} common attributes", {name: state.name})}>
           ${options.filter(option => option.name !== "lang" && !additionalOptions.includes(option)).map(option => this.renderPrimary(option, state))}
         </div>
-        <h3>All attributes (${attributes.length})</h3>
+        <h3>${t("All attributes (")}${attributes.length})</h3>
         <div class="attribute-list">
           ${additionalOptions.map(option => this.renderPrimary(option, state))}
           ${attributes.map(([name, value]) => {
@@ -554,7 +556,7 @@ export class ElementAttributeEditor extends LitElement {
                 <input
                   class="attribute-name"
                   data-ribbon-input-persistent
-                  aria-label=${`Rename ${name}`}
+                  aria-label=${t("Rename {name}", {name})}
                   .value=${name}
                   ?disabled=${this.disabled || !editability.editable}
                   @change=${(event: Event) => this.renameAttribute(name, value, event)}
@@ -567,7 +569,7 @@ export class ElementAttributeEditor extends LitElement {
                   @change=${(event: Event) => this.dispatchAttribute(name, (event.currentTarget as HTMLInputElement).value)}
                 />
                 ${!this.disabled && editability.editable ? html`
-                  <button type="button" aria-label=${`Remove ${name}`} @click=${() => this.dispatchAttribute(name, null)}>×</button>
+                  <button type="button" aria-label=${t("Remove {label}", {label: name})} @click=${() => this.dispatchAttribute(name, null)}>×</button>
                 ` : nothing}
                 ${editability.reason ? html`<span class="attribute-reason">${editability.reason}</span>` : nothing}
               </div>
@@ -575,12 +577,12 @@ export class ElementAttributeEditor extends LitElement {
           })}
         </div>
         ${limitation?.attributes === "read-only" ? nothing : html`
-          <form class="add-attribute" aria-label="Add attribute" @submit=${this.submitAttribute}>
-            <input data-ribbon-input-persistent name="name" aria-label="Attribute name" placeholder="data-name"
+          <form class="add-attribute" aria-label=${t("Add attribute")} @submit=${this.submitAttribute}>
+            <input data-ribbon-input-persistent name="name" aria-label=${t("Attribute name")} placeholder="data-name"
               ?disabled=${this.disabled} />
-            <input data-ribbon-input-persistent name="value" aria-label="Attribute value" placeholder="Value"
+            <input data-ribbon-input-persistent name="value" aria-label=${t("Attribute value")} placeholder=${t("Value")}
               ?disabled=${this.disabled} />
-            <button type="submit" ?disabled=${this.disabled}>Add</button>
+            <button type="submit" ?disabled=${this.disabled}>${t("Add")}</button>
           </form>
         `}
       </dialog>` : nothing}

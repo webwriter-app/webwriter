@@ -1,9 +1,103 @@
 import {hasPresentationState} from "../src/presentation-state.js"
 import type {DOMEditor} from "../src/domeditor"
 import type {RibbonDropPosition} from "../src/editor-bridge"
+import {replayHostDrag} from "../src/editor-bridge"
+import {defaultDocumentTheme} from "../src/document-themes"
+import {elementDragType, ribbonInsertionDragType} from "../src/insertion"
 
 type HostEditor = Pick<DOMEditor, "addAppendix">
 type Assert = (condition: unknown, message: string) => void
+
+export async function checkRotatedRibbonImageDrop(nativeRootEditor: HostEditor, assert: Assert, layoutFrame: () => Promise<void>) {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:680px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-canvas">
+    <details open style="left:265px;top:230px;width:280px;padding:12px;rotate:-35deg">
+    <summary>Heading</summary>
+    <p style="position:relative;margin:0 0 24px">Before<span style="position:absolute;pointer-events:none;left:40px;bottom:-12px"></span></p>
+    <!-- keep --><p style="margin:0">After</p>
+    </details><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  nativeRootEditor.addAppendix(frame)
+  try {
+    await loaded
+    const view = frame.contentWindow as Window & typeof globalThis
+    const editor = view.editor!, doc = view.document
+    assert(editor?.features.canvas.active, `Canvas rotation fixture did not initialize: ${view.editorError}`)
+    const details = doc.querySelector("details")!, [before, after] = details.querySelectorAll("p")
+    const probe = before.querySelector("span")!
+    const transfer = {[ribbonInsertionDragType]: "element:picture", [`${elementDragType}-picture`]: ""}
+    const drag = (event: "dragover" | "drop", x: number, y: number) => replayHostDrag({event, x, y, data: transfer}, doc)
+    const matrix = (element: Element) => new view.DOMMatrix(view.getComputedStyle(element).transform.replace(/^none$/, ""))
+    const preview = (part = "drop-range-gap") => editor.appendix.querySelector<HTMLElement>(`[part~="${part}"]`)
+    const near = (a: number, b: number, message: string) => assert(Math.abs(a - b) < 1.5, `${message}: ${a} vs ${b}`)
+
+    await layoutFrame()
+    const text = doc.createRange()
+    text.setStart(before.firstChild!, 3)
+    text.collapse(true)
+    const textRect = text.getBoundingClientRect()
+    drag("dragover", textRect.left + textRect.width / 2, textRect.top + textRect.height / 2)
+    const textMarker = preview("drop-range-caret")
+    assert(textMarker && Math.abs(matrix(textMarker).b) > .3, "the text insertion preview did not rotate")
+    const gap = probe.getBoundingClientRect()
+    assert(doc.elementFromPoint(gap.x, gap.y) === details, "fixture did not hit the authored gap")
+    assert(drag("dragover", gap.x, gap.y), "rotated gap rejected the image")
+    const marker = preview()!
+    assert(marker && Math.abs(matrix(marker).b) > .3, `the image drop preview did not rotate: ${Array.from(editor.appendix.querySelectorAll<HTMLElement>('[part*="drop-"]'), overlay => overlay.outerHTML).join(" ")}`)
+    const position = matrix(marker)
+    const localX = parseFloat(marker.style.left) + position.e + position.a * 40 + position.c * 12
+    const localY = parseFloat(marker.style.top) + position.f + position.b * 40 + position.d * 12
+    near(localX, gap.x, "preview misses the gap horizontally")
+    near(localY, gap.y, "preview misses the gap vertically")
+
+    const bounds = details.getBoundingClientRect()
+    const outside = {x: bounds.left + 2, y: bounds.top + 2}
+    assert(!details.contains(doc.elementFromPoint(outside.x, outside.y)), "fixture corner must lie outside the painted disclosure")
+    drag("dragover", outside.x, outside.y)
+    assert(!preview(), "the empty corner of the disclosure's viewport rectangle activated the nested preview")
+    drag("drop", outside.x, outside.y)
+    assert(doc.body.querySelector(":scope > picture"), "the empty corner did not create an independent Canvas item")
+    doc.body.querySelector(":scope > picture")!.remove()
+
+    drag("dragover", gap.x, gap.y)
+    assert(drag("drop", gap.x, gap.y), "drop was not accepted")
+    await layoutFrame()
+    const image = details.querySelector("picture")!
+    assert(image && before.nextElementSibling === image && image.nextElementSibling === after,
+      `drop did not insert between the paragraphs: ${details.innerHTML}`)
+    assert(!preview() && !hasPresentationState(doc.body, "drop-selection-active"), "drop preview was retained")
+    const imageBox = image.getBoundingClientRect()
+    const center = {x: imageBox.left + imageBox.width / 2, y: imageBox.top + imageBox.height / 2}
+    const deselect = doc.createRange()
+    deselect.setStart(before, 0)
+    deselect.collapse(true)
+    editor.features.selection.selectDropRange(deselect, {scrollIntoView: false})
+    const pointer = {button: 0, pointerId: 1, pointerType: "mouse", clientX: center.x, clientY: center.y, bubbles: true, composed: true, cancelable: true}
+    for(const event of ["pointerdown", "pointerup", "click"]) image.dispatchEvent(new view.PointerEvent(event, pointer))
+    await layoutFrame()
+    const caret = editor.features.selection.selectionCaret!
+    assert(editor.features.selection.captureSelectedElement === image, "empty image did not enter capture")
+    assert(editor.features.transformation.target === details, "the image selection lost the disclosure's transform controls")
+    near(matrix(caret).b, Math.sin(-35 * Math.PI / 180), "capture frame rotated differently from the disclosure")
+    assert(Math.abs(matrix(caret).b) > .3, "image selection frame remained upright")
+    const outline = caret.getBoundingClientRect()
+    for(const edge of ["left", "top", "right", "bottom"] as const) near(outline[edge], imageBox[edge], `image selection ${edge}`)
+
+    const imageGeometry = editor.features.transformation.orientedBox(image)!
+    const edge = imageGeometry.toClient.transformPoint({x: imageGeometry.width / 2, y: 3})
+    drag("dragover", edge.x, edge.y)
+    assert(preview() && !preview("media-drop-preview"), "the image's local edge activated replacement instead of insertion")
+    drag("dragover", center.x, center.y)
+    const replacement = preview("media-drop-preview")!
+    assert(replacement && Math.abs(matrix(replacement).b) > .3,
+      `media replacement preview missed the image: hits=${doc.elementsFromPoint(center.x, center.y).map(hit => hit.localName)}; ${replacement?.outerHTML ?? preview()?.outerHTML}`)
+    drag("drop", center.x, center.y)
+    assert(!image.isConnected && details.querySelectorAll("picture").length === 1,
+      "the replacement preview did not match the drop target")
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+}
 
 /** Native end-to-end coverage for caret-positioned ribbon snippets and freeform drops. */
 export async function checkRibbonSnippetDrop(nativeRootEditor: HostEditor, assert: Assert, layoutFrame: () => Promise<void>) {

@@ -220,10 +220,10 @@ export function setTableRowCellType(row: HTMLTableRowElement, tag: "td" | "th", 
 }
 
 /** Change the leading header rows or the final footer row. */
-export function normalizeTableStructure(table: HTMLTableElement, header?: number, footer?: boolean) {
+export function setTableRowGroups(table: HTMLTableElement, header?: number, footer?: boolean) {
   const changedCells = new Map<HTMLTableCellElement, HTMLTableCellElement>()
-  const rows = tableRows(table)
   if(header === undefined && footer === undefined) return changedCells
+  const rows = tableRows(table)
   const first = rows[0]
   const last = rows.at(-1)
   const topLevelChild = (node: Node) => {
@@ -294,3 +294,5 @@ export function normalizeTableStructure(table: HTMLTableElement, header?: number
   }
   return changedCells
 }
+
+export {setTableRowGroups as normalizeTableStructure}

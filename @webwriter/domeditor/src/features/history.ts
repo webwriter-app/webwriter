@@ -10,7 +10,7 @@ import {
   type UndoState,
 } from "../editor-bridge"
 import {authoredClassValue, isAppendixInteraction, isEditorOwnedAttribute, isEditorOwnedClass, isFormControlInteraction, isOnApple, isWidgetShadowInteraction, modifierKeyDown, widgetHostForShadowInteraction} from "../utility"
-import {userInitials} from "../user-identity"
+import {collaborationUserIdentity} from "../user-identity"
 import {hydrateWidgetGroupings} from "../widget-grouping-dom"
 import {safeCssColor} from "../css-color"
 import {isAuthoredContentEditableMutation, isEditorOnlyNode, isInsideEditorOnlyNode} from "../editor-artifacts"
@@ -126,9 +126,14 @@ export class HistoryFeature extends EditorFeature {
       this.#preparedSaves.set(checkpoint.id, checkpoint)
       // serializeHTML clones synchronously before bundling offline assets.
       // Capture both snapshots in this action, before another edit can arrive.
-      const source = this.editor.serializeHTML(offline)
-      // Every saved document carries its card first in its head (document-card.ts).
-      return {checkpointId: checkpoint.id, source: await withDocumentCard(await source, document)}
+      const baseURL = document.baseURI
+      const source = await this.editor.serializeHTML(offline)
+      const snapshot = this.editor.parser.parseFromString(source, "text/html")
+      const loadSnapdom = this.editor.options.loadCanvasSnapdom
+      return {checkpointId: checkpoint.id, source: await withDocumentCard(source, snapshot, loadSnapdom && (async signal => {
+        const {captureDocumentMiniature} = await import("../document-miniature-capture")
+        return captureDocumentMiniature(snapshot, baseURL, loadSnapdom, element => this.editor.addAppendix(element), signal)
+      }))}
     },
     recordVersionSave: ({checkpointId}: {type: "recordVersionSave", checkpointId: string}) =>
       this.#recordVersion(checkpointId),
@@ -959,12 +964,7 @@ export class HistoryFeature extends EditorFeature {
   }
 
   #user(clientId: number, value: unknown): VersionHistoryUser {
-    const user = value && typeof value === "object" ? value as {name?: unknown, color?: unknown} : {}
-    const name = typeof user.name === "string" && user.name.trim()
-      ? user.name.trim()
-      : `User ${clientId.toString(36).toUpperCase()}`
-    const color = safeCssColor(user.color)
-    return {clientId, name, initials: userInitials(name), color}
+    return {clientId, ...collaborationUserIdentity(clientId, value)}
   }
 
   #id(kind: string) {

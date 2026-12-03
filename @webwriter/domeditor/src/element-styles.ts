@@ -5,6 +5,7 @@ export const cssWideKeywords = ["inherit", "initial", "unset", "revert"] as cons
 export type CSSWideKeyword = typeof cssWideKeywords[number]
 
 export type FloatSide = "none" | "left" | "right" | "far-left" | "far-right"
+export const authoredFloatSelector = '.ww-float-left, .ww-float-right, [style*="float: left"], [style*="float:left"], [style*="float: right"], [style*="float:right"]'
 
 export function alignmentFromStyles(style: Pick<CSSStyleDeclaration, "marginLeft" | "marginRight">): "left" | "center" | "right" {
   return style.marginLeft === "auto" && style.marginRight !== "auto" ? "right"
@@ -156,6 +157,7 @@ const layoutBasic = [
 ] as const
 
 const layoutAdvanced = [
+  toggle("--ww-miniature", "Miniature", "Miniature", "", "important"),
   length("row-gap", "Row gap", "Spacing"),
   length("column-gap", "Column gap", "Spacing"),
   text("flex-flow", "Flex flow", "Flex container"),

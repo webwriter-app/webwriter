@@ -1,6 +1,7 @@
 import {defaultTreeAdapter, parse, parseFragment, serialize} from "parse5"
 import {distributionInstruction, distributionTextInstruction, supportsDistribution} from "../src/distribution.js"
 import {validateDistributionChange} from "../src/distribution-validation.js"
+import {authoredClassValue} from "../src/editor-artifacts.ts"
 
 const children = node => node.content?.childNodes ?? node.childNodes ?? []
 
@@ -35,7 +36,7 @@ function snapshot(node) {
   const classes = (original.class ?? "").split(/\s+/)
   if(classes.includes("◆editor-only") || Object.hasOwn(original, "data-webwriter-editor-only")) return null
   if(Object.hasOwn(original, "class")) {
-    original.class = classes.filter(name => name && !name.startsWith("◆")).join(" ")
+    original.class = authoredClassValue(original.class)
     if(!original.class) delete original.class
   }
   const policy = localInstruction(node)

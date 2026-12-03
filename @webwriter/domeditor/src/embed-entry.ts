@@ -22,6 +22,7 @@
  */
 import type {DomEditor, EmbeddedAIService, EmbeddedSave} from "./components/dom-editor"
 import {embedFromApp} from "./frame-origins"
+import {loadInterfaceTranslations} from "./site-language"
 
 export type {DomEditor, EmbeddedAIService, EmbeddedSave}
 
@@ -40,6 +41,6 @@ export const ready: Promise<typeof DomEditor> = (async () => {
   // Settings first: modules read some of them as they load.
   await loadRuntimeConfig()
   embedFromApp(app.href)
-  const {DomEditor} = await import("./components/dom-editor")
+  const [{DomEditor}] = await Promise.all([import("./components/dom-editor"), loadInterfaceTranslations()])
   return DomEditor
 })()

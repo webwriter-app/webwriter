@@ -7,7 +7,6 @@ import type {WidgetGroupingContext} from "../widget-grouping.js"
 import {graphicShapePresets, type GraphicShapePreset} from "../graphic-shape-presets"
 import {isGraphicPresetType} from "../graphic-shapes"
 import {LitElement, html, nothing} from "lit"
-import {styleMap} from "lit/directives/style-map.js"
 import type {RibbonButton} from "./ribbon-button"
 import type {RibbonCombobox} from "./ribbon-combobox"
 import type {ElementStyleEditor} from "./element-style-editor"
@@ -25,7 +24,6 @@ import {
   type ListSelectionState,
   type ListType,
   type VersionHistoryState,
-  type VersionHistoryCheckpoint,
   type WidgetConversionState,
 } from "../editor-bridge"
 import {widgetActionRows, type WidgetActionState, type WidgetOptionState, type WidgetOptionsState, type WidgetOptionValue} from "../widget-options"
@@ -50,17 +48,17 @@ import {
   emptyRubyState,
   fontFamilyOptions,
   fontSizeOptions,
+  markOptions,
   markShortcutLabel,
   mergedMarkGroupFor,
   moreDrawerMarkNames,
   primaryDrawerMarkNames,
-  primaryMarkOptions,
-  secondaryMarkOptions,
   textColorOptions,
   type MarkAttributeValues,
   type MarkName,
   type MarkOption,
   type RubyState,
+  type StyleMarkOption,
   type StyleMarkValues,
   type StyleMarkName,
   type WidgetMarkName,
@@ -100,25 +98,24 @@ import "./ribbon-drawer"
 import {type RibbonDrawer} from "./ribbon-drawer"
 import {type RibbonMenuGroup} from "./ribbon-menu"
 import {graphicAlignButtons, graphicDistributeButtons, graphicOrderButtons, type RibbonMenuName} from "./ribbon-menu-config"
+import {isRibbonInput, preserveEditorFocusOnPointerDown, ribbonInputFromEvent, type RibbonInputEventDetail} from "./ribbon-input"
+import {historyCheckpointIndex, renderHistoryChange, renderHistoryEntry, renderHistoryPreviewClear, versionChanges, versionHistoryProperties} from "./version-history-controls"
+import {t} from "../site-language"
 
-type RibbonInputEventDetail = {
-  input: HTMLElement
-  relatedTarget?: EventTarget | null
-  relatedTargetIsInput?: boolean
+const styleMarkPickers: Record<StyleMarkName, {label: string, options: readonly StyleMarkOption[],
+  className: string, defaultLabel?: string, style?: string}> = {
+  "font-family": {label: "Font family", options: fontFamilyOptions, className: "font-family", defaultLabel: "Font"},
+  "font-size": {label: "Font size", options: fontSizeOptions, className: "font-size", defaultLabel: "Size"},
+  color: {label: "Text color", options: textColorOptions, className: "mark-text-color", style: "grid-column: 1; grid-row: 2"},
+  "background-color": {label: "Text background color", options: backgroundColorOptions,
+    className: "mark-background-color", style: "grid-column: 2; grid-row: 2"},
 }
 
-const isRibbonInput = (target: EventTarget | null): target is HTMLElement => {
-  if(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
-    return true
-  }
-  return target instanceof HTMLElement && (
-    target.isContentEditable ||
-    target.getAttribute("contenteditable") !== null && target.getAttribute("contenteditable") !== "false" ||
-    target.getAttribute("role") === "textbox"
-  )
+const markFormattingCommands = {
+  increaseFontSize: {label: "Increase font size", icon: "IncreaseFontSize"},
+  decreaseFontSize: {label: "Decrease font size", icon: "DecreaseFontSize"},
+  removeMarks: {label: "Remove formatting", icon: "RemoveMarks"},
 }
-
-const ribbonInputFromEvent = (event: Event) => event.composedPath().find(isRibbonInput)
 
 /** Selection controls shared by the top ribbon and side toolbox. Application
  * menus, AI, sharing and ribbon layout belong to AppRibbon. */
@@ -163,9 +160,7 @@ export abstract class EditingControls extends LitElement {
     selectedElementTypes: {attribute: false},
     widgetOptions: {attribute: false},
     widgetConversion: {attribute: false},
-    historyState: {attribute: false},
-    historyLoading: {type: Boolean, attribute: "history-loading"},
-    historyError: {type: String, attribute: "history-error"},
+    ...versionHistoryProperties,
     settings: {attribute: false},
   }
 
@@ -298,23 +293,7 @@ export abstract class EditingControls extends LitElement {
   settings: AppSettings = defaultAppSettings()
 
   protected readonly handleRibbonPointerDown = (event: MouseEvent) => {
-    if(event.button !== 0) return
-
-    const input = ribbonInputFromEvent(event)
-    if(input) {
-      this.dispatchEvent(new CustomEvent<RibbonInputEventDetail>("ribbon-input-pointerdown", {
-        detail: {input},
-        bubbles: true,
-        composed: true,
-      }))
-      return
-    }
-
-    if(this.usesNativePointerInteraction(event)) return
-
-    // Keep the editor iframe as the active element while the ribbon is used
-    // with a pointer. The click event still performs the ribbon action.
-    event.preventDefault()
+    preserveEditorFocusOnPointerDown(this, event, () => this.usesNativePointerInteraction(event))
   }
 
   protected readonly handleRibbonInputFocusIn = (event: FocusEvent) => {
@@ -404,7 +383,7 @@ export abstract class EditingControls extends LitElement {
   }
 
   protected markOption(name: MarkName) {
-    return [...primaryMarkOptions, ...secondaryMarkOptions].find(option => option.name === name)!
+    return markOptions.find(option => option.name === name)!
   }
 
   private renderMarkDropdownOption(option: {
@@ -416,6 +395,7 @@ export abstract class EditingControls extends LitElement {
     radio?: LinkKind
     keepDrawerOpen?: boolean
   }) {
+    const label = t(option.label)
     const shortcut = this.commandShortcut(option.action)
     const dispatch = (label: string) => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
       detail: {label, keepDrawerOpen: option.keepDrawerOpen},
@@ -425,13 +405,13 @@ export abstract class EditingControls extends LitElement {
     return html`
       <div class="mark-dropdown-option"
         role=${option.radio ? nothing : "option"} aria-selected=${option.radio ? nothing : option.active}
-        title=${option.radio && option.active && !option.disabled ? `Remove ${option.label}` : nothing}
+        title=${option.radio && option.active && !option.disabled ? t("Remove {label}", {label}) : nothing}
         @click=${(event: MouseEvent) => {
           if((event.target as Element).closest("input")) return
           (event.currentTarget as HTMLElement).querySelector("input")?.click()
         }}>
         <input type=${option.radio ? "radio" : "checkbox"} name=${option.radio ? "link-kind" : nothing}
-          data-ribbon-input-persistent aria-label=${`Select ${option.label}`}
+          data-ribbon-input-persistent aria-label=${t("Select {name}", {name: label})}
           .checked=${live(option.active)}
           ?disabled=${option.disabled}
           @pointerdown=${(event: PointerEvent) => event.preventDefault()}
@@ -448,7 +428,7 @@ export abstract class EditingControls extends LitElement {
           }}
         />
         <span class="mark-dropdown-option-icon" aria-hidden="true">${ribbonIcon(option.icon)}</span>
-        <span class="mark-dropdown-option-name">${option.label}</span>
+        <span class="mark-dropdown-option-name">${label}</span>
         ${shortcut ? html`<span class="mark-dropdown-shortcut">${shortcut}</span>` : nothing}
       </div>
     `
@@ -477,7 +457,7 @@ export abstract class EditingControls extends LitElement {
 
   protected renderMoreMarksDropdown() {
     return html`
-      <div class="mark-dropdown-list" role="listbox" aria-label="More marks" aria-multiselectable="true">
+      <div class="mark-dropdown-list" role="listbox" aria-label=${t("More marks")} aria-multiselectable="true">
         ${moreDrawerMarkNames.map(mark => this.renderMarkDropdownOption({
           ...this.markOption(mark),
           action: `mark:${mark}`,
@@ -505,7 +485,7 @@ export abstract class EditingControls extends LitElement {
   protected renderLinkDropdown() {
     const active = this.activeLinkKind
     return html`
-      <div class="mark-dropdown-list" role="radiogroup" aria-label="Link type">
+      <div class="mark-dropdown-list" role="radiogroup" aria-label=${t("Link type")}>
         ${linkKinds.map(kind => this.renderMarkDropdownOption({
           ...linkKindOptions[kind],
           active: active === kind,
@@ -567,82 +547,42 @@ export abstract class EditingControls extends LitElement {
     `
   }
 
+  protected renderStyleMarkPicker(name: StyleMarkName, collapsed = false) {
+    const {label, options, className, defaultLabel, style} = styleMarkPickers[name]
+    const font = name === "font-family" || name === "font-size"
+    return html`<ribbon-combobox
+      class=${collapsed ? nothing : className} style=${collapsed ? nothing : style ?? nothing}
+      name=${name} label=${label} default-value-label=${collapsed ? label : defaultLabel ?? nothing}
+      shortcut=${collapsed || font ? this.commandShortcut(`font-picker:${name}`) : nothing}
+      variant=${font ? collapsed ? "" : nothing : "color"}
+      .options=${options} .value=${this.markStyles[name] ?? ""}
+      .builtInFontsOnly=${(collapsed || name === "font-family") && !!this.widgetMarks}
+      .mathFontsOnly=${name === "font-family" && !!this.math?.active}
+      ?disabled=${this.styleMarkDisabled(name)}></ribbon-combobox>`
+  }
+
+  protected markFormattingButton(action: keyof typeof markFormattingCommands) {
+    return {...markFormattingCommands[action], action, shortcut: this.commandShortcut(action),
+      disabled: action === "removeMarks" ? !!this.widgetMarks || !this.canMark && !this.canRemoveMarks : this.styleMarkDisabled("font-size")}
+  }
+
+  private renderMarkFormattingButton(action: keyof typeof markFormattingCommands, className?: string, style?: string) {
+    const {label, icon, shortcut, disabled} = this.markFormattingButton(action)
+    return html`<ribbon-button compact class=${className ?? nothing} style=${style ?? nothing}
+      label=${label} action=${action} icon=${icon} shortcut=${shortcut} ?disabled=${disabled}></ribbon-button>`
+  }
+
   protected renderMarkDrawer() {
     return html`
-      <ribbon-drawer
-        label="Marks"
-        icon="MarkBold"
-        layout="marks"
-      >
-        <ribbon-combobox
-          class="font-family"
-          name="font-family"
-          label="Font family"
-          shortcut=${this.commandShortcut("font-picker:font-family")}
-          default-value-label="Font"
-          .options=${fontFamilyOptions}
-          .builtInFontsOnly=${!!this.widgetMarks}
-          .mathFontsOnly=${!!this.math?.active}
-          .value=${this.markStyles["font-family"] ?? ""}
-          ?disabled=${this.styleMarkDisabled("font-family")}
-        ></ribbon-combobox>
-        <ribbon-combobox
-          class="font-size"
-          name="font-size"
-          label="Font size"
-          shortcut=${this.commandShortcut("font-picker:font-size")}
-          default-value-label="Size"
-          .options=${fontSizeOptions}
-          .value=${this.markStyles["font-size"] ?? ""}
-          ?disabled=${this.styleMarkDisabled("font-size")}
-        ></ribbon-combobox>
-        <ribbon-button
-          compact
-          label="Increase font size"
-          action="increaseFontSize"
-          icon="IncreaseFontSize"
-          shortcut=${this.commandShortcut("increaseFontSize")}
-          ?disabled=${this.styleMarkDisabled("font-size")}
-        ></ribbon-button>
-        <ribbon-button
-          compact
-          label="Decrease font size"
-          action="decreaseFontSize"
-          icon="DecreaseFontSize"
-          shortcut=${this.commandShortcut("decreaseFontSize")}
-          ?disabled=${this.styleMarkDisabled("font-size")}
-        ></ribbon-button>
-        <ribbon-combobox
-          class="mark-text-color"
-          style="grid-column: 1; grid-row: 2"
-          name="color"
-          label="Text color"
-          variant="color"
-          .options=${textColorOptions}
-          .value=${this.markStyles.color ?? ""}
-          ?disabled=${this.styleMarkDisabled("color")}
-        ></ribbon-combobox>
-        <ribbon-combobox
-          class="mark-background-color"
-          style="grid-column: 2; grid-row: 2"
-          name="background-color"
-          label="Text background color"
-          variant="color"
-          .options=${backgroundColorOptions}
-          .value=${this.markStyles["background-color"] ?? ""}
-          ?disabled=${this.styleMarkDisabled("background-color")}
-        ></ribbon-combobox>
+      <ribbon-drawer label="Marks" icon="MarkBold" layout="marks">
+        ${this.renderStyleMarkPicker("font-family")}
+        ${this.renderStyleMarkPicker("font-size")}
+        ${this.renderMarkFormattingButton("increaseFontSize")}
+        ${this.renderMarkFormattingButton("decreaseFontSize")}
+        ${this.renderStyleMarkPicker("color")}
+        ${this.renderStyleMarkPicker("background-color")}
         ${primaryDrawerMarkNames.map(mark => this.visibleMarkButton(mark))}
-        <ribbon-button
-          class="mark-remove"
-          style="grid-column: 6; grid-row: 2"
-          compact
-          label="Remove formatting"
-          action="removeMarks"
-          icon="RemoveMarks"
-          shortcut=${this.commandShortcut("removeMarks")}
-          ?disabled=${!!this.widgetMarks || !this.canMark && !this.canRemoveMarks}
-        ></ribbon-button>
+        ${this.renderMarkFormattingButton("removeMarks", "mark-remove", "grid-column: 6; grid-row: 2")}
         ${this.renderMoreMarksButton()}
         ${this.renderFormulaButton()}
         ${this.renderLinkButton()}
@@ -654,19 +594,19 @@ export abstract class EditingControls extends LitElement {
 
   protected renderOptionSelect(label: string, value: string, options: readonly {value: string, label: string}[],
     disabled: boolean, onChange: (value: string) => void) {
-    if(this.useStyleCombobox) return html`<style-combobox .label=${label} .value=${value} .editable=${false}
-      .options=${options} .disabled=${disabled}
+    if(this.useStyleCombobox) return html`<style-combobox .label=${t(label)} .value=${value} .editable=${false}
+      .options=${options.map(option => ({...option, label: t(option.label)}))} .disabled=${disabled}
       @combobox-change=${(event: CustomEvent<{value: string}>) => onChange(event.detail.value)}></style-combobox>`
-    return html`<select aria-label=${label} .value=${value} ?disabled=${disabled}
+    return html`<select aria-label=${t(label)} .value=${value} ?disabled=${disabled}
       @change=${(event: Event) => onChange((event.currentTarget as HTMLSelectElement).value)}>
-      ${options.map(option => html`<option value=${option.value} ?selected=${option.value === value}>${option.label}</option>`)}
+      ${options.map(option => html`<option value=${option.value} ?selected=${option.value === value}>${t(option.label)}</option>`)}
     </select>`
   }
 
   protected renderQuoteControls() {
     return this.elementAttributes?.localName === "blockquote" ? html`
       <label class="mark-attribute">
-        <span>Citation</span>
+        <span>${t("Citation")}</span>
         <input
           inputmode="url"
           placeholder="https://…"
@@ -718,18 +658,18 @@ export abstract class EditingControls extends LitElement {
     if(this.listType !== "ol" || !this.orderedList) return nothing
     return html`
         <label class="mark-attribute">
-          <span>Start at</span>
+          <span>${t("Start at")}</span>
           ${this.renderListNumberInput("start", this.orderedList.start, "Automatic")}
         </label>
         <label class="mark-attribute">
-          <span>Numbering</span>
+          <span>${t("Numbering")}</span>
           ${this.renderOptionSelect("Numbering", this.orderedList.numbering,
             [{value: "", label: "Automatic"}, {value: "1", label: "1, 2, 3"}, {value: "a", label: "a, b, c"},
               {value: "A", label: "A, B, C"}, {value: "i", label: "i, ii, iii"}, {value: "I", label: "I, II, III"}],
             false, value => this.dispatchListAttribute("type", value))}
         </label>
         <label class="mark-attribute">
-          <span>Count backwards</span>
+          <span>${t("Count backwards")}</span>
           <input
             type="checkbox"
             .checked=${this.orderedList.reversed}
@@ -738,7 +678,7 @@ export abstract class EditingControls extends LitElement {
         </label>
         ${this.orderedList.itemValue !== undefined ? html`
           <label class="mark-attribute">
-            <span>Item number</span>
+            <span>${t("Item number")}</span>
             ${this.renderListNumberInput("value", this.orderedList.itemValue, "Continue sequence")}
           </label>
         ` : ""}
@@ -766,7 +706,7 @@ export abstract class EditingControls extends LitElement {
     return html`
       <ribbon-drawer label="Heading group" icon="Heading" layout="form">
         ${this.headingLevelEditable ? html`<label class="mark-attribute">
-          <span>Heading level</span>
+          <span>${t("Heading level")}</span>
           <select
             .value=${this.headingGroup.heading ?? "h1"}
             @change=${(event: Event) => this.dispatchEvent(new CustomEvent("heading-group-level-change", {
@@ -774,7 +714,7 @@ export abstract class EditingControls extends LitElement {
               bubbles: true,
               composed: true,
             }))}
-          >${[1, 2, 3, 4, 5, 6].map(level => html`<option value=${`h${level}`}>Heading ${level}</option>`)}</select>
+          >${[1, 2, 3, 4, 5, 6].map(level => html`<option value=${`h${level}`}>${t("Heading {level}", {level})}</option>`)}</select>
         </label>` : nothing}
         <ribbon-button label="Add text above" action="heading-group-add-before" icon="Plus"></ribbon-button>
         <ribbon-button label="Add text below" action="heading-group-add-after" icon="Plus"></ribbon-button>
@@ -817,10 +757,10 @@ export abstract class EditingControls extends LitElement {
   protected renderCommentThreads() {
     const state = this.commentState
     const threads = this.commentThreads()
-    return html`<section class="comment-threads" aria-label="Document comment threads">
+    return html`<section class="comment-threads" aria-label=${t("Document comment threads")}>
       ${threads.map(thread => html`
-        <article class="comment-thread" data-thread-id=${thread.id} tabindex="0" aria-label="Comment thread"
-          aria-description="Press Enter or Space to select the commented content"
+        <article class="comment-thread" data-thread-id=${thread.id} tabindex="0" aria-label=${t("Comment thread")}
+          aria-description=${t("Press Enter or Space to select the commented content")}
           aria-current=${thread.active ? "true" : nothing}
           ?data-active=${(thread.comments[0]?.id ?? thread.id) === state.activeThreadId}
           @click=${(event: MouseEvent) => {
@@ -834,18 +774,18 @@ export abstract class EditingControls extends LitElement {
           }}>
           ${thread.comments.map(comment => html`
             <div class="comment-message" data-comment-id=${comment.id}>
-              <button class="comment-delete comment-icon-button" type="button" aria-label="Delete comment" title="Delete comment" @click=${() => this.dispatchThreadAction("remove", comment.id)}>${ribbonIcon("Delete")}</button>
-              <div class="comment-message-meta"><strong>${comment.author.name || "Anonymous"}</strong><time>${comment.editedAt > comment.createdAt
+              <button class="comment-delete comment-icon-button" type="button" aria-label=${t("Delete comment")} title=${t("Delete comment")} @click=${() => this.dispatchThreadAction("remove", comment.id)}>${ribbonIcon("Delete")}</button>
+              <div class="comment-message-meta"><strong>${comment.author.name || t("Anonymous")}</strong><time>${comment.editedAt > comment.createdAt
                 ? `Edited ${new Date(comment.editedAt).toLocaleString()}`
-                : comment.createdAt ? new Date(comment.createdAt).toLocaleString() : "Creation time unavailable"}</time></div>
+                : comment.createdAt ? new Date(comment.createdAt).toLocaleString() : t("Creation time unavailable")}</time></div>
               ${this.commentEditDrafts.has(comment.id) ? html`
-                <textarea data-ribbon-input-persistent aria-label="Edit comment" .value=${this.commentEditDrafts.get(comment.id)!}
+                <textarea data-ribbon-input-persistent aria-label=${t("Edit comment")} .value=${this.commentEditDrafts.get(comment.id)!}
                   @input=${(event: Event) => this.commentEditDrafts.set(comment.id, (event.currentTarget as HTMLTextAreaElement).value)}></textarea>
-                <button type="button" @click=${() => { this.dispatchThreadAction("edit", comment.id, this.commentEditDrafts.get(comment.id) ?? ""); this.commentEditDrafts.delete(comment.id); this.requestUpdate() }}>Save</button>
-                <button type="button" @click=${() => { this.commentEditDrafts.delete(comment.id); this.requestUpdate() }}>Cancel</button>
+                <button type="button" @click=${() => { this.dispatchThreadAction("edit", comment.id, this.commentEditDrafts.get(comment.id) ?? ""); this.commentEditDrafts.delete(comment.id); this.requestUpdate() }}>${t("Save")}</button>
+                <button type="button" @click=${() => { this.commentEditDrafts.delete(comment.id); this.requestUpdate() }}>${t("Cancel")}</button>
               ` : html`<p>${comment.text}</p>`}
               <div class="comment-message-actions">
-                <button class="comment-icon-button" type="button" aria-label="Edit comment" title="Edit comment" @click=${() => { this.commentEditDrafts.set(comment.id, comment.text); this.requestUpdate() }}>${ribbonIcon("Pencil")}</button>
+                <button class="comment-icon-button" type="button" aria-label=${t("Edit comment")} title=${t("Edit comment")} @click=${() => { this.commentEditDrafts.set(comment.id, comment.text); this.requestUpdate() }}>${ribbonIcon("Pencil")}</button>
               </div>
             </div>
           `)}
@@ -857,9 +797,9 @@ export abstract class EditingControls extends LitElement {
             this.commentReplyDrafts.delete(thread.id)
             this.requestUpdate()
           }}>
-            <textarea data-ribbon-input-persistent aria-label="Reply to comment" rows="1" placeholder="Write a reply…" .value=${this.commentReplyDrafts.get(thread.id) ?? ""}
+            <textarea data-ribbon-input-persistent aria-label=${t("Reply to comment")} rows="1" placeholder=${t("Write a reply…")} .value=${this.commentReplyDrafts.get(thread.id) ?? ""}
               @input=${(event: Event) => { this.commentReplyDrafts.set(thread.id, (event.currentTarget as HTMLTextAreaElement).value); this.requestUpdate() }}></textarea>
-            <button class="comment-submit" type="submit" aria-label="Reply to comment" title="Enter" ?disabled=${!this.commentReplyDrafts.get(thread.id)?.trim()}>${ribbonIcon("AIPromptSubmit")}</button>
+            <button class="comment-submit" type="submit" aria-label=${t("Reply to comment")} title="Enter" ?disabled=${!this.commentReplyDrafts.get(thread.id)?.trim()}>${ribbonIcon("AIPromptSubmit")}</button>
           </form>
         </article>
       `)}
@@ -873,10 +813,10 @@ export abstract class EditingControls extends LitElement {
           }))
           this.newCommentDraft = ""
         }}>
-          <textarea data-ribbon-input-persistent aria-label="New comment" rows="1" placeholder="Add a comment..." .value=${this.newCommentDraft}
+          <textarea data-ribbon-input-persistent aria-label=${t("New comment")} rows="1" placeholder=${t("Add a comment...")} .value=${this.newCommentDraft}
             ?disabled=${!state.canComment}
             @input=${(event: Event) => { this.newCommentDraft = (event.currentTarget as HTMLTextAreaElement).value }}></textarea>
-          <button class="comment-submit" type="submit" aria-label="Add comment" title="Enter" ?disabled=${!state.canComment || !this.newCommentDraft.trim()}>${ribbonIcon("AIPromptSubmit")}</button>
+          <button class="comment-submit" type="submit" aria-label=${t("Add comment")} title="Enter" ?disabled=${!state.canComment || !this.newCommentDraft.trim()}>${ribbonIcon("AIPromptSubmit")}</button>
         </form>
       </article>
     </section>`
@@ -888,14 +828,14 @@ export abstract class EditingControls extends LitElement {
       <ribbon-drawer label="Comments" icon="Comments" layout="comments" show-pane-icon>
         <div class="comment-heading-actions" slot="heading-action">
           ${(["previous", "next", "remove-all"] as const).map(action => html`
-            <button type="button" class="style-reset" aria-label=${action === "previous" ? "Previous comment" : action === "next" ? "Next comment" : "Clear comments"}
-              title=${action === "previous" ? "Previous comment" : action === "next" ? "Next comment" : "Clear comments"}
+            <button type="button" class="style-reset" aria-label=${action === "previous" ? t("Previous comment") : action === "next" ? t("Next comment") : t("Clear comments")}
+              title=${action === "previous" ? t("Previous comment") : action === "next" ? t("Next comment") : t("Clear comments")}
               ?disabled=${count === 0} @click=${() => this.dispatchEvent(new CustomEvent("comment-action", {
                 detail: {action}, bubbles: true, composed: true,
               }))}>${ribbonIcon(action === "previous" ? "Previous" : action === "next" ? "Next" : "RemoveMarks")}</button>
           `)}
           <input class="comment-review-highlight" type="checkbox" data-ribbon-input-persistent
-            aria-label="Highlight" title="Highlight" .checked=${highlighting} @change=${this.changeCommentHighlighting}>
+            aria-label=${t("Highlight")} title=${t("Highlight")} .checked=${highlighting} @change=${this.changeCommentHighlighting}>
         </div>
         ${this.renderCommentThreads()}
       </ribbon-drawer>
@@ -904,7 +844,7 @@ export abstract class EditingControls extends LitElement {
       <ribbon-drawer label="Comments" icon="Comments" layout="comments" show-pane-icon @ribbon-button-click=${this.handleCommentButton}>
         <div class="comment-editor">
           <span class="comment-editor-header">
-            <span>Comment${activeCount > 1 ? ` (${activeCount} selected)` : ""}</span>
+            <span>${t("Comment")}${activeCount > 1 ? ` (${activeCount} selected)` : ""}</span>
             <label class="comment-highlight-toggle">
               <input
                 type="checkbox"
@@ -912,11 +852,11 @@ export abstract class EditingControls extends LitElement {
                 .checked=${highlighting}
                 @change=${this.changeCommentHighlighting}
               >
-              Highlight
+              ${t("Highlight")}
             </label>
           </span>
-          ${!active ? html`<textarea aria-label="New comment" data-ribbon-input-persistent rows="2"
-            placeholder="Add a comment…" .value=${this.commentDraft} ?disabled=${!canComment}
+          ${!active ? html`<textarea aria-label=${t("New comment")} data-ribbon-input-persistent rows="2"
+            placeholder=${t("Add a comment…")} .value=${this.commentDraft} ?disabled=${!canComment}
             @input=${(event: Event) => { this.commentDraft = (event.currentTarget as HTMLTextAreaElement).value }}></textarea>` : nothing}
         </div>
         <ribbon-button
@@ -993,12 +933,12 @@ export abstract class EditingControls extends LitElement {
           ?disabled=${disabled}
           @change=${onChange}
         />
-        <span>${option.label}</span>
+        <span>${t(option.label)}</span>
       </label>
     `
     if(option.kind === "select") return html`
       <label class=${className}>
-        <span>${option.label}</span>
+        <span>${t(option.label)}</span>
         <select
           data-ribbon-input-persistent
           aria-label=${label}
@@ -1009,20 +949,20 @@ export abstract class EditingControls extends LitElement {
             <option
               value=${item.value}
               ?selected=${item.value === (attributes[option.name] ?? selectFallback)}
-            >${item.label}</option>
+            >${t(item.label)}</option>
           `)}
         </select>
       </label>
     `
     return html`
       <label class=${className}>
-        <span>${option.label}</span>
+        <span>${t(option.label)}</span>
         <input
           data-ribbon-input-persistent
           type=${option.kind === "number" ? "number" : "text"}
           inputmode=${option.kind === "url" ? "url" : nothing}
           aria-label=${label}
-          placeholder=${option.placeholder ?? ""}
+          placeholder=${option.translatePlaceholder ? t(option.placeholder ?? "") : option.placeholder ?? ""}
           .value=${attributes[option.name] ?? ""}
           ?disabled=${disabled}
           @input=${this.clearMediaSourceError}
@@ -1072,7 +1012,7 @@ export abstract class EditingControls extends LitElement {
     const attributes = active ? this.media?.attributes ?? {} : {}
     return this.renderMediaAttributeField(option, {
       attributes,
-      label: `${this.mediaLabel(type)}: ${option.label}`,
+      label: `${t(this.mediaLabel(type))}: ${t(option.label)}`,
       onChange: event => this.dispatchMediaAttribute(type, option, event),
       disabled: !active,
       className: "mark-attribute media-attribute",
@@ -1084,7 +1024,7 @@ export abstract class EditingControls extends LitElement {
     const advanced = options.filter(option => ["alt", "aria-label"].includes(option.name))
     return html`
       ${primary.length ? html`<div class="media-primary-options">${primary.map(option => this.renderMediaAttribute(type, option))}</div>` : nothing}
-      ${advanced.length ? html`<details class="media-advanced-options"><summary>More options</summary>
+      ${advanced.length ? html`<details class="media-advanced-options"><summary>${t("More options")}</summary>
         <div class="media-advanced-options-content">${advanced.map(option => this.renderMediaAttribute(type, option))}</div>
       </details>` : nothing}
     `
@@ -1121,7 +1061,7 @@ export abstract class EditingControls extends LitElement {
     row: TimedMediaResourceState,
     option: MediaAttributeOption,
   ) {
-    const label = `${resource === "source" ? "Source" : "Track"}: ${option.label}`
+    const label = `${resource === "source" ? t("Source") : t("Track")}: ${t(option.label)}`
     const filename = resource === "track" && option.name === "src" && /^(blob|data):/.test(row.attributes.src ?? "")
       ? row.sourceLabel ?? "WebVTT file" : undefined
     return this.renderMediaAttributeField(option, {
@@ -1163,7 +1103,7 @@ export abstract class EditingControls extends LitElement {
         ${rows.map((row, position) => html`
           <div class="media-resource-card" data-resource=${resource}>
             <div class="media-resource-card-heading">
-              <span>${resource === "source" ? "Source" : "Track"} ${position + 1}</span>
+              <span>${resource === "source" ? t("Source") : t("Track")} ${position + 1}</span>
               <span class="media-resource-card-actions">
                 <button
                   class="media-resource-action"
@@ -1197,11 +1137,11 @@ export abstract class EditingControls extends LitElement {
               .map(option => this.renderMediaResourceAttribute(resource, row, option))}
             ${resource === "track" ? html`
               <button class="media-resource-action" type="button"
-                aria-label=${`Choose WebVTT file for track ${position + 1}`}
+                aria-label=${t("Choose WebVTT file for track {number}", {number: position + 1})}
                 @click=${() => this.dispatchMediaResourceAction({action: "pick-file", resource, index: row.index, expected: row.attributes})}
-              >Choose WebVTT file</button>
-              ${row.crossOrigin && !hasCrossOrigin ? html`<p class="media-track-status" role="status">Choose Anonymous if both hosts allow cross-origin access. Otherwise, choose a WebVTT file.</p>`
-                : row.loadError ? html`<p class="media-track-status" role="status">The browser couldn’t load this track. Check the address and cross-origin access, or choose a WebVTT file.</p>`
+              >${t("Choose WebVTT file")}</button>
+              ${row.crossOrigin && !hasCrossOrigin ? html`<p class="media-track-status" role="status">${t("Choose Anonymous if both hosts allow cross-origin access. Otherwise, choose a WebVTT file.")}</p>`
+                : row.loadError ? html`<p class="media-track-status" role="status">${t("The browser couldn’t load this track. Check the address and cross-origin access, or choose a WebVTT file.")}</p>`
                 : nothing}
             ` : nothing}
           </div>
@@ -1241,7 +1181,7 @@ export abstract class EditingControls extends LitElement {
 
   protected renderImageMapAreaAttribute(area: ImageMapAreaState, option: MediaAttributeOption) {
     if(option.name === "coords") return this.renderImageMapCoordinates(area)
-    const label = `Hotspot: ${option.label}`
+    const label = t("Hotspot: {label}", {label: t(option.label)})
     return this.renderMediaAttributeField(option, {
       attributes: area.attributes,
       label,
@@ -1258,7 +1198,7 @@ export abstract class EditingControls extends LitElement {
     const labels = shape === "circle"
       ? ["Center X", "Center Y", "Radius"]
       : values.map((_, index) => `${index % 2 === 0 ? "X" : "Y"}${Math.floor(index / 2) + 1}`)
-    return html`<div class=${`image-map-coordinates${shape === "circle" ? " image-map-coordinates-circle" : ""}`} role="group" aria-label="Hotspot: Coordinates">
+    return html`<div class=${`image-map-coordinates${shape === "circle" ? " image-map-coordinates-circle" : ""}`} role="group" aria-label=${t("Hotspot: Coordinates")}>
       ${values.map((value, index) => html`
         <label class="media-attribute image-map-coordinate">
           <span>${labels[index] ?? `${index + 1}`}</span>
@@ -1290,9 +1230,9 @@ export abstract class EditingControls extends LitElement {
     const areas = map?.areas ?? []
     const hasSource = this.media.hasSource ?? Boolean(this.media.attributes.src?.trim() || this.media.attributes.srcset?.trim())
     return html`
-      <section class="media-resource-editor" aria-label="Interactive hotspots">
-        <div class="media-resource-heading"><span>Interactive hotspots</span></div>
-        <div class="image-map-draw-grid" role="group" aria-label="Draw hotspot">
+      <section class="media-resource-editor" aria-label=${t("Interactive hotspots")}>
+        <div class="media-resource-heading"><span>${t("Interactive hotspots")}</span></div>
+        <div class="image-map-draw-grid" role="group" aria-label=${t("Draw hotspot")}>
           ${([
             ["rect", "Rectangle"],
             ["circle", "Circle"],
@@ -1311,11 +1251,11 @@ export abstract class EditingControls extends LitElement {
           return html`
           <div class="media-resource-card image-map-area">
             <div class="media-resource-card-heading">
-              <span>Hotspot ${position + 1}</span>
+              <span>${t("Hotspot")} ${position + 1}</span>
               <button
                 class="media-resource-action"
                 type="button"
-                aria-label=${`Remove hotspot ${position + 1}`}
+                aria-label=${t("Remove hotspot {number}", {number: position + 1})}
                 @click=${() => this.dispatchImageMapAction({
                   action: "remove-area", path: area.path, expected: area.attributes,
                 })}
@@ -1327,7 +1267,7 @@ export abstract class EditingControls extends LitElement {
             <div class="image-map-appearance">
               ${(["border", "background"] as const).map(part => html`
                 <label class="media-attribute media-attribute-boolean">
-                  <span>${part === "border" ? "Border" : "Background"}</span>
+                  <span>${part === "border" ? t("Border") : t("Background")}</span>
                   <input type="checkbox" data-ribbon-input-persistent aria-label=${`Hotspot: ${part === "border" ? "Border" : "Background"}`}
                     .checked=${!classes.has("ww-hotspot-transparent") && !classes.has(`ww-hotspot-no-${part}`)}
                     @change=${(event: Event) => this.dispatchImageMapAction({
@@ -1353,11 +1293,11 @@ export abstract class EditingControls extends LitElement {
                 })}
               </div>
             ` : html`
-              <button class="media-resource-add" type="button" aria-label=${`Add hotspot ${position + 1} popover`}
-                @click=${() => this.dispatchImageMapAction({action: "add-popover", path: area.path, expected: area.attributes})}>Add popover</button>
+              <button class="media-resource-add" type="button" aria-label=${t("Add hotspot {number} popover", {number: position + 1})}
+                @click=${() => this.dispatchImageMapAction({action: "add-popover", path: area.path, expected: area.attributes})}>${t("Add popover")}</button>
             `}
           </div>
-        `}) : html`<p class="image-map-note">Draw a shape to add the first hotspot.</p>`}
+        `}) : html`<p class="image-map-note">${t("Draw a shape to add the first hotspot.")}</p>`}
       </section>
     `
   }
@@ -1368,7 +1308,7 @@ export abstract class EditingControls extends LitElement {
     const label = this.mediaLabel(selectedType)
     return html`
       <ribbon-drawer label=${label} icon=${label} layout="media">
-        <div class="media-toolbox-controls" role="group" aria-label=${`${label} options`}>
+        <div class="media-toolbox-controls" role="group" aria-label=${t("{label} options", {label: t(label)})}>
           ${this.figure ? this.renderFigureCaptionControls() : html`
             <ribbon-button label="Convert to figure" action="media-to-figure" icon="Section"></ribbon-button>
           `}
@@ -1394,23 +1334,23 @@ export abstract class EditingControls extends LitElement {
   protected renderTableBorderControls() {
     const disabled = !this.table?.active
     return html`
-      <div class="table-inline-controls table-border-controls" role="group" aria-label="Cell borders">
+      <div class="table-inline-controls table-border-controls" role="group" aria-label=${t("Cell borders")}>
         <label class="table-parameter">
-          <span>Style</span>
+          <span>${t("Style")}</span>
           <select
             data-ribbon-input-persistent
             ?disabled=${disabled}
             @change=${(event: Event) => this.dispatchTableStyle("border-style", (event.currentTarget as HTMLSelectElement).value)}
           >
-            <option value="solid">Solid</option>
-            <option value="dashed">Dashed</option>
-            <option value="dotted">Dotted</option>
-            <option value="double">Double</option>
-            <option value="none">None</option>
+            <option value="solid">${t("Solid")}</option>
+            <option value="dashed">${t("Dashed")}</option>
+            <option value="dotted">${t("Dotted")}</option>
+            <option value="double">${t("Double")}</option>
+            <option value="none">${t("None")}</option>
           </select>
         </label>
         <label class="table-parameter">
-          <span>Width</span>
+          <span>${t("Width")}</span>
           <select
             data-ribbon-input-persistent
             ?disabled=${disabled}
@@ -1423,7 +1363,7 @@ export abstract class EditingControls extends LitElement {
           </select>
         </label>
         <label class="table-parameter">
-          <span>Color</span>
+          <span>${t("Color")}</span>
           <input
             data-ribbon-input-persistent
             type="color"
@@ -1433,7 +1373,7 @@ export abstract class EditingControls extends LitElement {
           />
         </label>
         <button class="table-clear-button" type="button" ?disabled=${disabled}
-          @click=${() => this.dispatchTableStyle("border-style", "")}>Clear borders</button>
+          @click=${() => this.dispatchTableStyle("border-style", "")}>${t("Clear borders")}</button>
       </div>
     `
   }
@@ -1441,9 +1381,9 @@ export abstract class EditingControls extends LitElement {
   protected renderTableBackgroundControls() {
     const disabled = !this.table?.active
     return html`
-      <div class="table-inline-controls table-background-controls" role="group" aria-label="Cell background">
+      <div class="table-inline-controls table-background-controls" role="group" aria-label=${t("Cell background")}>
         <label class="table-parameter">
-          <span>Color</span>
+          <span>${t("Color")}</span>
           <input
             data-ribbon-input-persistent
             type="color"
@@ -1453,7 +1393,7 @@ export abstract class EditingControls extends LitElement {
           />
         </label>
         <button class="table-clear-button" type="button" ?disabled=${disabled}
-          @click=${() => this.dispatchTableStyle("background-color", "")}>Clear background</button>
+          @click=${() => this.dispatchTableStyle("background-color", "")}>${t("Clear background")}</button>
       </div>
     `
   }
@@ -1490,11 +1430,11 @@ export abstract class EditingControls extends LitElement {
     const shared = name === "stroke-width" || name === "opacity"
     return html`
       <label class="mark-attribute graphic-parameter">
-        <span>${label}</span>
+        <span>${t(label)}</span>
         <input
           data-ribbon-input-persistent
           type="number"
-          aria-label=${`Graphic: ${label}`}
+          aria-label=${t("Graphic: {label}", {label: t(label)})}
           .value=${parameters[name] ?? ""}
           min=${options.min ?? nothing}
           max=${options.max ?? nothing}
@@ -1515,7 +1455,7 @@ export abstract class EditingControls extends LitElement {
       && (this.graphic?.shape === "line" || this.graphic?.shape === "connector" || this.graphic?.shape === "freehand" || ["polyline", "bezier"].includes(this.graphic?.shape ?? "") && parameters.closed !== "true")
     return html`
       <label class="mark-attribute graphic-parameter">
-        <span>${kind === "fill" ? "Fill color" : "Stroke color"}</span>
+        <span>${kind === "fill" ? t("Fill color") : t("Stroke color")}</span>
         <input
           data-ribbon-input-persistent
           type="color"
@@ -1559,13 +1499,13 @@ export abstract class EditingControls extends LitElement {
         ))}
     `
     return html`
-      <div class="graphic-inline-controls graphic-geometry-controls" role="group" aria-label="Graphic geometry">
+      <div class="graphic-inline-controls graphic-geometry-controls" role="group" aria-label=${t("Graphic geometry")}>
         ${this.renderGraphicPaintControls("fill")}
         ${this.renderGraphicPaintControls("stroke")}
         ${this.renderGraphicTextControls(textDisabled)}
         ${collapsible ? html`
           <details class="graphic-disclosure">
-            <summary>Advanced options</summary>
+            <summary>${t("Advanced options")}</summary>
             <div class="graphic-geometry-controls">${advanced}</div>
           </details>
         ` : advanced}
@@ -1586,13 +1526,13 @@ export abstract class EditingControls extends LitElement {
       const value = parameters[name] ?? "none", size = parameters[sizeName]
       return {
         select: html`
-          <select aria-label=${`Graphic: ${label} ending`} data-ribbon-input-persistent .value=${value} ?disabled=${disabled}
+          <select aria-label=${t("Graphic: {label} ending", {label: t(label)})} data-ribbon-input-persistent .value=${value} ?disabled=${disabled}
             @change=${(event: Event) => this.dispatchGraphicParameter(name, event)}>
-            <option value="none" aria-label="No ending" ?selected=${value === "none"}>—</option>
+            <option value="none" aria-label=${t("No ending")} ?selected=${value === "none"}>—</option>
             ${Object.entries(graphicConnectorEndings).map(([type, ending]) => html`
-              <option value=${type} aria-label=${ending.label} ?selected=${value === type}>${ending.icons[endpoint === "start" ? 0 : 1]}</option>
+              <option value=${type} aria-label=${t(ending.label)} ?selected=${value === type}>${ending.icons[endpoint === "start" ? 0 : 1]}</option>
             `)}
-            <option value="current" aria-label="Current ending" ?selected=${value === "current"} ?hidden=${value !== "current"} disabled>⋯</option>
+            <option value="current" aria-label=${t("Current ending")} ?selected=${value === "current"} ?hidden=${value !== "current"} disabled>⋯</option>
           </select>
         `,
         size: html`
@@ -1613,8 +1553,8 @@ export abstract class EditingControls extends LitElement {
     }
     const start = ending("start"), end = ending("end")
     return html`
-      <div class="graphic-parameter graphic-endings" role="group" aria-label="Endings">
-        <span aria-hidden="true">Endings</span>
+      <div class="graphic-parameter graphic-endings" role="group" aria-label=${t("Endings")}>
+        <span aria-hidden="true">${t("Endings")}</span>
         <div class="graphic-ending-input">
           <div class="graphic-ending-side">${start.select}${start.size}</div>
           <div class="graphic-ending-side">${end.size}${end.select}</div>
@@ -1626,9 +1566,9 @@ export abstract class EditingControls extends LitElement {
   protected renderGraphicConnectorControls(disabled: boolean, {endings = false} = {}) {
     const parameters = this.graphic?.parameters ?? {}
     return html`
-      <div class="graphic-inline-controls graphic-connector-controls" role="group" aria-label="Connector settings">
+      <div class="graphic-inline-controls graphic-connector-controls" role="group" aria-label=${t("Connector settings")}>
         <label class="mark-attribute graphic-parameter">
-          <span>Routing</span>
+          <span>${t("Routing")}</span>
           ${this.renderOptionSelect("Graphic: Connector routing", parameters.routing ?? "orthogonal",
             [
               {value: "straight", label: "Straight"},
@@ -1647,7 +1587,7 @@ export abstract class EditingControls extends LitElement {
               <input
                 data-ribbon-input-persistent
                 type="checkbox"
-                aria-label=${`Graphic: ${label}`}
+                aria-label=${t("Graphic: {label}", {label: t(label)})}
                 .checked=${parameters[arrow] === "true"}
                 ?disabled=${disabled}
                 @change=${(event: Event) => this.dispatchGraphicParameterValue(
@@ -1666,11 +1606,11 @@ export abstract class EditingControls extends LitElement {
     const parameters = this.graphic?.parameters ?? {}
     return html`
         <label class="mark-attribute graphic-parameter">
-          <span>Text color</span>
+          <span>${t("Text color")}</span>
           <input
             data-ribbon-input-persistent
             type="color"
-            aria-label="Graphic: Text color"
+            aria-label=${t("Graphic: Text color")}
             .value=${/^#[0-9a-f]{6}$/i.test(parameters["text-color"] ?? "") ? parameters["text-color"] : "#0f172a"}
             ?disabled=${disabled}
             @change=${(event: Event) => this.dispatchGraphicParameter("text-color", event)}
@@ -1692,7 +1632,7 @@ export abstract class EditingControls extends LitElement {
     const layers = [...(this.graphic?.layers ?? [])].reverse()
     const primary = layers.find(layer => layer.primary) ?? layers.find(layer => layer.selected)
     return html`
-      <div class="graphic-layers-inline" role="group" aria-label="Graphic layers">
+      <div class="graphic-layers-inline" role="group" aria-label=${t("Graphic layers")}>
         <div class="graphic-layer-list" role="list">
           ${layers.length ? layers.map(layer => html`
             <div
@@ -1705,7 +1645,7 @@ export abstract class EditingControls extends LitElement {
                 class="graphic-layer-select"
                 type="button"
                 title=${layer.label}
-                aria-label=${`Select ${layer.label}`}
+                aria-label=${t("Select {label}", {label: layer.label})}
                 ?disabled=${disabled || layer.locked || !layer.visible}
                 @click=${() => this.dispatchGraphicLayer("select", layer.index)}
               >
@@ -1717,23 +1657,23 @@ export abstract class EditingControls extends LitElement {
               <button
                 class="graphic-layer-action"
                 type="button"
-                aria-label=${`${layer.visible ? "Hide" : "Show"} ${layer.label}`}
-                title=${layer.visible ? "Hide layer" : "Show layer"}
+                aria-label=${layer.visible ? t("Hide {label}", {label: layer.label}) : t("Show {label}", {label: layer.label})}
+                title=${layer.visible ? t("Hide layer") : t("Show layer")}
                 ?disabled=${disabled}
                 @click=${() => this.dispatchGraphicLayer("toggle-visibility", layer.index)}
               >${ribbonIcon(layer.visible ? "Visible" : "Hidden")}</button>
               <button
                 class="graphic-layer-action"
                 type="button"
-                aria-label=${`${layer.locked ? "Unlock" : "Lock"} ${layer.label}`}
-                title=${layer.locked ? "Unlock layer" : "Lock layer"}
+                aria-label=${layer.locked ? t("Unlock {label}", {label: layer.label}) : t("Lock {label}", {label: layer.label})}
+                title=${layer.locked ? t("Unlock layer") : t("Lock layer")}
                 ?disabled=${disabled}
                 @click=${() => this.dispatchGraphicLayer("toggle-lock", layer.index)}
               >${ribbonIcon(layer.locked ? "Lock" : "Unlock")}</button>
             </div>
-          `) : html`<span class="button-dropdown-empty">This graphic has no shapes yet.</span>`}
+          `) : html`<span class="button-dropdown-empty">${t("This graphic has no shapes yet.")}</span>`}
         </div>
-        <div class="graphic-layer-toolbar" role="group" aria-label="Layer order">
+        <div class="graphic-layer-toolbar" role="group" aria-label=${t("Layer order")}>
           ${([
             ["send-back", "Back"],
             ["move-down", "Down"],
@@ -1774,7 +1714,7 @@ export abstract class EditingControls extends LitElement {
     `
     return html`
       <div class="graphic-inline-controls graphic-arrange-controls">
-        <div class="graphic-arrange-actions" aria-label="Arrange shapes">
+        <div class="graphic-arrange-actions" aria-label=${t("Arrange shapes")}>
           ${actionGroup("Align shapes", "graphic-align-actions", graphicAlignButtons, selectionCount < 2)}
           ${actionGroup("Distribute shapes", "graphic-distribute-actions", graphicDistributeButtons, selectionCount < 3)}
           ${actionGroup("Order shapes", "graphic-order-actions", graphicOrderButtons, !shapesSelected)}
@@ -1795,18 +1735,18 @@ export abstract class EditingControls extends LitElement {
   protected renderGraphicViewportDropdown() {
     const zoom = this.graphic?.viewport?.zoom ?? 100
     return html`
-      <div class="button-dropdown-form graphic-zoom-dropdown" role="group" aria-label="Graphic zoom">
+      <div class="button-dropdown-form graphic-zoom-dropdown" role="group" aria-label=${t("Graphic zoom")}>
         <div class="graphic-zoom-stepper">
-          <button class="graphic-zoom-action" type="button" aria-label="Zoom out"
+          <button class="graphic-zoom-action" type="button" aria-label=${t("Zoom out")}
             @click=${() => this.dispatchGraphicViewport("zoom-out")}>−</button>
           <output class="graphic-zoom-value" aria-live="polite">${zoom}%</output>
-          <button class="graphic-zoom-action" type="button" aria-label="Zoom in"
+          <button class="graphic-zoom-action" type="button" aria-label=${t("Zoom in")}
             @click=${() => this.dispatchGraphicViewport("zoom-in")}>+</button>
         </div>
         <input
           data-ribbon-input-persistent
           type="range"
-          aria-label="Graphic zoom percentage"
+          aria-label=${t("Graphic zoom percentage")}
           min="25"
           max="400"
           step="5"
@@ -1820,10 +1760,10 @@ export abstract class EditingControls extends LitElement {
           <button class="graphic-zoom-action" type="button"
             @click=${() => this.dispatchGraphicViewport("actual-size")}>100%</button>
           <button class="graphic-zoom-action" type="button"
-            @click=${() => this.dispatchGraphicViewport("fit-content")}>Fit content</button>
+            @click=${() => this.dispatchGraphicViewport("fit-content")}>${t("Fit content")}</button>
         </div>
         <p class="graphic-navigation-hint">
-          ${isOnApple() ? "⌘" : "Ctrl"} + wheel to zoom · Space or middle-drag to pan
+          ${isOnApple() ? "⌘" : "Ctrl"} ${t("+ wheel to zoom · Space or middle-drag to pan")}
         </p>
       </div>
     `
@@ -1839,7 +1779,7 @@ export abstract class EditingControls extends LitElement {
     const shapesSelected = selectionCount > 0
     const options = this.graphic.options
     const fileControls = html`
-      <div class="graphic-file-controls" role="group" aria-label="Graphic files">
+      <div class="graphic-file-controls" role="group" aria-label=${t("Graphic files")}>
         <ribbon-button label="Import graphic" action="import-graphic" icon="Upload"></ribbon-button>
         <ribbon-button label="Save graphic" action="save-graphic" icon="Download"></ribbon-button>
       </div>
@@ -1902,7 +1842,7 @@ export abstract class EditingControls extends LitElement {
   protected renderGraphicAlternativeTextField() {
     if(!this.graphic?.active) return nothing
     return html`<div class="media-toolbox-controls media-primary-options media-alternative-text">
-      ${this.renderMediaAttributeField({name: "aria-label", label: "Alternative text", placeholder: "Describe the graphic"}, {
+      ${this.renderMediaAttributeField({name: "aria-label", label: "Alternative text", placeholder: "Describe the graphic", translatePlaceholder: true}, {
         attributes: {"aria-label": this.graphic.alternativeText ?? ""},
         label: "Graphic: Alternative text",
         onChange: event => this.dispatchEvent(new CustomEvent("graphic-alternative-text-change", {
@@ -1941,7 +1881,7 @@ export abstract class EditingControls extends LitElement {
             .checked=${this.table?.hasCaption ?? false}
             ?disabled=${!active}
             @change=${this.toggleTableCaption}
-          /> Caption</span>
+          /> ${t("Caption")}</span>
         </label>
         ` : nothing}
         ${sections}
@@ -1974,13 +1914,13 @@ export abstract class EditingControls extends LitElement {
     const state = this.dialog
     if(!state) return nothing
     return html`
-      <div class="button-dropdown-form form-dropdown-form" role="group" aria-label="Dialog options">
+      <div class="button-dropdown-form form-dropdown-form" role="group" aria-label=${t("Dialog options")}>
         <label class="mark-attribute form-attribute form-attribute-boolean">
-          <span>Initially open (non-modal)</span>
+          <span>${t("Initially open (non-modal)")}</span>
           <input
             type="checkbox"
             data-ribbon-input-persistent
-            aria-label="Dialog: Initially open (non-modal)"
+            aria-label=${t("Dialog: Initially open (non-modal)")}
             .checked=${state.initiallyOpen}
             @change=${(event: Event) => this.dispatchDialogAttribute(
               "open",
@@ -1989,17 +1929,17 @@ export abstract class EditingControls extends LitElement {
           />
         </label>
         <label class="mark-attribute form-attribute">
-          <span>Close behavior</span>
+          <span>${t("Close behavior")}</span>
           <select
             data-ribbon-input-persistent
-            aria-label="Dialog: Close behavior"
+            aria-label=${t("Dialog: Close behavior")}
             .value=${state.closedBy}
             @change=${(event: Event) => this.dispatchDialogAttribute(
               "closedby",
               (event.currentTarget as HTMLSelectElement).value || null,
             )}
           >
-            <option value="" ?selected=${state.closedBy === ""}>Browser default</option>
+            <option value="" ?selected=${state.closedBy === ""}>${t("Browser default")}</option>
             ${dialogClosedByValues.map(value => html`<option value=${value} ?selected=${state.closedBy === value}>${value}</option>`)}
           </select>
         </label>
@@ -2014,7 +1954,7 @@ export abstract class EditingControls extends LitElement {
             <input
               data-ribbon-input-persistent
               type="text"
-              aria-label=${`Dialog: ${label}`}
+              aria-label=${t("Dialog: {label}", {label: t(label)})}
               placeholder=${placeholder}
               .value=${state.attributes[attribute] ?? ""}
               @change=${(event: Event) => this.dispatchDialogAttribute(
@@ -2101,20 +2041,20 @@ export abstract class EditingControls extends LitElement {
       : grouping?.method === "manual" ? `${grouping.manualGroups.length} groups · manual`
       : grouping ? `${grouping.number} ${grouping.groupBy === "groups" ? "groups" : "members per group"} · ${grouping.allocateBy === "random" ? "random" : "ordered"}` : ""
     return html`
-      <section class="widget-sharing" aria-label="Sharing">
-        <label class="share-toggle"><span>Share</span><input type="checkbox" class="editor-switch" role="switch"
+      <section class="widget-sharing" aria-label=${t("Sharing")}>
+        <label class="share-toggle"><span>${t("Share")}</span><input type="checkbox" class="editor-switch" role="switch"
           .checked=${sharing.mode !== "individual"}
           @change=${(event: Event) => this.dispatchEvent(new CustomEvent("widget-sharing-change", {bubbles: true, composed: true,
             detail: {...reference, enabled: (event.target as HTMLInputElement).checked}}))}></label>
         ${sharing.mode === "individual" ? "" : grouping ? html`
           <div class="grouping-card">
             <button class="grouping-summary" @click=${() => this.configureWidgetGrouping(reference, grouping)}>
-              <strong>${grouping.groupingName || "Grouping"}</strong><span>${summary}</span>
+              <strong>${grouping.groupingName || t("Grouping")}</strong><span>${summary}</span>
             </button>
-            <button class="grouping-remove" aria-label="Remove grouping" title="Remove grouping"
+            <button class="grouping-remove" aria-label=${t("Remove grouping")} title=${t("Remove grouping")}
               @click=${() => this.dispatchEvent(new CustomEvent("widget-grouping-change", {bubbles: true, composed: true, detail: {...reference, grouping: null}}))}>${ribbonIcon("Reject")}</button>
           </div>
-        ` : html`<button class="add-grouping" @click=${() => this.configureWidgetGrouping(reference, null)}>Add grouping</button>`}
+        ` : html`<button class="add-grouping" @click=${() => this.configureWidgetGrouping(reference, null)}>${t("Add grouping")}</button>`}
         ${sharing.error ? html`<p role="alert">${sharing.error}</p>` : ""}
       </section>
     `
@@ -2202,12 +2142,6 @@ export abstract class EditingControls extends LitElement {
     return "horizontal"
   }
 
-  protected get selectedHistoryCheckpointId() {
-    return this.historyState.preview?.checkpointId
-      ?? this.historyState.versions.find(version => version.isCurrent)?.id
-      ?? null
-  }
-
   protected scrollNewHistoryCardIntoView(previousState: unknown) {
     if(!this.renderRoot.querySelector('.history-timeline')) return
     const previousVersions = previousState && typeof previousState === "object"
@@ -2221,116 +2155,27 @@ export abstract class EditingControls extends LitElement {
     card?.scrollIntoView({behavior: previousVersions.length ? "smooth" : "auto", block: "nearest", inline: "nearest"})
   }
 
-  protected historyTime(timestamp: number) {
-    return new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"}).format(new Date(timestamp))
-  }
-
-  protected historyDate(timestamp: number) {
-    return new Intl.DateTimeFormat(undefined, {dateStyle: "medium"}).format(new Date(timestamp))
-  }
-
-  protected historyTimestamp(timestamp: number) {
-    return `${this.historyTime(timestamp)} · ${this.historyDate(timestamp)}`
-  }
-
-  protected historyAuthor(user: VersionHistoryState["checkpoints"][number]["user"]) {
-    return user.clientId === this.historyState.currentUserId ? "you" : user.name
-  }
-
-  protected historyChangeIds(version: VersionHistoryState["versions"][number], checkpoints: Map<string, VersionHistoryCheckpoint>) {
-    const initialId = this.historyState.checkpoints.at(-1)?.id
-    return version.checkpointIds.filter((id, index) => {
-      const checkpoint = checkpoints.get(id)
-      if(!checkpoint || id === initialId) return false
-      // The version card represents the newest checkpoint when the authors agree.
-      return index !== 0 || checkpoint.user.clientId !== version.user.clientId || checkpoint.user.name !== version.user.name
-    })
-  }
-
-  protected selectHistoryCheckpoint = (event: Event) => {
-    const checkpointId = (event.currentTarget as HTMLElement).dataset.checkpointId
-    if(!checkpointId) return
-    this.dispatchEvent(new CustomEvent("history-checkpoint-select", {
-      detail: {checkpointId},
-      bubbles: true,
-      composed: true,
-    }))
-  }
-
-  protected revertHistoryCheckpoint = (event: Event) => {
-    const checkpointId = (event.currentTarget as HTMLElement).dataset.checkpointId
-    if(!checkpointId) return
-    this.dispatchEvent(new CustomEvent("history-revert", {
-      detail: {checkpointId},
-      bubbles: true,
-      composed: true,
-    }))
-  }
-
-  protected renderHistoryEntry(entry: VersionHistoryCheckpoint, isVersion: boolean, isCurrent: boolean, isUnsaved = false, selected = this.selectedHistoryCheckpointId === entry.id) {
-    return html`
-      <div class=${isVersion ? "history-version-card" : "history-change-card"}
-        data-checkpoint-id=${entry.id} ?data-selected=${selected}>
-        <button class="history-checkpoint" type="button" data-checkpoint-id=${entry.id}
-          aria-pressed=${selected} title=${entry.label} ?disabled=${this.historyLoading}
-          @click=${this.selectHistoryCheckpoint}>
-          <span class="history-checkpoint-avatar" style=${styleMap({"--history-user-color": safeCssColor(entry.user.color)})}
-            aria-hidden="true">${entry.user.initials}</span>
-          <span class="history-checkpoint-label">${isUnsaved ? "Unsaved changes" : this.historyTimestamp(entry.timestamp)}</span>
-          <span class="history-checkpoint-meta">By ${this.historyAuthor(entry.user)}</span>
-          ${isVersion ? html`<span class="history-change-count" aria-label=${`${entry.changes.added + entry.changes.removed + entry.changes.modified} changes`}>
-            ${entry.changes.added + entry.changes.removed + entry.changes.modified}
-          </span>` : html`<span class="history-checkpoint-counts" aria-label=${`${entry.changes.added} added, ${entry.changes.removed} removed, ${entry.changes.modified} changed`}>
-            <span class="history-count" data-kind="added">+${entry.changes.added}</span>
-            <span class="history-count" data-kind="removed">−${entry.changes.removed}</span>
-            <span class="history-count" data-kind="modified">~${entry.changes.modified}</span>
-          </span>`}
-        </button>
-        <button class="history-card-restore-button" type="button" data-checkpoint-id=${entry.id}
-          aria-label=${`Restore ${isVersion ? "version" : "change"} from ${this.historyTimestamp(entry.timestamp)}`}
-          title=${isCurrent ? "Already active" : entry.label}
-          ?disabled=${this.historyLoading || isCurrent} @click=${this.revertHistoryCheckpoint}>
-          <span class="history-card-restore-icon" aria-hidden="true">${ribbonIcon("Restore")}</span>
-          ${isVersion ? html`<span>Restore</span>` : nothing}
-        </button>
-      </div>
-    `
-  }
-
-  protected renderHistoryPreviewClear() {
-    return this.historyState.preview ? html`
-      <button class="history-preview-clear" type="button" ?disabled=${this.historyLoading}
-        @click=${() => this.dispatchEvent(new Event("history-preview-clear", {bubbles: true, composed: true}))}>
-        Return to current document
-      </button>` : nothing
-  }
-
-  protected renderHistoryVersionsDrawer(expandedChanges = false, showPreviewClear = true) {
-    const checkpoints = new Map(this.historyState.checkpoints.map(checkpoint => [checkpoint.id, checkpoint]))
+  protected renderHistoryVersionsDrawer() {
+    const checkpoints = historyCheckpointIndex(this.historyState)
     return html`
       <ribbon-drawer label="Versions" icon="History" layout="history-versions">
-        <div class="history-timeline" role="list" aria-label="Document versions">
-          ${showPreviewClear ? this.renderHistoryPreviewClear() : nothing}
+        <div class="history-timeline" role="list" aria-label=${t("Document versions")}>
+          ${renderHistoryPreviewClear(this)}
           ${this.historyError ? html`<div class="history-error" role="alert">${this.historyError}</div>`
           : this.historyLoading && !this.historyState.versions.length
-            ? html`<div class="history-loading">Loading versions…</div>`
+            ? html`<div class="history-loading">${t("Loading versions…")}</div>`
             : !this.historyState.versions.length
-              ? html`<div class="history-empty">No versions yet</div>`
+              ? html`<div class="history-empty">${t("No versions yet")}</div>`
               : repeat(this.historyState.versions, version => version.id, version => {
-                const changeIds = this.historyChangeIds(version, checkpoints)
+                const changes = versionChanges(this.historyState, version, checkpoints)
                 return html`
                 <div class="history-version-group" role="listitem">
-                  ${this.renderHistoryEntry(version, true, version.isCurrent, version.isUnsaved)}
-                  ${changeIds.length ? html`
-                    <details class="history-version-changes" ?open=${expandedChanges}>
-                      <summary>${changeIds.length} ${changeIds.length === 1 ? "change" : "changes"}</summary>
-                      <div role="list" aria-label=${`Changes in ${version.label}`}>
-                        ${changeIds.map(id => {
-                          const checkpoint = checkpoints.get(id)
-                          return checkpoint ? html`<div role="listitem">
-                            ${this.renderHistoryEntry(checkpoint, false, checkpoint.id === this.historyState.currentCheckpointId)}
-                          </div>` : nothing
-                        })}
+                  ${renderHistoryEntry(this, version, true, version.isCurrent, version.isUnsaved)}
+                  ${changes.length ? html`
+                    <details class="history-version-changes">
+                      <summary>${changes.length} ${changes.length === 1 ? t("change") : t("changes")}</summary>
+                      <div role="list" aria-label=${t("Changes in {label}", {label: version.label})}>
+                        ${changes.map(checkpoint => html`<div role="listitem">${renderHistoryChange(this, checkpoint)}</div>`)}
                       </div>
                     </details>` : nothing}
                 </div>

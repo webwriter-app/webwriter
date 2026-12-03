@@ -1,7 +1,5 @@
 import {captionNumberStyles, defaultCaptionEnumeration, isCaptionEnumeration, type CaptionSeries} from "../caption-enumeration"
 import {LitElement, css, html, nothing} from "lit"
-import {popupAnchorCSS} from "./popup-position"
-import {createAnchorPositioner} from "../anchor-positioning.js"
 import {
   WEBWRITER_GENERATOR,
   emptyDocumentHeadState,
@@ -13,26 +11,23 @@ import {EditorCombobox} from "./editor-combobox"
 import {documentLicenseOptions} from "./license-options"
 import {editorInteractionStyles} from "./editing-controls.styles"
 import {documentLanguageName, orderedLanguageOptions} from "../language-suggestions"
-import {documentThemes} from "../document-themes"
-
-let themePickerInstanceCount = 0
+import {t, SiteLanguageController} from "../site-language"
 
 /** Metadata presentation of the shared editor combobox. */
 export class DocumentHeadCombobox extends EditorCombobox {
   static styles = [EditorCombobox.styles, css`
-    :host([label="Language"]) { --metadata-listbox-width: 13rem; }
+    :host([language-picker]) { --metadata-listbox-width: 13rem; }
 
-    :host([label="License"]) .listbox {
+    :host(:not([language-picker])) .listbox {
       max-height: min(26rem, calc(100% - .8rem));
       position-try-order: most-height;
     }
 
-    :host([label="License"]) .listbox:has(.option:nth-of-type(5)) {
+    :host(:not([language-picker])) .listbox:has(.option:nth-of-type(5)) {
       min-height: min(9rem, 40dvh);
     }
 
-    :host([label="License"]) .listbox,
-    :host([label="Language"]) .listbox {
+    .listbox {
       width: max(anchor-size(width), var(--metadata-listbox-width, 22rem));
       position-area: bottom span-left;
       justify-self: end;
@@ -40,258 +35,10 @@ export class DocumentHeadCombobox extends EditorCombobox {
   `]
 }
 
-
-class DocumentThemePicker extends LitElement {
-  static properties = {
-    value: {type: String},
-    open: {type: Boolean, reflect: true, state: true},
-  }
-
-  static styles = css`
-    ${editorInteractionStyles}
-    :host {
-      display: block;
-      min-width: 0;
-      height: 100%;
-      color: #2f3742;
-      font: inherit;
-    }
-
-    button:focus-visible {
-      outline: 2px solid #3977c7;
-      outline-offset: -1px;
-    }
-
-    .control,
-    .option {
-      box-sizing: border-box;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 0.15rem 0.35rem;
-      width: 100%;
-      min-width: 0;
-      border: 1px solid #c8d2df;
-      border-radius: 0.3rem;
-      color: inherit;
-      background: transparent;
-      font: inherit;
-      text-align: left;
-      cursor: pointer;
-    }
-
-    .control {
-      height: 100%;
-      min-height: 3.45rem;
-      padding: 0.3rem 0.4rem;
-    }
-
-    .control:hover,
-    :host([open]) .control {
-      border-color: #8eb6df;
-    }
-
-    .theme-name {
-      min-width: 0;
-      overflow: hidden;
-      font-size: 0.64rem;
-      font-weight: 700;
-      line-height: 0.8rem;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .chevron {
-      width: 0.3rem;
-      height: 0.3rem;
-      margin: 0.05rem 0.1rem 0;
-      border-right: 1.25px solid currentColor;
-      border-bottom: 1.25px solid currentColor;
-      transform: rotate(45deg);
-    }
-
-    :host([open]) .chevron {
-      margin-top: 0.2rem;
-      transform: rotate(225deg);
-    }
-
-    .preview {
-      display: flex;
-      grid-column: 1 / -1;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.35rem;
-      min-width: 0;
-    }
-
-    .type-preview {
-      overflow: hidden;
-      color: #475467;
-      font-family: ui-sans-serif, system-ui, sans-serif;
-      font-size: 0.82rem;
-      font-weight: 650;
-      line-height: 1rem;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .palette {
-      display: flex;
-      flex: 0 0 auto;
-      overflow: hidden;
-      border: 1px solid #d8dee6;
-      border-radius: 999px;
-    }
-
-    .swatch {
-      width: 0.65rem;
-      height: 0.65rem;
-    }
-
-    .listbox {
-      box-sizing: border-box;
-      display: grid;
-      position: fixed;
-      z-index: 1100;
-      width: min(17rem, calc(100vw - 1rem));
-      max-height: min(26rem, calc(100vh - 1rem));
-      gap: 0.25rem;
-      padding: 0.35rem;
-      overflow: auto;
-      border: 1px solid #c8d2df;
-      border-radius: 0.35rem;
-      background: #fff;
-      box-shadow: 0 0.45rem 1rem rgb(0 0 0 / 18%);
-    }
-
-    .option {
-      padding: 0.45rem 0.55rem;
-      border-color: transparent;
-    }
-
-    .option:hover,
-    .option[aria-selected="true"] {
-      color: #174f87;
-      border-color: #c9def4;
-      background: #eef4fb;
-    }
-  `
-
-  value = ""
-  private open = false
-  private anchorPositioner = createAnchorPositioner(document)
-  private readonly listboxId = `document-theme-options-${++themePickerInstanceCount}`
-  private readonly placeholderPalette = ["#334155", "#3977c7", "#dcecff", "#f8fafc"]
-
-  private readonly documentPointerDown = (event: PointerEvent) => {
-    if(this.open && !event.composedPath().includes(this)) this.close()
-  }
-
-  private readonly documentKeydown = (event: KeyboardEvent) => {
-    if(!this.open || event.key !== "Escape") return
-    this.close()
-    this.renderRoot.querySelector<HTMLButtonElement>(".control")?.focus()
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    document.addEventListener("pointerdown", this.documentPointerDown)
-    document.addEventListener("keydown", this.documentKeydown)
-  }
-
-  disconnectedCallback() {
-    this.anchorPositioner.destroy()
-    document.removeEventListener("pointerdown", this.documentPointerDown)
-    document.removeEventListener("keydown", this.documentKeydown)
-    super.disconnectedCallback()
-  }
-
-  close() {
-    this.open = false
-    const listbox = this.renderRoot?.querySelector<HTMLElement>(".listbox")
-    if(listbox) this.anchorPositioner.release(listbox)
-  }
-
-  private async setOpen(open: boolean) {
-    this.open = open
-    if(!open) { this.close(); return }
-    await this.updateComplete
-    const trigger = this.renderRoot.querySelector<HTMLElement>(".control")
-    const listbox = this.renderRoot.querySelector<HTMLElement>(".listbox")
-    if(trigger && listbox) {
-      this.anchorPositioner.bind(listbox, trigger, popupAnchorCSS())
-      this.anchorPositioner.refresh()
-    }
-  }
-
-  private select(value: string) {
-    this.value = value
-    this.close()
-    this.dispatchEvent(new CustomEvent<{value: string}>("theme-change", {
-      detail: {value},
-      bubbles: true,
-      composed: true,
-    }))
-    this.renderRoot.querySelector<HTMLButtonElement>(".control")?.focus()
-  }
-
-  private preview() {
-    return html`
-      <span class="preview" data-placeholder>
-        <span class="type-preview" aria-label="Default font placeholder">Aa Default</span>
-        <span class="palette" aria-label="Color palette placeholder">
-          ${this.placeholderPalette.map(color => html`<span class="swatch" style=${`background:${color}`}></span>`)}
-        </span>
-      </span>
-    `
-  }
-
-  render() {
-    const selected = documentThemes.find(theme => theme.value === this.value)
-    const options = [{value: "", label: "Not specified"}, ...documentThemes]
-    return html`
-      <button
-        class="control"
-        type="button"
-        role="combobox"
-        aria-label="Theme"
-        aria-expanded=${this.open}
-        aria-haspopup="listbox"
-        aria-controls=${this.listboxId}
-        @click=${() => this.setOpen(!this.open)}
-      >
-        <span class="theme-name">${selected?.label ?? "Not specified"}</span>
-        <span class="chevron" aria-hidden="true"></span>
-        ${this.preview()}
-      </button>
-      ${this.open ? html`
-        <div
-          id=${this.listboxId}
-          class="listbox"
-          role="listbox"
-          aria-label="Theme options"
-        >
-          ${options.map(option => html`
-            <button
-              class="option"
-              type="button"
-              role="option"
-              aria-selected=${this.value === option.value}
-              data-value=${option.value}
-              @click=${() => this.select(option.value)}
-            >
-              <span class="theme-name">${option.label}</span>
-              ${this.preview()}
-            </button>
-          `)}
-        </div>
-      ` : nothing}
-    `
-  }
-}
-
 /** Common metadata fields and detailed document options. */
 
 export class DocumentHeadEditor extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     mode: {type: String, reflect: true},
     state: {attribute: false},
@@ -529,8 +276,8 @@ export class DocumentHeadEditor extends LitElement {
         <button
           class="field-action"
           type="button"
-          aria-label=${`Remove ${label.toLocaleLowerCase()}`}
-          title=${`Remove ${label.toLocaleLowerCase()}`}
+          aria-label=${t("Remove {label}", {label: t(label.toLocaleLowerCase())})}
+          title=${t("Remove {label}", {label: t(label.toLocaleLowerCase())})}
           @click=${() => entry
             ? this.dispatchAction({type: "removeDocumentHeadElement", id: entry.id})
             : this.setField(field, "")}
@@ -541,15 +288,15 @@ export class DocumentHeadEditor extends LitElement {
 
   private renderCommon() {
     return html`
-      <div class="common-grid" aria-label="Common document metadata">
+      <div class="common-grid" aria-label=${t("Common document metadata")}>
         ${this.commonTextField("Title", "title", this.state.title)}
         ${this.commonTextField("Author", "author", this.state.author)}
         <label class="common-field">
-          <span class="field-label">License</span>
+          <span class="field-label">${t("License")}</span>
           <span class="field-control">
             <document-head-combobox
-              label="License"
-              placeholder="Enter a license"
+              label=${t("License")}
+              placeholder=${t("Enter a license")}
               .value=${this.state.license}
               .options=${documentLicenseOptions.options}
               .searchOptions=${documentLicenseOptions.searchOptions}
@@ -559,13 +306,13 @@ export class DocumentHeadEditor extends LitElement {
           </span>
         </label>
         <label class="common-field">
-          <span class="language-label"><span class="field-label">Language</span>
+          <span class="language-label"><span class="field-label">${t("Language")}</span>
             ${this.removeFieldButton("Language", "language", this.state.language)}</span>
           <span class="field-control">
             <document-head-combobox
               language-picker
-              label="Language"
-              placeholder="Enter a language"
+              label=${t("Language")}
+              placeholder=${t("Enter a language")}
               .value=${this.state.language}
               .options=${orderedLanguageOptions()}
               .formatValue=${documentLanguageName}
@@ -615,39 +362,39 @@ export class DocumentHeadEditor extends LitElement {
     const config = this.captionConfig()
     const kind = this.captionKind
     const series = config[kind]
-    const label = kind === "figure" ? "Figures" : "Tables"
-    return html`<section class="caption-enumeration" aria-label="Caption numbering">
-      <h3>Caption numbering</h3>
-      <div class="caption-tabs" role="tablist" aria-label="Caption type" @keydown=${this.handleCaptionTabKeydown}>
+    const label = kind === "figure" ? t("Figures") : t("Tables")
+    return html`<section class="caption-enumeration" aria-label=${t("Caption numbering")}>
+      <h3>${t("Caption numbering")}</h3>
+      <div class="caption-tabs" role="tablist" aria-label=${t("Caption type")} @keydown=${this.handleCaptionTabKeydown}>
         ${(["figure", "table"] as const).map(tabKind => html`<button class="caption-tab" type="button"
           id=${`caption-tab-${tabKind}`} role="tab" aria-selected=${String(kind === tabKind)}
           aria-controls="caption-panel" tabindex=${kind === tabKind ? "0" : "-1"}
-          @click=${() => this.captionKind = tabKind}>${tabKind === "figure" ? "Figures" : "Tables"}</button>`)}
+          @click=${() => this.captionKind = tabKind}>${tabKind === "figure" ? t("Figures") : t("Tables")}</button>`)}
       </div>
       <div class="caption-panel" id="caption-panel" role="tabpanel" aria-labelledby=${`caption-tab-${kind}`}>
-        <label><input type="checkbox" aria-label=${`Number ${label.toLowerCase()}`}
+        <label><input type="checkbox" aria-label=${kind === "figure" ? t("Number figures") : t("Number tables")}
             .checked=${series.enabled}
             @change=${(event: Event) => this.setCaptionSetting(kind, {enabled: (event.target as HTMLInputElement).checked})}
-        /> Automatic numbering</label>
-        <label class="common-field"><span class="field-label">Number format</span>
-            <select class="common-control" data-ribbon-input-persistent data-caption-kind=${kind} aria-label=${`${label} number format`}
+        /> ${t("Automatic numbering")}</label>
+        <label class="common-field"><span class="field-label">${t("Number format")}</span>
+            <select class="common-control" data-ribbon-input-persistent data-caption-kind=${kind} aria-label=${t("{label} number format", {label})}
               @change=${(event: Event) => this.setCaptionSetting(kind, {style: (event.target as HTMLSelectElement).value as CaptionSeries["style"]})}>
               ${captionNumberStyles.map(style => html`<option value=${style}>${({decimal: "1, 2, 3", "lower-alpha": "a, b, c", "upper-alpha": "A, B, C", "lower-roman": "i, ii, iii", "upper-roman": "I, II, III"})[style]}</option>`)}
             </select>
         </label>
-        <label class="common-field"><span class="field-label">Start at</span>
-            <input class="common-control" data-ribbon-input-persistent type="number" min="1" max="1000000" step="1" aria-label=${`${label} start at`}
+        <label class="common-field"><span class="field-label">${t("Start at")}</span>
+            <input class="common-control" data-ribbon-input-persistent type="number" min="1" max="1000000" step="1" aria-label=${t("{label} start at", {label})}
               .value=${String(series.start)} @change=${(event: Event) => {
                 const input = event.target as HTMLInputElement
                 this.setCaptionSetting(kind, {start: input.valueAsNumber}, input)
               }} />
         </label>
-        <label class="common-field"><span class="field-label">Separator</span>
-            <input class="common-control" data-ribbon-input-persistent aria-label=${`${label} separator`} .value=${series.separator}
+        <label class="common-field"><span class="field-label">${t("Separator")}</span>
+            <input class="common-control" data-ribbon-input-persistent aria-label=${t("{label} separator", {label})} .value=${series.separator}
               @change=${(event: Event) => this.setCaptionSetting(kind, {separator: (event.target as HTMLInputElement).value}, event.target as HTMLInputElement)} />
         </label>
-        <label class="common-field"><span class="field-label">Label</span>
-            <input class="common-control" data-ribbon-input-persistent maxlength="200" aria-label=${`${label} label`}
+        <label class="common-field"><span class="field-label">${t("Label")}</span>
+            <input class="common-control" data-ribbon-input-persistent maxlength="200" aria-label=${t("{label} label", {label})}
               .value=${series.labels.default}
               @change=${(event: Event) => {
                 const input = event.target as HTMLInputElement
@@ -661,12 +408,12 @@ export class DocumentHeadEditor extends LitElement {
   private commonTextField(label: string, field: DocumentHeadField, value: string) {
     return html`
       <label class="common-field">
-        <span class="field-label">${label}</span>
+        <span class="field-label">${t(label)}</span>
         <span class="field-control">
           <input
             class="common-control"
             name=${field}
-            aria-label=${label}
+            aria-label=${t(label)}
             data-ribbon-input-persistent
             .value=${value}
             @change=${this.handleCommonChange}
@@ -679,13 +426,13 @@ export class DocumentHeadEditor extends LitElement {
 
   private renderAdvanced() {
     return html`
-      <section class="advanced" aria-label="Document options">
-        <div class="advanced-metadata" aria-label="Advanced metadata options">
+      <section class="advanced" aria-label=${t("Document options")}>
+        <div class="advanced-metadata" aria-label=${t("Advanced metadata options")}>
           ${this.advancedTextField("Description", "description", this.state.description)}
           ${this.advancedTextField("Keywords", "keywords", this.state.keywords)}
           ${this.compact ? nothing : html`<span class="common-field generator-entry">
-            <span class="field-label">Generator</span>
-            <span class="generator-control" role="textbox" aria-label="Generator" aria-readonly="true">
+            <span class="field-label">${t("Generator")}</span>
+            <span class="generator-control" role="textbox" aria-label=${t("Generator")} aria-readonly="true">
               <code>${this.state.generator || WEBWRITER_GENERATOR}</code>
             </span>
           </span>`}
@@ -697,19 +444,19 @@ export class DocumentHeadEditor extends LitElement {
 
   private advancedTextField(label: string, field: "description" | "keywords", value: string) {
     if(field === "description") return html`<label class="common-field description-field">
-      <span class="description-label"><span class="field-label">${label}</span>
+      <span class="description-label"><span class="field-label">${t(label)}</span>
         ${this.removeFieldButton(label, field, value, true)}</span>
-      <textarea class="common-control" name=${field} aria-label=${label} rows="3" data-ribbon-input-persistent
+      <textarea class="common-control" name=${field} aria-label=${t(label)} rows="3" data-ribbon-input-persistent
         .value=${value} @change=${this.handleCommonChange}></textarea>
     </label>`
     return html`
       <label class="common-field">
-        <span class="field-label">${label}</span>
+        <span class="field-label">${t(label)}</span>
         <span class="field-control">
           <input
             class="common-control"
             name=${field}
-            aria-label=${label}
+            aria-label=${t(label)}
             data-ribbon-input-persistent
             .value=${value}
             @change=${this.handleCommonChange}
@@ -733,14 +480,9 @@ if(!customElements.get("document-head-editor")) {
   customElements.define("document-head-editor", DocumentHeadEditor)
 }
 
-if(!customElements.get("document-theme-picker")) {
-  customElements.define("document-theme-picker", DocumentThemePicker)
-}
-
 declare global {
   interface HTMLElementTagNameMap {
     "document-head-combobox": DocumentHeadCombobox
     "document-head-editor": DocumentHeadEditor
-    "document-theme-picker": DocumentThemePicker
   }
 }

@@ -49,6 +49,17 @@ afterEach(() => {
 })
 
 describe("canvas document layout", () => {
+  it.each(["canvas", "slides"] as const)("preserves authored popover positioning through %s conversion", mode => {
+    document.body.innerHTML = '<p><button popovertarget="details">Open</button></p><div id="details" popover style="position:fixed;inset:auto">Popup</div>'
+    const popup = document.getElementById("details")!
+    const style = popup.getAttribute("style")
+    expect(editor.setDocumentLayout(mode, "document")).toBe(true)
+    expect(document.getElementById("details")).toBe(popup)
+    expect(popup.getAttribute("style")).toBe(style)
+    expect(editor.setDocumentLayout("document", mode)).toBe(true)
+    expect(popup.getAttribute("style")).toBe(style)
+  })
+
   it("repairs loose native text as a Canvas item before synchronizing", () => {
     document.body.innerHTML = "<p>Original</p>"
     expect(editor.setDocumentLayout("canvas", "document")).toBe(true)
@@ -129,7 +140,7 @@ describe("canvas document layout", () => {
     expect(saved).not.toMatch(/part="canvas-starting-view"|◆/)
   })
 
-  it("moves the starting view frame with live panning and saves moves and resizes as separate undoable edits", async () => {
+  it("moves and resizes the starting view with undo and cancels stale gestures", async () => {
     editor.options.loadCanvasSnapdom = () => vi.fn(async () => ({toPng: async () => ({src: "data:image/png,preview"})})) as unknown as typeof import("@zumer/snapdom").snapdom
     document.body.innerHTML = "<p>Keep</p>"
     const canvas = editor.features.canvas
@@ -140,7 +151,7 @@ describe("canvas document layout", () => {
     Object.assign(frame.style, {left: "30px", top: "40px", width: "500px", height: "300px"})
     const slot = editor.appendix.querySelector("slot")!
     vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => {
-      const [x, y] = slot.style.transform.match(/[-\d.]+(?=px)/g)!.map(Number)
+      const [x, y] = [slot.style.left, slot.style.top].map(value => parseFloat(value) * canvas.zoom)
       return makeRect(x, y, 1280 * canvas.zoom, 720 * canvas.zoom)
     })
     vi.spyOn(frame, "getBoundingClientRect").mockImplementation(() => {
@@ -189,15 +200,28 @@ describe("canvas document layout", () => {
     expect(edge.getAttribute("aria-pressed")).toBe("false")
     edge.click()
     expect(edge.getAttribute("aria-pressed")).toBe("true")
-    const cameraBeforeResize = slot.style.transform
+    const cameraBeforeResize = slot.getAttribute("style")
     pointer("pointerdown", 20, 20, corner)
     pointer("pointermove", 27, 24, corner)
     expect(outline.style.width).not.toBe(widthBefore)
     expect(frame.getAttribute("style")).toBe(original)
-    expect(slot.style.transform).toBe(cameraBeforeResize)
+    expect(slot.getAttribute("style")).toBe(cameraBeforeResize)
     pointer("pointerup", 27, 24, corner)
     expect([frame.style.left, frame.style.top, frame.style.width, frame.style.height]).toEqual(["100px", "80px", "430px", "260px"])
     editor.doc.undo()
+    expect(frame.getAttribute("style")).toBe(original)
+
+    pointer("pointerdown", 20, 20)
+    pointer("pointermove", 22, 23)
+    vi.spyOn(edge, "hasPointerCapture").mockReturnValue(true)
+    const release = vi.spyOn(edge, "releasePointerCapture").mockImplementation(() => {})
+    const replacement = frame.cloneNode() as HTMLDivElement
+    replacement.style.left = "170px"
+    frame.replaceWith(replacement)
+    pointer("pointermove", 28, 29)
+    pointer("pointerup", 28, 29)
+    expect(release).toHaveBeenCalledWith(1)
+    expect(replacement.style.left).toBe("170px")
     expect(frame.getAttribute("style")).toBe(original)
     canvas.disable()
     expect(outline.isConnected).toBe(false)
@@ -267,17 +291,17 @@ describe("canvas document layout", () => {
       expect(index).toBeGreaterThanOrEqual(0)
       const bounds = body.get(index) as Y.XmlElement
       bounds.setAttribute("style", "position:absolute;left:-300px;top:80px;width:500px;height:400px")
-      const slot = editor.appendix.querySelector("slot")!, camera = slot.style.transform
+      const slot = editor.appendix.querySelector("slot")!, camera = slot.getAttribute("style")
       Y.applyUpdate(editor.doc.doc, Y.encodeStateAsUpdate(remote), "remote-client")
       await settle()
       expect(document.querySelector<HTMLElement>(".ww-canvas-starting-view")!.style.left).toBe("-300px")
-      expect(slot.style.transform).toBe(camera)
+      expect(slot.getAttribute("style")).toBe(camera)
       body.delete(index, 1)
       Y.applyUpdate(editor.doc.doc, Y.encodeStateAsUpdate(remote), "remote-client")
       await settle()
       expect(document.querySelector(".ww-canvas-starting-view")).toBeNull()
       expect(editor.appendix.querySelector<HTMLElement>('[part="canvas-minimap-starting-view"]')!.hidden).toBe(true)
-      expect(slot.style.transform).toBe(camera)
+      expect(slot.getAttribute("style")).toBe(camera)
     }
     finally { remote.destroy() }
   })
@@ -421,20 +445,18 @@ describe("canvas document layout", () => {
     const style = document.createElement("style")
     style.textContent = editorStyleString
     document.head.append(style)
-    const dots = editor.appendix.querySelector<HTMLElement>('[part="canvas-background"]')!
-    const background = getComputedStyle(dots)
-    expect(background.backgroundImage).toContain("radial-gradient")
-    expect(background.backgroundSize).toBe("20px 20px")
-    const image = background.backgroundImage
+    const dots = editor.appendix.querySelector<HTMLCanvasElement>('canvas[part="canvas-background"]')!
+    expect(dots).toBeInstanceOf(HTMLCanvasElement)
+    expect(dots.getAttribute("aria-hidden")).toBe("true")
 
     editor.features.canvas.disable()
     expect(dots.isConnected).toBe(false)
     style.remove()
-    expect(getComputedStyle(document.body).backgroundImage).toBe(image)
+    expect(getComputedStyle(document.body).backgroundImage).toContain("radial-gradient")
     expect(getComputedStyle(document.body).backgroundSize).toBe("20px 20px")
     expect(getComputedStyle(document.body).backgroundRepeat).toBe("repeat")
-    expect(editor.toHTML()).toContain("radial-gradient")
-
+    const saved = new DOMParser().parseFromString(editor.toHTML(), "text/html")
+    expect(saved.head.querySelector('link[data-webwriter-layout-stylesheet="canvas"]')?.getAttribute("href")).toContain("/dist/canvas.css")
   })
 
   it("keeps the canvas grid over a themed background in the editor and exported layout", () => {
@@ -444,12 +466,13 @@ describe("canvas document layout", () => {
       $.selectElement(document.body)
       editor.features.manipulation.actions.setDocumentThemeStyles({type: "setDocumentThemeStyles", styles: {"background-color": "#f8faf4"}})
       expect(document.body.style.backgroundColor).toBe("#f8faf4")
-      expect(editor.appendix.querySelector<HTMLElement>('[part="canvas-background"]')!.style.backgroundImage).toContain("radial-gradient")
+      expect(editor.appendix.querySelector('canvas[part="canvas-background"]')).not.toBeNull()
       expect(getComputedStyle(document.body).isolation).toBe("isolate")
       editor.features.canvas.disable()
       expect(getComputedStyle(document.body).backgroundImage).toContain("radial-gradient")
-      expect(editor.toHTML()).toContain("radial-gradient")
-      expect(document.body.style.backgroundColor).toBe("#f8faf4")
+      const saved = new DOMParser().parseFromString(editor.toHTML(), "text/html")
+      expect(saved.head.querySelector('link[data-webwriter-layout-stylesheet="canvas"]')?.getAttribute("href")).toContain("/dist/canvas.css")
+      expect(saved.body.style.backgroundColor).toBe("#f8faf4")
     }
     finally {
       if(originalRootStyle === null) document.documentElement.removeAttribute("style")
@@ -486,7 +509,8 @@ describe("canvas document layout", () => {
     expect(getComputedStyle(document.querySelector("figure")!).cursor).toBe("crosshair")
     const cursorRules = (cursor: string) => document.adoptedStyleSheets.flatMap(sheet =>
       Array.from(sheet.cssRules).flatMap(rule => "cssRules" in rule ? Array.from((rule as CSSGroupingRule).cssRules) : [rule])
-    ).find(rule => rule instanceof CSSStyleRule && rule.style.cursor === cursor) as CSSStyleRule
+    ).find(rule => rule instanceof CSSStyleRule && rule.style.cursor === cursor
+      && rule.selectorText.startsWith("body:where(body):not(.ww-inactive-presentation)")) as CSSStyleRule
     setPresentationState(document.body, "canvas-hand")
     expect(cursorRules("grab").selectorText).toContain("body:where(body):not(.ww-inactive-presentation) *")
     setPresentationState(document.body, "canvas-panning")
@@ -786,13 +810,10 @@ describe("canvas document layout", () => {
     observer.disconnect()
     expect(removedNodes.some(node => node.contains(minimap))).toBe(false)
     expect(canvas.getState().zoom).toBe(120)
-    const dots = editor.appendix.querySelector<HTMLElement>('[part="canvas-background"]')!
-    expect(dots.style.backgroundSize).toBe("24px 24px")
     expect(reset().disabled).toBe(false)
     reset().click()
     expect(canvas.getState().zoom).toBe(100)
     expect(reset().disabled).toBe(true)
-    expect(dots.style.backgroundSize).toBe("20px 20px")
 
     expect(controls.querySelector('button[name="text"]')).toBeNull()
     for(const [name, label] of [["hand", "Toggle hand tool (middle-drag also pans)"], ["zoom-out", "Zoom out"], ["zoom-in", "Zoom in"], ["actual-size", "Reset zoom to 100%"], ["fit-content", "Fit to view"]]) {
@@ -815,7 +836,7 @@ describe("canvas document layout", () => {
     canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "actual-size"})
     canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "zoom-in"})
     mockGeometry(slot, makeRect(-1700, -900, 0, 0))
-    const camera = slot.style.transform
+    const camera = slot.getAttribute("style")
     Object.assign(existing.style, {left: "-5000px", top: "-4000px"})
     const original = existing.outerHTML
     $.move(existing.firstChild!, 3)
@@ -846,7 +867,7 @@ describe("canvas document layout", () => {
     const rect = inserted.getBoundingClientRect()
     expect(rect.left + rect.width / 2).toBeCloseTo(window.innerWidth / 2)
     expect(rect.top + rect.height / 2).toBeCloseTo(window.innerHeight / 2)
-    expect(slot.style.transform).toBe(camera)
+    expect(slot.getAttribute("style")).toBe(camera)
     if(tag === "widget") expect(inserted.style.width).toBe("540px")
     if(tag === "p") expect(inserted.style.width).toBe("")
   })
@@ -929,20 +950,19 @@ describe("canvas document layout", () => {
     editor.features.canvas.actions.startCanvas({type: "startCanvas"})
     const slot = editor.appendix.querySelector("slot")!
     const authored = editor.toHTML()
-    const initial = slot.style.transform
-    const dots = editor.appendix.querySelector<HTMLElement>('[part="canvas-background"]')!
-    const [x, y] = dots.style.backgroundPosition.split(" ").map(parseFloat)
+    const initial = slot.getAttribute("style")
+    const [x, y] = [slot.style.left, slot.style.top].map(parseFloat)
     document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, pointerId: 17, button: 1, clientX: 100, clientY: 100}))
     document.dispatchEvent(new PointerEvent("pointermove", {buttons: 4, bubbles: true, pointerId: 17, clientX: 250, clientY: 180}))
-    expect(slot.style.transform).not.toBe(initial)
-    expect(dots.style.backgroundPosition).toBe(`${x + 150}px ${y + 80}px`)
+    expect(slot.getAttribute("style")).not.toBe(initial)
+    expect([slot.style.left, slot.style.top].map(parseFloat)).toEqual([x + 150, y + 80])
     expect(editor.toHTML()).toBe(authored)
     document.dispatchEvent(new PointerEvent("pointercancel", {bubbles: true, pointerId: 18}))
     expect(hasPresentationState(document.body, "canvas-panning")).toBe(true)
-    const panned = slot.style.transform
+    const panned = slot.getAttribute("style")
     document.dispatchEvent(new PointerEvent("pointermove", {buttons: 1, bubbles: true, pointerId: 17, clientX: 400, clientY: 300}))
-    expect(slot.style.transform).toBe(panned)
-    expect(dots.style.backgroundPosition).toBe(`${x + 150}px ${y + 80}px`)
+    expect(slot.getAttribute("style")).toBe(panned)
+    expect([slot.style.left, slot.style.top].map(parseFloat)).toEqual([x + 150, y + 80])
     expect(hasPresentationState(document.body, "canvas-panning")).toBe(false)
   })
 
@@ -952,7 +972,7 @@ describe("canvas document layout", () => {
     expect(canvas.convert("canvas")).toBe(true)
     const slot = editor.appendix.querySelector("slot")!, paragraph = document.querySelector("p")!
     vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => {
-      const [x, y] = slot.style.transform.match(/[-\d.]+(?=px)/g)!.map(Number)
+      const [x, y] = [slot.style.left, slot.style.top].map(value => parseFloat(value) * canvas.zoom)
       return makeRect(x, y, 1280 * canvas.zoom, 720 * canvas.zoom)
     })
     const authored = editor.toHTML()
@@ -1010,19 +1030,19 @@ describe("canvas document layout", () => {
       return event
     }
     for(const target of [media, surface]) {
-      const before = slot.style.transform
+      const before = slot.getAttribute("style")
       expect(wheel(target).defaultPrevented).toBe(true)
-      expect(slot.style.transform).not.toBe(before)
+      expect(slot.getAttribute("style")).not.toBe(before)
     }
     expect(widgetWheel).not.toHaveBeenCalled()
     expect(scrollBy).not.toHaveBeenCalled()
 
     window.dispatchEvent(new Event("blur"))
     editor.features.selection.captureElement(widget)
-    const before = slot.style.transform
+    const before = slot.getAttribute("style")
     expect(wheel(surface).defaultPrevented).toBe(false)
     expect(widgetWheel).toHaveBeenCalledOnce()
-    expect(slot.style.transform).toBe(before)
+    expect(slot.getAttribute("style")).toBe(before)
   })
 
   it("grabs the canvas with Space and gives input back when Space is released", () => {
@@ -1035,12 +1055,12 @@ describe("canvas document layout", () => {
     const space = (type: "keydown" | "keyup") => document.body.dispatchEvent(new KeyboardEvent(type, {key: " ", code: "Space", bubbles: true, cancelable: true}))
     space("keydown")
     expect(surface.hidden).toBe(false)
-    const before = slot.style.transform
+    const before = slot.getAttribute("style")
     const down = new PointerEvent("pointerdown", {pointerId: 21, button: 0, bubbles: true, composed: true, cancelable: true, clientX: 20})
     surface.dispatchEvent(down)
     expect(down.defaultPrevented).toBe(true)
     surface.dispatchEvent(new PointerEvent("pointermove", {pointerId: 21, buttons: 1, bubbles: true, composed: true, clientX: 60}))
-    expect(slot.style.transform).not.toBe(before)
+    expect(slot.getAttribute("style")).not.toBe(before)
 
     slot.dispatchEvent(new MouseEvent("dblclick", {button: 0, bubbles: true, composed: true, cancelable: true, clientX: 400, clientY: 400}))
     expect(document.body.children).toHaveLength(1)
@@ -1162,7 +1182,7 @@ describe("canvas document layout", () => {
     const canvas = editor.features.canvas
     canvas.actions.startCanvas({type: "startCanvas"})
     const slot = editor.appendix.querySelector("slot")!
-    const initial = slot.style.transform
+    const initial = slot.getAttribute("style")
     const center = {x: window.innerWidth / 2, y: window.innerHeight / 2}
     const rect = edge === "oversized" ? makeRect(-100, -100, window.innerWidth + 200, window.innerHeight + 200)
       : makeRect(edge === "left" ? -10 : edge === "right" ? window.innerWidth - 50 : center.x - 50,
@@ -1171,25 +1191,25 @@ describe("canvas document layout", () => {
     expect(canvas.panAtEdge(center)).toBe(false)
     expect(canvas.panAtEdge({x: 32, y: 32})).toBe(false)
     expect(canvas.panAtEdge({x: window.innerWidth - 32, y: window.innerHeight - 32})).toBe(false)
-    expect(slot.style.transform).toBe(initial)
+    expect(slot.getAttribute("style")).toBe(initial)
   })
 
   it.each(["left", "right", "top", "bottom"])("autoscrolls toward the %s edge only while the pointer is near it", edge => {
     const canvas = editor.features.canvas
     canvas.actions.startCanvas({type: "startCanvas"})
     const slot = editor.appendix.querySelector("slot")!
-    const initial = new DOMMatrix(slot.style.transform)
+    const initial = {x: parseFloat(slot.style.left), y: parseFloat(slot.style.top)}
     const center = {x: window.innerWidth / 2, y: window.innerHeight / 2}
     mockGeometry(document.body.firstElementChild!, makeRect(center.x - 50, center.y - 50, 100, 100))
     const point = {x: edge === "left" ? 31 : edge === "right" ? window.innerWidth - 31 : center.x,
       y: edge === "top" ? 31 : edge === "bottom" ? window.innerHeight - 31 : center.y}
     expect(canvas.panAtEdge(point)).toBe(true)
-    const after = new DOMMatrix(slot.style.transform)
-    expect(after.e - initial.e).toBeCloseTo(edge === "left" ? 1 / 3 : edge === "right" ? -1 / 3 : 0)
-    expect(after.f - initial.f).toBeCloseTo(edge === "top" ? 1 / 3 : edge === "bottom" ? -1 / 3 : 0)
-    const stopped = slot.style.transform
+    const after = {x: parseFloat(slot.style.left), y: parseFloat(slot.style.top)}
+    expect(after.x - initial.x).toBeCloseTo(edge === "left" ? 1 / 3 : edge === "right" ? -1 / 3 : 0)
+    expect(after.y - initial.y).toBeCloseTo(edge === "top" ? 1 / 3 : edge === "bottom" ? -1 / 3 : 0)
+    const stopped = slot.getAttribute("style")
     expect(canvas.panAtEdge(center)).toBe(false)
-    expect(slot.style.transform).toBe(stopped)
+    expect(slot.getAttribute("style")).toBe(stopped)
   })
 
   it("keeps spaces as text input and returns irregular canvas content to document flow", () => {

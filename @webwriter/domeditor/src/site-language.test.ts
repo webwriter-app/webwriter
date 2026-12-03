@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import type {ReactiveControllerHost} from "lit"
-import {language, preferredLanguage, setLanguage, siteLanguageKey, SiteLanguageController, t, translateSiteTree} from "./site-language"
-import {siteTranslations} from "./site-translations"
+import {language, languageDirection, loadInterfaceTranslations, preferredLanguage, setLanguage, siteLanguageKey, siteLanguages, SiteLanguageController, supportedLanguage, t, translateSiteTree} from "./site-language"
+import {siteTranslations, translationsFor} from "./site-translations"
 import legalNotice from "../legal_notice/index.html?raw"
 import landingPage from "../index.html?raw"
 
@@ -20,11 +20,11 @@ afterEach(() => {
 describe("preferredLanguage", () => {
   it("uses the first supported regional browser preference", () => {
     expect(preferredLanguage(["fr-CA", "de-DE"])).toBe("fr")
-    expect(preferredLanguage(["xx-ZZ", "pt-BR"])).toBe("pt")
+    expect(preferredLanguage(["xx-ZZ", "pt-BR"])).toBe("pt-BR")
   })
 
   it("gives a valid query choice precedence over saved and browser choices", () => {
-    expect(preferredLanguage(["fr-CA"], "es-MX", "de-AT")).toBe("de")
+    expect(preferredLanguage(["fr-CA"], "es-MX", "de-AT")).toBe("de-AT")
   })
 
   it("uses a valid saved choice when the query choice is invalid", () => {
@@ -33,11 +33,66 @@ describe("preferredLanguage", () => {
 
   it("falls back through invalid choices to browser preferences and English", () => {
     expect(preferredLanguage(["xx-ZZ", "nl-NL"], "invalid", "unknown")).toBe("nl")
-    expect(preferredLanguage(["xx-ZZ"], "invalid", "unknown")).toBe("en")
+    expect(preferredLanguage(["xx-ZZ"], "invalid", "unknown")).toBe("en-US")
+  })
+
+  it("keeps all requested tags distinct, including Chinese scripts and Montenegrin", () => {
+    const requested = `en-US en-GB en-CA en-AU en-IN fr es de-DE de-AT de-CH pt-PT pt-BR ru it pl zh-Hans zh-Hant hi ar bn ur id fa ja te tr vi ko bg hr cs da nl et fi el hu ga lv lt mt ro sk sl sv nb nn is uk sr sq mk bs cnr lb be ca gl ms he`.split(" ")
+    expect(Object.keys(siteLanguages)).toEqual(requested)
+    for(const locale of requested) expect(supportedLanguage(locale.toLowerCase()), locale).toBe(locale)
+    expect(supportedLanguage("zh_HK")).toBe("zh-Hant")
+    expect(supportedLanguage("zh-SG")).toBe("zh-Hans")
+    expect(supportedLanguage("zh-Hans-TW")).toBe("zh-Hans")
+    expect(supportedLanguage("sr-Latn-ME")).toBe("cnr")
+    expect(supportedLanguage("pt-PT-u-nu-latn")).toBe("pt-PT")
+    expect(supportedLanguage("iw-IL")).toBe("he")
+    expect(supportedLanguage("no-NO")).toBe("nb")
+    expect(supportedLanguage("en-!")).toBeUndefined()
+    expect(requested.filter(locale => languageDirection(locale as keyof typeof siteLanguages) === "rtl")).toEqual(["ar", "ur", "fa", "he"])
+  })
+
+  it("includes translated site and editor entry points and preserves interpolation tokens", () => {
+    const tokens = (value: string) => [...value.matchAll(/\{\w+\}/g)].map(match => match[0]).sort()
+    for(const locale of Object.keys(siteLanguages)) {
+      const catalog = translationsFor(locale)!
+      if(!locale.startsWith("en-")) {
+        for(const source of [...Object.keys(siteTranslations.de), "Editor language", "Save", "Settings"]) {
+          expect(catalog[source], `${locale}: ${source}`).toBeTruthy()
+        }
+      }
+      for(const [source, translated] of Object.entries(catalog)) expect(tokens(translated), `${locale}: ${source}`).toEqual(tokens(source))
+    }
+  })
+
+  it("uses regional wording and falls back to the shared catalog", () => {
+    setLanguage("en-GB", false)
+    expect(t("License")).toBe("Licence")
+    expect(t("Open WebWriter")).toBe("Open WebWriter")
+    setLanguage("de-CH", false)
+    expect(t("Close")).toBe("Schliessen")
+    expect(t("Open WebWriter")).toBe("WebWriter öffnen")
+    setLanguage("de-DE", false)
+    expect(t("Close")).toBe("Schließen")
   })
 })
 
 describe("site translation", () => {
+  it("loads additional translations for the active interface locale", async () => {
+    setLanguage("ar", false)
+    await loadInterfaceTranslations()
+    expect(t("Joining live session")).toBe("الانضمام إلى جلسة مباشرة")
+    expect(t("Unknown application message")).toBe("Unknown application message")
+    setLanguage("en-US", false)
+    expect(t("Joining live session")).toBe("Joining live session")
+  })
+
+  it("translates landing image alternatives alongside the visible research copy", () => {
+    setLanguage("ja", false)
+    const root = new DOMParser().parseFromString(landingPage, "text/html")
+    translateSiteTree(root)
+    expect(root.querySelector(".research-logo img")?.getAttribute("alt"))
+      .toBe(t("Learning Technologies at RWTH Aachen University"))
+  })
   it("keeps the open-source link and the translated hero note intact", () => {
     const original = new DOMParser().parseFromString(landingPage, "text/html").querySelector(".note")!
     for(const locale of ["en", "de", "fr", "nl", "es", "pt", "it"]) {
@@ -168,10 +223,10 @@ describe("site translation", () => {
 
   it("remembers an explicit choice, even when it is already the current language", () => {
     setLanguage("en")
-    expect(localStorage.getItem(siteLanguageKey)).toBe("en")
+    expect(localStorage.getItem(siteLanguageKey)).toBe("en-US")
 
     setLanguage("de")
-    expect(localStorage.getItem(siteLanguageKey)).toBe("de")
+    expect(localStorage.getItem(siteLanguageKey)).toBe("de-DE")
   })
 
   it("does not overwrite the saved choice when switching without persistence", () => {

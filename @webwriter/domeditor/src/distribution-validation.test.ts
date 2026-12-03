@@ -127,6 +127,18 @@ describe("validateDistributionChange", () => {
     expect(validate(emptyRoot, forged, [config])).toBe(false)
   })
 
+  it("accepts rebased native and SVG template references while rejecting retargeted references", () => {
+    const template = '<button popovertarget="help" aria-controls="external">Show</button><span id="help" popover>Help</span>'
+      + '<svg><use xlink:href="#help" fill="url(#help)"></use></svg>'
+    const config = rootConfig(["insert"], ["user-snippet:help"], [{id: "user-snippet:help", label: "Help", html: template}])
+    const before = '<html id="root"><head></head><body><p id="external">External</p></body></html>'
+    const copy = template.replaceAll("help", "copied-help")
+    const withCopy = (html: string) => before.replace("</body>", html + "</body>")
+    expect(validate(before, withCopy(copy), [config])).toBe(true)
+    expect(validate(before, withCopy(copy.replace('popovertarget="copied-help"', 'popovertarget="external"')), [config])).toBe(false)
+    expect(validate(before, withCopy(copy.replace("url(#copied-help)", "url(#external)")), [config])).toBe(false)
+  })
+
   it("requires insert permission and an exact listed template for every insertion", () => {
     const item = {id: "element:x-safe", label: "Safe", html: '<x-safe data-approved="yes"></x-safe>'}
     const dormant = rootConfig([], [item.id], [item])

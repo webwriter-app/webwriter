@@ -1,64 +1,21 @@
-import themeSources, {disclosureCSS, documentTypographyCSS, sharedCSS} from "virtual:document-theme-sources"
+import themeSources, {previousAttachmentCSS, themeAdditionLengths} from "virtual:document-theme-sources"
 import {toHexString} from "lib0/buffer"
 import {digest} from "lib0/hash/sha256"
 import type {WidgetSchemaDefinition} from "./schema"
 import {legacyDocumentThemeFingerprints} from "./legacy-document-theme-fingerprints"
+import {JSDELIVR_NPM_ENDPOINT, canonicalNpmUrl} from "./npm-files"
+import {runtimePackageName} from "./serialization-primitives"
 
 /** Sent on the document after the document theme changed: another bundled theme, a stylesheet or a theme property of the page. Widgets that read computed styles at draw time listen to it. */
 export const themeChangeEvent = "ww-themechange"
 
 export type DocumentThemeName = keyof typeof legacyDocumentThemeFingerprints
 
-const sharedThemeCSS = sharedCSS + documentTypographyCSS
-const previousAttachmentCSS = `@layer webwriter-theme {
-  :where(a[href][download]) {
-    padding: 0.1em 0.3em;
-    border-radius: 0.25em;
-    background-color: color-mix(in srgb, currentColor 10%, transparent);
-    overflow-wrap: anywhere;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
-  }
-  :where(a[href][download])::before {
-    content: "";
-    display: inline-block;
-    width: 1em;
-    height: 1em;
-    margin-inline-end: 0.25em;
-    vertical-align: -0.15em;
-    background-color: currentColor;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5'/%3E%3C/svg%3E") center / contain no-repeat;
-  }
-}`
-const attachmentCSS = previousAttachmentCSS.replaceAll("a[href][download]", "a[href][download], a[data-ww-attachment]") + `
-@layer webwriter-theme-options {
-  :where(a[data-ww-attachment]) { color: var(--ww-link-color, revert-layer); }
-}`
-/** The color tokens that every bundled theme defines. Light and dark values follow `color-scheme`: a theme that sets
- * `color-scheme: dark` on the root gets the dark ones. A theme or an author overrides a token on the root. */
-const tokenCSS = `
-@layer webwriter-theme-options {
-  :root {
-    --ww-surface: Canvas;
-    --ww-border-color: color-mix(in srgb, currentColor 60%, transparent);
-    --ww-focus-color: light-dark(#0b5cad, #8ab4f8);
-    --ww-success: light-dark(#1b7a3d, #7bd88f);
-    --ww-danger: light-dark(#b3261e, #f2918a);
-    --ww-warning: light-dark(#8a5a00, #f0c05a);
-  }
-}`
-const tableBorderCSS = `
-@layer webwriter-theme-options {
-  :where(table:not([is]) > tr, table:not([is]) > :is(thead, tbody, tfoot) > tr) > :where(td:not([is]), th:not([is])) {
-    border: 1px solid var(--ww-border-color);
-  }
-}`
 export const documentThemes = (Object.keys(themeSources) as DocumentThemeName[]).map(value => {
-  const {source, disclosure} = themeSources[value]
   return {
     value,
     label: value[0].toUpperCase() + value.slice(1),
-    source: source + (disclosure ? disclosureCSS : "") + sharedThemeCSS + attachmentCSS + tokenCSS + tableBorderCSS,
+    source: themeSources[value].source,
   }
 })
 
@@ -67,6 +24,31 @@ export type DocumentTheme = typeof documentThemes[number]
 export const defaultDocumentTheme = documentThemes[0]
 
 export const documentTheme = (value: string) => documentThemes.find(theme => theme.value === value)
+
+export const documentThemeRuntimePath = (name: DocumentThemeName) => `dist/document-themes/${name}.css`
+export const themeStylesheetAttributes = ["rel", "href", "integrity", "crossorigin", "referrerpolicy"] as const
+const themeURLPrefix = `${JSDELIVR_NPM_ENDPOINT}/${runtimePackageName}@`
+
+/** Reopen a generated theme link with the editor's local copy and authored attributes. */
+function restoreBundledThemeStylesheets(head: HTMLHeadElement) {
+  for(const link of head.querySelectorAll('link[rel="stylesheet"][data-ww-theme][href]')) {
+    const theme = documentTheme(link.getAttribute("data-ww-theme") ?? "")
+    if(!theme || link.namespaceURI !== "http://www.w3.org/1999/xhtml") continue
+    const href = canonicalNpmUrl(link.getAttribute("href")!)
+    const path = `/${documentThemeRuntimePath(theme.value)}`
+    if(!href.startsWith(themeURLPrefix) || !href.endsWith(path)) continue
+    const version = href.slice(themeURLPrefix.length, -path.length)
+    if(!/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:%2b[\da-z.-]+)?$/i.test(version)) continue
+    const style = head.ownerDocument.createElement("style")
+    for(const attribute of link.attributes) {
+      if(attribute.namespaceURI || !themeStylesheetAttributes.some(name => name === attribute.localName)) {
+        style.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value)
+      }
+    }
+    style.textContent = theme.source
+    link.replaceWith(style)
+  }
+}
 
 const themeEncoder = new TextEncoder()
 const legacyTablePictureRule = `/* Pictures in cells need the same sizing box in editing and reading mode. */
@@ -79,14 +61,15 @@ const tablePictureRule = legacyTablePictureRule.replace("display: block", "displ
 
 /** Upgrade bundled CSS in a detached editing, preview or export document. */
 export function upgradeBundledDocumentThemes(root: Pick<Document, "head">) {
+  if(root.head) restoreBundledThemeStylesheets(root.head)
   for(const style of root.head?.querySelectorAll("style[data-ww-theme]") ?? []) {
     const theme = documentTheme(style.getAttribute("data-ww-theme") ?? "")
     const source = style.textContent
     if(!theme || !source || source === theme.source) continue
     const fingerprint = toHexString(digest(themeEncoder.encode(source.replace(/\r\n?/g, "\n"))).subarray(0, 16))
-    const beforeTableBorders = theme.source.slice(0, -tableBorderCSS.length)
-    const beforeTokens = beforeTableBorders.slice(0, -tokenCSS.length)
-    const beforeAttachments = beforeTokens.slice(0, -attachmentCSS.length)
+    const beforeTableBorders = theme.source.slice(0, -themeAdditionLengths.tableBorders)
+    const beforeTokens = beforeTableBorders.slice(0, -themeAdditionLengths.tokens)
+    const beforeAttachments = beforeTokens.slice(0, -themeAdditionLengths.attachments)
     if(source === beforeAttachments || source === beforeAttachments + previousAttachmentCSS || source === beforeTokens || source === beforeTableBorders
       || fingerprint === themeSources[theme.value].originalFingerprint
       || legacyDocumentThemeFingerprints[theme.value].includes(fingerprint)) style.textContent = theme.source

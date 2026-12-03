@@ -306,7 +306,7 @@ export class HeadFeature extends EditorFeature {
     this.elementsById.clear()
     const elementStates = elements.map((element, index) => this.elementState(element, index, elements.length))
     return {
-      title: this.firstTitle()?.textContent ?? "",
+      title: this.title,
       description: this.firstMeta("description")?.getAttribute("content") ?? "",
       keywords: this.firstMeta("keywords")?.getAttribute("content") ?? "",
       author: this.firstMeta("author")?.getAttribute("content") ?? "",
@@ -428,6 +428,29 @@ export class HeadFeature extends EditorFeature {
     return true
   }
 
+  get title() {
+    return this.firstTitle()?.textContent ?? ""
+  }
+
+  /** Change the authored title within the caller's document transaction. */
+  writeTitle(value: string) {
+    const current = this.firstTitle()
+    if(!value.trim()) {
+      if(!current) return false
+      current.remove()
+    }
+    else if(current) {
+      if(current.textContent === value) return false
+      current.textContent = value
+    }
+    else {
+      const title = document.createElement("title")
+      title.textContent = value
+      this.insertAuthored(title)
+    }
+    return true
+  }
+
   private setField(field: DocumentHeadField, value: string) {
     return this.commit(() => {
       if(field === "language") {
@@ -436,23 +459,7 @@ export class HeadFeature extends EditorFeature {
         else document.documentElement.removeAttribute("lang")
         return true
       }
-      if(field === "title") {
-        const current = this.firstTitle()
-        if(!value.trim()) {
-          if(!current) return false
-          current.remove()
-        }
-        else if(current) {
-          if(current.textContent === value) return false
-          current.textContent = value
-        }
-        else {
-          const title = document.createElement("title")
-          title.textContent = value
-          this.insertAuthored(title)
-        }
-        return true
-      }
+      if(field === "title") return this.writeTitle(value)
       if(field === "license") {
         if(isUnsafeElementAttributeValue("href", value)) return false
         const current = this.firstLicense()

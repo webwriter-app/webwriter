@@ -418,6 +418,17 @@ describe("Board layout", () => {
     expect(columns()).toHaveLength(1)
   })
 
+  it("leaves an empty Board after deleting the last group locally", async () => {
+    convert("board"); await settle()
+    board().setGrouping("new", columns()[0]); await settle()
+    const group = board().groups()[0]
+    editor.features.selection.selectElement(group)
+    board().transformOverlay(group)!.querySelector<HTMLButtonElement>('[part~="transform-overlay-delete"]')!.click()
+    await settle()
+    expect(board().groups()).toHaveLength(0)
+    expect(columns()).toHaveLength(0)
+  })
+
   it("keeps a generic paste out of the board root", () => {
     convert("board")
     expect(board().removeColumn(columns()[0])).toBe(true)
@@ -517,10 +528,10 @@ describe("Board layout", () => {
     const between = document.createComment("between")
     column.append(between); board().addCard(column)
     const current = board().cards(column)[1]
-    current.innerHTML = '<!--keep--><custom-join-widget data-authored="yes"></custom-join-widget><blockquote data-authored="yes"><p>After</p></blockquote>'
+    current.innerHTML = '<!--keep--><blockquote data-authored="yes"><p>After</p></blockquote><custom-join-widget data-authored="yes"></custom-join-widget>'
     const content = Array.from(current.childNodes)
     const offset = previous.childNodes.length
-    $.move(current.querySelector("p")!.firstChild!, 2)
+    $.move(current.querySelector("p")!.firstChild!, 0)
     const event = new KeyboardEvent("keydown", {key: "Backspace", [modifier]: true, bubbles: true, cancelable: true})
     current.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
@@ -530,6 +541,30 @@ describe("Board layout", () => {
     expect(previous.textContent).toBe("BeforeAfter")
     expect($.anchor).toBe(previous); expect(document.getSelection()!.anchorOffset).toBe(offset)
     expect(editor.toHTML(true)).not.toContain("◆")
+  })
+
+  it.each([
+    ["Win32", "ctrlKey", "word"], ["MacIntel", "altKey", "word"], ["MacIntel", "metaKey", "lineboundary"],
+  ] as const)("uses %s %s+Backspace inside board text without joining cards", (platform, modifier, granularity) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform)
+    convert("board")
+    const column = columns()[0], heading = column.querySelector("h2")!
+    board().addCard(column)
+    const originalCards = cards(), paragraph = originalCards[1].querySelector("p")!
+    const deleteText = vi.spyOn(editor.features.manipulation, "delete").mockImplementation(() => undefined)
+    for(const element of [paragraph, heading]) {
+      for(const select of [false, true]) {
+        element.textContent = "one two"
+        const text = element.firstChild!
+        $.selectRange(text, select ? 4 : 7, text, 7)
+        const key = new KeyboardEvent("keydown", {key: "Backspace", [modifier]: true, bubbles: true, cancelable: true})
+        element.dispatchEvent(key)
+        expect(key.defaultPrevented).toBe(true)
+        expect(deleteText).toHaveBeenLastCalledWith("backward", granularity)
+        expect(cards()).toEqual(originalCards)
+        deleteText.mockClear()
+      }
+    }
   })
 
   it.each(["ctrlKey", "metaKey"] as const)("joins backwards across columns with Shift+%s+Backspace without merging their cards", modifier => {
@@ -637,8 +672,8 @@ describe("Board layout", () => {
     $.move(card.querySelector("p")!.firstChild!, 2); editor.features.selection.processSelection()
     expect(state().path).toEqual([
       {path: [], name: "Board", icon: "Columns"},
-      {path: [1], name: "Column 1", icon: "BoardColumn"},
-      {path: [1, 2], name: "Card 1", icon: "BoardCard"},
+      {path: [1], name: "Column 1", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 1}},
+      {path: [1, 2], name: "Card 1", icon: "BoardCard", numberedName: {source: "Card {number}", number: 1}},
       {path: [1, 2, 0], name: "Paragraph", icon: "Paragraph"},
     ])
     for(const [target, path] of [[card, [1, 2]], [column, [1]]] as const) {
@@ -649,8 +684,8 @@ describe("Board layout", () => {
       ])})
     }
     column.before(otherColumn); card.before(otherCard)
-    expect(getElementPresentation(column)).toEqual({name: "Column 2", icon: "BoardColumn"})
-    expect(getElementPresentation(card)).toEqual({name: "Card 2", icon: "BoardCard"})
+    expect(getElementPresentation(column)).toEqual({name: "Column 2", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 2}})
+    expect(getElementPresentation(card)).toEqual({name: "Card 2", icon: "BoardCard", numberedName: {source: "Card {number}", number: 2}})
     expect(column.querySelector("section")).toBeNull()
     const lookalike = document.createElement("article"); lookalike.className = "ww-board-card"
     card.append(lookalike)
@@ -704,6 +739,88 @@ describe("Board layout", () => {
     grip("Drag column 3").dispatchEvent(dragEvent("dragstart", next))
     two.dispatchEvent(dragEvent("drop", next, 0, 100)); await settle()
     expect(columns()).toEqual([one, two, three])
+  })
+
+  it("moves a selected group between top-level board items and preserves its contents", async () => {
+    convert("board"); board().addColumn(); board().addColumn(); board().addColumn()
+    const [first, second, loose, last] = columns()
+    expect(board().setGrouping("new", first)).toBe(true)
+    expect(board().setGrouping("left", second)).toBe(true)
+    expect(board().setGrouping("new", last)).toBe(true)
+    const [group, other] = board().groups(), heading = group.querySelector("h2")!
+    heading.textContent = "Research"
+    group.id = "research"
+    group.insertBefore(document.createComment("keep between columns"), second)
+    board().cards(first)[0].append(document.createElement("custom-content"))
+    const children = Array.from(group.childNodes)
+    const snapshot = () => new DOMParser().parseFromString(editor.toHTML(true), "text/html").body
+    const original = snapshot()
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+
+    vi.spyOn(group, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 20, 360, 300))
+    vi.spyOn(loose, "getBoundingClientRect").mockReturnValue(new DOMRect(400, 20, 160, 300))
+    vi.spyOn(other, "getBoundingClientRect").mockReturnValue(new DOMRect(580, 20, 200, 300))
+    heading.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0}))
+    expect($.selectedElement).not.toBe(group)
+    $.move(heading); editor.features.selection.processSelection()
+    const overlay = board().transformOverlay(group)!
+    expect(overlay.getAttribute("part")).not.toContain("transform-overlay-board-selected")
+    group.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0}))
+    expect($.selectedElement).toBe(group)
+    expect(overlay.getRootNode()).toBe(editor.appendix)
+    expect(overlay.getAttribute("part")).toContain("transform-overlay-board-selected")
+    expect(overlay.querySelector('[data-transform-mode="scale"]')).toBeNull()
+    const handle = overlay.querySelector<HTMLButtonElement>('[aria-label="Move group"]')!
+    expect(handle.draggable).toBe(true)
+    expect(group.hasAttribute("draggable")).toBe(false)
+
+    const inPlace = new DataTransfer()
+    handle.dispatchEvent(dragEvent("dragstart", inPlace))
+    group.dispatchEvent(dragEvent("drop", inPlace, 200, 100))
+    expect(snapshot().isEqualNode(original)).toBe(true)
+    const data = new DataTransfer()
+    handle.dispatchEvent(dragEvent("dragstart", data))
+    last.dispatchEvent(dragEvent("dragover", data, 740, 100))
+    expect(editor.appendix.querySelector<HTMLElement>('[part="board-drop-indicator"]')!.hidden).toBe(false)
+    last.dispatchEvent(dragEvent("drop", data, 740, 100))
+    expect(group.parentElement).toBe(document.body)
+    expect(columns()).toEqual([loose, last, first, second])
+    expect(Array.from(group.childNodes)).toEqual(children)
+    expect($.selectedElement).toBe(group)
+    expect(hasPresentationState(group, "board-dragging")).toBe(false)
+    const moved = snapshot()
+    editor.doc.undo(); await settle(); expect(snapshot().isEqualNode(original)).toBe(true)
+    editor.doc.redo(); await settle(); expect(snapshot().isEqualNode(moved)).toBe(true)
+  })
+
+  it("deletes a whole group in one undo step, including the last group on the board", async () => {
+    convert("board")
+    const column = columns()[0]
+    expect(board().setGrouping("new", column)).toBe(true)
+    const [group] = board().groups()
+    group.querySelector("h2")!.textContent = "Research"
+    group.append(document.createComment("keep on undo"))
+    editor.features.selection.selectElement(group)
+    const deleteGroup = board().transformOverlay(group)!.querySelector<HTMLButtonElement>('[aria-label="Delete group"]')!
+    const allowed = editor.allows.bind(editor)
+    const permissions = vi.spyOn(editor, "allows").mockImplementation((permission, target) =>
+      !(permission === "delete" && target === group) && allowed(permission, target))
+    board().refresh()
+    expect(deleteGroup.hidden).toBe(true)
+    deleteGroup.click()
+    expect(group.isConnected).toBe(true)
+    permissions.mockRestore(); board().refresh()
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    const original = editor.toHTML(true)
+
+    expect(deleteGroup.hidden).toBe(false)
+    deleteGroup.click(); await settle()
+    expect(board().groups()).toHaveLength(0)
+    expect(columns()).toHaveLength(0)
+    expect(board().transformOverlay(group)).toBeNull()
+    expect(editor.appendix.querySelector('[part~="board-add-column"]')).not.toBeNull()
+    editor.doc.undo(); await settle(); expect(editor.toHTML(true)).toBe(original)
+    editor.doc.redo(); await settle(); expect(board().groups()).toHaveLength(0)
   })
 
   it("keeps a card drag in one undo step and selects the card", async () => {
@@ -890,6 +1007,7 @@ describe("Board layout", () => {
     // The canonical layout must also work when CSP blocks authored <style>.
     expect(Array.from(layout.cssRules).some(rule => (rule as CSSStyleRule).selectorText === "body.ww-board"
       && (rule as CSSStyleRule).style.display === "flex")).toBe(true)
+    expect(Array.from(layout.cssRules).some(rule => rule.cssText.includes("min-width: min(10rem, calc(100vw - 2.5rem))"))).toBe(true)
     const controls = editor.appendix.querySelector<HTMLElement>("[part=board-actions]")!
     expect(controls.querySelector('[part~=board-add-card]')?.textContent).toBe("+ Add card")
     expect(controls.querySelector('[part~=board-add-column]')?.textContent).toBe("+ Add column")
@@ -1244,6 +1362,36 @@ describe("Board layout", () => {
     second.dispatchEvent(event); expect(event.defaultPrevented).toBe(true)
   })
 
+  it.each(["ctrlKey", "metaKey"] as const)("scopes %s+A to the active card, column heading, or group heading", modifier => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(modifier === "metaKey" ? "MacIntel" : "Win32")
+    convert("board")
+    const column = columns()[0], card = cards()[0], heading = column.querySelector("h2")!
+    board().setGrouping("new", column)
+    const groupHeading = board().groups()[0].querySelector("h2")!
+    card.innerHTML = "<div><p>First</p></div><!--keep--><p>Second</p>"
+    heading.innerHTML = "Column <b>heading</b>"
+    groupHeading.textContent = "Group heading"
+    const key = (target: Element, extra: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", {key: "a", [modifier]: true, bubbles: true, cancelable: true, ...extra})
+      target.dispatchEvent(event)
+      return event
+    }
+    for(const [scope, target] of [[card, card.querySelector("p")!], [heading, heading.querySelector("b")!], [groupHeading, groupHeading]]) {
+      const text = target.firstChild!
+      $.move(text, 1)
+      expect(key(target, {altKey: true}).defaultPrevented).toBe(false)
+      expect($.anchor).toBe(text)
+      expect(key(target).defaultPrevented).toBe(true)
+      expect(board().allowsSelection()).toBe(true)
+      expect($.range.toString()).toBe(scope.textContent)
+      expect(scope.contains($.anchor)).toBe(true)
+      expect(scope.contains($.focus)).toBe(true)
+    }
+    const input = document.createElement("input")
+    card.append(input)
+    expect(key(input).defaultPrevented).toBe(false)
+  })
+
   it("Enter on a column heading adds a card without splitting the column", () => {
     convert("board"); const heading = columns()[0].querySelector("h2")!
     heading.textContent = "Ideas"; $.move(heading.firstChild!, 5)
@@ -1324,7 +1472,7 @@ describe("Board layout", () => {
     expect(sharedDOMBody(remote).toString()).toContain(card.innerHTML)
     const saved = new DOMParser().parseFromString(await editor.serializeHTML(), "text/html")
     expect(saved.querySelector(".ww-board-card")?.innerHTML).toBe(card.innerHTML)
-    expect(saved.head.textContent).toContain(boardStyles)
+    expect(saved.head.querySelector('link[data-webwriter-layout-stylesheet="board"]')?.getAttribute("href")).toContain("/dist/board.css")
     remote.destroy()
   })
 })

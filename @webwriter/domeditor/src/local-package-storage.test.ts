@@ -55,6 +55,17 @@ describe("local package storage", () => {
     expect(database.close).toHaveBeenCalledOnce()
   })
 
+  it("settles a blocked open and closes any connection that arrives later", async () => {
+    const close = vi.fn()
+    const request: {result: {close: () => void}, onblocked?: () => void, onsuccess?: () => void} = {result: {close}}
+    const factory = {open: () => request} as unknown as IDBFactory
+    const pending = readLocalPackageDirectories(factory)
+    request.onblocked?.()
+    await expect(pending).resolves.toEqual([])
+    request.onsuccess?.()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   it("rejects writes when IndexedDB is absent or cannot be opened", async() => {
     vi.stubGlobal("indexedDB", undefined)
     await expect(saveLocalPackageDirectory({id: "demo", handle: handle()}))

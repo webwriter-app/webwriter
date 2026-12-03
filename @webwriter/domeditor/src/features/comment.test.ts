@@ -237,21 +237,21 @@ describe("CommentFeature node comments", () => {
   })
 
   it("selects moved element and custom-widget targets by comment id", () => {
-    const section = setContent("<section><aside><b>note</b></aside><custom-note>inside</custom-note></section>")
-    const aside = section.querySelector("aside")!
-    $.selectElement(aside)
-    expect(feature.toggleComment("Aside note")).toBe(true)
-    const asideId = markers(aside)[0].marker.id
-    section.append(aside)
-    $.move(aside.querySelector("b")!.firstChild!, 2)
-    expect(feature.selectComment(asideId)).toBe(true)
+    const quote = setContent("<blockquote><figure><b>note</b></figure><custom-note>inside</custom-note></blockquote>")
+    const figure = quote.querySelector("figure")!
+    $.selectElement(figure)
+    expect(feature.toggleComment("Figure note")).toBe(true)
+    const figureId = markers(figure)[0].marker.id
+    quote.append(figure)
+    $.move(figure.querySelector("b")!.firstChild!, 2)
+    expect(feature.selectComment(figureId)).toBe(true)
     expect(document.getSelection()?.toString()).toBe("note")
 
-    const widget = section.querySelector("custom-note")!
+    const widget = quote.querySelector("custom-note")!
     $.selectElement(widget)
     expect(feature.toggleComment("Widget note")).toBe(true)
     const widgetId = markers(widget)[0].marker.id
-    section.insertBefore(widget, section.firstChild)
+    quote.insertBefore(widget, quote.firstChild)
     $.move(widget.firstChild!, 1)
     expect(feature.selectComment(widgetId)).toBe(true)
     expect(document.getSelection()?.toString()).toBe("inside")
@@ -266,17 +266,17 @@ describe("CommentFeature node comments", () => {
     expect(feature.selectComment(id)).toBe(false)
   })
   it("attaches an explicit element selection to that element and follows moves and copies", () => {
-    const section = setContent('<section><aside><b>unfamiliar</b><!--authored--></aside><p>Other</p></section>')
-    const target = section.querySelector("aside")!
+    const quote = setContent('<blockquote><figure><b>unfamiliar</b><!--authored--></figure><p>Other</p></blockquote>')
+    const target = quote.querySelector("figure")!
     const text = target.firstChild
     $.selectElement(target)
     expect(feature.toggleComment("Element note")).toBe(true)
     expect(target.firstChild).toBe(text)
     expect(markers(target)[0].node).toBe(target.lastChild)
     const copy = target.cloneNode(true)
-    section.append(copy)
+    quote.append(copy)
     expect(markers(copy)[0].marker.text).toBe("Element note")
-    section.querySelector("p")!.append(target)
+    quote.querySelector("p")!.append(target)
     $.move(target.querySelector("b")!.firstChild!, 1)
     expect(feature.getState()).toMatchObject({active: true, text: "Element note"})
     expect(editor.toHTML(true)).not.toMatch(/◆|comment-thread-pane|comment-bauble/)
@@ -361,7 +361,7 @@ describe("CommentFeature highlights and threads", () => {
     const highlights = {set: vi.fn(), delete: vi.fn()}
     vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {highlights}))
     vi.stubGlobal("Highlight", class {})
-    const target = setContent("<aside><custom-note>note</custom-note><p>More</p></aside>")
+    const target = setContent("<figure><custom-note>note</custom-note><p>More</p></figure>")
     bounds(target)
     $.selectElement(target)
     feature.addComment("Element note")
@@ -391,7 +391,7 @@ describe("CommentFeature highlights and threads", () => {
   })
 
   it("leaves bubble placement to CSS anchors while retaining float-side handling", () => {
-    const target = setContent('<aside style="float:left"><custom-note>note</custom-note></aside>')
+    const target = setContent('<blockquote style="float:left"><custom-note>note</custom-note></blockquote>')
     const widget = target.firstElementChild!
     bounds(widget)
     $.selectElement(widget)
@@ -408,7 +408,7 @@ describe("CommentFeature highlights and threads", () => {
   })
 
   it.each(["canvas", "slides", "board"])("places %s bubbles just outside the top right even for left floats", mode => {
-    const target = setContent('<aside style="float:left">note</aside>')
+    const target = setContent('<figure style="float:left">note</figure>')
     bounds(target)
     document.body.classList.add(`ww-${mode}`)
     try {
@@ -422,7 +422,7 @@ describe("CommentFeature highlights and threads", () => {
   })
 
   it("keeps placement in CSS and does not open stale comments after targets disappear", async () => {
-    const target = setContent("<aside>note</aside>")
+    const target = setContent("<figure>note</figure>")
     bounds(target)
     $.selectElement(target)
     feature.addComment("Element note")
@@ -438,7 +438,7 @@ describe("CommentFeature highlights and threads", () => {
   })
 
   it("selects the clicked copy when cloned elements retain the same comment id", () => {
-    const target = setContent("<aside>note</aside>")
+    const target = setContent("<figure>note</figure>")
     bounds(target)
     $.selectElement(target)
     feature.addComment("Element note")
@@ -455,16 +455,16 @@ describe("CommentFeature highlights and threads", () => {
   })
 
   it("refreshes bubbles after edits and copies and removes them when targets disappear or the feature is disabled", async () => {
-    const section = setContent("<section><custom-note>note</custom-note><aside>Other</aside></section>")
-    const target = section.firstElementChild!
+    const quote = setContent("<blockquote><custom-note>note</custom-note><p>Other</p></blockquote>")
+    const target = quote.firstElementChild!
     bounds(target)
     $.selectElement(target)
     feature.addComment("Widget note")
     const marker = markers(target)[0].node
     const copy = target.cloneNode(true) as Element
-    section.append(copy)
+    quote.append(copy)
     const copyMarker = markers(copy)[0].node
-    const other = section.querySelector("aside")!
+    const other = quote.querySelector("p")!
     other.append(marker)
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(bubbles()).toHaveLength(2)
@@ -731,13 +731,13 @@ const nodeMarker = (id: string) => `<!--webwriter:comment:node:${id}:${id}-->`
 function commentedSections(sections: number, paragraphs: number) {
   let html = ""
   for(let section = 0; section < sections; section++) {
-    html += "<section>"
+    html += "<blockquote>"
     for(let paragraph = 0; paragraph < paragraphs; paragraph++) {
       const id = `s${section}p${paragraph}`
       html += `<p>lead ${startMarker(`${id}a`)}plain${endMarker(`${id}a`)} and <b>${startMarker(`${id}b`)}bold${endMarker(`${id}b`)}</b>`
         + ` then ${startMarker(`${id}c`)}mixed <i>nested</i>${endMarker(`${id}c`)} tail</p>`
     }
-    html += "</section>"
+    html += "</blockquote>"
   }
   return html
 }
@@ -764,7 +764,7 @@ describe("CommentFeature thread grouping", () => {
 
   /** Regular sections between two body comments, then a section of threads that are or are not shared. */
   function setSharedThreadDocument(sections: number, paragraphs: number) {
-    document.body.innerHTML = nodeMarker("body1") + commentedSections(sections, paragraphs) + "<section>"
+    document.body.innerHTML = nodeMarker("body1") + commentedSections(sections, paragraphs) + "<blockquote>"
       + `<p>${startMarker("same1")}${startMarker("same2")}same${endMarker("same2")}${endMarker("same1")}</p>`
       + `<p id="empty">${startMarker("empty1")}${startMarker("empty2")}empty${endMarker("empty2")}${endMarker("empty1")}</p>`
       + `<p>${startMarker("space1")} ${startMarker("space2")}space${endMarker("space2")}${endMarker("space1")}</p>`
@@ -775,7 +775,7 @@ describe("CommentFeature thread grouping", () => {
       + `<p>${startMarker("outer")}<b>${startMarker("marked")}marked${endMarker("marked")}</b>${endMarker("outer")}</p>`
       + `<p><b><i>${startMarker("cross1")}${startMarker("cross2")}deep${endMarker("cross1")}${endMarker("cross2")}</i></b></p>`
       + `<p>${startMarker("ends1")}${startMarker("ends2")}ends${endMarker("ends2")}.${endMarker("ends1")}</p>`
-      + "</section>" + nodeMarker("body2")
+      + "</blockquote>" + nodeMarker("body2")
     const empty = document.querySelector("#empty")!
     empty.insertBefore(document.createTextNode(""), empty.childNodes[1])
     empty.insertBefore(document.createTextNode(""), empty.lastChild)
@@ -1022,7 +1022,7 @@ describe("CommentFeature thread grouping", () => {
     const text = document.querySelector("p")!.firstChild!
     await flush()
     const group = vi.spyOn(internals, "groupThreads")
-    document.querySelector("section")!.append(document.createElement("hr"))
+    document.querySelector("blockquote")!.append(document.createElement("hr"))
     $.move(text, 1)
     document.dispatchEvent(new Event("selectionchange"))
     await flush()

@@ -1,5 +1,5 @@
 import {EditorFeature} from "."
-import {floatSideFromStyles, type FloatSide} from "../element-styles"
+import {authoredFloatSelector, floatSideFromStyles, type FloatSide} from "../element-styles"
 import {$} from "../utility"
 import {createFigureLayout} from "../figure-layout.js"
 import {createLayoutPrint} from "../document-layout-print.js"
@@ -67,15 +67,14 @@ export class LayoutFeature extends EditorFeature {
     if(!target.isConnected || this.editor.isEditingLocked || !this.editor.allows("style", target) || this.editor.features.canvas.active || this.editor.features.slides.active
       || document.body.classList.contains("ww-board") || !(target instanceof HTMLElement || target instanceof SVGSVGElement)
       || !isDocumentFlowChild(target)) return false
-    if(Array.from(target.querySelectorAll('.ww-float-left, .ww-float-right, [style*="float: left"], [style*="float:left"], [style*="float: right"], [style*="float:right"]'))
-      .some(isDocumentFlowChild)) return false
+    if(Array.from(target.querySelectorAll(authoredFloatSelector)).some(isDocumentFlowChild)) return false
     if(parent !== document.body) {
       const parentStyle = getComputedStyle(parent!)
       if(!["block", "flow-root"].includes(parentStyle.display) || (parentStyle.overflowX || parentStyle.overflow || "visible") !== "visible"
         || (parentStyle.overflowY || parentStyle.overflow || "visible") !== "visible" || parentStyle.float && parentStyle.float !== "none"
         || /(?:paint|strict|content)/.test(parentStyle.contain)) return false
       if((parentStyle.display === "flow-root" || /layout/.test(parentStyle.contain))
-        && Array.from(document.body.querySelectorAll('.ww-float-left, .ww-float-right, [style*="float: left"], [style*="float:left"], [style*="float: right"], [style*="float:right"]'))
+        && Array.from(document.body.querySelectorAll(authoredFloatSelector))
           .some(element => isDocumentFlowChild(element) && !parent!.contains(element))) return false
     }
     const style = getComputedStyle(target)
@@ -97,8 +96,7 @@ export class LayoutFeature extends EditorFeature {
   private syncColumnWidth() {
     const body = document.body
     if(!body || !this.isEnabled) return
-    const floats = Array.from(body.querySelectorAll<HTMLElement | SVGElement>(
-      '.ww-float-left, .ww-float-right, [style*="float: left"], [style*="float:left"], [style*="float: right"], [style*="float:right"]'))
+    const floats = Array.from(body.querySelectorAll<HTMLElement | SVGElement>(authoredFloatSelector))
       .filter(isDocumentFlowChild)
       .map(element => ({element, side: floatSideFromStyles(getComputedStyle(element).float, element.style, element.classList)}))
       .filter(({side}) => side !== "none")

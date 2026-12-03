@@ -1,6 +1,7 @@
 import {css, html} from "lit"
 import {colorHex, isCssColor, safeCssColor, themeColorColumns, themeColorCSS} from "../css-color"
 import {ribbonIcon} from "../ribbon-icons"
+import {t} from "../site-language"
 
 const standardColors = ["c00000", "ff0000", "ffc000", "ffff00", "92d050", "00b050", "00b0f0", "0070c0", "002060", "7030a0"]
 const recentColorsKey = "webwriter_recent_custom_colors_v1"
@@ -31,7 +32,8 @@ export const colorPaletteStyles = css`
       background: white; box-shadow: 0 0 0 2px var(--compact-focus-color, #8eb6df), 0 3px 6px #0002;
     }
     .color-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
-    .color-column { display: grid; gap: 0; }
+    /* Fill each row so fractional sizes cannot leave seams between shades. */
+    .color-column { display: grid; gap: 0; align-items: stretch; }
     .color-column .color-swatch:first-child { margin-bottom: 0.4rem; }
     .border-color-palette .color-swatch {
       width: 100%; height: auto; aspect-ratio: 1; min-width: 0; border: 0; border-radius: 0;
@@ -62,7 +64,7 @@ export const colorPaletteStyles = css`
 export function renderColorPalette(label: string, value: string, choose: (event: Event, value: string) => void, {automaticValue = "", disabled = false, persistent = false, swatches = [] as readonly string[], paletteHost}: {automaticValue?: string, disabled?: boolean, persistent?: boolean, swatches?: readonly string[], paletteHost?: Element} = {}) {
   const selected = colorHex(value, "")
   const swatch = (hex: string, recent = false) => html`<button type="button" class="color-swatch" ?disabled=${disabled}
-    style=${`background:#${hex}`} aria-label=${`Color #${hex}`} title=${`#${hex}`}
+    style=${`background:#${hex}`} aria-label=${t("Color {color}", {color: `#${hex}`})} title=${`#${hex}`}
     aria-pressed=${selected === `#${hex}`} @click=${(event: Event) => {
       if(disabled) return
       if(recent) rememberColor(`#${hex}`)
@@ -72,7 +74,7 @@ export function renderColorPalette(label: string, value: string, choose: (event:
     const variable = `--ww-editor-color-${column}-${row}`
     const current = colorHex(paletteHost ? getComputedStyle(paletteHost).getPropertyValue(variable) : "", `#${hex}`)
     return html`<button type="button" class="color-swatch" ?disabled=${disabled}
-      style=${`background:${themeColorCSS(column, row)}`} aria-label=${`Color ${current}`} title=${current}
+      style=${`background:${themeColorCSS(column, row)}`} aria-label=${t("Color {color}", {color: current})} title=${current}
       aria-pressed=${selected === current} @click=${(event: Event) => {
         const actual = colorHex(getComputedStyle(event.currentTarget as Element).backgroundColor, current)
         choose(event, actual)
@@ -80,16 +82,16 @@ export function renderColorPalette(label: string, value: string, choose: (event:
   }
   return html`
     <button type="button" class="palette-action palette-automatic" ?disabled=${disabled} @click=${(event: Event) => choose(event, automaticValue)}>
-      <span class="border-color-chip"></span>Automatic
+      <span class="border-color-chip"></span>${t("Automatic")}
     </button>
     <div class="color-grid">${themeColorColumns.map((column, columnIndex) => html`<div class="color-column">${column.map((hex, row) => themedSwatch(hex, columnIndex, row))}</div>`)}</div>
     ${swatches.some(isCssColor) ? html`<div class="color-grid color-suggested">${swatches.filter(isCssColor).map(color => html`<button type="button" class="color-swatch" ?disabled=${disabled}
-      style=${`background:${safeCssColor(color)}`} aria-label=${`Color ${color}`} title=${color}
+      style=${`background:${safeCssColor(color)}`} aria-label=${t("Color {color}", {color})} title=${color}
       aria-pressed=${value.trim().toLowerCase() === color.trim().toLowerCase()} @click=${(event: Event) => choose(event, color)}></button>`)}</div>` : ""}
     <div class="color-grid color-standard">${standardColors.map(color => swatch(color))}</div>
-    ${readRecentColors().length ? html`<div class="color-grid color-recent" role="group" aria-label="Recent custom colors">${readRecentColors().map(color => swatch(color.slice(1), true))}</div>` : ""}
+    ${readRecentColors().length ? html`<div class="color-grid color-recent" role="group" aria-label=${t("Recent custom colors")}>${readRecentColors().map(color => swatch(color.slice(1), true))}</div>` : ""}
     <div class="palette-custom">
-      <button type="button" class="palette-action" ?disabled=${disabled} aria-label="Custom" @click=${(event: Event) => {
+      <button type="button" class="palette-action" ?disabled=${disabled} aria-label=${t("Custom")} @click=${(event: Event) => {
         const control = (event.currentTarget as HTMLElement).parentElement!
         const input = control.querySelector<HTMLInputElement>('input[type="color"]')!
         input.dispatchEvent(new CustomEvent("ribbon-input-pointerdown", {
@@ -97,8 +99,8 @@ export function renderColorPalette(label: string, value: string, choose: (event:
         }))
         if(typeof input.showPicker === "function") input.showPicker()
         else input.click()
-      }}>${ribbonIcon("Theme")}Custom…</button>
-      <input type="color" ?disabled=${disabled} tabindex="-1" ?data-ribbon-input-persistent=${persistent} aria-label=${`Custom ${label.toLowerCase()}`} .value=${selected || "#000000"}
+      }}>${ribbonIcon("Theme")}${t("Custom…")}</button>
+      <input type="color" ?disabled=${disabled} tabindex="-1" ?data-ribbon-input-persistent=${persistent} aria-label=${t("Custom {label}", {label: label.toLocaleLowerCase()})} .value=${selected || "#000000"}
         @change=${(event: Event) => {
           if(disabled) return
           const color = (event.currentTarget as HTMLInputElement).value

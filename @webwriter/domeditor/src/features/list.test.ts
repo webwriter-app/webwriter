@@ -21,6 +21,14 @@ afterAll(() => detailsDispatch.mockRestore())
 
 const cleanHTML = () => editor.toHTML(true)
 
+const selectItemlessList = () => {
+  document.body.innerHTML = "<ul></ul>"
+  const list = document.querySelector("ul")!
+  $.move(list)
+  editor.features.list.refreshSelectionPresentation()
+  return list
+}
+
 const keydown = (key: string, init: KeyboardEventInit = {}) => {
   const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...init})
   document.dispatchEvent(event)
@@ -266,7 +274,7 @@ describe("semantic list editing", () => {
   })
 
   it("changes list type while preserving irregular DOM, widgets, attributes, and selection", () => {
-    document.body.innerHTML = '<ul id="items" class="authored" style="list-style-type: square; color: red"><!--keep--><li>A<my-widget></my-widget></li><div>unfamiliar</div><li><ul><li>nested</li></ul></li></ul>'
+    document.body.innerHTML = '<ul id="items" class="authored" style="list-style-type: square; color: red"><!--keep--><li>A<my-widget></my-widget></li><blockquote>unfamiliar</blockquote><li><ul><li>nested</li></ul></li></ul>'
     const list = document.body.firstElementChild!
     const text = list.querySelector("li")!.firstChild!
     const children = Array.from(list.childNodes)
@@ -330,25 +338,30 @@ describe("semantic list editing", () => {
   it("supports menu as a bulleted list type", () => {
     editor.features.list.toggleList("menu")
 
-    expect(cleanHTML()).toBe("<menu></menu>")
-    expect($.anchor).toBe(document.querySelector("menu"))
+    expect(cleanHTML()).toBe("<menu><li></li></menu>")
+    expect($.anchor).toBe(document.querySelector("li"))
     expect(editor.features.list.getState().type).toBe("menu")
   })
 
-  it("inserts an empty authored list and paints its first item from the body shadow root", () => {
-    editor.features.list.toggleList("ul")
+  it.each(["ul", "ol"] as const)("inserts %s with a real first item and restores it through undo and redo", async type => {
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    editor.features.list.insertList(type)
 
-    expect(cleanHTML()).toBe("<ul></ul>")
-    expect($.anchor).toBe(document.querySelector("ul"))
+    const inserted = `<${type}><li></li></${type}>`
+    expect(cleanHTML()).toBe(inserted)
+    expect($.anchor).toBe(document.querySelector("li"))
     expect($.anchorOffset).toBe(0)
-    expect(document.body.querySelector(".◆virtual-list-item")).toBeNull()
-    expect(editor.appendix.querySelector(".◆virtual-list-item")?.getAttribute("part"))
-      .not.toContain("virtual-list-item-hidden")
+    expect(editor.features.list.isVirtualSelection).toBe(false)
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    expect(sharedDOMBody(editor.doc.doc).toString()).toContain(inserted)
+    editor.doc.undo(); await Promise.resolve()
+    expect(cleanHTML()).toBe("<p></p>")
+    editor.doc.redo(); await Promise.resolve()
+    expect(cleanHTML()).toBe(inserted)
   })
 
   it("uses CSS anchors for the virtual item and releases its target marker when cleared", () => {
-    editor.features.list.toggleList("ul")
-    const list = document.querySelector("ul")!
+    const list = selectItemlessList()
     const marker = editor.appendix.querySelector<HTMLElement>(".◆virtual-list-item")!
     expect(marker.style.left).toBe("")
     expect(marker.style.top).toBe("")
@@ -373,7 +386,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes the virtual item on text input", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
     const event = new InputEvent("beforeinput", {
       inputType: "insertText",
       data: "A",
@@ -394,28 +407,23 @@ describe("semantic list editing", () => {
   })
 
   it("hides the virtual marker when focus leaves the editor", () => {
-    editor.features.list.toggleList("ul")
+    const list = selectItemlessList()
     const marker = editor.appendix.querySelector(".◆virtual-list-item")!
     expect(marker.getAttribute("part")).not.toContain("virtual-list-item-hidden")
 
     window.dispatchEvent(new Event("blur"))
 
     expect(marker.getAttribute("part")).toContain("virtual-list-item-hidden")
-    expect(hasPresentationState(document.querySelector("ul"), "virtual-list-selected")).toBe(false)
+    expect(hasPresentationState(list, "virtual-list-selected")).toBe(false)
   })
 
-  it("uses the insertion state when an empty paragraph is toggled into a list", () => {
-    document.body.innerHTML = "<p></p>"
-    $.move(document.querySelector("p")!)
+  it.each(["ul", "ol"] as const)("converts an empty paragraph into %s with a real first item", type => {
+    editor.features.list.toggleList(type)
 
-    editor.features.list.toggleList("ul")
-
-    const list = document.querySelector("ul")!
-    expect(cleanHTML()).toBe("<ul></ul>")
-    expect($.anchor).toBe(list)
+    expect(cleanHTML()).toBe(`<${type}><li></li></${type}>`)
+    expect($.anchor).toBe(document.querySelector("li"))
     expect($.anchorOffset).toBe(0)
-    expect(editor.appendix.querySelector(".◆virtual-list-item")?.getAttribute("part"))
-      .not.toContain("virtual-list-item-hidden")
+    expect(editor.features.list.isVirtualSelection).toBe(false)
   })
 
   it("preserves an empty paragraph's attributes on its list item", () => {
@@ -426,7 +434,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes the virtual item before a modified Enter inserts a break", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     keydown("Enter", {altKey: true})
 
@@ -444,7 +452,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes a virtual item before Shift+Enter inserts a soft break", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     keydown("Enter", {shiftKey: true})
 
@@ -452,7 +460,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes the virtual item before Alt+Shift+Enter inserts a word break", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     keydown("Enter", {altKey: true, shiftKey: true})
 
@@ -913,17 +921,17 @@ describe("semantic list editing", () => {
   })
 
   it("resolves selections inside wrapped nested lists without moving their ancestor item", () => {
-    document.body.innerHTML = '<ul><li>A<div title="keep"><ul><li>B</li><li>C</li></ul></div></li><li>D</li></ul>'
-    const list = document.querySelector("div ul")!, ancestor = document.querySelector("body > ul > li")!
+    document.body.innerHTML = '<ul><li>A<blockquote title="keep"><ul><li>B</li><li>C</li></ul></blockquote></li><li>D</li></ul>'
+    const list = document.querySelector("blockquote ul")!, ancestor = document.querySelector("body > ul > li")!
     $.selectRange(list.querySelector("li + li")!.firstChild!, 0, list.querySelector("li + li")!.firstChild!, 1)
     keydown("Tab")
     expect(list.querySelector("li > ul > li")?.textContent).toBe("C")
     expect(ancestor.parentElement).toBe(document.querySelector("body > ul"))
-    expect(document.querySelector("div")?.getAttribute("title")).toBe("keep")
+    expect(document.querySelector("blockquote")?.getAttribute("title")).toBe("keep")
     keydown("Tab", {shiftKey: true})
     keydown("Tab", {shiftKey: true})
     expect(Array.from(document.querySelector("body > ul")!.children, item => item.textContent)).toEqual(["AB", "C", "D"])
-    expect(document.querySelector("div")?.getAttribute("title")).toBe("keep")
+    expect(document.querySelector("blockquote")?.getAttribute("title")).toBe("keep")
   })
 
   it("preserves disjoint element selections while indenting their owning items", () => {
@@ -1059,6 +1067,55 @@ describe("semantic list editing", () => {
     expect($.anchorOffset).toBe(0)
   })
 
+  it.each([
+    ["<ul><li>First</li><li id='last'>Last</li><!--keep--></ul>", "li"],
+    ["<ol start='5'><li value='8'><p id='last'>Last</p></li></ol>", "p"],
+    ["<ul><li>Outer<ul><li id='last'>Last</li></ul></li></ul>", "li"],
+    ["<dl><div><dt>Term</dt><dd id='last'>Last</dd></div></dl>", "dd"],
+  ])("joins a following paragraph into the last %s text block", (markup, tag) => {
+    document.body.innerHTML = markup + "<!--between--><p><em>More</em><!--inside--></p>"
+    const list = document.body.firstElementChild!, last = document.querySelector<HTMLElement>("#last")!
+    const paragraph = document.body.lastElementChild!, mark = paragraph.firstElementChild!
+    $.move(mark.firstChild!, 0)
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = cleanHTML()
+
+    expect(keydown("Backspace").defaultPrevented).toBe(true)
+    expect(document.body.firstElementChild).toBe(list)
+    expect(paragraph.isConnected).toBe(false)
+    expect(last.localName).toBe(tag)
+    expect(last.innerHTML).toBe("Last<em>More</em><!--inside-->")
+    expect(last.firstElementChild).toBe(mark)
+    const caret = $.range.cloneRange()
+    caret.setStart(last, 0)
+    expect($.range.collapsed && caret.toString()).toBe("Last")
+    expect(document.body.lastChild!.nodeValue).toBe("between")
+
+    editor.doc.syncFromDOM()
+    const after = cleanHTML()
+    editor.doc.undo()
+    expect(cleanHTML()).toBe(before)
+    editor.doc.redo()
+    expect(cleanHTML()).toBe(after)
+  })
+
+  it.each([
+    "<ul><li>Last</li></ul><p id='authored'>More</p>",
+    "<ul><li><figure><figcaption>Authored</figcaption></figure></li></ul><p>More</p>",
+    "<ul><li contenteditable='false'>Last</li></ul><p>More</p>",
+    "<ul><li>Last</li></ul>Unwrapped text<p>More</p>",
+  ])("preserves authored content when a paragraph cannot join the final list item", html => {
+    document.body.innerHTML = html
+    const paragraph = document.body.lastElementChild!
+    $.move(paragraph.firstChild!, 0)
+    const before = cleanHTML()
+
+    expect(keydown("Backspace").defaultPrevented).toBe(true)
+    expect(cleanHTML()).toBe(before)
+    expect(paragraph.contains($.anchor)).toBe(true)
+  })
+
   it("outdents a newly nested empty item on the first Backspace", async () => {
     document.body.innerHTML = "<ul><li>A</li></ul>"
     $.move(document.querySelector("li")!.firstChild!, 1)
@@ -1085,7 +1142,7 @@ describe("semantic list editing", () => {
   })
 
   it("outdents the final empty item of a mixed-type nested list without removing its neighbors", () => {
-    document.body.innerHTML = '<ol><li>A<div><ul class="authored"><li>B</li><!--keep--><li><p><!--empty--><span><br></span></p></li></ul></div></li><li>C</li></ol>'
+    document.body.innerHTML = '<ol><li>A<blockquote><ul class="authored"><li>B</li><!--keep--><li><p><!--empty--><span><br></span></p></li></ul></blockquote></li><li>C</li></ol>'
     const inner = document.querySelector("ul")!
     const empty = inner.lastElementChild!
     const span = empty.querySelector("span")!
@@ -1093,7 +1150,7 @@ describe("semantic list editing", () => {
 
     keydown("Backspace")
 
-    expect(cleanHTML()).toBe('<ol><li>A<div><ul class="authored"><li>B</li><!--keep--></ul></div></li><li><p><!--empty--><span><br></span></p></li><li>C</li></ol>')
+    expect(cleanHTML()).toBe('<ol><li>A<blockquote><ul class="authored"><li>B</li><!--keep--></ul></blockquote></li><li><p><!--empty--><span><br></span></p></li><li>C</li></ol>')
     expect($.anchor).toBe(span)
     expect(document.querySelector("ul")).toBe(inner)
     expect(editor.features.list.isVirtualSelection).toBe(false)
@@ -1425,7 +1482,7 @@ describe("semantic list editing", () => {
   })
 
   it("sustains the virtual position while switching an empty list type", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     editor.features.list.toggleList("ol")
 
@@ -1615,7 +1672,7 @@ describe("semantic list editing", () => {
   })
 
   it("edits native ordered-list and direct item numbering without normalizing the list", () => {
-    document.body.innerHTML = '<ol data-origin="remote"><li>A</li><li><span>B</span></li><div>preserve</div></ol>'
+    document.body.innerHTML = '<ol data-origin="remote"><li>A</li><li><span>B</span></li><blockquote>preserve</blockquote></ol>'
     const text = document.querySelector("span")!.firstChild!
     $.move(text, 1)
 
@@ -1624,7 +1681,7 @@ describe("semantic list editing", () => {
     editor.features.list.setOrderedListAttribute("type", "I")
     editor.features.list.setOrderedListItemValue("9")
 
-    expect(cleanHTML()).toBe('<ol data-origin="remote" start="4" reversed="" type="I"><li>A</li><li value="9"><span>B</span></li><div>preserve</div></ol>')
+    expect(cleanHTML()).toBe('<ol data-origin="remote" start="4" reversed="" type="I"><li>A</li><li value="9"><span>B</span></li><blockquote>preserve</blockquote></ol>')
     expect(editor.features.list.getState()).toEqual({
       type: "ol",
       style: "",
@@ -1636,7 +1693,7 @@ describe("semantic list editing", () => {
     editor.features.list.setOrderedListAttribute("type", null)
     editor.features.list.setOrderedListItemValue(null)
 
-    expect(cleanHTML()).toBe('<ol data-origin="remote"><li>A</li><li><span>B</span></li><div>preserve</div></ol>')
+    expect(cleanHTML()).toBe('<ol data-origin="remote"><li>A</li><li><span>B</span></li><blockquote>preserve</blockquote></ol>')
   })
 
   it("does not expose or change an outer item override from a nested ordered list", () => {
@@ -2163,6 +2220,24 @@ describe("semantic list editing", () => {
     finally { styles.mockRestore() }
   })
 
+  it("hit-tests the native summary marker in the rotated disclosure's coordinates", () => {
+    document.body.innerHTML = '<details style="rotate:90deg"><summary style="width:160px;height:24px">Heading</summary><p>Body</p></details>'
+    const details = document.querySelector("details")!, summary = details.querySelector("summary")!
+    const rect = vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 120, 24, 160))
+    try {
+      const clickAt = (clientX: number, clientY: number) => summary.dispatchEvent(new MouseEvent("click", {
+        clientX, clientY, detail: 1, bubbles: true, cancelable: true,
+      }))
+      clickAt(94, 190)
+      expect(details.open).toBe(false)
+      clickAt(94, 128)
+      expect(details.open).toBe(true)
+      clickAt(94, 128)
+      expect(details.open).toBe(false)
+    }
+    finally { rect.mockRestore() }
+  })
+
   it("keeps RTL marker activation and non-pointer activation available", () => {
     document.body.innerHTML = '<details><summary style="direction: rtl; padding: 10px">Heading</summary></details>'
     const summary = document.querySelector("summary")!
@@ -2524,8 +2599,8 @@ describe("semantic list editing", () => {
 
 
 it("excludes positioned blocks and their text descendants from list wrapping", () => {
-  document.body.innerHTML = '<p>before</p><aside style="position: fixed"><p>floating</p></aside><p>after</p>'
-  const floating = document.querySelector("aside")!
+  document.body.innerHTML = '<p>before</p><blockquote style="position: fixed"><p>floating</p></blockquote><p>after</p>'
+  const floating = document.querySelector("blockquote")!
   $.selectRange(document.body, 0, document.body, 3)
   editor.features.list.toggleList("ul")
   expect(floating.parentElement).toBe(document.body)
@@ -2534,8 +2609,8 @@ it("excludes positioned blocks and their text descendants from list wrapping", (
 })
 
 it("wraps text blocks selected entirely inside a positioned editing flow", () => {
-  document.body.innerHTML = '<p>before</p><aside style="position: fixed"><p>floating</p></aside><p>after</p>'
-  const floating = document.querySelector("aside")!
+  document.body.innerHTML = '<p>before</p><blockquote style="position: fixed"><p>floating</p></blockquote><p>after</p>'
+  const floating = document.querySelector("blockquote")!
   const before = document.body.firstElementChild
   const paragraph = floating.querySelector("p")!
   const after = document.body.lastElementChild

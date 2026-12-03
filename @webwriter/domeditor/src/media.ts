@@ -1,4 +1,5 @@
 import {clearPresentationState, hasPresentationState, presentationElementSelector, setPresentationState} from "./presentation-state.js"
+import {closestElement, containsElement, descendantElements, elementById, type ReadableElement} from "./dom-readers"
 export const mediaTypes = ["picture", "img", "audio", "video", "iframe", "embed", "object"] as const
 
 export type MediaType = typeof mediaTypes[number]
@@ -123,6 +124,7 @@ export type MediaAttributeOption = {
   label: string
   kind?: "text" | "url" | "number" | "boolean" | "select"
   placeholder?: string
+  translatePlaceholder?: true
   options?: Array<{label: string, value: string}>
 }
 
@@ -141,7 +143,7 @@ export const timedMediaResourceAttributeOptions: Record<TimedMediaResourceType, 
       {label: "Metadata", value: "metadata"},
     ]},
     {name: "srclang", label: "Language", placeholder: "en"},
-    {name: "label", label: "Label", placeholder: "English"},
+    {name: "label", label: "Label", placeholder: "English", translatePlaceholder: true},
     {name: "src", label: "Track URL", kind: "url", placeholder: "./captions.vtt"},
     {name: "default", label: "Default", kind: "boolean"},
   ],
@@ -160,9 +162,9 @@ export const imageMapAreaAttributeOptions: MediaAttributeOption[] = [
 
 const imageAttributes: MediaAttributeOption[] = [
   {name: "src", label: "Source URL", kind: "url", placeholder: "https://…"},
-  {name: "alt", label: "Alternative text", placeholder: "Describe the image"},
-  {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-  {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+  {name: "alt", label: "Alternative text", placeholder: "Describe the image", translatePlaceholder: true},
+  {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+  {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
   {name: "loading", label: "Loading", kind: "select", options: [
     {label: "Browser default", value: ""},
     {label: "Lazy", value: "lazy"},
@@ -179,7 +181,7 @@ const imageAttributes: MediaAttributeOption[] = [
     {label: "Anonymous", value: "anonymous"},
     {label: "Use credentials", value: "use-credentials"},
   ]},
-  {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default"},
+  {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default", translatePlaceholder: true},
   {name: "sizes", label: "Sizes", placeholder: "(max-width: 600px) 100vw"},
   {name: "srcset", label: "Source set", placeholder: "image-2x.png 2x"},
 ]
@@ -209,21 +211,21 @@ const timedMediaAttributes: MediaAttributeOption[] = [
 export const mediaAttributeOptions: Record<MediaType, MediaAttributeOption[]> = {
   picture: imageAttributes,
   img: imageAttributes,
-  audio: [...timedMediaAttributes, {name: "aria-label", label: "Alternative text", placeholder: "Describe the audio"}],
+  audio: [...timedMediaAttributes, {name: "aria-label", label: "Alternative text", placeholder: "Describe the audio", translatePlaceholder: true}],
   video: [
     ...timedMediaAttributes,
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the video"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the video", translatePlaceholder: true},
     {name: "poster", label: "Cover image", kind: "url", placeholder: "https://…"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
     {name: "playsinline", label: "Play inline", kind: "boolean"},
   ],
   iframe: [
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website", translatePlaceholder: true},
     {name: "src", label: "Source URL", kind: "url", placeholder: "https://…"},
-    {name: "name", label: "Name", placeholder: "Embedded website"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "name", label: "Name", placeholder: "Embedded website", translatePlaceholder: true},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
     {name: "loading", label: "Loading", kind: "select", options: [
       {label: "Browser default", value: ""},
       {label: "Lazy", value: "lazy"},
@@ -231,26 +233,26 @@ export const mediaAttributeOptions: Record<MediaType, MediaAttributeOption[]> = 
     ]},
     {name: "sandbox", label: "Sandbox", placeholder: "allow-scripts allow-forms"},
     {name: "allow", label: "Permissions", placeholder: "fullscreen; clipboard-write"},
-    {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default"},
+    {name: "referrerpolicy", label: "Referrer policy", placeholder: "Browser default", translatePlaceholder: true},
     {name: "allowfullscreen", label: "Allow fullscreen", kind: "boolean"},
   ],
   embed: [
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website", translatePlaceholder: true},
     {name: "allowfullscreen", label: "Allow fullscreen", kind: "boolean"},
     {name: "src", label: "Source URL", kind: "url", placeholder: "https://…"},
     {name: "type", label: "MIME type", placeholder: "text/html"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
   ],
   object: [
-    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website"},
+    {name: "aria-label", label: "Alternative text", placeholder: "Describe the website", translatePlaceholder: true},
     {name: "allowfullscreen", label: "Allow fullscreen", kind: "boolean"},
     {name: "data", label: "Data URL", kind: "url", placeholder: "https://…"},
     {name: "type", label: "MIME type", placeholder: "text/html"},
-    {name: "name", label: "Name", placeholder: "Embedded website"},
+    {name: "name", label: "Name", placeholder: "Embedded website", translatePlaceholder: true},
     {name: "form", label: "Form ID", placeholder: "form-id"},
-    {name: "width", label: "Width", kind: "number", placeholder: "Auto"},
-    {name: "height", label: "Height", kind: "number", placeholder: "Auto"},
+    {name: "width", label: "Width", kind: "number", placeholder: "Auto", translatePlaceholder: true},
+    {name: "height", label: "Height", kind: "number", placeholder: "Auto", translatePlaceholder: true},
     {name: "usemap", label: "Image map", placeholder: "#map-name"},
   ],
 }
@@ -365,6 +367,53 @@ export function imageMapHotspotShape(area: HTMLAreaElement, width: number, heigh
 }
 
 /** Positions follow both image axes, while circle radii follow the smaller scale. */
+export const imageMapPopupAttributes = ["popovertarget", "interestfor"] as const
+type ImageMapPopupAttribute = typeof imageMapPopupAttributes[number]
+
+/** Image-map authoring and reader controls both stop at widget boundaries. */
+export function isNativeImageMapElement(element: ReadableElement) {
+  for(let current: ReadableElement | null = element; current; current = current.parentElement) {
+    if(current.namespaceURI !== "http://www.w3.org/1999/xhtml" || current.hasAttribute("is") || current.localName.includes("-")) return false
+  }
+  return true
+}
+
+export function imageMapFor(image: HTMLImageElement): HTMLMapElement | null
+export function imageMapFor(image: ReadableElement): ReadableElement | null
+export function imageMapFor(image: ReadableElement): ReadableElement | null {
+  const reference = image.getAttribute("usemap")?.trim()
+  if(image.localName !== "img" || !reference?.startsWith("#") || reference.length < 2 || !isNativeImageMapElement(image)) return null
+  const root = image.ownerDocument.documentElement as ReadableElement & Partial<Pick<Element, "querySelectorAll">>
+  const maps = root.querySelectorAll ? Array.from(root.querySelectorAll("map[name]")) : [...descendantElements(root)]
+  const map = maps.find(map => map.localName === "map" && map.namespaceURI === "http://www.w3.org/1999/xhtml"
+    && map.getAttribute("name") === reference.slice(1))
+  return map && isNativeImageMapElement(map) ? map : null
+}
+
+export function imageMapForArea<T extends ReadableElement>(area: T) {
+  if(area.localName !== "area" || !isNativeImageMapElement(area)) return null
+  return closestElement(area, node => node.localName === "map", "map")
+}
+
+export function imageMapAreas(map: HTMLMapElement): HTMLAreaElement[]
+export function imageMapAreas(map: ReadableElement): ReadableElement[]
+export function imageMapAreas(map: ReadableElement): ReadableElement[] {
+  return [...descendantElements(map)].filter(area => imageMapForArea(area) === map)
+}
+
+export function imagesForMap(map: HTMLMapElement) {
+  const name = map.getAttribute("name")
+  if(!name) return []
+  return Array.from(map.ownerDocument.querySelectorAll<HTMLImageElement>("img[usemap]"))
+    .filter(image => image.getAttribute("usemap")?.trim() === `#${name}` && imageMapFor(image) === map)
+}
+
+export function imageMapPopupTarget<T extends ReadableElement>(element: T, area: ReadableElement, attribute: ImageMapPopupAttribute) {
+  const id = area.getAttribute(attribute)
+  const target = id ? elementById(element, id) : null
+  return target?.hasAttribute("popover") && isNativeImageMapElement(target) && !containsElement(target, element) ? target : null
+}
+
 export function imageMapScale(width: number, height: number, coordinateWidth: number, coordinateHeight: number) {
   const x = width / coordinateWidth, y = height / coordinateHeight
   return {x, y, circle: Math.min(x, y)}
@@ -443,6 +492,14 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
     opened.set(target, {area, image, rule: `@layer webwriter-theme {${appearanceRules}}${selector}{${base}left:0!important;top:0!important}`})
     apply()
     const box = target.getBoundingClientRect()
+    // Viewport bounds are in screen pixels. Fixed insets use the popup's CSS zoom.
+    let zoom = target.currentCSSZoom
+    if(!zoom) {
+      zoom = 1
+      for(let element: HTMLElement | null = target; element; element = element.parentElement) {
+        zoom *= Number(view.getComputedStyle(element).zoom) || 1
+      }
+    }
     let left = bounds.left, top = bounds.bottom + gap
     const above = top + box.height > vy + vh - padding && bounds.top - gap - box.height >= vy + padding
     if(above) top = bounds.top - gap - box.height
@@ -453,14 +510,14 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
       ? Math.max(0, view.innerWidth - doc.documentElement.clientWidth) : 0
     const arrowRight = bounds.left > left + box.width / 2
     const arrow = `${selector}::before{${appearance.arrow}${arrowRight ? "left:auto;right:calc(anchor(right) + 1.25rem);" : "left:calc(anchor(left) + 1.25rem);"}top:${above ? "calc(anchor(bottom) - 0.35rem - 1.5px)" : "calc(anchor(top) - 0.35rem + 0.5px)"};${above ? "transform:rotate(225deg);" : ""}}`
-    opened.get(target)!.rule = `@layer webwriter-theme {${appearanceRules}${arrow}}${selector}{${base}left:${left - gutter}px!important;top:${top}px!important}`
+    opened.get(target)!.rule = `@layer webwriter-theme {${appearanceRules}${arrow}}${selector}{${base}left:${(left - gutter) / zoom}px!important;top:${top / zoom}px!important}`
     apply()
     return true
   }
-  const open = (area: HTMLAreaElement, image: HTMLImageElement, toggle = false) => {
-    const id = area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")
-    const target = id ? doc.getElementById(id) : null
-    if(!(target instanceof view.HTMLElement) || !target.hasAttribute("popover")) return false
+  const open = (area: HTMLAreaElement, image: HTMLImageElement, toggle = false,
+    attribute: ImageMapPopupAttribute = area.hasAttribute("popovertarget") ? "popovertarget" : "interestfor") => {
+    const target = imageMapPopupTarget<ReadableElement>(image, area, attribute)
+    if(!(target instanceof view.HTMLElement)) return false
     if(!presentation.has(target, "hotspot-popup")) {
       presentation.set(target, "hotspot-popup")
       styled.add(target)
@@ -488,9 +545,8 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
     if(!area || area.namespaceURI !== "http://www.w3.org/1999/xhtml") return
     const attribute = event.type === "click" ? "popovertarget" : "interestfor"
     if(!area.hasAttribute(attribute)) return
-    const map = area.closest("map")
-    const images = Array.from(doc.querySelectorAll<HTMLImageElement>("img[usemap]"))
-      .filter(image => image.getAttribute("usemap") === `#${map?.getAttribute("name")}`)
+    const map = imageMapForArea(area) as HTMLMapElement | null
+    const images = map ? imagesForMap(map) : []
     const pointer = event as MouseEvent
     const image = images.find(image => {
       const rect = image.getBoundingClientRect()
@@ -498,7 +554,7 @@ export function createImageMapPopoverController(doc: Document, boundsFor = image
     }) ?? images[0]
     if(!image) return
     if(event.type === "click") event.preventDefault()
-    open(area as HTMLAreaElement, image)
+    open(area as HTMLAreaElement, image, false, attribute)
   }
   const refresh = () => {
     for(const [target, {area, image}] of opened) {
@@ -594,10 +650,8 @@ export function mountImageMapReader(doc: Document, controller: ReturnType<typeof
       if(!images.has(image)) { anchors?.release(overlay.svg); overlay.svg.remove(); resize?.unobserve(image); overlays.delete(image) }
     }
     for(const image of images) {
-      const name = image.getAttribute("usemap")?.trim().slice(1)
-      const map = image.getAttribute("usemap")?.trim().startsWith("#")
-        ? Array.from(doc.querySelectorAll("map[name]")).find(map => map.getAttribute("name") === name) : null
-      const areas = Array.from(map?.querySelectorAll("area") ?? [])
+      const map = imageMapFor(image)
+      const areas = map ? imageMapAreas(map) : []
       const rect = image.getBoundingClientRect()
       const fallback = !anchors || isTransformed(image)
       const width = image.naturalWidth || Number(image.getAttribute("width")) || rect.width
@@ -641,8 +695,8 @@ export function mountImageMapReader(doc: Document, controller: ReturnType<typeof
         if(!shape) continue
         const link = doc.createElementNS("http://www.w3.org/2000/svg", "a")
         const expected = area.outerHTML
-        const current = () => area.isConnected && image.isConnected && area.closest("map") === map
-          && image.getAttribute("usemap")?.trim() === `#${map?.getAttribute("name")}` && area.outerHTML === expected
+        const current = () => area.isConnected && image.isConnected && imageMapForArea(area) === map
+          && imageMapFor(image) === map && area.outerHTML === expected
         for(const name of ["href", "target", "rel", "download", "referrerpolicy"]) {
           if(area.hasAttribute(name)) link.setAttribute(name, area.getAttribute(name)!)
         }
@@ -656,7 +710,7 @@ export function mountImageMapReader(doc: Document, controller: ReturnType<typeof
           }
         })
         link.addEventListener("pointerover", () => {
-          if(current() && area.hasAttribute("interestfor")) controller.open(area, image)
+          if(current() && area.hasAttribute("interestfor")) controller.open(area, image, false, "interestfor")
         })
         link.append(shape)
         svg.append(link)

@@ -1,6 +1,7 @@
 import {inlineMediaHTML} from "./serialization-primitives"
 import {toHexString} from "lib0/buffer"
 import type {DocumentBlobAsset} from "./editor-state"
+import {openIndexedDatabase, recoveryTransaction as transaction, transactionDone} from "./indexed-db"
 
 export type {DocumentBlobAsset} from "./editor-state"
 export type DocumentRecovery = {id: string, title: string, updatedAt: number, documentKey?: string}
@@ -19,27 +20,23 @@ type PreparedBlobAssets = {references: BlobReference[], blobs: Map<string, Blob>
 type RecoveryWrite = {record: DocumentRecovery, replacedIds: string[]}
 
 function openDatabase(indexedDatabase = globalThis.indexedDB): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if(!indexedDatabase) { reject(new Error("IndexedDB is unavailable for document recovery")); return }
-    const request = indexedDatabase.open(databaseName, 3)
-    let blocked = false
-    request.onupgradeneeded = ({oldVersion}) => {
-      const db = request.result
-      if(!db.objectStoreNames.contains(documentsStore)) {
-        const documents = db.createObjectStore(documentsStore, {keyPath: "id"})
-        documents.createIndex("assetDigests", "assetDigests", {multiEntry: true})
-      }
-      if(!db.objectStoreNames.contains(metadataStore)) db.createObjectStore(metadataStore, {keyPath: "id"})
-      if(!db.objectStoreNames.contains(assetsStore)) db.createObjectStore(assetsStore, {keyPath: "digest"})
-      if(!db.objectStoreNames.contains(blobsStore)) db.createObjectStore(blobsStore)
-      if(!db.objectStoreNames.contains(blobOwnersStore)) {
-        db.createObjectStore(blobOwnersStore, {keyPath: "id"}).createIndex("digests", "digests", {multiEntry: true})
-      }
-      if(oldVersion === 1) identifyLegacyRecoveries(request.transaction!)
+  return openIndexedDatabase(indexedDatabase, databaseName, 3, (request, {oldVersion}) => {
+    const db = request.result
+    if(!db.objectStoreNames.contains(documentsStore)) {
+      const documents = db.createObjectStore(documentsStore, {keyPath: "id"})
+      documents.createIndex("assetDigests", "assetDigests", {multiEntry: true})
     }
-    request.onsuccess = () => { if(blocked) request.result.close(); else resolve(request.result) }
-    request.onerror = () => reject(request.error ?? new Error("Could not open document recovery storage"))
-    request.onblocked = () => { blocked = true; reject(new Error("Document recovery storage is blocked")) }
+    if(!db.objectStoreNames.contains(metadataStore)) db.createObjectStore(metadataStore, {keyPath: "id"})
+    if(!db.objectStoreNames.contains(assetsStore)) db.createObjectStore(assetsStore, {keyPath: "digest"})
+    if(!db.objectStoreNames.contains(blobsStore)) db.createObjectStore(blobsStore)
+    if(!db.objectStoreNames.contains(blobOwnersStore)) {
+      db.createObjectStore(blobOwnersStore, {keyPath: "id"}).createIndex("digests", "digests", {multiEntry: true})
+    }
+    if(oldVersion === 1) identifyLegacyRecoveries(request.transaction!)
+  }, {
+    unavailable: "IndexedDB is unavailable for document recovery",
+    open: "Could not open document recovery storage",
+    blocked: "Document recovery storage is blocked",
   })
 }
 
@@ -99,18 +96,7 @@ function identifyLegacyRecoveries(tx: IDBTransaction) {
   }
 }
 
-function transaction(db: IDBDatabase, stores: string[], mode: IDBTransactionMode) {
-  if(mode === "readonly") return db.transaction(stores, mode)
-  try { return db.transaction(stores, mode, {durability: "strict"}) }
-  catch { return db.transaction(stores, mode) }
-}
-
-function done(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve()
-    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error("Could not write document recovery data"))
-  })
-}
+const done = (tx: IDBTransaction) => transactionDone(tx, "Could not write document recovery data")
 
 /** The page may be torn down before an IndexedDB transaction can finish. */
 export function markDocumentRecoveryDiscarded(id: string) {

@@ -2,9 +2,11 @@ import {LitElement, css, html, nothing} from "lit"
 import appVersion from "virtual:app-version"
 import {ribbonIcon} from "../ribbon-icons"
 import {fixedPopupPosition} from "./popup-position"
+import {t, SiteLanguageController} from "../site-language"
 
 /** Application UI only; checking for a deployment never reloads an open document. */
 export class AppUpdateNotice extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {anchor: {attribute: false}, availableVersion: {state: true}}
   static styles = css`
     :host {
@@ -152,16 +154,16 @@ export class AppUpdateNotice extends LitElement {
 
   render() {
     if(!this.availableVersion || this.availableVersion === this.dismissedVersion) return nothing
-    return html`<section aria-label="App update" @keydown=${(event: KeyboardEvent) => {
+    return html`<section aria-label=${t("App update")} @keydown=${(event: KeyboardEvent) => {
       if(event.key === "Escape") { event.stopPropagation(); this.dismiss() }
     }}>
       <header>
-        <h2>Update available</h2>
-        <button class="close" type="button" aria-label="Dismiss update notification" title="Dismiss update notification"
+        <h2>${t("Update available")}</h2>
+        <button class="close" type="button" aria-label=${t("Dismiss update notification")} title=${t("Dismiss update notification")}
           @click=${this.dismiss}>${ribbonIcon("Reject")}</button>
       </header>
-      <p role="status">A new version of WebWriter is available. Save your work, then reload.</p>
-      <button class="reload" type="button" @click=${() => location.reload()}>Reload</button>
+      <p role="status">${t("A new version of WebWriter is available. Save your work, then reload.")}</p>
+      <button class="reload" type="button" @click=${() => location.reload()}>${t("Reload")}</button>
     </section>`
   }
 }

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import {describe, expect, it} from "vitest"
+import {describe, expect, it, vi} from "vitest"
 import {documentCardSource, documentMiniature, documentPictures, openGraphLocale, readDocumentCard, svgDataURL, withDocumentCard, writeDocumentCard} from "./document-card"
 
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html")
@@ -64,6 +64,12 @@ describe("document card", () => {
     expect(readDocumentCard("<html><head><script></script><title>Late</title></head></html>").title).toBe("")
   })
 
+  it("reads metadata containing invalid numeric character references", () => {
+    const html = '<html><head><title>Symbols &#945; &#x1F331; &#1114112;</title>'
+      + '<meta name="description" content="Text &#x110000; &#xD800; &#0;"></head></html>'
+    expect(readDocumentCard(html)).toMatchObject({title: "Symbols α 🌱 �", description: "Text � � �"})
+  })
+
   it("draws a document as a sheet with its own headings, words, tasks and tables", () => {
     const svg = documentMiniature(parse(`<html><body><h1>Exit ticket</h1><p>Answer on your own.</p>
       <webwriter-task><webwriter-task-prompt>Which gas does a leaf take in?</webwriter-task-prompt><webwriter-choice><webwriter-choice-item>Oxygen</webwriter-choice-item><webwriter-choice-item>Carbon dioxide</webwriter-choice-item></webwriter-choice></webwriter-task>
@@ -84,13 +90,31 @@ describe("document card", () => {
     expect(board).toContain("fill=\"#e1f2e7\"")
   })
 
+  it("draws positioned Canvas items and omits the starting view and items below the miniature", () => {
+    const doc = parse(`<html><body class="ww-canvas">
+      <div class="ww-canvas-starting-view" style="left:-1000px;top:-1000px">Starting view</div>
+      <p style="left:100px;top:200px;width:120px;height:40px">First note</p>
+      <p style="left:180px;top:230px;width:100px;height:40px">Second note</p>
+      <img src="data:image/png;base64,AA" alt="Picture" style="left:220px;top:230px;width:80px;height:40px">
+      <p style="left:100px;top:680px;width:100px;height:40px">Below the miniature</p>
+      </body></html>`)
+    const svg = new DOMParser().parseFromString(documentMiniature(doc), "image/svg+xml")
+
+    expect(Array.from(svg.querySelectorAll("text"), node => node.textContent)).toEqual(["First note", "Second note"])
+    expect(svg.querySelector('rect[x="8"][y="8"][width="120"][height="40"]')).not.toBeNull()
+    expect(svg.querySelector('rect[x="88"][y="38"][width="100"][height="40"]')).not.toBeNull()
+    expect(svg.querySelector('rect[x="128"][y="38"][width="80"][height="40"][rx="2"]')).not.toBeNull()
+  })
+
   it("encodes the miniature as a data URL that decodes back to the drawing", () => {
-    const svg = documentMiniature(parse("<html><body><h1>A &amp; B #1 100%</h1></body></html>"))
+    const svg = documentMiniature(parse("<html><body><h1>A &amp; B #1 100% &quot;&lt;C's&gt;&quot;</h1></body></html>"))
     const url = svgDataURL(svg)
     expect(url.startsWith("data:image/svg+xml,")).toBe(true)
     expect(url).not.toMatch(/[<>#"]/)
     expect(decodeURIComponent(url.slice("data:image/svg+xml,".length))).toBe(svg)
-    expect(new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("parsererror")).toBeNull()
+    const drawing = new DOMParser().parseFromString(svg, "image/svg+xml")
+    expect(drawing.querySelector("parsererror")).toBeNull()
+    expect(drawing.querySelector("text")?.textContent).toBe(`A & B #1 100% "<C's>"`)
   })
 
   it("takes the document's pictures as heroes in reading order, without repeats, icons or more than four", () => {
@@ -107,5 +131,38 @@ describe("document card", () => {
     expect(card.heroes).toEqual([{src: "https://example.org/leaf.jpg", alt: "A leaf"}])
     expect(card.miniature).toMatch(/^data:image\/svg\+xml,/)
     expect(await withDocumentCard("not a document", doc)).toBe("not a document")
+  })
+
+  it("uses the raster capture for the Schema.org thumbnail and preserves the Open Graph heroes", async () => {
+    const doc = parse(saved.replace("</body>", '<img src="https://example.org/leaf.jpg" alt="A leaf"></body>'))
+    const thumbnail = "data:image/webp;base64,AAAA"
+    const output = await withDocumentCard(saved, doc, async () => thumbnail)
+    expect(readDocumentCard(output)).toMatchObject({
+      heroes: [{src: "https://example.org/leaf.jpg", alt: "A leaf"}],
+      miniature: thumbnail,
+    })
+    expect(output.match(/property="schema:thumbnailUrl"/g)).toHaveLength(1)
+  })
+
+  it("falls back to the SVG when capture rejects or returns an invalid image", async () => {
+    const doc = parse(saved)
+    for(const capture of [async () => { throw new Error("capture failed") }, async () => "data:,"]) {
+      expect(readDocumentCard(await withDocumentCard(saved, doc, capture)).miniature).toBe(svgDataURL(documentMiniature(doc)))
+    }
+  })
+
+  it("cancels a stalled capture and falls back to the SVG", async () => {
+    vi.useFakeTimers()
+    let active: AbortSignal | undefined
+    try {
+      const output = withDocumentCard(saved, parse(saved), signal => {
+        active = signal
+        return new Promise(() => {})
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(active?.aborted).toBe(true)
+      expect(readDocumentCard(await output).miniature).toMatch(/^data:image\/svg\+xml,/)
+    }
+    finally { vi.useRealTimers() }
   })
 })

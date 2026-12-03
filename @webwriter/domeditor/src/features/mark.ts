@@ -10,25 +10,33 @@ import {
   isMarkElement,
   isMarkAttributeName,
   isStyleMarkName,
+  isStyleMarkSpan,
   isWidgetMarkName,
   markAttributeNames,
   markAttributeOptionsFor,
   markNames,
+  decorationLineFromShorthand,
+  hasTextStyleMark,
+  textStyleMarks,
+  textStyleMarkRules,
+  textStyleMarkValue,
   mergedMarkGroupFor,
   primaryMarkOptions,
   styleMarkNames,
   widgetMarkNames,
   type MarkAttributeValues,
   type MarkName,
+  type TextStyleMark,
   type RubyComponentState,
   type RubyState,
   type StyleMarkName,
   type StyleMarkValues,
   type WidgetMarkName,
 } from "../marks"
-import {$, authoredClassValue, cloneRangeContents, nodesInRange, cloneWithoutEditorMarkers, focusedWidgetHost, isContentfulWidget, modifierKeyDown, atomicEditingContainer, isAtomicEditingElement, isOutOfFlow, isParagraphContent, pathFromNode, textOffsetIn, textPointAtOffset, uiMotionDisabled, widgetHostForShadowInteraction} from "../utility"
+import {$, authoredClassValue, cloneRangeContents, nodesInRange, cloneWithoutEditorMarkers, focusedWidgetHost, isContentfulWidget, modifierKeyDown, atomicEditingContainer, isAtomicEditingElement, isOutOfFlow, isParagraphContent, pathFromNode, selectionIsBackward, textOffsetIn, textPointAtOffset, uiMotionDisabled, widgetHostForShadowInteraction} from "../utility"
 import {clearPresentationState, setPresentationState} from "../presentation-state.js"
 import {SVG_NAMESPACE} from "../graphic"
+import {parseInlineStyle} from "../inline-style-declarations"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {popupContentAncestor, popupContentForToggle, popupDisplayToggle, popupElementRole} from "../element-names"
 import {isSectionElement} from "../sections"
@@ -138,17 +146,11 @@ export class MarkFeature extends EditorFeature {
     if(start === null || end === null) return null
     if(Array.from(block.querySelectorAll("*")).some(element => range.intersectsNode(element) && !this.svgTextRoot(element))) return null
     const text = this.selectedText(range, block).filter(({node}) => this.svgTextRoot(node) === block)
-    return {selection, range, block, start, end, backwards: this.isBackwards(selection), text}
-  }
-
-  private svgStyle(element: Element) {
-    const style = document.createElement("span").style
-    style.cssText = element.getAttribute("style") ?? ""
-    return style
+    return {selection, range, block, start, end, backwards: selectionIsBackward(selection), text}
   }
 
   private writeSVGStyle(element: Element, property: string, value: string) {
-    const style = this.svgStyle(element)
+    const style = parseInlineStyle(element)
     if(value) style.setProperty(property, value)
     else style.removeProperty(property)
     if(style.cssText) element.setAttribute("style", style.cssText)
@@ -156,11 +158,10 @@ export class MarkFeature extends EditorFeature {
   }
 
   private svgProperty(element: Element, property: string) {
-    const style = this.svgStyle(element)
+    const style = parseInlineStyle(element)
     let value = style.getPropertyValue(property) || element.getAttribute(property) || ""
     if(property === "text-decoration-line" && !value) {
-      value = (style.getPropertyValue("text-decoration") || element.getAttribute("text-decoration") || "")
-        .split(/\s+/).filter(part => ["underline", "line-through", "overline", "none"].includes(part)).join(" ")
+      value = decorationLineFromShorthand(style.getPropertyValue("text-decoration") || element.getAttribute("text-decoration") || "")
     }
     if(property === "font-size" && /^\d+(?:\.\d+)?$/.test(value)) value += "px"
     return value
@@ -176,12 +177,7 @@ export class MarkFeature extends EditorFeature {
       }
       if(!link && element.localName === "a") link = element
     }
-    const marks = new Set<MarkName>()
-    if(values["font-weight"] === "bold" || Number.parseFloat(values["font-weight"]) >= 600) marks.add("b")
-    if(/^(italic|oblique)/.test(values["font-style"] ?? "")) marks.add("i")
-    for(const [mark, line] of [["u", "underline"], ["s", "line-through"]] as const) {
-      if(values["text-decoration-line"]?.split(/\s+/).includes(line)) marks.add(mark)
-    }
+    const marks = new Set<MarkName>(textStyleMarks.filter(mark => hasTextStyleMark(values[textStyleMarkRules[mark].property] ?? "", mark)))
     if(link) marks.add("a")
     const styles = Object.fromEntries(styleMarkNames.flatMap(property => {
       const value = values[property === "color" ? "fill" : property]
@@ -263,12 +259,13 @@ export class MarkFeature extends EditorFeature {
     return node.parentElement!
   }
 
-  private editSVG(context: MarkSelection, styles: Record<string, string>, link?: Record<string, string> | null) {
+  private editSVG(context: MarkSelection, styles: Record<string, string> | ((values: Record<string, string>) => Record<string, string>), link?: Record<string, string> | null) {
     if(context.range.collapsed) return false
     for(const slice of [...context.text].reverse()) {
       let node = slice.node
       const current = this.svgValues(node).values
-      const changes = Object.fromEntries(Object.entries(styles).filter(([property, value]) => (current[property] ?? "") !== value))
+      const requested = typeof styles === "function" ? styles(current) : styles
+      const changes = Object.fromEntries(Object.entries(requested).filter(([property, value]) => (current[property] ?? "") !== value))
       if(!Object.keys(changes).length && link === undefined) continue
       if(slice.end < node.length) node.splitText(slice.end)
       if(slice.start) node = node.splitText(slice.start)
@@ -306,7 +303,7 @@ export class MarkFeature extends EditorFeature {
   }
 
   private setSVGMark(context: MarkSelection, mark: MarkName, enabled?: boolean) {
-    if(!["b", "i", "u", "s", "a"].includes(mark)) return false
+    if(mark !== "a" && !textStyleMarks.includes(mark as TextStyleMark)) return false
     const state = this.svgState(context)
     const next = enabled ?? !state.marks.includes(mark)
     if(context.range.collapsed) {
@@ -319,16 +316,9 @@ export class MarkFeature extends EditorFeature {
       return true
     }
     if(mark === "a") return this.editSVG(context, {}, next ? state.attributes.a ?? {} : null)
-    const property = mark === "b" ? "font-weight" : mark === "i" ? "font-style" : "text-decoration-line"
-    if(mark === "b" || mark === "i") return this.editSVG(context, {[property]: next ? mark === "b" ? "bold" : "italic" : "normal"})
-    // Keep each run's other decoration when toggling a mixed selection.
-    for(const slice of [...context.text].reverse()) {
-      const marks = this.svgValues(slice.node).marks
-      if(next) marks.add(mark)
-      else marks.delete(mark)
-      this.editSVG({...context, text: [slice]}, {[property]: [marks.has("u") ? "underline" : "", marks.has("s") ? "line-through" : ""].filter(Boolean).join(" ") || "none"})
-    }
-    return context.text.length > 0
+    const styleMark = mark as TextStyleMark
+    const {property} = textStyleMarkRules[styleMark]
+    return this.editSVG(context, values => ({[property]: textStyleMarkValue(values[property] ?? "", styleMark, next)}))
   }
 
   private selectedSVGTextRoots() {
@@ -341,7 +331,7 @@ export class MarkFeature extends EditorFeature {
   private clearSelectedSVGText(roots: Element[]) {
     const selection = document.getSelection()!
     const original = selection.getRangeAt(0).cloneRange()
-    const backwards = this.isBackwards(selection)
+    const backwards = selectionIsBackward(selection)
     let changed = false
     try {
       for(const root of roots) {
@@ -2276,19 +2266,20 @@ export class MarkFeature extends EditorFeature {
         const stylesheet = mergeEmbeddedFonts(this.fontResources.get(family), fontStylesheet!)
         this.fontResources.set(family, stylesheet)
         for(const link of document.head.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"][href]')) {
-          if(fontStylesheetFamily(link.href) === family) link.href = stylesheet
+          if(link.href !== stylesheet && fontStylesheetFamily(link.href) === family) link.href = stylesheet
         }
+        this.syncFonts(normalizedValue)
       }
-      this.syncFonts()
+      else this.syncFonts()
     }
     return changed
   }
 
-  private syncFonts() {
+  private syncFonts(selectedFont?: string) {
     this.clearStoredMarksIfSelectionChanged()
     const pending = this.storedSelection?.anchorNode.isConnected && this.storedSelection.focusNode.isConnected
       ? this.storedStyles?.["font-family"] : ""
-    syncFontResources(document, this.fontResources, pending)
+    syncFontResources(document, this.fontResources, pending, selectedFont)
   }
 
   private applyStyleMark(property: StyleMarkName, value: string): boolean {
@@ -2330,7 +2321,7 @@ export class MarkFeature extends EditorFeature {
     const liftUnderline = property === "color" && !!normalizedValue
     while(true) {
       let target = boundary.parentElement
-      while(target && target !== context.block && !this.isStyleMarkSpan(target)
+      while(target && target !== context.block && !isStyleMarkSpan(target)
         && !(liftUnderline && target instanceof HTMLElement && target.localName === "u" && !target.style.color)) {
         target = target.parentElement
       }
@@ -2395,7 +2386,7 @@ export class MarkFeature extends EditorFeature {
     const scopes = this.editor.features.table.hasCellSelection ? this.editor.features.table.selectedCells
       : section ? [section] : multiple.length ? multiple : captured && !this.isSVGTextSelection ? [captured] : []
     const original = Array.from({length: selection.rangeCount}, (_, index) => selection.getRangeAt(index).cloneRange())
-    const backwards = this.isBackwards(selection)
+    const backwards = selectionIsBackward(selection)
     const endUndoGroup = this.editor.doc?.beginUndoGroup()
     try {
       if(!scopes.length) return this.removeRangeMarks()
@@ -2814,7 +2805,7 @@ export class MarkFeature extends EditorFeature {
   private applyStyleToBoundary(boundary: Element, property: StyleMarkName, value: string) {
     let wrapper: HTMLSpanElement | null = null
     for(const node of Array.from(boundary.childNodes)) {
-      if(node instanceof HTMLElement && this.isStyleMarkSpan(node)) {
+      if(node instanceof HTMLElement && isStyleMarkSpan(node)) {
         node.style.setProperty(property, value)
         wrapper = null
         continue
@@ -2903,24 +2894,11 @@ export class MarkFeature extends EditorFeature {
     }).sort(([a], [b]) => a.localeCompare(b))
   }
 
-  private isStyleMarkSpan(element: Element) {
-    return element instanceof HTMLElement
-      && element.localName === "span"
-      && element.hasAttribute("style")
-      && element.style.length > 0
-      && Array.from({length: element.style.length}, (_, index) => element.style.item(index))
-        .every(isStyleMarkName)
-      && Array.from(element.attributes).every(attribute => attribute.name === "style" || (
-        attribute.name === "class"
-        && attribute.value.split(/\s+/).every(name => !name || name.startsWith("◆"))
-      ))
-  }
-
   /** Style-only spans belong to the dedicated style controls, not the semantic Span group. */
   private semanticMarkName(element: Element) {
     if(popupElementRole(element)) return null
     const mark = canonicalMarkName(element.localName)
-    return mark === "span" && this.isStyleMarkSpan(element) ? null : mark
+    return mark === "span" && isStyleMarkSpan(element) ? null : mark
   }
 
   private elementIsGroupMember(element: Element, members: readonly MarkName[]) {
@@ -2938,8 +2916,9 @@ export class MarkFeature extends EditorFeature {
     const block = this.closestBlock(range.startContainer)
     if(!block || !document.body.contains(block) || !this.isEditableHTMLContext(range.startContainer, block)) return null
 
-    if(range.startContainer instanceof Element
-      && !this.editor.schema.findValidContentTypes(range.startContainer).includes("#text")) return null
+    // The slide background is an insertion point. Typing there creates the text box.
+    if(range.startContainer instanceof Element && (slideLayoutRole(range.startContainer) === "slide"
+      || !this.editor.schema.findValidContentTypes(range.startContainer).includes("#text"))) return null
 
     return {selection, range, block}
   }
@@ -3128,7 +3107,7 @@ export class MarkFeature extends EditorFeature {
     let element = node instanceof Element? node: node.parentElement
     while(element && element !== block.parentElement) {
       if(element === block && !includeBlock) break
-      if(this.isStyleMarkSpan(element)) {
+      if(isStyleMarkSpan(element)) {
         for(const property of styleMarkNames) {
           if(styles[property] !== undefined) continue
           const value = (element as HTMLElement).style.getPropertyValue(property).trim()
@@ -3292,7 +3271,7 @@ export class MarkFeature extends EditorFeature {
   private styleSpatialRun(run: SpatialMarkRun, property: StyleMarkName, value: string) {
     if(value && !this.spatialMarkAllowed(run, "span")) return false
     if(run.text.every(node => (this.stylesAt(node, run.container, false)[property] ?? "") === value)) return false
-    const spans = this.spatialRunElements(run).filter((element): element is HTMLElement => this.isStyleMarkSpan(element))
+    const spans = this.spatialRunElements(run).filter((element): element is HTMLElement => isStyleMarkSpan(element))
     const wrapper = document.createElement("span")
     if(value) {
       wrapper.style.setProperty(property, value)
@@ -3406,7 +3385,7 @@ export class MarkFeature extends EditorFeature {
       block,
       start: Math.min(start, end),
       end: Math.max(start, end),
-      backwards: this.isBackwards(selection),
+      backwards: selectionIsBackward(selection),
       text,
       split,
     }
@@ -3468,12 +3447,6 @@ export class MarkFeature extends EditorFeature {
     const end = this.textPoint(context.block, context.end)
     const [anchor, focus] = context.backwards? [end, start]: [start, end]
     context.selection.setBaseAndExtent(anchor[0], anchor[1], focus[0], focus[1])
-  }
-
-  private isBackwards(selection: Selection) {
-    if(selection.anchorNode === selection.focusNode) return selection.anchorOffset > selection.focusOffset
-    return !!selection.anchorNode && !!selection.focusNode
-      && selection.anchorNode.compareDocumentPosition(selection.focusNode) === Node.DOCUMENT_POSITION_PRECEDING
   }
 
   private handleShortcut(event: KeyboardEvent) {

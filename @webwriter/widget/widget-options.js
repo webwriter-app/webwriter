@@ -1,4 +1,6 @@
 import { resolveDeclarations } from "./index.js";
+import { localizedText } from "./locale.js";
+import { formatDuration, parseDuration } from "./duration.js";
 const widgetOptionTypes = [
   "boolean",
   "string",
@@ -27,32 +29,10 @@ function matchesWidgetFileFormat(file, format) {
   const key = format.toLowerCase();
   return key.startsWith(".") ? file.name.toLowerCase().endsWith(key) : file.type.split(";", 1)[0].trim().toLowerCase() === key;
 }
-function formatWidgetDuration(value) {
-  if (!Number.isFinite(value) || value < 0) return "";
-  const [whole, fraction = ""] = value.toFixed(9).split(".");
-  const seconds = Number(whole);
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  const suffix = fraction.replace(/0+$/, "");
-  return `${hours ? `${hours}:${String(minutes).padStart(2, "0")}` : minutes}:${String(seconds % 60).padStart(2, "0")}${suffix ? `.${suffix}` : ""}`;
-}
-function parseWidgetDuration(text2) {
-  const parts = text2.trim().split(":");
-  if (parts.length > 3 || !parts.every((part, index) => (index === parts.length - 1 ? /^\d+(?:\.\d+)?$/ : /^\d+$/).test(part))) return void 0;
-  const numbers = parts.map(Number);
-  if (numbers.slice(1).some((value2) => value2 >= 60)) return void 0;
-  const value = numbers.reduce((total, part) => total * 60 + part, 0);
-  return Number.isFinite(value) ? value : void 0;
-}
 const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const optionalNumber = (value) => typeof value === "number" && Number.isFinite(value) ? value : void 0;
 const optionalString = (value) => typeof value === "string" ? value : void 0;
-const text = (value, locale) => {
-  if (typeof value === "string") return value;
-  if (!isRecord(value)) return void 0;
-  const entries = Object.entries(value).filter((entry) => typeof entry[1] === "string");
-  return localizedText(Object.fromEntries(entries), locale);
-};
+const text = (value, locale) => typeof value === "string" || isRecord(value) ? localizedText(value, locale) : void 0;
 const titleCase = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll(/[-_]+/g, " ").replace(/^\w/, (letter) => letter.toUpperCase());
 function widgetOptionType(type) {
   if (type === Boolean) return "boolean";
@@ -183,15 +163,6 @@ function widgetOptionAttributeValue(type, value, multiple = false, inverted = fa
   if (type === "object" || type === "array" || type === "select" && multiple) return JSON.stringify(value);
   return String(value);
 }
-function localizedText(value, locale) {
-  if (typeof value === "string") return value;
-  if (!value) return;
-  const normalizedLocale = locale.toLowerCase();
-  const exactKey = Object.keys(value).find((key) => key.toLowerCase() === normalizedLocale);
-  const language = normalizedLocale.split("-")[0];
-  const languageKey = Object.keys(value).find((key) => key.toLowerCase() === language);
-  return exactKey && value[exactKey] || languageKey && value[languageKey] || value._;
-}
 function widgetDeclarations(widget, kind) {
   const read = (name) => {
     try {
@@ -287,12 +258,12 @@ function widgetConversionMethod(widget, declaration) {
 }
 export {
   compatibleControl,
-  formatWidgetDuration,
+  formatDuration as formatWidgetDuration,
   isRecord,
   isWidgetFileFormat,
   localizedText,
   matchesWidgetFileFormat,
-  parseWidgetDuration,
+  parseDuration as parseWidgetDuration,
   readWidgetOption,
   validWidgetOptionValue,
   widgetActionRows,

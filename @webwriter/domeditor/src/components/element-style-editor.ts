@@ -27,6 +27,7 @@ import {
   elementStylePropertyNameSet,
   type ElementStylePropertyDefinition,
 } from "../element-styles"
+import {t, SiteLanguageController} from "../site-language"
 
 export type ElementStyleChangeDetail = {
   property: string
@@ -86,6 +87,7 @@ const sectionGroups = (definitions: readonly ElementStylePropertyDefinition[]) =
 
 /** A serializable inline-style projection rendered as native, CSS-aware inputs. */
 export class ElementStyleEditor extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     definitions: {attribute: false},
     /** Optional narrow view over the supplied definitions for composed editors. */
@@ -223,7 +225,8 @@ export class ElementStyleEditor extends LitElement {
     :host([mode="compact"]) .specialized-input:has(.specialized-choice-group) {border: 0; align-items: center;}
     .field-label {display: flex; align-items: center; justify-content: space-between; gap: .15rem; min-width: 0;}
     .field-label .property-action {flex: 0 0 .9rem; width: .9rem; height: .9rem; margin-left: auto; padding: 0; border: 0; background: transparent; color: #666; font: inherit; cursor: pointer;}
-    .directional-label {padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; text-align: left;}
+    .field-label .property-action[hidden] {display: none;}
+    .directional-label {padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; text-align: start; min-inline-size: 0; overflow-wrap: break-word;}
     .directional-label[data-set] {text-decoration: underline dotted; text-underline-offset: .2em;}
     .directional-label:hover, .directional-label:focus-visible {color: #1e6bb8; text-decoration: underline solid; text-underline-offset: .2em;}
     .directional-dialog {box-sizing: border-box; width: min(44rem, calc(100vw - 2rem)); padding: 1rem; border: 1px solid #c5ccd5; border-radius: .4rem; color: #2f3742; background: white; font: .8rem/1.4 system-ui;}
@@ -239,14 +242,14 @@ export class ElementStyleEditor extends LitElement {
     .directional-part > strong {display: block; text-align: left; margin-bottom: .5rem;}
     .directional-actions {display: flex; justify-content: flex-end; margin-top: 1rem;}
     .directional-actions button {padding: .35rem .75rem; border: 1px solid #c5ccd5; border-radius: 4px; background: #f2f2f2; cursor: pointer;}
-    .directional-part:is([data-direction="left"], [data-direction="bottom"]) .border-color-palette {top: auto; bottom: 100%;}
-    .directional-part:is([data-direction="top"], [data-direction="left"]) .border-color-palette {left: 0; right: auto;}
+    .directional-part:is([data-direction="left"], [data-direction="bottom"]) .border-color-palette:not([popover]) {top: auto; bottom: 100%;}
+    .directional-part:is([data-direction="top"], [data-direction="left"]) .border-color-palette:not([popover]) {left: 0; right: auto;}
     .directional-part .field-label {flex-basis: 4.5rem;}
     @media (max-width: 32rem) {
       .directional-part .compact-row {flex-direction: column; align-items: stretch; gap: .2rem;}
       .directional-part .compact-row > .field-label {flex: 0 0 auto; justify-content: flex-start;}
     }
-    .compact-row > .field-label {flex: 0 0 4.4rem;}
+    .compact-row > .field-label {flex: 0 0 clamp(4.4rem, 45%, 7rem); overflow-wrap: break-word;}
     .effect-control.compact-row > .field-label {flex: none;}
     ${choiceGroupStyles}
     .specialized-choice-group {flex: 1;}
@@ -367,23 +370,44 @@ export class ElementStyleEditor extends LitElement {
     .border-options button { background: white; border: 0; cursor: pointer; }
     .background-control { border: 1px solid #c5ccd5; height: 1.7rem; box-sizing: border-box; }
     .background-control:hover { border-color: #8eb6df; }
-    .background-control summary:hover { background: #eef4fb; }
+    .background-control .palette-trigger:hover { background: #eef4fb; }
     .background-control .border-color-picker { width: 100%; border-left: 0; }
-    .background-control .border-color-picker > summary { width: 100%; }
+    .background-control .palette-trigger { width: 100%; }
     .color-fields > [data-property] { display: flex; flex: 1; min-width: 0; }
     .color-fields > [data-property] + [data-property] { border-left: 1px solid #c5ccd5; }
     .border-color-picker { position: static; border-left: 1px solid #c5ccd5; }
     .border-group .border-color-picker {box-sizing: border-box; width: 1rem;}
-    .border-group .border-color-picker > summary {width: 100%;}
-    .border-color-picker > summary {
+    .border-group .palette-trigger {width: 100%;}
+    .palette-trigger {
       display: grid; place-items: center; box-sizing: border-box;
       width: 1rem; height: 100%; padding: 3px; list-style: none; cursor: pointer;
+      border: 0; background: transparent; color: inherit; font: inherit;
     }
-    .border-color-picker > summary::-webkit-details-marker { display: none; }
+    .palette-trigger::-webkit-details-marker { display: none; }
     .border-color-chip { width: 100%; height: 100%; box-shadow: inset 0 0 0 1px #0002; }
     .text-color-preview { font-size: 0.65rem; font-weight: 700; line-height: 1; padding-bottom: 2px; border-bottom: 4px solid; }
     ${colorPaletteStyles}
-    .border-color-palette { position: absolute; z-index: 4; top: 100%; right: 0; }
+    .border-color-palette:not([popover]) { position: absolute; z-index: 4; top: 100%; right: 0; }
+    .border-color-palette[popover] {
+      width: 12rem; max-height: min(18rem, calc(100dvh - 1rem)); overflow: auto; color: inherit;
+    }
+    @supports (position-area: bottom) {
+      .border-color-palette[popover] {
+        inset: auto; margin: 4px 0;
+        position-area: bottom span-right; justify-self: start; align-self: start;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+        position-visibility: anchors-visible;
+      }
+      .directional-part:is([data-direction="right"], [data-direction="bottom"]) .border-color-palette[popover] {
+        position-area: bottom span-left; justify-self: end;
+      }
+      .directional-part[data-direction="left"] .border-color-palette[popover] {
+        position-area: top span-right; align-self: end;
+      }
+      .directional-part[data-direction="bottom"] .border-color-palette[popover] {
+        position-area: top span-left; align-self: end;
+      }
+    }
 
     ${dropdownChevronStyles}
 
@@ -912,9 +936,22 @@ export class ElementStyleEditor extends LitElement {
     this.renderRoot.querySelectorAll<StyleCombobox>("style-combobox").forEach(combobox => {
       if(!path.includes(combobox)) combobox.close()
     })
-    this.renderRoot.querySelectorAll<HTMLDetailsElement>(".border-picker[open], .border-color-picker[open]").forEach(picker => {
-      if(!path.includes(picker)) picker.open = false
+    this.renderRoot.querySelectorAll<HTMLElement>(".border-picker[open], .border-color-picker").forEach(picker => {
+      if(!path.includes(picker)) this.closeCompactPicker(picker)
     })
+  }
+
+  private closeCompactPicker(picker: HTMLElement) {
+    if(picker instanceof HTMLDetailsElement) {
+      if(!picker.open) return false
+      picker.open = false
+    }
+    else {
+      const palette = picker.querySelector<HTMLElement>(".border-color-palette:popover-open")
+      if(!palette) return false
+      palette.hidePopover()
+    }
+    return true
   }
 
   private syncCompactPopupState = () => {
@@ -1029,11 +1066,11 @@ export class ElementStyleEditor extends LitElement {
         class="property-label"
         type="button"
         data-keyword=${keyword ?? nothing}
-        title=${`Cycle global value for ${definition.label}`}
-        aria-label=${`Cycle global value for ${definition.label}. Current value: ${keyword ?? "no global value"}`}
+        title=${t("Cycle global value for {label}", {label: t(definition.label)})}
+        aria-label=${t("Cycle global value for {label}. Current value: {value}", {label: t(definition.label), value: keyword ?? t("no global value")})}
         @click=${() => this.cycleKeyword(definition)}
       >
-        <span class="label-text">${definition.label}</span>
+        <span class="label-text">${t(definition.label)}</span>
       </button>
     `
   }
@@ -1044,10 +1081,16 @@ export class ElementStyleEditor extends LitElement {
       ? ["relative", "absolute", "sticky"] : []
     const options = (definition.values ?? []).filter(value => !unsupported.includes(value))
     const computed = this.state.computed[definition.name]?.trim() ?? ""
-    return html`<style-combobox .label=${definition.label} .editable=${false} .value=${current}
-      .options=${[{value: "", label: computed || "Default"},
+    const optionLabel = (value: string) => {
+      if(!value) return t("Default")
+      const source = value[0].toUpperCase() + value.slice(1).replaceAll("-", " ")
+      const label = t(source)
+      return label === source ? value : label
+    }
+    return html`<style-combobox .label=${t(definition.label)} .editable=${false} .value=${current}
+      .options=${[{value: "", label: options.includes(computed) ? optionLabel(computed) : computed || t("Default")},
         ...(current && !options.includes(current) && !unsupported.includes(current) ? [{value: current, label: current}] : []),
-        ...options.map(value => ({value, label: value}))]}
+        ...options.map(value => ({value, label: optionLabel(value)}))]}
       @combobox-change=${(event: CustomEvent<{value: string}>) => this.commitValue(definition.name, event.detail.value, declaration)}
     ></style-combobox>`
   }
@@ -1104,7 +1147,7 @@ export class ElementStyleEditor extends LitElement {
               if(element.isConnected) element.value = unit
             })
           })}
-          aria-label=${`${definition.label} unit`}
+          aria-label=${t("{label} unit", {label: t(definition.label)})}
           data-computed=${!parsed && computed ? "" : nothing}
           .value=${unit}
           @change=${(event: Event) => {
@@ -1128,7 +1171,7 @@ export class ElementStyleEditor extends LitElement {
         <button
           class="color-trigger"
           type="button"
-          aria-label=${`Edit ${definition.label}`}
+          aria-label=${t("Edit {label}", {label: t(definition.label)})}
           aria-haspopup="dialog"
           popovertarget=${popupId}
           style=${`anchor-name: ${anchorName}; --style-color: ${colorHex(current || computed)}`}
@@ -1144,7 +1187,7 @@ export class ElementStyleEditor extends LitElement {
           <span class="color-popover-row">
             <input
               type="color"
-              aria-label=${`${definition.label} picker`}
+              aria-label=${t("{label} picker", {label: t(definition.label)})}
               .value=${colorHex(current || computed)}
               @change=${(event: Event) => this.commitValue(
                 definition.name,
@@ -1154,7 +1197,7 @@ export class ElementStyleEditor extends LitElement {
             />
             <input
               type="text"
-              aria-label=${`${definition.label} CSS value`}
+              aria-label=${t("{label} CSS value", {label: t(definition.label)})}
               .value=${current}
               placeholder=${computed}
               @change=${(event: Event) => this.commitValue(
@@ -1212,7 +1255,7 @@ export class ElementStyleEditor extends LitElement {
             declaration,
           )}
         />
-        <span>${checked ? on : off}</span>
+        <span>${t(checked ? on : off || "normal")}</span>
       </label>
     `
   }
@@ -1228,7 +1271,7 @@ export class ElementStyleEditor extends LitElement {
       type=${definition.control === "number" ? "number" : "text"}
       aria-labelledby=${`style-label-${definition.name}`}
       .value=${current}
-      placeholder=${this.mode === "compact" ? "Default" : this.state.computed[definition.name]?.trim() ?? ""}
+      placeholder=${this.mode === "compact" ? t("Default") : this.state.computed[definition.name]?.trim() ?? ""}
       min=${definition.min ?? nothing}
       max=${definition.max ?? nothing}
       step=${definition.step ?? (definition.control === "number" ? "any" : nothing)}
@@ -1250,8 +1293,8 @@ export class ElementStyleEditor extends LitElement {
           <button
             class="property-action"
             type="button"
-            title=${`Clear ${definition.label}`}
-            aria-label=${`Clear ${definition.label}`}
+            title=${t("Clear {label}", {label: t(definition.label)})}
+            aria-label=${t("Clear {label}", {label: t(definition.label)})}
             @click=${() => this.dispatchChange(definition.name, null)}
           >×</button>
         ` : nothing}
@@ -1276,7 +1319,7 @@ export class ElementStyleEditor extends LitElement {
     return html`
       <div class="style-section custom-properties">
         <form class="custom-form" @submit=${this.submitCustom}>
-          <label>Property
+          <label>${t("Property")}
             <input
               name="property"
               autocomplete="off"
@@ -1285,11 +1328,11 @@ export class ElementStyleEditor extends LitElement {
               @input=${(event: Event) => this.customProperty = (event.currentTarget as HTMLInputElement).value}
             />
           </label>
-          <label>Value
+          <label>${t("Value")}
             <input
               name="value"
               autocomplete="off"
-              placeholder="CSS value"
+              placeholder=${t("CSS value")}
               .value=${this.customValue}
               @input=${(event: Event) => this.customValue = (event.currentTarget as HTMLInputElement).value}
             />
@@ -1297,12 +1340,12 @@ export class ElementStyleEditor extends LitElement {
           <button
             class="important"
             type="button"
-            title="Toggle !important"
-            aria-label="Toggle !important"
+            title=${t("Toggle !important")}
+            aria-label=${t("Toggle !important")}
             aria-pressed=${this.customImportant}
             @click=${() => this.customImportant = !this.customImportant}
           >!</button>
-          <button type="submit">Add</button>
+          <button type="submit">${t("Add")}</button>
         </form>
         ${declarations.length ? html`
           <div class="custom-declarations">
@@ -1310,7 +1353,7 @@ export class ElementStyleEditor extends LitElement {
               <div class="custom-declaration">
                 <code title=${name}>${name}</code>
                 <input
-                  aria-label=${`${name} value`}
+                  aria-label=${t("{label} value", {label: name})}
                   .value=${declaration.value}
                   @change=${(event: Event) => this.commitValue(
                     name,
@@ -1321,7 +1364,7 @@ export class ElementStyleEditor extends LitElement {
                 <button
                   class="property-action"
                   type="button"
-                  aria-label=${`Clear ${name}`}
+                  aria-label=${t("Clear {label}", {label: name})}
                   @click=${() => this.dispatchChange(name, null)}
                 >×</button>
               </div>
@@ -1349,7 +1392,7 @@ export class ElementStyleEditor extends LitElement {
       : ["Tiny", "Small", "Medium", "Large", "Huge"]
     return html`<style-combobox id=${`compact-${name}`} .label=${label} .showValue=${true}
       .value=${displayed} .unit=${unit} .joined=${name === "border-width" || /^border-(top|right|bottom|left)-width$/.test(name)} .persistent=${false} placeholder="Default"
-      .options=${presets.map((preset, index) => ({value: String(preset), label: labels[index], description: `${preset}${unit === "deg" ? "°" : unit}`}))}
+      .options=${presets.map((preset, index) => ({value: String(preset), label: t(labels[index]), description: `${preset}${unit === "deg" ? "°" : unit}`}))}
       @combobox-change=${(event: CustomEvent<{value: string}>) => {
         const raw = event.detail.value.trim()
         const next = raw ? percentage ? String(Number(raw) / 100) : `${raw}${unit}` : ""
@@ -1364,29 +1407,42 @@ export class ElementStyleEditor extends LitElement {
       }}></style-combobox>`
   }
 
-  private renderCompactColorPicker(property = "border-color", label = "Border color") {
+  private renderCompactColorPicker(property = "border-color", label = t("Border color")) {
     const current = this.declaration(property)?.value || this.state.computed[property] || ""
     const selected = colorHex(current)
     const choose = (event: Event, value: string) => {
       const keyboardFocus = this.shadowRoot?.activeElement === event.currentTarget
       this.commitValue(property, value)
-      const picker = (event.currentTarget as HTMLElement).closest("details")!
-      picker.open = false
-      if(keyboardFocus && !(event.currentTarget instanceof HTMLInputElement)) picker.querySelector("summary")!.focus()
+      const picker = (event.currentTarget as HTMLElement).closest<HTMLElement>(".border-color-picker")!
+      this.closeCompactPicker(picker)
+      if(keyboardFocus && !(event.currentTarget instanceof HTMLInputElement)) picker.querySelector<HTMLElement>(".palette-trigger")?.focus()
     }
-    return html`<details class="border-color-picker" @toggle=${this.syncCompactPopupState} @keydown=${(event: KeyboardEvent) => {
+    const handleEscape = (event: KeyboardEvent) => {
       if(event.key !== "Escape") return
+      const picker = event.currentTarget as HTMLElement
+      if(!this.closeCompactPicker(picker)) return
+      event.preventDefault()
       event.stopPropagation()
-      const picker = event.currentTarget as HTMLDetailsElement
-      picker.open = false
-      picker.querySelector("summary")!.focus()
-    }}>
-      <summary aria-label=${label} title=${label}>${property === "color"
-        ? html`<span class="text-color-preview" style=${`border-color:${current || selected}`}>Abc</span>`
-        : html`<span class="border-color-chip" style=${`background:${current || (property === "background-color" ? "transparent" : selected)}`}></span>`}</summary>
-      <div class="border-color-palette" role="group" aria-label=${`${label} palette`}>
-        ${renderColorPalette(label, current, choose, {automaticValue: property === "border-color" ? "currentColor" : "", paletteHost: this})}
-      </div>
+      picker.querySelector<HTMLElement>(".palette-trigger")?.focus()
+    }
+    const preview = property === "color"
+      ? html`<span class="text-color-preview" style=${`border-color:${current || selected}`}>Abc</span>`
+      : html`<span class="border-color-chip" style=${`background:${current || (property === "background-color" ? "transparent" : selected)}`}></span>`
+    const nativePopover = typeof this.showPopover === "function"
+    const id = `compact-palette-${property}`
+    const anchor = `--${id}`
+    const palette = html`<div class="border-color-palette" role="group" aria-label=${t("{label} palette", {label})}
+      id=${nativePopover ? id : nothing} popover=${nativePopover ? "auto" : nothing} style=${nativePopover ? `position-anchor:${anchor}` : nothing}>
+      ${renderColorPalette(label, current, choose, {automaticValue: property === "border-color" ? "currentColor" : "", paletteHost: this})}
+    </div>`
+    if(nativePopover) return html`<div class="border-color-picker" @keydown=${handleEscape}>
+      <button class="palette-trigger" type="button" aria-label=${label} title=${label}
+        popovertarget=${id} style=${`anchor-name:${anchor}`}>${preview}</button>
+      ${palette}
+    </div>`
+    return html`<details class="border-color-picker" @toggle=${this.syncCompactPopupState} @keydown=${handleEscape}>
+      <summary class="palette-trigger" aria-label=${label} title=${label}>${preview}</summary>
+      ${palette}
     </details>`
   }
 
@@ -1453,11 +1509,11 @@ export class ElementStyleEditor extends LitElement {
       @close=${() => {
         if(this.isConnected) this.renderRoot.querySelector<HTMLButtonElement>('[data-property="filter"] .effect-trigger')?.focus()
       }}>
-      <header><h2 id="filter-dialog-title">Custom filter</h2>
-        <button class="dialog-close" type="button" aria-label="Close custom filter" @click=${close}>${ribbonIcon("Reject")}</button>
+      <header><h2 id="filter-dialog-title">${t("Custom filter")}</h2>
+        <button class="dialog-close" type="button" aria-label=${t("Close custom filter")} @click=${close}>${ribbonIcon("Reject")}</button>
       </header>
       <form @submit=${this.addCustomFilter}>
-        <label>Filter type<select autofocus .value=${this.filterDraft.type} @change=${(event: Event) => {
+        <label>${t("Filter type")}<select autofocus .value=${this.filterDraft.type} @change=${(event: Event) => {
           this.filterDraft = newFilterPreset((event.currentTarget as HTMLSelectElement).value as FilterType)
           this.filterError = ""
         }}>${filterTypes.map(filter => html`<option value=${filter.type}>${filter.label}</option>`)}</select></label>
@@ -1470,18 +1526,18 @@ export class ElementStyleEditor extends LitElement {
                 this.filterError = ""
               }}>
           </label>`)}
-          ${this.filterDraft.type === "drop-shadow" ? html`<label>Color<input type="color" .value=${this.filterDraft.color}
+          ${this.filterDraft.type === "drop-shadow" ? html`<label>${t("Color")}<input type="color" .value=${this.filterDraft.color}
             @input=${(event: Event) => this.filterDraft = {...this.filterDraft, color: (event.currentTarget as HTMLInputElement).value}}></label>` : nothing}
         </div>
-        <figure><span class="filter-preview" style=${`filter:${preview}`}>${filterPreview}</span><figcaption>Preview</figcaption></figure>
+        <figure><span class="filter-preview" style=${`filter:${preview}`}>${filterPreview}</span><figcaption>${t("Preview")}</figcaption></figure>
         <p class="filter-error" role="alert" ?hidden=${!this.filterError}>${this.filterError}</p>
-        <footer><button type="button" @click=${close}>Cancel</button><button class="primary" type="submit">Add filter</button></footer>
+        <footer><button type="button" @click=${close}>${t("Cancel")}</button><button class="primary" type="submit">${t("Add filter")}</button></footer>
       </form>
     </dialog>`
   }
 
   private renderCompactEffect(name: "box-shadow" | "filter") {
-    const label = name === "box-shadow" ? "Shadow" : "Filter"
+    const label = name === "box-shadow" ? t("Shadow") : t("Filter")
     const presets = name === "box-shadow" ? [
       ["None", "none"], ["Soft", "0 2px 4px #0003"], ["Medium", "0 4px 8px #0003"],
       ["Large", "0 8px 16px #0004"], ["Hard", "4px 4px 0 #0006"], ["Inset", "inset 0 2px 6px #0005"],
@@ -1492,7 +1548,7 @@ export class ElementStyleEditor extends LitElement {
     if(name === "filter") {
       for(const preset of this.customFilters) {
         const css = filterPresetValue(preset)!
-        if(!presets.some(([, value]) => value === css)) presets.push([filterPresetLabel(preset), css])
+        if(!presets.some(([, value]) => value === css)) presets.push([filterPresetLabel(preset, t), css])
       }
     }
     const value = this.declaration(name)?.value ?? ""
@@ -1523,23 +1579,23 @@ export class ElementStyleEditor extends LitElement {
             </span>
           </button>
           ${name === "box-shadow" ? html`<input ?hidden=${this.customEffect !== name} id=${`compact-${name}`} aria-label=${label} role="combobox" aria-autocomplete="none"
-            aria-expanded=${open} aria-controls=${`presets-${name}`} .value=${value} placeholder="Default"
+            aria-expanded=${open} aria-controls=${`presets-${name}`} .value=${value} placeholder=${t("Default")}
             @focus=${() => this.compactMenu = name}
             @input=${(event: Event) => (event.currentTarget as HTMLInputElement).setCustomValidity("")}
             @change=${(event: Event) => {
               const input = event.currentTarget as HTMLInputElement
               const next = input.value.trim()
-              if(next && !CSS.supports(name, next)) {input.setCustomValidity(`Enter a valid CSS ${label.toLowerCase()}`); input.reportValidity(); return}
+              if(next && !CSS.supports(name, next)) {input.setCustomValidity(t("Enter a valid CSS shadow")); input.reportValidity(); return}
               input.setCustomValidity("")
               this.commitValue(name, next)
             }}>` : nothing}
-          <button type="button" class="compact-toggle dropdown-chevron" aria-label=${`${label} presets`} aria-expanded=${open}
+          <button type="button" class="compact-toggle dropdown-chevron" aria-label=${t("{label} presets", {label})} aria-expanded=${open}
             @click=${() => this.compactMenu = open ? null : name}>${ribbonIcon("ChevronRight")}</button>
         </div>
-        <div class="compact-options effect-popup" id=${`presets-${name}`} role="group" aria-label=${`${label} presets`} ?hidden=${!open}
+        <div class="compact-options effect-popup" id=${`presets-${name}`} role="group" aria-label=${t("{label} presets", {label})} ?hidden=${!open}
           @pointerdown=${(event: PointerEvent) => event.preventDefault()} @mousedown=${(event: MouseEvent) => event.preventDefault()}>
           <div class="effect-presets">
-            ${presets.map(([title, css]) => html`<button type="button" title=${title} aria-label=${`${label}: ${title}`}
+            ${presets.map(([title, css]) => html`<button type="button" title=${t(title)} aria-label=${`${label}: ${t(title)}`}
               aria-pressed=${name === "filter" ? css === "none" ? !stack : filterPresetRanges(stack, css).length > 0 : value === css} @click=${() => {
                 if(name === "filter") this.commitFilterPreset(css)
                 else this.commitValue(name, css)
@@ -1562,7 +1618,7 @@ export class ElementStyleEditor extends LitElement {
             input.focus()
             input.select()
             this.compactMenu = null
-          }}>Custom ${label.toLowerCase()}…</button>
+          }}>${name === "filter" ? t("Custom filter…") : t("Custom shadow…")}</button>
         </div>
       </div></div>
     </div>`
@@ -1585,7 +1641,7 @@ export class ElementStyleEditor extends LitElement {
       : Math.min(4, Math.ceil(definition.values!.length / (definition.values!.length > 4 ? 2 : 1)))
     return html`<div class="specialized-choice-group" ?data-default=${!this.declaration(definition.name)} style=${`--choice-columns: ${columns}`} role="group" aria-labelledby=${`style-label-${definition.name}`}>
       ${definition.values!.map((value, index) => {
-        const label = textChoices[definition.name]?.[value] ?? value[0].toUpperCase() + value.slice(1).replaceAll("-", " ")
+        const label = t(textChoices[definition.name]?.[value] ?? value[0].toUpperCase() + value.slice(1).replaceAll("-", " "))
         return html`<button type="button"
           ?data-top-right=${index === columns - 1} ?data-bottom-left=${index === Math.floor((definition.values!.length - 1) / columns) * columns}
           aria-pressed=${current === value}
@@ -1610,8 +1666,8 @@ export class ElementStyleEditor extends LitElement {
     const isDefault = !this.declaration(hasImage ? "list-style-image" : name)
     const columns = primary.length + 1
     const choice = (value: string, index: number, columns: number, count: number) => {
-      const label = ({'"–"': "Dash", '"◆"': "Diamond", '"✓"': "Checkmark", '"→"': "Arrow", '"★"': "Star"} as Record<string, string>)[value]
-        ?? value[0].toUpperCase() + value.slice(1).replaceAll("-", " ")
+      const label = t(({'"–"': "Dash", '"◆"': "Diamond", '"✓"': "Checkmark", '"→"': "Arrow", '"★"': "Star"} as Record<string, string>)[value]
+        ?? value[0].toUpperCase() + value.slice(1).replaceAll("-", " "))
       return html`<button type="button" title=${label} aria-label=${label} aria-pressed=${!hasImage && current === value}
         ?data-top-right=${index === columns - 1} ?data-bottom-left=${index === Math.floor((count - 1) / columns) * columns}
         @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
@@ -1640,15 +1696,15 @@ export class ElementStyleEditor extends LitElement {
     }}>
       <div class="specialized-choice-group" ?data-default=${isDefault} style=${`--choice-columns: ${columns}`} role="group" aria-labelledby=${`style-label-${name}`}>
         ${primary.map((value, index) => choice(value, index, columns, columns))}
-        <button type="button" class="marker-more" id=${`compact-${name}`} title="More markers" aria-label="More markers"
+        <button type="button" class="marker-more" id=${`compact-${name}`} title=${t("More markers")} aria-label=${t("More markers")}
           aria-expanded=${open} aria-controls="marker-options" aria-pressed=${hasImage || remaining.includes(current ?? "")}
           @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
           @click=${() => this.compactMenu = open ? null : name}><span aria-hidden="true">${ribbonIcon("ChevronRight")}</span></button>
       </div>
       <div class="compact-options marker-popup" id="marker-options" ?hidden=${!open}>
-        <div class="specialized-choice-group" ?data-default=${isDefault} style="--choice-columns: 3" role="group" aria-label="More markers">
+        <div class="specialized-choice-group" ?data-default=${isDefault} style="--choice-columns: 3" role="group" aria-label=${t("More markers")}>
           ${remaining.map((value, index) => choice(value, index, 3, remaining.length + 1))}
-          <button type="button" class="marker-image-option" title="Image marker" aria-label="Image marker" aria-pressed=${hasImage}
+          <button type="button" class="marker-image-option" title=${t("Image marker")} aria-label=${t("Image marker")} aria-pressed=${hasImage}
             style=${`grid-column: span ${3 - remaining.length % 3}`}
             @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
             @click=${() => this.openMarkerImageDialog()}><span aria-hidden="true">${ribbonIcon("Image")}</span></button>
@@ -1773,18 +1829,18 @@ export class ElementStyleEditor extends LitElement {
         if(this.isConnected) this.renderRoot.querySelector<HTMLButtonElement>(".marker-more")?.focus()
       }}>
       <figure class="marker-image-preview" ?hidden=${!this.markerImagePreview}>
-        <img src=${this.markerImagePreview || nothing} alt="Marker image preview" @error=${() => {
+        <img src=${this.markerImagePreview || nothing} alt=${t("Marker image preview")} @error=${() => {
           this.cancelMarkerImageRead()
           this.markerImageError = "This image could not be displayed. Choose another image."
-        }}><figcaption>Preview</figcaption>
+        }}><figcaption>${t("Preview")}</figcaption>
       </figure>
-      <h2 id="marker-image-title">Image marker</h2>
+      <h2 id="marker-image-title">${t("Image marker")}</h2>
       <form @submit=${this.applyMarkerImage}>
-        <div class="marker-image-upload"><span id="marker-image-upload-label">Upload image</span>
+        <div class="marker-image-upload"><span id="marker-image-upload-label">${t("Upload image")}</span>
           <div class="file-options" role="group" aria-labelledby="marker-image-upload-label">
-            <button class="file" type="button" aria-label="Select file" title="Select file" ?disabled=${this.markerImageBusy}
+            <button class="file" type="button" aria-label=${t("Select file")} title=${t("Select file")} ?disabled=${this.markerImageBusy}
               @click=${() => this.renderRoot.querySelector<HTMLInputElement>('.marker-image-dialog [name="file"]')!.click()}>
-              <span class="icon" aria-hidden="true">${ribbonIcon("Select file")}</span><span class="label">Select file</span>
+              <span class="icon" aria-hidden="true">${ribbonIcon("Select file")}</span><span class="label">${t("Select file")}</span>
             </button>
           </div>
           <span class="marker-image-filename" aria-live="polite" ?hidden=${!this.markerImageFilename}>${this.markerImageFilename}</span>
@@ -1798,7 +1854,7 @@ export class ElementStyleEditor extends LitElement {
               void this.loadMarkerImage()
             }
           }}>
-        <label>Or link to an image<input inputmode="url" name="url" placeholder="https://example.com/marker.svg"
+        <label>${t("Or link to an image")}<input inputmode="url" name="url" placeholder="https://example.com/marker.svg"
           @input=${(event: Event) => {
             this.renderRoot.querySelector<HTMLInputElement>('.marker-image-dialog [name="file"]')!.value = ""
             this.markerImageFilename = ""
@@ -1810,10 +1866,10 @@ export class ElementStyleEditor extends LitElement {
               void this.loadMarkerImage()
             }, 250)
           }}></label>
-        <p role="status" ?hidden=${!this.markerImageBusy}>Loading preview…</p>
+        <p role="status" ?hidden=${!this.markerImageBusy}>${t("Loading preview…")}</p>
         <p class="marker-image-error" role="alert" ?hidden=${!this.markerImageError}>${this.markerImageError}</p>
-        <div class="marker-image-actions"><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>(".marker-image-dialog")!.close()}>Cancel</button>
-          <button type="submit" ?disabled=${this.markerImageBusy || !this.markerImagePreview}>Use marker</button></div>
+        <div class="marker-image-actions"><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>(".marker-image-dialog")!.close()}>${t("Cancel")}</button>
+          <button type="submit" ?disabled=${this.markerImageBusy || !this.markerImagePreview}>${t("Use marker")}</button></div>
       </form>
     </dialog>`
   }
@@ -1833,8 +1889,8 @@ export class ElementStyleEditor extends LitElement {
                 ? [{label: "Half size", value: "50%"}, {label: "Smaller", value: "75%"}, {label: "Actual size", value: "100%"},
                   {label: "Large", value: "125%"}, {label: "Larger", value: "150%"}, {label: "Double size", value: "200%"}]
                 : [{label: "None", value: "0"}, {label: "Compact", value: "2px"}, {label: "Comfortable", value: "4px"}, {label: "Spacious", value: "8px"}]
-    return html`<style-combobox .showValue=${true} .label=${definition.label}
-      .value=${this.editableValue(definition.name)} placeholder="Default" .options=${suggestions}
+    return html`<style-combobox .showValue=${true} .label=${t(definition.label)}
+      .value=${this.editableValue(definition.name)} placeholder="Default" .options=${suggestions.map(option => ({...option, label: t(option.label)}))}
       @combobox-change=${(event: CustomEvent<{value: string}>) => {
         const value = event.detail.value.trim()
         if(!value || CSS.supports(definition.name, value)) this.commitValue(definition.name, value)
@@ -1857,17 +1913,17 @@ export class ElementStyleEditor extends LitElement {
     const hasBorder = name === "border-width" && Object.keys(this.state.inline)
       .some(property => /^border(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/.test(property))
     return html`<span class="field-label">${directional ? html`<button type="button" id=${id} class="directional-label" ?data-set=${hasDirections}
-      aria-haspopup="dialog" aria-label=${`${label}: individual ${name === "border-radius" ? "corners" : "sides"}`}
-      title=${`Set individual ${label.toLowerCase()} ${name === "border-radius" ? "corners" : "sides"}`}
+      aria-haspopup="dialog" aria-label=${t(name === "border-radius" ? "{label}: individual corners" : "{label}: individual sides", {label: t(label)})}
+      title=${t(name === "border-radius" ? "{label}: individual corners" : "{label}: individual sides", {label: t(label)})}
       @click=${async () => {
         this.directionalProperty = name
         this.directionalSelectionKey = this.selectionKey
         await this.updateComplete
         if(!this.isConnected || this.selectionKey !== this.directionalSelectionKey) return
         this.renderRoot.querySelector<HTMLDialogElement>(".directional-dialog")!.showModal()
-      }}>${label}<span aria-hidden="true">…</span></button>` : html`<span id=${id}>${label}</span>`}
-      <button type="button" class="property-action" style=${properties.some(property => this.declaration(property)) || imageMarker || hasBorder ? "" : "visibility: hidden"}
-        title=${`Clear ${label}`} aria-label=${`Clear ${label}`}
+      }}>${t(label)}<span aria-hidden="true">…</span></button>` : html`<span id=${id}>${t(label)}</span>`}
+      <button type="button" class="property-action" ?hidden=${!(properties.some(property => this.declaration(property)) || imageMarker || hasBorder)}
+        title=${t("Clear {label}", {label: t(label)})} aria-label=${t("Clear {label}", {label: t(label)})}
         @click=${() => name === "border-width" ? this.dispatchEvent(new CustomEvent("element-style-change", {
           detail: {styles: Object.fromEntries(borderParts.map(property => [property, null]))}, bubbles: true, composed: true,
         })) : imageMarker ? this.dispatchEvent(new CustomEvent("element-style-change", {
@@ -1878,31 +1934,31 @@ export class ElementStyleEditor extends LitElement {
     </span>`
   }
 
-  private renderBorderGroup(styleProperty = "border-style", colorProperty = "border-color", label = "Border") {
+  private renderBorderGroup(styleProperty = "border-style", colorProperty = "border-color", label = t("Border"), colorLabel = t("Border color")) {
     const current = this.declaration(styleProperty)?.value || this.state.computed[styleProperty] || "solid"
     return html`<div class="border-group">
       <details class="border-picker" @toggle=${this.syncCompactPopupState}>
-        <summary aria-label=${`${label} line style`} title=${`${label} line style`}>
+        <summary aria-label=${t("{label} line style", {label})} title=${t("{label} line style", {label})}>
           <span class="border-sample" style=${`border-left-style:${current}`} aria-hidden="true"></span>
         </summary>
         <div class="border-options">
           ${["solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"].map(style => html`
-            <button type="button" aria-label=${styleProperty === "border-style" ? style : `${label}: ${style}`} title=${style} aria-pressed=${current === style}
+            <button type="button" aria-label=${styleProperty === "border-style" ? t(style) : `${label}: ${t(style)}`} title=${t(style)} aria-pressed=${current === style}
               @click=${(event: Event) => {
                 this.commitValue(styleProperty, style)
                 const picker = (event.currentTarget as HTMLElement).closest("details")!
                 picker.open = false
               }}><span class="border-sample" style=${`border-top-style:${style}`} aria-hidden="true"></span></button>
           `)}
-          ${styleProperty !== "border-style" ? html`<button type="button" aria-label=${`Automatic ${label.toLowerCase()} line style`}
+          ${styleProperty !== "border-style" ? html`<button type="button" aria-label=${t("Automatic {label} line style", {label})}
             @click=${(event: Event) => {
               this.commitValue(styleProperty, "")
               const picker = (event.currentTarget as HTMLElement).closest("details")!
               picker.open = false
-            }}>Automatic</button>` : nothing}
+            }}>${t("Automatic")}</button>` : nothing}
         </div>
       </details>
-      ${this.renderCompactColorPicker(colorProperty, `${label} color`)}
+      ${this.renderCompactColorPicker(colorProperty, colorLabel)}
     </div>`
   }
 
@@ -1915,21 +1971,23 @@ export class ElementStyleEditor extends LitElement {
       ? this.declaration(property)?.value ?? "" : ""
     return html`<dialog class="directional-dialog" aria-labelledby="directional-title" @close=${() => this.directionalProperty = null}>
       <div class="directional-heading">
-        <h2 id="directional-title">Directional styles</h2>
-        <button type="button" class="directional-close" aria-label="Close directional styles" title="Close"
+        <h2 id="directional-title">${t("Directional styles")}</h2>
+        <button type="button" class="directional-close" aria-label=${t("Close directional styles")} title=${t("Close")}
           @click=${() => this.renderRoot.querySelector<HTMLDialogElement>(".directional-dialog")!.close()}>${ribbonIcon("Reject")}</button>
       </div>
       <div class="directional-grid">
         ${directions.map((direction, index) => {
-          const title = direction[0].toUpperCase() + direction.slice(1)
+          const title = t(direction[0].toUpperCase() + direction.slice(1))
           const corner = corners[index]
+          const cornerLabel = t(["Top left", "Top right", "Bottom left", "Bottom right"][index])
           const field = (property: string, label: string, presets: readonly number[], border = false) => html`<div class="compact-row" data-property=${property}>
-            <span class="field-label" title=${property === `border-${corner}-radius` ? `${corner.replace("-", " ")} corner` : nothing}>
-              ${label === "Rounding" ? html`${label} <span aria-hidden="true">${arrows[index]}</span>` : label}
+            <span class="field-label" title=${label === "Rounding" ? cornerLabel : nothing}>
+              ${t(label)} ${label === "Rounding" ? html`<span aria-hidden="true">${arrows[index]}</span>` : nothing}
             </span>
             <div class="compact-controls">
-              ${border ? this.renderBorderGroup(`border-${direction}-style`, `border-${direction}-color`, `${title} border`) : nothing}
-              ${this.renderCompactValue(property, `${label === "Rounding" ? corner.replace("-", " ") : title} ${label.toLowerCase()}`, presets, "px", explicitValue(property))}
+              ${border ? this.renderBorderGroup(`border-${direction}-style`, `border-${direction}-color`,
+                t("{side} border", {side: title}), t("{side} border color", {side: title})) : nothing}
+              ${this.renderCompactValue(property, `${t(label)} (${label === "Rounding" ? cornerLabel : title})`, presets, "px", explicitValue(property))}
             </div>
           </div>`
           return html`<section class="directional-part" data-direction=${direction} style=${`grid-area:${direction}`} aria-label=${title}>
@@ -1941,7 +1999,7 @@ export class ElementStyleEditor extends LitElement {
           </section>`
         })}
       </div>
-      <div class="directional-actions"><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>(".directional-dialog")!.close()}>Done</button></div>
+      <div class="directional-actions"><button type="button" @click=${() => this.renderRoot.querySelector<HTMLDialogElement>(".directional-dialog")!.close()}>${t("Done")}</button></div>
     </dialog>`
   }
 
@@ -1950,10 +2008,10 @@ export class ElementStyleEditor extends LitElement {
     const edges = mediaCropInsets(value)
     // Leave other authored shapes, units and rounded insets editable as CSS.
     if(!edges) return this.renderInput(definition, this.declaration("object-view-box"))
-    return html`<div class="crop-edges" role="group" aria-label="Crop edges in percent">
+    return html`<div class="crop-edges" role="group" aria-label=${t("Crop edges in percent")}>
       ${["Top", "Right", "Bottom", "Left"].map((edge, index) => html`<label class="crop-edge">
         <span class="specialized-input">
-          <input type="number" min="0" max="100" step="any" aria-label=${`Crop ${edge.toLowerCase()} (%)`}
+          <input type="number" min="0" max="100" step="any" aria-label=${t("Crop {edge} (%)", {edge: t(edge.toLowerCase())})}
             .value=${String(edges[index])}
             @change=${(event: Event) => {
               const input = event.currentTarget as HTMLInputElement
@@ -1992,16 +2050,16 @@ export class ElementStyleEditor extends LitElement {
     const columns = [1, 3, 4, 9, 5, 7, 6, 8]
     const palette = getComputedStyle(this)
     const presets = boxStylePresets.map((preset, index) => ({...preset,
-      name: columns[index] >= 3 && palette.getPropertyValue(`--ww-editor-color-${columns[index]}-0`).trim() ? `Accent ${columns[index] - 2}` : preset.name,
+      name: columns[index] >= 3 && palette.getPropertyValue(`--ww-editor-color-${columns[index]}-0`).trim() ? t("Accent {number}", {number: columns[index] - 2}) : t(preset.name),
       background: colorHex(palette.getPropertyValue(`--ww-editor-color-${columns[index]}-${saturated ? 4 : 1}`), `#${saturated ? borderColorColumns[columns[index]][4] : preset.background}`).slice(1),
       border: colorHex(palette.getPropertyValue(`--ww-editor-color-${columns[index]}-${saturated ? 5 : 0}`), `#${saturated ? borderColorColumns[columns[index]][5] : preset.border}`).slice(1),
     }))
     return html`<div class="gallery-pages">
-      <button class="gallery-page" aria-label="Previous style presets" ?disabled=${this.galleryPage === 0}
+      <button class="gallery-page" aria-label=${t("Previous style presets")} ?disabled=${this.galleryPage === 0}
         @click=${() => this.galleryPage--}>${ribbonIcon("ChevronRight")}</button>
-      <div class="style-gallery" role="group" aria-label=${`Style presets, page ${this.galleryPage + 1} of 4`}>
-      ${presets.map((preset, index) => html`<button type="button" aria-label=${`${preset.name} style preset`}
-        title=${`${preset.name}: #${preset.background}${this.documentRootTarget ? "" : `, 1px solid #${preset.border}${cellTarget || popupPartTarget ? "" : ", 4px corners"}`}`}
+      <div class="style-gallery" role="group" aria-label=${t("Style presets, page {page} of {total}", {page: this.galleryPage + 1, total: 4})}>
+      ${presets.map((preset, index) => html`<button type="button" aria-label=${t("{label} style preset", {label: preset.name})}
+        title=${`${preset.name}: #${preset.background}${this.documentRootTarget ? "" : `, 1px solid #${preset.border}${cellTarget || popupPartTarget ? "" : `, ${t("Rounding")}: 4px`}`}`}
         style=${`background:${index === 0 && !saturated ? `#${preset.background}` : themeColorCSS(columns[index], saturated ? 4 : 1)};border-color:${index === 0 && !saturated ? `#${preset.border}` : themeColorCSS(columns[index], saturated ? 5 : 0)};box-shadow:${shadow};color:${saturated ? "#fff" : "#2f3742"}`}
         @click=${(event: Event) => {
           const computed = getComputedStyle(event.currentTarget as Element)
@@ -2019,7 +2077,7 @@ export class ElementStyleEditor extends LitElement {
           this.dispatchEvent(new CustomEvent("element-style-change", {detail: {styles, boxPreset: true}, bubbles: true, composed: true}))
         }}>Abc</button>`)}
       </div>
-      <button class="gallery-page" aria-label="Next style presets" ?disabled=${this.galleryPage === 3}
+      <button class="gallery-page" aria-label=${t("Next style presets")} ?disabled=${this.galleryPage === 3}
         @click=${() => this.galleryPage++}>${ribbonIcon("ChevronRight")}</button>
     </div>`
   }
@@ -2047,8 +2105,8 @@ export class ElementStyleEditor extends LitElement {
           return html`<div class="compact-row">
             ${this.renderCompactLabel("color", "Color", "style-label-color", ["color", "background-color"])}
             <div class="compact-controls background-control color-fields" role="group" aria-labelledby="style-label-color">
-              <span data-property="color">${this.renderCompactColorPicker("color", "Text color")}</span>
-              <span data-property="background-color">${this.renderCompactColorPicker("background-color", "Background color")}</span>
+              <span data-property="color">${this.renderCompactColorPicker("color", t("Text color"))}</span>
+              <span data-property="background-color">${this.renderCompactColorPicker("background-color", t("Background color"))}</span>
             </div>
           </div>`
         }
@@ -2060,14 +2118,14 @@ export class ElementStyleEditor extends LitElement {
         }
         if(name === "background-color" || name === "color") return html`<div class="compact-row" data-property=${name} ?inert=${this.state.target?.fillViewport && viewportStyleDisabled(name)} aria-disabled=${Boolean(this.state.target?.fillViewport && viewportStyleDisabled(name))}>
           ${this.renderCompactLabel(name, name === "color" ? "Text color" : "Background")}
-          <div class="compact-controls background-control">${this.renderCompactColorPicker(name, name === "color" ? "Text color" : "Background color")}</div>
+          <div class="compact-controls background-control">${this.renderCompactColorPicker(name, name === "color" ? t("Text color") : t("Background color"))}</div>
         </div>`
         const label = name === "border-width" ? "Border" : name === "border-radius" ? "Rounding" : name[0].toUpperCase() + name.slice(1)
         return html`<div class="compact-row" data-property=${name} ?inert=${this.state.target?.fillViewport && viewportStyleDisabled(name)} aria-disabled=${Boolean(this.state.target?.fillViewport && viewportStyleDisabled(name))}>
           ${this.renderCompactLabel(name, label)}
           <div class="compact-controls">
           ${name === "border-width" ? this.renderBorderGroup() : nothing}
-          ${this.renderCompactValue(name, label, name === "rotate" ? [-90, -45, 0, 45, 90] : name === "scale" ? [50, 75, 100, 125, 150] : name === "opacity" ? [0, 25, 50, 75, 100] : name === "border-width" ? [0.5, 1, 2, 4, 8] : name === "border-radius" ? [1, 2, 4, 8, 16] : name === "width" || name === "height" ? [50, 100, 200, 400, 800] : [2, 4, 8, 16, 32], name === "rotate" ? "deg" : name === "scale" || name === "opacity" ? "%" : "px")}
+          ${this.renderCompactValue(name, t(label), name === "rotate" ? [-90, -45, 0, 45, 90] : name === "scale" ? [50, 75, 100, 125, 150] : name === "opacity" ? [0, 25, 50, 75, 100] : name === "border-width" ? [0.5, 1, 2, 4, 8] : name === "border-radius" ? [1, 2, 4, 8, 16] : name === "width" || name === "height" ? [50, 100, 200, 400, 800] : [2, 4, 8, 16, 32], name === "rotate" ? "deg" : name === "scale" || name === "opacity" ? "%" : "px")}
           </div>
         </div>`
       })}
@@ -2091,7 +2149,7 @@ export class ElementStyleEditor extends LitElement {
       `
     }
     return html`
-      <div class="advanced-divider"><span>Options</span></div>
+      <div class="advanced-divider"><span>${t("Options")}</span></div>
       <fieldset
         class="editor-fields"
         @mouseenter=${() => this.dispatchTargetHover(true)}

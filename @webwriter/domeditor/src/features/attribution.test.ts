@@ -33,6 +33,8 @@ const start = () => { editor = new DOMEditor(); return document.querySelector("p
 beforeEach(() => {
   document.designMode = "off"
   document.head.replaceChildren()
+  document.body.removeAttribute("class")
+  document.body.removeAttribute("style")
   document.body.innerHTML = '<p class="authored"><em>Hello</em><!--keep--></p><p>Other</p>'
   document.body.shadowRoot?.replaceChildren(document.createElement("slot"))
 })
@@ -41,11 +43,29 @@ afterEach(() => {
   editor?.destroy(); editor = undefined
   document.getSelection()?.removeAllRanges()
   document.body.replaceChildren()
+  document.body.removeAttribute("class")
+  document.body.removeAttribute("style")
   document.body.shadowRoot?.replaceChildren(document.createElement("slot"))
   vi.restoreAllMocks()
 })
 
 describe("element attribution editing", () => {
+  it("keeps automatic credit off a paragraph with unrelated prose", () => {
+    document.body.innerHTML = '<p>Unrelated prose <em>Licensed text</em></p>'
+    const paragraph = start()
+    const element = paragraph.querySelector("em")!
+    const attribution = editor!.features.attribution
+    const credit = {[attributionAttributes.name]: "Ada"}
+
+    expect(attribution.credit(element, credit)).toBe(false)
+    expect(document.querySelector(`[${attributionAttributes.name}]`)).toBeNull()
+
+    paragraph.firstChild!.remove()
+    expect(attribution.credit(element, credit)).toBe(true)
+    expect(paragraph.getAttribute(attributionAttributes.name)).toBe("Ada")
+    expect(element.hasAttribute(attributionAttributes.name)).toBe(false)
+  })
+
   it.each(["hr", "h1", "h2", "h3", "h4", "h5", "h6"])("does not offer attribution for %s", tag => {
     document.body.innerHTML = tag === "hr" ? "<hr>" : `<${tag}>Heading</${tag}>`
     editor = new DOMEditor()
@@ -545,6 +565,7 @@ describe("element attribution editing", () => {
     expect(restored.getAttribute(attributionAttributes.name)).toBe("Frame author")
     restored.removeAttribute(attributionAttributes.name)
     expect(editor!.setDocumentLayout("document", "board")).toBe(true)
+    expect(editor!.toHTML(true)).toContain('data-ww-attribution-name="Other author"')
   })
 
   it("anchors each saved attribution to its own website card", () => {
@@ -784,14 +805,14 @@ describe("element attribution editing", () => {
   })
 
   it("edits content inside a document template according to its public contract", () => {
-    document.body.innerHTML = '<attribution-template role="document"><section><p>Nested</p></section></attribution-template>'
+    document.body.innerHTML = '<attribution-template role="document"><figure><p>Nested</p></figure></attribution-template>'
     editor = new DOMEditor()
-    const element = document.querySelector("section")!
+    const element = document.querySelector("figure")!
     bounds(element); editor!.features.selection.selectSectionElement(element)
     document.dispatchEvent(new Event("selectionchange")); button().click()
-    input("name").value = "Section author"
+    input("name").value = "Figure author"
     submit()
-    expect(element.getAttribute(attributionAttributes.name)).toBe("Section author")
+    expect(element.getAttribute(attributionAttributes.name)).toBe("Figure author")
     select(element.querySelector("p")!)
     expect(ui().querySelector<HTMLElement>(".bridge")!.hidden).toBe(true)
     expect(document.querySelector("attribution-template")!.hasAttribute(attributionAttributes.name)).toBe(false)
@@ -900,9 +921,9 @@ describe("top-level attribution", () => {
   })
 
   it.each([false, true])("offers attribution only on direct document children (capture: %s)", captured => {
-    document.body.innerHTML = '<section><!--keep--><p><em>Nested</em></p></section><p>Other</p>'
+    document.body.innerHTML = '<figure><!--keep--><p><em>Nested</em></p></figure><p>Other</p>'
     start()
-    const top = document.querySelector("section")!, nested = document.querySelector("em")!
+    const top = document.querySelector("figure")!, nested = document.querySelector("em")!
     const child = top.querySelector("p")!
     bounds(top); bounds(nested)
     if(captured) editor!.features.selection.captureElement(nested)
@@ -924,7 +945,7 @@ describe("top-level attribution", () => {
   })
 
   it.each([false, true])("transfers a nested attribution in the same undo group as its move (template: %s)", template => {
-    document.body.innerHTML = '<p id="source"><em>Licensed</em><!--keep--></p><section title="Keep"><blockquote><p>Container</p></blockquote></section>'
+    document.body.innerHTML = '<p id="source"><em>Licensed</em><!--keep--></p><blockquote title="Keep"><blockquote><p>Container</p></blockquote></blockquote>'
     if(template) {
       const template = document.createElement("attribution-template")
       template.setAttribute("role", "document")
@@ -932,7 +953,7 @@ describe("top-level attribution", () => {
       document.body.append(template)
     }
     const root = document.querySelector("attribution-template") ?? document.body
-    const source = document.querySelector("p")!, top = document.querySelector("section")!
+    const source = document.querySelector("p")!, top = document.querySelector("blockquote")!
     write(source)
     const child = source.firstChild
     start()
@@ -945,19 +966,19 @@ describe("top-level attribution", () => {
     expect(source.firstChild).toBe(child)
     expect(source.lastChild!.nodeType).toBe(Node.COMMENT_NODE)
     expect(top.getAttribute("title")).toBe("Keep")
-    expect(editor!.toHTML(true)).toContain('<section title="Keep" data-ww-attribution-name="Ada"')
+    expect(editor!.toHTML(true)).toContain('<blockquote title="Keep" data-ww-attribution-name="Ada"')
     editor!.doc.undo()
     expectMetadata(document.querySelector("#source")!)
-    expectEmpty(document.querySelector("section")!)
+    expectEmpty(document.querySelector("blockquote")!)
     expect(document.querySelector("#source")!.parentElement).toBe(root)
     editor!.doc.redo()
-    expectMetadata(document.querySelector("section")!)
+    expectMetadata(document.querySelector("blockquote")!)
     expectEmpty(document.querySelector("#source")!)
   })
 
   it.each(["license", "name"] as const)("preserves an existing top-level %s and discards the entire nested attribution", key => {
-    document.body.innerHTML = '<section><p>Keep</p></section><custom-widget><p>Owned content</p></custom-widget>'
-    const top = document.querySelector("section")!, source = document.querySelector("custom-widget")!
+    document.body.innerHTML = '<blockquote><p>Keep</p></blockquote><custom-widget><p>Owned content</p></custom-widget>'
+    const top = document.querySelector("blockquote")!, source = document.querySelector("custom-widget")!
     top.setAttribute(attributionAttributes[key], "Existing")
     write(source)
     const shadow = source.attachShadow({mode: "open"})
@@ -973,9 +994,9 @@ describe("top-level attribution", () => {
   })
 
   it("normalizes legacy nested metadata deterministically when the document opens", () => {
-    document.body.innerHTML = '<section data-ww-license=""><article data-ww-attribution-name="First" data-ww-license="MIT"><p data-ww-attribution-name="Deeper" data-ww-license="CC0-1.0">Text</p></article><p data-ww-attribution-name="Second">Other</p></section>'
+    document.body.innerHTML = '<blockquote data-ww-license=""><article data-ww-attribution-name="First" data-ww-license="MIT"><p data-ww-attribution-name="Deeper" data-ww-license="CC0-1.0">Text</p></article><p data-ww-attribution-name="Second">Other</p></blockquote>'
     start()
-    const top = document.querySelector("section")!
+    const top = document.querySelector("blockquote")!
     expect(top.getAttribute(attributionAttributes.name)).toBe("First")
     expect(top.getAttribute(attributionAttributes.license)).toBe("MIT")
     for(const element of top.querySelectorAll("*")) expectEmpty(element)
@@ -983,9 +1004,9 @@ describe("top-level attribution", () => {
   })
 
   it("handles direct and widget DOM edits without an explicit synchronization call", async () => {
-    document.body.innerHTML = '<section><custom-widget><p>Content</p></custom-widget></section>'
+    document.body.innerHTML = '<blockquote><custom-widget><p>Content</p></custom-widget></blockquote>'
     start()
-    const top = document.querySelector("section")!, nested = document.querySelector("p")!
+    const top = document.querySelector("blockquote")!, nested = document.querySelector("p")!
     write(nested)
     await vi.waitFor(() => { expectMetadata(top); expectEmpty(nested) })
     await vi.waitFor(() => expect(notes().map(note => note.textContent)).toEqual(["2026 Ada MITada@example.com"]))
@@ -995,7 +1016,7 @@ describe("top-level attribution", () => {
   })
 
   it("closes an open form if its element becomes nested before saving", () => {
-    document.body.innerHTML = '<p>Source</p><section data-ww-license="CC0-1.0"><p>Destination</p></section>'
+    document.body.innerHTML = '<p>Source</p><section role="document" data-ww-license="CC0-1.0"><p>Destination</p></section>'
     const source = document.querySelector("p")!, top = document.querySelector("section")!
     write(source)
     start()
@@ -1011,20 +1032,20 @@ describe("top-level attribution", () => {
   })
 
   it("normalizes a direct move before an immediate serialization", () => {
-    document.body.innerHTML = '<p>Source</p><section><p>Destination</p></section>'
-    const source = document.querySelector("p")!, top = document.querySelector("section")!
+    document.body.innerHTML = '<p>Source</p><blockquote><p>Destination</p></blockquote>'
+    const source = document.querySelector("p")!, top = document.querySelector("blockquote")!
     write(source)
     start()
     top.append(source)
     const html = editor!.toHTML(true)
     expectMetadata(top)
     expectEmpty(source)
-    expect(html).toContain('<section data-ww-attribution-name="Ada"')
+    expect(html).toContain('<blockquote data-ww-attribution-name="Ada"')
     expect(html.match(/data-ww-license=/g)).toHaveLength(1)
   })
 
   it.each([false, true])("normalizes remote nesting and converges without a local undo item (locked: %s)", locked => {
-    document.body.innerHTML = '<p>Source</p><section><p>Destination</p></section>'
+    document.body.innerHTML = '<p>Source</p><blockquote><p>Destination</p></blockquote>'
     write(document.querySelector("p")!)
     start()
     const ydoc = new Y.Doc()
@@ -1033,15 +1054,15 @@ describe("top-level attribution", () => {
     const peer = new SharedDOMDoc(undefined, undefined, [], ["◆"], {root: owner.body, ydoc, connect: false})
     if(locked) editor!.lockEditing("attribution-remote-test")
     try {
-      owner.querySelector("section")!.append(owner.querySelector("p")!)
+      owner.querySelector("blockquote")!.append(owner.querySelector("p")!)
       peer.syncFromDOM()
       Y.applyUpdate(editor!.doc.doc, Y.encodeStateAsUpdate(ydoc), "remote-nesting")
-      expectMetadata(document.querySelector("section")!)
-      expectEmpty(document.querySelector("section > p:last-child")!)
+      expectMetadata(document.querySelector("blockquote")!)
+      expectEmpty(document.querySelector("blockquote > p:last-child")!)
       expect(editor!.doc.canUndo).toBe(false)
       Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(editor!.doc.doc), "attribution-policy")
-      expectMetadata(owner.querySelector("section")!)
-      expectEmpty(owner.querySelector("section > p:last-child")!)
+      expectMetadata(owner.querySelector("blockquote")!)
+      expectEmpty(owner.querySelector("blockquote > p:last-child")!)
     }
     finally {
       if(locked) editor!.unlockEditing("attribution-remote-test")
@@ -1579,7 +1600,7 @@ describe("printed attribution", () => {
 
   it.each([false, true])("numbers only insufficient-space attributions in document order and keeps full notes in the appendix (editing: %s)", async editing => {
     document.body.innerHTML = '<section><p data-ww-attribution-name="Long author" data-ww-attribution-year="2026" data-ww-license="CC-BY-4.0" data-ww-attribution-contact="mailto:author@example.com">First</p></section><custom-widget data-ww-attribution-name="Widget author">Second</custom-widget><p id="tall" data-ww-attribution-name="Fits">Sufficient space</p><p hidden data-ww-attribution-name="Hidden">Hidden</p>'
-    const first = document.querySelector(editing ? "section" : "p")!, widget = document.querySelector("custom-widget")!
+    const first = document.querySelector("p")!, widget = document.querySelector("custom-widget")!
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
       const text = this.matches(".attribution-text, .attribution-contact")
       const height = text ? this.classList.contains("wrapped") ? parseFloat(this.style.height) : 200 : this.id === "tall" ? 300 : 40

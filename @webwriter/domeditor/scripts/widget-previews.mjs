@@ -8,13 +8,12 @@
 // --retries repeats a failed recording; later widgets still record when one fails.
 // --slots caps how many recorders run at once across processes (default 3), so parallel runs keep their takes smooth.
 // --debug writes <name>-sheet.png (two frames per second) and failure screenshots for review.
-import {execFileSync, spawn} from "node:child_process"
+import {execFileSync} from "node:child_process"
 import {mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join, resolve} from "node:path"
-import {WebSocket} from "ws"
+import {connectDevToolsWebSocket, spawnChromium, stopChromium} from "./chromium-devtools.mjs"
 
-const chrome = process.env.CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 const option = name => process.argv.find(argument => argument.startsWith(`--${name}=`))?.slice(name.length + 3)
 const appURL = option("url") ?? "http://127.0.0.1:1234"
 const debug = option("debug")
@@ -33,7 +32,7 @@ const cropSize = 400, videoSize = 800
 
 async function launch(width, height) {
   const profile = await mkdtemp(join(tmpdir(), "webwriter-widget-preview-"))
-  const child = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
+  const child = spawnChromium(["--headless=new", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
     // Screencast frames keep their device resolution only when the browser itself uses it.
     "--force-device-scale-factor=2", "--hide-scrollbars", "--force-color-profile=srgb", "--no-first-run", "--no-default-browser-check", `--lang=${lang}`, "--mute-audio",
     // macOS switches between overlay and classic scrollbars with the pointing device, which changes the editor's column
@@ -41,10 +40,11 @@ async function launch(width, height) {
     // Headless Chrome reads "Always" as its start page, so it takes the place of about:blank.
     ...(process.platform === "darwin" ? ["-AppleShowScrollBars", "Always"] : ["about:blank"])],
   {stdio: "ignore"})
-  try { return await connect(child, profile, width, height) }
+  const spawnFailure = new Promise((_, reject) => child.once("error", reject))
+  try { return await Promise.race([connect(child, profile, width, height), spawnFailure]) }
   catch(error) {
     // A failed start would otherwise leave Chrome running and keep this process alive.
-    child.kill()
+    await stopChromium(child)
     await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}).catch(() => {})
     throw error
   }
@@ -52,46 +52,35 @@ async function launch(width, height) {
 
 async function connect(child, profile, width, height) {
   let port
-  for(let attempt = 0; attempt < 100 && !port; attempt++) {
+  for(let attempt = 0; attempt < 100 && !port && child.exitCode === null && child.signalCode === null; attempt++) {
     await sleep(100)
     port = await readFile(join(profile, "DevToolsActivePort"), "utf8").then(text => text.split("\n"), () => undefined)
   }
   if(!port) throw new Error("Chrome did not start")
-  const socket = new WebSocket(`ws://127.0.0.1:${port[0]}${port[1]}`)
-  await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject) })
-  let id = 0
-  const pending = new Map(), frames = new Map(), listeners = new Set()
-  socket.on("message", data => {
-    const message = JSON.parse(String(data))
-    if(pending.has(message.id)) {
-      const {resolve, reject} = pending.get(message.id)
-      pending.delete(message.id)
-      if(message.error) reject(new Error(message.error.message))
-      else resolve(message.result)
-    }
-    else if(message.method === "Target.attachedToTarget") {
+  const socket = await connectDevToolsWebSocket(`ws://127.0.0.1:${port[0]}${port[1]}`, {
+    timeout: 90_000, timeoutMessage: method => `${method} did not answer within 90 s`,
+    errorMessage: error => error.message,
+  })
+  const {call: send} = socket
+  const frames = new Map(), listeners = new Set()
+  socket.onMessage(message => {
+    if(message.method === "Target.attachedToTarget") {
       frames.set(message.params.targetInfo.targetId, message.params.sessionId)
       void send("Target.setAutoAttach", {autoAttach: true, flatten: true, waitForDebuggerOnStart: false}, message.params.sessionId).catch(() => {})
     }
     else for(const listener of listeners) listener(message)
   })
-  // A command that never answers would otherwise keep the recording lock forever.
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    const messageId = ++id
-    const timeout = setTimeout(() => {
-      pending.delete(messageId)
-      reject(new Error(`${method} did not answer within 90 s`))
-    }, 90_000)
-    pending.set(messageId, {
-      resolve: value => { clearTimeout(timeout); resolve(value) },
-      reject: error => { clearTimeout(timeout); reject(error) },
-    })
-    socket.send(JSON.stringify({id: messageId, method, params, sessionId}))
-  })
-  const {targetInfos} = await send("Target.getTargets")
-  const {sessionId} = await send("Target.attachToTarget", {targetId: targetInfos.find(target => target.type === "page").targetId, flatten: true})
-  await send("Target.setAutoAttach", {autoAttach: true, flatten: true, waitForDebuggerOnStart: false}, sessionId)
-  await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 2, mobile: false}, sessionId)
+  let sessionId
+  try {
+    const {targetInfos} = await send("Target.getTargets")
+    ;({sessionId} = await send("Target.attachToTarget", {targetId: targetInfos.find(target => target.type === "page").targetId, flatten: true}))
+    await send("Target.setAutoAttach", {autoAttach: true, flatten: true, waitForDebuggerOnStart: false}, sessionId)
+    await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 2, mobile: false}, sessionId)
+  }
+  catch(error) {
+    socket.close()
+    throw error
+  }
   const evaluate = async (expression, session = sessionId) => {
     const {result, exceptionDetails} = await send("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true}, session)
     if(exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -103,9 +92,7 @@ async function connect(child, profile, width, height) {
   }
   const close = async () => {
     socket.close()
-    const exited = new Promise(resolve => child.once("exit", resolve))
-    child.kill()
-    await exited
+    await stopChromium(child)
     await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200})
   }
   const on = (method, listener) => {

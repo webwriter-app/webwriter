@@ -1,19 +1,19 @@
 import {ensureDefaultDocumentTheme} from "./document-themes"
-import {language} from "./site-language"
+import {language, languageDirection, loadInterfaceTranslations, t, type SiteLanguage} from "./site-language"
+import {readCaptionEnumeration, writeCaptionEnumeration} from "./caption-enumeration"
 import type {WebWriterPackageRegistry} from "./packages"
 import {loadDocumentPackages} from "./package-dependencies"
 import exampleDocuments from "./example-documents.json"
 import type {DocumentLayoutMode} from "./document-layout"
+import {exampleTextTranslator} from "./example-catalogs"
+import {translateExampleTree} from "./example-localization"
 
 export {exampleDocuments}
 
 export type ExampleDocument = typeof exampleDocuments[number]
 const sources = import.meta.glob("../examples/subjects/**/*.html", {query: "?raw", import: "default"}) as Record<string, () => Promise<string>>
 
-/** Examples are authored in German and English; other site languages use English. */
-const translatedLocales = new Set(["de"])
-
-/** Media shared by both language versions lives in the site's public assets. */
+/** Media shared by localized versions lives in the site's public assets. */
 const exampleMediaPath = "/assets/examples/"
 
 export const findExampleDocument = (id: string | null) => exampleDocuments.find(example => example.id === id)
@@ -33,14 +33,32 @@ function resolveExampleMedia(source: Document) {
   }
 }
 
+async function localizeExampleCaptions(source: Document, locale: SiteLanguage) {
+  const config = readCaptionEnumeration(source.head)
+  if(!config || locale.startsWith("en-")) return
+  await loadInterfaceTranslations(locale)
+  const base = locale.split("-")[0]
+  config.figure.labels[locale] ??= config.figure.labels[base] ?? t("Figure", {}, locale)
+  config.table.labels[locale] ??= config.table.labels[base] ?? t("Table", {}, locale)
+  writeCaptionEnumeration(source.head, config)
+}
+
 /** Only bundled, curated documents can be opened by an example link. */
 export async function loadExampleDocument(id: string, _layout?: DocumentLayoutMode): Promise<Document> {
   const example = findExampleDocument(id)
   const locale = language()
-  const load = example && ((translatedLocales.has(locale) ? sources[`../examples/subjects/${locale}/${example.id}.html`] : undefined)
-    ?? sources[`../examples/subjects/${example.id}.html`])
+  const authored = example && (sources[`../examples/subjects/${locale}/${example.id}.html`]
+    ?? sources[`../examples/subjects/${locale.split("-")[0]}/${example.id}.html`])
+  const load = authored ?? (example && sources[`../examples/subjects/${example.id}.html`])
   if(!load) throw new Error("This example could not be found.")
-  const source = new DOMParser().parseFromString(await load(), "text/html")
+  const [html, translate] = await Promise.all([load(), authored ? undefined : exampleTextTranslator(locale)])
+  const source = new DOMParser().parseFromString(html, "text/html")
+  const translated = translate && translateExampleTree(source, translate)
+  if(authored || translated || locale.startsWith("en-")) {
+    source.documentElement.lang = locale
+    source.documentElement.dir = languageDirection(locale)
+    if(translated) await localizeExampleCaptions(source, locale)
+  }
   ensureDefaultDocumentTheme(source)
   resolveExampleMedia(source)
   return source

@@ -447,6 +447,32 @@ export const aiChatStyles = css`
       text-transform: uppercase;
     }
 
+    .ai-plan-progress {
+      display: block;
+      width: 100%;
+      height: 0.5rem;
+      accent-color: #6d42a0;
+    }
+
+    .ai-plan-todos {
+      margin: 0.45rem 0 0;
+      padding-inline-start: 1.15rem;
+    }
+
+    .ai-plan-todos li + li {
+      margin-top: 0.3rem;
+    }
+
+    .ai-plan-todos li[aria-current="step"] {
+      font-weight: 600;
+    }
+
+    .ai-plan-todos small {
+      display: block;
+      color: #667085;
+      font-size: 0.62rem;
+    }
+
     .ai-message-attachments {
       display: flex;
       flex-wrap: wrap;
@@ -683,6 +709,7 @@ export const aiChatStyles = css`
     }
 
     .ai-chat-panel[data-open] .ai-composer-surface {
+      flex-direction: column;
       border: 1px solid #c8d2df;
       background: #ffffff;
     }
@@ -693,6 +720,8 @@ export const aiChatStyles = css`
     }
 
     .ai-chat-panel[data-open] .ai-prompt-input {
+      flex: 1 1 0;
+      height: auto;
       padding: 0.55rem 0.65rem;
       line-height: 1.35;
       overflow: auto;
@@ -727,6 +756,11 @@ export const aiChatStyles = css`
       pointer-events: none;
       transform: translateY(0.25rem);
       transition: var(--ww-ui-transition, opacity 140ms ease 40ms, transform 220ms ease);
+    }
+
+    .ai-chat-panel[data-open] .ai-composer-toolbar {
+      position: static;
+      flex: 0 0 1.9rem;
     }
 
     .ai-pending-attachments {

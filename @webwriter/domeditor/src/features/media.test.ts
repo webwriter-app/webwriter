@@ -88,7 +88,7 @@ describe("media editing", () => {
   })
 
   it.each(["picture", "audio", "video", "iframe"])("converts a %s placeholder to a website while preserving surrounding DOM", async tag => {
-    document.body.innerHTML = `<section><!--keep--><${tag} title="Lesson">${tag === "picture" ? "<img>" : ""}</${tag}><p>After</p></section>`
+    document.body.innerHTML = `<blockquote><!--keep--><${tag} title="Lesson">${tag === "picture" ? "<img>" : ""}</${tag}><p>After</p></blockquote>`
     const original = document.querySelector(tag)!
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
@@ -101,7 +101,7 @@ describe("media editing", () => {
     expect(frame.getAttribute("src")).toBe("https://www.youtube.com/embed/M7lc1UVf-VE")
     expect(frame.getAttribute("title")).toBe("Lesson")
     expect(frame.hasAttribute("allowfullscreen")).toBe(true)
-    expect(document.querySelector("section")!.firstChild!.nodeType).toBe(Node.COMMENT_NODE)
+    expect(document.querySelector("blockquote")!.firstChild!.nodeType).toBe(Node.COMMENT_NODE)
     expect(document.querySelector("p")!.textContent).toBe("After")
     const after = editor.toHTML(true)
     expect(after).not.toContain("◆")
@@ -167,10 +167,10 @@ describe("media editing", () => {
     expect(result.getAttribute("title")).toBe("Lesson")
   })
   it.each(["placeholder", "attribute"])("keeps a remote website's origin through %s entry, preview, export and history", async method => {
-    document.body.innerHTML = '<section><!--keep--><iframe title="Lesson"></iframe></section>'
+    document.body.innerHTML = '<blockquote><!--keep--><iframe title="Lesson"></iframe></blockquote>'
     const frame = document.querySelector("iframe")!
-    $.selectElement(frame)
     editor.doc.syncFromDOM()
+    $.selectElement(frame)
     editor.doc.stopCapturing()
     const before = editor.toHTML(true)
     const src = "https://esri.github.io/dam-busters/"
@@ -191,7 +191,7 @@ describe("media editing", () => {
     for(const root of [saved, preview]) {
       expect(root.querySelector("iframe")?.getAttribute("src")).toBe(src)
       expect(root.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin")
-      expect(root.querySelector("section")?.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
+      expect(root.querySelector("blockquote")?.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
       expect(root.body.innerHTML).not.toContain("◆")
     }
     const after = editor.toHTML(true)
@@ -223,10 +223,10 @@ describe("media editing", () => {
   })
 
   it.each(["url", "file"] as const)("retains image width on %s source changes and supports undo", mode => {
-    document.body.innerHTML = '<section><picture style="width: 100%; height: auto; max-width: 300px; max-height: 200px; aspect-ratio: 3 / 2; float: left"><img width="300" height="200" style="width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: fill" alt="Photo" src="old.png"></picture></section>'
+    document.body.innerHTML = '<blockquote><picture style="width: 100%; height: auto; max-width: 300px; max-height: 200px; aspect-ratio: 3 / 2; float: left"><img width="300" height="200" style="width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: fill" alt="Photo" src="old.png"></picture></blockquote>'
     const picture = document.querySelector("picture")!, image = picture.querySelector("img")!
-    $.selectElement(picture)
     editor.doc.syncFromDOM()
+    $.selectElement(picture)
     editor.doc.stopCapturing()
     if(mode === "url") editor.features.media.actions.setMediaAttribute({type: "setMediaAttribute", name: "src", value: "new.png"})
     else expect(editor.features.media.actions.setMediaFile({type: "setMediaFile", file: new File(["image"], "new.png", {type: "image/png"})})).toBe(true)
@@ -280,10 +280,10 @@ describe("media editing", () => {
   })
 
   it("isolates an uploaded local website and preserves its bytes and undo history", async () => {
-    document.body.innerHTML = '<section><!--keep--><iframe title="Lesson" sandbox="allow-scripts allow-same-origin"></iframe></section>'
+    document.body.innerHTML = '<blockquote><!--keep--><iframe title="Lesson" sandbox="allow-scripts allow-same-origin"></iframe></blockquote>'
     const frame = document.querySelector("iframe")!
-    $.selectElement(frame)
     editor.doc.syncFromDOM()
+    $.selectElement(frame)
     editor.doc.stopCapturing()
     const before = editor.toHTML(true)
     const html = '<!doctype html><p>Local lesson</p>'
@@ -619,6 +619,26 @@ describe("media editing", () => {
     expect(editor.toHTML(true)).toBe(cropped)
     editor.doc.redo()
     expect(editor.toHTML(true)).toBe(cleared)
+  })
+
+  it("updates a resized picture's aspect ratio when committing and clearing a crop", () => {
+    document.body.innerHTML = '<picture style="width: 100%; height: auto; aspect-ratio: 360 / 200 !important"><img src="photo.png" style="object-fit: fill"></picture>'
+    const picture = document.querySelector("picture")!, image = picture.querySelector("img")!
+    mockImageGeometry(image, 360, 200, 720, 400)
+    $.selectElement(picture)
+
+    expect(editor.features.media.actions.setMediaCrop({type: "setMediaCrop", crop: "inset(0% 50% 25% 0%)"})).toBe(true)
+    expect(image.style.width).toBe("180px")
+    expect(image.style.height).toBe("150px")
+    expect(picture.style.aspectRatio).toBe("180 / 150")
+    expect(picture.style.getPropertyPriority("aspect-ratio")).toBe("important")
+    expect(picture.style.width).toBe("100%")
+    expect(picture.style.height).toBe("auto")
+
+    expect(editor.features.media.actions.setMediaCrop({type: "setMediaCrop", crop: null})).toBe(true)
+    expect(picture.style.aspectRatio).toBe("360 / 200")
+    expect(image.style.width).toBe("360px")
+    expect(image.style.height).toBe("200px")
   })
 
   it.each([false, true])("keeps crop frame dimensions inside borders and padding (captioned: %s)", captioned => {
@@ -1102,18 +1122,20 @@ describe("media editing", () => {
     }
   })
 
-  it("fits the full source popup beside a viewport scrollbar", () => {
+  it.each([[320, 304, 8], [800, 512, 50]])("fits the source popup inside a %ipx viewport", (viewportWidth, popupWidth, popupLeft) => {
     document.body.innerHTML = "<picture><img></picture>"
     const image = document.querySelector("picture")!
-    vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(290, 10, 32, 32))
-    const viewport = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(320)
+    const bounds = new DOMRect(290, 10, 32, 32)
+    const placeholder = editor.features.media.placeholder
+    vi.spyOn(image, "getBoundingClientRect").mockReturnValue(bounds)
+    vi.spyOn(placeholder.element, "getBoundingClientRect").mockReturnValue(bounds)
+    const viewport = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(viewportWidth)
     try {
-      const placeholder = editor.features.media.placeholder
       placeholder.showFor(image)
       placeholder.focusUrl()
       const content = placeholder.root.querySelector<HTMLElement>(".content")!
-      expect(content.style.width).toBe("304px")
-      expect(content.style.left).toBe("8px")
+      expect(content.style.width).toBe(`${popupWidth}px`)
+      expect(content.style.left).toBe(`${popupLeft}px`)
     }
     finally { viewport.mockRestore() }
   })

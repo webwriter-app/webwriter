@@ -6,7 +6,7 @@ import {getDistributionSelection, hydrateDistributionInstructions, keepDistribut
 import {supportsDistribution, validateDistributionConfig, type DistributionConfig} from "../distribution.js"
 import {elementAttributeTargetId} from "../element-attributes"
 import {observePrivateDistributionRegions} from "../distribution-presentation"
-import {nodeAtPath, pathFromNode} from "../utility"
+import {nodeAtPath, pathFromNode} from "../dom-readers"
 import type {WidgetPermissionState} from "../widget-options"
 import {createRelativePositionFromJSON, relativePositionToJSON} from "yjs"
 

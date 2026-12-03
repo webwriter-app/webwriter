@@ -1,16 +1,26 @@
+import {t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, presentationStateElements, setPresentationState, setPresentationStates} from "../presentation-state.js"
 import {EditorFeature} from "."
 import {aiEditReviewEvent, type AIEditReviewAction} from "../editor-bridge"
 import type {DOMChangePreview} from "../domdoc"
 import {stripActiveContent} from "../active-content"
 import {isMarkElement} from "../marks"
-import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument} from "../utility"
+import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument, nodeAtPath, pathFromNode} from "../utility"
 import {aiPage, validateAIChangeOperations, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
 import {flattenDocumentSections, isDocumentSectionName} from "../document-sections"
-import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty} from "../ai-authoring"
-import {aiChangeFindings} from "../ai-change-checks"
+import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty, generatedLayoutProblem} from "../ai-authoring"
+import {boardClass, canvasClass, documentLayoutMode, slidesClass} from "../document-layout"
+import {getDocumentRoot, type DocumentLayoutMode} from "../document-template"
+import {aiChangeFindings, aiDocumentReviewFacts} from "../ai-change-checks"
+
+const nativeLayoutClasses = {board: boardClass, canvas: canvasClass, slides: slidesClass}
+
+const applyAILayout = (body: HTMLElement, layout: DocumentLayoutMode) => {
+  for(const [mode, className] of Object.entries(nativeLayoutClasses)) body.classList.toggle(className, layout === mode)
+  if(!body.classList.length) body.removeAttribute("class")
+}
 
 const maximumAIHTMLLength = 1_000_000
 const aiOnlyAttributes = new Set(["contenteditable", "spellcheck", "data-webwriter-editor-only"])
@@ -44,7 +54,7 @@ const serializeFragment = (fragment: DocumentFragment) => {
 export class StateFeature extends EditorFeature {
   private readonly aiReadPrefix = crypto.randomUUID()
   private aiReadSequence = 0
-  private readonly aiTargets = new Map<string, {node: Node, parent: Node | null, html: string, complete: boolean}>()
+  private readonly aiTargets = new Map<string, {node: Node, parent: Node | null, html: string, complete: boolean, layout: DocumentLayoutMode, title?: string, titleOnly?: boolean}>()
   private readonly aiRanges = new Map<string, {range: Range, html: string, identity: Set<Node>}>()
   private activeAIEditId: string | null = null
   private aiEditSequence = 0
@@ -67,18 +77,22 @@ export class StateFeature extends EditorFeature {
     return this.serializeHTMLRange(range)
   }
 
-  private aiTarget(node: Node, complete = true) {
+  private aiTarget(node: Node, complete = true, options: {titleOnly?: boolean, saveHTML?: boolean} = {}) {
     const id = `${this.aiReadPrefix}/${++this.aiReadSequence}`
-    this.aiTargets.set(id, {node, parent: node.parentNode, html: this.aiHTML(node), complete})
+    this.aiTargets.set(id, {
+      node, parent: node.parentNode, html: options.saveHTML === false ? "" : this.aiHTML(node), complete, layout: documentLayoutMode(), titleOnly: options.titleOnly,
+      ...(node === document.body ? {title: this.editor.features.head.title} : {}),
+    })
     if(this.aiTargets.size > 1000) this.aiTargets.delete(this.aiTargets.keys().next().value!)
     return id
   }
 
-  private resolveAITarget(id: string, verify = false) {
+  private resolveAITarget(id: string, verify = false, allowTitleOnly = false) {
     const target = this.aiTargets.get(id)
     if(!target) throw new Error(`Unknown target ${JSON.stringify(id)}: copy a target ID that a read or inspection returned in this turn, or omit target to read the whole BODY`)
+    if(target.titleOnly && !allowTitleOnly) throw new Error("This title-only target can be used only with set_document_title")
     if(!document.body.contains(target.node) || target.node.parentNode !== target.parent
-      || verify && (!target.complete || this.aiHTML(target.node) !== target.html)) {
+      || verify && (!target.complete || documentLayoutMode() !== target.layout || !target.titleOnly && this.aiHTML(target.node) !== target.html)) {
       throw new Error("The target changed or the read was incomplete; read the current target again")
     }
     const atomic = atomicEditingContainer(target.node, this.editor.schema)
@@ -89,7 +103,7 @@ export class StateFeature extends EditorFeature {
   private aiNodeInfo(node: Node, complete = false) {
     const element = node instanceof Element ? node : null
     return {
-      target: this.aiTarget(node, complete),
+      target: this.aiTarget(node, complete, {saveHTML: complete}),
       nodeType: node.nodeType,
       tagName: element?.localName ?? null,
       namespaceURI: element?.namespaceURI ?? null,
@@ -113,14 +127,22 @@ export class StateFeature extends EditorFeature {
   }
 
   private readAIDocument(options: AIReadDocumentOptions) {
-    if(options.mode !== undefined && !["html", "outline"].includes(options.mode)) throw new TypeError("Unknown document read mode")
+    if(options.mode !== undefined && !["html", "outline", "head"].includes(options.mode)) throw new TypeError("Unknown document read mode")
     if(options.includeHead !== undefined && typeof options.includeHead !== "boolean") throw new TypeError("includeHead must be boolean")
     // Models that fill every parameter send an empty target, or the word BODY, for the whole body.
     const node = options.target === undefined || /^\s*(body)?\s*$/i.test(options.target) ? document.body : this.resolveAITarget(options.target)
     const outline = options.mode === "outline"
+    const headOnly = options.mode === "head"
     const {offset, limit} = aiPage(options, outline ? 50 : 200000)
-    const html = this.aiHTML(node)
-    const children = node instanceof Element && atomicEditingContainer(node, this.editor.schema) === node ? [] : Array.from(node.childNodes)
+    if(headOnly && options.target !== undefined && !/^\s*(body)?\s*$/i.test(options.target)) throw new TypeError("Head mode reads BODY metadata only")
+    if(headOnly) {
+      const target = this.aiTarget(document.body, true, {titleOnly: true, saveHTML: false})
+      const head = this.editor.features.head.state()
+      const language = document.documentElement.getAttribute("lang")?.trim()
+      return {target, mode: "head", layout: documentLayoutMode(), head: {title: head.title, description: head.description, keywords: head.keywords, author: head.author, language: head.language}, headWritable: ["title"], ...(language ? {language} : {})}
+    }
+    const html = outline ? "" : this.aiHTML(node)
+    const children = outline && !(node instanceof Element && atomicEditingContainer(node, this.editor.schema) === node) ? Array.from(node.childNodes) : []
     const total = outline ? children.length : html.length
     const nextOffset = offset + limit < total ? offset + limit : undefined
     // The language that content in this document is written in, which the authoring guide asks for.
@@ -129,24 +151,31 @@ export class StateFeature extends EditorFeature {
       target: this.aiTarget(node, !outline && offset === 0 && nextOffset === undefined),
       nodeType: node.nodeType, tagName: node instanceof Element ? node.localName : null,
       htmlScope: node === document.body ? "contents" : "node",
+      layout: documentLayoutMode(),
       ...(language ? {language} : {}),
       ...(outline ? {nodes: children.slice(offset, offset + limit).map(child => this.aiNodeInfo(child))}
-        : {html: html.slice(offset, offset + limit), text: (node.textContent ?? "").slice(offset, offset + limit)}),
+        : {html: html.slice(offset, offset + limit)}),
       offset, total, nextOffset, truncated: offset > 0 || nextOffset !== undefined,
-      ...(options.includeHead ? {head: this.editor.features.head.state(), headWritable: false} : {}),
+      ...(options.includeHead && node === document.body ? {review: aiDocumentReviewFacts(document.body)} : {}),
+      ...(options.includeHead ? {head: (() => { const {title, description, keywords, author, language} = this.editor.features.head.state(); return {title, description, keywords, author, language} })(), headWritable: ["title"]} : {}),
     }
   }
 
   private inspectAIElements(options: AIInspectOptions) {
     const {offset, limit} = aiPage(options)
     if(options.selector !== undefined && (typeof options.selector !== "string" || options.selector.length > 1000)) throw new TypeError("Provide a bounded CSS selector")
+    if(options.text !== undefined && (typeof options.text !== "string" || options.text.length > 300 || !options.text.trim())) throw new TypeError("Provide a nonblank text search of up to 300 characters")
     if(options.targets !== undefined && (!Array.isArray(options.targets) || options.targets.length > 50 || options.targets.some(id => typeof id !== "string"))) throw new TypeError("Provide up to 50 target IDs")
     const properties = options.properties ?? []
     if(!Array.isArray(properties) || properties.length > 50 || properties.some(name => typeof name !== "string" || name.length > 100)) throw new TypeError("Provide up to 50 CSS property names")
-    if(!options.targets && !options.selector) throw new TypeError("Provide target IDs or a CSS selector")
-    const nodes = options.targets ? options.targets.map(id => this.resolveAITarget(id)) : Array.from(document.body.querySelectorAll(options.selector!))
+    if(!options.targets && !options.selector && !options.text) throw new TypeError("Provide target IDs, a CSS selector, or text to find")
+    const searchable = "h1,h2,h3,h4,h5,h6,p,blockquote,pre,li,dt,dd,summary,th,td,caption,figcaption"
+    const nodes = options.targets ? options.targets.map(id => this.resolveAITarget(id)) : Array.from(document.body.querySelectorAll(options.selector ?? searchable))
+    const normalizeText = (text: string) => text.replace(/\s+/gu, " ").trim().toLowerCase()
+    const text = options.text ? normalizeText(options.text) : ""
     const elements = nodes.filter((node): node is Element => node instanceof Element
-      && (!atomicEditingContainer(node, this.editor.schema) || atomicEditingContainer(node, this.editor.schema) === node))
+      && (!atomicEditingContainer(node, this.editor.schema) || atomicEditingContainer(node, this.editor.schema) === node)
+      && (!text || normalizeText(node.textContent ?? "").includes(text)))
     return {
       elements: elements.slice(offset, offset + limit).map(element => {
         const html = this.aiHTML(element)
@@ -202,8 +231,8 @@ export class StateFeature extends EditorFeature {
     }
   }
 
-  private aiFragment(html: string, range: Range, availableWidgets: string[]) {
-    const context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement!
+  private aiFragment(html: string, range: Range, availableWidgets: string[],
+    context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement!, checking = false) {
     const inert = getInertDocument(context)
     const parsingContext = cloneInert(context)
     parsingContext.innerHTML = checkedAIHTML(html)
@@ -217,7 +246,9 @@ export class StateFeature extends EditorFeature {
       const items = [...new Set(removedItems)]
       throw new Error(`The proposed HTML contains unsupported active content or editor attributes: ${items.slice(0, 6).join(", ")}${items.length > 6 ? ", …" : ""}. Remove them and retry`)
     }
-    flattenDocumentSections(fragment, context)
+    if(flattenDocumentSections(fragment, context) && checking) {
+      throw new Error("Remove generic section, div, article and other wrappers from the proposal. Their styles and layout will be stripped. Use direct content siblings or the native layouts in read_editor_capabilities.")
+    }
     // A paragraph, heading or caption holds only text and inline elements; blocks inside it would break apart.
     const phrasingHost = context.closest("p, h1, h2, h3, h4, h5, h6, pre, dt")
     const block = phrasingHost && fragment.querySelector("p, div, section, article, aside, header, footer, nav, main, ul, ol, table, figure, blockquote, details, pre, hr, h1, h2, h3, h4, h5, h6")
@@ -246,7 +277,7 @@ export class StateFeature extends EditorFeature {
     return fragment
   }
 
-  private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[]) {
+  private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[], checking = false) {
     validateAIChangeOperations(operations)
     if(JSON.stringify(operations).length > maximumAIHTMLLength) throw new RangeError("The proposed operation batch is too large")
     if(!Array.isArray(availableWidgets) || availableWidgets.some(tag => typeof tag !== "string")) throw new TypeError("Invalid widget capabilities")
@@ -271,7 +302,7 @@ export class StateFeature extends EditorFeature {
           if(atomicEditingContainer(endpoint, this.editor.schema)) throw new Error("Select the whole atomic element before replacing it")
           if([...invalidated].some(node => node.contains(endpoint))) throw new Error("Operations overlap the saved selection")
         }
-        const fragment = this.aiFragment(operation.html, range, availableWidgets)
+        const fragment = this.aiFragment(operation.html, range, availableWidgets, undefined, checking)
         this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
         saved.identity.forEach(node => invalidated.add(node))
         const fallback = range.commonAncestorContainer
@@ -285,6 +316,12 @@ export class StateFeature extends EditorFeature {
           range.insertNode(fragment)
           nodes.forEach(node => targets.add(node))
         }
+      }
+      if(operation.type === "set_document_title") {
+        if(this.resolveAITarget(operation.target, true, true) !== document.body) throw new Error("set_document_title needs a current BODY target from a document or head read")
+        const head = this.editor.features.head
+        if(this.aiTargets.get(operation.target)?.title !== head.title) throw new Error("The document title changed; read the current document again")
+        return () => head.writeTitle(operation.text.trim())
       }
       const target = resolve(operation.target)
       if(operation.type === "set_text") {
@@ -365,17 +402,31 @@ export class StateFeature extends EditorFeature {
         invalidated.add(target)
         source = operation.html
       }
-      const fragment = this.aiFragment(source, range, availableWidgets)
-      this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
+      const layout = operation.type === "replace_document" ? operation.layout : undefined
+      const previousLayout = documentLayoutMode()
+      const changingLayout = layout !== undefined && layout !== previousLayout
+      if(changingLayout && getDocumentRoot() !== document.body) throw new Error("A custom document template owns this document's layout")
+      const proposedBody = changingLayout ? document.implementation.createHTMLDocument("").body : undefined
+      if(proposedBody) applyAILayout(proposedBody, layout!)
+      const fragment = this.aiFragment(source, range, availableWidgets, proposedBody, checking)
+      if(proposedBody) this.assertLayoutChildren(proposedBody, Array.from(fragment.childNodes))
+      else this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
+      const layoutProblem = layout && generatedLayoutProblem(fragment, layout)
+      if(layoutProblem) throw new Error(layoutProblem)
       return () => {
         const nodes = Array.from(fragment.childNodes)
         const current = operation.type === "insert_html"
           ? this.aiInsertionRange(target, operation.position) : document.createRange()
         if(operation.type === "replace_document") current.selectNodeContents(target)
         else if(operation.type === "replace_html") current.selectNode(target)
-        this.assertLayoutReplacement(current, nodes)
+        if(proposedBody) {
+          if(documentLayoutMode() !== previousLayout || getDocumentRoot() !== document.body) throw new Error("The document layout changed; read the current document again")
+          applyAILayout(document.body, layout!)
+        }
+        else this.assertLayoutReplacement(current, nodes)
         current.deleteContents()
         current.insertNode(fragment)
+        if(operation.type === "replace_document" && documentLayoutMode() === "slides") this.editor.features.slides.ensureContent()
         nodes.forEach(node => targets.add(node))
       }
     })
@@ -399,8 +450,7 @@ export class StateFeature extends EditorFeature {
 
   private elementAtPath(path: number[] | undefined) {
     if(!path) return null
-    let node: Node | null = document.body
-    for(const index of path) node = node?.childNodes.item(index) ?? null
+    const node = nodeAtPath(document.body, path)
     return node instanceof Element ? node : node?.parentElement ?? null
   }
 
@@ -590,14 +640,11 @@ export class StateFeature extends EditorFeature {
     const template = document.createElement("template")
     template.innerHTML = checkedAIHTML(html)
     const range = selection.getRangeAt(0)
-    const context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
-    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(template.content, false, true, context)
+    const fallbackTarget = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
+    const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(template.content, false, true, fallbackTarget)
     const nodes = Array.from(fragment.childNodes)
     this.assertLayoutReplacement(range, nodes)
     const last = fragment.lastChild
-    const fallbackTarget = range.startContainer instanceof Element
-      ? range.startContainer
-      : range.startContainer.parentElement
     range.deleteContents()
     range.insertNode(fragment)
     selection.removeAllRanges()
@@ -623,24 +670,6 @@ export class StateFeature extends EditorFeature {
   private targetsForAIEdit(editId: string) {
     const marker = this.aiEditMarkers.get(editId)
     return marker ? presentationStateElements<HTMLElement>(document, marker) : []
-  }
-
-  private targetPath(target: Element) {
-    const path: number[] = []
-    let node: Node | null = target
-    while(node && node !== document.body) {
-      const parent: ParentNode | null = node.parentNode
-      if(!parent) return null
-      path.unshift(Array.from(parent.childNodes).indexOf(node as ChildNode))
-      node = parent as Node
-    }
-    return node === document.body ? path : null
-  }
-
-  private targetAtPath(path: number[]) {
-    let node: Node | null = document.body
-    for(const index of path) node = node?.childNodes.item(index) ?? null
-    return node instanceof Element ? node : node?.parentElement ?? null
   }
 
   private clearAIEditMarkers(editId: string, keepTarget = false) {
@@ -679,12 +708,12 @@ export class StateFeature extends EditorFeature {
     const toolbar = document.createElement("aside")
     toolbar.className = "◆editor-only ◆ai-review-toolbar"
     toolbar.setAttribute("role", "dialog")
-    toolbar.setAttribute("aria-label", "Review AI document change")
+    toolbar.setAttribute("aria-label", t("Review AI document change"))
     toolbar.addEventListener("keydown", event => event.stopPropagation())
     const copy = document.createElement("div")
     copy.className = "◆ai-review-copy"
     const label = document.createElement("strong")
-    label.textContent = "AI change preview"
+    label.textContent = t("AI change preview")
     const description = document.createElement("span")
     description.textContent = summary
     copy.append(label, description)
@@ -694,7 +723,7 @@ export class StateFeature extends EditorFeature {
       const button = document.createElement("button")
       button.type = "button"
       button.dataset.action = action
-      button.textContent = text
+      button.textContent = t(text)
       button.addEventListener("click", () => this.postReviewChoice(editId, action))
       actions.append(button)
     }
@@ -719,8 +748,8 @@ export class StateFeature extends EditorFeature {
   private previewAIChange(editId: string, summary: string, apply: () => {scope: "document" | "selection" | "operations", removedUnsafeItems: number, nodes: Node[]}) {
     if(this.activeAIEditId) throw new Error("Another AI document change is already awaiting review")
     if(this.editor.isEditingLocked) throw new Error("The editor is currently locked")
-    // Document-wide styles live on the body or the root element, outside the body's content.
-    const documentState = () => `${document.documentElement.getAttribute("style") ?? ""}\n${document.body.getAttribute("style") ?? ""}\n${document.body.className}\n${this.editor.toHTML(true)}`
+    // The title and document-wide styles live outside the body's contents.
+    const documentState = () => `${JSON.stringify(this.editor.features.head.title)}\n${document.documentElement.getAttribute("style") ?? ""}\n${document.body.getAttribute("style") ?? ""}\n${document.body.className}\n${this.editor.toHTML(true)}`
     const before = documentState()
     const preview = this.editor.doc.beginDOMPreview()
     try {
@@ -763,17 +792,20 @@ export class StateFeature extends EditorFeature {
     return {status: "located"}
   }
   actions = {
-    previewAIOperations: ({editId, summary, operations, availableWidgets = []}: {type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[]}) => {
-      const apply = this.prepareAIOperations(operations, availableWidgets)
+    previewAIOperations: ({editId, summary, operations, availableWidgets = [], rejectGenericSections = false}: {
+      type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[], rejectGenericSections?: boolean
+    }) => {
+      const apply = this.prepareAIOperations(operations, availableWidgets, rejectGenericSections)
       return this.previewAIChange(editId, summary, apply)
     },
     /** Validates operations as a preview would, without applying them, and reports what they change besides adding content. */
     checkAIOperations: ({operations, availableWidgets = [], selectionIds = []}: {type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[]}) => {
-      this.prepareAIOperations(operations, availableWidgets)
+      this.prepareAIOperations(operations, availableWidgets, true)
       // The latest selected text read in this turn, if it is still in place, is what the request is about.
       const selection = (Array.isArray(selectionIds) ? selectionIds : []).map(id => this.aiRanges.get(id)?.range)
         .filter((range): range is Range => Boolean(range && !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected)).at(-1)
-      const changes = operations.map(operation => ({...operation, target: "target" in operation && typeof operation.target === "string" ? this.resolveAITarget(operation.target) : undefined}))
+      const changes = operations.filter(operation => operation.type !== "set_document_title")
+        .map(operation => ({...operation, target: "target" in operation ? this.resolveAITarget(operation.target) : undefined}))
       return {status: "checked", findings: aiChangeFindings(document.body, changes, selection)}
     },
     snapshotState: async ({}: {type: "snapshotState"}) => {
@@ -788,13 +820,17 @@ export class StateFeature extends EditorFeature {
     readAIDocument: (options: {type: "readAIDocument"} & AIReadDocumentOptions) => this.readAIDocument(options),
     inspectAIElements: (options: {type: "inspectAIElements"} & AIInspectOptions) => this.inspectAIElements(options),
     readAIEditorCapabilities: ({topic = "overview"}: {type: "readAIEditorCapabilities", topic?: string}) => {
+      if(topic === "context") return {
+        layout: documentLayoutMode(), topLevelElements: document.body.childElementCount,
+        ...this.aiSelectionOverview(),
+      }
       if(!["overview", "elements", "styles"].includes(topic)) throw new TypeError("Unknown capability topic")
       return {
         documentModel: "The live authored DOM is authoritative. Preserve unfamiliar valid content and custom elements.",
         ...(topic === "overview" ? {
           topics: ["elements", "styles"],
           proposalTool: "queue_document_change",
-          restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read the package with read_widget_reference before configuring hosts", "Head writes are unavailable", "Do not add unsupported active content"],
+          restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read the package with read_widget_reference before configuring hosts", "Use set_document_title to edit title metadata", "Do not add unsupported active content"],
           authoring: aiAuthoringGuide(),
           ...this.aiSelectionOverview(),
         } : {}),
@@ -803,7 +839,7 @@ export class StateFeature extends EditorFeature {
           aiInsertion: aiHTMLInsertion(tag),
           ...(["dialog", "hgroup"].includes(tag) ? {aiNote: "The AI proposal path preserves this element without transfer/schema unwrapping"} : {}),
         }]))} : {}),
-        ...(topic === "styles" ? {categories: elementStyleCategories, writes: "Use set_styles on an exact target; computed CSS and document head are read-only"} : {}),
+        ...(topic === "styles" ? {categories: elementStyleCategories, writes: "Use set_styles on an exact target; computed CSS is read-only. Use set_document_title with a head or complete BODY target to edit the title"} : {}),
       }
     },
     readAISelection: ({}: {type: "readAISelection"}) => {
@@ -875,7 +911,7 @@ export class StateFeature extends EditorFeature {
       }
       const marker = this.aiEditMarkers.get(editId)
       const targetPaths = this.targetsForAIEdit(editId).flatMap(target => {
-        const path = this.targetPath(target)
+        const path = pathFromNode(document.body, target)
         return path ? [path] : []
       })
       this.clearAIEditMarkers(editId, true)
@@ -884,7 +920,7 @@ export class StateFeature extends EditorFeature {
         const accepted = preview.accept(editId)
         if(accepted && marker) {
           const targets = targetPaths.flatMap(path => {
-            const target = this.targetAtPath(path)
+            const target = this.elementAtPath(path)
             return target ? [target] : []
           })
           new Set(targets.length ? targets : [document.body]).forEach(target => setPresentationState(target, marker))

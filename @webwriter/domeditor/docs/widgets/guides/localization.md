@@ -87,3 +87,17 @@ static options = {
 <!-- library:lit optional -->
 For a project that uses `@lit/localize`, run `npx @webwriter/build localize`. Build the widget again. The command can also translate snippets and metadata. See the [build commands](../reference/build-test.md).
 <!-- /library -->
+
+## Supported widget locales
+
+Use these BCP 47 tags for WebWriter widget translations. The default localization config, editor language pickers, and widget gallery use the same list.
+
+```text
+en-US en-GB en-CA en-AU en-IN fr es de-DE de-AT de-CH pt-PT pt-BR ru it pl
+zh-Hans zh-Hant hi ar bn ur id fa ja te tr vi ko bg hr cs da nl et fi el hu ga lv lt mt
+ro sk sl sv nb nn is uk sr sq mk bs cnr lb be ca gl ms he
+```
+
+New localization configs use `en-US` for the source and the remaining tags for targets. For an existing widget, keep the source locale that describes the original text and use the exact target tags for new translations. Existing document language tags still work.
+
+Use `widget-lang-<tag>` for languages the package actually provides. For example, use `widget-lang-de-AT` for Austrian German. The gallery also recognizes published base tags such as `widget-lang-de` when filtering by a specific German variant.

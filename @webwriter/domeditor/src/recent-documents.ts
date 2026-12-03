@@ -1,4 +1,5 @@
 import type {BackendSession} from "./backend-client"
+import {openIndexedDatabase, transactionDone} from "./indexed-db"
 
 export type RecentFileHandle = {
   readonly name: string
@@ -28,19 +29,10 @@ function isRecentDocument(value: unknown): value is RecentDocument {
 }
 
 /** File handles require structured cloning in IndexedDB; document contents are never stored. */
-async function database(indexedDatabase: IDBFactory | undefined) {
-  if(!indexedDatabase) return null
-  return new Promise<IDBDatabase | null>(resolve => {
-    try {
-      const request = indexedDatabase.open(databaseName, 1)
-      request.onupgradeneeded = () => {
-        if(!request.result.objectStoreNames.contains(storeName)) request.result.createObjectStore(storeName)
-      }
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = request.onblocked = () => resolve(null)
-    }
-    catch {resolve(null)}
-  })
+function database(indexedDatabase: IDBFactory | undefined) {
+  return openIndexedDatabase(indexedDatabase, databaseName, 1, ({result}) => {
+    if(!result.objectStoreNames.contains(storeName)) result.createObjectStore(storeName)
+  }).catch(() => null)
 }
 
 export async function readRecentDocuments(indexedDatabase = globalThis.indexedDB): Promise<RecentDocument[]> {
@@ -62,14 +54,12 @@ export async function saveRecentDocuments(documents: RecentDocument[], indexedDa
   const db = await database(indexedDatabase)
   if(!db) return
   try {
-    await new Promise<void>(resolve => {
-      const transaction = db.transaction(storeName, "readwrite")
-      transaction.oncomplete = transaction.onerror = transaction.onabort = () => resolve()
-      const store = transaction.objectStore(storeName)
-      store.put(documents.slice(0, 10), "recent")
-      // Deep links outlive the ten-entry recent list; retain handles only.
-      for(const document of documents) if(document.kind === "local") store.put(document, `local:${document.id}`)
-    })
+    const transaction = db.transaction(storeName, "readwrite")
+    const store = transaction.objectStore(storeName)
+    store.put(documents.slice(0, 10), "recent")
+    // Deep links outlive the ten-entry recent list; retain handles only.
+    for(const document of documents) if(document.kind === "local") store.put(document, `local:${document.id}`)
+    await transactionDone(transaction, "Could not save recent documents")
   }
   catch { /* History persistence must not prevent opening a document. */ }
   finally {db.close()}

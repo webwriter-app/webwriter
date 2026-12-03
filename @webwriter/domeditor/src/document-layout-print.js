@@ -1,4 +1,6 @@
-/** Import-free print support, also embedded verbatim in exported HTML. */
+import {documentLayoutMode} from "./document-template"
+
+/** Print support, bundled into exported HTML. */
 export const boardPrintContentStyles = `
 body.ww-board { display: block; width: auto; min-width: 0; max-width: none; min-height: 0; margin: 0; padding: 0; background: none; }
 body.ww-board > section.ww-board-group:not([is]) { display: contents; }
@@ -30,11 +32,8 @@ export function createLayoutPrint(root) {
   const prepare = () => {
     clear()
     if(root.body !== body) return
-    const modes = ["ww-canvas", "ww-slides", "ww-board"].filter(mode => body.classList.contains(mode))
-    if(modes.length !== 1) return
-    const template = body.children.length === 1 ? body.firstElementChild : null
-    if(template && (template.localName.includes("-") || template.hasAttribute("is"))
-      && template.getAttribute("role")?.toLowerCase().split(/\s+/).includes("document")) return
+    const mode = documentLayoutMode(body)
+    if(mode === "document") return
     const scale = (width, height, limit = "") => `min(${limit}calc(100vw / ${Math.max(1, width)}px), calc(100vh / ${Math.max(1, height)}px))`
     const hideAppendix = "@media print { :host > :not(slot) { display: none !important; } }"
     try {
@@ -44,8 +43,8 @@ export function createLayoutPrint(root) {
       if(!slot) { slot = root.createElement("slot"); appendix.prepend(slot) }
       shadowSheet.replaceSync(hideAppendix)
       appendix.adoptedStyleSheets = [...appendix.adoptedStyleSheets, shadowSheet]
-      if(modes[0] === "ww-canvas") {
-        shadowSheet.replaceSync("slot:not([name]) { transform: none !important; zoom: 1 !important; }")
+      if(mode === "canvas") {
+        shadowSheet.replaceSync("slot:not([name]) { transform: none !important; zoom: 1 !important; left: 0 !important; top: 0 !important; }")
         const origin = slot.getBoundingClientRect()
         const rects = Array.from(body.children).filter(item => !item.matches("style, script, link, meta, template")
           && view.getComputedStyle(item).visibility !== "hidden").map(item => item.getBoundingClientRect())
@@ -55,13 +54,13 @@ export function createLayoutPrint(root) {
         const width = rects.length ? Math.max(...rects.map(rect => rect.right)) - origin.left - left : 1
         const height = rects.length ? Math.max(...rects.map(rect => rect.bottom)) - origin.top - top : 1
         shadowSheet.replaceSync(`${hideAppendix}\n@media print {
-          slot:not([name]) { display: block !important; position: absolute !important; left: 0; top: 0;
+          slot:not([name]) { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important;
             transform-origin: 0 0 !important; transform: scale(${scale(width, height, "1, ")}) translate(${-left}px, ${-top}px) !important;
             zoom: 1 !important; }
           [part=canvas-background] { display: none !important; }
         }`)
       }
-      else if(modes[0] === "ww-board") {
+      else if(mode === "board") {
         // Use the same card widths and hidden headings as the final print layout.
         sheet.replaceSync(boardPrintContentStyles)
         root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]

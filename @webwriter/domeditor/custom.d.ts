@@ -18,16 +18,28 @@ declare module '*?raw' {
   export default content;
 }
 
-declare module 'virtual:reader-runtime-sources' {
-  const sources: Record<"figure" | "print" | "document" | "attribution" | "canvas" | "imageMap" | "scopedRegistry" | "widgetEffects", string>
-  export default sources
+declare module 'virtual:layout-runtime-bundles' {
+  type RuntimeAsset = {source: string, integrity: string}
+  const bundles: {
+    name: string
+    version: string
+    snapshotLoader: string
+    snapshotIntegrity: string
+    distributionInsertSource: string
+    distributionInsertIntegrity: string
+    assets: Record<"print" | "canvas" | "document" | "document-references" | "distribution-reader"
+      | "figure-layout" | "attribution-reader" | "image-map-popovers" | "widget-effects" | "scoped-registry", RuntimeAsset>
+    themeIntegrity: Record<import("./src/document-themes").DocumentThemeName, string>
+    stylesheets: Record<"board" | "canvas" | "slides" | "slide-fragments" | "list-markers", RuntimeAsset>
+  }
+  export default bundles
 }
 
 declare module 'virtual:document-theme-sources*' {
   type ThemeName = keyof typeof import("./src/legacy-document-theme-fingerprints").legacyDocumentThemeFingerprints
-  const styles: Record<ThemeName, {source: string, disclosure: boolean, originalFingerprint: string}>
-  export const sharedCSS: string
-  export const disclosureCSS: string
+  const styles: Record<ThemeName, {source: string, originalFingerprint: string}>
+  export const previousAttachmentCSS: string
+  export const themeAdditionLengths: {attachments: number, tokens: number, tableBorders: number}
   export const documentTypographyCSS: string
   export const originalTypographyCSS: string
   export default styles
@@ -71,26 +83,8 @@ interface ImportMeta {
   readonly glob: import("vite").ImportGlobFunction;
   readonly env: ImportMetaEnv;
 }
-declare module 'virtual:reference-formatter-source' {
-  const source: string
-  export default source
-}
-
 declare module 'virtual:canvas-snapdom' {
   export {snapdom} from '@zumer/snapdom'
-}
-
-declare module 'virtual:canvas-snapdom-source' {
-  const source: string
-  export default source
-}
-
-declare module 'virtual:distribution-reader-sources' {
-  const sources: {
-    core: string
-    insert: string
-  }
-  export default sources
 }
 
 declare module '@citation-js/core' {

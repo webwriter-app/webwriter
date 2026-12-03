@@ -1,5 +1,7 @@
+import {localizeControl, t} from "./site-language"
 import {hydrateWidgetGroupings, prepareWidgetGroupingsForSerialization, restoreWidgetGroupingClones} from "./widget-grouping-dom"
 import {SharedDOMDoc, type EditingMutation} from "./domdoc"
+import {writeClipboardTransfer} from "./clipboard"
 import {isAuthoredMutation, isHTMLDetailsElement, restoreAuthoredDetailsState, setDocumentKeyboardInputMode, setEditorWidgetLookup} from "./editor-artifacts"
 import {collectFeatureActions} from "./features"
 import {editorFeatureNames, type EditorFeatures, type EditorExtensionFactory} from "./editor-features"
@@ -13,7 +15,7 @@ import {CanvasFeature} from "./features/canvas"
 import {isCanvasStartingView, type LoadSnapdom} from "./canvas-viewer.js"
 import {SlidesFeature} from "./features/slides"
 import {BoardFeature} from "./features/board"
-import {boardLayoutRole, documentLayoutMode, layoutContainerOf, normalizePristineDocumentLayout, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "./document-layout"
+import {boardLayoutRole, documentLayoutMode, ensurePortableLayoutStyles, layoutContainerOf, normalizePristineDocumentLayout, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "./document-layout"
 import {flattenDocumentSections} from "./document-sections"
 import {repairLayout} from "./layout-schema"
 import { MediaFeature } from "./features/media"
@@ -31,7 +33,7 @@ import { DialogFeature } from "./features/dialog"
 import {floatSideFromStyles} from "./element-styles"
 import {batchPresentationStates, clearEditorPresentation, clearPresentationState, hasPresentationState, setPresentationState, trackPresentationStyles} from "./presentation-state.js"
 import { Schema } from "./schema"
-import { $, adoptStylesheet, atomicEditingContainer, clearEditorArtifacts, cloneInert, createStylesheet, findContainingBlock, focusedWidgetHost, getContainer, isAppendixInteraction, isContentfulWidget, isElement, isFormControlInteraction, isWidgetShadowInteraction, nodeAtPath, pathFromNode, plainTextFromDOM, removeEditorMarker, textOffsetIn, textPointAtOffset } from "./utility"
+import { $, adoptStylesheet, atomicEditingContainer, captureNeighborBoundary, clearEditorArtifacts, cloneInert, createStylesheet, findContainingBlock, focusedWidgetHost, getContainer, isAppendixInteraction, isContentfulWidget, isElement, isFormControlInteraction, isWidgetShadowInteraction, nodeAtPath, pathFromNode, plainTextFromDOM, removeEditorMarker, textOffsetIn, textPointAtOffset } from "./utility"
 import {canonicalMarkName, isMarkElement, normalizeEditingContent, stripExcludedMarks} from "./marks"
 import {
   editorFrameControlMessage,
@@ -66,29 +68,26 @@ import type {DocumentBlobAsset, EditorStateSnapshot} from "./editor-state"
 import editorStyleString from "./editor.css?raw"
 import listMarkerStyleString from "./document-list-markers.css?raw"
 import * as Y from "yjs"
-import {offlineAssetsId, offlinePackageStyleAttribute, originalPackageEntriesAttribute, originalURLAttribute, serializeDoctype, type HTMLDocumentParts} from "./serialization-primitives"
+import {offlineAssetsId, offlinePackageStyleAttribute, originalPackageEntriesAttribute, serializeDoctype, type HTMLDocumentParts, type SerializedAssetOptions} from "./serialization-primitives"
 import type {DocumentHeadState} from "./document-head"
 import {upgradeBundledDocumentThemes} from "./document-themes"
 import {getSectionOption, isSectionElement} from "./sections"
 import {getDocumentRoot, isSoleDocumentContent, isViewportDocument} from "./document-template"
 import {applyIframeSandboxPolicy, stripActiveContent} from "./active-content"
 import {elementAttributeState, elementAttributeTargetId} from "./element-attributes"
-import {tokenize as tokenizeCSS, TokenType} from "@csstools/css-tokenizer"
 import {runtimeDocumentBaseURL} from "./document-base-url"
-import {dataURLText, localWebsiteHTML, prepareWebsiteFrames} from "./website-sandbox"
-
-async function hasOfflineModuleImports(source: string) {
-  // The standalone reader cannot export offline packages.
-  if(import.meta.env.MODE !== "reader") {
-    const {parse} = await import("es-module-lexer/js")
-    return parse(source)[0].length > 0
-  }
-  throw new Error("Offline export is unavailable in this editing session")
-}
+import {prepareWebsiteFrames} from "./website-sandbox"
+import {blobDataURL, fetchOfflineResource, hasOfflineModuleImports, OfflineResourceInliner} from "./offline-resources"
 
 const editorStylesheet = createStylesheet(editorStyleString + "\n" + listMarkerStyleString)
 trackPresentationStyles(document, editorStylesheet)
 const appendixStylesheet = createStylesheet(`
+  @media print {
+    /* The default slot projects the authored document. Hide the entire
+       subtree of every other appendix child, including native top layers. */
+    :host > :not(slot:not([name])) { display: none !important; }
+  }
+
   :where(:host > :not(slot):not(.◆fullscreen-appendix), .◆fullscreen-appendix > :not(slot)) {
     user-select: none;
     -webkit-user-select: none;
@@ -225,7 +224,8 @@ export type DOMEditorOptions = {
   }
   bundleOfflineModules?: typeof import("./offline-module-bundler").bundleOfflineModules
   loadCanvasSnapdom?: LoadSnapdom
-  appendSerializedAssets?: (root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[], importMap?: import("@jspm/import-map").IImportMap | null) => void
+  appendSerializedAssets?: (root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[],
+    importMap?: import("@jspm/import-map").IImportMap | null, options?: SerializedAssetOptions) => void
   widgetData?: import("./widget-data").WidgetDataOptions
   syncUrl?: string
   initialState?: EditorStateSnapshot
@@ -293,6 +293,7 @@ export class DOMEditor {
   #fullscreenAppendix: HTMLDialogElement | null = null
   #fullscreenAppendixTarget: Element | null = null
   #fullscreenAppendixObserver: MutationObserver | null = null
+  #printing = false
   #documentSession: DocumentEditorSession | null = null
   #bodySchemaObserver: MutationObserver | null = null
   #destroyed = false
@@ -690,6 +691,8 @@ export class DOMEditor {
       if(!options.reader) document.designMode = "on"
       // Run before feature listeners, including events retargeted from widgets.
       window.addEventListener("fullscreenchange", this.#syncFullscreenAppendix, true)
+      window.addEventListener("beforeprint", this.#prepareAppendixForPrint, true)
+      window.addEventListener("afterprint", this.#restoreAppendixAfterPrint)
       Object.entries(this.features)
         .filter(([name]) => !options.reader || !["dependency", "state", "head", "template", "distribution", "history", "placeholder", "comment", "attribution", "proofreading", "collaboration", "migration"].includes(name))
         .forEach(([, feat]) => feat.enable())
@@ -717,8 +720,9 @@ export class DOMEditor {
   }
 
   /** Assets are supplied by the authoring host; saved readers do not import it. */
-  appendSerializedAssets(root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[], importMap?: import("@jspm/import-map").IImportMap | null) {
-    this.options.appendSerializedAssets?.(root, packages, importMap)
+  appendSerializedAssets(root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[],
+    importMap?: import("@jspm/import-map").IImportMap | null, options?: SerializedAssetOptions) {
+    this.options.appendSerializedAssets?.(root, packages, importMap, options)
   }
 
   allows(permission: import("./distribution.js").DistributionPermission | "select", element: Element | null | undefined) {
@@ -870,7 +874,7 @@ export class DOMEditor {
     if(known) return Promise.resolve(known)
     let pending = this.pendingMediaBlobs.get(url)
     if(!pending) {
-      pending = this.fetchResource(url).then(response => response.blob()).then(blob => {
+      pending = fetchOfflineResource(url).then(response => response.blob()).then(blob => {
         if(!this.#destroyed) this.mediaBlobs.set(url, blob)
         return blob
       }).finally(() => this.pendingMediaBlobs.delete(url))
@@ -973,6 +977,8 @@ export class DOMEditor {
     window.removeEventListener("message", this.handleMessage)
     window.removeEventListener("resize", this.handleLayoutResize)
     window.removeEventListener("fullscreenchange", this.#syncFullscreenAppendix, true)
+    window.removeEventListener("beforeprint", this.#prepareAppendixForPrint, true)
+    window.removeEventListener("afterprint", this.#restoreAppendixAfterPrint)
     attempt(() => this.#clearFullscreenAppendix())
     this.#bodySchemaObserver?.disconnect()
     this.#bodySchemaObserver = null
@@ -1513,7 +1519,7 @@ export class DOMEditor {
     // The same slot may be moving into or out of the fullscreen scope while
     // focus callbacks revisit the appendix. Never create a competing slot.
     if(this.#defaultAppendixSlotNode?.getRootNode() === shadowRoot) return this.#defaultAppendixSlotNode
-    const parent = this.#fullscreenAppendix ?? shadowRoot
+    const parent = this.#printing ? shadowRoot : this.#fullscreenAppendix ?? shadowRoot
     const slot = Array.from(parent.children).find(element => (
       element.localName === "slot" && !element.hasAttribute("name")
     )) as HTMLSlotElement | undefined
@@ -1530,6 +1536,22 @@ export class DOMEditor {
 
   private get defaultAppendixSlot() {
     return this.ensureDefaultAppendixSlot(this.appendix)
+  }
+
+  #prepareAppendixForPrint = () => {
+    this.#printing = true
+    const scope = this.#fullscreenAppendix
+    const slot = this.#defaultAppendixSlotNode
+    // The fullscreen modal owns the slot on screen. Move the slot out so
+    // the modal can be hidden for print while authored content stays in flow.
+    if(scope && slot?.parentNode === scope) scope.before(slot)
+  }
+
+  #restoreAppendixAfterPrint = () => {
+    this.#printing = false
+    const scope = this.#fullscreenAppendix
+    const slot = this.#defaultAppendixSlotNode
+    if(scope && slot?.parentNode === scope.parentNode) scope.append(slot)
   }
 
   /** Preserve open native UI when an appendix subtree changes parents. */
@@ -1611,7 +1633,8 @@ export class DOMEditor {
     if(!scope) {
       scope = document.createElement("dialog")
       scope.className = "◆fullscreen-appendix"
-      scope.setAttribute("aria-label", "Fullscreen editor")
+      const dialog = scope
+      localizeControl(dialog, () => dialog.setAttribute("aria-label", t("Fullscreen editor")))
       // Escape belongs to native fullscreen; never leave an inert modal behind.
       scope.addEventListener("cancel", event => event.preventDefault())
       appendix.prepend(scope)
@@ -1620,7 +1643,7 @@ export class DOMEditor {
         if(this.#fullscreenAppendix !== scope) return
         const layers: {element: HTMLElement, modal: boolean}[] = []
         for(const node of Array.from(appendix.childNodes)) {
-          if(node === scope) continue
+          if(node === scope || this.#printing && node === this.#defaultAppendixSlotNode) continue
           if(node instanceof Element) layers.push(...this.#appendixLayers(node))
           this.#moveAppendixNode(scope!, node)
         }
@@ -1629,7 +1652,8 @@ export class DOMEditor {
       this.#fullscreenAppendixObserver.observe(appendix, {childList: true})
     }
     for(const node of Array.from(appendix.childNodes)) {
-      if(node !== scope) this.#moveAppendixNode(scope, node)
+      if(node === scope || this.#printing && node === this.#defaultAppendixSlotNode) continue
+      this.#moveAppendixNode(scope, node)
     }
     scope.classList.toggle("◆fullscreen-document", fullscreen === document.body || fullscreen === document.documentElement)
     if(scope.open) scope.close()
@@ -1716,18 +1740,9 @@ export class DOMEditor {
     // endpoints and their neighboring nodes so text, node and gap selections
     // follow authored content when slide wrappers are added or removed.
     const selection = document.getSelection()
-    const bookmark = (node: Node | null, offset: number) => {
-      if(!node || !document.body.contains(node)) return () => null
-      const next = node.childNodes[offset], previous = node.childNodes[offset - 1]
-      return (): [Node, number] | null => {
-        if(next?.parentNode && document.body.contains(next)) return [next.parentNode, Array.from(next.parentNode.childNodes).indexOf(next)]
-        if(previous?.parentNode && document.body.contains(previous)) return [previous.parentNode, Array.from(previous.parentNode.childNodes).indexOf(previous) + 1]
-        if(!document.body.contains(node)) return null
-        return [node, Math.min(offset, node instanceof CharacterData ? node.length : node.childNodes.length)]
-      }
-    }
-    const anchor = bookmark(selection?.anchorNode ?? null, selection?.anchorOffset ?? 0)
-    const focus = bookmark(selection?.focusNode ?? null, selection?.focusOffset ?? 0)
+    const contains = (node: Node) => document.body.contains(node)
+    const anchor = captureNeighborBoundary(selection?.anchorNode ?? null, selection?.anchorOffset ?? 0, {contains})
+    const focus = captureNeighborBoundary(selection?.focusNode ?? null, selection?.focusOffset ?? 0, {contains})
     const documentSelected = $.selectedElement === document.body
     const selectedSection = this.features.selection.selectedSectionElement
     const capturedElement = this.features.selection.captureSelectedElement
@@ -1815,6 +1830,7 @@ export class DOMEditor {
   toHTML(innerBody=false, runtimeAssets=true, data: "defaults" | "current" = "defaults") {
     const root = this.cleanDocumentClone(data)
     if(!innerBody) {
+      ensurePortableLayoutStyles(root)
       upgradeBundledDocumentThemes(root)
       if(runtimeAssets) this.features.dependency.appendSerializedAssets(root)
     }
@@ -1827,13 +1843,14 @@ export class DOMEditor {
    * and fails explicitly when dependencies cannot be made self-contained. */
   async serializeHTML(offline=false, data: "defaults" | "current" = "defaults") {
     const root = this.cleanDocumentClone(data)
+    ensurePortableLayoutStyles(root)
     upgradeBundledDocumentThemes(root)
-    this.features.dependency.appendSerializedAssets(root)
+    this.features.dependency.appendSerializedAssets(root, {inlineLayoutRuntime: offline})
     const {documentElement} = root
     await this.inlineBlobSources(documentElement)
     if(offline) {
       await this.bundleOfflinePackageModules(root)
-      await this.inlineExternalResources(documentElement)
+      await new OfflineResourceInliner(page => this.inlineBlobSources(page), blob => this.blobDataURL(blob)).inline(documentElement)
     }
     prepareWebsiteFrames(documentElement)
     const serialize = prepareWidgetGroupingsForSerialization(documentElement)
@@ -1921,7 +1938,7 @@ export class DOMEditor {
     const first = scripts[0].script
     const embeddedAssets = await Promise.all([...assets].map(async ([url, mimeType]) => {
       try {
-        const resource = await (await this.fetchResource(url)).blob()
+        const resource = await (await fetchOfflineResource(url)).blob()
         // The declared MIME type takes priority over the response headers.
         const blob = mimeType ? new Blob([resource], {type: mimeType}) : resource
         return [url, await this.blobDataURL(blob)] as const
@@ -1951,280 +1968,7 @@ export class DOMEditor {
     }
   }
 
-  private async inlineExternalResources(root: HTMLElement | DocumentFragment) {
-    const jobs: Promise<void>[] = []
-    const resources: Array<[string, string]> = [
-      ["img[src], audio[src], video[src], source[src], track[src], input[type='image'][src]", "src"],
-      ["video[poster]", "poster"],
-      ["object[data]", "data"],
-      ["a[download][href^='http:' i], a[download][href^='https:' i]", "href"],
-    ]
-    for(const frame of root.querySelectorAll<HTMLIFrameElement>("iframe[src], iframe[srcdoc]")) {
-      const source = frame.getAttribute("src") ?? ""
-      const html = !frame.hasAttribute("srcdoc") ? localWebsiteHTML(source) : null
-      if(html === null) throw new Error("Offline export cannot embed an iframe's resource dependencies. Use HTML format for this document.")
-      jobs.push((async () => {
-        const page = new DOMParser().parseFromString(html, "text/html")
-        await this.inlineBlobSources(page)
-        await this.inlineExternalResources(page.documentElement)
-        prepareWebsiteFrames(page)
-        const bundled = `${serializeDoctype(page.doctype)}${page.documentElement.outerHTML}`
-        // Keep exact input bytes in src when no resources needed rewriting.
-        // Reopening restores the exact original even after dependency bundling.
-        const parsedOriginal = new DOMParser().parseFromString(html, "text/html")
-        if(page.documentElement.outerHTML === parsedOriginal.documentElement.outerHTML) return
-        frame.setAttribute(originalURLAttribute("src"), source)
-        frame.src = await this.blobDataURL(new Blob([bundled], {type: "text/html"}))
-      })())
-    }
-    const svgResources: Array<[Element, string]> = []
-    for(const element of root.querySelectorAll("image, use, feImage")) {
-      if(element.namespaceURI !== "http://www.w3.org/2000/svg") continue
-      for(const attribute of ["href", "xlink:href"]) {
-        const value = element.getAttribute(attribute)?.trim()
-        if(!value || value.startsWith("#") || /^data:/i.test(value)) continue
-        if(element.localName !== "image") {
-          throw new Error(`Offline export cannot embed external SVG ${element.localName} references. Use HTML format for this document.`)
-        }
-        svgResources.push([element, attribute])
-      }
-    }
-    for(const [selector, attribute] of resources) {
-      root.querySelectorAll<HTMLElement>(selector).forEach(element => {
-        jobs.push(this.inlineResourceAttribute(element, attribute))
-      })
-    }
-    for(const [element, attribute] of svgResources) {
-      jobs.push(this.inlineResourceAttribute(element, attribute))
-    }
-    root.querySelectorAll<HTMLElement>("img[srcset], source[srcset]").forEach(element => {
-      jobs.push(this.inlineSrcset(element))
-    })
-    root.querySelectorAll<HTMLScriptElement>("script").forEach(script => {
-      jobs.push(this.inlineScript(script))
-    })
-    root.querySelectorAll<HTMLLinkElement>("link[rel~='stylesheet'][href]").forEach(link => {
-      jobs.push(this.inlineStylesheet(link))
-    })
-    if(root.nodeType === Node.ELEMENT_NODE) jobs.push(this.inlineStyleAttribute(root as HTMLElement))
-    root.querySelectorAll<HTMLElement>("[style]").forEach(element => {
-      jobs.push(this.inlineStyleAttribute(element))
-    })
-    root.querySelectorAll<HTMLStyleElement>("style").forEach(style => {
-      jobs.push(this.inlineStyleElement(style))
-    })
-    root.querySelectorAll<HTMLTemplateElement>("template").forEach(template => {
-      jobs.push(this.inlineExternalResources(template.content))
-    })
-    await Promise.all(jobs)
-  }
-
-  private resolvedResourceURL(value: string, base = runtimeDocumentBaseURL()) {
-    return new URL(value, base).href
-  }
-
-  private async fetchResource(value: string, base = runtimeDocumentBaseURL()) {
-    const response = await fetch(this.resolvedResourceURL(value, base))
-    if(!response.ok) throw new Error(`Could not fetch ${value}: ${response.status} ${response.statusText}`)
-    return response
-  }
-
-  async blobDataURL(blob: Blob) {
-    const bytes = new Uint8Array(await blob.arrayBuffer())
-    let binary = ""
-    const chunkSize = 0x8000
-    for(let offset = 0; offset < bytes.length; offset += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
-    }
-    return `data:${blob.type || "application/octet-stream"};base64,${btoa(binary)}`
-  }
-
-  private async resourceDataURL(value: string, base = runtimeDocumentBaseURL()) {
-    if(value.startsWith("#") || /^data:/i.test(value)) return value
-    const url = new URL(value, base)
-    const fragment = url.hash
-    url.hash = ""
-    return await this.blobDataURL(await (await this.fetchResource(url.href)).blob()) + fragment
-  }
-
-  private async inlineResourceAttribute(element: Element, attribute: string) {
-    const original = element.getAttribute(attribute)
-    if(!original || /^data:/i.test(original)) return
-    try {
-      let data: string
-      if(element.namespaceURI === "http://www.w3.org/2000/svg") {
-        const response = await this.fetchResource(original)
-        const blob = await response.blob()
-        // A nested SVG may itself fetch external resources. Keep that case
-        // explicit until its dependency graph can be bundled recursively.
-        if(!/^image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|vnd.microsoft.icon)$/i.test(blob.type)) {
-          throw new Error("Offline export only embeds raster SVG image references. Use HTML format for nested SVG resources.")
-        }
-        data = await this.blobDataURL(blob) + new URL(original, runtimeDocumentBaseURL()).hash
-      }
-      else data = await this.resourceDataURL(original)
-      element.setAttribute(originalURLAttribute(attribute), original)
-      if(attribute === "xlink:href") element.setAttributeNS("http://www.w3.org/1999/xlink", attribute, data)
-      else element.setAttribute(attribute, data)
-    }
-    catch(error) {
-      throw new Error(`Could not inline ${original} for offline export: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  private async inlineSrcset(element: HTMLElement) {
-    const original = element.getAttribute("srcset")
-    if(!original) return
-    // URLs may contain commas (notably data URLs). A candidate URL ends at
-    // whitespace; only trailing commas or commas after descriptors separate it.
-    const inlined: string[] = []
-    let offset = 0
-    while(offset < original.length) {
-      while(/[\t\n\f\r ,]/.test(original[offset] ?? "") && offset < original.length) offset++
-      const start = offset
-      while(offset < original.length && !/[\t\n\f\r ]/.test(original[offset])) offset++
-      let url = original.slice(start, offset)
-      if(!url) break
-      let descriptors = ""
-      if(url.endsWith(",")) url = url.replace(/,+$/, "")
-      else {
-        const descriptorStart = offset
-        let parentheses = 0
-        while(offset < original.length) {
-          const character = original[offset]
-          if(character === "," && !parentheses) break
-          if(character === "(") parentheses++
-          if(character === ")") parentheses = Math.max(0, parentheses - 1)
-          offset++
-        }
-        descriptors = original.slice(descriptorStart, offset).trim()
-        offset++
-      }
-      inlined.push(`${await this.resourceDataURL(url)}${descriptors ? ` ${descriptors}` : ""}`)
-    }
-    element.setAttribute(originalURLAttribute("srcset"), original)
-    element.setAttribute("srcset", inlined.join(", "))
-  }
-
-  private async inlineScript(script: HTMLScriptElement) {
-    const original = script.getAttribute("src")
-    const embedded = !!original && /^data:/i.test(original)
-    try {
-      const source = embedded ? dataURLText(original!) : original ? await (await this.fetchResource(original)).text() : script.textContent ?? ""
-      if(source === null) throw new Error("Invalid embedded script")
-      const type = script.type.trim().toLowerCase()
-      if(!type || type === "module" || /^(?:text|application)\/(?:java|ecma)script$/.test(type)) {
-        if(await hasOfflineModuleImports(source)) throw new Error("Offline export cannot bundle this module dependency graph. Use HTML format for this document.")
-      }
-      if(!original || embedded) return
-      script.setAttribute(originalURLAttribute("src"), original)
-      // Keep external script semantics and avoid HTML raw-text terminators in
-      // JavaScript strings being interpreted as markup on reopening.
-      script.src = await this.blobDataURL(new Blob([source], {type: "text/javascript"}))
-      script.textContent = ""
-    }
-    catch(error) {
-      throw new Error(`Could not inline ${original || "inline script"} for offline export: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  private async inlineStylesheet(link: HTMLLinkElement) {
-    const original = link.getAttribute("href")
-    if(!original) return
-    try {
-      const response = await this.fetchResource(original)
-      const base = response.url || this.resolvedResourceURL(original)
-      const css = await this.inlineCSS(await response.text(), base, new Set([base]))
-      link.setAttribute(originalURLAttribute("href"), original)
-      link.href = await this.blobDataURL(new Blob([css], {type: "text/css"}))
-      // The embedded stylesheet has different bytes after its URLs are changed.
-      if(link.hasAttribute("integrity")) {
-        link.setAttribute(originalURLAttribute("integrity"), link.getAttribute("integrity")!)
-        link.removeAttribute("integrity")
-      }
-    }
-    catch(error) {
-      throw new Error(`Could not inline stylesheet ${original} for offline export: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  private async inlineStyleAttribute(element: HTMLElement) {
-    const original = element.getAttribute("style")
-    if(!original) return
-    const rewritten = await this.inlineCSS(original, runtimeDocumentBaseURL())
-    if(rewritten === original) return
-    element.setAttribute(originalURLAttribute("style"), original)
-    element.setAttribute("style", rewritten)
-  }
-
-  private async inlineStyleElement(style: HTMLStyleElement) {
-    const original = style.textContent ?? ""
-    const rewritten = await this.inlineCSS(original, runtimeDocumentBaseURL())
-    if(rewritten === original) return
-    style.setAttribute(originalURLAttribute("text"), original)
-    style.textContent = rewritten
-  }
-
-  private async inlineCSS(css: string, base: string, ancestors = new Set<string>()): Promise<string> {
-    // Tokenization handles escapes, comments, quoted parentheses and modern
-    // @import qualifiers without normalizing any unrelated authored CSS.
-    const tokens = tokenizeCSS({css}).filter(token => ![TokenType.Whitespace, TokenType.Comment, TokenType.EOF].includes(token[0]))
-    const replacements: Array<Promise<{start: number, end: number, value: string} | null>> = []
-    // Token values are unescaped; quote them again for a CSS string.
-    const cssURL = (value: string) => `url("${value.replace(/[\\"\n\r\f]/g, character => `\\${character.charCodeAt(0).toString(16)} `)}")`
-    const functions: string[] = []
-    for(let index = 0; index < tokens.length; index++) {
-      let token = tokens[index]
-      let end = token[3] + 1
-      const previous = tokens[index - 1]
-      const isImport = previous?.[0] === TokenType.AtKeyword && previous[4].value.toLowerCase() === "import"
-      let value: string | undefined
-      if(token[0] === TokenType.URL) value = token[4].value
-      else if(token[0] === TokenType.Function && token[4].value.toLowerCase() === "url") {
-        const argument = tokens[index + 1]
-        const close = tokens[index + 2]
-        if(argument?.[0] === TokenType.String && close?.[0] === TokenType.CloseParen) {
-          value = argument[4].value
-          end = close[3] + 1
-          index += 2
-        }
-      }
-      else if(token[0] === TokenType.String && (isImport || /^(?:-webkit-)?image-set$/.test(functions.at(-1) ?? ""))) {
-        value = token[4].value
-      }
-      if(value !== undefined) {
-        const start = token[2]
-        const url = value
-        replacements.push((async () => {
-          if(!isImport) {
-            const data = await this.resourceDataURL(url, base)
-            // Data and fragment URLs stay as authored.
-            return data === url ? null : {start, end, value: cssURL(data)}
-          }
-          const href = this.resolvedResourceURL(url, base)
-          let imported = ""
-          if(!ancestors.has(href)) {
-            const response = await this.fetchResource(href)
-            const redirected = response.url || href
-            if(!ancestors.has(redirected)) {
-              imported = await this.inlineCSS(await response.text(), redirected, new Set([...ancestors, href, redirected]))
-            }
-          }
-          const data = await this.blobDataURL(new Blob([imported], {type: "text/css"}))
-          return {start, end, value: cssURL(data)}
-        })())
-      }
-      else if(token[0] === TokenType.Function) functions.push(token[4].value.toLowerCase())
-      else if(token[0] === TokenType.OpenParen) functions.push("")
-      else if(token[0] === TokenType.CloseParen) functions.pop()
-    }
-    const resolved = await Promise.all(replacements)
-    let result = css
-    resolved.reverse().forEach(replacement => {
-      if(replacement) result = result.slice(0, replacement.start) + replacement.value + result.slice(replacement.end)
-    })
-    return result
-  }
+  async blobDataURL(blob: Blob) { return blobDataURL(blob) }
 
   /** Produces the two clipboard flavors from one cleaned selection clone so
    * native and programmatic copy cannot diverge or leak editing markers. */
@@ -2259,8 +2003,7 @@ export class DOMEditor {
     if(isAppendixInteraction(ev) || isWidgetShadowInteraction(ev, this.schema) || isFormControlInteraction(ev) || !ev.clipboardData || $.isEmpty) return
     ev.preventDefault()
     const {clipboardHTML: html, text} = this.serializeClipboardFragment($.copy(), $.selectedElement instanceof HTMLElement ? $.selectedElement.innerText : undefined)
-    ev.clipboardData.setData("text/html", html)
-    ev.clipboardData.setData("text/plain", text)
+    writeClipboardTransfer(ev.clipboardData, html, text)
   }
 
   clearEditingArtifacts(node: Node = document) {

@@ -3,6 +3,7 @@ import {afterEach, expect, it, vi} from "vitest"
 vi.mock("./example-document", () => ({}))
 import {ExampleGallery} from "./example-gallery"
 import {exampleDocuments} from "../example-documents"
+import {t} from "../site-language"
 
 const initialURL = location.href
 afterEach(() => {document.body.replaceChildren(); history.replaceState(null, "", initialURL)})
@@ -30,7 +31,7 @@ it("lists every example, keeps a shareable example URL, and closes its learner v
   root.querySelector<HTMLAnchorElement>(`a[href="?example=${second.id}"]`)!.click()
   await vi.waitFor(() => expect(dialogRoot.querySelector("dialog")?.open).toBe(true))
   expect(dialogRoot.querySelector("example-document")?.getAttribute("example-id")).toBe(second.id)
-  expect(dialogRoot.querySelector("dialog")?.getAttribute("aria-label")).toBe(second.title)
+  expect(dialogRoot.querySelector("dialog")?.getAttribute("aria-label")).toBe(t(second.title))
   expect(new URL(location.href).searchParams.get("example")).toBe(second.id)
   dialogRoot.querySelector("example-document")!.dispatchEvent(new CustomEvent("close-example"))
   await gallery.updateComplete
@@ -49,6 +50,19 @@ it("shows each example in its authored layout without layout switches", async ()
   const open = vi.spyOn(root.querySelector("example-dialog") as any, "open").mockResolvedValue(undefined)
   root.querySelector<HTMLAnchorElement>("a.thumbnail")!.click()
   expect(open).toHaveBeenCalledWith(exampleDocuments[0].id)
+})
+
+it("shows a Slides badge for an example authored in Slides", async ({onTestFinished}) => {
+  const example = exampleDocuments[0]
+  const previousLayout = example.layout
+  onTestFinished(() => { example.layout = previousLayout })
+  example.layout = "slides"
+  const gallery = new ExampleGallery()
+  document.body.append(gallery)
+  await gallery.updateComplete
+  const badge = gallery.shadowRoot!.querySelector(`a[href="?example=${example.id}"] .pill.layout`)
+  expect(badge?.textContent).toBe("Slides")
+  expect(badge?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
 })
 
 it("opens a direct example link on arrival", async () => {

@@ -14,6 +14,7 @@ export type InsertionMenuItem = {
   name: string
   section: "Text" | "Lists" | "Media" | "Forms" | "Packages"
   packageName?: string
+  packageLabel?: string
   kind?: "widget" | "snippet" | "html"
   category?: string
   description?: string
@@ -121,10 +122,14 @@ export function ribbonElementInsertionAction(action: string) {
   return false
 }
 
+export const isRibbonInsertionDragAction = (action: string) => ribbonInsertionAction(action) || ribbonElementInsertionAction(action)
+
 /** Starts a copy drag for a ribbon insertion action. */
 export function startRibbonInsertionDrag(event: DragEvent, action: string, icon: Element | null, html?: string) {
-  if(!event.dataTransfer || (!ribbonInsertionAction(action) && !ribbonElementInsertionAction(action))) return
+  if(!event.dataTransfer || !isRibbonInsertionDragAction(action)) return
   event.dataTransfer.setData(ribbonInsertionDragType, action)
+  // The tag in the MIME type remains visible during protected dragover.
+  if(action.startsWith("element:")) event.dataTransfer.setData(`${elementDragType}-${action.slice("element:".length)}`, "")
   if(html) event.dataTransfer.setData("text/html", html)
   event.dataTransfer.effectAllowed = "copy"
   if(icon instanceof HTMLElement || icon instanceof SVGElement) event.dataTransfer.setDragImage?.(icon, 12, 12)
@@ -146,4 +151,10 @@ export function ribbonElementTag(label: string, action = label) {
 export function startElementDrag(event: DragEvent, tag: string, icon: Element | null) {
   if(!event.dataTransfer || !insertionMenuItems.some(item => item.tag === tag)) return
   startRibbonInsertionDrag(event, `element:${tag}`, icon)
+}
+
+/** A native element tag takes precedence over a direct insertion action. */
+export function startInsertionDrag(event: DragEvent, tag: string | null, action: string | null, icon: Element | null, html?: string) {
+  if(tag) startElementDrag(event, tag, icon)
+  else if(action) startRibbonInsertionDrag(event, action, icon, html)
 }

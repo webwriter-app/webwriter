@@ -71,6 +71,12 @@ An origami viewer, for example, can export `./widgets/ww-origami-viewer.*` and i
 
 For each update, increase the package version. Add a [migration](migrations.md) if the saved content must change. See the [package manifest reference](../reference/distribution.md) for the export format and discovery keywords.
 
+### Document how to author a widget
+
+Publish the custom elements manifest and point the `customElements` field at it. WebWriter uses this machine-readable description when the AI assistant looks up a package. Describe what each public element lets a learner do, its attributes and defaults, the content accepted by each slot, and any documented signals or data block schemas. Explain how attributes and data blocks are encoded in HTML. [Package manifest reference](../reference/distribution.md)
+
+Export a complete HTML snippet for each supported activity type. Include the prompt, any required child elements, and a working answer key when the activity checks answers. For interactions that depend on several widgets, show their documented connection in one snippet. In the README, describe when an author should use each activity and any limitations the snippet cannot demonstrate. [Widget testing guide](testing.md)
+
 ### Add a widget icon
 
 Place the SVG beside the widget source and export it as `./widgets/<tag>.icon.svg`. The editor matches the full widget tag and uses the image in the package dropdown and when identifying the widget in the document.

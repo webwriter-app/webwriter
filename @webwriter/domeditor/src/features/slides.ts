@@ -1,16 +1,23 @@
+import copyIcon from "@tabler/icons/outline/copy.svg?raw"
+import {remapPastedAuthoredIds} from "../authored-identities"
+import {localizeControl, t} from "../site-language"
 import {clearPresentationState, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
-import {canvasControlsStyles, canvasIcons, groupCanvasZoomPresets, updateCanvasZoomControls, type CanvasNavigation} from "../canvas-viewer.js"
-import {$, clearInlinePlacement, createAnchorPositioner, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, uiMotionDisabled} from "../utility"
+import {canvasControlsStyles, canvasIcons, edgePanDelta, groupCanvasZoomPresets, updateCanvasZoomControls, type CanvasNavigation} from "../canvas-viewer.js"
+import {$, clearInlinePlacement, cloneInert, createAnchorPositioner, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, uiMotionDisabled} from "../utility"
 import {getDocumentRoot} from "../document-template"
 import {createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, isSlide, slideLayoutRole, slidesClass, slidesStyles, slideFragmentStyles, slideWidth, slideHeight} from "../document-layout"
 import {flattenDocumentSections} from "../document-sections"
 import {repairLayout} from "../layout-schema"
-import {isAuthoredMutation} from "../editor-artifacts"
+import {clearEditorArtifacts, isAuthoredMutation} from "../editor-artifacts"
 import {TouchPinch} from "../touch-pinch.js"
 
 type Point = {x: number, y: number}
 type SlideZoomAnchor = {slide: HTMLElement, world: Point}
+type SlideTabDrag = {
+  slide: HTMLElement, link: HTMLAnchorElement, nav: HTMLElement,
+  pointerId: number, startX: number, grabOffset: Point, point: Point, moving: boolean,
+}
 
 /** A CSS carousel with authored fragment links. Authoring and caret placement
  * belong to the editor; navigating and reading the saved deck need no script. */
@@ -38,6 +45,32 @@ export class SlidesFeature extends EditorFeature {
     return {x: (x - rect.left) / this.zoom + slide.scrollLeft, y: (y - rect.top) / this.zoom + slide.scrollTop}
   }
 
+  panAtEdge(slide: HTMLElement, point: Point) {
+    const viewport = this.viewport()
+    if(!this.isEnabled || !this.active || !viewport || slide.parentElement !== viewport) return false
+    const {clientWidth, clientHeight, scrollLeft, scrollTop} = viewport
+    if(!clientWidth || !clientHeight) return false
+    const view = viewport.getBoundingClientRect()
+    const left = view.left + viewport.clientLeft, top = view.top + viewport.clientTop
+    const right = left + clientWidth, bottom = top + clientHeight
+    const dx = edgePanDelta(point.x, left, right), dy = edgePanDelta(point.y, top, bottom)
+    if(!dx && !dy) return false
+    const bounds = slide.getBoundingClientRect()
+    const limit = (speed: number, start: number, end: number, slideStart: number, slideEnd: number) => {
+      if(slideEnd - slideStart <= end - start) return 0
+      // Some browsers round subpixel scroll offsets to the nearest pixel.
+      const step = Math.sign(speed) * Math.max(1, Math.abs(speed))
+      return step < 0 ? Math.max(step, Math.min(0, slideStart - start)) : Math.min(step, Math.max(0, slideEnd - end))
+    }
+    const x = limit(dx, left, right, bounds.left, bounds.right)
+    const y = limit(dy, top, bottom, bounds.top, bounds.bottom)
+    // Use an absolute offset inside this slide so directional snapping cannot
+    // advance to the next slide. Scroll each axis independently.
+    if(x) viewport.scrollTo({left: scrollLeft + x, behavior: "instant"})
+    if(y) viewport.scrollTo({top: scrollTop + y, behavior: "instant"})
+    return viewport.scrollLeft !== scrollLeft || viewport.scrollTop !== scrollTop
+  }
+
   private applyZoom(zoom: number, anchor?: SlideZoomAnchor & {viewport: HTMLElement, point: Point}) {
     if(!this.active || !Number.isFinite(zoom)) return
     const slide = anchor?.slide ?? this.current()
@@ -47,8 +80,11 @@ export class SlidesFeature extends EditorFeature {
     if(changed) {
       this.removeZoomStyle?.()
       this.removeZoomStyle = this.editor.addMainDOMStyleRule(`@media screen {
+        body.ww-slides,
         body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
           --ww-slide-scale: ${this.viewZoom};
+        }
+        body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
           zoom: var(--ww-slide-scale); margin-inline: max(0px, calc((100vw / var(--ww-slide-scale) - ${slideWidth}px) / 2));
         }
       }`)
@@ -74,6 +110,7 @@ export class SlidesFeature extends EditorFeature {
     this.editor.features.layout.refresh()
     this.editor.features.graphic.refresh()
     this.editor.features.math.refresh()
+    this.editor.features.selection.refreshBoxSelection()
     this.schedule()
     this.editor.postSelectionPath()
   }
@@ -100,7 +137,13 @@ export class SlidesFeature extends EditorFeature {
   private signature = ""
   private selected: HTMLElement | null = null
   private hoverDirty = true
-  private removalTargets: Array<{slide: HTMLElement, link: HTMLAnchorElement, button: HTMLButtonElement}> = []
+  private tabControls: Array<{slide: HTMLElement, link: HTMLAnchorElement, remove: HTMLButtonElement, duplicate: HTMLButtonElement}> = []
+  private tabDrag: SlideTabDrag | null = null
+  private dragFrame: number | null = null
+  private ignoreDragClick = false
+  private dropMarker: HTMLElement | null = null
+  private dragPreview: HTMLElement | null = null
+  private moveStatus: HTMLElement | null = null
   get active() { return documentLayoutMode() === "slides" }
   private viewport() { return document.body.querySelector<HTMLElement>(":scope > div.ww-slides-viewport:not([is])") }
   private navigation() { return document.body.querySelector<HTMLElement>(":scope > nav.ww-slides-navigation:not([is])") }
@@ -117,10 +160,6 @@ export class SlidesFeature extends EditorFeature {
       : node === viewport ? Array.from(viewport.childNodes).flatMap(child => isSlide(child)
         ? Array.from(child.childNodes).filter(item => !(item instanceof Element && item.matches("nav.ww-slide-directions:not([is])")))
         : [child]) : [node])
-  }
-
-  private createSlide() {
-    return createLayoutPrimitive(document, "slide")
   }
 
   /** Keep a navigable carousel even when it has no authored slide content. */
@@ -264,7 +303,8 @@ export class SlidesFeature extends EditorFeature {
     const geometry = this.slides().flatMap(slide => {
       const origin = slide.getBoundingClientRect()
       return this.content(slide).flatMap(item => (item instanceof HTMLElement || item instanceof SVGSVGElement)
-        && getComputedStyle(item).position !== "absolute" ? [{item, slide, origin, rect: item.getBoundingClientRect()}] : [])
+        && !item.hasAttribute("popover") && getComputedStyle(item).position !== "absolute"
+        ? [{item, slide, origin, rect: item.getBoundingClientRect()}] : [])
     })
     if(!Array.from(document.head.querySelectorAll("style")).some(style => style.textContent === slidesStyles)) {
       const style = document.createElement("style"); style.textContent = slidesStyles; document.head.append(style)
@@ -285,7 +325,7 @@ export class SlidesFeature extends EditorFeature {
         const empty = this.editor.features.canvas.emptyParagraph()
         const bodyRect = document.body.getBoundingClientRect()
         const geometry = !this.viewport() && !empty ? Array.from(document.body.children)
-          .filter((item): item is HTMLElement | SVGSVGElement => (item instanceof HTMLElement || item instanceof SVGSVGElement) && !item.matches("style,script,link,meta,template"))
+          .filter((item): item is HTMLElement | SVGSVGElement => (item instanceof HTMLElement || item instanceof SVGSVGElement) && !item.matches("style,script,link,meta,template,[popover]"))
           .map(item => ({item, rect: item.getBoundingClientRect()})) : []
         this.ensureStyles()
         if(!this.viewport()) {
@@ -293,7 +333,7 @@ export class SlidesFeature extends EditorFeature {
           const viewport = createLayoutPrimitive(document, "viewport"), nav = createLayoutPrimitive(document, "slideNavigation")
           nav.setAttribute("aria-label", "Slides"); nav.contentEditable = "false"
           document.body.insertBefore(viewport, content[0] ?? null)
-          const slide = this.createSlide()
+          const slide = createLayoutPrimitive(document, "slide")
           viewport.append(slide)
           for(const node of content) if(node.parentNode === document.body) {
             // Discard only the unadorned initial paragraph, preserving authored attributes.
@@ -321,7 +361,7 @@ export class SlidesFeature extends EditorFeature {
         this.navigation()?.remove()
         for(const slide of this.slides()) {
           for(const directions of slide.querySelectorAll(":scope > nav.ww-slide-directions:not([is])")) directions.remove()
-          for(const item of this.content(slide)) if(item instanceof Element) clearInlinePlacement(item)
+          for(const item of this.content(slide)) if(item instanceof Element && !item.hasAttribute("popover")) clearInlinePlacement(item)
           slide.replaceWith(...slide.childNodes)
         }
         const viewport = this.viewport()
@@ -368,17 +408,22 @@ export class SlidesFeature extends EditorFeature {
     }
   }
 
-  private edit(operation: "add" | "remove" | "earlier" | "later", current = this.current()) {
+  private canDuplicate(slide: HTMLElement, viewport: HTMLElement) {
+    return this.editor.allows("duplicate", viewport) && this.editor.allows("duplicate", slide)
+      && (!this.editor.options.reader || Array.from(slide.querySelectorAll("*")).every(child => this.editor.allows("duplicate", child)))
+  }
+
+  private edit(operation: "add" | "remove" | "duplicate" | "move", current = this.current(), next: HTMLElement | null = null) {
     const viewport = this.viewport(), nav = this.navigation(), slides = this.slides(), visible = this.current(), index = slides.indexOf(current!)
     if(!this.active || this.editor.isEditingLocked || !viewport || !nav || current && index < 0 || operation !== "add" && !current
-      || operation === "earlier" && index <= 0 || operation === "later" && index >= slides.length - 1) return false
-    const permission = operation === "add" ? "insert" : operation === "remove" ? "delete" : "move"
-    if(!this.editor.allows(permission, current ?? viewport)) return false
+      || operation === "move" && (next === current || next && !slides.includes(next) || next === (slides[index + 1] ?? null))) return false
+    const permission = operation === "add" ? "insert" : operation === "remove" ? "delete" : operation === "move" ? "move" : "duplicate"
+    if(operation === "duplicate" ? !this.canDuplicate(current!, viewport) : !this.editor.allows(permission, current ?? viewport)) return false
     let selected = current
     const end = this.editor.doc.beginUndoGroup()
     try {
       if(operation === "add") {
-        selected = this.createSlide()
+        selected = createLayoutPrimitive(document, "slide")
         if(current) current.after(selected)
         else viewport.append(selected)
       }
@@ -386,8 +431,19 @@ export class SlidesFeature extends EditorFeature {
         for(const link of Array.from(nav.children)) if(link.getAttribute("href") === `#${encodeURIComponent(current!.id)}`) link.remove()
         current!.remove(); selected = visible !== current && visible?.isConnected ? visible : slides[index + 1] ?? slides[index - 1] ?? null
       }
-      else if(operation === "earlier") slides[index - 1].before(current!)
-      else slides[index + 1].after(current!)
+      else if(operation === "duplicate") {
+        selected = cloneInert(current!, true)
+        const isWidget = this.editor.features.widget.isWidget
+        clearEditorArtifacts(selected, [], isWidget)
+        remapPastedAuthoredIds(selected, document, undefined, isWidget, {allAuthoredIds: true, rootIdPrefix: "slide"})
+        current!.after(selected)
+      }
+      else {
+        const reference = next ?? slides.at(-1)?.nextSibling ?? null
+        const parent = viewport as HTMLElement & {moveBefore?: (node: Node, child: Node | null) => void}
+        if(typeof parent.moveBefore === "function") parent.moveBefore(current!, reference)
+        else parent.insertBefore(current!, reference)
+      }
       this.ensureContent()
       this.updateNavigation()
     }
@@ -398,8 +454,20 @@ export class SlidesFeature extends EditorFeature {
       selected.scrollIntoView?.({block: "nearest", inline: "start", behavior: "instant"})
     }
     this.refresh()
+    if(selected && (operation === "move" || operation === "duplicate")) {
+      this.tabControls.find(control => control.slide === selected)?.link.scrollIntoView?.({block: "nearest", inline: "nearest", behavior: "instant"})
+    }
+    if(selected && operation === "move" && this.moveStatus) {
+      this.moveStatus.textContent = t("Slide moved to position {number}", {number: this.slides().indexOf(selected) + 1})
+    }
     this.editor.postSelectionPath()
     return true
+  }
+
+  private moveSlide(direction: "earlier" | "later", current = this.current()) {
+    const slides = this.slides(), index = slides.indexOf(current!)
+    if(index < 0 || (direction === "earlier" ? index === 0 : index === slides.length - 1)) return false
+    return this.edit("move", current, slides[index + (direction === "earlier" ? -1 : 2)] ?? null)
   }
 
   actions = {
@@ -412,7 +480,8 @@ export class SlidesFeature extends EditorFeature {
     startSlides: ({}: {type: "startSlides"}) => Boolean(this.editor.features.canvas.emptyParagraph()) && this.convert("slides"),
     addSlide: ({}: {type: "addSlide"}) => this.edit("add"),
     removeSlide: ({}: {type: "removeSlide"}) => this.edit("remove"),
-    moveSlide: ({direction}: {type: "moveSlide", direction: "earlier" | "later"}) => ["earlier", "later"].includes(direction) && this.edit(direction),
+    duplicateSlide: ({}: {type: "duplicateSlide"}) => this.edit("duplicate"),
+    moveSlide: ({direction}: {type: "moveSlide", direction: "earlier" | "later"}) => ["earlier", "later"].includes(direction) && this.moveSlide(direction),
   }
 
   private navigationEvent(event: Event) {
@@ -420,6 +489,138 @@ export class SlidesFeature extends EditorFeature {
     const directions = origin instanceof Element ? origin.closest("nav.ww-slide-directions") : null
     return this.active && origin instanceof Element && Boolean(this.navigation()?.contains(origin) || directions && isSlide(directions.parentNode))
   }
+
+  private slideForTab(link: HTMLAnchorElement) {
+    const href = link.getAttribute("href")
+    return this.slides().find(slide => slide.id && href === `#${encodeURIComponent(slide.id)}`) ?? null
+  }
+
+  private tabFromEvent(event: Event) {
+    const origin = event.composedPath()[0]
+    const link = origin instanceof Element ? origin.closest("a") : null
+    return link instanceof HTMLAnchorElement && link.parentElement === this.navigation() ? link : null
+  }
+
+  private startTabDrag(event: PointerEvent) {
+    const link = this.tabFromEvent(event)
+    if(!link || this.tabDrag || !event.isPrimary || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || this.editor.isEditingLocked || this.slides().length < 2) return
+    const slide = this.slideForTab(link)
+    if(!slide || !this.editor.allows("move", slide)) return
+    const point = {x: event.clientX, y: event.clientY}
+    const {left, top} = link.getBoundingClientRect()
+    const grabOffset = {x: point.x - left, y: point.y - top}
+    this.tabDrag = {slide, link, nav: link.parentElement!, pointerId: event.pointerId, startX: point.x, grabOffset, point, moving: false}
+  }
+
+  private endTabDrag = () => {
+    const drag = this.tabDrag
+    this.tabDrag = null
+    if(this.dragFrame !== null) cancelAnimationFrame(this.dragFrame)
+    this.dragFrame = null
+    if(this.dropMarker) this.dropMarker.hidden = true
+    this.dragPreview?.remove()
+    this.dragPreview = null
+    if(drag) {
+      clearPresentationState(drag.link, "slide-tab-dragging")
+      if(drag.link.hasPointerCapture?.(drag.pointerId)) drag.link.releasePointerCapture(drag.pointerId)
+    }
+  }
+
+  private canContinueTabDrag({slide, link, nav}: SlideTabDrag) {
+    return this.active && !this.editor.isEditingLocked && nav === this.navigation() && link.parentElement === nav
+      && this.slideForTab(link) === slide && this.editor.allows("move", slide)
+  }
+
+  private tabDropBounds({nav, point}: SlideTabDrag) {
+    const bounds = nav.getBoundingClientRect()
+    // Leave room to grab near the corners and scroll just beyond either edge.
+    return point.y >= bounds.top - 8 && point.y <= bounds.bottom + 8
+      && point.x >= bounds.left - 16 && point.x <= bounds.right + 16 ? bounds : null
+  }
+
+  private tabDrop(drag: SlideTabDrag, bounds: DOMRect) {
+    const slides = this.slides(), {slide, nav, point} = drag
+    const hrefs = new Map(slides.map(peer => [`#${encodeURIComponent(peer.id)}`, peer]))
+    const tabs = Array.from(nav.querySelectorAll<HTMLAnchorElement>(":scope > a"), link => ({link, slide: hrefs.get(link.getAttribute("href") ?? "")}))
+      .filter(tab => tab.slide)
+    // Collaboration can change the slides before the numbered links catch up.
+    if(tabs.length !== slides.length || tabs.some((tab, index) => tab.slide !== slides[index])) return null
+    const peers = slides.filter(peer => peer !== slide)
+    if(!peers.length) return null
+    const rects = tabs.filter(tab => tab.slide !== slide).map(tab => tab.link.getBoundingClientRect())
+    const rtl = getComputedStyle(nav).direction === "rtl"
+    const index = rects.findIndex(rect => rtl ? point.x > rect.left + rect.width / 2 : point.x < rect.left + rect.width / 2)
+    const next = peers[index] ?? null
+    if(next === (slides[slides.indexOf(slide) + 1] ?? null)) return null
+    const atEnd = index < 0
+    const edge = atEnd ? rects.at(-1)! : rects[index]
+    const x = rtl === atEnd ? edge.left - 2 : edge.right + 2
+    return {next, x: Math.max(bounds.left + 2, Math.min(bounds.right - 2, x)), top: edge.top, height: edge.height}
+  }
+
+  private previewTabDrop = () => {
+    this.dragFrame = null
+    const drag = this.tabDrag, marker = this.dropMarker, preview = this.dragPreview
+    if(!drag?.moving || !marker || !preview) return
+    if(!this.canContinueTabDrag(drag)) { this.endTabDrag(); return }
+    const {nav, point, grabOffset} = drag
+    preview.style.translate = `${point.x - grabOffset.x}px ${point.y - grabOffset.y}px`
+    preview.hidden = false
+    const bounds = this.tabDropBounds(drag)
+    if(!bounds) { marker.hidden = true; return }
+    const left = nav.scrollLeft
+    const scroll = edgePanDelta(point.x, bounds.left, bounds.right)
+    if(scroll && nav.scrollWidth > nav.clientWidth) nav.scrollBy({left: scroll, behavior: "instant"})
+    const drop = this.tabDrop(drag, bounds)
+    marker.hidden = !drop
+    if(drop) Object.assign(marker.style, {left: `${drop.x}px`, top: `${drop.top}px`, height: `${drop.height}px`})
+    if(nav.scrollLeft !== left) this.dragFrame = requestAnimationFrame(this.previewTabDrop)
+  }
+
+  private moveTabPointer(event: PointerEvent) {
+    const drag = this.tabDrag, controls = this.controls
+    if(!drag || !controls || drag.pointerId !== event.pointerId) return
+    if(!this.canContinueTabDrag(drag)) { this.endTabDrag(); return }
+    drag.point = {x: event.clientX, y: event.clientY}
+    if(!drag.moving) {
+      if(Math.abs(drag.point.x - drag.startX) < 5) return
+      drag.moving = true
+      this.ignoreDragClick = true
+      if(event.isTrusted) drag.link.setPointerCapture?.(event.pointerId)
+      const preview = document.createElement("span")
+      preview.setAttribute("part", "slide-drag-preview")
+      preview.setAttribute("aria-hidden", "true")
+      preview.hidden = true
+      const {width, height} = drag.link.getBoundingClientRect()
+      const {backgroundColor, border, borderRadius, color, font} = getComputedStyle(drag.link)
+      preview.textContent = drag.link.textContent
+      Object.assign(preview.style, {width: `${width}px`, height: `${height}px`, backgroundColor, border, borderRadius, color, font})
+      controls.append(preview)
+      this.dragPreview = preview
+      setPresentationState(drag.link, "slide-tab-dragging")
+    }
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if(this.dragFrame === null) this.dragFrame = requestAnimationFrame(this.previewTabDrop)
+  }
+
+  private dropTabPointer(event: PointerEvent) {
+    const drag = this.tabDrag
+    if(!drag || drag.pointerId !== event.pointerId) return
+    this.endTabDrag()
+    if(!drag.moving) return
+    event.stopImmediatePropagation()
+    if(!this.canContinueTabDrag(drag)) return
+    drag.point = {x: event.clientX, y: event.clientY}
+    const bounds = this.tabDropBounds(drag), drop = bounds && this.tabDrop(drag, bounds)
+    if(drop) this.edit("move", drag.slide, drop.next)
+  }
+
+  private cancelTabPointer = (event: PointerEvent) => {
+    if(this.tabDrag?.pointerId === event.pointerId) this.endTabDrag()
+  }
+
   private boundaryInput(event: Event) {
     if(!this.active || this.navigationEvent(event) || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
     if(!this.allowsSelection()) { event.preventDefault(); event.stopImmediatePropagation() }
@@ -482,12 +683,24 @@ export class SlidesFeature extends EditorFeature {
     scrollend: event => {
       if(event.target !== this.viewport() || !this.active || this.pinch.active) return
       const slide = this.current()
-      if(slide && $.selectedElement !== slide && this.containingSlide(document.getSelection()?.anchorNode ?? null) !== slide) this.selectStart(slide)
+      if(slide && !this.editor.features.selection.isBoxSelectingOn(slide)
+        && $.selectedElement !== slide && this.containingSlide(document.getSelection()?.anchorNode ?? null) !== slide) this.selectStart(slide)
     },
     // Preserve native link activation; only caret placement belongs to the editor.
     // The same fragment links and CSS work with the editor completely absent.
-    pointerdown: event => { if(this.navigationEvent(event)) event.stopImmediatePropagation() },
+    pointerdown: event => {
+      if(event.isPrimary) this.ignoreDragClick = false
+      if(this.navigationEvent(event)) { event.stopImmediatePropagation(); this.startTabDrag(event) }
+    },
+    pointermove: event => this.moveTabPointer(event),
+    pointerup: event => this.dropTabPointer(event),
+    pointercancel: this.cancelTabPointer,
+    lostpointercapture: this.cancelTabPointer,
+    contextmenu: this.endTabDrag,
     click: event => {
+      if(this.ignoreDragClick && event.detail > 0) {
+        this.ignoreDragClick = false; event.preventDefault(); event.stopImmediatePropagation(); return
+      }
       if(!this.navigationEvent(event)) return
       event.stopImmediatePropagation()
       const link = (event.composedPath()[0] as Element).closest("a")
@@ -506,13 +719,28 @@ export class SlidesFeature extends EditorFeature {
         catch { /* An externally authored malformed fragment has no slide target. */ }
       }
     },
-    keydown: event => { if(this.navigationEvent(event)) event.stopImmediatePropagation(); else if(["Enter", "Backspace", "Delete"].includes(event.key)) this.boundaryInput(event) },
+    keydown: event => {
+      if(event.key === "Escape" && this.tabDrag) {
+        event.preventDefault(); event.stopImmediatePropagation(); this.endTabDrag(); return
+      }
+      if(this.navigationEvent(event)) {
+        event.stopImmediatePropagation()
+        const link = this.tabFromEvent(event)
+        if(link && event.altKey && !event.ctrlKey && !event.metaKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+          const slide = this.slideForTab(link), rtl = getComputedStyle(link.parentElement!).direction === "rtl"
+          const direction = (event.key === "ArrowLeft") !== rtl ? "earlier" : "later"
+          event.preventDefault()
+          if(slide && this.moveSlide(direction, slide)) link.focus({preventScroll: true})
+        }
+      }
+      else if(["Enter", "Backspace", "Delete"].includes(event.key)) this.boundaryInput(event)
+    },
     beforeinput: event => {
       this.boundaryInput(event)
       if(!this.active || event.defaultPrevented || this.navigationEvent(event) || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
       if(event.inputType.startsWith("delete")) {
         event.preventDefault(); event.stopImmediatePropagation()
-        this.editor.features.manipulation.delete(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")
+        this.editor.features.manipulation.deleteInput(event)
       }
     },
     paste: event => this.boundaryInput(event),
@@ -532,6 +760,7 @@ export class SlidesFeature extends EditorFeature {
     if(!this.controls) return
     // Also cover layout/class changes, which the document content observer does not watch.
     this.ensureContent()
+    if(this.tabDrag && !this.canContinueTabDrag(this.tabDrag)) this.endTabDrag()
     if(this.active !== this.viewing) {
       this.viewing = this.active
       if(this.active) { this.fitting = true; this.fit() }
@@ -549,8 +778,11 @@ export class SlidesFeature extends EditorFeature {
         if(typeof ResizeObserver !== "undefined") { this.navigationResize = new ResizeObserver(this.schedule); this.navigationResize.observe(nav) }
         if(typeof IntersectionObserver !== "undefined") this.navigationVisibility = new IntersectionObserver(entries => {
           for(const entry of entries) {
-            const control = this.removalTargets.find(({link}) => link === entry.target)
-            if(control) control.button.hidden = !this.editor.allows("delete", control.slide) || entry.intersectionRatio < 1
+            const control = this.tabControls.find(({link}) => link === entry.target), viewport = this.viewport()
+            if(control && viewport) {
+              control.remove.hidden = entry.intersectionRatio < 1 || !this.editor.allows("delete", control.slide)
+              control.duplicate.hidden = entry.intersectionRatio < 1 || !this.canDuplicate(control.slide, viewport)
+            }
           }
         }, {root: nav, threshold: 1})
       }
@@ -568,21 +800,31 @@ export class SlidesFeature extends EditorFeature {
       this.activeLink = activeLink
       setPresentationState(activeLink, "slide-current")
     }
-    const canInsert = this.editor.allows("insert", this.viewport() ?? document.body)
-    const signature = JSON.stringify([this.active, this.editor.isEditingLocked, slides.length, canInsert,
-      ...slides.map(slide => this.editor.allows("delete", slide))])
+    const viewport = this.viewport()
+    const canInsert = this.editor.allows("insert", viewport ?? document.body)
+    const permissions = targets.map(({slide}) => ({
+      remove: this.editor.allows("delete", slide),
+      duplicate: Boolean(viewport && this.canDuplicate(slide, viewport)),
+      move: !this.editor.isEditingLocked && slides.length > 1 && this.editor.allows("move", slide),
+    }))
+    const signature = JSON.stringify([this.active, this.editor.isEditingLocked, slides.length, canInsert, permissions])
     const previousSelected = this.selected
     this.selected = selected
-    const rebuildControls = signature !== this.signature || targets.length !== this.removalTargets.length
-      || targets.some((target, i) => target.slide !== this.removalTargets[i].slide || target.link !== this.removalTargets[i].link)
+    const rebuildControls = signature !== this.signature || targets.length !== this.tabControls.length
+      || targets.some((target, i) => target.slide !== this.tabControls[i].slide || target.link !== this.tabControls[i].link)
     if(rebuildControls) {
       this.signature = signature
       this.navigationVisibility?.disconnect()
-      this.controls.replaceChildren()
-      const button = (name: string, label: string, text: string, run: () => void) => {
+      for(const button of this.controls.querySelectorAll("button")) button.remove()
+      for(const {link} of this.tabControls) if(!targets.some(target => target.link === link)) clearPresentationState(link, "slide-reorderable")
+      const button = (name: string, label: string, text: string, run: () => void, values = {}) => {
         const button = document.createElement("button")
         button.type = "button"; button.name = name; button.textContent = text; button.setAttribute("draggable", "false")
-        button.title = label; button.setAttribute("aria-label", label); button.disabled = this.editor.isEditingLocked
+        localizeControl(button, () => {
+          button.title = t(label, values)
+          button.setAttribute("aria-label", button.title)
+        })
+        button.disabled = this.editor.isEditingLocked
         button.addEventListener("pointerdown", event => event.preventDefault())
         button.addEventListener("click", run)
         this.controls!.append(button)
@@ -591,10 +833,17 @@ export class SlidesFeature extends EditorFeature {
       button("scroll-back", "Scroll slide tabs backward", "‹", () => this.scrollTabs(-1))
       button("scroll-forward", "Scroll slide tabs forward", "›", () => this.scrollTabs(1))
       button("add", "Add slide", "+", () => this.actions.addSlide({type: "addSlide"})).hidden = !canInsert
-      this.removalTargets = targets.map(({slide, link}, i) => ({slide, link,
-        button: Object.assign(button("remove", `Remove slide ${i + 1}`, "×", () => this.edit("remove", slide)), {
-          hidden: !this.editor.allows("delete", slide),
-        })}))
+      this.tabControls = targets.map(({slide, link}, i) => {
+        const values = {number: slides.indexOf(slide) + 1}
+        const remove = button("remove", "Remove slide {number}", "×", () => this.edit("remove", slide), values)
+        const duplicate = button("duplicate", "Duplicate slide {number}", "", () => this.edit("duplicate", slide), values)
+        duplicate.innerHTML = copyIcon
+        duplicate.firstElementChild?.setAttribute("aria-hidden", "true")
+        remove.hidden = !permissions[i].remove
+        duplicate.hidden = !permissions[i].duplicate
+        setPresentationState(link, "slide-reorderable", permissions[i].move)
+        return {slide, link, remove, duplicate}
+      })
     }
     const back = this.controls.querySelector<HTMLButtonElement>('[name="scroll-back"]')
     const forward = this.controls.querySelector<HTMLButtonElement>('[name="scroll-forward"]')
@@ -612,14 +861,18 @@ export class SlidesFeature extends EditorFeature {
         this.anchors.bind(forward, nav, "left:calc(anchor(right) + 40px);top:anchor(center);translate:0 -50%;position-visibility:anchors-visible;")
       }
       this.anchors.bind(add, nav, `left:calc(anchor(right) + ${overflowing ? 72 : 8}px);top:anchor(center);translate:0 -50%;position-visibility:anchors-visible;`)
-      for(const {slide, link, button} of this.removalTargets) {
-        this.anchors.bind(button, link, "left:calc(anchor(right) - 4px);top:calc(anchor(top) + 4px);translate:-50% -50%;position-visibility:anchors-visible;")
+      for(const {link, remove, duplicate} of this.tabControls) {
+        this.anchors.bind(remove, link, "left:calc(anchor(right) - 4px);top:calc(anchor(top) + 4px);translate:-50% -50%;position-visibility:anchors-visible;")
+        this.anchors.bind(duplicate, link, "left:calc(anchor(right) - 4px);top:calc(anchor(bottom) - 4px);translate:-50% -50%;position-visibility:anchors-visible;")
         this.navigationVisibility?.observe(link)
       }
     }
-    if(rebuildControls || this.hoverDirty || previousSelected !== selected) for(const {slide, link, button} of this.removalTargets) {
-      if(rebuildControls || this.hoverDirty || slide === selected || slide === previousSelected)
-        button.classList.toggle("shown", slide === selected || link.matches(":hover, :focus-visible") || button.matches(":hover, :focus-visible"))
+    if(rebuildControls || this.hoverDirty || previousSelected !== selected) for(const {slide, link, remove, duplicate} of this.tabControls) {
+      if(rebuildControls || this.hoverDirty || slide === selected || slide === previousSelected) {
+        const shown = slide === selected || [link, remove, duplicate].some(control => control.matches(":hover, :focus-visible"))
+        remove.classList.toggle("shown", shown)
+        duplicate.classList.toggle("shown", shown)
+      }
     }
     this.hoverDirty = false
     if(this.anchorsDirty) { this.anchors.refresh(); this.anchorsDirty = false }
@@ -638,48 +891,71 @@ export class SlidesFeature extends EditorFeature {
     `)
     document.adoptedStyleSheets = [this.layoutStylesheet, ...document.adoptedStyleSheets]
     this.controls = document.createElement("div"); this.controls.setAttribute("part", "slide-navigation-actions"); this.controls.contentEditable = "false"
-    this.controls.setAttribute("role", "toolbar"); this.controls.setAttribute("aria-label", "Slide actions")
+    this.controls.setAttribute("role", "toolbar")
+    const controls = this.controls
+    localizeControl(controls, () => controls.setAttribute("aria-label", t("Slide actions")))
+    this.dropMarker = document.createElement("div")
+    this.dropMarker.setAttribute("part", "slide-drop-marker")
+    this.dropMarker.setAttribute("aria-hidden", "true")
+    this.dropMarker.hidden = true
+    this.moveStatus = document.createElement("span")
+    this.moveStatus.setAttribute("part", "slide-move-status")
+    this.moveStatus.setAttribute("role", "status")
+    controls.append(this.dropMarker, this.moveStatus)
     this.editor.addAppendix(this.controls)
     this.zoomControls = document.createElement("div")
     this.zoomControls.className = "◆canvas-controls ◆canvas-toolbar"
     this.zoomControls.setAttribute("part", "slide-zoom-controls")
     this.zoomControls.contentEditable = "false"
-    this.zoomControls.setAttribute("role", "toolbar"); this.zoomControls.setAttribute("aria-label", "Slide zoom")
+    this.zoomControls.setAttribute("role", "toolbar")
+    const zoomControls = this.zoomControls
+    localizeControl(zoomControls, () => zoomControls.setAttribute("aria-label", t("Slide zoom")))
     const zoomButton = (operation: CanvasNavigation, label: string, icon = "") => {
       const button = document.createElement("button")
       button.type = "button"; button.name = operation; button.innerHTML = icon
-      button.title = label; button.setAttribute("aria-label", label)
+      localizeControl(button, () => {
+        button.title = t(label)
+        button.setAttribute("aria-label", button.title)
+      })
       button.addEventListener("pointerdown", event => event.preventDefault())
       button.addEventListener("click", () => this.actions.navigateSlides({type: "navigateSlides", operation}))
       return button
     }
     this.zoomControls.append(
       zoomButton("zoom-out", "Zoom out", canvasIcons.zoomOut), document.createElement("output"), zoomButton("zoom-in", "Zoom in", canvasIcons.zoomIn),
-      groupCanvasZoomPresets(zoomButton("actual-size", "Reset zoom to 100%"), zoomButton("fit-content", "Fit slide")),
+      groupCanvasZoomPresets(zoomButton("actual-size", "Reset zoom to 100%"), zoomButton("fit-content", "Fit slide"), t, localizeControl),
     )
     this.editor.addAppendix(this.zoomControls)
     this.stylesheet = createStylesheet(canvasControlsStyles + `
       [part=slide-zoom-controls] { flex-wrap: nowrap; overflow-x: auto; }
       @media screen and (max-width: 600px) { [part=slide-zoom-controls] { top: 52px; } }
       [part=slide-navigation-actions] {position:fixed;inset:0;z-index:2;pointer-events:none}
+      [part=slide-navigation-actions]:has(> [part=slide-drag-preview]) {z-index:1001}
       [part=slide-navigation-actions][hidden] {display:none}
       [part=slide-navigation-actions] button {position:fixed;pointer-events:auto;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0;padding:0;border:0;border-radius:6px;background:#f1f5f9;color:#334155;font:20px/1 system-ui;cursor:pointer;user-select:none;-webkit-user-drag:none}
       [part=slide-navigation-actions] button[name=add] {font-size:0}
       [part=slide-navigation-actions] button[name=add]::before,
       [part=slide-navigation-actions] button[name=add]::after {content:"";position:absolute;left:50%;top:50%;width:12px;height:2px;background:currentColor;transform:translate(-50%,-50%)}
       [part=slide-navigation-actions] button[name=add]::after {width:2px;height:12px}
-      [part=slide-navigation-actions] button[name=remove] {width:16px;height:16px;font:12px/1 system-ui;visibility:hidden;pointer-events:none}
-      [part=slide-navigation-actions] button[name=remove].shown {visibility:visible;pointer-events:auto}
+      [part=slide-navigation-actions] button:is([name=remove],[name=duplicate]) {width:16px;height:16px;font:12px/1 system-ui;visibility:hidden;pointer-events:none}
+      [part=slide-navigation-actions] button:is([name=remove],[name=duplicate]).shown {visibility:visible;pointer-events:auto}
+      [part=slide-navigation-actions] button[name=duplicate] svg {width:11px;height:11px}
       [part=slide-navigation-actions] button[hidden] {display:none}
       [part=slide-navigation-actions] button:not(:disabled):hover {background:#dbeafe}
       [part=slide-navigation-actions] button:not(:disabled):active {background:#dbeafe}
       [part=slide-navigation-actions] button:focus-visible {outline:2px solid currentColor;outline-offset:2px}
       [part=slide-navigation-actions] button:disabled {opacity:.4;cursor:not-allowed}
+      [part=slide-drop-marker] {position:fixed;z-index:1;box-sizing:content-box;width:3px;padding-block:4px;border-radius:2px;background:#2563eb;translate:-50% -4px}
+      [part=slide-drag-preview] {position:fixed;inset:0 auto auto 0;z-index:2;box-sizing:border-box;pointer-events:none;box-shadow:0 2px 6px #0f172a40}
+      [part=slide-drag-preview]:not([hidden]) {display:grid;place-items:center}
+      @media (forced-colors: active) {[part=slide-drop-marker] {background:Highlight}}
+      [part=slide-move-status] {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       @media print {[part=slide-navigation-actions] {display:none}}
     `)
     this.editor.appendix.adoptedStyleSheets = [...this.editor.appendix.adoptedStyleSheets, this.stylesheet]
     window.addEventListener("resize", this.fit)
     window.addEventListener("blur", this.resetPinch)
+    window.addEventListener("blur", this.endTabDrag)
     this.observer = new MutationObserver(records => { if(records.some(isAuthoredMutation)) { this.currentCache = null; this.anchorsDirty = true }; this.schedule() }); this.observer.observe(document.body, {subtree: true, childList: true, attributes: true, attributeOldValue: true})
     this.refresh()
   }
@@ -695,7 +971,11 @@ export class SlidesFeature extends EditorFeature {
     this.anchors.destroy()
     window.removeEventListener("resize", this.fit)
     window.removeEventListener("blur", this.resetPinch)
+    window.removeEventListener("blur", this.endTabDrag)
     this.endPinch()
+    this.endTabDrag()
+    this.ignoreDragClick = false
+    this.dropMarker = this.moveStatus = null
     this.removeZoomStyle?.(); this.removeZoomStyle = null
     this.zoomControls?.remove(); this.zoomControls = null
     this.viewing = false; this.viewZoom = 1
@@ -707,6 +987,7 @@ export class SlidesFeature extends EditorFeature {
     this.cancelNavigation()
     this.frame = null; this.controls?.remove(); this.controls = null
     if(this.stylesheet && document.body.shadowRoot) document.body.shadowRoot.adoptedStyleSheets = document.body.shadowRoot.adoptedStyleSheets.filter(sheet => sheet !== this.stylesheet)
-    this.stylesheet = null; this.signature = ""; this.selected = null; this.removalTargets = []
+    for(const {link} of this.tabControls) clearPresentationState(link, "slide-reorderable")
+    this.stylesheet = null; this.signature = ""; this.selected = null; this.tabControls = []
   }
 }

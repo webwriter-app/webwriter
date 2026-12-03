@@ -170,10 +170,6 @@ export class ListFeature extends EditorFeature {
     return point && !this.directItems(point.list).length ? point : null
   }
 
-  private moveToVirtual(list: HTMLElement, offset: number) {
-    $.move(list, Math.max(0, Math.min(offset, list.childNodes.length)))
-  }
-
   private readonly handleWindowBlur = () => {
     this.clearVirtualMarker()
   }
@@ -516,6 +512,24 @@ export class ListFeature extends EditorFeature {
 
   private directItems(list: Element) {
     return Array.from(list.children).filter(element => element.matches(listItemSelector)) as HTMLElement[]
+  }
+
+  /** Resolve the last text block of a native list without entering widget content.
+   * Undefined leaves an ordinary block join to the caller. */
+  trailingParagraphJoinTarget(list: Element): HTMLElement | null | undefined {
+    if(!list.matches(listSelector)) return undefined
+    if(!(list instanceof HTMLElement) || list.hasAttribute("is") || atomicEditingContainer(list, this.editor.schema)) return null
+    const items = list.matches("dl")
+      ? Array.from(list.querySelectorAll<HTMLElement>(":scope > :is(dt, dd), :scope > div:not([is]) > :is(dt, dd)"))
+      : this.directItems(list).filter(item => item.matches("li"))
+    const item = items.at(-1)
+    if(!item || atomicEditingContainer(item, this.editor.schema)) return null
+    let tail = item.lastChild
+    while(tail && !isElement(tail) && !(isText(tail) && tail.data.trim())) tail = tail.previousSibling
+    if(!isElement(tail)) return item
+    if(tail.matches(listSelector)) return this.trailingParagraphJoinTarget(tail) ?? null
+    if(tail instanceof HTMLParagraphElement && !atomicEditingContainer(tail, this.editor.schema)) return tail
+    return this.editor.schema.isPhrasing(tail) ? item : null
   }
 
   private itemsBefore({list, offset}: ListPoint) {
@@ -1093,14 +1107,20 @@ export class ListFeature extends EditorFeature {
     if(after) $.move(after)
   }
 
+  private createList(type: ListType) {
+    const list = document.createElement(type)
+    if(type !== "dl") list.append(document.createElement("li"))
+    return list
+  }
+
   insertList(type: ListType) {
     if(this.editor.features.manipulation.convertInsertion(type)) {
       this.syncVirtualMarker()
       return this.activeList
     }
-    const list = document.createElement(type)
+    const list = this.createList(type)
     this.editor.features.manipulation.insert(list, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
-    if(list.isConnected) this.moveToVirtual(list, 0)
+    if(list.isConnected) $.move(list.firstElementChild ?? list)
     this.syncVirtualMarker()
     return list
   }
@@ -1121,9 +1141,9 @@ export class ListFeature extends EditorFeature {
     if(blocks.length) {
       if(blocks.length === 1 && this.isEmptyTextBlock(blocks[0])
         && !(cloneWithoutEditorMarkers(blocks[0], false) as Element).attributes.length) {
-        const list = document.createElement(type)
+        const list = this.createList(type)
         blocks[0].replaceWith(list)
-        this.moveToVirtual(list, 0)
+        $.move(list.firstElementChild ?? list)
       }
       else {
         this.wrapTextBlocks(blocks, type)
@@ -1357,18 +1377,22 @@ export class ListFeature extends EditorFeature {
     if(!summary) return null
     // Keyboard and assistive activation has no pointer position.
     if(event.type === "click" && event.detail === 0 && event.clientX === 0 && event.clientY === 0) return summary
-    const rect = summary.getBoundingClientRect()
-    if(event.clientY < rect.top || event.clientY > rect.bottom) return null
+    const box = this.editor.features.transformation.boxGeometry(summary, false)
+    const {matrix, rect, corners: [origin]} = box
+    const {width, height} = matrix.is2D ? box : rect
+    const {x, y} = matrix.is2D
+      ? matrix.inverse().transformPoint({x: event.clientX - origin.x, y: event.clientY - origin.y})
+      : {x: event.clientX - rect.left, y: event.clientY - rect.top}
+    if(!(y >= 0 && y <= height)) return null
     const style = getComputedStyle(summary)
     const icon = getComputedStyle(summary, "::after")
     const hasChevron = icon.display !== "none" && icon.backgroundImage && icon.backgroundImage !== "none"
     const positionedMarker = hasChevron && icon.position === "absolute"
     const floatedMarker = hasChevron && (icon.cssFloat === "left" || icon.cssFloat === "right")
-    const zoom = positionedMarker ? summary.currentCSSZoom || 1 : 1
-    const pixels = (value: string) => (Number.parseFloat(value) || 0) * zoom
+    const pixels = (value: string) => Number.parseFloat(value) || 0
     if(positionedMarker) {
-      const top = rect.top + pixels(style.borderTopWidth) + pixels(icon.top)
-      if(event.clientY < top || event.clientY > top + pixels(icon.height)) return null
+      const top = pixels(style.borderTopWidth) + pixels(icon.top)
+      if(y < top || y > top + pixels(icon.height)) return null
     }
     // The native triangle occupies roughly one em. Keep this deliberately
     // narrower than the summary's text inset so clicking its first character
@@ -1378,12 +1402,10 @@ export class ListFeature extends EditorFeature {
     const onRight = positionedMarker ? style.direction !== "rtl"
       : floatedMarker ? icon.cssFloat === "right" : style.direction === "rtl"
     const edge = onRight
-      ? rect.right - pixels(style.borderRightWidth) - pixels(positionedMarker ? icon.right : style.paddingRight)
-      : rect.left + pixels(style.borderLeftWidth) + pixels(positionedMarker ? icon.left : style.paddingLeft)
-    const inMarker = onRight
-      ? event.clientX >= edge - markerHitWidth && event.clientX <= edge
-      : event.clientX >= edge && event.clientX <= edge + markerHitWidth
-    return inMarker ? summary : null
+      ? width - pixels(style.borderRightWidth) - pixels(positionedMarker ? icon.right : style.paddingRight)
+      : pixels(style.borderLeftWidth) + pixels(positionedMarker ? icon.left : style.paddingLeft)
+    const distance = onRight ? edge - x : x - edge
+    return distance >= 0 && distance <= markerHitWidth ? summary : null
   }
 
   /** SUMMARY text remains editable. Disclosure activation is handled here so
@@ -1688,6 +1710,7 @@ export class ListFeature extends EditorFeature {
   private unwrapSelectedItems(list: HTMLElement, selected = this.selectedItems().filter(item => item.parentElement === list), wholeList = false) {
     if(!selected.length) return
     const selection = document.getSelection()
+    const collapsed = selection?.isCollapsed
     const anchor = selection?.anchorNode, focus = selection?.focusNode
     const anchorOffset = selection?.anchorOffset ?? 0, focusOffset = selection?.focusOffset ?? 0
     const children = Array.from(list.childNodes)
@@ -1734,7 +1757,8 @@ export class ListFeature extends EditorFeature {
     }
     else {
       const target = unwrapped.find(isElement)
-      if(target) $.selectElement(target)
+      if(collapsed && target instanceof HTMLParagraphElement && this.isEmptyTextBlock(target)) $.move(target)
+      else if(target) $.selectElement(target)
     }
   }
 

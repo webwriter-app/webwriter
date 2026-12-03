@@ -158,7 +158,9 @@ export class SelectionFeature extends EditorFeature {
   #settingDragSelection = false
   #dragScrollFrame: number | null = null
   #dragScrollPointer: PointerEvent | null = null
-  #boxDrag: {root: HTMLElement, x: number, y: number, pointerId?: number, pointerType: string, overlay: HTMLElement, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
+  #boxDrag: {root: HTMLElement, start: {x: number, y: number}, pointer: {x: number, y: number}, frame: number | null,
+    pointerMoved: boolean, viewportChanged: boolean,
+    pointerId?: number, pointerType: string, overlay: HTMLElement, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
   #selectionMarkers = new Set<Element>()
   #atomicOverlays = new Map<Element, HTMLElement>()
   #atomicOverlayFrame: number | null = null
@@ -180,7 +182,7 @@ export class SelectionFeature extends EditorFeature {
       flushPresentationStyles(document)
       // Text edits cannot change which elements float.
       if(records.some(record => record.type !== "characterData" && isAuthoredMutation(record))) this.#invalidateFloatCandidates()
-      this.#refreshGapCaretInlinePosition()
+      this.#refreshGapCaretPosition()
       // Geometry changes leave native anchor bindings intact. Refresh the
       // rules if a mutation could change anchor names or remove a marker.
       if(this.#atomicOverlays.size && this.editor.features.transformation.isResizingOrRotatingGroup
@@ -1231,7 +1233,7 @@ export class SelectionFeature extends EditorFeature {
       subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true,
     })
     window.addEventListener("resize", this.#invalidateFloatCandidates)
-    window.addEventListener("resize", this.#refreshGapCaretInlinePosition)
+    window.addEventListener("resize", this.#refreshGapCaretPosition)
     document.addEventListener("load", this.#invalidateFloatCandidates, true)
     document.addEventListener("pointerover", this.#trackNativeHover, {capture: true, passive: true})
     document.addEventListener("pointerout", this.#trackNativeHover, {capture: true, passive: true})
@@ -1250,7 +1252,7 @@ export class SelectionFeature extends EditorFeature {
     this.#floatObserver = null
     this.#invalidateFloatCandidates()
     window.removeEventListener("resize", this.#invalidateFloatCandidates)
-    window.removeEventListener("resize", this.#refreshGapCaretInlinePosition)
+    window.removeEventListener("resize", this.#refreshGapCaretPosition)
     document.removeEventListener("load", this.#invalidateFloatCandidates, true)
     document.removeEventListener("pointerover", this.#trackNativeHover, true)
     document.removeEventListener("pointerout", this.#trackNativeHover, true)
@@ -1348,11 +1350,14 @@ export class SelectionFeature extends EditorFeature {
     this.#dragScrollPointer = null
     this.#touchTap = null
     const wasDragging = this.isInDragSelection
-    const pointerId = this.#boxDrag?.pointerId ?? this.#drag?.pointerId
-    const target = this.#boxDrag ? document.body : this.#drag?.target
-    this.#boxDrag?.overlay.remove()
-    if(this.#boxDrag?.previews.size) {
-      this.#boxDrag.previews.forEach(overlay => { this.#atomicAnchors.release(overlay); overlay.remove() })
+    const boxDrag = this.#boxDrag
+    const pointerId = boxDrag?.pointerId ?? this.#drag?.pointerId
+    const target = boxDrag ? document.body : this.#drag?.target
+    if(boxDrag && boxDrag.frame !== null) cancelAnimationFrame(boxDrag.frame)
+    if(boxDrag) clearPresentationState(document.body, "box-selecting")
+    boxDrag?.overlay.remove()
+    if(boxDrag?.previews.size) {
+      boxDrag.previews.forEach(overlay => { this.#atomicAnchors.release(overlay); overlay.remove() })
       this.#atomicAnchors.refresh()
     }
     this.#boxDrag = null
@@ -1629,9 +1634,12 @@ export class SelectionFeature extends EditorFeature {
 
   /** Canvas and slide backgrounds select whole items rather than nearby text. */
   beginBoxSelection(event: PointerEvent) {
-    const root = this.editor.features.canvas.editingRoot
+    const {canvas, slides} = this.editor.features
+    const root = canvas.editingRoot
     if(event.button !== 0 || this.editor.isEditingLocked || !root) return
     if(this.#deferTouchSelection(event, {box: true})) return
+    const pointer = {x: event.clientX, y: event.clientY}
+    const start = canvas.active ? canvas.clientPoint(pointer.x, pointer.y) : slides.clientPoint(root, pointer.x, pointer.y)
     this.#endDrag()
     this.#releaseCaptureSelection()
     this.clearSelectedSection()
@@ -1650,29 +1658,71 @@ export class SelectionFeature extends EditorFeature {
     // The top layer clears authored stacking contexts (including open dialogs).
     // It remains inside the document iframe, below the surrounding editor UI.
     overlay.showPopover?.()
-    this.#boxDrag = {root, x: event.clientX + window.scrollX, y: event.clientY + window.scrollY,
+    this.#boxDrag = {root, start, pointer, frame: null, pointerMoved: false, viewportChanged: false,
       pointerId: event.pointerId, pointerType: event.pointerType, overlay, elements: [], previews: new Map()}
+    setPresentationState(document.body, "box-selecting")
     this.isInDragSelection = true
     this.editor.features.media.refreshPlaceholder()
     this.editor.postSelectionPath()
     if(event.pointerId !== undefined) {
       try { document.body.setPointerCapture(event.pointerId) } catch { /* Synthetic pointer. */ }
     }
-    this.#extendBoxSelection(event)
+    this.#extendBoxSelection()
   }
 
-  #extendBoxSelection(event: PointerEvent) {
+  refreshBoxSelection() {
+    if(!this.#boxDrag) return
+    this.#boxDrag.viewportChanged = true
+    this.#scheduleBoxFrame()
+  }
+
+  isBoxSelectingOn(root: HTMLElement) { return this.#boxDrag?.root === root }
+
+  #scheduleBoxFrame() {
     const drag = this.#boxDrag
-    if(!drag || drag.pointerId !== undefined && event.pointerId !== drag.pointerId) return
-    if(!drag.root.isConnected || this.editor.features.canvas.editingRoot !== drag.root || this.editor.isEditingLocked) {
+    if(!drag || drag.frame !== null) return
+    drag.frame = requestAnimationFrame(() => {
+      if(this.#currentBoxDrag() !== drag) return
+      // The canvas camera emits scroll synchronously. Coalesce that event with
+      // this frame's selection update.
+      const {canvas, slides} = this.editor.features
+      const panned = drag.pointerMoved && (canvas.active ? canvas.panAtEdge(drag.pointer) : slides.panAtEdge(drag.root, drag.pointer))
+      drag.frame = null
+      if(panned || drag.viewportChanged) this.#extendBoxSelection()
+      if(panned) this.#scheduleBoxFrame()
+    })
+  }
+
+  #currentBoxDrag() {
+    const drag = this.#boxDrag
+    if(drag && (!drag.root.isConnected || this.editor.features.canvas.editingRoot !== drag.root || this.editor.isEditingLocked)) {
       this.#endDrag()
-      return
+      return null
     }
-    const x = drag.x - window.scrollX, y = drag.y - window.scrollY
-    const left = Math.min(x, event.clientX), top = Math.min(y, event.clientY)
-    const right = Math.max(x, event.clientX), bottom = Math.max(y, event.clientY)
+    return drag
+  }
+
+  #extendBoxSelection(event?: PointerEvent) {
+    const drag = this.#currentBoxDrag()
+    if(!drag || event && drag.pointerId !== undefined && event.pointerId !== drag.pointerId) return
+    const {canvas, slides} = this.editor.features
+    if(event) {
+      const pointer = {x: event.clientX, y: event.clientY}
+      if(event.type === "pointermove" && (drag.pointerMoved || pointer.x !== drag.pointer.x || pointer.y !== drag.pointer.y)) {
+        drag.pointerMoved = true
+        this.#scheduleBoxFrame()
+      }
+      drag.pointer = pointer
+    }
+    drag.viewportChanged = false
+    // Project the starting point through the live camera while the other corner tracks the pointer.
+    const origin = canvas.active ? canvas.clientPoint(0, 0) : slides.clientPoint(drag.root, 0, 0)
+    const zoom = canvas.active ? canvas.zoom : slides.zoom
+    const x = (drag.start.x - origin.x) * zoom, y = (drag.start.y - origin.y) * zoom
+    const left = Math.min(x, drag.pointer.x), top = Math.min(y, drag.pointer.y)
+    const right = Math.max(x, drag.pointer.x), bottom = Math.max(y, drag.pointer.y)
     Object.assign(drag.overlay.style, {left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px`})
-    const hits = this.editor.features.canvas.items(drag.root).filter(element => {
+    const hits = canvas.items(drag.root).filter(element => {
       const geometry = element instanceof HTMLElement || element instanceof SVGSVGElement
         ? this.editor.features.transformation.boxGeometry(element) : null
       const rect = geometry?.rect ?? element.getBoundingClientRect()
@@ -1968,10 +2018,11 @@ export class SelectionFeature extends EditorFeature {
 
   captureListeners: DocumentListenerMap = {
     fullscreenchange: () => {
-      this.#refreshGapCaretInlinePosition()
+      this.#refreshGapCaretPosition()
       this.#atomicAnchors.refresh()
     },
     resize: event => {
+      this.refreshBoxSelection()
       // Docking the host keyboard shrinks the iframe after the tap has placed
       // the caret. Reuse input's post-layout reveal against the new viewport.
       if(this.editor.touchKeyboardActive && this.editor.features.manipulation.canTypeWithTextKeyboard) this.#scheduleSelectionReveal(event)
@@ -2242,7 +2293,8 @@ export class SelectionFeature extends EditorFeature {
       this.#handleWidgetScroll(event)
       if(!isWidgetShadowInteraction(event, this.editor.schema) && !isAppendixInteraction(event)) {
         this.#touchTap = null
-        this.#refreshGapCaretInlinePosition()
+        this.#refreshGapCaretPosition()
+        if(this.#boxDrag && event.target instanceof Node && event.target.contains(this.#boxDrag.root)) this.refreshBoxSelection()
       }
     },
   }
@@ -2763,14 +2815,19 @@ export class SelectionFeature extends EditorFeature {
     caret.style.removeProperty("font-size")
     caret.style.removeProperty("--gap-caret-block-offset")
     caret.style.removeProperty("--gap-caret-inline-position")
+    caret.style.removeProperty("--gap-caret-block-position")
+    caret.style.removeProperty("--gap-caret-transform")
+    caret.style.removeProperty("--math-caret-left")
     caret.style.removeProperty("--math-caret-top")
     caret.style.removeProperty("--math-caret-height")
+    caret.style.removeProperty("--math-caret-transform")
     caret.style.removeProperty("--popup-caret-top")
     caret.style.removeProperty("--popup-caret-height")
     caret.style.removeProperty("color")
     for(const property of ["width", "position-area", "position-anchor", "translate", "transform", "transform-origin"]) caret.style.removeProperty(property)
     ;["node", "capture", "gap", "text"].forEach(state => setPart(caret, `selection-caret-${state}`, false))
     setPart(caret, "gap-caret", false)
+    setPart(caret, "gap-caret-transformed", false)
     ;["gap-before-selected", "gap-after-selected", "drop-caret-before", "drop-caret-after"]
       .forEach(state => setPart(caret, `gap-caret-${state}`, false))
   }
@@ -2804,10 +2861,11 @@ export class SelectionFeature extends EditorFeature {
     const captured = this.captureSelectedElement
     const owner = captured ?? this.selectedSectionElement ?? this.editor.features.transformation.stableSingleTransformTarget() ?? $.selectedElement
     const outlineOwner = captured ? figureSelectionTarget(captured) : owner
-    if(owner !== element && outlineOwner !== element || !element.isConnected || !caret
+    if(!outlineOwner?.isConnected || !element.isConnected || !caret
+      || owner !== element && outlineOwner !== element && this.#layoutSelectionItem(outlineOwner, outlineOwner) !== element
       || !caret.matches('[part~="selection-caret-node"]') && !caret.matches('[part~="selection-caret-capture"]')) return
     this.#releaseTransformCaretAnchor(caret)
-    if(outlineOwner !== element && outlineOwner instanceof HTMLElement) {
+    if(outlineOwner !== element) {
       const box = this.editor.features.transformation.boxGeometry(outlineOwner)
       geometry = {...box.styles, left: `${fixedClientX(parseFloat(box.styles.left))}px`}
       floats = this.floatExclusions(outlineOwner, box.rect, geometry)
@@ -2851,13 +2909,13 @@ export class SelectionFeature extends EditorFeature {
     if(!caret) { this.clearTransformCaret(); return }
     const captured = this.captureSelectedElement
     const owner = captured ?? this.selectedSectionElement ?? $.selectedElement
-    const target = captured ? figureSelectionTarget(captured) : element
-    if(!target.isConnected || owner !== element && target !== element
+    const target = captured ? figureSelectionTarget(captured) : owner ?? element
+    if(!target.isConnected || owner !== element && target !== element && this.#layoutSelectionItem(target, target) !== element
       || !caret.matches('[part~="selection-caret-node"]') && !caret.matches('[part~="selection-caret-capture"]')) {
       this.clearTransformCaret()
       return
     }
-    if(getComputedStyle(target).display === "contents" && target instanceof HTMLElement) {
+    if(getComputedStyle(target).display === "contents" || this.editor.features.transformation.boxTransformed(target)) {
       const {styles} = this.editor.features.transformation.boxGeometry(target)
       this.positionTransformCaret(element, {...styles, left: `${fixedClientX(parseFloat(styles.left))}px`}, [])
       return
@@ -2963,20 +3021,55 @@ export class SelectionFeature extends EditorFeature {
     return this.editor.appendix.querySelector<HTMLElement>(".◆empty-document-caret")
   }
 
-  /** Gap insertion belongs to the rendered parent's content column, even when the
-   * adjacent block is empty or changes width after layout. Only the vertical
-   * position uses that block's CSS anchor; horizontal placement is independent. */
-  readonly #refreshGapCaretInlinePosition = () => {
+  /** Position the gap in the flow where the new sibling would be inserted. */
+  readonly #refreshGapCaretPosition = () => {
     const caret = this.gapCaret
     const element = Array.from(this.#selectionMarkers).find(element =>
       element.isConnected && (hasPresentationState(element, "gap-before-selected") || hasPresentationState(element, "gap-after-selected")))
     if(!caret || !element) return
-    caret.style.setProperty("--gap-caret-inline-position", this.gapCaretInlinePosition(element))
+    const placement = hasPresentationState(element, "gap-after-selected") ? "after" : "before"
+    const margin = placement === "after" ? parseFloat(getComputedStyle(element).marginBottom) || 0 : 0
+    const transformed = this.transformedGapCaretPosition(element, placement, margin)
+    setPart(caret, "gap-caret-transformed", Boolean(transformed))
+    caret.style.setProperty("--gap-caret-inline-position", transformed
+      ? `${fixedClientX(transformed.x)}px` : this.gapCaretInlinePosition(element))
+    caret.style.setProperty("--gap-caret-block-offset", `${transformed ? 0 : margin}px`)
+    caret.style.setProperty("--gap-caret-block-position", transformed ? `${transformed.y}px` : "")
+    caret.style.setProperty("--gap-caret-transform", transformed?.transform ?? "")
+  }
+
+  #gapCaretParent(element: Element) {
+    let parent = renderedParentElement(element)
+    while(parent && getComputedStyle(parent).display === "contents") parent = renderedParentElement(parent)
+    return parent
+  }
+
+  /** CSS anchors provide viewport-aligned edges. Use the rendered flow's
+   * local axes when a gap lies inside a rotated or skewed container. */
+  transformedGapCaretPosition(element: Element, placement: "before" | "after", margin = 0) {
+    const parent = this.#gapCaretParent(element)
+    if(!(parent instanceof HTMLElement)) return null
+    const transformation = this.editor.features.transformation
+    const matrices = new WeakMap<Element, DOMMatrix>()
+    const box = transformation.orientedBox(parent, matrices)
+    if(!box) {
+      const formula = element.getAttribute("display") === "block" && mathRoot(element) === element
+        ? transformation.orientedBox(element, matrices) : null
+      if(!formula) return null
+      const {x, y} = formula.toClient.transformPoint({x: 0, y: placement === "before" ? 0 : formula.height + margin})
+      return {x, y, transform: formula.styles.transform}
+    }
+    const {corners} = transformation.boxGeometry(element, false, matrices)
+    const edges = corners.map(point => box.toLocal.transformPoint(point).y)
+    const style = getComputedStyle(parent)
+    const left = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0)
+    const top = placement === "before" ? Math.min(...edges) : Math.max(...edges) + margin
+    const {x, y} = box.toClient.transformPoint({x: left, y: top})
+    return {x, y, transform: box.styles.transform}
   }
 
   gapCaretInlinePosition(element: Element) {
-    let parent = renderedParentElement(element)
-    while(parent && getComputedStyle(parent).display === "contents") parent = renderedParentElement(parent)
+    const parent = this.#gapCaretParent(element)
     if(!parent) return `${fixedClientX(element.getBoundingClientRect().left)}px`
     const style = getComputedStyle(parent), rect = parent.getBoundingClientRect()
     const left = rect.left + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0)
@@ -2985,6 +3078,38 @@ export class SelectionFeature extends EditorFeature {
       && getComputedStyle(document.body).getPropertyValue("--ww-float-width")
     const maximum = themedColumn ? style.getPropertyValue("--ww-prose-max").trim() || "45rem" : `${right - left}px`
     return `calc(${fixedClientX(left)}px + max(0px, (${right - left}px - ${maximum}) / 2))`
+  }
+
+  #mathCaretBoundary(selection: Selection) {
+    if(!selection.isCollapsed || !selection.focusNode) return null
+    const inline = inlineMathRoot(selection.focusNode)
+    if(inline && selection.focusNode === inline && inline.childNodes.length
+      && (selection.focusOffset === 0 || selection.focusOffset === inline.childNodes.length)) {
+      return {formula: inline, start: selection.focusOffset === 0, inside: true}
+    }
+    const boundary = $.mathBoundary
+    const formula = boundary && inlineMathRoot(boundary.element)
+    return formula ? {formula, start: boundary!.placement === "before", inside: false} : null
+  }
+
+  refreshMathBoundaryCaret() {
+    if(!hasPresentationState(document.body, "math-boundary-caret")) return
+    const selection = document.getSelection(), caret = this.selectionCaret
+    const boundary = selection && this.#mathCaretBoundary(selection)
+    if(caret && boundary) this.#positionMathBoundaryCaret(caret, boundary)
+  }
+
+  #positionMathBoundaryCaret(caret: HTMLElement, {formula, start, inside}: {formula: Element, start: boolean, inside: boolean}) {
+    const left = getComputedStyle(formula).direction === "rtl" ? !start : start
+    const math = this.editor.features.math
+    const rotated = math.rotatedBoundaryCaret(formula, start, inside, left)
+    const rect = rotated ? null : math.structuralTextRect(formula, start ? 0 : formula.childNodes.length, !inside)
+    caret.style.fontSize = getComputedStyle(inside ? formula : formula.parentElement ?? formula).fontSize
+    caret.style.setProperty("--math-caret-left", rotated ? `${rotated.left}px` : "")
+    caret.style.setProperty("--math-caret-top", rotated ? `${rotated.top}px`
+      : rect ? `calc(anchor(top) + ${rect.top - formula.getBoundingClientRect().top}px)` : "")
+    caret.style.setProperty("--math-caret-height", rotated ? `${rotated.height}px` : rect ? `${rect.height}px` : "")
+    caret.style.setProperty("--math-caret-transform", rotated?.transform ?? "")
   }
 
   /** The elements whose caret color the native caret of the current selection
@@ -3484,7 +3609,7 @@ export class SelectionFeature extends EditorFeature {
       const root = getDocumentRoot()
       const isInRoot = (node: Node | null) => node === root || Boolean(node && root.contains(node))
       if(!sel?.rangeCount || sel.isCollapsed && (!isInRoot(sel.anchorNode) || !isInRoot(sel.focusNode))) {
-        if(!this.editor.features.slides.active) $.selectDocumentStart()
+        if(!this.editor.features.slides.active && !this.editor.features.board.isEmpty) $.selectDocumentStart()
         sel = document.getSelection()
       }
       if(!inDragSelection || $.isEmpty) this.#normalizeNativeSelection()
@@ -3525,11 +3650,12 @@ export class SelectionFeature extends EditorFeature {
     const retainedKind = kind === "text" || kind === "empty" ? kind : kind === "capture" ? "capture" : "node"
     const marker = kind === "text" ? "text-selected" : kind === "empty" ? "empty-selected" : "element-selected"
     const hadPopupBoundaryCaret = hasPresentationState(document.body, "popup-boundary-caret")
+    const hadMathBoundaryCaret = hasPresentationState(document.body, "math-boundary-caret")
     const hadTouchCaret = hasPresentationState(document.body, "touch-caret-visible")
     const retained = presentationElement && this.#selectionMarkers.has(presentationElement)
       && presentationElement.isConnected && hasPresentationState(presentationElement, marker) ? presentationElement : null
     this.#clearSelections(retained, retained ? retainedKind : undefined)
-    if(hadPopupBoundaryCaret && (kind !== "text" || !sel?.isCollapsed)) this.#hideSelectionCaret()
+    if((hadPopupBoundaryCaret || hadMathBoundaryCaret) && (kind !== "text" || !sel?.isCollapsed)) this.#hideSelectionCaret()
     if(hadTouchCaret && (!this.#touchSelection || !sel?.isCollapsed)) this.#hideSelectionCaret()
     this.editor.features.widget.syncLegacyOptions(selectedElement ?? (sel?.rangeCount === 1 ? sel.getRangeAt(0).commonAncestorContainer : null))
     if(sel?.rangeCount && !sel.isCollapsed) {
@@ -3604,30 +3730,14 @@ export class SelectionFeature extends EditorFeature {
     if(!sel?.anchorNode || !sel.focusNode) return
     if((kind === "text" || kind === "element") && !this.editor.features.mark.isSVGTextSelection) this.#showRangeOverlays(sel)
     if(kind === "gap" && !captionPlaceholder) {
-      const children = sel.anchorNode!.childNodes
-      if(children.length) {
-        const i = sel.anchorOffset
-        const before = Array.from(children).slice(0, i).reverse().find((node): node is Element => isElement(node) && !isOutOfFlow(node))
-        const after = Array.from(children).slice(i).find((node): node is Element => isElement(node) && !isOutOfFlow(node))
-        const nestedListAfter = isElement(sel.anchorNode)
-          && sel.anchorNode.matches("li, dt, dd")
-          && isElement(children.item(i))
-          && (children.item(i) as Element).matches("ul, ol, dl, menu")
-        const structuralGap = $.mathBoundary ?? $.listGap ?? $.detailsGap ?? $.dividerGap ?? $.styledParagraphGap ?? $.captionedGap ?? $.blockGap
-        const placement = structuralGap?.placement ?? (!before || nestedListAfter ? "before": "after")
-        const element = structuralGap?.element ?? (placement === "after" ? before : after)
-        if(!element) {
-          return
-        }
+      if(sel.anchorNode?.hasChildNodes()) {
+        const gap = $.gapAnchorAt(sel.anchorNode, sel.anchorOffset)
+        if(!gap) return
+        const {element, placement} = gap
         const gapCaret = this.#showSelectionCaret("gap")
         this.#markSelection(element, `gap-${placement}-selected`)
-        this.#refreshGapCaretInlinePosition()
-        // Include the trailing margin in the insertion position. The gap
-        // marker previews the theme's spacing even on its current last block.
-        gapCaret.style.setProperty("--gap-caret-block-offset", placement === "after"
-          ? `${parseFloat(getComputedStyle(element).marginBottom) || 0}px` : "0px")
-
         setPart(gapCaret, `gap-caret-gap-${placement}-selected`)
+        this.#refreshGapCaretPosition()
         this.#markSelection(document.body, "gap-caret-visible")
         // Chromium paints at the nearest caret position; iPad Safari takes
         // the color from the editable root instead (HTML in designMode).
@@ -3671,7 +3781,8 @@ export class SelectionFeature extends EditorFeature {
     }
     if(kind === "text" && sel.isCollapsed) {
       const popup = this.#popupCaretBoundary(sel)
-      if(hadPopupBoundaryCaret && !popup) this.#hideSelectionCaret()
+      const mathBoundary = !popup && this.#mathCaretBoundary(sel)
+      if(hadPopupBoundaryCaret && !popup || hadMathBoundaryCaret && !mathBoundary) this.#hideSelectionCaret()
       if(popup) {
         const left = getComputedStyle(popup.toggle).direction === "rtl" ? !popup.start : popup.start
         this.#markSelection(popup.wrapper, `popup-caret-${popup.inside ? "inside" : "outside"}-${left ? "left" : "right"}`)
@@ -3688,23 +3799,12 @@ export class SelectionFeature extends EditorFeature {
         }
         caret.style.color = getComputedStyle(popup.inside ? popup.toggle : popup.wrapper.parentElement ?? document.body).color
       }
-      const inside = inlineMathRoot(sel.focusNode)
-      const boundary = $.mathBoundary
-      const outside = boundary && inlineMathRoot(boundary.element)
-      const formula = inside ?? outside
-      const atInnerEdge = inside && sel.focusNode === inside && (sel.focusOffset === 0 || sel.focusOffset === inside.childNodes.length)
-      if(!popup && formula && (atInnerEdge && inside!.childNodes.length > 0 || outside)) {
-        const start = inside ? sel.focusOffset === 0 : boundary!.placement === "before"
+      if(mathBoundary) {
+        const {formula, start, inside} = mathBoundary
         const left = getComputedStyle(formula).direction === "rtl" ? !start : start
         this.#markSelection(formula, `math-caret-${inside ? "inside" : "outside"}-${left ? "left" : "right"}`)
         this.#markSelection(document.body, "math-boundary-caret")
-        const caret = this.#showSelectionCaret("text")
-        caret.style.fontSize = getComputedStyle(inside ?? formula.parentElement ?? formula).fontSize
-        const rect = this.editor.features.math.structuralTextRect(formula, start ? 0 : formula.childNodes.length, !inside)
-        if(rect) {
-          caret.style.setProperty("--math-caret-top", `calc(anchor(top) + ${rect.top - formula.getBoundingClientRect().top}px)`)
-          caret.style.setProperty("--math-caret-height", `${rect.height}px`)
-        }
+        this.#positionMathBoundaryCaret(this.#showSelectionCaret("text"), mathBoundary)
       }
     }
     // Native text carets can disappear after prevented touch gestures or
@@ -3786,12 +3886,17 @@ export class SelectionFeature extends EditorFeature {
       }
       this.#releaseCaptureSelection()
       this.clearSelectedSection()
-      if(ev.key.toLowerCase() === "a" && modifierKeyDown(ev)) {
+      if(ev.key.toLowerCase() === "a" && modifierKeyDown(ev) && !ev.defaultPrevented
+        && !ev.altKey && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault()
-        const flow = editingFlowRoot($.selectedElement ?? $.anchor)
+        const owner = $.selectedElement ?? $.anchor
+        const flow = editingFlowRoot(owner)
         const isolated = this.#isolatingSelectionRoot($.anchor)
+        const {board, canvas} = this.editor.features
         const root = isolated && (popupElementRole(flow) !== "content" || flow.contains(isolated)) ? isolated
-          : popupElementRole(flow) === "content" ? flow : this.editor.features.canvas.editingRoot ?? getDocumentRoot()
+          : popupElementRole(flow) === "content" ? flow
+          : board.active ? board.editingScope(owner) : canvas.editingRoot ?? getDocumentRoot()
+        if(!root) return
         $.selectRange(root, 0, root, root.childNodes.length)
         this.processSelection()
       }

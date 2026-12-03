@@ -1,5 +1,13 @@
 # Layout video source documents
 
+The standalone HTML files in this directory are generated. Edit the four
+templates and `translations.json` in [`source/`](source/), then run
+`npm run generate:layout-examples` from `@webwriter/domeditor`. The source also
+contains the pollination graph and the original embedded base theme. Keeping
+that theme pinned preserves the recordings and the legacy theme-upgrade fixture.
+Run `npm run check:layout-examples` to verify the generated files. The build
+runs the same check.
+
 These documents are opened in the real `DOMEditor`, in its isolated editor
 frame. Each preview records one native sentence edit, then holds the result:
 

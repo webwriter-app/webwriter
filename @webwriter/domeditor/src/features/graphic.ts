@@ -1,9 +1,11 @@
+import {localizeControl, t} from "../site-language"
 import {adjustGraphicPreset, graphicConnectorRole, graphicPresetAngle, graphicPresetHandles, graphicPresetPath, graphicPresetFillRule, isGraphicPresetType, readGraphicPreset, writeGraphicPreset} from "../graphic-shapes"
 import {copyGraphicTextLayoutCache, wrapGraphicShapeLabel} from "../graphic-text-layout"
 import {graphicShapePresets, type GraphicShapePreset} from "../graphic-shape-presets"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {shapeKeyboardInputEvent, type ShapeKeyboardInput} from "../editor-bridge"
 import {$, closestAlignment, fixedClientX, atomicEditingContainer, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, clearEditorMarkerClasses, modifierKeyDown, removeEditorMarker, textOffsetIn, textPointAtOffset} from "../utility"
+import {clipboardText} from "../clipboard"
 import {isEmptyMedia} from "../media"
 import {stripActiveContent} from "../active-content"
 import {isAuthoredMutation} from "../editor-artifacts"
@@ -26,6 +28,8 @@ import {
   graphicContainerForNode,
   graphicShapeForNode,
   graphicShapeGeometry,
+  graphicShapeBounds,
+  graphicPolygonPoints as parsePoints,
   graphicShapeOptions,
   graphicShapeRoots,
   graphicShapeType,
@@ -315,23 +319,6 @@ const strokePath = (points: Point[]) => {
   return `${path} L ${pair(points.at(-1)!)}`
 }
 
-const strokeBounds = (points: Point[]) => {
-  const extrema = [points[0], points.at(-1)!]
-  for(let index = 1; index + 1 < points.length; index += 2) {
-    const start = points[index - 1], control = points[index], end = points[index + 1]
-    extrema.push(end)
-    for(const axis of ["x", "y"] as const) {
-      const denominator = start[axis] - 2 * control[axis] + end[axis]
-      const t = denominator ? (start[axis] - control[axis]) / denominator : 0
-      if(t > 0 && t < 1) extrema.push({
-        x: (1 - t) ** 2 * start.x + 2 * (1 - t) * t * control.x + t ** 2 * end.x,
-        y: (1 - t) ** 2 * start.y + 2 * (1 - t) * t * control.y + t ** 2 * end.y,
-      })
-    }
-  }
-  return boundsForPoints(extrema)
-}
-
 const pair = (point: Point) => `${cleanNumber(point.x)} ${cleanNumber(point.y)}`
 const editablePath = (points: Point[], kind: "lines" | "curves", closed = false) => {
   let path = `M ${pair(points[0])}`
@@ -340,27 +327,6 @@ const editablePath = (points: Point[], kind: "lines" | "curves", closed = false)
     path += ` C ${pair(points[index])} ${pair(points[index + 1])} ${pair(points[index + 2])}`
   }
   return path + (closed ? " Z" : "")
-}
-
-const cubicBounds = (points: Point[]) => {
-  const extrema = [points[0]]
-  for(let index = 1; index + 2 < points.length; index += 3) {
-    const [start, a, b, end] = points.slice(index - 1, index + 3)
-    extrema.push(end)
-    for(const axis of ["x", "y"] as const) {
-      const qa = -start[axis] + 3 * a[axis] - 3 * b[axis] + end[axis]
-      const qb = 2 * (start[axis] - 2 * a[axis] + b[axis])
-      const qc = a[axis] - start[axis]
-      const discriminant = qb * qb - 4 * qa * qc
-      const roots = Math.abs(qa) < 1e-10 ? Math.abs(qb) < 1e-10 ? [] : [-qc / qb]
-        : discriminant < 0 ? [] : [(-qb + Math.sqrt(discriminant)) / (2 * qa), (-qb - Math.sqrt(discriminant)) / (2 * qa)]
-      roots.filter(t => t > 0 && t < 1).forEach(t => extrema.push({
-        x: (1 - t) ** 3 * start.x + 3 * (1 - t) ** 2 * t * a.x + 3 * (1 - t) * t ** 2 * b.x + t ** 3 * end.x,
-        y: (1 - t) ** 3 * start.y + 3 * (1 - t) ** 2 * t * a.y + 3 * (1 - t) * t ** 2 * b.y + t ** 3 * end.y,
-      }))
-    }
-  }
-  return boundsForPoints(extrema)
 }
 
 /** Move an anchor together with its tangents. Smooth tangents stay linked;
@@ -429,17 +395,6 @@ const attributeNumber = (element: Element, name: string, fallback = 0) => {
   return Number.isFinite(value) ? value : fallback
 }
 
-const parsePoints = (element: Element) => {
-  const values = element.getAttribute("points")?.match(new RegExp(numberPattern, "g"))?.map(Number) ?? []
-  const points: Array<{x: number, y: number}> = []
-  for(let index = 0; index + 1 < values.length; index += 2) {
-    if(Number.isFinite(values[index]) && Number.isFinite(values[index + 1])) {
-      points.push({x: values[index], y: values[index + 1]})
-    }
-  }
-  return points
-}
-
 const setPoints = (element: Element, points: Array<{x: number, y: number}>) => {
   element.setAttribute("points", points.map(point => `${cleanNumber(point.x)},${cleanNumber(point.y)}`).join(" "))
 }
@@ -461,53 +416,8 @@ const starInnerRadius = (points: Point[]) => {
   return Math.hypot((points[1].x - center.x) / rx, (points[1].y - center.y) / ry) * 100
 }
 
-const shapeBounds = (shape: Element): Bounds => {
-  const geometry = shapeGeometry(shape)
-  const preset = readGraphicPreset(geometry)
-  if(preset) {
-    try {
-      const {x, y, width, height} = geometry.getBBox()
-      if([x, y, width, height].every(Number.isFinite) && width >= 0 && height >= 0 && (width || height)) return {x, y, width, height}
-    }
-    catch { /* Detached SVGs and DOM shims may not expose native geometry. */ }
-    return preset.bounds
-  }
-  switch(graphicShapeType(shape)) {
-    case "image":
-    case "rectangle": return {
-      x: attributeNumber(geometry, "x"),
-      y: attributeNumber(geometry, "y"),
-      width: Math.max(0, attributeNumber(geometry, "width")),
-      height: Math.max(0, attributeNumber(geometry, "height")),
-    }
-    case "ellipse": {
-      const circle = geometry.localName === "circle"
-      const cx = attributeNumber(geometry, "cx")
-      const cy = attributeNumber(geometry, "cy")
-      const rx = Math.max(0, attributeNumber(geometry, circle ? "r" : "rx"))
-      const ry = Math.max(0, attributeNumber(geometry, circle ? "r" : "ry", rx))
-      return {x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2}
-    }
-    case "line": return boundsForPoints([
-      {x: attributeNumber(geometry, "x1"), y: attributeNumber(geometry, "y1")},
-      {x: attributeNumber(geometry, "x2"), y: attributeNumber(geometry, "y2")},
-    ])
-    case "connector": {
-      const path = graphicPathGeometry(geometry)
-      return path?.kind === "curves" ? cubicBounds(path.points) : boundsForPoints(path?.points ?? parsePoints(geometry))
-    }
-    case "freehand": return strokeBounds(graphicStrokePoints(geometry)!)
-    case "polyline": return boundsForPoints(graphicPathGeometry(geometry)!.points)
-    case "bezier": return cubicBounds(graphicPathGeometry(geometry)!.points)
-    case "triangle":
-    case "diamond":
-    case "hexagon":
-    case "star":
-    case "arrow":
-    case "polygon": return boundsForPoints(parsePoints(geometry))
-    default: return {x: 0, y: 0, width: 0, height: 0}
-  }
-}
+const shapeBounds = (shape: Element): Bounds =>
+  graphicShapeBounds(shape) ?? {x: 0, y: 0, width: 0, height: 0}
 
 const rotationOf = (shape: Element) => {
   const rotation = Number.parseFloat(shape.getAttribute("transform")?.match(rotatePattern)?.[1] ?? "0")
@@ -528,17 +438,6 @@ const unionBounds = (bounds: Bounds[]) => {
   const right = Math.max(...bounds.map(current => current.x + current.width))
   const bottom = Math.max(...bounds.map(current => current.y + current.height))
   return {x, y, width: right - x, height: bottom - y}
-}
-
-const rotatedBounds = (bounds: Bounds, rotation: number) => {
-  if(!rotation) return {...bounds}
-  const center = {x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2}
-  return boundsForPoints([
-    {x: bounds.x, y: bounds.y},
-    {x: bounds.x + bounds.width, y: bounds.y},
-    {x: bounds.x + bounds.width, y: bounds.y + bounds.height},
-    {x: bounds.x, y: bounds.y + bounds.height},
-  ].map(point => rotateAround(point, center, rotation)))
 }
 
 const connectorMarkerUses = (graphic: SVGSVGElement, marker: Element) => {
@@ -1015,7 +914,7 @@ export class GraphicFeature extends EditorFeature {
     setGraphicShapePreview: ({shape, paint, code, key}: {type: "setGraphicShapePreview", shape: GraphicShapeType | null, paint?: GraphicShapePaint, code?: string, key?: string}) => {
       this.#clearShapePreview()
       const graphic = this.#capturedGraphic()
-      if(!shape || !isGraphicShapeType(shape) || !graphic || !this.#canInsertText(graphic)
+      if(!shape || !isGraphicShapeType(shape) || !graphic || !this.#canEditGraphic(graphic)
         || this.#drawGraphic || this.editor.features.mark.isSVGTextSelection) return
       this.#shapePreview = {graphic, shape, paint, code, key}
       this.#updateShapePreview()
@@ -1023,7 +922,7 @@ export class GraphicFeature extends EditorFeature {
     setGraphicMode: ({mode, paint}: {type: "setGraphicMode", mode: GraphicMode, paint?: GraphicShapePaint}) => {
       if(!["select", "draw", "lines", "curves"].includes(mode) || !this.isEnabled || this.editor.isEditingLocked) return
       const graphic = this.#capturedGraphic()
-      if(!graphic || !this.#canInsertText(graphic)) return
+      if(!graphic || !this.#canEditGraphic(graphic)) return
       this.#cancelPointer()
       this.#clearShapePreview()
       this.#closeLabelEditor(true)
@@ -1064,7 +963,7 @@ export class GraphicFeature extends EditorFeature {
           if(cancelled || !file) return
           if(!/\.svg$/i.test(file.name)) throw new TypeError("Choose an SVG file")
           const source = await file.text()
-          if(cancelled || !this.isEnabled || this.editor.isEditingLocked || target && !this.#canInsertText(target)) return
+          if(cancelled || !this.isEnabled || this.editor.isEditingLocked || target && !this.#canEditGraphic(target)) return
           const parsed = new DOMParser().parseFromString(source, "image/svg+xml")
           const root = parsed.documentElement
           if(parsed.querySelector("parsererror") || root.localName !== "svg" || root.namespaceURI !== SVG_NAMESPACE) {
@@ -1183,6 +1082,13 @@ export class GraphicFeature extends EditorFeature {
       if(!isGraphicArrangeOperation(operation)) return
       this.#arrange(operation)
     },
+    deleteGraphicShapes: (_: {type: "deleteGraphicShapes"}) => {
+      const graphic = this.#capturedGraphic()
+      const shapes = this.selectedShapes
+      if(!graphic || !this.#canDeleteSelection(graphic, shapes)) return false
+      this.#deleteShapes(graphic, shapes)
+      return true
+    },
     manageGraphicLayer: ({operation, index}: {
       type: "manageGraphicLayer"
       operation: GraphicLayerOperation
@@ -1252,6 +1158,7 @@ export class GraphicFeature extends EditorFeature {
       ...(graphic.hasAttribute("aria-label") ? {alternativeText: graphic.getAttribute("aria-label") ?? ""} : {}),
       mode: this.#drawGraphic === graphic ? this.#drawMode : "select",
       selectionCount: shapes.length,
+      ...(capture && this.#canDeleteSelection(capture, shapes) ? {canDeleteSelection: true} : {}),
       options: {...this.#options},
       ...(layers.length ? {layers} : {}),
       ...(viewportChanged ? {viewport: {zoom: Math.round(viewport.scale * 100)}} : {}),
@@ -1263,7 +1170,7 @@ export class GraphicFeature extends EditorFeature {
 
   /** Finish insertion with the canvas captured and its initial shape selected. */
   captureInsertedGraphic(graphic: SVGSVGElement) {
-    if(!this.#canInsertText(graphic)) return
+    if(!this.#canEditGraphic(graphic)) return
     this.#cancelPointer()
     this.#clearShapeSelection()
     this.editor.features.selection.captureElement(graphic)
@@ -1307,7 +1214,7 @@ export class GraphicFeature extends EditorFeature {
 
   #shapePreviewPoint() {
     const preview = this.#shapePreview, pointer = this.#insertionPointer
-    if(!preview || !pointer || preview.graphic !== this.#capturedGraphic() || !this.#canInsertText(preview.graphic)
+    if(!preview || !pointer || preview.graphic !== this.#capturedGraphic() || !this.#canEditGraphic(preview.graphic)
       || this.#drawGraphic || this.editor.features.mark.isSVGTextSelection) return null
     const graphic = preview.graphic, box = graphicViewBox(graphic)
     const local = applyInverseMatrix(this.#baseScreenMatrix(graphic), pointer)
@@ -1319,7 +1226,7 @@ export class GraphicFeature extends EditorFeature {
   #updateShapePreview() {
     const preview = this.#shapePreview
     if(!preview) return
-    if(preview.graphic !== this.#capturedGraphic() || !this.#canInsertText(preview.graphic)
+    if(preview.graphic !== this.#capturedGraphic() || !this.#canEditGraphic(preview.graphic)
       || this.#drawGraphic || this.editor.features.mark.isSVGTextSelection) { this.#clearShapePreview(); return }
     const point = this.#shapePreviewPoint()
     if(!point) { preview.root?.setAttribute("display", "none"); return }
@@ -1389,16 +1296,16 @@ export class GraphicFeature extends EditorFeature {
   get textInsertionGraphic() {
     const selected = $.selectedElement
     const graphic = this.#activeGraphic() ?? (selected?.localName === "svg" && selected.namespaceURI === SVG_NAMESPACE ? selected as SVGSVGElement : null)
-    return graphic && this.#canInsertText(graphic) ? graphic : null
+    return graphic && this.#canEditGraphic(graphic) ? graphic : null
   }
 
-  #canInsertText(graphic: SVGSVGElement) {
+  #canEditGraphic(graphic: SVGSVGElement) {
     return this.isEnabled && !this.editor.isEditingLocked && graphic.isConnected
       && getDocumentRoot().contains(graphic) && !atomicEditingContainer(graphic.parentElement, this.editor.schema)
   }
 
   #insertText(graphic: SVGSVGElement, value: string, point?: Point) {
-    if(!value || !this.#canInsertText(graphic)) return false
+    if(!value || !this.#canEditGraphic(graphic)) return false
     this.#closeLabelEditor(true, false)
     this.editor.doc.stopCapturing()
     this.editor.features.selection.captureElement(graphic)
@@ -1410,7 +1317,7 @@ export class GraphicFeature extends EditorFeature {
   #shapeClipboardHTML(copyId = crypto.randomUUID()) {
     const graphic = this.#capturedGraphic()
     const selected = new Set(this.selectedShapes)
-    if(!graphic || !this.#canInsertText(graphic) || this.textEditingRange || !selected.size) return null
+    if(!graphic || !this.#canEditGraphic(graphic) || this.textEditingRange || !selected.size) return null
     const svg = document.createElementNS(SVG_NAMESPACE, "svg")
     svg.setAttribute("data-webwriter-shapes", "1")
     svg.setAttribute("data-webwriter-copy", copyId)
@@ -1441,6 +1348,12 @@ export class GraphicFeature extends EditorFeature {
     return true
   }
 
+  #canDeleteSelection(graphic: SVGSVGElement, shapes: SVGGraphicsElement[]) {
+    return shapes.length > 0 && !this.#labelEditor && this.#drawGraphic !== graphic && this.#canEditGraphic(graphic)
+      && this.editor.features.slides.allowsSelection() && this.editor.features.board.allowsSelection()
+      && shapes.every(shape => !this.#isLocked(shape) && this.editor.allows("delete", shape))
+  }
+
   #deleteShapes(graphic: SVGSVGElement, shapes: SVGGraphicsElement[]) {
     const connectors = new Set(this.#captureAttachedConnectors(graphic, shapes).map(item => item.source))
     this.editor.doc.stopCapturing()
@@ -1453,7 +1366,7 @@ export class GraphicFeature extends EditorFeature {
   }
 
   #pasteShapes(graphic: SVGSVGElement, html: string) {
-    if(!html || !this.#canInsertText(graphic)) return false
+    if(!html || !this.#canEditGraphic(graphic)) return false
     const {fragment} = this.editor.parseHTMLFragment(html, true, false)
     const svg = fragment.firstElementChild
     if(fragment.children.length !== 1 || svg?.namespaceURI !== SVG_NAMESPACE || svg.localName !== "svg"
@@ -1489,16 +1402,25 @@ export class GraphicFeature extends EditorFeature {
     const graphic = this.textInsertionGraphic
     const label = this.#labelEditor
     if(!graphic || !navigator.clipboard?.read) return false
+    const range = label ? this.textEditingRange : null
+    if(label && !range) return false
+    const startNode = range?.startContainer, startOffset = range?.startOffset
+    const endNode = range?.endContainer, endOffset = range?.endOffset
+    const selectedText = range?.toString()
+    const stillCurrent = () => {
+      if(graphic !== this.textInsertionGraphic || label !== this.#labelEditor) return false
+      if(!label) return true
+      const current = this.textEditingRange
+      return Boolean(current && current.startContainer === startNode && current.startOffset === startOffset
+        && current.endContainer === endNode && current.endOffset === endOffset && current.toString() === selectedText)
+    }
     const items = await navigator.clipboard.read()
-    const htmlItem = items.find(item => item.types.includes("text/html"))
-    const html = htmlItem ? await (await htmlItem.getType("text/html")).text() : ""
-    if(graphic !== this.textInsertionGraphic || label !== this.#labelEditor) return false
+    const html = await clipboardText(items, "text/html") ?? ""
+    if(!stillCurrent()) return false
     if(!label && this.#pasteShapes(graphic, html)) return true
-    const item = items.find(item => item.types.includes("text/plain"))
-    const value = item ? await (await item.getType("text/plain")).text() : ""
-    if(graphic !== this.textInsertionGraphic || label !== this.#labelEditor || !value) return false
+    const value = await clipboardText(items, "text/plain")
+    if(!value || !stillCurrent()) return false
     if(label) {
-      if(!this.textEditingRange) return false
       this.editor.features.mark.handleSVGTextInput(new InputEvent("beforeinput", {inputType: "insertFromPaste", data: value, cancelable: true}))
       this.#positionLabelEditor()
       return true
@@ -1526,7 +1448,7 @@ export class GraphicFeature extends EditorFeature {
 
   #shapeDropGraphic(event: DragEvent) {
     const graphic = this.#capturedGraphic()
-    if(!graphic || !this.#canInsertText(graphic) || this.#imageDropGraphic(event) !== graphic) return null
+    if(!graphic || !this.#canEditGraphic(graphic) || this.#imageDropGraphic(event) !== graphic) return null
     // Ignore native pan/zoom when testing the canvas viewport. Visible overflow
     // from a shape remains outside the drop area even if it is hit-testable.
     const point = applyInverseMatrix(this.#baseScreenMatrix(graphic), {x:event.clientX,y:event.clientY})
@@ -2270,7 +2192,7 @@ export class GraphicFeature extends EditorFeature {
     // text/IME events; selection and formatting live in the authored text.
     const element = document.createElement("textarea")
     element.classList.add("◆graphic-label-input")
-    element.setAttribute("aria-label", "Edit shape text")
+    localizeControl(element, () => element.setAttribute("aria-label", t("Edit shape text")))
     element.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"
     const caret = document.createElement("div")
     caret.setAttribute("part", "graphic-text-caret")
@@ -2646,7 +2568,7 @@ export class GraphicFeature extends EditorFeature {
       && event.target instanceof Node && graphicContainerForNode(event.target) === drawing) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      if(this.#canInsertText(drawing) && this.#capturedGraphic() === drawing) {
+      if(this.#canEditGraphic(drawing) && this.#capturedGraphic() === drawing) {
         if(this.#drawMode === "draw") this.#startStroke(drawing, event)
         else this.#addPathNode(drawing, event)
       }
@@ -2989,7 +2911,7 @@ export class GraphicFeature extends EditorFeature {
     setPresentationState(graphic, "graphic-drawing")
     setPresentationState(document.body, "graphic-drawing")
     this.#drawObserver = new MutationObserver(() => {
-      if(this.#drawGraphic === graphic && (this.#capturedGraphic() !== graphic || !this.#canInsertText(graphic))) {
+      if(this.#drawGraphic === graphic && (this.#capturedGraphic() !== graphic || !this.#canEditGraphic(graphic))) {
         this.#cancelStroke()
         this.#setDrawGraphic(null)
         this.#refresh()
@@ -3111,7 +3033,7 @@ export class GraphicFeature extends EditorFeature {
   #movePath(event: PointerEvent) {
     const path = this.#path
     if(!path) return
-    if(this.#drawGraphic !== path.graphic || this.#capturedGraphic() !== path.graphic || !this.#canInsertText(path.graphic)) { this.#cancelPath(); return }
+    if(this.#drawGraphic !== path.graphic || this.#capturedGraphic() !== path.graphic || !this.#canEditGraphic(path.graphic)) { this.#cancelPath(); return }
     if(path.drag && path.drag.pointerId !== event.pointerId || event.isPrimary === false) return
     if(!path.drag && (!(event.target instanceof Node) || graphicContainerForNode(event.target) !== path.graphic)) return
     event.preventDefault()
@@ -3208,7 +3130,7 @@ export class GraphicFeature extends EditorFeature {
     path.setAttribute("d", editablePath(this.#pathPoints(draft, closed), draft.mode, closed))
     path.setAttribute("fill", closed ? this.#drawPaint.fill ?? defaultGraphicShapePaint.fill : "none")
     this.#cancelPath()
-    if(this.#drawGraphic !== draft.graphic || this.#capturedGraphic() !== draft.graphic || !this.#canInsertText(draft.graphic)) return
+    if(this.#drawGraphic !== draft.graphic || this.#capturedGraphic() !== draft.graphic || !this.#canEditGraphic(draft.graphic)) return
     const end = this.editor.doc.beginUndoGroup()
     try { draft.graphic.append(path) }
     finally { end() }
@@ -3228,7 +3150,7 @@ export class GraphicFeature extends EditorFeature {
 
   #strokeIsCurrent(stroke: StrokeInteraction) {
     return this.#drawGraphic === stroke.graphic && this.#capturedGraphic() === stroke.graphic
-      && this.#canInsertText(stroke.graphic)
+      && this.#canEditGraphic(stroke.graphic)
   }
 
   #moveStroke(event: PointerEvent) {
@@ -4755,7 +4677,7 @@ export class GraphicFeature extends EditorFeature {
   #refresh() {
     if(!this.isEnabled) return
     this.#updateShapePreview()
-    if(this.#drawGraphic && (this.#capturedGraphic() !== this.#drawGraphic || !this.#canInsertText(this.#drawGraphic))) {
+    if(this.#drawGraphic && (this.#capturedGraphic() !== this.#drawGraphic || !this.#canEditGraphic(this.#drawGraphic))) {
       this.#cancelStroke()
       this.#setDrawGraphic(null)
     }

@@ -1,6 +1,7 @@
 import * as Y from "yjs"
 import type {LiveSession, LiveSessionFeedback, LiveSessionLearner, LiveSessionStep} from "./live-session"
 import {captureLiveSessionReplay, type LiveSessionReplay} from "./live-session-replay"
+import {openIndexedDatabase, recoveryTransaction as transaction, transactionDone} from "./indexed-db"
 
 const databaseName = "webwriter-live-recovery"
 const sessionsStore = "sessions", batchesStore = "batches"
@@ -11,36 +12,21 @@ export type RecoveredSession = {id: string, title: string, startedAt: number, up
 type RecoveryBatch = {id: string, sequence: number, update: Uint8Array, feedback: LiveSessionFeedback[]}
 
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if(!globalThis.indexedDB) { reject(new Error("Local recovery storage is unavailable")); return }
-    const request = indexedDB.open(databaseName, 1)
-    let settled = false
-    request.onupgradeneeded = () => {
-      const db = request.result
-      if(!db.objectStoreNames.contains(sessionsStore)) db.createObjectStore(sessionsStore, {keyPath: "id"})
-      if(!db.objectStoreNames.contains(batchesStore)) {
-        const batches = db.createObjectStore(batchesStore, {keyPath: ["id", "sequence"]})
-        batches.createIndex("session", "id")
-      }
+  return openIndexedDatabase(globalThis.indexedDB, databaseName, 1, request => {
+    const db = request.result
+    if(!db.objectStoreNames.contains(sessionsStore)) db.createObjectStore(sessionsStore, {keyPath: "id"})
+    if(!db.objectStoreNames.contains(batchesStore)) {
+      const batches = db.createObjectStore(batchesStore, {keyPath: ["id", "sequence"]})
+      batches.createIndex("session", "id")
     }
-    request.onsuccess = () => { if(settled) request.result.close(); else { settled = true; resolve(request.result) } }
-    request.onerror = () => { if(!settled) { settled = true; reject(request.error ?? new Error("Could not open local recovery storage")) } }
-    request.onblocked = () => { if(!settled) { settled = true; reject(new Error("Local recovery storage is blocked")) } }
+  }, {
+    unavailable: "Local recovery storage is unavailable",
+    open: "Could not open local recovery storage",
+    blocked: "Local recovery storage is blocked",
   })
 }
 
-function transaction(db: IDBDatabase, stores: string[], mode: IDBTransactionMode) {
-  if(mode === "readonly") return db.transaction(stores, mode)
-  try { return db.transaction(stores, mode, {durability: "strict"}) }
-  catch { return db.transaction(stores, mode) }
-}
-
-function done(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve()
-    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error("Could not write local recovery data"))
-  })
-}
+const done = (tx: IDBTransaction) => transactionDone(tx, "Could not write local recovery data")
 
 /** Journal accepted Yjs updates and private feedback in atomic local batches. */
 export class LiveSessionRecovery {

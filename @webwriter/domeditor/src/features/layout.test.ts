@@ -16,7 +16,7 @@ beforeEach(() => {
   floatStylesheet.textContent = ".ww-float-left { float: left !important } .ww-float-right { float: right !important } .ww-float-none { float: none !important }"
   document.head.append(floatStylesheet)
   editor = new DOMEditor()
-  document.body.innerHTML = '<section lang="de"><p style="color:red">Text</p><!--keep--><custom-card data-authored="yes"></custom-card></section>'
+  document.body.innerHTML = '<blockquote lang="de"><p style="color:red">Text</p><!--keep--><custom-card data-authored="yes"></custom-card></blockquote>'
 })
 afterEach(() => { editor.destroy(); floatStylesheet.remove(); vi.restoreAllMocks() })
 
@@ -89,6 +89,7 @@ describe("table layout from cell selections", () => {
 
 it("sets full width on eligible main-flow blocks and preserves authored content", () => {
   const target = document.querySelector<HTMLElement>("custom-card")!
+  document.body.append(target)
   target.style.cssText = "display:block;max-width:200px;color:red"
   target.innerHTML = '<span>Keep</span><!--keep-->'
   editor.doc.syncFromDOM(); editor.doc.stopCapturing()
@@ -110,17 +111,16 @@ it("sets full width on eligible main-flow blocks and preserves authored content"
 })
 
 it("does not apply full width inside arbitrary containers", () => {
-  document.body.innerHTML = '<div><p>Nested</p></div>'
+  document.body.innerHTML = '<blockquote><p>Nested</p></blockquote>'
   const target = document.querySelector("p")!
   editor.features.selection.captureElement(target)
   expect(editor.features.layout.actions.setFullWidth({type: "setFullWidth", enabled: true})).toBe(false)
   expect(target.classList.contains("ww-full-width")).toBe(false)
 })
 
-it("rejects wide placement when the containing section clips its content", () => {
-  const section = document.querySelector("section")!
-  section.style.overflow = "hidden"
-  const target = section.querySelector("p")!
+it("rejects wide placement when the document viewport clips its content", () => {
+  document.body.innerHTML = '<main role="document" style="overflow:hidden"><p>Target</p></main>'
+  const target = document.querySelector("p")!
   editor.features.selection.captureElement(target)
   expect(editor.features.layout.actions.setFullWidth({type: "setFullWidth", enabled: true})).toBe(false)
   expect(target.classList.contains("ww-full-width")).toBe(false)
@@ -136,17 +136,17 @@ it("allows widening a widget containing local floats without changing its conten
 })
 
 it("ignores local external floats when widening inside a native flow-root wrapper", () => {
-  document.body.innerHTML = '<section style="display:flow-root"><p>Target</p></section><custom-card><aside style="float:right">Local</aside></custom-card>'
+  document.body.innerHTML = '<section role="document" style="display:flow-root"><p>Target</p></section><custom-card><aside style="float:right">Local</aside></custom-card>'
   const target = document.querySelector("p")!
   expect(editor.features.layout.canSetFullWidth(target)).toBe(true)
-  const external = document.createElement("aside")
+  const external = document.createElement("blockquote")
   external.style.float = "right"
   document.body.append(external)
   expect(editor.features.layout.canSetFullWidth(target)).toBe(false)
 })
 
 it("does not widen a native wrapper around a document lane", () => {
-  document.body.innerHTML = '<main><aside style="float:right">Lane</aside><p>Text</p></main>'
+  document.body.innerHTML = '<main role="document"><blockquote style="float:right">Lane</blockquote><p>Text</p></main>'
   expect(editor.features.layout.canSetFullWidth(document.querySelector("main")!)).toBe(false)
 })
 
@@ -192,8 +192,8 @@ it("measures a floated widget host while ignoring its larger opposite-side inter
 })
 
 it.each(["main", "article", "section"])("measures document floats directly inside native %s wrappers", tag => {
-  document.body.innerHTML = `<${tag}><aside style="float:left;width:180px">Lane</aside><section><aside style="float:right;width:900px">Local</aside></section></${tag}>`
-  const [lane, local] = Array.from(document.querySelectorAll<HTMLElement>("aside"))
+  document.body.innerHTML = `<${tag} role="document"><p style="float:left;width:180px">Lane</p><blockquote><p style="float:right;width:900px">Local</p></blockquote></${tag}>`
+  const [lane, local] = Array.from(document.querySelectorAll("p"))
   vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1800)
   vi.spyOn(lane, "getBoundingClientRect").mockReturnValue({width: 180} as DOMRect)
   vi.spyOn(local, "getBoundingClientRect").mockReturnValue({width: 900} as DOMRect)
@@ -221,8 +221,8 @@ it("keeps customized built-in wrapper contents local while allowing the host in 
 })
 
 it("tracks direct explicit size changes and clears derived widths with the column", async () => {
-  document.body.innerHTML = '<aside class="ww-float-right">First</aside><aside class="ww-float-right">Second</aside><p>Text</p>'
-  const [first, second] = Array.from(document.body.querySelectorAll("aside"))
+  document.body.innerHTML = '<blockquote class="ww-float-right">First</blockquote><blockquote class="ww-float-right">Second</blockquote><p>Text</p>'
+  const [first, second] = Array.from(document.body.querySelectorAll("blockquote"))
   vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1800)
   const measuredWidth = (element: HTMLElement) => Number.parseFloat(element.style.getPropertyValue("--ww-float-size")) || 720
   vi.spyOn(first, "getBoundingClientRect").mockImplementation(() => ({width: measuredWidth(first)} as DOMRect))
@@ -252,8 +252,8 @@ it("tracks direct explicit size changes and clears derived widths with the colum
 })
 
 it("tracks each side's width independently and clears only the removed lane", () => {
-  document.body.innerHTML = '<aside class="ww-float-left" style="width: 150px"></aside><aside class="ww-float-right" style="width: 350px"></aside><p>Text</p>'
-  const [left, right] = Array.from(document.body.querySelectorAll("aside"))
+  document.body.innerHTML = '<blockquote class="ww-float-left" style="width: 150px"></blockquote><blockquote class="ww-float-right" style="width: 350px"></blockquote><p>Text</p>'
+  const [left, right] = Array.from(document.body.querySelectorAll("blockquote"))
   vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1800)
   vi.spyOn(left, "getBoundingClientRect").mockReturnValue({width: 150} as DOMRect)
   vi.spyOn(right, "getBoundingClientRect").mockReturnValue({width: 350} as DOMRect)
@@ -272,7 +272,7 @@ it("tracks each side's width independently and clears only the removed lane", ()
 })
 
 it("keeps one authored sticky float in the column and preserves it through undo", () => {
-  document.body.innerHTML = '<aside class="ww-float-left">First</aside><aside class="ww-float-left">Second</aside><aside class="ww-float-right">Right</aside>'
+  document.body.innerHTML = '<blockquote class="ww-float-left">First</blockquote><blockquote class="ww-float-left">Second</blockquote><blockquote class="ww-float-right">Right</blockquote>'
   const [first, second, right] = Array.from(document.body.children)
   editor.doc.syncFromDOM(); editor.doc.stopCapturing()
   for(const element of [first, right, second]) {
@@ -295,7 +295,7 @@ it("keeps one authored sticky float in the column and preserves it through undo"
 })
 
 it("changes only the selected float and preserves the other column through undo", () => {
-  document.body.innerHTML = '<aside class="ww-float-left ww-float-sticky" style="width: 120px">First<!--keep--></aside><custom-card style="float:right;width:80px;color:red">Second</custom-card><p>Target</p>'
+  document.body.innerHTML = '<blockquote class="ww-float-left ww-float-sticky" style="width: 120px">First<!--keep--></blockquote><custom-card style="float:right;width:80px;color:red">Second</custom-card><p>Target</p>'
   const [first, second, target] = Array.from(document.body.children) as HTMLElement[]
   editor.doc.syncFromDOM(); editor.doc.stopCapturing()
   editor.features.selection.captureElement(target)
@@ -318,22 +318,22 @@ it("changes only the selected float and preserves the other column through undo"
 })
 
 it("pins an existing inline float and clears the pin when its float is removed", () => {
-  document.body.innerHTML = '<aside style="float:left" data-authored="keep"><custom-card></custom-card></aside><p>Text</p>'
-  const aside = document.querySelector("aside")!
-  editor.features.selection.captureElement(aside)
+  document.body.innerHTML = '<blockquote style="float:left" data-authored="keep"><custom-card></custom-card></blockquote><p>Text</p>'
+  const quote = document.querySelector("blockquote")!
+  editor.features.selection.captureElement(quote)
   expect(editor.features.layout.actions.setFloatSticky({type: "setFloatSticky", enabled: true})).toBe(true)
-  expect(aside.classList.contains("ww-float-left")).toBe(true)
-  expect(aside.classList.contains("ww-float-sticky")).toBe(true)
-  expect(aside.getAttribute("data-authored")).toBe("keep")
-  expect(aside.querySelector("custom-card")).not.toBeNull()
+  expect(quote.classList.contains("ww-float-left")).toBe(true)
+  expect(quote.classList.contains("ww-float-sticky")).toBe(true)
+  expect(quote.getAttribute("data-authored")).toBe("keep")
+  expect(quote.querySelector("custom-card")).not.toBeNull()
   expect(setFloat("none")).toBe(true)
-  expect(aside.classList.contains("ww-float-sticky")).toBe(false)
+  expect(quote.classList.contains("ww-float-sticky")).toBe(false)
 })
 
 describe.each(["canvas", "slides"] as const)("%s stacking placement", mode => {
   function seed() {
     document.body.className = `ww-${mode}`
-    const content = '<!--before--><p style="position:absolute; z-index:1">First</p><custom-card style="position:absolute; z-index:2"><p style="z-index:99">Inside</p><!--keep--></custom-card><svg xmlns="http://www.w3.org/2000/svg" style="position:absolute; z-index:3"><circle r="5" /></svg><section style="position:absolute; z-index:4">Fourth</section><p style="position:absolute; z-index:5">Last</p><style>.authored {color:red}</style><template><p>Template</p></template>'
+    const content = '<!--before--><p style="position:absolute; z-index:1">First</p><custom-card style="position:absolute; z-index:2"><p style="z-index:99">Inside</p><!--keep--></custom-card><svg xmlns="http://www.w3.org/2000/svg" style="position:absolute; z-index:3"><circle r="5" /></svg><blockquote style="position:absolute; z-index:4">Fourth</blockquote><p style="position:absolute; z-index:5">Last</p><style>.authored {color:red}</style><template><p>Template</p></template>'
     document.body.innerHTML = mode === "canvas" ? content : `<div class="ww-slides-viewport"><section class="ww-slide">${content}<nav class="ww-slide-directions">Directions</nav></section><section class="ww-slide"><p style="z-index:80">Other slide</p></section></div><nav class="ww-slides-navigation">Navigation</nav>`
     const root = mode === "canvas" ? document.body : document.querySelector<HTMLElement>(".ww-slide")!
     const items = Array.from(root.children).filter((item): item is HTMLElement | SVGSVGElement => !item.matches("style,template,nav"))
@@ -627,8 +627,8 @@ describe("document floats", () => {
   })
 
   it("adds a paragraph when floating the sole top-level container and preserves the inner caret", () => {
-    document.body.innerHTML = '<section><p>text</p></section>'
-    const container = document.querySelector("section")!, text = container.querySelector("p")!.firstChild!
+    document.body.innerHTML = '<blockquote><p>text</p></blockquote>'
+    const container = document.querySelector("blockquote")!, text = container.querySelector("p")!.firstChild!
     $.move(text, 2)
     expect(editor.features.layout.actions.setFloat({type: "setFloat", side: "far-left", topLevel: true})).toBe(true)
     expect(container.classList.contains("ww-float-left")).toBe(true)
@@ -676,15 +676,15 @@ describe("document floats", () => {
   })
 
   it("does not add a paragraph outside a sole nested float", () => {
-    document.body.innerHTML = "<section><p>Text</p></section>"
+    document.body.innerHTML = "<blockquote><p>Text</p></blockquote>"
     $.move(document.querySelector("p")!.firstChild!, 2)
     expect(setFloat("far-left")).toBe(true)
     expect(document.body.children.length).toBe(1)
-    expect(document.querySelector("section")!.children.length).toBe(1)
+    expect(document.querySelector("blockquote")!.children.length).toBe(1)
   })
 
   it.each(["none", "far-right"] as const)("moves the %s top-level container from an inner text selection", side => {
-    document.body.innerHTML = '<div><p>inner</p></div><p>next</p>'
+    document.body.innerHTML = '<blockquote><p>inner</p></blockquote><p>next</p>'
     const container = document.body.firstElementChild!
     const text = container.querySelector("p")!.firstChild!
     $.move(text, 2)
@@ -703,8 +703,8 @@ describe("document floats", () => {
   })
 
   it.each(["p", "custom-card"].flatMap(tag => ["none", "right"].map(float => ({tag, float}))))("moves a $tag with float $float across adjacent elements while preserving its content and selection", ({tag, float}) => {
-    document.body.innerHTML = `<section><p>first</p><!--keep--><${tag} style="float:${float};width:140px;color:red">moving text</${tag}><p>last</p></section>`
-    const parent = document.querySelector("section")!, element = parent.children[1] as HTMLElement
+    document.body.innerHTML = `<blockquote><p>first</p><!--keep--><${tag} style="float:${float};width:140px;color:red">moving text</${tag}><p>last</p></blockquote>`
+    const parent = document.querySelector("blockquote")!, element = parent.children[1] as HTMLElement
     const comment = parent.childNodes[1], text = element.firstChild!, style = element.getAttribute("style")
     if(tag === "custom-card") editor.features.selection.captureElement(element)
     else $.move(text, 4)
@@ -730,7 +730,7 @@ describe("document floats", () => {
     const locked = vi.spyOn(editor, "isEditingLocked", "get").mockReturnValue(true)
     expect(editor.features.layout.moveFloat("up")).toBe(false)
     locked.mockRestore()
-    expect(element.parentElement).toBe(document.querySelector("section"))
+    expect(element.parentElement).toBe(document.querySelector("blockquote"))
   })
 
   it.each(["none", "far-right"] as const)("projects current swap availability for a captured widget placed %s", side => {
@@ -753,15 +753,15 @@ describe("document floats", () => {
   })
 
   it("projects swap availability for the top-level container rather than its selected text block", () => {
-    document.body.innerHTML = '<p>first</p><div><p>inner</p></div>'
-    const inner = document.querySelector("div > p")!
+    document.body.innerHTML = '<p>first</p><blockquote><p>inner</p></blockquote>'
+    const inner = document.querySelector("blockquote > p")!
     $.move(inner.firstChild!, 2)
     expect(editor.features.manipulation.getStyleState([], inner, false).target)
       .toMatchObject({canMoveUp: false, canMoveDown: false})
     const state = () => editor.features.manipulation.actions.getStyleState({type: "getStyleState", topLevel: true}).target
-    expect(state()).toMatchObject({localName: "div", canMoveUp: true, canMoveDown: false})
+    expect(state()).toMatchObject({localName: "blockquote", canMoveUp: true, canMoveDown: false})
     expect(editor.features.layout.moveFloat("up", true)).toBe(true)
-    expect(state()).toMatchObject({localName: "div", canMoveUp: false, canMoveDown: true})
+    expect(state()).toMatchObject({localName: "blockquote", canMoveUp: false, canMoveDown: true})
   })
 
   it.each(["none", "right"] as const)("moves an element with authored float %s when CSS computes none, and supports undo and redo", side => {
@@ -778,11 +778,11 @@ describe("document floats", () => {
     editor.doc.syncFromDOM(); editor.doc.stopCapturing()
     expect(editor.features.layout.moveFloat("down")).toBe(true)
     editor.doc.syncFromDOM()
-    expect(document.querySelector("section")!.lastElementChild?.localName).toBe("p")
+    expect(document.querySelector("blockquote")!.lastElementChild?.localName).toBe("p")
     editor.doc.undo()
-    expect(document.querySelector("section")!.firstElementChild?.localName).toBe("p")
+    expect(document.querySelector("blockquote")!.firstElementChild?.localName).toBe("p")
     editor.doc.redo()
-    expect(document.querySelector("section")!.lastElementChild?.localName).toBe("p")
+    expect(document.querySelector("blockquote")!.lastElementChild?.localName).toBe("p")
   })
 
   it("uses the current adjacent element after another source inserts content", () => {
@@ -916,7 +916,7 @@ describe("document floats", () => {
     const widget = document.querySelector("custom-card")!
     const child = widget.appendChild(document.createElement("p"))
     expect(editor.features.manipulation.setFloat(child, "left")).toBe(false)
-    const paragraph = document.querySelector("section > p")!
+    const paragraph = document.querySelector("blockquote > p")!
     $.selectElement(paragraph)
     paragraph.remove()
     expect(setFloat("far-left")).toBe(false)
@@ -996,7 +996,7 @@ describe("document floats", () => {
     image.append(document.createElement("img"))
     image.style.width = "100%"
     image.style.maxWidth = "30rem"
-    document.querySelector("section")!.prepend(image)
+    document.querySelector("blockquote")!.prepend(image)
     $.selectElement(image)
     expect(setFloat("far-right")).toBe(true)
     expect(image.style.width).toBe("100%")
@@ -1014,8 +1014,9 @@ describe("document floats", () => {
 
   it("does not expose former column, flex or grid commands or selection controls", () => {
     expect(Object.keys(editor.features.layout.actions)).toEqual(["setFullWidth", "setFloatSticky", "setFloat", "moveFloat", "movePlacement"])
-    document.querySelector<HTMLElement>("section")!.style.display = "grid"
-    $.selectElement(document.querySelector("section")!)
+    const quote = document.querySelector("blockquote")!
+    quote.style.display = "grid"
+    $.selectElement(quote)
     editor.features.layout.refresh()
     expect(editor.features.layout.getState()).toBeNull()
     expect(editor.appendix.querySelector('[part="layout-overlay"]')).toBeNull()

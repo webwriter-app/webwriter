@@ -31,3 +31,18 @@ export function reconcileExampleContent(container: ParentNode, next: Node[]) {
   })
   previous.slice(next.length).forEach(node => container.removeChild(node))
 }
+
+// Keep this self-contained so the documentation frame can serialize it.
+export function previewWidgetDataBlocks(
+  root: ParentNode,
+  selector: string,
+  ownsBlock: (widget: Element, block: HTMLScriptElement) => boolean,
+) {
+  return new Map([...root.querySelectorAll<HTMLScriptElement>(selector)].flatMap((block, index) => {
+    const widget = block.parentElement
+    if(!widget || !ownsBlock(widget, block)) return []
+    const shared = widget.getAttribute("shared")
+    const mode = shared === "group" ? "group" : shared === null ? "individual" : "all"
+    return [[JSON.stringify([widget.localName, widget.id || index, shared]), {block, mode}] as const]
+  }))
+}

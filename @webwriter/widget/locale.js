@@ -1,5 +1,19 @@
 const LOCALE_ALIASES = { no: "nb", nb: "no" };
 const LOCALE_PREFERENCES = { cnr: "sr-ME" };
+function localizedText(value, locale) {
+  if (typeof value === "string") return value;
+  if (!value) return void 0;
+  const wanted = locale.toLowerCase();
+  const language = wanted.split("-")[0];
+  let base;
+  for (const [key, text] of Object.entries(value)) {
+    if (typeof text !== "string" || !text) continue;
+    const tag = key.toLowerCase();
+    if (tag === wanted) return text;
+    if (tag === language) base ??= text;
+  }
+  return base ?? (typeof value._ === "string" ? value._ || void 0 : void 0);
+}
 const clean = (tag) => tag.trim().replace(/_/g, "-").toLowerCase();
 function find(wanted, known, prefer) {
   if (!wanted) return void 0;
@@ -48,5 +62,6 @@ function matchLocale(tag, sourceLocale, targetLocales, prefer = {}) {
 export {
   LOCALE_ALIASES,
   LOCALE_PREFERENCES,
+  localizedText,
   matchLocale
 };

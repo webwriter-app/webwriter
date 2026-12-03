@@ -39,11 +39,11 @@ export function filterPresetValue(preset: FilterPreset): string | null {
   return `${preset.type}(${values.join(" ")})`
 }
 
-export function filterPresetLabel(preset: FilterPreset): string {
+export function filterPresetLabel(preset: FilterPreset, translate = (label: string) => label): string {
   const definition = filterTypes.find(filter => filter.type === preset.type)!
   const parameters = preset.values.map((value, index) => `${value}${definition.parameters[index].unit}`)
   if(preset.type === "drop-shadow") parameters.push(preset.color)
-  return `${definition.label} (${parameters.join(", ")})`
+  return `${translate(definition.label)} (${parameters.join(", ")})`
 }
 
 export const filterPresetsStorageKey = "webwriter.filter-presets.v1"

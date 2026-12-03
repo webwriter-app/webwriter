@@ -5,6 +5,7 @@ import {dropdownChevronStyles} from "./dropdown-chevron.styles"
 import {editorInteractionStyles} from "./editing-controls.styles"
 import {ribbonIcon} from "../ribbon-icons"
 import {formatShortcut} from "../app-settings"
+import {SiteLanguageController, t} from "../site-language"
 
 export type ComboboxOption = {
   value: string
@@ -30,6 +31,7 @@ function matchRank(query: string, value: string) {
 
 /** Shared keyboard and popover behavior for editor option fields. */
 export class EditorCombobox extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     value: {type: String},
     label: {type: String},
@@ -683,7 +685,7 @@ export class EditorCombobox extends LitElement {
   }
 
   protected renderEmptyOptions(_group: string): unknown {
-    return html`<span class="option-name">No matches</span>`
+    return html`<span class="option-name">${t("No matches")}</span>`
   }
 
   protected renderGroupHeading(group: string): unknown {
@@ -703,7 +705,8 @@ export class EditorCombobox extends LitElement {
       ${this.renderOptionEntries(entries)}`
   }
 
-  protected renderOptionEntries(entries: {option: ComboboxOption, index: number}[], sections = true): unknown {
+  protected renderOptionEntries(entries: {option: ComboboxOption, index: number}[], sections = true,
+    collection?: {start: number, size: number}): unknown {
     const selected = this.selectedOption()
     return html`${entries.map(({option, index}, groupIndex) => html`
       ${sections ? this.renderBeforeOption(option, entries[groupIndex - 1]?.option) : nothing}
@@ -719,6 +722,8 @@ export class EditorCombobox extends LitElement {
         style=${this.optionStyle(option, index)}
         aria-selected=${this.multiple ? this.values.includes(option.value)
           : option !== showAllOption && selected?.value === option.value}
+        aria-posinset=${collection ? collection.start + groupIndex + 1 : nothing}
+        aria-setsize=${collection?.size ?? nothing}
         data-active=${this.activeIndex === index ? "" : nothing}
         @mousedown=${(event: MouseEvent) => event.preventDefault()}
         @pointerenter=${() => this.activateOption(option, index)}
@@ -774,7 +779,7 @@ export class EditorCombobox extends LitElement {
           autocomplete="off"
           inputmode=${this.showValue ? "decimal" : nothing}
           data-ribbon-input-persistent
-          placeholder=${this.placeholder}
+          placeholder=${t(this.placeholder)}
           .value=${live(this.multiple && this.values.length ? `${this.values.length} selected` : this.draft)}
           ?disabled=${this.disabled}
           .readOnly=${!this.editable || this.multiple}
@@ -791,7 +796,7 @@ export class EditorCombobox extends LitElement {
           type="button"
           tabindex="-1"
           ?disabled=${this.disabled}
-          aria-label=${`Show ${this.label.toLocaleLowerCase()} suggestions`}
+          aria-label=${t("Show {label} suggestions", {label: this.label.toLocaleLowerCase()})}
           title=${shortcutTitle}
           aria-expanded=${this.open}
           aria-controls=${this.listboxId}
@@ -807,7 +812,7 @@ export class EditorCombobox extends LitElement {
           popover="manual"
           role="listbox"
           aria-multiselectable=${this.multiple ? "true" : nothing}
-          aria-label=${`${this.label} suggestions`}
+          aria-label=${t("{label} suggestions", {label: this.label})}
           style=${`position-anchor: --${this.listboxId}`}
         >
           ${groups.size ? Array.from(groups, ([group, entries]) => html`
@@ -815,7 +820,7 @@ export class EditorCombobox extends LitElement {
               ${group ? this.renderGroupHeading(group) : nothing}
               ${this.renderGroupOptions(group, entries)}
             </div>
-          `) : this.multiple || !this.allowCustomValue ? this.renderEmptyOptions("") : html`<span class="option-name">Press Enter to use “${this.draft.trim()}”.</span>`}
+          `) : this.multiple || !this.allowCustomValue ? this.renderEmptyOptions("") : html`<span class="option-name">${t("Press Enter to use “{value}”.", {value: this.draft.trim()})}</span>`}
         </div>
       ` : nothing}
     `

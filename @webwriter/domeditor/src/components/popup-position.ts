@@ -9,26 +9,37 @@ export function popupAnchorCSS(gap = 4) {
 
 export type FixedPopupPosition = {left: number, top: number}
 
+/** Measures the border join after native positioning has finished. */
+export function popupJoinGeometry(trigger: DOMRectReadOnly, popup: DOMRectReadOnly,
+  {radius = "0.35rem", overlap = 1, edgeTolerance = .5} = {}) {
+  const sameEdge = (actual: number, expected: number) => actual === expected || Math.abs(actual - expected) < edgeTolerance
+  const below = Math.abs(popup.top - trigger.bottom + overlap) < .5
+  if(!below && !sameEdge(popup.bottom, trigger.top + overlap)) return null
+  const leftAligned = sameEdge(popup.left, trigger.left)
+  const rightAligned = sameEdge(popup.right, trigger.right)
+  return {
+    placement: below ? "below" : "above",
+    left: trigger.left - popup.left,
+    width: trigger.width - 2,
+    borderRadius: below
+      ? `${leftAligned ? "0" : radius} ${rightAligned ? "0" : radius} ${radius} ${radius}`
+      : `${radius} ${radius} ${rightAligned ? "0" : radius} ${leftAligned ? "0" : radius}`,
+  }
+}
+
 /** Match the ribbon buttons' shared border after a popup has been positioned. */
 export function connectPopup(trigger: HTMLElement, popup: HTMLElement, radius = ".35rem", overlap = 1) {
-  const button = trigger.getBoundingClientRect(), menu = popup.getBoundingClientRect()
-  const below = Math.abs(menu.top - button.bottom + overlap) < .5
-  const above = Math.abs(menu.bottom - button.top - overlap) < .5
-  if(!below && !above) {
+  const join = popupJoinGeometry(trigger.getBoundingClientRect(), popup.getBoundingClientRect(), {radius, overlap})
+  if(!join) {
     trigger.removeAttribute("data-connected")
     popup.removeAttribute("data-connected")
     return
   }
-  const placement = below ? "below" : "above"
-  trigger.setAttribute("data-connected", placement)
-  popup.setAttribute("data-connected", placement)
-  popup.style.setProperty("--popup-join-left", `${button.left - menu.left}px`)
-  popup.style.setProperty("--popup-join-width", `${Math.max(0, button.width - 2)}px`)
-  const left = Math.abs(menu.left - button.left) < .5
-  const right = Math.abs(menu.right - button.right) < .5
-  popup.style.setProperty("--popup-border-radius", below
-    ? `${left ? "0" : radius} ${right ? "0" : radius} ${radius} ${radius}`
-    : `${radius} ${radius} ${right ? "0" : radius} ${left ? "0" : radius}`)
+  trigger.setAttribute("data-connected", join.placement)
+  popup.setAttribute("data-connected", join.placement)
+  popup.style.setProperty("--popup-join-left", `${join.left}px`)
+  popup.style.setProperty("--popup-join-width", `${Math.max(0, join.width)}px`)
+  popup.style.setProperty("--popup-border-radius", join.borderRadius)
 }
 
 /** Place a fixed popup beside its trigger, keeping its origin inside the viewport. */

@@ -4,6 +4,7 @@ import {ribbonIcon} from "../ribbon-icons"
 import type {MathHandwritingRecognizer} from "../math-handwriting"
 import type {Stroke, StrokePoint} from "../math-handwriting-ocr"
 import {parseMathFragment} from "../math"
+import {t, SiteLanguageController} from "../site-language"
 
 const movementDirection = (command: string): string | undefined => {
   const match = /^move:(left|right|up|down)$/.exec(command)
@@ -36,6 +37,7 @@ const eraserHitsSegment = (from: Point, to: Point, start: Point, end: Point) => 
 
 /** A compact on-screen formula keyboard for touch and pointer input. */
 export class MathKeyboard extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     display: {type: String},
     activeLayout: {type: String, state: true},
@@ -215,9 +217,9 @@ export class MathKeyboard extends LitElement {
       ?? mathKeyboardLayouts[0]
 
     return html`
-      <section aria-label="Formula keyboard">
+      <section aria-label=${t("Formula keyboard")}>
         <div class="header">
-          <div class="tabs" role="group" aria-label="Keyboard layout">
+          <div class="tabs" role="group" aria-label=${t("Keyboard layout")}>
             ${mathKeyboardLayouts.map(item => html`
               <button type="button" aria-label=${item.label} title=${item.label}
                 aria-pressed=${String(item.id === this.activeLayout)}
@@ -226,26 +228,26 @@ export class MathKeyboard extends LitElement {
                 <span class="compact-icon" aria-hidden="true">${layoutIcons[item.id] ?? item.label}</span></button>
             `)}
           </div>
-          <button class="freehand" type="button" aria-label="Handwriting" title="Handwriting"
+          <button class="freehand" type="button" aria-label=${t("Handwriting")} title=${t("Handwriting")}
             aria-pressed=${String(this.activeLayout === "handwriting")}
             @pointerdown=${this.#keepSelection} @click=${() => this.#selectLayout("handwriting")}>
-            <span aria-hidden="true">${ribbonIcon("Freehand")}</span><strong class="handwriting-label">Handwriting</strong>
+            <span aria-hidden="true">${ribbonIcon("Freehand")}</span><strong class="handwriting-label">${t("Handwriting")}</strong>
           </button>
-          <div class="controls" aria-label="Keyboard controls">
+          <div class="controls" aria-label=${t("Keyboard controls")}>
             ${(["inline", "block"] as const).map(display => html`<button type="button"
               aria-label=${`${display === "inline" ? "Inline" : "Block"} formula`} title=${`${display === "inline" ? "Inline" : "Block"} formula`}
               aria-pressed=${String(this.display === display)}
               @pointerdown=${this.#keepSelection} @click=${() => this.#dispatch(`display:${display}`)}
-            ><span class="control-label">${display === "inline" ? "Inline" : "Block"}</span>
+            ><span class="control-label">${display === "inline" ? t("Inline") : t("Block")}</span>
               <span class="control-icon" aria-hidden="true">${display === "inline" ? "x" : "∑"}</span></button>`)}
-            <button type="button" class="close" aria-label="Hide formula keyboard" title="Hide formula keyboard"
+            <button type="button" class="close" aria-label=${t("Hide formula keyboard")} title=${t("Hide formula keyboard")}
               @pointerdown=${this.#keepSelection} @click=${this.#hide}>${ribbonIcon("Reject")}</button>
           </div>
         </div>
         ${this.activeLayout === "handwriting" ? html`
-          <div class="recognition" role="group" aria-label="Recognized formulas">
+          <div class="recognition" role="group" aria-label=${t("Recognized formulas")}>
             ${this.handwritingFragment && !this.handwritingBusy ? html`<button class="recognition-option" type="button"
-              aria-label="Insert recognized formula" title="Insert recognized formula"
+              aria-label=${t("Insert recognized formula")} title=${t("Insert recognized formula")}
               @pointerdown=${this.#keepSelection} @click=${this.#confirmHandwriting}>${this.#preview()}</button>` : nothing}
             <span class="recognition-status ${this.handwritingError ? "error" : ""}" role="status" aria-live="polite">
               ${this.handwritingError || (this.handwritingBusy ? this.strokes.length ? "Recognizing…" : "Loading…" : "")}
@@ -253,7 +255,7 @@ export class MathKeyboard extends LitElement {
           </div>
           <div class="drawing-area">
             <svg class="drawing-surface" viewBox="0 0 1000 300" preserveAspectRatio="none"
-              role="img" aria-label="Draw a formula" aria-busy=${String(this.handwritingBusy)}
+              role="img" aria-label=${t("Draw a formula")} aria-busy=${String(this.handwritingBusy)}
               @pointerdown=${this.#penDown} @pointermove=${this.#penMove} @pointerup=${this.#penUp}
               @pointercancel=${this.#cancelStroke} @lostpointercapture=${this.#lostPointerCapture}
               @contextmenu=${this.#keepSelection}>
@@ -262,7 +264,7 @@ export class MathKeyboard extends LitElement {
                 fill="none" stroke="currentColor" stroke-width="2.5" vector-effect="non-scaling-stroke"
                 stroke-linecap="round" stroke-linejoin="round"></polyline>`)}
             </svg>
-            <button class="clear-drawing" type="button" aria-label="Clear drawing" title="Clear drawing"
+            <button class="clear-drawing" type="button" aria-label=${t("Clear drawing")} title=${t("Clear drawing")}
               ?disabled=${!this.strokes.length && !this.#stroke} @pointerdown=${this.#keepSelection}
               @click=${this.#clearDrawing}>${ribbonIcon("Delete")}</button>
           </div>` : layout ? html`<div class="grid" role="group" aria-label=${layout.label}

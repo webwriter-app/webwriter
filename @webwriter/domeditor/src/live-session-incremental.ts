@@ -1,4 +1,20 @@
 import * as Y from "yjs"
+import type {LiveSessionLearnerState, LiveSessionStep} from "./live-session"
+
+/** Use the same state transition for published activity and playback. */
+export function learnerStateAfterStep(previous: LiveSessionLearnerState | undefined, step: LiveSessionStep,
+  learner: string, html = step.html): LiveSessionLearnerState {
+  return {
+    ...previous, learner, time: step.time,
+    ...(html !== undefined ? {html} : {}),
+    ...(step.cursor !== undefined ? {cursor: step.cursor} : {}),
+    ...(step.pointer !== undefined ? {pointer: step.pointer} : {}),
+    ...(step.click !== undefined ? {click: step.click, clickStep: step.id} : {}),
+    ...(step.scroll !== undefined ? {scroll: step.scroll} : {}),
+    ...(step.regions !== undefined ? {regions: step.regions} : {}),
+    ...(step.widgets !== undefined ? {widgets: step.widgets} : {}),
+  }
+}
 
 /** An experimental encoding of serialized preview snapshots. The preview DOM
  * remains authoritative; this text exists only to record its changes. */

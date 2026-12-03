@@ -3,6 +3,7 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import {getElementPresentation, imageMapPopupImage, imageMapPopups, popupDisplayToggle} from "./element-names"
 import {elementAttributeState} from "./element-attributes"
 import {descendantElements, type ReadableElement} from "./dom-readers"
+import {language, setLanguage} from "./site-language"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -25,15 +26,21 @@ describe("descendantElements", () => {
 
 describe("widget element presentation", () => {
   it.each(["webwriter-task-prompt", "acme-task-prompt"])("formats %s with the existing widget name helper", tag => {
-    expect(getElementPresentation(tag)).toEqual({name: "Task Prompt", icon: "Packages"})
+    expect(getElementPresentation(tag)).toEqual({name: "Task Prompt", literalName: true, icon: "Packages"})
   })
 
   it("uses installed metadata for child widgets even when they are not insertable", () => {
     vi.stubGlobal("DOMEDITOR_PACKAGE_ITEMS", [{section: "Packages", kind: "widget", packageName: "@webwriter/quiz",
-      tag: "webwriter-task-prompt", name: "Task Prompt", iconUrl: "https://example.test/quiz.svg", insertable: false}])
+      tag: "webwriter-task-prompt", name: "Task Prompt", label: {_: "Task Prompt", de: "Aufgabenstellung"},
+      iconUrl: "https://example.test/quiz.svg", insertable: false}])
     const prompt = document.createElement("webwriter-task-prompt")
-    expect(getElementPresentation(prompt)).toEqual({name: "Task Prompt", icon: "Packages", iconUrl: "https://example.test/quiz.svg"})
-    expect(elementAttributeState(prompt, [0])).toMatchObject({name: "Task Prompt", icon: "Packages", iconUrl: "https://example.test/quiz.svg"})
+    const originalLanguage = language()
+    setLanguage("de", false)
+    try {
+      expect(getElementPresentation(prompt)).toEqual({name: "Aufgabenstellung", literalName: true, icon: "Packages", iconUrl: "https://example.test/quiz.svg"})
+      expect(elementAttributeState(prompt, [0])).toMatchObject({name: "Aufgabenstellung", icon: "Packages", iconUrl: "https://example.test/quiz.svg"})
+    }
+    finally { setLanguage(originalLanguage, false) }
   })
 
   it("preserves custom labels and native element names", () => {

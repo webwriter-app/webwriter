@@ -1,16 +1,14 @@
 import {LitElement, css, html, nothing} from "lit"
 import {loadExampleDocument, findExampleDocument, loadExamplePackages} from "../example-documents"
 import {resolvePackageDependencies} from "../package-dependencies"
-import {previewFrameHTML} from "../frame-document"
+import {isGalleryPreviewMessage, prepareGalleryPreviewFrame, sendGalleryPreviewDocument, type GalleryPreviewFrame} from "../gallery-preview-frame"
 import {appendSerializedAssets, serializeDoctype} from "../serialization"
-import {editorFrameOrigin} from "../frame-origins"
 import {t, language, SiteLanguageController} from "../site-language"
-import galleryPreviewEntryURL from "virtual:app-entry/gallery-preview-entry"
 
 /** Full documents use the same isolated learner runtime and exporter as the editor. */
 export class ExampleDocumentView extends LitElement {
   private languageController = new SiteLanguageController(this, () => { if(this.exampleId) void this.load() })
-  static properties = {exampleId: {attribute: "example-id"}, status: {state: true}, error: {state: true}, frameURL: {state: true}, downloadURL: {state: true}}
+  static properties = {exampleId: {attribute: "example-id"}, status: {state: true}, error: {state: true}, frame: {state: true}, downloadURL: {state: true}}
   static styles = css`
     :host {display: block; color: #263142; font: 1rem/1.5 system-ui, sans-serif}
     .heading {display: flex; align-items: center; gap: 1rem; padding: 1.2rem 1.5rem; border-bottom: 1px solid #dfe5ed}
@@ -30,11 +28,9 @@ export class ExampleDocumentView extends LitElement {
   exampleId = ""
   private status = ""
   private error = ""
-  private frameURL = ""
+  private frame: GalleryPreviewFrame | null = null
   private downloadURL = ""
-  private frameHTML = ""
   private revision = 0
-  private bridgeNonce = ""
   private timeout?: ReturnType<typeof setTimeout>
 
   connectedCallback() { super.connectedCallback(); window.addEventListener("message", this.onMessage) }
@@ -55,15 +51,14 @@ export class ExampleDocumentView extends LitElement {
     clearTimeout(this.timeout)
     if(this.downloadURL) URL.revokeObjectURL(this.downloadURL)
     this.downloadURL = ""
-    this.frameURL = ""
-    this.frameHTML = ""
+    this.frame = null
     this.status = "Loading example…"
     this.error = ""
-    this.bridgeNonce = crypto.randomUUID()
+    const nonce = crypto.randomUUID()
     this.timeout = setTimeout(() => {
       if(!current()) return
       this.revision++
-      this.frameURL = ""
+      this.frame = null
       this.status = ""
       this.error = "The example took too long to load. Close and reopen it to try again."
     }, 45_000)
@@ -75,18 +70,11 @@ export class ExampleDocumentView extends LitElement {
       const standalone = source.cloneNode(true) as Document
       appendSerializedAssets(standalone, packages, map)
       this.downloadURL = URL.createObjectURL(new Blob([serializeDoctype(standalone.doctype) + standalone.documentElement.outerHTML], {type: "text/html"}))
-      const frameOrigin = editorFrameOrigin()
-      const base = new URL(import.meta.env.BASE_URL, `${frameOrigin}/`)
-      const entry = new URL(galleryPreviewEntryURL, base)
+      const params = new URLSearchParams()
       const firstWidget = packages.flatMap(pkg => pkg.members).find(member => member.kind === "widget" && member.tagName && source.getElementsByTagName(member.tagName).length)
-      if(firstWidget?.tagName) entry.searchParams.set("tag", firstWidget.tagName)
-      this.frameHTML = previewFrameHTML(source, {bridgeNonce: this.bridgeNonce, packages, importMap: map, hostOrigin: location.origin, frameOrigin, entryURL: entry.href, executeScripts: true})
-      const url = new URL("frame-shell.html", base)
-      url.searchParams.set("kind", "preview")
-      url.searchParams.set("revision", String(revision))
-      url.hash = new URLSearchParams({nonce: this.bridgeNonce}).toString()
+      if(firstWidget?.tagName) params.set("tag", firstWidget.tagName)
       this.status = "Loading interactive activities…"
-      this.frameURL = url.href
+      this.frame = prepareGalleryPreviewFrame(source, revision, nonce, {packages, importMap: map}, params)
     }
     catch(error) {
       if(!current()) return
@@ -97,13 +85,11 @@ export class ExampleDocumentView extends LitElement {
   }
 
   private onMessage = (event: MessageEvent) => {
-    const frame = this.renderRoot.querySelector("iframe")
-    if(!frame || !this.frameURL || event.source !== frame.contentWindow || event.origin !== new URL(this.frameURL).origin || event.data?.bridgeNonce !== this.bridgeNonce) return
-    if(event.data.type === "webwriter-frame-shell-ready" && event.data.kind === "preview" && event.data.revision === String(this.revision) && this.frameHTML) {
-      frame.contentWindow?.postMessage({type: "webwriter-frame-document", html: this.frameHTML}, event.origin)
-      this.frameHTML = ""
-    }
-    else if(event.data.type === "gallery-preview-ready") { clearTimeout(this.timeout); this.status = "" }
+    const iframe = this.renderRoot.querySelector("iframe")
+    const frame = this.frame
+    if(!iframe || !frame || !isGalleryPreviewMessage(event, frame, iframe.contentWindow)) return
+    if(sendGalleryPreviewDocument(event, frame, this.revision, message => iframe.contentWindow?.postMessage(message, event.origin))) return
+    if(event.data.type === "gallery-preview-ready") { clearTimeout(this.timeout); this.status = "" }
     else if(event.data.type === "preview-frame-save") this.renderRoot.querySelector<HTMLAnchorElement>("a[download]")?.click()
     else if(["gallery-preview-error", "webwriter-frame-error"].includes(event.data.type)) {
       clearTimeout(this.timeout)
@@ -132,7 +118,7 @@ export class ExampleDocumentView extends LitElement {
       </div>
       ${this.status ? html`<p class="status" role="status">${t(this.status)}</p>` : nothing}
       ${this.error ? html`<p class="error" role="alert">${translateMessage(this.error)}</p>` : nothing}
-      ${this.frameURL ? html`<iframe title=${t("{title}: learner preview", {title: example ? t(example.title) : t("Example")})} src=${this.frameURL} sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" allow="fullscreen"></iframe>` : nothing}`
+      ${this.frame ? html`<iframe title=${t("{title}: learner preview", {title: example ? t(example.title) : t("Example")})} src=${this.frame.url} sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" allow="fullscreen"></iframe>` : nothing}`
   }
 }
 if(!customElements.get("example-document")) customElements.define("example-document", ExampleDocumentView)

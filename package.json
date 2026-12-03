@@ -27,6 +27,7 @@
     "@webwriter/graphic",
     "@webwriter/widget",
     "@webwriter/react",
+    "@webwriter/runtime",
     "@webwriter/vue",
     "@webwriter/svelte",
     "@webwriter/angular",

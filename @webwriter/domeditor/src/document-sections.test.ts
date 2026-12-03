@@ -75,6 +75,16 @@ describe("flattening document sections", () => {
     }
   })
 
+  it("keeps attributed sections with their original content", () => {
+    const root = body('<div><section data-ww-attribution-name="Ada"><div><p>Credited</p></div></section><p>Other</p></div>')
+    const section = root.querySelector("section")!, content = section.querySelector("p")!
+    flattenDocumentSections(root)
+    expect(root.firstElementChild).toBe(section)
+    expect(section.firstElementChild).toBe(content)
+    expect(section.getAttribute("data-ww-attribution-name")).toBe("Ada")
+    expect(section.nextElementSibling?.textContent).toBe("Other")
+  })
+
   it("preserves popover targets, quotes, figures and opaque widget internals", () => {
     const root = body(`<section><p>A <span class="ww-popup"><button popovertarget="term">term</button></span></p>
       <div class="ww-popup-content" popover id="term" role="dialog"><aside><p>Meaning</p></aside></div>

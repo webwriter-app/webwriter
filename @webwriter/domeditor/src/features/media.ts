@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {isRelativeURLInput, normalizeURLInput} from "../url-input.js"
 import {EditorFeature} from "."
@@ -29,6 +30,10 @@ import {
   mediaCaptureOptions,
   isImageMapHotspotShape,
   createImageMapPopoverController,
+  imageMapAreas,
+  imageMapFor,
+  imageMapForArea,
+  imagesForMap,
   imageMapHotspotBounds,
   imageMapHotspotShape,
   imageMapScale,
@@ -138,6 +143,7 @@ const mediaPlaceholderStylesheet = createStylesheet(`
     font: 14px/1.35 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     pointer-events: none;
     user-select: none;
+    container-name: media-placeholder;
     container-type: size;
   }
   :host([data-open]) { display: grid; }
@@ -224,16 +230,17 @@ const mediaPlaceholderStylesheet = createStylesheet(`
   .apply:active { color: #1e4f87; background: rgba(196, 220, 244, 0.5); }
   input:focus { outline: none; }
   button:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
-  @container (width < 30rem) or (height < 6rem) {
+  @container media-placeholder (width < 30rem) or (height < 6rem) {
     .content { flex-direction: row; gap: .35rem; }
-    .file-options .label { display: none; }
-    .file-options button { width: var(--control-height); padding: 0; }
+    .content:not([popover]) .file-options .label { display: none; }
+    .content:not([popover]) .file-options button { width: var(--control-height); padding: 0; }
     .url-row { flex: 1 1 0; }
   }
   :host([data-compact]) .expand { display: grid; }
   :host([data-compact]) .content { display: none; }
   :host([data-compact][data-popup-open]) .content {
     --control-height: 2rem;
+    container: media-popup / inline-size;
     position: fixed;
     inset: auto;
     margin: 0;
@@ -267,9 +274,10 @@ const mediaPlaceholderStylesheet = createStylesheet(`
     bottom: -5px;
     transform: rotate(225deg);
   }
-  :host([data-compact]) .file-options { max-width: 100%; flex-wrap: wrap; }
-  :host([data-compact]) .file-options .label { display: inline; }
-  :host([data-compact]) .file-options button { width: auto; padding: 0 .65rem; }
+  @container media-popup (inline-size < 30rem) {
+    .file-options:has(.search:not([hidden])) .label { display: none; }
+    .file-options:has(.search:not([hidden])) button { width: var(--control-height); padding: 0; }
+  }
   :host([data-compact]) .url-row { flex: 0 0 auto; }
 `)
 
@@ -465,7 +473,7 @@ class MediaPlaceholder {
     const rect = this.element.getBoundingClientRect()
     const content = this.root.querySelector<HTMLElement>(".content")!
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth
-    const width = Math.min(480, viewportWidth - 16)
+    const width = Math.min(512, viewportWidth - 16)
     const left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, viewportWidth - width - 8))
     content.style.width = `${width}px`
     const height = content.getBoundingClientRect().height
@@ -1411,7 +1419,7 @@ export class MediaFeature extends EditorFeature {
         const image = this.imageMapOverlayController?.image
         const map = this.imageMapOverlayController?.map
         if(!this.isEnabled || this.editor.isEditingLocked || !image?.isConnected || !map?.contains(area)
-          || this.associatedImageMap(image) !== map || !equalAttributes(area, expected)) return null
+          || imageMapFor(image) !== map || !equalAttributes(area, expected)) return null
         this.editor.features.selection.captureElement(mediaContainerForNode(image) ?? image)
         return pathFromNode(map, area)
       }
@@ -1549,7 +1557,6 @@ export class MediaFeature extends EditorFeature {
         placeholder.contentEditable = "false"
         placeholder.setAttribute("part", "graphic-image-placeholder")
         placeholder.setAttribute("aria-hidden", "true")
-        placeholder.textContent = "Add an image"
         this.graphicImagePlaceholders.set(image, placeholder)
         this.editor.addAppendix(placeholder)
       }
@@ -1585,7 +1592,11 @@ export class MediaFeature extends EditorFeature {
       const icon = placeholder.querySelector<SVGSVGElement>("svg")!
       icon.style.cssText = "width:18px;height:18px;max-width:100%;max-height:100%;min-width:0;min-height:0"
     }
-    else placeholder.textContent = "Add an image"
+    else {
+      const label = document.createTextNode("")
+      placeholder.replaceChildren(label)
+      localizeControl(placeholder, () => { label.data = t("Add an image") })
+    }
     Object.assign(placeholder.style, {
       left: `${fixedClientX(rect.left)}px`, top: `${rect.top}px`,
       width: `${rect.width}px`, height: `${rect.height}px`, transform: "none",
@@ -1793,7 +1804,7 @@ export class MediaFeature extends EditorFeature {
     },
   }
 
-  mediaDropTarget(event: DragEvent) {
+  mediaDropTarget(event: DragEvent, authoredHit?: Element | null) {
     if(this.editor.isEditingLocked || isWidgetShadowInteraction(event, this.editor.schema)) return null
     const path = event.composedPath()
     let target = this.mediaPlaceholder && path.includes(this.mediaPlaceholder.element) ? this.mediaPlaceholder.target : null
@@ -1803,7 +1814,7 @@ export class MediaFeature extends EditorFeature {
     for(const [image, placeholder] of this.graphicImagePlaceholders) {
       if(path.includes(placeholder)) target = image
     }
-    if(!target && event.target instanceof Node) target = mediaContainerForNode(event.target)
+    if(!target) target = mediaContainerForNode(authoredHit ?? (event.target instanceof Node ? event.target : null))
     return target && document.body.contains(target) && !sourceEditingBlocked(target, this.editor.schema) ? target : null
   }
 
@@ -2160,7 +2171,7 @@ export class MediaFeature extends EditorFeature {
     addImageMap: ({shape}: {type: "addImageMap", shape?: ImageMapHotspotShape}) => {
       if(shape && !isImageMapHotspotShape(shape)) return false
       const image = this.selectedImage(true)
-      if(!image || this.associatedImageMap(image)) return false
+      if(!image || imageMapFor(image)) return false
       const authoredName = image.getAttribute("usemap")?.trim()
       const requestedName = authoredName?.startsWith("#") ? authoredName.slice(1).trim() : ""
       const name = requestedName || this.uniqueImageMapName()
@@ -2181,10 +2192,10 @@ export class MediaFeature extends EditorFeature {
     },
     removeImageMap: ({}: {type: "removeImageMap"}) => {
       const image = this.selectedImage(false)
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       if(!image || !map) return false
       image.removeAttribute("usemap")
-      const shared = this.imagesUsingMap(map).length > 0
+      const shared = imagesForMap(map).length > 0
       if(!shared) map.remove()
       this.finishImageMapChange()
       return {removedMap: !shared}
@@ -2192,7 +2203,7 @@ export class MediaFeature extends EditorFeature {
     startImageMapDrawing: ({shape}: {type: "startImageMapDrawing", shape: ImageMapHotspotShape}) => {
       if(!isImageMapHotspotShape(shape)) throw new TypeError(`Unsupported hotspot shape '${String(shape)}'`)
       const image = this.selectedImage(false)
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       if(!image || isEmptyMedia(mediaContainerForNode(image) ?? image)) return false
       if(!map) {
         const pending = document.createElement("map")
@@ -2238,12 +2249,12 @@ export class MediaFeature extends EditorFeature {
       const area = this.selectedImageMapArea(path, expected)
       if(!area) return false
       const image = this.selectedImage(false)
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       const id = area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")
       try { if(id) document.getElementById(id)?.hidePopover?.() } catch {}
       area.remove()
       if(map && !map.querySelector("area")) {
-        this.imagesUsingMap(map).forEach(image => image.removeAttribute("usemap"))
+        imagesForMap(map).forEach(image => image.removeAttribute("usemap"))
         // Removing the map must not discard unrelated authored children.
         map.replaceWith(...map.childNodes)
       }
@@ -2383,10 +2394,10 @@ export class MediaFeature extends EditorFeature {
     if(element.matches("picture, img")) {
       const image = this.imageForMedia(element, false)
       state.hasSource = Boolean(image && !isEmptyMedia(element))
-      const map = image ? this.associatedImageMap(image) : null
+      const map = image ? imageMapFor(image) : null
       state.imageMap = image && map ? {
         name: map.getAttribute("name") ?? "",
-        shared: this.imagesUsingMap(map).some(candidate => candidate !== image),
+        shared: imagesForMap(map).some(candidate => candidate !== image),
         areas: this.imageMapAreaState(map),
       } : null
     }
@@ -2538,7 +2549,17 @@ export class MediaFeature extends EditorFeature {
     changes.set(target, styles)
     // Frame decorations surround the fixed crop dimensions, including styles
     // applied later; border-box limits would subtract them from the image space.
-    if(media !== target) changes.set(media, {...size, "box-sizing": "content-box"})
+    if(media !== target) {
+      const pictureStyles: typeof styles = {...size, "box-sizing": "content-box"}
+      const ratio = media.style.aspectRatio
+      // The ratio left by a resize controls the picture's auto height.
+      // Update it along with the image when applying or clearing a crop.
+      if(ratio && ratio !== "auto") pictureStyles["aspect-ratio"] = {
+        value: `${width} / ${height}`,
+        priority: media.style.getPropertyPriority("aspect-ratio") as "" | "important",
+      }
+      changes.set(media, pictureStyles)
+    }
     if(layout !== media) {
       const frame = this.editor.features.transformation.boxGeometry(layout, false)
       changes.set(layout, {"max-width": `${width}px`, "max-height": `${Math.max(height, frame.height - box.height + height)}px`, "box-sizing": "content-box"})
@@ -2561,22 +2582,7 @@ export class MediaFeature extends EditorFeature {
   hasImageMap(element: Element) {
     const media = element.matches("figure") ? Array.from(element.children).find(child => child.matches("img, picture")) : element
     const image = media?.matches("img, picture") ? this.imageForMedia(media, false) : null
-    return Boolean(image && this.associatedImageMap(image))
-  }
-
-  private associatedImageMap(image: HTMLImageElement) {
-    const usemap = image.getAttribute("usemap")?.trim()
-    if(!usemap?.startsWith("#") || usemap.length < 2) return null
-    const name = usemap.slice(1)
-    return Array.from(document.querySelectorAll<HTMLMapElement>("map[name]"))
-      .find(map => map.namespaceURI === htmlNamespace && map.getAttribute("name") === name) ?? null
-  }
-
-  private imagesUsingMap(map: HTMLMapElement) {
-    const name = map.getAttribute("name")
-    if(!name) return []
-    return Array.from(document.querySelectorAll<HTMLImageElement>("img[usemap]"))
-      .filter(image => image.namespaceURI === htmlNamespace && image.getAttribute("usemap")?.trim() === `#${name}`)
+    return Boolean(image && imageMapFor(image))
   }
 
   private uniqueImageMapName() {
@@ -2588,8 +2594,7 @@ export class MediaFeature extends EditorFeature {
   }
 
   private imageMapAreaState(map: HTMLMapElement): ImageMapAreaState[] {
-    return Array.from(map.querySelectorAll("area")).flatMap(area => {
-      if(area.namespaceURI !== htmlNamespace) return []
+    return imageMapAreas(map).flatMap(area => {
       const path = pathFromNode(map, area)
       return path ? [{path, attributes: stateAttributes(area)}] : []
     })
@@ -2600,11 +2605,10 @@ export class MediaFeature extends EditorFeature {
       || !expected || typeof expected !== "object" || Array.isArray(expected)
       || Object.entries(expected).some(([name, value]) => !name || typeof value !== "string")) return null
     const image = this.selectedImage(false)
-    const map = image ? this.associatedImageMap(image) : null
+    const map = image ? imageMapFor(image) : null
     const area = map ? nodeAtPath(map, path) : null
     return area instanceof Element
-      && area.namespaceURI === htmlNamespace
-      && area.localName === "area"
+      && imageMapForArea(area) === map
       && equalAttributes(area, expected)
       ? area as HTMLAreaElement
       : null
@@ -2612,8 +2616,8 @@ export class MediaFeature extends EditorFeature {
 
   private commitImageMapArea(session: ImageMapDrawingSession, coords: string) {
     if(!this.isEnabled || this.editor.isEditingLocked || !session.image.isConnected || (!session.newMap && (!session.map.isConnected
-      || this.associatedImageMap(session.image) !== session.map))
-      || session.newMap && (session.image.getAttribute("usemap") !== session.usemap || this.associatedImageMap(session.image))
+      || imageMapFor(session.image) !== session.map))
+      || session.newMap && (session.image.getAttribute("usemap") !== session.usemap || imageMapFor(session.image))
       || !isImageMapHotspotShape(session.shape)) return false
     if(session.newMap) {
       let anchor = mediaContainerForNode(session.image) ?? session.image
@@ -2733,7 +2737,7 @@ export class MediaFeature extends EditorFeature {
   private changeImageMapSource(element: Element, target: Element, change: (media: Element, image: Element) => void) {
     if(!(target instanceof HTMLImageElement)) return false
     this.pendingImageSources.delete(target)
-    const map = this.associatedImageMap(target)
+    const map = imageMapFor(target)
     const width = target.naturalWidth, height = target.naturalHeight
     if(!map || !width || !height || element.hasAttribute("is") || target.hasAttribute("is")
       || map.hasAttribute("is") || sourceEditingBlocked(map, this.editor.schema)) return false
@@ -2757,7 +2761,7 @@ export class MediaFeature extends EditorFeature {
       if(!this.isEnabled || this.editor.isEditingLocked || !document.body.contains(element)
         || mediaSourceTarget(element, false) !== target || sourceEditingBlocked(element, this.editor.schema)
         || this.sourceSnapshot(element) !== snapshot || target.currentSrc !== currentSrc
-        || this.associatedImageMap(target) !== map || !map.isConnected) return
+        || imageMapFor(target) !== map || !map.isConnected) return
       const end = this.editor.doc.beginUndoGroup()
       try {
         if(decoded && image.naturalWidth && image.naturalHeight) {
@@ -2775,7 +2779,7 @@ export class MediaFeature extends EditorFeature {
 
   private rescaleImageMap(image: HTMLImageElement, map: HTMLMapElement, x: number, y: number) {
     if(x === 1 && y === 1 || !map.querySelector("area[coords]")) return true
-    if(this.imagesUsingMap(map).length > 1) {
+    if(imagesForMap(map).length > 1) {
       // Copying a widget or active/foreign content requires its own contract.
       if(Array.from(map.querySelectorAll("*")).some(element => element.namespaceURI !== htmlNamespace
         || element.localName.includes("-") || element.hasAttribute("is") || element.matches("script, style"))) return false
@@ -3065,7 +3069,7 @@ export class MediaFeature extends EditorFeature {
     const selectedPopup = anchor?.closest("[popover]")
     const popupMedia = selectedPopup && imageMapPopupImage(selectedPopup)
     const popupImage = popupMedia ? this.imageForMedia(popupMedia, false) : null
-    const popupMap = popupImage && this.associatedImageMap(popupImage)
+    const popupMap = popupImage && imageMapFor(popupImage)
     const popupArea = popupMap && Array.from(popupMap.querySelectorAll("area")).find(area =>
       (area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")) === selectedPopup?.id
       && !sourceEditingBlocked(area, this.editor.schema))
@@ -3076,7 +3080,7 @@ export class MediaFeature extends EditorFeature {
     const selectedImage = selected?.matches("picture, img") ? this.imageForMedia(selected, false) : null
     const previous = this.imageMapOverlayController?.image
     const image = selectedImage ?? (previous && this.popoverController?.hasOpenFor(previous) ? previous : null)
-    const map = image ? this.associatedImageMap(image) : null
+    const map = image ? imageMapFor(image) : null
     const pendingDrawing = this.imageMapOverlayController?.isDrawing && image === this.imageMapOverlayController.image && !map
     if(image?.isConnected && map?.isConnected) this.imageMapOverlay.showFor(image, map,
       Boolean(this.editor.features.selection.captureSelectedElement) || Boolean(this.popoverController?.hasOpenFor(image)))

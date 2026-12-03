@@ -1,5 +1,5 @@
 import {EditorFeature} from "."
-import {createAnchorPositioner, isAtomicEditingElement, setPart} from "../utility"
+import {captureNeighborBoundary, createAnchorPositioner, isAtomicEditingElement, selectionIsBackward, setPart} from "../utility"
 import {commentReviewRequestEvent, type CommentState} from "../editor-bridge"
 import {documentLayoutMode} from "../document-layout"
 import {isAuthoredMutation} from "../editor-artifacts"
@@ -55,16 +55,9 @@ type CommentSelection = {
   backwards: boolean
 }
 
-type BoundaryBookmark = {
-  container: Node
-  offset: number
-  before: Node | null
-  after: Node | null
-}
-
 type SelectionBookmark = {
-  start: BoundaryBookmark
-  end: BoundaryBookmark
+  start: ReturnType<typeof captureNeighborBoundary>
+  end: ReturnType<typeof captureNeighborBoundary>
   backwards: boolean
 }
 
@@ -838,7 +831,7 @@ export class CommentFeature extends EditorFeature {
     if(this.inNonEditableOrAtomicContent(selection.anchorNode) || this.inNonEditableOrAtomicContent(selection.focusNode)) {
       return null
     }
-    return {range: selection.getRangeAt(0).cloneRange(), backwards: this.isBackwards(selection)}
+    return {range: selection.getRangeAt(0).cloneRange(), backwards: selectionIsBackward(selection)}
   }
 
   private inAuthoredBody(node: Node) {
@@ -853,13 +846,6 @@ export class CommentFeature extends EditorFeature {
       element = parent
     }
     return false
-  }
-
-  private isBackwards(selection: Selection) {
-    const {anchorNode, focusNode} = selection
-    if(!anchorNode || !focusNode) return false
-    if(anchorNode === focusNode) return selection.anchorOffset > selection.focusOffset
-    return anchorNode.compareDocumentPosition(focusNode) === Node.DOCUMENT_POSITION_PRECEDING
   }
 
   private removeComments(comments: DocumentComment[], context: CommentSelection) {
@@ -899,68 +885,26 @@ export class CommentFeature extends EditorFeature {
 
   private bookmarkSelection(context: CommentSelection, removed: Set<Comment>): SelectionBookmark {
     return {
-      start: this.bookmarkBoundary(context.range.startContainer, context.range.startOffset, removed),
-      end: this.bookmarkBoundary(context.range.endContainer, context.range.endOffset, removed),
+      start: captureNeighborBoundary(context.range.startContainer, context.range.startOffset, {excluding: removed}),
+      end: captureNeighborBoundary(context.range.endContainer, context.range.endOffset, {excluding: removed}),
       backwards: context.backwards,
     }
   }
 
-  private bookmarkBoundary(container: Node, offset: number, removed: Set<Comment>): BoundaryBookmark {
-    if(container instanceof Text) return {container, offset, before: null, after: null}
-    const children = Array.from(container.childNodes)
-    let before: Node | null = null
-    let after: Node | null = null
-    for(let index = offset - 1; index >= 0; index--) {
-      if(!removed.has(children[index] as Comment)) {
-        before = children[index]
-        break
-      }
-    }
-    for(let index = offset; index < children.length; index++) {
-      if(!removed.has(children[index] as Comment)) {
-        after = children[index]
-        break
-      }
-    }
-    return {container, offset, before, after}
-  }
-
   private restoreBookmark(bookmark: SelectionBookmark) {
-    const start = this.restoreBoundary(bookmark.start)
-    const end = this.restoreBoundary(bookmark.end)
+    const start = bookmark.start()
+    const end = bookmark.end()
     if(!start || !end) return
     const range = document.createRange()
     try {
-      range.setStart(start.container, start.offset)
-      range.setEnd(end.container, end.offset)
+      range.setStart(...start)
+      range.setEnd(...end)
       this.restoreRange(range, bookmark.backwards)
     }
     catch {
       // The authored nodes around a saved boundary may have been replaced by
       // a concurrent edit. Preserve the browser's surviving selection.
     }
-  }
-
-  private restoreBoundary(bookmark: BoundaryBookmark) {
-    if(bookmark.container instanceof Text && bookmark.container.isConnected) {
-      return {container: bookmark.container as Node, offset: Math.min(bookmark.offset, bookmark.container.length)}
-    }
-    if(bookmark.after?.isConnected && bookmark.after.parentNode) {
-      return {
-        container: bookmark.after.parentNode,
-        offset: Array.from(bookmark.after.parentNode.childNodes).indexOf(bookmark.after as ChildNode),
-      }
-    }
-    if(bookmark.before?.isConnected && bookmark.before.parentNode) {
-      return {
-        container: bookmark.before.parentNode,
-        offset: Array.from(bookmark.before.parentNode.childNodes).indexOf(bookmark.before as ChildNode) + 1,
-      }
-    }
-    if(bookmark.container.isConnected) {
-      return {container: bookmark.container, offset: Math.min(bookmark.offset, bookmark.container.childNodes.length)}
-    }
-    return null
   }
 
   private insertBoundary(marker: Comment, container: Node, offset: number) {

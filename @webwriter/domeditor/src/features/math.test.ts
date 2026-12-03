@@ -221,6 +221,27 @@ describe("DOM MathML editing", () => {
     }
   })
 
+  it.each([
+    ["inline", "<mrow></mrow>"],
+    ["block", '<mstyle mathcolor="navy"><mrow id="slot"></mrow></mstyle>'],
+  ])("types inside the existing row after clicking an empty %s formula", (display, content) => {
+    const math = load(content)
+    math.setAttribute("display", display)
+    const row = math.querySelector("mrow")!
+    const bounds = vi.spyOn(math, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 10, 120, 40))
+    try {
+      math.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: 70, clientY: 30}))
+      document.dispatchEvent(new PointerEvent("pointerup", {bubbles: true}))
+      expect(document.getSelection()!.focusNode).toBe(row)
+      key("x")
+      expect(math.children).toHaveLength(1)
+      expect(row.firstElementChild?.localName).toBe("mi")
+      expect(row.textContent).toBe("x")
+      expect(hasPresentationState(row, "math-slot")).toBe(false)
+    }
+    finally { bounds.mockRestore() }
+  })
+
   it.each(["", "<mrow></mrow>"])("retains the empty formula caret across refreshes: %s", content => {
     const math = load(content)
     $.move(math.firstElementChild ?? math, 0)
@@ -569,6 +590,48 @@ describe("DOM MathML editing", () => {
     expect(math.parentElement).toBe(document.body)
     expect(command("display:inline")).toBe(true)
     expect(clean()).toBe('<p><math display="inline"><mi>x</mi></math></p>')
+  })
+
+  it.each(["canvas", "slides"])("keeps a standalone formula's placement through display conversion in %s", mode => {
+    const math = load("<mrow><mi>x</mi><!--keep--></mrow>")
+    const paragraph = math.parentElement as HTMLElement
+    paragraph.remove()
+    const slide = document.createElement("section")
+    slide.className = "ww-slide"
+    const container = mode === "canvas" ? document.body : slide
+    if(mode === "slides") {
+      const viewport = document.createElement("div")
+      viewport.className = "ww-slides-viewport"
+      document.body.append(viewport)
+      viewport.append(slide)
+    }
+    document.body.classList.add(`ww-${mode}`)
+    paragraph.replaceChildren(math)
+    container.append(paragraph)
+    math.setAttribute("display", "block")
+    math.setAttribute("style", "left: 80px; width: 240px; transform: rotate(36deg) !important; color: red")
+    const token = math.querySelector("mi")!.firstChild!
+    $.move(token, 1)
+    try {
+      expect(command("display:inline")).toBe(true)
+      expect(math.parentElement).toBe(paragraph)
+      expect(paragraph.localName).toBe("p")
+      expect(paragraph.parentElement).toBe(container)
+      expect(paragraph.style.transform).toBe("rotate(36deg)")
+      expect(paragraph.style.getPropertyPriority("transform")).toBe("important")
+      expect(paragraph.style.left).toBe("80px")
+      expect(paragraph.style.width).toBe("240px")
+      expect(math.getAttribute("style")).toBe("color: red;")
+      expect($.anchor).toBe(token)
+      expect(command("display:block")).toBe(true)
+      expect(math.parentElement).toBe(paragraph)
+      expect(paragraph.parentElement).toBe(container)
+      expect(paragraph.style.transform).toBe("rotate(36deg)")
+      expect(math.innerHTML).toBe("<mrow><mi>x</mi><!--keep--></mrow>")
+      expect($.anchor).toBe(token)
+      expect($.anchorOffset).toBe(1)
+    }
+    finally { document.body.classList.remove(`ww-${mode}`) }
   })
 
   it.each(["inline", "block"])("double click selects the whole %s formula", display => {
@@ -1044,7 +1107,7 @@ describe("DOM MathML editing", () => {
     }
   })
 
-  it.each(["p", "section", "td", "body"].flatMap(tag =>
+  it.each(["p", "blockquote", "td", "body"].flatMap(tag =>
     ["inline", "block"].flatMap(display =>
       ["only", "first", "last", "middle", "adjacent", "whitespace"].map(surroundings => ({tag, display, surroundings}))
     )
@@ -1331,21 +1394,21 @@ describe("DOM MathML editing", () => {
   it.each(["element", "capture"] as const)("replaces a %s-selected element with an editable block formula", selection => {
     for(const tag of ["p", "img", "opaque-widget"]) {
       const html = tag === "img" ? '<img src="original.png">' : `<${tag}>original</${tag}>`
-      document.body.innerHTML = `<section><p>before</p><!--keep-->${html}<p>after</p></section>`
-      const section = document.querySelector("section")!
-      const target = section.children[1]
-      const before = section.firstChild, comment = before!.nextSibling, after = section.lastChild
+      document.body.innerHTML = `<blockquote><p>before</p><!--keep-->${html}<p>after</p></blockquote>`
+      const quote = document.querySelector("blockquote")!
+      const target = quote.children[1]
+      const before = quote.firstChild, comment = before!.nextSibling, after = quote.lastChild
       if(selection === "capture") editor.features.selection.captureElement(target)
       else editor.features.selection.selectElement(target)
       expect(editor.features.math.actions.insertMath({type: "insertMath"})).toBe(true)
-      const math = section.children[1]
+      const math = quote.children[1]
       expect(math.localName).toBe("math")
       expect(math.namespaceURI).toBe(MATH_NAMESPACE)
       expect(math.getAttribute("display")).toBe("block")
       expect(target.isConnected).toBe(false)
-      expect(section.firstChild).toBe(before)
+      expect(quote.firstChild).toBe(before)
       expect(before!.nextSibling).toBe(comment)
-      expect(section.lastChild).toBe(after)
+      expect(quote.lastChild).toBe(after)
       expect(target.className).not.toContain("◆")
       expect(editor.features.selection.captureSelectedElement).toBe(math)
       expect(command("text:x")).toBe(true)
@@ -1526,7 +1589,15 @@ describe("DOM MathML editing", () => {
       const script = math.querySelector("msup")!
       expect(script.firstElementChild!.textContent).toBe("x")
       expect(document.getSelection()!.focusNode).toBe(script.lastElementChild)
-      expect(key(character, {isComposing: true}).defaultPrevented).toBe(true)
+      // Some layouts deliver the continuation as a keydown followed by text,
+      // with the circumflex and digit arriving in separate input events.
+      expect(key(character, {isComposing}).defaultPrevented).toBe(false)
+      expect(script.lastElementChild!.textContent).toBe("")
+      for(const data of character === "2" ? ["^", character] : [character]) {
+        const event = new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data})
+        document.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(true)
+      }
       expect(script.lastElementChild!.textContent).toBe(character === "â" ? "a" : character)
       key("b")
       expect(script.lastElementChild!.textContent).toBe(character === "2" ? "2b" : "ab")
@@ -1569,7 +1640,7 @@ describe("DOM MathML editing", () => {
     expect(script.lastElementChild!.contains(document.getSelection()!.focusNode)).toBe(true)
   })
 
-  it("returns focus and the caret to the exponent start on dead-key release", () => {
+  it("keeps the input focused through dead-key release and commits ordinary input once", () => {
     const math = load("<mi>x</mi>")
     $.move(math.firstElementChild!.firstChild!, 1)
     key("Dead", {code: "IntlBackslash", keyCode: 229})
@@ -1583,11 +1654,36 @@ describe("DOM MathML editing", () => {
     const slot = math.querySelector("msup")!.lastElementChild!
     expect(hasPresentationState(slot, "math-slot")).toBe(true)
     input.dispatchEvent(new KeyboardEvent("keyup", {key: "Dead", code: "IntlBackslash", isComposing: true, bubbles: true}))
+    expect(editor.appendix.activeElement).toBe(input)
+    expect(slot.textContent).toBe("")
+    for(const data of ["^", "2"]) {
+      input.value = data === "^" ? "^" : "^2"
+      input.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText", data}))
+    }
     expect(input.isConnected).toBe(false)
-    expect(document.getSelection()!.focusNode).toBe(slot)
-    expect(document.getSelection()!.focusOffset).toBe(0)
-    key("2")
     expect(slot.textContent).toBe("2")
+    expect(slot.contains(document.getSelection()!.focusNode)).toBe(true)
+    key("2")
+    expect(slot.textContent).toBe("22")
+  })
+
+  it("leaves composition confirmation to the browser and handles ordinary formula navigation", () => {
+    const math = load("<mi>x</mi>")
+    $.move(math.firstElementChild!.firstChild!, 1)
+    key("Dead", {code: "IntlBackslash"})
+    document.body.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true}))
+    const input = editor.appendix.querySelector<HTMLTextAreaElement>("textarea")!
+    for(const extra of [{isComposing: true}, {keyCode: 229}]) {
+      const confirm = new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true, ...extra})
+      input.dispatchEvent(confirm)
+      expect(confirm.defaultPrevented).toBe(false)
+      expect(editor.appendix.activeElement).toBe(input)
+    }
+    const exit = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})
+    input.dispatchEvent(exit)
+    expect(exit.defaultPrevented).toBe(true)
+    expect(input.isConnected).toBe(false)
+    expect(editor.features.math.activeMath).toBeNull()
   })
 
   it("clears the hidden input and caret presentation when clicking away during composition", () => {
@@ -2348,6 +2444,35 @@ describe("formula formatting state", () => {
       expect(message().detail.marks).not.toContain("b")
       expect(token.getAttribute("style")).toContain("color: red")
     }
+  })
+
+  it("preserves individual decoration lines and colors on a mixed MathML selection", () => {
+    const math = load('<mrow><mi style="text-decoration-line: overline; color: red">x</mi><mi style="text-decoration-line: underline line-through; color: blue">y</mi></mrow>')
+    const [first, second] = Array.from(math.querySelectorAll("mi"))
+    $.selectElement(math)
+    expect(editor.features.mark.toggleMark("u")).toBe(true)
+    expect(first.getAttribute("style")).toContain("overline underline")
+    expect(second.getAttribute("style")).toContain("underline line-through")
+    expect(editor.features.mark.getState().marks).toContain("u")
+
+    expect(editor.features.mark.toggleMark("u")).toBe(true)
+    expect(first.getAttribute("style")).toContain("text-decoration-line: overline")
+    expect(second.getAttribute("style")).toContain("text-decoration-line: line-through")
+    expect(first.getAttribute("style")).toContain("color: red")
+    expect(second.getAttribute("style")).toContain("color: blue")
+    expect(editor.features.mark.getState().marks).not.toContain("u")
+  })
+
+  it("recognizes MathML oblique angles and preserves an authored angle on add", () => {
+    const math = load('<mi style="font-style: oblique 16deg">x</mi><mi>y</mi>')
+    const [first, second] = Array.from(math.querySelectorAll("mi"))
+    $.selectElement(first)
+    expect(editor.features.mark.getState().marks).toContain("i")
+    $.selectElement(math)
+    expect(editor.features.mark.addMark("i")).toBe(true)
+    expect(first.getAttribute("style")).toContain("oblique 16deg")
+    expect(second.hasAttribute("style")).toBe(false)
+    expect(editor.features.mark.getState().marks).toContain("i")
   })
 })
 

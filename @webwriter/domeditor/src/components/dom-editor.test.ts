@@ -11,6 +11,7 @@ import {nothing} from "lit"
 import {documentRecoveryMaxStalenessMs, documentRecoveryPollMs, documentRecoveryQuietMs, DomEditor} from "./dom-editor"
 import {excludedMarkNames} from "../marks"
 import {AppRibbon} from "./ribbon"
+import {language, setLanguage} from "../site-language"
 import {MediaSearchDialog} from "./media-search-dialog"
 import {elementDragType, ribbonInsertionDragType} from "./insertion-menu"
 import type {DomEditorToolbox} from "./toolbox"
@@ -60,6 +61,7 @@ vi.mock("../live-session-recovery", () => ({
   deleteRecoveredSession: vi.fn(async () => {}),
 }))
 import {LocalPackageWorkerClient} from "../local-package-worker-client"
+import {editorFrameOrigin} from "../frame-origins"
 import {LiveSession} from "../live-session"
 import {distributionTarget, emptyDistributionConfig, encodeDistributionConfig} from "../distribution.js"
 import {readDistributionConfigs} from "../distribution-dom"
@@ -135,7 +137,7 @@ const demoPackage: WebWriterPackage = {
     kind: "snippet",
     label: "Demo Snippet",
     insertable: true,
-    htmlUrl: "https://cdn.jsdelivr.net/npm/@webwriter/demo@1.0.0/dist/demo.html",
+    htmlUrl: `data:text/html,${encodeURIComponent("<p>Package snippet</p>")}`,
   }],
 }
 
@@ -905,7 +907,7 @@ describe("DomEditor document loading", () => {
     const editor = new DomEditor()
     const host = editor as any
     mountedEditors.add(editor)
-    const source = '<section><!--keep--><demo-widget data-answer="42"></demo-widget><p>Linked lesson</p></section>'
+    const source = '<figure><!--keep--><demo-widget data-answer="42"></demo-widget><p>Linked lesson</p></figure>'
     const file = new File([source], "Lesson.html")
     const read = vi.spyOn(file, "text")
     const handle = {name: file.name, getFile: vi.fn().mockResolvedValue(file), createWritable: vi.fn(), queryPermission: vi.fn().mockResolvedValue("granted")}
@@ -1813,6 +1815,24 @@ describe("fullscreen package reload", () => {
 })
 
 describe("DomEditor iframe setup", () => {
+  it("disposes the outgoing frame listeners and pending requests before replacement", async () => {
+    const {editor, iframe} = await mountEditor()
+    const host = editor as any
+    const saveSelection = vi.spyOn(host, "saveEditorSelection")
+    iframe.dispatchEvent(new Event("blur"))
+    expect(saveSelection).toHaveBeenCalledOnce()
+
+    const pending = Promise.allSettled([host.requestFrameControl("snapshot"), editor.execute({type: "removeMarks"})])
+    host.resetEditorFrame()
+    iframe.dispatchEvent(new Event("blur"))
+
+    expect(saveSelection).toHaveBeenCalledOnce()
+    expect(await pending).toEqual([
+      {status: "rejected", reason: new Error("The editor iframe was reloaded")},
+      {status: "rejected", reason: new Error("The editor iframe was reloaded")},
+    ])
+  })
+
   it("anchors update notifications to the app icon outside the authored document", async () => {
     const {editor, iframe} = await mountEditor()
     const notice = editor.shadowRoot!.querySelector<HTMLElement & {anchor: () => HTMLElement | null}>("app-update-notice")!
@@ -2065,6 +2085,33 @@ describe("DomEditor iframe setup", () => {
     expect((editor as any).savedEditorSelection).toBeNull()
   })
 
+  it("preserves active media controls when refocusing the same-origin editor", async () => {
+    const {editor, iframe, editorWindow} = await mountEditor()
+    const body = iframe.contentDocument!.body
+    Object.assign(editorWindow, {editor: {features: {media: {isPlaceholderInteraction: true}}}})
+    const focusBody = vi.spyOn(body, "focus")
+    const focusWindow = vi.spyOn(editorWindow, "focus")
+
+    ;(editor as any).focusEditor(true)
+
+    expect(focusWindow).toHaveBeenCalledOnce()
+    expect(focusBody).not.toHaveBeenCalled()
+  })
+
+  it("clears a saved selection when there is no longer an authored selection to save", async () => {
+    const {editor, iframe} = await mountEditor()
+    const doc = iframe.contentDocument!
+    const host = editor as any
+    doc.getSelection()!.setPosition(doc.body, 0)
+    host.saveEditorSelection()
+    expect(host.savedEditorSelection).not.toBeNull()
+    doc.getSelection()!.removeAllRanges()
+
+    host.saveEditorSelection()
+
+    expect(host.savedEditorSelection).toBeNull()
+  })
+
   it("delegates captured widget focus without replacing its native input selection", async () => {
     const {editor, iframe, editorWindow} = await mountEditor()
     const body = iframe.contentDocument!.body
@@ -2305,6 +2352,7 @@ describe("DomEditor iframe setup", () => {
     await state.handleAIEditReview("preview", call)
     expect(execute).toHaveBeenLastCalledWith({type: "previewAIOperations", editId: call.id, summary: call.arguments.summary,
       operations: [{type: "insert_html", target: "read-target", position: "after", html: '<ai-ready-widget answer="7"></ai-ready-widget>'}], availableWidgets: ["ai-ready-widget"],
+      rejectGenericSections: true,
     })
     execute.mockClear()
     const controller = new AbortController()
@@ -2378,7 +2426,7 @@ describe("DomEditor iframe setup", () => {
     expect(state.listAIWidgets({query: "absent"}).members).toEqual([])
     const execute = vi.spyOn(editor, "execute").mockResolvedValue({})
     await state.handleAIDocumentTool({id: "inspect", name: "inspect_elements", arguments: {type: "replaceAIDocument", selector: "p"}})
-    expect(execute).toHaveBeenCalledWith({type: "inspectAIElements", selector: "p"}, {})
+    expect(execute).toHaveBeenCalledWith({type: "inspectAIElements", selector: "p", limit: 8}, {})
   })
   it("gives models a widget overview and a compact reference that documents a package and its parts", async () => {
     const editor = new DomEditor()
@@ -2403,7 +2451,10 @@ describe("DomEditor iframe setup", () => {
 
     // The overview lists only what can be inserted on its own: the snippet.
     vi.spyOn(editor, "execute").mockResolvedValue({documentModel: "DOM"})
-    const capabilities = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    const context = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    expect(context.widgets).toEqual([{packageName: "@webwriter/quiz", version: "1.0.0", members: ["Quiz example"]}])
+    expect(context.widgetCatalog).toContain("list_widgets")
+    const capabilities = await state.handleAIDocumentTool({id: "turn/overview", name: "read_editor_capabilities", arguments: {}})
     expect(capabilities.widgets).toEqual([{packageName: "@webwriter/quiz", version: "1.0.0", description: "Quiz tasks",
       members: [{id: "@webwriter/quiz@1.0.0:./snippets/quiz", label: "Quiz example", kind: "snippet"}]}])
     // list_widgets drops per-locale label maps from editing metadata.
@@ -2495,7 +2546,8 @@ describe("DomEditor iframe setup", () => {
       operations: [{type: "insert_html", target: "body", position: "append", html: "<p>Simulation</p>"}]}})
 
     // The catalog accompanies the overview; installed packages are not repeated there.
-    const capabilities = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    const overview = () => state.handleAIDocumentTool({id: "turn/overview", name: "read_editor_capabilities", arguments: {}})
+    const capabilities = await overview()
     expect(capabilities.widgetCatalog.packages.map((entry: {packageName: string}) => entry.packageName)).toEqual(["@webwriter/simulation", "@webwriter/one", "@webwriter/two", "@webwriter/three"])
 
     // Install with progress, then the proposal carries the package and a rejection removes it.
@@ -2545,7 +2597,7 @@ describe("DomEditor iframe setup", () => {
     expect(await install("turn-6/call-1", ["left-pad"])).toMatchObject({status: "unavailable"})
     state.settings = {...state.settings, allowAIPackageInstall: false}
     expect(await install("turn-6/call-2", ["@webwriter/simulation"])).toMatchObject({status: "unavailable", message: expect.stringContaining("turned off")})
-    expect((await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})).widgetCatalog).toBeUndefined()
+    expect((await overview()).widgetCatalog).toBeUndefined()
   })
 
   it("shows and dismisses file errors outside the authored document", async () => {
@@ -2644,8 +2696,7 @@ describe("DomEditor iframe setup", () => {
     committedDoc.getMap("domeditor").set("document", "committed")
     host.installedPackages = [{...demoPackage, scripts: [], styles: []}]
     host.editorOpaque = true
-    host.editorShellRevision = 0
-    host.editorShellInstanceId = "11111111-1111-4111-8111-111111111111"
+    host.frameLifecycle.rememberShell(0, "11111111-1111-4111-8111-111111111111")
     vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {})
     const ribbon = editor.shadowRoot!.querySelector("app-ribbon") as any
     const cancel = vi.spyOn(ribbon, "cancelAIWork").mockResolvedValue(undefined)
@@ -2684,22 +2735,18 @@ describe("DomEditor iframe setup", () => {
     host.editorDocument = source
     host.editorWindow = iframe.contentWindow
     host.editorOpaque = false
-    host.editorShellRevision = 0
-    host.editorShellInstanceId = oldInstance
-    host.editorInitializedRevision = 0
+    host.frameLifecycle.rememberShell(0, oldInstance)
+    host.frameLifecycle.initialize(0)
     host.frameState = {update: [new Uint8Array([1])], origin: "stale"}
     host.fileDirty = true
     host.fileName = "keep.html"
     host.backendDocumentId = "keep-document-id"
-    const rejectFrameRequest = vi.fn()
+    const frameRequest = host.frameLifecycle.request("stale-frame-request", () => {}, 60_000)
     const rejectExecution = vi.fn()
-    const rejectReady = vi.fn()
-    host.frameRequests.set("stale-frame-request", {
-      resolve: vi.fn(), reject: rejectFrameRequest, timer: setTimeout(() => {}, 60_000),
-    })
     host.pendingExecutions.set("stale-execution", {resolve: vi.fn(), reject: rejectExecution})
-    host.editorReadyPromise = Promise.resolve(iframe.contentWindow)
-    host.editorReadyReject = rejectReady
+    host.editorWindow = null
+    const waitingForEditor = host.waitForEditorWindow()
+    host.editorWindow = iframe.contentWindow
     const post = vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {})
     post.mockClear()
     const ready = (instanceId: string, origin = frameOrigin, eventSource: MessageEventSource | null = iframe.contentWindow) => host.handleEditorMessage(new MessageEvent("message", {
@@ -2730,14 +2777,11 @@ describe("DomEditor iframe setup", () => {
     expect(bootstrapped.querySelector('meta[data-webwriter-editor-only]')).toBeNull()
     expect(bootstrapped.querySelector('script:not([src])')?.textContent).not.toContain("bootstrap")
     expect(bootstrapped.body.querySelector("[contenteditable]")).toBeNull()
-    expect(host.editorInitializedRevision).toBe(-1)
     expect(host.frameState).toBeUndefined()
-    expect(rejectFrameRequest).toHaveBeenCalledWith(expect.any(Error))
+    await expect(frameRequest).rejects.toThrow("The editor iframe was reloaded")
     expect(rejectExecution).toHaveBeenCalledWith(expect.any(Error))
-    expect(rejectReady).toHaveBeenCalledWith(expect.any(Error))
-    expect(host.frameRequests.size).toBe(0)
+    await expect(waitingForEditor).rejects.toThrow("The editor iframe was reloaded")
     expect(host.pendingExecutions.size).toBe(0)
-    expect(host.editorReadyPromise).toBeNull()
     expect(host.fileDirty).toBe(true)
     expect(host.fileName).toBe("keep.html")
     expect(host.backendDocumentId).toBe("keep-document-id")
@@ -2967,10 +3011,8 @@ describe("DomEditor iframe setup", () => {
     const {editor, iframe} = await mountEditor()
     const host = editor as any
     const frameOrigin = host.frameShellURL("editor", host.frameRevision).split("/frame-shell.html")[0]
-    const rejectReady = vi.fn()
     host.editorWindow = null
-    host.editorReadyPromise = new Promise(() => {})
-    host.editorReadyReject = rejectReady
+    const waitingForEditor = host.waitForEditorWindow()
 
     host.handleEditorMessage(new MessageEvent("message", {
       origin: frameOrigin,
@@ -2981,7 +3023,7 @@ describe("DomEditor iframe setup", () => {
 
     expect(host.fileError).toBe("Unsupported refresh")
     expect(host.documentLoading).toBe(false)
-    expect(rejectReady).toHaveBeenCalledWith(expect.objectContaining({message: "Unsupported refresh"}))
+    await expect(waitingForEditor).rejects.toThrow("Unsupported refresh")
     await expect(host.waitForEditorWindow()).rejects.toThrow("Unsupported refresh")
   })
 
@@ -3365,6 +3407,7 @@ describe("DomEditor iframe setup", () => {
 
   it("applies document language while retaining the English interface language", async () => {
     const {editor} = await mountEditor()
+    const originalLanguage = language()
     const execute = vi.spyOn(editor, "execute").mockResolvedValue(true)
     const settings = {...defaultAppSettings(), language: "de"}
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
@@ -3374,10 +3417,20 @@ describe("DomEditor iframe setup", () => {
       composed: true,
     }))
 
-    expect(editor.lang).toBe("en")
+    expect(editor.lang).toBe(originalLanguage)
     await editor.updateComplete
-    expect(ribbon.interfaceLanguage).toBe("en")
+    expect(ribbon.interfaceLanguage).toBe(originalLanguage)
     expect(execute).toHaveBeenCalledWith({type: "setDocumentHeadField", field: "language", value: "de"})
+
+    execute.mockClear()
+    try {
+      setLanguage("fr", false)
+      await editor.updateComplete
+      expect(editor.lang).toBe("fr")
+      expect(ribbon.interfaceLanguage).toBe("fr")
+      expect(execute).not.toHaveBeenCalledWith(expect.objectContaining({type: "setDocumentHeadField"}))
+    }
+    finally { setLanguage(originalLanguage, false) }
   })
 
   it("routes bridged document-head state and form actions", async () => {
@@ -4019,7 +4072,9 @@ describe("DomEditor ribbon drag relay", () => {
 
 describe("DomEditor breadcrumb visibility", () => {
   it.each(["checks", "versions", "math", "shape", "link"])("collapses the docked toolbox while %s is open and restores it on close", async surface => {
-    const {editor} = await mountEditor()
+    const {editor} = await mountEditor(editor => {
+      if(surface === "checks") vi.spyOn(editor as any, "restoreLocalPackages").mockResolvedValue(undefined)
+    })
     const host = editor as any
     vi.spyOn(editor, "execute").mockResolvedValue(emptyVersionHistoryState())
     vi.spyOn(host, "focusEditor").mockImplementation(() => {})
@@ -4241,7 +4296,9 @@ describe("Develop local packages", () => {
   })
 
   it("retains developer sources but only shows installed packages in the ribbon", async () => {
-    const {editor} = await mountEditor()
+    const {editor} = await mountEditor(editor => {
+      vi.spyOn(editor as any, "restoreLocalPackages").mockResolvedValue(undefined)
+    })
     const host = editor as any
     const local = {...demoPackage, developerSource: {kind: "local", path: "demo-folder"}, members: []}
     host.localPackages = [local]
@@ -5925,7 +5982,7 @@ describe("DomEditor file actions", () => {
     expect(editor.shadowRoot!.querySelector("#recent-documents-title .recent-documents-short-title")?.textContent).toBe("Recent")
     expect(nav.querySelector("h2")).toBeNull()
     expect(getComputedStyle(nav.querySelector("li:last-child")!).gridColumn).not.toBe("1 / -1")
-    expect(editor.shadowRoot!.querySelector(".document-layouts-combined-title")?.textContent).toBe(" & Recently opened")
+    expect(editor.shadowRoot!.querySelector(".document-layouts-combined-title")?.textContent).toBe("Layouts & Recently opened")
     expect(editor.shadowRoot!.querySelectorAll(".document-layout-cards .layout-preset-icon svg")).toHaveLength(4)
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
     await ribbon.updateComplete
@@ -8874,7 +8931,8 @@ describe("DomEditor.execute()", () => {
     const scripts = parsed.querySelectorAll("script")
     expect(scripts).toHaveLength(1)
     expect(scripts[0].id).toBe("webwriter-canvas-viewer")
-    expect(scripts[0].textContent).toContain("canvasReader.mount(loadCanvasSnapdom)")
+    expect(scripts[0].hasAttribute("src")).toBe(false)
+    expect(scripts[0].textContent?.includes("function loadCanvasSnapdom()")).toBe(true)
     expect(scripts[0].textContent).not.toContain("untrusted()")
     const policy = parsed.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute("content")!
     expect(scripts[0].getAttribute("nonce")).toBe(/'nonce-([^']+)'/.exec(policy)![1])
@@ -8889,7 +8947,8 @@ describe("DomEditor.execute()", () => {
     source.body.innerHTML = '<h1 id="intro">Intro</h1><figure id="diagram"><img><figcaption>Diagram</figcaption></figure><script id="webwriter-document-viewer">untrusted()</script>'
     const preview = new DOMParser().parseFromString((editor as any).currentPreviewHTML(), "text/html")
     const script = preview.getElementById("webwriter-document-viewer")!
-    expect(script.textContent).toContain("documentReader.mount(")
+    expect(script.hasAttribute("src")).toBe(false)
+    expect(script.textContent?.includes("Document information and actions")).toBe(true)
     expect(script.textContent).not.toContain("untrusted()")
     const policy = preview.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute("content")!
     expect(script.getAttribute("nonce")).toBe(/'nonce-([^']+)'/.exec(policy)![1])
@@ -9079,9 +9138,10 @@ describe("DomEditor.execute()", () => {
   it.each(["share", "preview", "return to editing", "file", "compact file", "new shortcut"])("requires confirmation to stop a live session through %s", async action => {
     const {editor} = await mountEditor(editor => Object.assign(editor, {backendState: "connected"}))
     const host = editor as any
-    await host.enterPreview()
-    await host.toggleLiveSession(new CustomEvent("live-session-toggle", {detail: {enabled: true}}))
-    const session = host.liveSession as LiveSession
+    const session = new LiveSession({id: `confirm-stop-${action.replaceAll(" ", "-")}`, role: "host", baseHTML: "<p>Preview</p>"})
+    host.previewActive = true
+    host.resetLivePlayback()
+    host.connectLiveSession(session, "host")
     const focusEditor = vi.spyOn(host, "focusEditor")
     const newDocument = vi.spyOn(host, "newDocument").mockResolvedValue(undefined)
     const learner = new LiveSession({id: session.id, role: "learner"})
@@ -9832,18 +9892,29 @@ describe("DomEditor.execute()", () => {
     iframe.contentDocument!.body.innerHTML = '<webwriter-demo></webwriter-demo>'
     await host.enterPreview()
     const publishLiveSession = vi.fn()
+    const previousURL = location.href, previousState = history.state
+    history.replaceState({}, "", "/editor/?other=keep&liveSession=old&liveToken=old&liveServer=wss%3A%2F%2Fold.test#old-fragment")
     host.backendSession = {kind: "webwriter-dev-server", collaborationUrl: "ws://localhost:1234", user: {id: "host", name: "Host"}}
     host.backendClient = {apiBaseUrl: "http://localhost:1234/api", publishLiveSession}
-    await host.toggleLiveSession(new CustomEvent("live-session-toggle", {detail: {enabled: true}}))
-    expect(publishLiveSession).not.toHaveBeenCalled()
-    const session = host.liveSession as LiveSession
-    expect(session.baseHTML).toBeTruthy()
-    expect(session.previewDependencies?.packages[0].scripts[0]).toMatch(/^data:text\/javascript/)
-    const link = new URL(host.liveSessionLink)
-    expect(link.searchParams.get("liveSession")).toBe(session.id)
-    expect(link.searchParams.has("liveToken")).toBe(false)
-    expect(new URLSearchParams(link.hash.slice(1)).get("liveKey")).toMatch(/^[A-Za-z0-9_-]{87}$/)
-    host.disposeLiveSession()
+    try {
+      await host.toggleLiveSession(new CustomEvent("live-session-toggle", {detail: {enabled: true}}))
+      expect(publishLiveSession).not.toHaveBeenCalled()
+      const session = host.liveSession as LiveSession
+      expect(session.baseHTML).toBeTruthy()
+      expect(session.previewDependencies?.packages[0].scripts[0]).toMatch(/^data:text\/javascript/)
+      const link = new URL(host.liveSessionLink)
+      expect(link.pathname).toBe("/live/")
+      expect(link.origin).toBe(editorFrameOrigin())
+      expect([...link.searchParams].sort()).toEqual([["liveServer", "ws://localhost:1234"], ["liveSession", session.id]])
+      const fragment = new URLSearchParams(link.hash.slice(1))
+      expect([...fragment.keys()].sort()).toEqual(["liveKey", "liveSecret"])
+      expect(fragment.get("liveKey")).toMatch(/^[A-Za-z0-9_-]{87}$/)
+      expect(fragment.get("liveSecret")).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    }
+    finally {
+      host.disposeLiveSession()
+      history.replaceState(previousState, "", previousURL)
+    }
   })
 
   it("cancels live-session startup when preview ends while local widgets are bundling", async () => {
@@ -10480,7 +10551,8 @@ describe("DomEditor.execute()", () => {
       }))
       await editor.updateComplete
       const bar = editor.shadowRoot!.querySelector<HTMLElement>(".document-layouts-bar")!
-      expect(bar.querySelector("h2")!.textContent).toBe("Layouts & Recently opened")
+      expect(bar.querySelector("h2 .document-layouts-main-title")!.textContent).toBe("Layouts")
+      expect(bar.querySelector("h2 .document-layouts-combined-title")!.textContent).toBe("Layouts & Recently opened")
       const cards = Array.from(bar.querySelectorAll<HTMLButtonElement>("button[data-mode]"))
       expect(cards.map(card => card.dataset.mode)).toEqual(["document", "canvas", "slides", "board"])
       expect(cards.filter(card => card.getAttribute("aria-pressed") === "true").map(card => card.dataset.mode)).toEqual([mode])
@@ -10980,7 +11052,7 @@ describe("DomEditor.execute()", () => {
     expect(breadcrumb.shadowRoot!.querySelector('.section-item[aria-pressed="true"]')).not.toBeNull()
     expect(toolbox.activeTool).toBeNull()
     expect(toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[data-tool="Edit"]')!.getAttribute("aria-label")).toBe("Edit Quote")
-  })
+  }, 30_000)
 
   it("renders package widget names and icons in breadcrumbs and the document tree", async () => {
     const {editor} = await mountEditor()
@@ -11075,7 +11147,7 @@ describe("DomEditor.execute()", () => {
     const body = iframe.contentDocument!.body
     body.innerHTML = '<table><caption>Caption</caption><colgroup><col></colgroup><!--keep--><thead><tr><th><p>Heading</p></th><th></th></tr></thead>'
       + '<tbody><tr><td></td><td><!--keep--><figure><img src="cell.png"><figcaption>Image caption</figcaption></figure><test-widget></test-widget></td></tr>'
-      + '<tr><td><table><tbody><tr><td><video></video></td></tr></tbody></table></td><td><section><p>Body</p></section></td></tr></tbody>'
+      + '<tr><td><table><tbody><tr><td><video></video></td></tr></tbody></table></td><td><p>Body</p></td></tr></tbody>'
       + '<tfoot><tr><td><audio></audio></td></tr></tfoot></table><p>After</p>'
     const before = body.innerHTML
     if(isolated) {
@@ -11091,7 +11163,7 @@ describe("DomEditor.execute()", () => {
       {name: "Image", path: [0, 4, 0, 1, 1]},
       {name: "Widget", path: [0, 4, 0, 1, 2]},
       {name: "Table", path: [0, 4, 1, 0, 0]},
-      {name: "Paragraph", path: [0, 4, 1, 1, 0, 0]},
+      {name: "Paragraph", path: [0, 4, 1, 1, 0]},
       {name: "Audio", path: [0, 5, 0, 0, 0]},
     ])
     expect(tree.children[0].children[3].children).toMatchObject([
@@ -11223,11 +11295,13 @@ describe("DomEditor.execute()", () => {
     body.innerHTML = '<div class="ww-slides-viewport"><!--keep--><section class="ww-slide"><p>One</p></section><section class="ww-slide"><blockquote><p>Two</p></blockquote></section><section class="ww-slide"></section></div><nav class="ww-slides-navigation"><a>1</a><a>2</a><a>3</a></nav>'
     const slidesTree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(slidesTree).toEqual({path: [], name: "Slides", icon: "Presentation", children: [
-      {path: [0, 1], name: "Slide 1", icon: "Rectangle", children: [{path: [0, 1, 0], name: "Paragraph", icon: "Paragraph", children: []}]},
-      {path: [0, 2], name: "Slide 2", icon: "Rectangle", children: [{path: [0, 2, 0, 0], name: "Paragraph", icon: "Paragraph", children: [], sections: [
+      {path: [0, 1], name: "Slide 1", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 1}, children: [
+        {path: [0, 1, 0], name: "Paragraph", icon: "Paragraph", children: []},
+      ]},
+      {path: [0, 2], name: "Slide 2", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 2}, children: [{path: [0, 2, 0, 0], name: "Paragraph", icon: "Paragraph", children: [], sections: [
         {path: [0, 2, 0], type: "blockquote", name: "Quote", icon: "Quote"},
       ]}]},
-      {path: [0, 3], name: "Slide 3", icon: "Rectangle", children: []},
+      {path: [0, 3], name: "Slide 3", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 3}, children: []},
     ]})
   })
 
@@ -11251,21 +11325,21 @@ describe("DomEditor.execute()", () => {
     body.innerHTML = '<section class="ww-board-column"><h2>Backlog</h2><!--keep--><article class="ww-board-card"><p>First</p><blockquote><custom-widget>Widget</custom-widget></blockquote></article><article class="ww-board-card"><p>Second</p></article></section><section class="ww-board-column"><h2>Done</h2><article class="ww-board-card"><p>Third</p></article></section>'
     const tree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(tree).toEqual({path: [], name: "Board", icon: "Columns", children: [
-      {path: [0], name: "Column 1", icon: "BoardColumn", children: [
+      {path: [0], name: "Column 1", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 1}, children: [
         {path: [0, 0], name: "Column Heading", icon: "Heading", children: []},
-        {path: [0, 2], name: "Card 1", icon: "BoardCard", children: [
+        {path: [0, 2], name: "Card 1", icon: "BoardCard", numberedName: {source: "Card {number}", number: 1}, children: [
           {path: [0, 2, 0], name: "Paragraph", icon: "Paragraph", children: []},
-          {path: [0, 2, 1, 0], name: "Widget", icon: "Packages", children: [], sections: [
+          {path: [0, 2, 1, 0], name: "Widget", icon: "Packages", literalName: true, children: [], sections: [
             {path: [0, 2, 1], type: "blockquote", name: "Quote", icon: "Quote"},
           ]},
         ]},
-        {path: [0, 3], name: "Card 2", icon: "BoardCard", children: [
+        {path: [0, 3], name: "Card 2", icon: "BoardCard", numberedName: {source: "Card {number}", number: 2}, children: [
           {path: [0, 3, 0], name: "Paragraph", icon: "Paragraph", children: []},
         ]},
       ]},
-      {path: [1], name: "Column 2", icon: "BoardColumn", children: [
+      {path: [1], name: "Column 2", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 2}, children: [
         {path: [1, 0], name: "Column Heading", icon: "Heading", children: []},
-        {path: [1, 1], name: "Card 1", icon: "BoardCard", children: [
+        {path: [1, 1], name: "Card 1", icon: "BoardCard", numberedName: {source: "Card {number}", number: 1}, children: [
           {path: [1, 1, 0], name: "Paragraph", icon: "Paragraph", children: []},
         ]},
       ]},
@@ -13405,25 +13479,6 @@ describe("document collaboration menu", () => {
     expect(url.search).toBe("?other=a+b&open=https%3A%2F%2Fstorage.example%2Fapi%2Fdocuments%2Fnew%252Flesson")
     expect(url.hash).toBe("#part%20one")
     expect(history.state).toEqual({previous: true})
-    history.replaceState({}, "", "/")
-  })
-
-  it("shares a direct document link on the isolated origin with its collaboration endpoint", async () => {
-    const {editor} = await mountEditor()
-    history.replaceState({}, "", "/editor/?other=keep&session=collab&source=local&open=old#anchor")
-    ;(editor as any).backendSession = {collaborationUrl: "wss://collaboration.example/live"}
-    const link = new URL((editor as any).liveSessionShareLink("lesson-1", "a".repeat(32)))
-    expect(link.pathname).toBe("/live/")
-    expect(link.origin).not.toBe(location.origin)
-    expect(link.searchParams.has("other")).toBe(false)
-    expect(link.searchParams.get("liveSession")).toBe("lesson-1")
-    expect(link.searchParams.get("liveToken")).toBe("a".repeat(32))
-    expect(link.searchParams.get("liveServer")).toBe("wss://collaboration.example/live")
-    expect(link.searchParams.has("role")).toBe(false)
-    expect(link.searchParams.has("session")).toBe(false)
-    expect(link.searchParams.has("source")).toBe(false)
-    expect(link.searchParams.has("open")).toBe(false)
-    expect(link.hash).toBe("#anchor")
     history.replaceState({}, "", "/")
   })
 

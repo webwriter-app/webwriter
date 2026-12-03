@@ -2,11 +2,9 @@ import {describe, expect, it} from "vitest"
 import {documentLanguageName, orderedLanguageOptions} from "./language-suggestions"
 
 const supported = `
-  en-US en-GB en-CA en-AU en-IN ar bg cs da nl et fi el hu ga it lv lt mt pl ro ru sk sl sv tr uk
-  sq mk is eu gl cy lb he be la hr sr-Cyrl sr-Latn bs cnr nb nn ca pt-PT pt-BR de-DE de-AT de-CH
-  fr-FR fr-CA fr-BE fr-CH es-ES es-419 zh-Hans zh-Hant ko ja fa-IR fa-AF ps hi id ms jv tl mn
-  bn-BD bn-IN pa-Guru pa-Arab gu mr te ur kn or ne si ta ml my th lo vi km kk-Cyrl kk-Latn ky
-  uz-Latn uz-Cyrl tg tk dv ka hy hyw az-Latn tpi
+  en-US en-GB en-CA en-AU en-IN fr es de-DE de-AT de-CH pt-PT pt-BR ru it pl
+  zh-Hans zh-Hant hi ar bn ur id fa ja te tr vi ko bg hr cs da nl et fi el hu ga lv lt mt
+  ro sk sl sv nb nn is uk sr sq mk bs cnr lb be ca gl ms he
 `.trim().split(/\s+/).sort()
 
 describe("language suggestions", () => {
@@ -18,8 +16,6 @@ describe("language suggestions", () => {
     )
     expect(options.every(option => option.description === option.value && !option.dividerBefore)).toBe(true)
     expect(documentLanguageName("cnr")).toBe("Montenegrin")
-    expect(documentLanguageName("tl")).toBe("Tagalog")
-    expect(documentLanguageName("hyw")).toBe("Western Armenian")
   })
 
   it("places preferred language families in an alphabetical section above the divider", () => {
@@ -27,7 +23,7 @@ describe("language suggestions", () => {
     const divider = options.findIndex(option => option.dividerBefore)
     expect(options.slice(0, divider).map(option => option.value)).toEqual([
       "en-AU", "en-CA", "en-IN", "en-GB", "en-US",
-      "fr-BE", "fr-CA", "fr-FR", "fr-CH", "de-AT", "de-DE", "de-CH",
+      "fr", "de-AT", "de-DE", "de-CH",
     ])
     expect(options.slice(divider).map(option => option.value)).toEqual(
       orderedLanguageOptions([]).filter(option => !options.slice(0, divider).some(item => item.value === option.value))
@@ -38,6 +34,7 @@ describe("language suggestions", () => {
 
   it("names existing languages while preserving an unrecognized custom tag for display", () => {
     expect(documentLanguageName("en")).toBe("English")
+    expect(documentLanguageName("fr-CA")).toContain("French")
     expect(documentLanguageName("ZH-hant")).toContain("Chinese (Traditional)")
     expect(documentLanguageName("x-custom")).toBe("x-custom")
     expect(documentLanguageName("")).toBe("")

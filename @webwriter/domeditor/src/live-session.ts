@@ -4,6 +4,7 @@ import {WebsocketProvider} from "y-websocket"
 import {acceptLearnerUpdate, encodeLiveSessionFeedback, liveSessionFeedbackMessage, readLiveSessionFeedback} from "./live-session-permissions.js"
 import {isCssColor} from "./css-color"
 import {LivePeerTransport, encodeLiveBytes, decodeLiveBytes} from "./live-peer"
+import {learnerStateAfterStep} from "./live-session-incremental"
 import type {IImportMap} from "@jspm/import-map"
 import type {WebWriterPackage} from "./packages"
 import type {WidgetDataSnapshot} from "./widget-aggregate"
@@ -464,19 +465,7 @@ export class LiveSession {
     this.doc.transact(() => {
       this.#stepArray.push([step])
       if(learner) {
-        const previous = this.#stateMap.get(learner)
-        const state: LiveSessionLearnerState = {
-          ...(previous ? clone(previous) : {learner}),
-          learner,
-          time: step.time,
-          ...(step.html !== undefined ? {html: step.html} : {}),
-          ...(step.cursor !== undefined ? {cursor: clone(step.cursor)} : {}),
-          ...(step.pointer !== undefined ? {pointer: clone(step.pointer)} : {}),
-          ...(step.click !== undefined ? {click: clone(step.click), clickStep: step.id} : {}),
-          ...(step.scroll !== undefined ? {scroll: clone(step.scroll)} : {}),
-          ...(step.regions !== undefined ? {regions: clone(step.regions)} : {}),
-          ...(step.widgets !== undefined ? {widgets: clone(step.widgets)} : {}),
-        }
+        const state = clone(learnerStateAfterStep(this.#stateMap.get(learner), step, learner))
         if(step.htmlCheckpoint !== undefined) delete state.html
         this.#stateMap.set(learner, state)
       }

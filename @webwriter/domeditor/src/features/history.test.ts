@@ -35,12 +35,23 @@ async function mutationsDelivered() {
   await new Promise<void>(resolve => queueMicrotask(resolve))
 }
 
+async function seedLargeDeferredHistoryDocument() {
+  const paragraph = "Unchanged prose and context for the deferred history checkpoint. ".repeat(10)
+  const content = Array.from({length: 160}, (_, index) => `<p data-index="${index}">${paragraph}</p>`).join("")
+  document.body.innerHTML = `<p>Hello</p><blockquote>${content}</blockquote>`
+  const wrapper = document.querySelector("blockquote")!
+  await mutationsDelivered()
+  expect(document.querySelector("blockquote")).toBe(wrapper)
+  expect(editor.toHTML(true).length).toBeGreaterThan(100_000)
+}
+
 beforeEach(() => {
   document.head.replaceChildren()
   document.body.replaceChildren()
   document.body.innerHTML = "<p>Hello</p>"
   document.documentElement.removeAttribute("lang")
   editor = new DOMEditor()
+  editor.options.loadCanvasSnapdom = undefined
 })
 
 afterEach(() => {
@@ -435,6 +446,31 @@ describe("collaborative version history", () => {
     finally { peer.destroy() }
   })
 
+  it("captures the saved snapshot in the shadow appendix and keeps the existing card metadata", async () => {
+    document.title = "Original title"
+    document.querySelector("p")!.textContent = "Saved text"
+    const thumbnail = "data:image/webp;base64,AAAA"
+    const capture = vi.fn(async (element: HTMLElement) => {
+      expect(element.textContent).toContain("Saved text")
+      expect(element.textContent).not.toContain("New edit")
+      const captureRoot = element.getRootNode() as ShadowRoot
+      expect(captureRoot.host.getRootNode()).toBe(editor.appendix)
+      return {toWebp: async () => ({src: thumbnail})}
+    })
+    editor.options.loadCanvasSnapdom = () => capture as never
+    const saving = editor.features.history.actions.prepareVersionSave({type: "prepareVersionSave"})
+    document.querySelector("p")!.textContent = "New edit"
+
+    const {source} = await saving
+    const saved = new DOMParser().parseFromString(source, "text/html")
+    expect(capture).toHaveBeenCalledOnce()
+    expect(saved.head.querySelector('meta[property="og:title"]')?.getAttribute("content")).toBe("Original title")
+    expect(saved.head.querySelector('meta[property="schema:thumbnailUrl"]')?.getAttribute("content")).toBe(thumbnail)
+    expect(saved.body.textContent).toContain("Saved text")
+    expect(capture.mock.calls[0][0].isConnected).toBe(false)
+    expect(document.querySelector("p")?.textContent).toBe("New edit")
+  })
+
   it("groups changes under distinct saves and keeps later edits in the unsaved version", async () => {
     const history = editor.features.history
     const initial = history.actions.getVersionHistory({type: "getVersionHistory"}).checkpoints[0].id
@@ -583,13 +619,13 @@ describe("collaborative version history", () => {
 
   it("keeps every selected entry in editing mode and rolls back direct DOM and widget mutations", async () => {
     const history = editor.features.history
-    document.body.innerHTML = '<section><p>Hello</p><!--note--><custom-widget state="ready"></custom-widget><template><b>Template</b></template></section>'
+    document.body.innerHTML = '<blockquote><p>Hello</p><!--note--><custom-widget state="ready"></custom-widget><template><b>Template</b></template></blockquote>'
     await mutationsDelivered()
     const checkpointId = history.actions.getVersionHistory({type: "getVersionHistory"}).checkpoints[0].id
     history.actions.previewVersionCheckpoint({type: "previewVersionCheckpoint", checkpointId})
     expect(history.state().preview).toMatchObject({checkpointId, isCurrent: true})
     expect(document.designMode).toBe("on")
-    const section = document.querySelector("section")!
+    const quote = document.querySelector("blockquote")!
     const paragraph = document.querySelector("p")!
     const widget = document.querySelector("custom-widget")!
     const template = document.querySelector("template")!
@@ -599,9 +635,9 @@ describe("collaborative version history", () => {
     document.head.append(runtimeStyle)
     paragraph.firstChild!.nodeValue = "Blocked"
     paragraph.replaceWith(document.createElement("aside"))
-    section.prepend(widget)
+    quote.prepend(widget)
     widget.setAttribute("state", "changed")
-    section.append(document.createTextNode("extra"))
+    quote.append(document.createTextNode("extra"))
     template.content.querySelector("b")!.textContent = "Blocked template"
     document.documentElement.lang = "de"
     document.head.append(document.createElement("title"))
@@ -778,8 +814,7 @@ describe("collaborative version history", () => {
 
   it("yields large background checkpoint parsing and cancels stale work at an explicit history boundary", async () => {
     const history = editor.features.history
-    document.body.innerHTML = `<p>Hello</p><aside>${"<p>Unchanged prose and context.</p>".repeat(3500)}</aside>`
-    await mutationsDelivered()
+    await seedLargeDeferredHistoryDocument()
     history.actions.getVersionHistory({type: "getVersionHistory"})
     vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]})
     const parse = vi.spyOn(DOMParser.prototype, "parseFromString").mockClear()
@@ -805,8 +840,7 @@ describe("collaborative version history", () => {
 
   it("publishes the same changes after a large background checkpoint finishes and releases work on disable", async () => {
     const history = editor.features.history
-    document.body.innerHTML = `<p>Hello</p><aside>${"<p>Unchanged prose and context.</p>".repeat(3500)}</aside>`
-    await mutationsDelivered()
+    await seedLargeDeferredHistoryDocument()
     const initial = history.actions.getVersionHistory({type: "getVersionHistory"})
     vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]})
     const publish = vi.spyOn(editor, "postHistoryState")
@@ -820,7 +854,7 @@ describe("collaborative version history", () => {
       expect(publish).toHaveBeenCalledTimes(1)
       expect(publish.mock.calls[0][0].checkpoints).toHaveLength(initial.checkpoints.length + 1)
       expect(publish.mock.calls[0][0].checkpoints[0].changes).toEqual({added: 0, removed: 0, modified: 1})
-      expect(isEqualNode.mock.contexts.some(node => node instanceof Element && node.localName === "aside")).toBe(false)
+      expect(isEqualNode.mock.contexts.some(node => node instanceof Element && node.localName === "blockquote")).toBe(false)
       document.querySelector("p")!.textContent = "Disabled edit"
       await mutationsDelivered()
       publish.mockClear()
@@ -835,7 +869,7 @@ describe("collaborative version history", () => {
   it("skips equal sibling subtrees when diffing a changed document", async () => {
     const history = editor.features.history
     const nested = Array.from({length: 30}, (_, index) => `<span data-index="${index}">Nested ${index}</span>`).join("")
-    document.body.innerHTML = `<article>${nested}</article><p>Hello</p>`
+    document.body.innerHTML = `<blockquote>${nested}</blockquote><p>Hello</p>`
     await mutationsDelivered()
     history.actions.getVersionHistory({type: "getVersionHistory"})
     vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]})
@@ -846,7 +880,7 @@ describe("collaborative version history", () => {
       await mutationsDelivered()
       elapseCheckpointWindow()
 
-      expect(isEqualNode.mock.calls.some(([other]) => other instanceof Element && other.localName === "article")).toBe(true)
+      expect(isEqualNode.mock.calls.some(([other]) => other instanceof Element && other.localName === "blockquote")).toBe(true)
       expect(history.state().checkpoints[0].changes).toEqual({added: 0, removed: 0, modified: 1})
     }
     finally { vi.useRealTimers() }
@@ -945,9 +979,9 @@ describe("collaborative version history", () => {
   it("switches between complete version renderings without adding editor wrappers", async () => {
     const history = editor.features.history
     const baselineId = history.actions.getVersionHistory({type: "getVersionHistory"}).checkpoints[0].id
-    const section = document.createElement("section")
-    section.innerHTML = "<custom-widget data-state='ready'><span>New</span></custom-widget><!--note-->"
-    document.body.append(section)
+    const quote = document.createElement("blockquote")
+    quote.innerHTML = "<custom-widget data-state='ready'><span>New</span></custom-widget><!--note-->"
+    document.body.append(quote)
     await mutationsDelivered()
     const latestId = history.actions.getVersionHistory({type: "getVersionHistory"}).checkpoints[0].id
 
@@ -966,7 +1000,7 @@ describe("collaborative version history", () => {
     expect(latest.appliedQueuedChanges).toBe(false)
     expect(document.querySelector("custom-widget")).not.toBeNull()
     expect(document.querySelector("custom-widget")?.getAttribute("data-state")).toBe("ready")
-    expect(document.querySelector("section")?.lastChild).toBeInstanceOf(Comment)
+    expect(document.querySelector("blockquote")?.lastChild).toBeInstanceOf(Comment)
     expect(document.body.querySelectorAll("[data-webwriter-history]")).toHaveLength(0)
     expect(document.body.inert).toBe(false)
     expect(document.body.contentEditable).toBe("inherit")
@@ -978,7 +1012,7 @@ describe("collaborative version history", () => {
     const history = editor.features.history
     const baselineId = history.actions.getVersionHistory({type: "getVersionHistory"}).checkpoints[0].id
     document.querySelector("p")!.textContent = "Later"
-    document.body.append(document.createElement("aside"))
+    document.body.append(document.createElement("blockquote"))
     document.head.innerHTML = "<title>Later title</title><meta name='author' content='Ada'>"
     document.documentElement.lang = "de"
     await mutationsDelivered()
@@ -1012,7 +1046,7 @@ describe("collaborative version history", () => {
 
     history.actions.undo({type: "undo"})
     expect(document.body.textContent).toContain("Later")
-    expect(document.querySelector("aside")).not.toBeNull()
+    expect(document.querySelector("blockquote")).not.toBeNull()
     expect(history.state().currentCheckpointId).toBe(laterId)
   })
 

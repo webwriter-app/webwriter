@@ -21,6 +21,22 @@ export const LOCALE_ALIASES: LocalePreferences = {no: "nb", nb: "no"}
  */
 export const LOCALE_PREFERENCES: LocalePreferences = {cnr: "sr-ME"}
 
+/** Resolves a text map by exact tag, base language, then `_`, skipping empty translations. */
+export function localizedText(value: string | Readonly<Record<string, unknown>> | undefined, locale: string): string | undefined {
+  if(typeof value === "string") return value
+  if(!value) return undefined
+  const wanted = locale.toLowerCase()
+  const language = wanted.split("-")[0]
+  let base: string | undefined
+  for(const [key, text] of Object.entries(value)) {
+    if(typeof text !== "string" || !text) continue
+    const tag = key.toLowerCase()
+    if(tag === wanted) return text
+    if(tag === language) base ??= text
+  }
+  return base ?? (typeof value._ === "string" ? value._ || undefined : undefined)
+}
+
 const clean = (tag: string) => tag.trim().replace(/_/g, "-").toLowerCase()
 
 /** The steps of `matchLocale()` for one tag, without aliases and without the source fallback. */

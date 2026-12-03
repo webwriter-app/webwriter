@@ -1,6 +1,8 @@
 import {closestElement, containsElement, descendantElements, elementById, hasClass, type ReadableElement} from "./dom-readers"
 import {boardColumns, boardLayoutRole, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup, isSlide, slideLayoutRole} from "./document-layout"
-import {widgetNameLabel, type PackageInsertionItem} from "./packages"
+import {packageInsertionLabel, widgetNameLabel, type PackageInsertionItem} from "./packages"
+import {language} from "./site-language"
+import {imageMapAreas, imageMapFor, imageMapPopupAttributes, imageMapPopupTarget, isNativeImageMapElement} from "./media"
 
 /** Attributes that change outline membership, relationships or presentation. */
 export const documentTreeAttributeNames = new Set(["class", "is", "id", "name", "role", "usemap", "popovertarget", "interestfor", "popover", "display", "type", "src"])
@@ -9,6 +11,8 @@ export type ElementPresentation = {
   name: string
   icon: string
   iconUrl?: string
+  literalName?: boolean
+  numberedName?: {source: string, number: number}
 }
 
 export const isLineBreakElement = (elementOrTagName: Element | string): boolean => {
@@ -118,31 +122,19 @@ const presentations: Record<string, ElementPresentation> = {
 const fallbackPresentation = {name: "Content", icon: "Section"}
 
 /** Native image-map relationships, projected in the UI without moving authored nodes. */
-const nativeAuthoredElement = (element: ReadableElement) => {
-  for(let current: ReadableElement | null = element; current; current = current.parentElement) {
-    if(current.namespaceURI !== "http://www.w3.org/1999/xhtml" || current.hasAttribute("is") || current.localName.includes("-")) return false
-  }
-  return true
-}
-
 export function imageMapPopups<T extends ReadableElement>(media: T): T[] {
-  if(!["img", "picture"].includes(media.localName) || !nativeAuthoredElement(media)) return []
-  const image = media.localName === "img" ? media : [...descendantElements(media)].find(node => node.localName === "img" && !node.hasAttribute("is"))
-  const name = image?.getAttribute("usemap")?.trim()
-  if(!image || !name?.startsWith("#") || name.length < 2 || !nativeAuthoredElement(image)) return []
-  const map = [...descendantElements(media.ownerDocument.documentElement as T)]
-    .find(map => map.localName === "map" && map.getAttribute("name") === name.slice(1))
-  if(!map || !nativeAuthoredElement(map)) return []
-  return [...new Set([...descendantElements(map)].flatMap(area => {
-    if(area.localName !== "area" || !nativeAuthoredElement(area) || closestElement(area, node => node.localName === "map", "map") !== map) return []
-    const id = area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")
-    const content = id ? elementById(media, id) : null
-    return content?.hasAttribute("popover") && nativeAuthoredElement(content) && !containsElement(content, media) ? [content] : []
-  }))]
+  if(!["img", "picture"].includes(media.localName) || !isNativeImageMapElement(media)) return []
+  const image = media.localName === "img" ? media : [...descendantElements(media)].find(node => node.localName === "img" && isNativeImageMapElement(node))
+  const map = image && imageMapFor(image)
+  if(!map) return []
+  return [...new Set(imageMapAreas(map).flatMap(area => imageMapPopupAttributes.flatMap(attribute => {
+    const target = imageMapPopupTarget(media, area, attribute)
+    return target ? [target] : []
+  })))]
 }
 
 export function imageMapPopupImage<T extends ReadableElement>(content: T): T | null {
-  if(!content.hasAttribute("popover") || !content.id || !nativeAuthoredElement(content)) return null
+  if(!content.hasAttribute("popover") || !content.id || !isNativeImageMapElement(content)) return null
   const image = [...descendantElements(content.ownerDocument.documentElement as T)]
     .find(image => image.localName === "img" && image.hasAttribute("usemap") && imageMapPopups(image).includes(content))
   return closestElement(image ?? null, node => node.localName === "picture", "picture") ?? image ?? null
@@ -220,8 +212,10 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     if(boardRole) {
       const peers = boardRole === "column" ? boardColumns(elementOrTagName.ownerDocument.body)
         : Array.from(elementOrTagName.parentElement!.children).filter(isBoardCard)
-      return {name: `${boardRole === "column" ? "Column" : "Card"} ${peers.indexOf(elementOrTagName) + 1}`,
-        icon: boardRole === "column" ? "BoardColumn" : "BoardCard"}
+      const number = peers.indexOf(elementOrTagName) + 1
+      return boardRole === "column"
+        ? {name: `Column ${number}`, icon: "BoardColumn", numberedName: {source: "Column {number}", number}}
+        : {name: `Card ${number}`, icon: "BoardCard", numberedName: {source: "Card {number}", number}}
     }
     if(elementOrTagName === elementOrTagName.ownerDocument.body) {
       const mode = documentLayoutMode(elementOrTagName as HTMLElement)
@@ -232,7 +226,8 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     if(role === "root") return {name: "Slides", icon: "Presentation"}
     if(role === "slide") {
       const slides = Array.from(elementOrTagName.parentElement!.children).filter(isSlide)
-      return {name: `Slide ${slides.indexOf(elementOrTagName) + 1}`, icon: "Rectangle"}
+      const number = slides.indexOf(elementOrTagName) + 1
+      return {name: `Slide ${number}`, icon: "Rectangle", numberedName: {source: "Slide {number}", number}}
     }
   }
   const tagName = typeof elementOrTagName === "string"
@@ -240,9 +235,12 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     : elementOrTagName.localName
   const normalizedTagName = tagName.toLowerCase()
   const packageItem = packageItems?.find(item => item.kind === "widget" && item.tag?.toLowerCase() === normalizedTagName)
-  if(packageItem) return {name: packageItem.name, icon: "Packages", ...(packageItem.iconUrl ? {iconUrl: packageItem.iconUrl} : {})}
+  if(packageItem) return {
+    name: packageInsertionLabel(packageItem, language()), literalName: true, icon: "Packages",
+    ...(packageItem.iconUrl ? {iconUrl: packageItem.iconUrl} : {}),
+  }
   const known = presentations[normalizedTagName]
   if(known) return known
 
-  return normalizedTagName.includes("-") ? {name: widgetNameLabel(normalizedTagName), icon: "Packages"} : fallbackPresentation
+  return normalizedTagName.includes("-") ? {name: widgetNameLabel(normalizedTagName), literalName: true, icon: "Packages"} : fallbackPresentation
 }

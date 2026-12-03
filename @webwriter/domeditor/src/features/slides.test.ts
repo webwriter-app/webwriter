@@ -172,6 +172,7 @@ describe("CSS-only Slides layout", () => {
     pointer("pointerdown", 0, 0)
     pointer("pointermove", 100, 100)
     expect(editor.features.selection.isInDragSelection).toBe(true)
+    expect(hasPresentationState(document.body, "box-selecting")).toBe(true)
     expect(editor.appendix.querySelectorAll('[part~="box-selection-preview"]')).toHaveLength(1)
     expect(hasPresentationState(two.querySelector("p")!, "element-selected")).toBe(false)
     pointer("pointerup", 100, 100)
@@ -179,6 +180,7 @@ describe("CSS-only Slides layout", () => {
     expect((presentationStateElements(one, "element-selected")[0] ?? null)).toBeNull()
     expect(hasPresentationState(two, "element-selected")).toBe(false)
     expect(editor.features.selection.isInDragSelection).toBe(false)
+    expect(hasPresentationState(document.body, "box-selecting")).toBe(false)
     expect(editor.appendix.querySelector('[part="selection-box"]')).toBeNull()
     expect(editor.appendix.querySelector('[part~="box-selection-preview"]')).toBeNull()
     expect(editor.toHTML(true)).not.toContain("◆")
@@ -208,15 +210,101 @@ describe("CSS-only Slides layout", () => {
     }))
     one.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 5}))
     pointer("pointermove", 100)
+    expect(hasPresentationState(document.body, "box-selecting")).toBe(true)
     expect(editor.appendix.querySelector('[part~="box-selection-preview"]')).not.toBeNull()
     if(operation === "remove") one.remove()
     current.mockReturnValue(two)
     pointer("pointerup", 100)
     expect(editor.features.selection.isInDragSelection).toBe(false)
+    expect(hasPresentationState(document.body, "box-selecting")).toBe(false)
     expect(editor.appendix.querySelector('[part="selection-box"]')).toBeNull()
     expect(editor.appendix.querySelector('[part~="box-selection-preview"]')).toBeNull()
     expect(hasPresentationState(item, "element-selected")).toBe(false)
     expect(hasPresentationState(two, "element-selected")).toBe(false)
+  })
+
+  it("pans and extends box selection to the edges of a zoomed-in slide", () => {
+    const [slide, nextSlide] = seed(), viewport = slide.parentElement!, item = slide.querySelector("p")!
+    const {slides: feature, selection} = editor.features
+    feature.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
+    feature.actions.navigateSlides({type: "navigateSlides", operation: "zoom-in"})
+    const width = 640, height = 400, top = 52, bottom = top + height
+    const slideWidth = 1280 * feature.zoom, slideHeight = 720 * feature.zoom
+    Object.defineProperties(viewport, {clientWidth: {value: width}, clientHeight: {value: height}})
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, width, height))
+    vi.spyOn(slide, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(-viewport.scrollLeft, top - viewport.scrollTop, slideWidth, slideHeight))
+    vi.spyOn(nextSlide, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(slideWidth - viewport.scrollLeft, top - viewport.scrollTop, slideWidth, slideHeight))
+    const maxLeft = slideWidth - width, maxTop = slideHeight - height
+    const startLeft = maxLeft - 24, startTop = maxTop - 34
+    viewport.scrollLeft = startLeft
+    viewport.scrollTop = startTop
+    vi.spyOn(item, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(width + 3 + startLeft - viewport.scrollLeft, bottom + 3 + startTop - viewport.scrollTop, 10, 10))
+    const scroll = vi.spyOn(viewport, "scrollTo").mockImplementation((options?: ScrollToOptions | number) => {
+      if(typeof options !== "object") return
+      if(options.left !== undefined) viewport.scrollLeft = Math.round(options.left)
+      if(options.top !== undefined) viewport.scrollTop = Math.round(options.top)
+    })
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(callback => {
+      frames.set(++frameId, callback)
+      return frameId
+    })
+    vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(id => { frames.delete(id) })
+    const tick = () => {
+      for(const [id, callback] of [...frames]) if(frames.delete(id)) callback(0)
+    }
+    const pointer = (type: string, x: number, y: number) => slide.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 5, clientX: x, clientY: y,
+    }))
+
+    $.selectRange(document.body, 0)
+    pointer("pointerdown", 100, 110)
+    pointer("pointermove", width - 31, bottom - 31)
+    tick()
+    const slow = viewport.scrollLeft - startLeft
+    expect(slow).toBeGreaterThan(0)
+    expect(viewport.scrollTop - startTop).toBe(slow)
+    const priorAnchor = nextSlide.querySelector("p")!.firstChild!
+    document.getSelection()!.setPosition(priorAnchor, 0)
+    viewport.dispatchEvent(new Event("scrollend"))
+    expect(selection.isInDragSelection).toBe(true)
+    expect(document.getSelection()?.anchorNode === priorAnchor).toBe(true)
+
+    pointer("pointermove", width - 2, bottom - 2)
+    tick()
+    expect(viewport.scrollLeft - startLeft - slow).toBeGreaterThan(slow)
+    for(let i = 0; i < 5; i++) tick()
+    expect(viewport.scrollLeft).toBe(maxLeft)
+    expect(viewport.scrollTop).toBe(maxTop)
+    expect(feature.current()).toBe(slide)
+    const box = editor.appendix.querySelector<HTMLElement>('[part="selection-box"]')!
+    expect(parseFloat(box.style.left)).toBeCloseTo(76)
+    expect(parseFloat(box.style.top)).toBeCloseTo(76)
+    expect(editor.appendix.querySelectorAll('[part~="box-selection-preview"]')).toHaveLength(1)
+    expect($.selectedElements).toEqual([])
+
+    scroll.mockClear()
+    tick()
+    pointer("pointerup", width - 2, bottom - 2)
+    tick()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(box.isConnected).toBe(false)
+    expect($.selectedElements).toEqual([item])
+  })
+
+  it("keeps edge panning within a fitted slide even when another slide is in the carousel", () => {
+    const [slide, nextSlide] = seed(), viewport = slide.parentElement!
+    Object.defineProperties(viewport, {clientWidth: {value: 640}, clientHeight: {value: 400}, scrollWidth: {value: 1280}})
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 52, 640, 400))
+    vi.spyOn(slide, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 72, 640, 360))
+    vi.spyOn(nextSlide, "getBoundingClientRect").mockReturnValue(new DOMRect(640, 72, 640, 360))
+    const scroll = vi.spyOn(viewport, "scrollTo")
+    expect(editor.features.slides.panAtEdge(slide, {x: 639, y: 451})).toBe(false)
+    expect(scroll).not.toHaveBeenCalled()
   })
 
   it("refreshes formula presentation when the slide zoom changes", () => {
@@ -546,7 +634,7 @@ describe("CSS-only Slides layout", () => {
   it("positions existing flow content on opening a deck and leaves later authored placements intact", async () => {
     editor.destroy()
     document.body.className = "ww-slides"
-    document.body.innerHTML = '<div class="ww-slides-viewport"><section class="ww-slide"><h1>Title</h1><!--keep--><custom-card><p>Private</p></custom-card></section></div><nav class="ww-slides-navigation"></nav>'
+    document.body.innerHTML = '<div class="ww-slides-viewport"><section class="ww-slide"><h1>Title</h1><!--keep--><custom-card><p>Private</p></custom-card><div popover id="details">Popup</div></section></div><nav class="ww-slides-navigation"></nav>'
     const slide = slides()[0], heading = slide.querySelector("h1")!, widget = slide.querySelector<HTMLElement>("custom-card")!
     vi.spyOn(slide, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 800, 450))
     vi.spyOn(heading, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 120, 760, 60))
@@ -556,6 +644,7 @@ describe("CSS-only Slides layout", () => {
     expect(widget.style.left).toBe("20px"); expect(widget.style.top).toBe("100px")
     expect(widget.style.width).toBe("760px")
     expect(widget.querySelector("p")?.hasAttribute("style")).toBe(false)
+    expect(slide.querySelector("[popover]")?.hasAttribute("style")).toBe(false)
     expect(slide.innerHTML).toContain("<!--keep-->")
     widget.style.left = "35%"
     await settle()
@@ -849,7 +938,7 @@ describe("CSS-only Slides layout", () => {
     editor.postSelectionPath()
     expect(postMessage.mock.calls.filter(([message]) => message.type === selectionChangeEvent).at(-1)![0].detail.path).toEqual([
       {path: [], name: "Slides", icon: "Presentation"},
-      {path: [0, 0], name: "Slide 1", icon: "Rectangle"},
+      {path: [0, 0], name: "Slide 1", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 1}},
     ])
   })
 
@@ -1205,6 +1294,108 @@ describe("CSS-only Slides layout", () => {
     expect(slides()).toHaveLength(2)
   })
 
+  it("duplicates the clicked slide with fresh IDs, authored content, and navigation in one undo step", async () => {
+    const [one, two] = seed()
+    one.querySelector("h1")!.id = "original-heading"
+    const authored = document.createElement("p")
+    authored.style.left = "30px"
+    authored.innerHTML = `<!--kept--><a href="#original-heading">Local</a> <a href="#${two.id}">Other slide</a>`
+    authored.classList.add("◆editor-marker")
+    one.insertBefore(authored, one.querySelector("nav"))
+    $.move(two.querySelector("p")!)
+    editor.doc.syncFromDOM()
+    await settle()
+
+    const duplicate = button("duplicate")
+    expect(duplicate.getAttribute("aria-label")).toBe("Duplicate slide 1")
+    duplicate.click()
+
+    const [first, copy, last] = slides()
+    const copyHeading = copy.querySelector("h1")!, [local, external] = copy.querySelectorAll<HTMLAnchorElement>("p a")
+    expect(first).toBe(one)
+    expect(last).toBe(two)
+    expect(copy.id).not.toBe(one.id)
+    expect(copy.id).toMatch(/^slide-[0-9a-f-]{36}$/i)
+    expect(copyHeading.id).not.toBe("original-heading")
+    expect(local.hash).toBe(`#${copyHeading.id}`)
+    expect(external.hash).toBe(`#${two.id}`)
+    expect(local.parentElement!.innerHTML).toContain("<!--kept-->")
+    expect(local.parentElement!.style.left).toBe("30px")
+    expect(local.parentElement!.classList.contains("◆editor-marker")).toBe(false)
+    expect(copy.contains(document.getSelection()?.anchorNode ?? null)).toBe(true)
+    expect(links().map(link => link.hash)).toEqual([`#${one.id}`, `#${copy.id}`, `#${two.id}`])
+    expect(copy.querySelector("a.ww-slide-previous")?.getAttribute("href")).toBe(`#${one.id}`)
+    expect(copy.querySelector("a.ww-slide-next")?.getAttribute("href")).toBe(`#${two.id}`)
+    const html = editor.toHTML(true)
+    expect(html).not.toContain('name="duplicate"')
+    expect(html).not.toContain("slide-reorderable")
+    expect(html).not.toContain("slide-drop-marker")
+
+    editor.doc.undo(); await settle()
+    expect(slides().map(slide => slide.id)).toEqual([one.id, two.id])
+    expect(links().map(link => link.hash)).toEqual([`#${one.id}`, `#${two.id}`])
+    editor.doc.redo(); await settle()
+    expect(slides().map(slide => slide.id)).toEqual([one.id, copy.id, two.id])
+  })
+
+  it("rejects a stale duplicate button when the source slide was replaced", async () => {
+    const [one] = seed(); await settle()
+    const duplicate = button("duplicate")
+    one.replaceWith(one.cloneNode(true)); duplicate.click()
+    expect(slides()).toHaveLength(2)
+  })
+
+  it.each(["drop", "Escape", "pointercancel", "outside", "replaced"] as const)("reorders slide tabs on drop and cleans up on %s", async end => {
+    const [one, two] = seed()
+    expect(editor.features.slides.actions.addSlide({type: "addSlide"})).toBe(true)
+    const original = slides(), third = original[1]
+    expect(original).toEqual([one, third, two])
+    editor.doc.syncFromDOM()
+    await settle()
+    const tabs = links(), nav = tabs[0].parentElement!
+    const comment = document.createComment("trailing authored comment")
+    two.after(comment)
+    editor.doc.syncFromDOM()
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 100, 34))
+    for(const [index, tab] of tabs.entries()) {
+      vi.spyOn(tab, "getBoundingClientRect").mockReturnValue(new DOMRect(14 + index * 30, 2, 28, 28))
+    }
+    const pointer = (type: string, target: EventTarget, clientX: number, clientY = 16) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, isPrimary: true, pointerId: 7, button: 0, clientX, clientY,
+    }))
+    pointer("pointerdown", tabs[0], 24)
+    pointer("pointermove", tabs[2], 103)
+    await settle()
+    const preview = editor.appendix.querySelector<HTMLElement>('[part="slide-drag-preview"]')!
+    expect(preview.hidden).toBe(false)
+    expect(preview.textContent).toBe(tabs[0].textContent)
+    expect(preview.children).toHaveLength(0)
+    expect(editor.appendix.contains(preview)).toBe(true)
+    expect(document.body.querySelector('[part="slide-drag-preview"]')).toBeNull()
+    expect(preview.style.translate).toBe("93px 2px")
+    const marker = editor.appendix.querySelector<HTMLElement>('[part="slide-drop-marker"]')!
+    expect(marker.hidden).toBe(false)
+    expect(slides()).toEqual(original)
+    expect(hasPresentationState(tabs[0], "slide-tab-dragging")).toBe(true)
+
+    if(end === "Escape") document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+    if(end === "pointercancel") pointer("pointercancel", document.body, 103)
+    const replacement = one.cloneNode(true) as HTMLElement
+    if(end === "replaced") one.replaceWith(replacement)
+    pointer("pointerup", tabs[2], 103, end === "outside" ? 100 : 16)
+    expect(marker.hidden).toBe(true)
+    expect(editor.appendix.querySelector('[part="slide-drag-preview"]')).toBeNull()
+    expect(hasPresentationState(tabs[0], "slide-tab-dragging")).toBe(false)
+    if(end === "drop") {
+      expect(slides()).toEqual([third, two, one])
+      expect(one.nextSibling).toBe(comment)
+      expect(links().map(link => link.hash)).toEqual([`#${third.id}`, `#${two.id}`, `#${one.id}`])
+      editor.doc.undo(); await settle()
+      expect(slides().map(slide => slide.id)).toEqual(original.map(slide => slide.id))
+    }
+    else expect(slides()).toEqual([end === "replaced" ? replacement : one, third, two])
+  })
+
   it("preserves boundaries for Enter, edge deletion and cross-slide edits", async () => {
     const [one, two] = seed(), text = one.querySelector("p")!.firstChild!
     $.move(text, 2); editor.features.manipulation.insert(undefined, 5)
@@ -1241,18 +1432,24 @@ describe("CSS-only Slides layout", () => {
     expect(links()).toHaveLength(2)
   })
 
-  it("enhances navigation with appendix-only add and remove affordances and cleans up", async () => {
+  it("enhances navigation with appendix-only controls and cleans up", async () => {
     seed(); await settle()
     const nav = document.querySelector("nav.ww-slides-navigation")!
     const actions = editor.appendix.querySelector("[part=slide-navigation-actions]")!
     expect(editor.appendix.querySelector("[part=slide-editing-controls]")).toBeNull()
-    expect(Array.from(actions.querySelectorAll("button"), button => button.getAttribute("aria-label"))).toEqual(["Scroll slide tabs backward", "Scroll slide tabs forward", "Add slide", "Remove slide 1", "Remove slide 2"])
+    expect(Array.from(actions.querySelectorAll("button"), button => button.getAttribute("aria-label"))).toEqual([
+      "Scroll slide tabs backward", "Scroll slide tabs forward", "Add slide",
+      "Remove slide 1", "Duplicate slide 1", "Remove slide 2", "Duplicate slide 2",
+    ])
     expect(document.body.querySelector("[part=slide-navigation-actions]")).toBeNull()
     expect(hasPresentationState(nav, "slide-navigation-editing")).toBe(true)
+    const [first] = links()
+    expect(hasPresentationState(first, "slide-reorderable")).toBe(true)
     button("add").click(); expect(slides()).toHaveLength(3)
     button("remove").click(); expect(slides()).toHaveLength(2)
     expect(convert("document")).toBe(true)
     expect(hasPresentationState(nav, "slide-navigation-editing")).toBe(false)
+    expect(hasPresentationState(first, "slide-reorderable")).toBe(false)
     expect((actions as HTMLElement).hidden).toBe(true)
     expect(convert("slides")).toBe(true)
     editor.features.slides.disable()

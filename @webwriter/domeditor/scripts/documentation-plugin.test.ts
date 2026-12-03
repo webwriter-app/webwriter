@@ -109,8 +109,16 @@ function adapterReferenceFixture() {
     "<!-- library:vanilla -->", "# C2. @webwriter/widget", "<!-- /library -->", "",
     "<!-- library:react -->", "# C2. @webwriter/react", "", "React tooling.", "<!-- /library -->", "",
     "<!-- library:angular -->", "# C2. @webwriter/angular", "<!-- /library -->", "",
+    "<!-- include:.shared/viewport.md -->", "",
   ].join("\n"))
-  writeFileSync(join(reference, "lit.md"), "# C2. @webwriter/lit\n\n## Standalone widget drawer\n")
+  writeFileSync(join(reference, "lit.md"), "# C2. @webwriter/lit\n\n## Standalone widget drawer\n\n<!-- include:.shared/viewport.md -->\n")
+  mkdirSync(join(reference, ".shared"))
+  writeFileSync(join(reference, ".shared/viewport.md"), [
+    "## Wheel", "", "Shared viewport controls.", "",
+    "<!-- library:lit -->", "```ts", "const litViewportExample = true", "```", "", "<!-- /library -->",
+    "<!-- library:vanilla -->", "```js", "const adapterViewportExample = true", "```", "", "<!-- /library -->",
+    "[Download source](../examples/04-state.js)", "",
+  ].join("\n"))
 }
 
 it("serves a library-specific search index with the rendered heading anchors", async () => {
@@ -137,7 +145,7 @@ it("serves a library-specific search index with the rendered heading anchors", a
   const lit = JSON.parse((await get(base, "/docs/search-index.json?library=lit")).body)
   expect(lit).toContainEqual({
     title: "C2. @webwriter/lit", href: "/docs/widgets/reference/adapters.md?library=lit",
-    headings: [{title: "Standalone widget drawer", hash: "#standalone-widget-drawer"}],
+    headings: [{title: "Standalone widget drawer", hash: "#standalone-widget-drawer"}, {title: "Wheel", hash: "#wheel"}],
   })
   expect(lit.some(page => page.href.includes("/reference/lit.md"))).toBe(false)
   expect(lit.find(page => page.title === "First page").headings).toEqual([{title: "A heading!", hash: "#a-heading"}])
@@ -169,6 +177,30 @@ it("shows one C2 reference for the selected library and keeps Lit deep links", a
   const legacy = await get(base, `${reference}lit.md?library=react`)
   expect(legacy.body).toContain('id="standalone-widget-drawer"')
   expect(legacy.body).toContain(`href="${reference}adapters.md?library=lit" aria-current="page">C2. @webwriter/lit</a>`)
+})
+
+it("keeps shared reference content private and expands the selected reference's fences and links", async () => {
+  const {base} = await fixture()
+  adapterReferenceFixture()
+  const reference = "/docs/widgets/reference/"
+  for(const library of ["vanilla", "lit", "react", "vue", "angular", "svelte"]) {
+    const page = await get(base, `${reference}adapters.md?library=${library}`)
+    expect(page.status).toBe(200)
+    expect(page.body).toContain('id="wheel"')
+    expect(page.body).toContain("Shared viewport controls.")
+    expect(page.body).toContain(library === "lit" ? "litViewportExample" : "adapterViewportExample")
+    expect(page.body).not.toContain(library === "lit" ? "adapterViewportExample" : "litViewportExample")
+    expect(page.body).not.toContain(".shared/viewport.md")
+  }
+  const legacy = await get(base, `${reference}lit.md?library=react`)
+  expect(legacy.body).toContain("litViewportExample")
+  expect(legacy.body).toContain('href="/docs/widgets/examples/react/04-state.jsx?download=1&library=react"')
+  expect((await get(base, `${reference}.shared/viewport.md`)).status).toBe(404)
+  expect((await get(base, "/docs/search-index.json?library=react")).body).not.toContain(".shared/")
+  writeFileSync(join(directory, "docs/widgets/basics/second.md"), `# Second page\n\n<!-- include:${reference}.shared/viewport.md -->\n`)
+  expect((await get(base, "/docs/widgets/basics/second.md")).body).toContain("Invalid documentation example")
+  writeFileSync(join(directory, "docs/widgets/reference/lit.md"), "# Lit\n\n<!-- include:.shared/../build-test.md -->\n")
+  expect((await get(base, `${reference}lit.md`)).body).toContain("Invalid documentation example")
 })
 
 it("embeds the selected library's complete script in a highlighted disclosure", async () => {
@@ -547,14 +579,28 @@ it("compiles only documentation Svelte components and leaves raw source requests
 it("compiles Vue single-file components with native slots and shadow styles", async () => {
   const {plugin} = await fixture()
   const file = join(directory, 'docs/widgets/examples/vue/hello.vue')
-  writeFileSync(file, '<script setup>import {ref} from "vue"; const greeting = ref("Hello")</script>\n<template><p>{{greeting}} <slot>world</slot></p></template>\n<style>:host {display:block}</style>')
+  writeFileSync(file, '<script setup>import {ref} from "vue"; const greeting = ref("Hello")</script>\n<template><p>{{greeting}} <slot>world</slot></p></template>\n<style>:host {display:block}</style>\n<style scoped>p {color:red}</style>')
   const compiled = await plugin.load(file)
   expect(compiled.code).toContain('vue/dist/vue.runtime.esm-browser.js')
   expect(compiled.code).toContain('styles')
   expect(compiled.code).toContain(':host {display:block}')
+  const scope = /__scopeId = "([^"]+)"/.exec(compiled.code)?.[1]
+  expect(scope).toMatch(/^data-v-/)
+  expect(compiled.code).toContain(`p[${scope}]`)
   expect(compiled.code).toContain('renderSlot') // Vue's custom-element runtime emits a native slot.
   expect(await plugin.load(file + '?raw')).toBeUndefined()
   expect(await plugin.load(join(directory, 'src/component.vue'))).toBeUndefined()
+})
+
+it("keeps Vue template-only live examples in the browser module format with scoped styles", async () => {
+  const {loadLiveExampleLibrary} = await import("../dev-server/live-example-library.js")
+  const source = '<template><p>Hello <slot /></p></template><style scoped>p {color:red}</style>'
+  const {compile} = await loadLiveExampleLibrary("vanilla", "vue", false, false, false)
+  const code = compile(source, 'import Hello from "./Hello.vue"; defineCustomElement(Hello)')
+  expect(code).toContain('from "vue"')
+  expect(code).toContain('p[data-v-live-widget]')
+  expect(code).toContain('LiveWidget.__scopeId = "data-v-live-widget"')
+  expect(code).toContain('const Hello = LiveWidget; defineCustomElement(Hello)')
 })
 
 it("compiles tutorial TypeScript with legacy Angular decorators", async () => {
@@ -1078,6 +1124,8 @@ Build the exports.
 it("emits static documentation variants, navigation, assets, and original example downloads", async () => {
   const {plugin} = await fixture()
   adapterReferenceFixture()
+  writeFileSync(join(directory, "docs/widgets/examples/react/example.test.ts"), 'throw new Error("local test")')
+  writeFileSync(join(directory, "docs/widgets/examples/react/quiz-tests.js"), 'export const declaredChecks = []')
   writeFileSync(join(directory, "docs/widgets/index.md"), "# Widgets\n\n- [Basics](basics/index.md)\n- [Reference](reference/index.md)\n")
   const assets = join(directory, "dev-server")
   mkdirSync(join(assets, "icons"), {recursive: true})
@@ -1131,6 +1179,8 @@ it("emits static documentation variants, navigation, assets, and original exampl
     expect(emitted.get(`README${suffix}.html`)).toContain('Project README')
   }
   expect(emitted.get("docs/widgets/examples/react/04-state.jsx").toString()).toBe("export const state = 'react'")
+  expect(emitted.has("docs/widgets/examples/react/example.test.ts")).toBe(false)
+  expect(emitted.get("docs/widgets/examples/react/quiz-tests.js").toString()).toBe('export const declaredChecks = []')
   expect(emitted.get("docs/images/diagram.svg").toString()).toContain('id="diagram"')
   expect(emitted.get("assets/docs/documentation.css").toString()).toContain('color: black')
   expect(emitted.get("assets/docs/package-keywords.css").toString()).toContain(".details-keyword")
@@ -1141,4 +1191,8 @@ it("emits static documentation variants, navigation, assets, and original exampl
   expect(reactAdapter).toContain('href="/docs/widgets/reference/adapters.angular.html?library=angular"><img src="/assets/docs/icons/angular.svg"')
   expect(emitted.get("docs/widgets/reference/adapters.html")).toContain('id="standalone-widget-drawer"')
   expect(emitted.get("docs/widgets/reference/lit.react.html")).toContain('id="standalone-widget-drawer"')
+  expect(reactAdapter).toContain('id="wheel"')
+  expect(reactAdapter).toContain("adapterViewportExample")
+  expect(emitted.get("docs/widgets/reference/lit.react.html")).toContain("litViewportExample")
+  expect([...emitted.keys()].some(path => path.includes(".shared/"))).toBe(false)
 })

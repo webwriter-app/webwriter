@@ -1,8 +1,10 @@
 import {descendantElements, hasClass, type ReadableElement, type ReadableNode} from "./dom-readers"
-import {getDocumentRoot, isViewportDocument} from "./document-template"
+import {boardClass, canvasClass, documentLayoutMode, isViewportDocument, slidesClass, type DocumentLayoutMode} from "./document-template"
 import {boardPrintContentStyles} from "./document-layout-print.js"
+import {JSDELIVR_NPM_ENDPOINT, canonicalNpmUrl} from "./npm-files"
+import {runtimePackageName} from "./serialization-primitives"
 
-export type DocumentLayoutMode = "document" | "canvas" | "slides" | "board"
+export {boardClass, canvasClass, documentLayoutMode, slidesClass, type DocumentLayoutMode} from "./document-template"
 export type DocumentLayoutState = {
   mode: DocumentLayoutMode, canConvert: boolean, zoom: number
   conversions?: Partial<Record<DocumentLayoutMode, string | null>>
@@ -47,40 +49,42 @@ export function resetEmptyLayoutContent(body: HTMLElement = document.body) {
   return paragraph
 }
 
-export function documentLayoutMode(body: ReadableElement = document.body): DocumentLayoutMode {
-  if(getDocumentRoot(body) !== body) return "document"
-  // An ambiguous externally authored mode stays readable; never normalize it.
-  if([canvasClass, slidesClass, boardClass].filter(name => hasClass(body, name)).length > 1) return "document"
-  return hasClass(body, boardClass) ? "board" : hasClass(body, slidesClass) ? "slides" : hasClass(body, canvasClass) ? "canvas" : "document"
-}
-
 /** Board structure and styles are authored content, usable without an editor. */
-export const boardClass = "ww-board"
 export const boardColumnSelector = (suffix = "") => ["body.ww-board > section.ww-board-column:not([is])",
   "body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is])"].map(selector => selector + suffix).join(", ")
+const boardGroupStyles = `body.ww-board > section.ww-board-group:not([is]) {
+  --ww-board-group-column-gap: 1rem;
+  box-sizing: border-box; display: flex; flex-wrap: wrap; gap: .75rem var(--ww-board-group-column-gap);
+  flex: 0 0 auto; width: max-content; inline-size: max-content; min-width: 0; max-width: none;
+  align-self: flex-start; margin: 0; padding: 1rem; border: 1px solid #c5d3e3; border-radius: 1rem; background: #e0e9f3;
+}
+body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {
+  box-sizing: border-box; flex: 0 0 100%; order: -1;
+  min-height: 1.5rem; margin: 0; font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+body.ww-board > section.ww-board-group:not([is]):where(:has(> section.ww-board-column:not([is]))) > h2:not([is]) {
+  /* The columns size the group. Cancel the inline gap counted for the heading on its own line. */
+  contain: inline-size; margin-inline-end: calc(-1 * var(--ww-board-group-column-gap));
+}`
+const boardHeadingSelector = boardColumnSelector(" > h2:not([is])")
+const boardHeadingRule = `{
+  margin: 0; padding: 0; min-height: 1.5rem; font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere;
+}`
+const legacyBoardHeadingRule = boardHeadingRule.replace("padding: 0;", "padding: 0 3.5rem 0 0;")
+
 export const boardStyles = `
 html:has(> body.ww-board) { height: 100%; overflow: auto; background: #eaf0f6; }
 body.ww-board {
   box-sizing: border-box; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; gap: 1rem;
   width: max-content; min-width: 100%; max-width: none; min-height: 100%; margin: 0; padding: 1.25rem 9rem 1.25rem 1.25rem;
 }
-body.ww-board > section.ww-board-group:not([is]) {
-  box-sizing: border-box; display: grid; grid-template-rows: auto 1fr; grid-auto-columns: max-content; gap: .75rem 1rem;
-  flex: 0 0 auto; width: max-content; inline-size: max-content; min-width: 0; max-width: none;
-  align-self: flex-start; margin: 0; padding: 1rem; border: 1px solid #c5d3e3; border-radius: 1rem; background: #e0e9f3;
-}
-body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {
-  grid-column: 1 / -1; min-height: 1.5rem; margin: 0; font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere;
-}
-body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) { grid-row: 2; }
+${boardGroupStyles}
 ${boardColumnSelector()} {
   box-sizing: border-box; flex: 0 0 auto; width: min(450px, calc(100vw - 2.5rem)); min-width: 0;
   display: flex; flex-direction: column; align-self: flex-start; gap: .75rem; min-height: 10rem;
   margin: 0; padding: 1rem 1rem 3.5rem; border: 1px solid #d4deea; border-radius: .75rem; background: #f4f7fa;
 }
-${boardColumnSelector(" > h2:not([is])")} {
-  margin: 0; padding: 0 3.5rem 0 0; min-height: 1.5rem; font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere;
-}
+${boardHeadingSelector} ${boardHeadingRule}
 ${boardColumnSelector(" > article.ww-board-card:not([is])")} {
   box-sizing: border-box; flex: 0 0 auto; min-width: 0; width: 100%; margin: 0; padding: .75rem;
   border: 1px solid #dbe3ec; border-radius: .5rem; background: white; box-shadow: 0 2px 4px #26374a0a; overflow-wrap: anywhere; overflow: auto;
@@ -118,6 +122,31 @@ ${boardColumnSelector(" > article.ww-board-card:not([is]) > :last-child")} { mar
   ${boardPrintContentStyles}
 }
 `
+
+const legacyBoardGroupStyles = `body.ww-board > section.ww-board-group:not([is]) {
+  box-sizing: border-box; display: grid; grid-template-rows: auto 1fr; grid-auto-columns: max-content; gap: .75rem 1rem;
+  flex: 0 0 auto; width: max-content; inline-size: max-content; min-width: 0; max-width: none;
+  align-self: flex-start; margin: 0; padding: 1rem; border: 1px solid #c5d3e3; border-radius: 1rem; background: #e0e9f3;
+}
+body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {
+  grid-column: 1 / -1; min-height: 1.5rem; margin: 0; font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) { grid-row: 2; }`
+
+/** Update generated layout rules in place in the detached board's cascade. */
+export function upgradeBundledBoardStyles(root: Pick<Document, "head" | "body">) {
+  if(documentLayoutMode(root.body) !== "board") return
+  for(const style of root.head.querySelectorAll("style")) {
+    const source = style.textContent
+    if(!source) continue
+    let updated = source.replaceAll(legacyBoardGroupStyles, boardGroupStyles)
+    // Older standalone boards also shipped without the grouped selector.
+    for(const selector of [boardHeadingSelector, boardHeadingSelector.split(", ")[0]]) {
+      updated = updated.replaceAll(`${selector} ${legacyBoardHeadingRule}`, `${selector} ${boardHeadingRule}`)
+    }
+    if(updated !== source) style.textContent = updated
+  }
+}
 
 const nativeLayoutElement = (element: ReadableElement, name: string, className: string) => {
   if(element.nodeType !== 1 || element.localName !== name || element.namespaceURI !== "http://www.w3.org/1999/xhtml") return false
@@ -229,8 +258,16 @@ export function boardLayoutRole(node: ReadableNode | null): "column" | "card" | 
   return isBoardColumn(node) ? "column" : isBoardCard(node) ? "card" : isBoardGroup(node) ? "group" : null
 }
 
+// Keep the pivot at the summary end of a disclosure as its body resizes.
+const disclosureOrigin = "{ transform-origin: 50% 0; }"
+const canvasDisclosureOrigin = `:where(body.ww-canvas > details:not([is])) ${disclosureOrigin}\n`
+const slidesDisclosureOrigin = `:where(body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > details:not([is])) ${disclosureOrigin}\n`
+const canvasDisclosureBackground = `@layer webwriter-theme {
+  body.ww-canvas > details:where(:not([is])) { background-color: white; }
+}
+`
+
 /** Authored layout, retained in shared and exported HTML. Navigation is local. */
-export const canvasClass = "ww-canvas"
 export const canvasStyles = `
 html:has(> body.ww-canvas) {
   min-height: 100%; overflow: auto;
@@ -242,7 +279,7 @@ body.ww-canvas {
 }
 body.ww-canvas > :not(style, script, link, meta, template) { position: absolute; }
 body.ww-canvas > p:not([is]) { inline-size: max-content; min-inline-size: 25px; max-inline-size: none; }
-/* This rectangle records the reader's starting bounds. Its editing outline
+${canvasDisclosureOrigin}${canvasDisclosureBackground}/* This rectangle records the reader's starting bounds. Its editing outline
  * lives in the shadow appendix, not in the exported document content. */
 div.ww-canvas-starting-view:not([is]) { visibility: hidden; pointer-events: none; }
 @media print {
@@ -252,11 +289,29 @@ div.ww-canvas-starting-view:not([is]) { visibility: hidden; pointer-events: none
 }
 `
 
-export const slidesClass = "ww-slides"
 export const slideClass = "ww-slide"
 export const slideWidth = 1280
 export const slideHeight = 720
+const slideFitScale = (headerHeight: number) => `min(1, calc(100vw / ${slideWidth}px), calc(max(0px, 100dvh - ${headerHeight}px) / ${slideHeight}px))`
 export const slideFragmentStyles = `@media screen {
+  body.ww-slides { --ww-slide-scale: ${slideFitScale(52)}; }
+  @media (max-width: 600px) {
+    body.ww-slides { --ww-slide-scale: ${slideFitScale(96)}; }
+  }
+  /* Popovers inside a slide already inherit its zoom. */
+  :where(body.ww-slides [popover]:popover-open:not(
+    body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) *, :popover-open *
+  )) { zoom: var(--ww-slide-scale); }
+  /* The anchored popup is fixed to viewport coordinates, including when
+   * it is a direct child of the scrolled slide. */
+  body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > [popover]:popover-open {
+    position: fixed;
+  }
+  :where(body.ww-slides [popover]:popover-open),
+  body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > [popover]:popover-open {
+    max-inline-size: calc((100vw - 1rem) / var(--ww-slide-scale, 1));
+  }
+
   /* A small native fragment scroll can snap back to the preceding slide.
    * Expand the target by half a viewport on each side, accounting for zoom. */
   :where(body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) :target) {
@@ -279,7 +334,7 @@ body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
 }
 @media screen {
   body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
-    --ww-slide-scale: min(1, calc(100vw / ${slideWidth}px), calc(max(0px, 100dvh - 52px) / ${slideHeight}px));
+    --ww-slide-scale: ${slideFitScale(52)};
     zoom: var(--ww-slide-scale);
     margin-inline: max(0px, calc((100vw / var(--ww-slide-scale) - ${slideWidth}px) / 2));
   }
@@ -288,7 +343,7 @@ body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > :not(style, 
   position: absolute; box-sizing: border-box; margin: 0; max-width: none; max-inline-size: none;
 }
 body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) > p:not([is]) { inline-size: max-content; min-inline-size: 25px; }
-body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]):focus { outline: none; }
+${slidesDisclosureOrigin}body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]):focus { outline: none; }
 @media screen and (prefers-reduced-motion: no-preference) {
   body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]):target {
     animation: var(--ww-ui-animation, ww-slide-arrive 120ms ease-out);
@@ -307,7 +362,7 @@ body.ww-slides > nav.ww-slides-navigation::-webkit-scrollbar { display: none; }
 @media screen and (max-width: 600px) {
   html > body.ww-slides { padding-top: 96px; }
   body.ww-slides > .ww-slides-viewport > section.ww-slide:not([is]) {
-    --ww-slide-scale: min(1, calc(100vw / ${slideWidth}px), calc(max(0px, 100dvh - 96px) / ${slideHeight}px));
+    --ww-slide-scale: ${slideFitScale(96)};
   }
   body.ww-slides > nav.ww-slides-navigation { max-width: max(0px, calc(100% - 176px)); }
 }
@@ -378,52 +433,109 @@ export function slideLayoutRole(element: ReadableElement): "root" | "viewport" |
   return null
 }
 
+/** Recognize generated empty layouts without changing either the DOM or its read view. */
+export function isPristineDocumentLayout(body: ReadableElement, owner: Document = document) {
+  if([canvasClass, slidesClass, boardClass].filter(name => hasClass(body, name)).length > 1) return false
+  const mode = documentLayoutMode(body)
+  let style: CSSStyleDeclaration | undefined
+  const markerOnly = (value: string) => value.split(/\s+/).every(name => !name || name.startsWith("◆"))
+  const blankText = (node: ReadableNode) => node.nodeType === 3 && !node.textContent?.trim()
+  const visit = (node: ReadableNode, parent: LayoutContainer | null): boolean => {
+    if(blankText(node)) return true
+    if(node.nodeType !== 1) return false
+    const element = node as ReadableElement
+    const role = layoutPrimitive(element)
+    if(role && layoutAllowsPrimitive(parent, role)) {
+      if(role === "slideNavigation" || role === "slideDirections") return true
+      const container = layoutContainer(role)
+      if(!container || element.getAttribute("class") !== layoutPrimitives[role][1]) return false
+      const attributes = Array.from(element.attributes)
+      if(attributes.some(({name, value, namespaceURI}) => namespaceURI !== null || name !== "class" && !(role === "slide"
+        && (name === "tabindex" && value === "-1" || name === "id" && /^slide-[0-9a-f-]{36}$/i.test(value))))) return false
+      return Array.from(element.childNodes).every(child => visit(child, container))
+    }
+    if(parent === "viewport" || element.namespaceURI !== "http://www.w3.org/1999/xhtml"
+      || !/^(?:p|h[1-6])$/.test(element.localName)) return false
+    for(const attribute of Array.from(element.attributes)) {
+      if(attribute.namespaceURI !== null) return false
+      if(attribute.name === "class" && markerOnly(attribute.value)) continue
+      if(attribute.name !== "style") return false
+      const declaration = style ??= owner.createElement("span").style
+      declaration.cssText = attribute.value
+      if(Array.from({length: declaration.length}, (_, index) => declaration.item(index)).some(name =>
+        !emptyLayoutPlacementValues[name]?.includes(declaration.getPropertyValue(name)) || declaration.getPropertyPriority(name))) return false
+    }
+    return Array.from(element.childNodes).every(child => {
+      if(blankText(child)) return true
+      if(child.nodeType !== 1) return false
+      const br = child as ReadableElement
+      return br.namespaceURI === "http://www.w3.org/1999/xhtml" && br.localName === "br"
+        && Array.from(br.attributes).every(attribute => attribute.namespaceURI === null && attribute.name === "class" && markerOnly(attribute.value))
+    })
+  }
+  return Array.from(body.childNodes).every(node => visit(node, mode === "document" ? null : mode))
+}
+
+const canvasStylesWithoutDisclosureBackground = canvasStyles.replace(canvasDisclosureBackground, "")
+const legacyCanvasStyles = canvasStylesWithoutDisclosureBackground.replace(canvasDisclosureOrigin, "")
+const legacySlidesStyles = slidesStyles.replace(slidesDisclosureOrigin, "")
+
+export const portableLayoutCSS = {board: boardStyles, canvas: canvasStyles, slides: slidesStyles}
+export const portableLayoutStylesheetAttribute = "data-webwriter-layout-stylesheet"
+
+/** Rehydrate generated layout links in detached documents before editing or saving. */
+export function restorePortableLayoutStyles(root: Pick<Document, "head">) {
+  const head = root.head
+  const prefix = `${JSDELIVR_NPM_ENDPOINT}/${runtimePackageName}@`
+  for(const link of head?.querySelectorAll(`link[rel="stylesheet"][${portableLayoutStylesheetAttribute}][href]`) ?? []) {
+    const layout = link.getAttribute(portableLayoutStylesheetAttribute) ?? ""
+    if(!Object.hasOwn(portableLayoutCSS, layout) || link.namespaceURI !== "http://www.w3.org/1999/xhtml") continue
+    const href = canonicalNpmUrl(link.getAttribute("href")!)
+    const path = `/dist/${layout}.css`
+    if(!href.startsWith(prefix) || !href.endsWith(path)) continue
+    if(!/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:%2b[\da-z.-]+)?$/i.test(href.slice(prefix.length, -path.length))) continue
+    const style = link.ownerDocument.createElement("style")
+    for(const attribute of link.attributes) {
+      if(attribute.namespaceURI || ![portableLayoutStylesheetAttribute, "href", "rel", "integrity", "crossorigin", "referrerpolicy"].includes(attribute.localName)) {
+        style.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value)
+      }
+    }
+    style.textContent = portableLayoutCSS[layout as keyof typeof portableLayoutCSS]
+    link.replaceWith(style)
+  }
+}
+
+/** Restore or update the portable CSS for the authored layout. */
+export function ensurePortableLayoutStyles(root: Pick<Document, "head" | "body">) {
+  restorePortableLayoutStyles(root)
+  const mode = documentLayoutMode(root.body)
+  if(mode === "document") return
+  const css = portableLayoutCSS[mode]
+  const styles = Array.from(root.head.querySelectorAll("style"))
+  if(styles.some(style => style.textContent === css)) return
+  const previous = mode === "canvas" ? [legacyCanvasStyles, canvasStylesWithoutDisclosureBackground]
+    : mode === "slides" ? [legacySlidesStyles] : []
+  const generated = styles.find(style => previous.includes(style.textContent ?? ""))
+  if(generated) {
+    generated.textContent = css
+    return
+  }
+  const style = root.head.ownerDocument.createElement("style")
+  style.textContent = css
+  // The native layout supplies defaults before the document's own style rules.
+  root.head.insertBefore(style, root.head.querySelector(":scope > style, :scope > link[rel~='stylesheet']"))
+}
+
 /** Reduces generated blank layouts to the same placeholder on a detached document. */
 export function normalizePristineDocumentLayout(doc: Pick<Document, "head" | "body">) {
-  for(const style of doc.head.querySelectorAll("style")) {
-    if(style.attributes.length === 0 && (style.textContent === canvasStyles || style.textContent === slidesStyles || style.textContent === boardStyles)) style.remove()
+  const {head, body} = doc
+  if(!isPristineDocumentLayout(body, body.ownerDocument)) return false
+  for(const style of head.querySelectorAll("style")) {
+    if(style.attributes.length === 0 && [canvasStyles, slidesStyles, boardStyles,
+      legacyCanvasStyles, canvasStylesWithoutDisclosureBackground, legacySlidesStyles].includes(style.textContent ?? "")) style.remove()
   }
-  const body = doc.body
-  body.classList.remove("ww-canvas", "ww-slides", "ww-board")
+  body.classList.remove(canvasClass, slidesClass, boardClass)
   if(!body.classList.length) body.removeAttribute("class")
-  for(const viewport of body.querySelectorAll(":scope > div.ww-slides-viewport")) {
-    if(viewport.attributes.length !== 1 || viewport.className !== "ww-slides-viewport") return false
-    for(const slide of Array.from(viewport.children)) {
-      if(!slide.matches("section.ww-slide") || slide.className !== "ww-slide" || Array.from(slide.attributes).some(attribute => attribute.name !== "class"
-        && !(attribute.name === "tabindex" && attribute.value === "-1")
-        && !(attribute.name === "id" && /^slide-[0-9a-f-]{36}$/i.test(attribute.value)))) return false
-      slide.querySelectorAll(":scope > nav.ww-slide-directions").forEach(nav => nav.remove())
-      slide.replaceWith(...slide.childNodes)
-    }
-    viewport.replaceWith(...viewport.childNodes)
-  }
-  body.querySelectorAll(":scope > nav.ww-slides-navigation").forEach(nav => nav.remove())
-  for(const column of body.querySelectorAll(":scope > section.ww-board-column, :scope > section.ww-board-group:not([is]) > section.ww-board-column")) {
-    if(column.attributes.length !== 1 || column.className !== "ww-board-column") return false
-    for(const card of column.querySelectorAll(":scope > article.ww-board-card")) {
-      if(card.attributes.length !== 1 || card.className !== "ww-board-card") return false
-      card.replaceWith(...card.childNodes)
-    }
-    for(const heading of column.querySelectorAll(":scope > h2")) {
-      if(!heading.childNodes.length && !heading.attributes.length) heading.remove()
-    }
-    column.replaceWith(...column.childNodes)
-  }
-  for(const group of body.querySelectorAll(":scope > section.ww-board-group:not([is])")) {
-    if(group.attributes.length !== 1 || group.className !== "ww-board-group") return false
-    for(const heading of group.querySelectorAll(":scope > h2")) {
-      if(!heading.childNodes.length && !heading.attributes.length) heading.remove()
-    }
-    group.replaceWith(...group.childNodes)
-  }
-  for(const child of body.children) {
-    if(!child.matches("p, h1, h2, h3, h4, h5, h6")) return false
-    const element = child as HTMLElement
-    for(const property of Array.from({length: element.style.length}, (_, index) => element.style.item(index))) {
-      if(!emptyLayoutPlacementValues[property]?.includes(element.style.getPropertyValue(property)) || element.style.getPropertyPriority(property)) return false
-    }
-    element.removeAttribute("style")
-  }
-  if(!resetEmptyLayoutContent(body)) return false
+  body.replaceChildren(body.ownerDocument.createElement("p"))
   return true
 }

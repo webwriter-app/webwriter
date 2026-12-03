@@ -1,14 +1,16 @@
 // @vitest-environment happy-dom
 import {afterEach, describe, expect, it, vi} from "vitest"
-import {AppRibbon} from "./ribbon"
+import {AppRibbon, type AIEditReviewHandler} from "./ribbon"
 import {DomEditorToolbox} from "./toolbox"
 import {AI_KEYS_STORAGE_KEY, AI_PROVIDERS_STORAGE_KEY, createAIProvider, type AIProviderStore} from "../ai-provider"
 import {BackendClient, type BackendSession} from "../backend-client"
+import {loadInterfaceTranslations, setLanguage} from "../site-language"
 
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.removeItem(AI_PROVIDERS_STORAGE_KEY)
   localStorage.removeItem(AI_KEYS_STORAGE_KEY)
+  setLanguage("en-US", false)
   vi.restoreAllMocks()
 })
 
@@ -111,11 +113,132 @@ const assistantResponse = (content: string) => new Response(JSON.stringify({
   choices: [{message: {content}}],
 }), {headers: {"content-type": "application/json"}})
 
+const planResponse = (...todos: string[]) => assistantResponse(JSON.stringify({todos}))
+const finalReviewResponse = (met = true) => assistantResponse(JSON.stringify({checks: [
+  {requirement: "Include the requested content", observed: met ? "The accepted content is present." : "One example is missing.", met},
+]}))
+
 const modelsResponse = (models: string[]) => new Response(JSON.stringify({
   data: models.map(id => ({id})),
 }), {headers: {"content-type": "application/json"}})
 
 describe("AI prompt ribbon", () => {
+  it("isolates each document's chats and restores only that document's conversation", async () => {
+    const ribbon = await mountRibbon()
+    ribbon.aiChatOpen = true
+    ribbon.switchAIDocument("first")
+    ribbon.appendAIResponse("First document conversation")
+    ribbon.switchAIDocument(null)
+    await ribbon.updateComplete
+    const messages = () => ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!.textContent
+    expect(messages()).not.toContain("First document conversation")
+    ribbon.appendAIResponse("Unsaved document conversation")
+    ribbon.identifyAIDocument("second")
+    ribbon.switchAIDocument("first")
+    await ribbon.updateComplete
+    expect(messages()).toContain("First document conversation")
+    expect(messages()).not.toContain("Unsaved document conversation")
+    ribbon.switchAIDocument("second")
+    await ribbon.updateComplete
+    expect(messages()).toContain("Unsaved document conversation")
+  })
+
+  it("resets the selected chat in place and deletes only the selected chat", async () => {
+    const ribbon = await mountRibbon()
+    const toolbox = ribbon.aiToolboxTarget!
+    const control = (label: string) => toolbox.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+    ribbon.aiChatOpen = true
+    ribbon.appendAIResponse("First conversation")
+    await ribbon.updateComplete
+    control("New chat").click()
+    ribbon.appendAIResponse("Second conversation")
+    await ribbon.updateComplete
+    control("Reset chat").click()
+    await ribbon.updateComplete
+    expect(toolbox.querySelectorAll(".ai-chat-switcher option")).toHaveLength(2)
+    expect(toolbox.textContent).not.toContain("Second conversation")
+    ribbon.appendAIResponse("Reset conversation")
+    await ribbon.updateComplete
+    control("Delete chat").click()
+    await ribbon.updateComplete
+    expect(toolbox.querySelectorAll(".ai-chat-switcher option")).toHaveLength(1)
+    expect(toolbox.textContent).toContain("First conversation")
+  })
+
+  it.each(["accept", "reject"] as const)("runs the next todo against the accepted edit and handles %s", async decision => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    let documentText = ""
+    const documentReads: string[] = []
+    ribbon.aiDocumentToolHandler = async call => {
+      if(call.name === "read_current_document") documentReads.push(documentText)
+      return {status: "ok", html: documentText, target: "body"}
+    }
+    let preview = ""
+    const review = vi.fn<AIEditReviewHandler>(async (action, call) => {
+      if(action === "preview") {
+        preview = String(call.arguments.summary)
+        return {status: "previewing"}
+      }
+      if(action === "reject") return {status: "rejected"}
+      documentText += preview
+      return {status: "applied"}
+    })
+    ribbon.aiEditReviewHandler = review
+    const proposal = (id: string, summary: string) => new Response(JSON.stringify({choices: [{message: {tool_calls: [
+      {id: "read", function: {name: "read_current_document", arguments: "{}"}},
+      {id, function: {name: "queue_document_change", arguments: JSON.stringify({
+        summary, operations: [{type: "insert_html", target: "body", position: "append", html: `<p>${summary}</p>`}],
+      })}},
+    ]}}]}), {headers: {"content-type": "application/json"}})
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Add an outline", "Add examples", ...(decision === "reject" ? ["Add a question"] : [])))
+      .mockResolvedValueOnce(proposal("outline", "Add an outline"))
+      .mockResolvedValueOnce(proposal("examples", "Add examples"))
+      .mockResolvedValueOnce(finalReviewResponse(false))
+      .mockResolvedValueOnce(proposal("repair", "Add the missing example"))
+      .mockResolvedValueOnce(finalReviewResponse())
+    const run = host.runAIPrompt("Add an outline, then add examples.")
+    const toolbox = ribbon.aiToolboxTarget!
+    const states = () => [...toolbox.querySelectorAll<HTMLElement>(".ai-plan-todos > li")].map(li => li.dataset.state)
+    const lastPending = decision === "reject" ? ["pending", "pending"] : ["pending"]
+    await vi.waitFor(() => expect(states()).toEqual(["review", "pending", ...lastPending]))
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).not.toHaveProperty("tools")
+    expect(preview).toBe("Add an outline.")
+    expect(documentText).toBe("")
+    const decide = (action: "approve" | "reject") => toolbox.querySelector<HTMLButtonElement>(`.ai-edit-action[data-kind="${action}"]`)!.click()
+    decide("approve")
+
+    await vi.waitFor(() => expect(states()).toEqual(["done", "review", ...lastPending]))
+    expect(documentReads).toEqual(["", "Add an outline."])
+    expect(preview).toBe("Add examples.")
+    expect(toolbox.querySelector<HTMLProgressElement>(".ai-plan-progress")!.value).toBe(1)
+    expect(JSON.parse(fetch.mock.calls[2][1]!.body as string).messages.some((message: {content: string}) =>
+      message.content.includes("Execute only todo 2 of"))).toBe(true)
+    decide(decision === "accept" ? "approve" : "reject")
+    if(decision === "accept") {
+      await vi.waitFor(() => expect(states()).toEqual(["done", "done", "review"]))
+      expect(toolbox.querySelector(".ai-plan-todos")!.textContent).toContain("One example is missing.")
+      const request = JSON.parse(fetch.mock.calls[3][1]!.body as string)
+      expect(request).not.toHaveProperty("tools")
+      expect(request.messages).toContainEqual({role: "user", content: "Add an outline, then add examples."})
+      expect(request.messages.at(-1).content).toContain("Add an outline.Add examples.")
+      expect(documentText).toBe("Add an outline.Add examples.")
+      decide("approve")
+    }
+    await run
+    await ribbon.updateComplete
+    expect(states()).toEqual(decision === "accept" ? ["done", "done", "done"] : ["done", "rejected", "skipped", "skipped"])
+    expect(fetch).toHaveBeenCalledTimes(decision === "accept" ? 6 : 3)
+    if(decision === "accept") {
+      expect(JSON.parse(fetch.mock.calls[5][1]!.body as string).messages.at(-1).content).toContain("Add the missing example.")
+    }
+    expect(toolbox.querySelector<HTMLProgressElement>(".ai-plan-progress")!.value).toBe(decision === "accept" ? 3 : 1)
+  })
+
   it("memoizes chat templates on unrelated updates and refreshes replies and preview locks", async () => {
     const ribbon = await mountRibbon()
     const renderChat = vi.spyOn(ribbon as any, "renderAIChat")
@@ -437,12 +560,12 @@ describe("AI prompt ribbon", () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
     await ribbon.updateComplete
     const working = ribbon.aiToolboxTarget!.querySelector(".ai-chat-working")!
-    expect(working.textContent).toBe("Thinking...")
-    expect(working.querySelector("span")!.title).toContain("Waiting for test-model (step 1 of 16)")
+    expect(working.textContent).toBe("Planning document changes…")
+    expect(working.querySelector("span")!.title).toBe("Planning document changes…")
     expect(working.getAttribute("role")).toBe("status")
     const barStatus = ribbon.shadowRoot!.querySelector<HTMLElement>(".ai-bar-status")!
     expect(barStatus.textContent).toBe("Thinking...")
-    expect(barStatus.title).toContain("Waiting for test-model")
+    expect(barStatus.title).toBe("Planning document changes…")
     ribbon.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Stop AI request"]')!.click()
     await vi.waitFor(() => expect(ribbon.shadowRoot!.querySelector('[aria-label="Stop AI request"]')).toBeNull())
     expect(ribbon.shadowRoot!.textContent).toContain("Request stopped.")
@@ -619,13 +742,18 @@ describe("AI prompt ribbon", () => {
     const ribbon = await mountRibbon()
     const first = await configureProvider(ribbon)
     const store = (ribbon as unknown as {aiProviderStore: AIProviderStore}).aiProviderStore
+    store.upsert({...first, models: ["test-model", "test-model-2025", "whisper-1"], defaultModel: "test-model"}, false)
     const second = store.upsert({...createAIProvider("ollama"), name: "Other provider", models: ["other-model"], defaultModel: "other-model"})
     ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".ai-chat-brand-button")!.click()
     await ribbon.updateComplete
     const docked = ribbon.aiToolboxTarget!
     const picker = docked.querySelector<HTMLSelectElement>('[aria-label="AI model and effort"]')!
     expect(docked.querySelectorAll(".ai-composer-select")).toHaveLength(1)
-    expect(picker.options).toHaveLength(6)
+    expect(picker.options).toHaveLength(9)
+    expect(Array.from(picker.querySelectorAll("optgroup"), group => group.label)).toEqual(["Test provider", "Other provider"])
+    expect(Array.from(picker.options, option => option.textContent)).not.toContain("whisper-1 · Medium")
+    expect(Array.from(picker.querySelectorAll("optgroup")[0].querySelectorAll("option"), option => option.textContent?.split(" · ")[0]))
+      .toEqual(["test-model-2025", "test-model-2025", "test-model-2025", "test-model", "test-model", "test-model"])
 
     for(const [provider, model, effort] of [[second, "other-model", "high"], [first, "test-model", "low"]] as const) {
       picker.value = JSON.stringify([provider.id, model, effort])
@@ -698,7 +826,7 @@ describe("AI prompt ribbon", () => {
     expect(getComputedStyle(providers).flexGrow).toBe("0")
     expect(getComputedStyle(providers).overflow).toBe("visible")
     const presetLabels = Array.from(settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button"), button => button.textContent?.trim())
-    expect(presetLabels).toEqual(["OpenAI", "Claude", "Gemini", "Mistral", "DeepSeek", "xAI", "OpenRouter", "Ollama", "Custom"])
+    expect(presetLabels).toEqual(["OpenAI", "Claude", "Gemini", "Mistral", "DeepSeek", "xAI", "OpenRouter", "Ollama", "Custom provider"])
     expect(settings.shadowRoot!.querySelector<HTMLInputElement>('input[inputmode="url"]')!.value).toBe("https://api.openai.com/v1")
     expect(settings.shadowRoot!.textContent).not.toContain("Temperature")
     expect(settings.shadowRoot!.textContent).not.toContain("Max output tokens")
@@ -836,9 +964,10 @@ describe("AI prompt ribbon", () => {
     }}]})
     // The first proposal comes back for the check round; the model sends it again.
     vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Add a heading"))
       .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
       .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
-      .mockResolvedValueOnce(assistantResponse("The heading was added."))
+      .mockResolvedValueOnce(finalReviewResponse())
 
     const input = ribbon.shadowRoot!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
     input.value = "Add a heading"
@@ -849,16 +978,16 @@ describe("AI prompt ribbon", () => {
     await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.querySelector('.ai-chat-message[data-edit-phase="review"]')).not.toBeNull())
     expect(review).toHaveBeenCalledWith("preview", expect.objectContaining({name: "queue_document_change"}), {signal: expect.any(AbortSignal)})
     await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.textContent).toContain("Review document change: Add a heading"))
-    expect((ribbon as any).aiBusy).toBe(false)
-    expect(fetch).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(JSON.parse((vi.mocked(fetch).mock.calls[1][1] as RequestInit).body as string).messages.at(-1).content)).toMatchObject({status: "check", review: expect.any(Array)})
+    expect((ribbon as any).aiBusy).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(JSON.parse(JSON.parse((vi.mocked(fetch).mock.calls[2][1] as RequestInit).body as string).messages.at(-1).content)).toMatchObject({status: "check", review: expect.any(Array)})
     expect(ribbon.shadowRoot!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!.disabled).toBe(true)
     expect(ribbon.shadowRoot!.querySelectorAll(".ai-prompt-review-actions button")).toHaveLength(3)
     expect(ribbon.shadowRoot!.querySelector(".ai-prompt-submit")).toBeNull()
     expect(ribbon.shadowRoot!.querySelector(".ai-prompt-review-actions")?.closest(".ai-composer-surface")?.nextElementSibling).toBeNull()
     expect(ribbon.aiToolboxTarget!.querySelector(".ai-prompt-input, .ai-composer-toolbar")).toBeNull()
     const reviewMessage = ribbon.aiToolboxTarget!.querySelector('.ai-chat-message[data-edit-phase="review"]')!
-    expect(ribbon.aiToolboxTarget!.querySelectorAll('.ai-chat-message[data-role="event"]')).toHaveLength(1)
+    expect(ribbon.aiToolboxTarget!.querySelectorAll('.ai-chat-message[data-edit-phase]')).toHaveLength(1)
     expect(ribbon.aiToolboxTarget!.textContent).not.toContain("Queued:")
     for(const button of ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-edit-action")) {
       expect(getComputedStyle(button).whiteSpace).toBe("nowrap")
@@ -869,14 +998,15 @@ describe("AI prompt ribbon", () => {
     await vi.waitFor(() => expect(review).toHaveBeenCalledWith("accept", expect.objectContaining({id: expect.stringContaining("/edit-1")})))
     await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.textContent).toContain("Accepted: Add a heading"))
     expect(ribbon.aiToolboxTarget!.querySelector('.ai-chat-message[data-edit-phase="accepted"]')).toBe(reviewMessage)
-    expect(ribbon.aiToolboxTarget!.querySelectorAll('.ai-chat-message[data-role="event"]')).toHaveLength(1)
+    expect(ribbon.aiToolboxTarget!.querySelectorAll('.ai-chat-message[data-edit-phase]')).toHaveLength(1)
     expect(ribbon.aiToolboxTarget!.querySelector(".ai-prompt-input")).not.toBeNull()
     expect(ribbon.aiToolboxTarget!.textContent).not.toContain("Review document change:")
     for(const button of ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-edit-action")) {
       expect(getComputedStyle(button).whiteSpace).toBe("nowrap")
       expect(getComputedStyle(button).flexShrink).toBe("0")
     }
-    expect(fetch).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect((ribbon as any).aiBusy).toBe(false))
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect((ribbon as any).conversationFor("chat-1")).toContainEqual(expect.objectContaining({content: expect.stringContaining("accepted")}))
 
     ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('.ai-edit-action[data-kind="undo"]')!.click()
@@ -902,9 +1032,9 @@ describe("AI prompt ribbon", () => {
     }}]})
     // The first proposal comes back for the check round; the model sends it again.
     vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Remove the introduction"))
       .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
       .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
-      .mockResolvedValueOnce(assistantResponse("I left the document unchanged."))
 
     const input = ribbon.shadowRoot!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
     input.value = "Remove the introduction"
@@ -921,7 +1051,7 @@ describe("AI prompt ribbon", () => {
     await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.textContent).toContain("Rejected: Remove the introduction"))
     expect(ribbon.shadowRoot!.querySelector(".ai-prompt-review-actions")).toBeNull()
     expect(ribbon.aiToolboxTarget!.querySelector('[data-edit-phase="rejected"]')).toBe(reviewMessage)
-    expect(ribbon.aiToolboxTarget!.querySelectorAll('[data-role="event"]')).toHaveLength(1)
+    expect(ribbon.aiToolboxTarget!.querySelectorAll('[data-edit-phase]')).toHaveLength(1)
     expect(ribbon.aiToolboxTarget!.textContent).not.toContain("Review document change:")
   })
 
@@ -1039,7 +1169,8 @@ describe("AI widget package installation", () => {
     })
     const turnEnd = vi.fn()
     ribbon.aiTurnEndHandler = turnEnd
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(toolCall("install_widget_packages", {packages: [{packageName: "@webwriter/simulation"}]}))
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(planResponse("Install the simulation and create the worksheet"))
+      .mockResolvedValueOnce(toolCall("install_widget_packages", {packages: [{packageName: "@webwriter/simulation"}]}))
     const run = host.runAIPrompt("Make a physics worksheet")
     await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.querySelector(".ai-install-progress")).not.toBeNull())
     const progress = ribbon.aiToolboxTarget!.querySelector<HTMLElement>(".ai-install-progress")!
@@ -1080,6 +1211,32 @@ describe("AI widget package installation", () => {
 })
 
 describe("AI prompt suggestions", () => {
+  it("uses the interface language for untitled chats, suggestions and the inserted stock prompt", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    ribbon.aiChatOpen = true
+    setLanguage("de-DE", false)
+    await loadInterfaceTranslations()
+    await ribbon.updateComplete
+
+    const chat = ribbon.aiToolboxTarget!
+    const composer = chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
+    const chip = [...chat.querySelectorAll<HTMLButtonElement>(".ai-prompt-chip")]
+      .find(button => button.textContent === "Interaktiv gestalten")!
+    expect(chat.querySelector(".ai-chat-switcher option")?.textContent).toBe("Neuer Chat")
+    expect(chat.querySelector(".ai-chat-empty p")?.textContent).toBe("Mit eigenem KI-Modell sprechen oder gesamtes Dokument anpassen.")
+    expect(chip.title).toMatch(/^Das Dokument interaktiv gestalten\./)
+    chip.click()
+    await ribbon.updateComplete
+    expect(composer.value).toBe(chip.title)
+    const draft = composer.value
+
+    setLanguage("en-US", false)
+    await ribbon.updateComplete
+    expect(chat.querySelector(".ai-chat-switcher option")?.textContent).toBe("New chat")
+    expect(composer.value).toBe(draft)
+  })
+
   it("offers prompts for the whole document in an empty chat and later from the composer", async () => {
     const ribbon = await mountRibbon()
     await configureProvider(ribbon)
@@ -1119,8 +1276,10 @@ describe("AI prompt suggestions", () => {
     ]}}]})
     // The first proposal comes back for the check round; the model sends it again.
     vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Add a heading"))
       .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
       .mockResolvedValueOnce(new Response(proposal, {headers: {"content-type": "application/json"}}))
+      .mockResolvedValueOnce(finalReviewResponse())
     ribbon.aiChatOpen = true
     await ribbon.updateComplete
     const chat = ribbon.aiToolboxTarget!

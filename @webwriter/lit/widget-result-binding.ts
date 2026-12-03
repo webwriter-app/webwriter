@@ -1,12 +1,9 @@
-import {isWidgetResultType, validateWidgetResult, WidgetResultConflict, type WidgetResult, type WidgetResultStorage, type WidgetResultType} from "./widget-result-storage"
+import {scopedWidgetDataBlock as widgetResultBlock} from "../widget/widget-data-block.js"
+import {validateWidgetResult, WidgetResultConflict, type WidgetResult, type WidgetResultStorage, type WidgetResultType} from "./widget-result-storage"
 
 export type WidgetResultStatus = {state: "loading" | "ready" | "saving" | "saved" | "error" | "conflict", message?: string}
 
-export function widgetResultBlock(widget: Element) {
-  return Array.from(widget.children).find((child): child is HTMLScriptElement => child.localName === "script"
-    && child.namespaceURI === "http://www.w3.org/1999/xhtml" && child.getAttribute("slot") === "data"
-    && isWidgetResultType(child.getAttribute("type")) && !child.hasAttribute("src"))
-}
+export {widgetResultBlock}
 
 /** Bind the current authored result block to a storage destination. */
 export class WidgetResultBinding {

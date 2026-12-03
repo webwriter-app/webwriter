@@ -16,6 +16,7 @@ import {sandboxScriptHash} from "../../widget/sandbox.js"
 import {prepareWebsiteFrames} from "./website-sandbox"
 import {flattenDocumentSections} from "./document-sections"
 import {repairLayout} from "./layout-schema"
+import {ensurePortableLayoutStyles, restorePortableLayoutStyles, upgradeBundledBoardStyles} from "./document-layout"
 
 type FrameDocumentOptions = {
   bridgeNonce: string
@@ -169,6 +170,8 @@ export function editorFrameHTML(documentHTML: string | null, options: EditorFram
   flattenDocumentSections(parsed.body)
   repairLayout(parsed.body)
   restoreOriginalResourceURLs(parsed)
+  restorePortableLayoutStyles(parsed)
+  upgradeBundledBoardStyles(parsed)
   upgradeBundledDocumentThemes(parsed)
   applyIframeSandboxPolicy(parsed, [options.hostOrigin, entryURL.origin])
   prepareWebsiteFrames(parsed)
@@ -230,6 +233,8 @@ export function previewFrameHTML(source: Document, options: PreviewFrameOptions)
   // and preview bridge scripts in the isolated frame.
   stripActiveContent(source, {allowStyles: true, allowIframes: true, allowLocalIframes: true,
     protectedIframeOrigins: [options.hostOrigin, options.frameOrigin]})
+  ensurePortableLayoutStyles(source)
+  upgradeBundledBoardStyles(source)
   upgradeBundledDocumentThemes(source)
   ensureAuthoredElementIds(source.body)
 
@@ -248,7 +253,8 @@ export function previewFrameHTML(source: Document, options: PreviewFrameOptions)
   const packages = framePackages(options.packages, options.hostOrigin, frameOrigin)
   appendSerializedAssets(source,
     packages,
-    frameImportMap(options.importMap, options.hostOrigin, frameOrigin))
+    frameImportMap(options.importMap, options.hostOrigin, frameOrigin),
+    {inlineLayoutRuntime: true})
   // These are bootstrap resources, not learner edits. Keep them out of later
   // document snapshots so a small interaction never resends widget bundles.
   const packageStyles = new Set(packages.flatMap(pkg => pkg.styles))

@@ -8,9 +8,11 @@ import "./ribbon-combobox"
 import "./element-style-editor"
 import type {StyleCombobox} from "./style-combobox"
 import "./document-theme-presets"
+import {t, SiteLanguageController} from "../site-language"
 
 /** Controls and browser-local presets for the authored document overrides. */
 export class DocumentThemeOptions extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {state: {attribute: false}}
   static styles = css`
     :host { display: block; color: #2f3742; font: .68rem/1.2 system-ui, sans-serif; }
@@ -45,9 +47,9 @@ export class DocumentThemeOptions extends LitElement {
     const inline = Object.fromEntries([["color", this.state.inline["--ww-text-color"]],
       ["background-color", this.state.inline["background-color"]]].filter(([, value]) => value))
     const colorState = {...this.state, target: null, inline, authoredProperties: Object.keys(inline)}
-    return html`<div class="option"><span class="option-label">Palette ${themeAccentProperties.some(name => this.state.inline[name]) ? html`<button class="option-clear" type="button" aria-label="Clear palette" title="Clear palette" @click=${() => this.change(Object.fromEntries(themeAccentProperties.map(name => [name, null])))}>×</button>` : ""}</span>
-        <div class="palette-fields" role="group" aria-label="Palette colors">
-          ${themeAccentProperties.map((name, index) => html`<input type="color" aria-label=${`Palette color ${index + 1}`} data-ribbon-input-persistent
+    return html`<div class="option"><span class="option-label">${t("Palette")} ${themeAccentProperties.some(name => this.state.inline[name]) ? html`<button class="option-clear" type="button" aria-label=${t("Clear palette")} title=${t("Clear palette")} @click=${() => this.change(Object.fromEntries(themeAccentProperties.map(name => [name, null])))}>×</button>` : ""}</span>
+        <div class="palette-fields" role="group" aria-label=${t("Palette colors")}>
+          ${themeAccentProperties.map((name, index) => html`<input type="color" aria-label=${t("Palette color {number}", {number: index + 1})} data-ribbon-input-persistent
             .value=${colorHex(this.state.inline[name]?.value ?? defaultThemeAccents[index], defaultThemeAccents[index])}
             @change=${(event: Event) => this.change({[name]: {value: (event.currentTarget as HTMLInputElement).value, priority: this.state.inline[name]?.priority ?? ""}})}>`)}
         </div>
@@ -73,14 +75,14 @@ export class DocumentThemeOptions extends LitElement {
           : option.name === "--ww-block-spacing" ? ["0.25em", "0.5em", "1em", "1.25em", "2em"]
           : ["0.25rem", "0.5rem", "1rem", "2rem", "3rem"]
         const choices = font ? fontFamilyOptions.filter(item => item.value).map(item => ({...item, description: item.value}))
-          : sizes.map((value, index) => ({label: ["Tiny", "Small", "Medium", "Large", "Huge"][index], value, description: value}))
-        return html`<div class="option"><span class="option-label">${option.label}${value ? html`<button class="option-clear" type="button" aria-label=${`Clear ${option.label}`} title=${`Clear ${option.label}`} @click=${() => this.change({[option.name]: null})}>×</button>` : ""}</span>${option.property === "color"
-          ? html`<ribbon-combobox name="color" variant="color" .label=${option.label} .options=${textColorOptions} .value=${value}
+          : sizes.map((value, index) => ({label: t(["Tiny", "Small", "Medium", "Large", "Huge"][index]), value, description: value}))
+        return html`<div class="option"><span class="option-label">${t(option.label)}${value ? html`<button class="option-clear" type="button" aria-label=${t("Clear {label}", {label: t(option.label)})} title=${t("Clear {label}", {label: t(option.label)})} @click=${() => this.change({[option.name]: null})}>×</button>` : ""}</span>${option.property === "color"
+          ? html`<ribbon-combobox name="color" variant="color" .label=${t(option.label)} .options=${textColorOptions} .value=${value}
               @ribbon-combobox-change=${(event: CustomEvent<{value: string}>) => {
                 event.stopPropagation()
                 this.setOption(option, event.detail.value)
               }}></ribbon-combobox>`
-          : html`<style-combobox .label=${option.label} .showValue=${true} .persistent=${false} .options=${choices}
+          : html`<style-combobox .label=${t(option.label)} .showValue=${true} .persistent=${false} .options=${choices}
               .unit=${font ? "" : suffix} .value=${font ? value : displayed} placeholder="Default" @combobox-change=${(event: CustomEvent<{value: string}>) => {
                 event.stopPropagation()
                 const raw = event.detail.value.trim()

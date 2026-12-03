@@ -67,7 +67,7 @@ import {checkGraphicBrushes} from "./graphic-brushes"
 import {checkGraphicResizeMirror} from "./graphic-resize-mirror"
 import {checkGraphicResizeAspect} from "./graphic-resize-aspect"
 import {checkGraphicPOIRotation} from "./graphic-poi-rotation"
-import {checkLayoutGrid} from "./layout-grid"
+import {checkCanvasCamera, checkLayoutGrid} from "./layout-grid"
 import {checkSlideEditing} from "./slide-editing"
 import {checkCanvasStartingView} from "./canvas-starting-view"
 import {checkSavedDocumentChecker} from "./saved-document-checker"
@@ -80,7 +80,7 @@ import {checkShapeRibbonGalleries} from "./shape-gallery"
 import {checkFileActions} from "./file-actions"
 import {checkPreviewEditing} from "./preview-editing"
 import {checkGraphicDragPreviewRotation} from "./graphic-drag-preview-rotation"
-import {checkRibbonSnippetDrop} from "./ribbon-snippet-drop"
+import {checkRibbonSnippetDrop, checkRotatedRibbonImageDrop} from "./ribbon-snippet-drop"
 import {checkResizeAlignment} from "./resize-alignment"
 import {checkNativeFloatDrag} from "./native-float-drag"
 import {checkNativeWidgetFloats} from "./native-widget-floats"
@@ -109,6 +109,9 @@ const check = async (name: string, run: () => void | Promise<void>) => {
 const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 let fixture = document.querySelector<HTMLElement>("#fixture")!
 const layoutFrame = async () => { await nextFrame(); await nextFrame() }
+const waitForFixtureEditor = async (view: {editor?: unknown}) => {
+  for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+}
 
 await check("table pictures keep their size in editing and preview", async () => {
   const frames: HTMLIFrameElement[] = []
@@ -270,6 +273,37 @@ await check("virtual text keys preserve rendered spaces and delete complete grap
 
 await check("converted list items support repeated Backspace without clicking", checkListDeletion)
 await check("Command deletion stops at visual and hard line boundaries", checkLineDeletion)
+await check("deleting large text restores the default line height", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:700px;height:500px"
+  frame.srcdoc = '<!doctype html><head><style>body{font:16px/1.5 sans-serif}p{margin:0}</style></head>'
+    + '<body><p></p><p>Default size</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  document.body.append(frame)
+  try {
+    const view = frame.contentWindow as Window & typeof globalThis
+    for(let attempt = 0; !view.editor && !view.editorError && attempt < 400; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert(view.editor, `font size fixture did not initialize: ${view.editorError}`)
+    const editor = view.editor!, doc = frame.contentDocument!, selection = doc.getSelection()!
+    const [paragraph, reference] = doc.querySelectorAll("p")
+    doc.body.focus()
+    selection.collapse(paragraph, 0)
+    assert(editor.features.mark.setStyleMark("font-size", "48px"), "could not set the caret font size")
+    const beforeinput = new view.InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data: "test"})
+    assert(!paragraph.dispatchEvent(beforeinput) && paragraph.textContent === "test", "could not type at the larger size")
+    const normalHeight = reference.getBoundingClientRect().height
+    assert(paragraph.getBoundingClientRect().height > normalHeight, "large text did not enlarge the line")
+    for(let i = 0; i < 4; i++) {
+      const event = new view.KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true})
+      assert(!paragraph.dispatchEvent(event), "editor did not handle Backspace")
+    }
+    assert(!paragraph.textContent, "Backspace did not empty the paragraph")
+    const deletedHTML = paragraph.innerHTML
+    assert(doc.execCommand("insertText", false, "test"), "typing after deletion failed")
+    assert(paragraph.textContent === "test" && paragraph.getBoundingClientRect().height === normalHeight,
+      `new text did not return to the default line height: ${deletedHTML} → ${paragraph.innerHTML}`)
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
 await check("interrupted live sessions recover committed data locally", checkLiveSessionRecovery)
 await check("document recovery checkpoints cache inline media", checkDocumentRecovery)
 await check("heading clipboard preserves gap headings and joins existing text", checkHeadingClipboard)
@@ -319,7 +353,7 @@ await check("canvas multiline text keeps partial selections after formatting", a
   document.body.append(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "multiline fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, paragraph = doc.querySelector("p")!
     assert(editor.setDocumentLayout("canvas", "document"), "multiline fixture did not convert")
@@ -444,6 +478,132 @@ await check("video subtitles load during playback from a cross-origin link or a 
   }
 })
 await check("saved document issue checker loads without reloading the editor", checkSavedDocumentChecker)
+await check("Board group headings span columns in editing and standalone documents", async () => {
+  const frame = document.createElement("iframe"), saved = document.createElement("iframe")
+  frame.style.cssText = saved.style.cssText = "width:900px;height:420px"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-board">
+    <section class="ww-board-group">
+      <h2>Project milestones</h2>
+      <section class="ww-board-column" style="width:160px"><h2>Backlog</h2></section>
+      <!-- Keep authored nodes between columns. -->
+      <section class="ww-board-column" style="width:240px"><h2>In progress</h2></section>
+    </section>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  fixture.append(frame)
+  try {
+    const view = frame.contentWindow!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board group fixture did not initialize: ${view.editorError}`)
+    const group = frame.contentDocument!.querySelector<HTMLElement>(".ww-board-group")!
+    const heading = group.querySelector("h2")!
+    const [first, second] = view.editor!.features.board.columns()
+    const checkSpan = (group: HTMLElement, widths: number[]) => {
+      const title = group.querySelector(":scope > h2")!.getBoundingClientRect()
+      const columns = Array.from(group.querySelectorAll(":scope > .ww-board-column"), column => column.getBoundingClientRect())
+      assert(columns.length === widths.length && columns.every((column, i) => Math.abs(column.width - widths[i]) < 1),
+        "group heading changed the column widths")
+      assert(Math.abs(title.left - columns[0].left) < 1 && Math.abs(title.right - columns.at(-1)!.right) < 1,
+        "group heading does not span from the first to the last column")
+      assert(columns.every(column => Math.abs(column.top - columns[0].top) < 1 && column.top > title.bottom),
+        "group columns do not share a row below the heading")
+      return title.height
+    }
+    const shortHeight = checkSpan(group, [160, 240])
+    heading.textContent = "Project milestones and upcoming work across the research, design, development, and review teams"
+    assert(checkSpan(group, [160, 240]) > shortHeight, "long heading did not wrap")
+    second.remove()
+    checkSpan(group, [160])
+    first.style.width = "190px"
+    group.append(second)
+    checkSpan(group, [190, 240])
+
+    saved.setAttribute("sandbox", "allow-same-origin")
+    saved.srcdoc = await view.editor!.serializeHTML()
+    const loaded = new Promise<void>(resolve => saved.addEventListener("load", () => resolve(), {once: true}))
+    fixture.append(saved)
+    await loaded
+    checkSpan(saved.contentDocument!.querySelector<HTMLElement>(".ww-board-group")!, [190, 240])
+  }
+  finally {
+    frame.contentWindow?.editor?.destroy()
+    frame.remove(); saved.remove()
+  }
+})
+await check("Board column headings align across their full width", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:420px"
+  frame.srcdoc = `<!doctype html><style>${boardStyles}</style><body class="ww-board">
+    <section class="ww-board-column" style="width:220px"><h2 style="text-align:center">Centered</h2></section>
+    <section class="ww-board-group">
+      <section class="ww-board-column" style="width:280px"><h2 style="text-align:right">Right aligned</h2></section>
+    </section>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  fixture.append(frame)
+  try {
+    const view = frame.contentWindow!, doc = frame.contentDocument!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board alignment fixture did not initialize: ${view.editorError}`)
+    for(const heading of doc.querySelectorAll(".ww-board-column > h2")) {
+      const bounds = heading.getBoundingClientRect()
+      const range = doc.createRange()
+      range.selectNodeContents(heading)
+      const text = range.getBoundingClientRect()
+      const centered = view.getComputedStyle(heading).textAlign === "center"
+      const inset = centered ? text.left + text.width / 2 - bounds.left - bounds.width / 2 : text.right - bounds.right
+      assert(text.width > 0 && Math.abs(inset) < 1, `${heading.textContent}: text is offset by ${inset}px`)
+    }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+await check("Board group selection shows move and delete controls without resize handles", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:420px"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-board">
+    <section class="ww-board-group"><h2>Project milestones</h2>
+      <section class="ww-board-column" style="width:160px"><h2>Backlog</h2><article class="ww-board-card"><p>First task</p></article></section>
+      <section class="ww-board-column" style="width:230px"><h2>In progress</h2></section>
+    </section>
+    <section class="ww-board-column" style="width:190px"><h2>Done</h2></section>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  fixture.append(frame)
+  try {
+    const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board group fixture did not initialize: ${view.editorError}`)
+    const editor = view.editor!, board = editor.features.board, [group] = board.groups(), loose = board.columns().at(-1)!
+    group.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0}))
+    await layoutFrame()
+    const overlay = board.transformOverlay(group)!
+    assert(overlay?.part.contains("transform-overlay-board-selected"), "group background did not select the group")
+    const bounds = group.getBoundingClientRect(), box = overlay.getBoundingClientRect()
+    assert((["top", "left", "right", "bottom"] as const).every(edge => Math.abs(bounds[edge] - box[edge]) < 1),
+      "group overlay did not match the group bounds")
+    const mover = overlay.querySelector<HTMLButtonElement>('[aria-label="Move group"]')!
+    const deleter = overlay.querySelector<HTMLButtonElement>('[aria-label="Delete group"]')!
+    assert(mover?.draggable && deleter && !overlay.querySelector('[data-transform-mode="scale"]'),
+      "group controls were missing or included a resize handle")
+    for(const button of [mover, deleter]) {
+      const rect = button.getBoundingClientRect()
+      assert(rect.width === 20 && rect.height === 20 && rect.top >= 0 && rect.right <= view.innerWidth,
+        "group control was clipped or did not match the Board button size")
+      assert(view.getComputedStyle(button).borderTopStyle === "dotted", "group control did not match the Board button border")
+    }
+    assert(view.getComputedStyle(overlay).outlineStyle === "dotted", "group overlay did not use the Board outline")
+    const destination = loose.getBoundingClientRect(), dataTransfer = new view.DataTransfer()
+    const drag = (type: string) => new view.DragEvent(type, {bubbles: true, composed: true, cancelable: true, dataTransfer,
+      clientX: destination.right - 5, clientY: destination.top + 40})
+    mover.dispatchEvent(drag("dragstart"))
+    loose.dispatchEvent(drag("dragover"))
+    assert(!editor.appendix.querySelector<HTMLElement>('[part="board-drop-indicator"]')!.hidden, "group drag did not show a drop indicator")
+    loose.dispatchEvent(drag("drop"))
+    await layoutFrame()
+    assert(loose.nextElementSibling === group && group.querySelector("p")?.textContent === "First task", "group drag did not move the whole group after the column")
+    deleter.click()
+    assert(!group.isConnected && loose.isConnected, "group delete did not remove exactly the group")
+    assert(!editor.toHTML(true).includes("board-transform-group"), "group controls leaked into serialized HTML")
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
 await check("Board media shrinks with card height in editing and standalone documents", checkBoardMedia)
 await check("Board controls and transform frames follow CSS anchors through layout changes", checkBoardAnchors)
 await check("Element controls follow native CSS anchors through scrolling and DOM changes", checkElementAnchors)
@@ -669,9 +829,7 @@ await check("standalone live learners join through a peer invitation", async () 
   finally { learner?.close(); host.destroy() }
 })
 
-for(const large of [false, true]) await check(large
-  ? "standalone live learners receive large initial documents over HTTP and synchronize activity"
-  : "standalone live learners open the document without editor controls or an iframe", async () => {
+async function checkStandaloneLearner(large: boolean) {
   const {LiveSession, liveSessionHostKey} = await import("../src/live-session")
   const {previewFrameHTML} = await import("../src/frame-document")
   const {pairedLoopbackOrigin} = await import("../src/frame-origins")
@@ -768,7 +926,10 @@ for(const large of [false, true]) await check(large
     learnerWindow?.close()
     host.destroy()
   }
-})
+}
+
+await check("standalone live learners open the document without editor controls or an iframe", () => checkStandaloneLearner(false))
+await check("standalone live learners receive large initial documents over HTTP and synchronize activity", () => checkStandaloneLearner(true))
 
 await check("live learners render host widgets with shared dependencies and a fresh preview policy", async () => {
   const {LiveSession} = await import("../src/live-session")
@@ -1303,26 +1464,49 @@ await check("legacy and native scoped registries coexist without replacing brows
     assert(customElements.get("registry-test-child") === GlobalChild, "legacy scope leaked into the global registry")
     // A saved document must bootstrap compatibility before evaluating an old bundle.
     const {appendSerializedAssets} = await import("../src/serialization")
-    const saved = document.implementation.createHTMLDocument()
-    saved.body.innerHTML = "<registry-export-widget><p>Saved content</p></registry-export-widget>"
+    const probeURL = URL.createObjectURL(new Blob([`
+      if(!ShadowRoot.prototype[Symbol.for("webwriter.scoped-registry-adapter")]) throw new Error("Widget dependency ran before registry");
+      export const installed = true;
+    `], {type: "text/javascript"}))
     const moduleURL = URL.createObjectURL(new Blob([`
+      import {installed} from "registry-probe";
       import {LitElementWw} from ${JSON.stringify(legacyURL)};
+      if(!installed) throw new Error("Registry probe did not run");
       class SavedWidget extends LitElementWw { render() { return "Legacy saved widget" } }
       customElements.define("registry-export-widget", SavedWidget);
     `], {type: "text/javascript"}))
     const savedFrame = document.createElement("iframe")
     try {
-      appendSerializedAssets(saved, [{scripts: [moduleURL], styles: [], members: [{kind: "widget", tagName: "registry-export-widget"}]} as unknown as import("../src/packages").WebWriterPackage])
-      const loaded = new Promise<void>(resolve => savedFrame.addEventListener("load", () => resolve(), {once: true}))
-      savedFrame.srcdoc = "<!doctype html>" + saved.documentElement.outerHTML
-      fixture.append(savedFrame)
-      await loaded
-      const widget = savedFrame.contentDocument!.querySelector("registry-export-widget")!
-      assert(widget.shadowRoot?.textContent?.includes("Legacy saved widget"), "saved export did not initialize an old Lit widget")
-      assert(widget.innerHTML === "<p>Saved content</p>", "saved export changed authored widget children")
-      assert(!savedFrame.contentDocument!.querySelector('script[src*="scoped-custom-element-registry"]'), "saved export loaded the full legacy polyfill")
+      for(const inlineLayoutRuntime of [false, true]) {
+        const saved = document.implementation.createHTMLDocument()
+        saved.body.innerHTML = "<registry-export-widget><p>Saved content</p></registry-export-widget>"
+        if(!inlineLayoutRuntime) {
+          const existingModule = saved.createElement("script")
+          existingModule.type = "module"
+          existingModule.src = moduleURL
+          existingModule.setAttribute("async", "")
+          saved.head.append(existingModule)
+        }
+        appendSerializedAssets(saved, [{scripts: [moduleURL], styles: [], members: [{kind: "widget", tagName: "registry-export-widget"}]} as unknown as import("../src/packages").WebWriterPackage],
+          {imports: {"registry-probe": probeURL}}, {inlineLayoutRuntime})
+        const registry = saved.querySelector<HTMLScriptElement>("#webwriter-scoped-registry")!
+        if(!inlineLayoutRuntime) {
+          assert(registry.src.includes("/dist/scoped-registry.js") && registry.defer && registry.integrity, "online registry is not a signed deferred script")
+          registry.src = new URL("/__native-scoped-registry.js", location.href).href
+          saved.getElementById("webwriter-document-viewer")?.remove()
+          saved.getElementById("webwriter-widget-effects")?.remove()
+        }
+        const loaded = new Promise<void>(resolve => savedFrame.addEventListener("load", () => resolve(), {once: true}))
+        savedFrame.srcdoc = "<!doctype html>" + saved.documentElement.outerHTML
+        if(!savedFrame.isConnected) fixture.append(savedFrame)
+        await loaded
+        const widget = savedFrame.contentDocument!.querySelector("registry-export-widget")!
+        assert(widget.shadowRoot?.textContent?.includes("Legacy saved widget"), "saved export did not initialize an old Lit widget after the registry")
+        assert(widget.innerHTML === "<p>Saved content</p>", "saved export changed authored widget children")
+        assert(!savedFrame.contentDocument!.querySelector('script[src*="scoped-custom-element-registry"]'), "saved export loaded the full legacy polyfill")
+      }
     }
-    finally { savedFrame.remove(); URL.revokeObjectURL(moduleURL) }
+    finally { savedFrame.remove(); URL.revokeObjectURL(moduleURL); URL.revokeObjectURL(probeURL) }
 
   }
   finally { legacy.remove(); native.remove(); script.remove(); again.remove() }
@@ -1490,6 +1674,18 @@ await check("AI messages use normal padding without template whitespace", async 
       + parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth)
     assert(Math.abs(message.getBoundingClientRect().height - expectedHeight) < 1,
       "AI reply has spacing beyond its text, label and normal padding")
+    const composer = ribbon.aiToolboxTarget.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
+    const toolbar = ribbon.aiToolboxTarget.querySelector<HTMLElement>(".ai-composer-toolbar")!
+    const send = ribbon.aiToolboxTarget.querySelector<HTMLButtonElement>(".ai-prompt-submit")!
+    composer.value = Array.from({length: 12}, (_, i) => `Line ${i + 1} of a long prompt`).join("\n")
+    composer.focus()
+    composer.setSelectionRange(composer.value.length, composer.value.length)
+    composer.scrollTop = composer.scrollHeight
+    await layoutFrame()
+    const inputBox = composer.getBoundingClientRect(), toolbarBox = toolbar.getBoundingClientRect(), sendBox = send.getBoundingClientRect()
+    assert(composer.scrollTop > 0 && composer.selectionEnd === composer.value.length, "the long prompt did not scroll to its last line")
+    assert(inputBox.bottom <= toolbarBox.top + 0.5 && sendBox.top >= inputBox.bottom - 0.5,
+      "AI composer controls overlap the textarea scrollport")
     const host = ribbon as unknown as {handleAIDocumentTool: (call: unknown, chatId: string) => Promise<unknown>}
     let finishPreview!: (result: {status: string}) => void
     ribbon.aiEditReviewHandler = async action => action === "preview"
@@ -1687,6 +1883,134 @@ await check("Document toolbox combines metadata and layouts with primary and det
   finally {toolbox.remove()}
 })
 
+await check("Document Link color palette stays above the next sidebar drawer", async () => {
+  const {DomEditorToolbox} = await import("../src/components/toolbox")
+  const toolbox = new DomEditorToolbox()
+  toolbox.style.cssText = "position:fixed;inset:0 0 0 auto;width:321px"
+  toolbox.activeTool = "Edit"
+  toolbox.documentSelected = true
+  toolbox.elementStyle = {...toolbox.elementStyle, target: {localName: "body", namespaceURI: "http://www.w3.org/1999/xhtml", documentRoot: true}}
+  fixture.append(toolbox)
+  try {
+    await toolbox.updateComplete
+    const root = toolbox.shadowRoot!
+    const theme = root.querySelector<import("../src/components/document-theme-options").DocumentThemeOptions>("document-theme-options")!
+    await theme.updateComplete
+    const combo = theme.shadowRoot!.querySelector("ribbon-combobox")!
+    await combo.updateComplete
+    await layoutFrame()
+    const trigger = combo.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Link color"]')!
+    trigger.click()
+    await combo.updateComplete
+    await layoutFrame()
+    const palette = combo.shadowRoot!.querySelector<HTMLElement>(".border-color-palette")!
+    assert(palette.matches(":popover-open"), "Link color palette is missing from the top layer")
+    const rect = palette.getBoundingClientRect()
+    assert(rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+      `Link color palette overflows the viewport: ${JSON.stringify(rect.toJSON())}`)
+    const metadata = root.querySelector('ribbon-drawer[data-specialized="document"]')!.getBoundingClientRect()
+    for(const selector of [".color-standard .color-swatch:last-child", ".palette-custom button"]) {
+      const target = palette.querySelector<HTMLButtonElement>(selector)!
+      const box = target.getBoundingClientRect()
+      const x = box.left + box.width / 2, y = box.top + box.height / 2
+      assert(y > metadata.top && y < metadata.bottom, `${selector} does not overlap the next section in the fixture`)
+      assert(root.elementFromPoint(x, y) === theme && target.contains(combo.shadowRoot!.elementFromPoint(x, y)),
+        `${selector} is covered by the Document drawer`)
+    }
+    let change: unknown
+    toolbox.addEventListener("element-style-change", event => { change = (event as CustomEvent).detail })
+    palette.querySelector<HTMLButtonElement>('.color-standard [title="#7030a0"]')!.click()
+    await combo.updateComplete
+    assert(JSON.stringify(change) === JSON.stringify({styles: {"--ww-link-color": {value: "#7030a0", priority: ""}}}),
+      "Link color swatch did not update the document theme")
+    assert(!palette.matches(":popover-open"), "Choosing a color left the palette open")
+  }
+  finally {toolbox.remove()}
+})
+
+await check("Compact sidebar color palettes escape clipping and preserve style changes", async () => {
+  const {DomEditorToolbox} = await import("../src/components/toolbox")
+  const toolbox = new DomEditorToolbox()
+  toolbox.style.cssText = "position:fixed;inset:0 0 auto auto;width:321px;height:250px"
+  toolbox.activeTool = "Edit"
+  toolbox.documentSelected = true
+  const namespaceURI = "http://www.w3.org/1999/xhtml"
+  toolbox.elementStyle = {...toolbox.elementStyle, target: {localName: "body", namespaceURI, documentRoot: true}}
+  fixture.append(toolbox)
+  try {
+    await toolbox.updateComplete
+    const root = toolbox.shadowRoot!
+    const scrollport = root.querySelector<HTMLElement>(".toolbox-pane-content")!
+    const openPalette = async (editor: HTMLElement, label: string) => {
+      const shadow = editor.shadowRoot!
+      const trigger = shadow.querySelector<HTMLButtonElement>(`.palette-trigger[aria-label="${label}"]`)!
+      trigger.click()
+      await layoutFrame()
+      const palette = shadow.querySelector<HTMLElement>(".border-color-palette:popover-open")!
+      assert(palette?.id === trigger.getAttribute("popovertarget"), `${label} did not open its own popover`)
+      const bounds = palette.getBoundingClientRect()
+      assert(bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight,
+        `${label} palette overflows the viewport: ${JSON.stringify(bounds.toJSON())}`)
+      const swatch = palette.querySelector<HTMLButtonElement>('.color-standard [title="#7030a0"]')!
+      const custom = palette.querySelector<HTMLButtonElement>(".palette-custom button")!
+      for(const control of [swatch, custom]) {
+        const box = control.getBoundingClientRect()
+        const x = box.left + box.width / 2, y = box.top + box.height / 2
+        const hit = shadow.elementFromPoint(x, y)
+        assert(control.contains(hit), `${label}: ${control.title || control.textContent} is clipped or covered`)
+      }
+      return {trigger, palette, swatch, custom}
+    }
+    const theme = root.querySelector<import("../src/components/document-theme-options").DocumentThemeOptions>("document-theme-options")!
+    await theme.updateComplete
+    const colors = theme.shadowRoot!.querySelector("element-style-editor")!
+    await colors.updateComplete
+    await layoutFrame()
+    let change: unknown
+    toolbox.addEventListener("element-style-change", event => { change = (event as CustomEvent).detail })
+    for(const [label, property] of [["Text color", "--ww-text-color"], ["Background color", "background-color"]]) {
+      const {trigger, palette, custom, swatch} = await openPalette(colors, label)
+      assert(custom.getBoundingClientRect().top > scrollport.getBoundingClientRect().bottom,
+        `${label} did not exercise the sidebar clipping boundary`)
+      swatch.focus()
+      swatch.click()
+      assert(JSON.stringify(change) === JSON.stringify({styles: {[property]: {value: "#7030a0", priority: ""}}}),
+        `${label} did not set its document theme property`)
+      assert(!palette.matches(":popover-open") && colors.shadowRoot!.activeElement === trigger,
+        `${label} did not dismiss and restore keyboard focus`)
+    }
+
+    toolbox.documentSelected = false
+    toolbox.elementStyle = {...toolbox.elementStyle, target: {localName: "p", namespaceURI}}
+    await toolbox.updateComplete
+    const styleDrawer = root.querySelector<import("../src/components/ribbon-drawer").RibbonDrawer>('ribbon-drawer[label="Style"]')!
+    await styleDrawer.updateComplete
+    styleDrawer.openDrawer(true)
+    const style = styleDrawer.querySelector<import("../src/components/element-style-editor").ElementStyleEditor>('element-style-editor[slot="more"]')!
+    await style.updateComplete
+    await layoutFrame()
+    const borderTrigger = style.shadowRoot!.querySelector<HTMLButtonElement>('.palette-trigger[aria-label="Border color"]')!
+    borderTrigger.scrollIntoView({block: "center"})
+    await layoutFrame()
+    const border = await openPalette(style, "Border color")
+    border.swatch.click()
+    assert(JSON.stringify(change) === JSON.stringify({property: "border-color", mutation: {value: "#7030a0", priority: ""}}),
+      "Border swatch did not set the border color")
+    style.shadowRoot!.querySelector<HTMLButtonElement>('[data-property="border-width"] .directional-label')!.click()
+    await style.updateComplete
+    await layoutFrame()
+    const directional = await openPalette(style, "Left border color")
+    directional.swatch.focus()
+    const escape = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, composed: true, cancelable: true})
+    directional.swatch.dispatchEvent(escape)
+    assert(!directional.palette.matches(":popover-open") && style.shadowRoot!.activeElement === directional.trigger,
+      "Escape did not dismiss the directional palette and return focus")
+    assert(escape.defaultPrevented && style.shadowRoot!.querySelector<HTMLDialogElement>(".directional-dialog")!.open,
+      "Dismissing the palette also dismissed the directional dialog")
+  }
+  finally {toolbox.remove()}
+})
+
 await check("Border controls are narrow and dropdown chevrons overlay field values", async () => {
   const {ElementStyleEditor} = await import("../src/components/element-style-editor")
   const {StyleCombobox} = await import("../src/components/style-combobox")
@@ -1751,6 +2075,16 @@ await check("Ribbon text colors share the toolbox palette and commit chosen colo
       assert(combo.shadowRoot!.querySelector('[aria-label="Color #000000"]')!.getAttribute("aria-pressed") === "true", `${name}: explicit black was not selected`)
       const swatch = swatches[0].getBoundingClientRect()
       assert(swatch.width > 10 && Math.abs(swatch.width - swatch.height) < .1, "palette swatches are not visible squares")
+      const columns = combo.shadowRoot!.querySelectorAll(".color-column")
+      assert(columns.length === 10, "palette is missing theme color columns")
+      for(const column of columns) {
+        const [base, ...shades] = Array.from(column.querySelectorAll(".color-swatch"), button => button.getBoundingClientRect())
+        assert(shades.length === 5 && base.bottom < shades[0].top, "theme color is not separated from its shades")
+        for(let i = 1; i < shades.length; i++) {
+          const gap = shades[i].top - shades[i - 1].bottom
+          assert(gap === 0, `theme shades have a ${gap}px gap or overlap`)
+        }
+      }
       const icon = custom.querySelector("svg")!.getBoundingClientRect()
       assert(icon.width === 16 && icon.height === 16, "Custom icon does not match the toolbox size")
       const input = combo.shadowRoot!.querySelector<HTMLInputElement>('input[type="color"]')!
@@ -2161,7 +2495,7 @@ await check("insertion and saved-reader controls align inside symmetric scrollba
   let saved: HTMLIFrameElement | undefined
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "reader gutter fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, theme = doc.createElement("style")
     theme.setAttribute("data-ww-theme", "base"); theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)
@@ -2250,7 +2584,7 @@ await check("standalone SVG arrowheads remain visible in canvas previews and exp
   const readers: HTMLIFrameElement[] = []
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "arrow editing fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const theme = doc.createElement("style")
@@ -2301,7 +2635,7 @@ await check("SVG shape outlines and handles align inside symmetric scrollbar gut
   fixture.append(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string, PointerEvent: typeof PointerEvent}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "SVG gutter fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     doc.body.innerHTML = '<p style="height:80px">Before graphic</p><svg viewBox="0 0 600 400" style="width:600px;height:400px"><rect x="100" y="80" width="160" height="120" fill="skyblue"></rect><ellipse cx="400" cy="240" rx="60" ry="40"></ellipse></svg><p style="height:1200px">After graphic</p>'
@@ -2349,7 +2683,7 @@ await check("SVG overflow fades while retaining native shape selection", async (
   fixture.append(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string, PointerEvent: typeof PointerEvent}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "SVG overflow fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     doc.body.innerHTML = '<svg viewBox="100 50 600 300" style="display:block;margin:150px auto;width:600px;height:300px;overflow:hidden;filter:grayscale(0.2)"><!--keep--><rect x="40" y="100" width="120" height="80" fill="red"/><rect x="640" y="200" width="120" height="80" fill="blue"/><rect x="250" y="0" width="80" height="100" fill="green"/><g transform="rotate(15 450 330)"><rect x="410" y="280" width="80" height="100" fill="orange"/></g></svg>'
@@ -2423,7 +2757,7 @@ await check("editing affordances align with media inside symmetric scrollbar gut
   fixture.append(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "gutter affordance fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     doc.body.innerHTML = '<p style="height:100px">Before media</p><picture style="width:400px;height:220px"><img></picture><p style="height:1200px">After media</p>'
@@ -2500,7 +2834,7 @@ await check("empty Details retains summary height and padding in standalone docu
   fixture.append(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "empty Details fixture did not initialize")
     const doc = frame.contentDocument!, theme = doc.createElement("style")
     theme.setAttribute("data-ww-theme", "base")
@@ -3008,6 +3342,147 @@ for(let attempt = 0; !lifecycleFrame.contentWindow?.editor && attempt < 200; att
 assert(lifecycleFrame.contentWindow?.editor, "lifecycle fixture did not initialize")
 document.body.focus({preventScroll: true})
 
+await check("Canvas Details defaults to white in editing and saved HTML", async () => {
+  const frame = document.createElement("iframe"), saved = document.createElement("iframe")
+  frame.style.cssText = saved.style.cssText = "width:760px;height:520px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style>
+    <style>:where(.custom) { background-color: linen; }</style></head>
+    <body class="ww-canvas">
+    <details open style="left:205px;top:125px;width:232px;rotate:-20deg"><summary>Default</summary><p>Body</p></details>
+    <details class="custom" style="left:70px;top:300px;width:180px"><summary>Custom stylesheet</summary><p>Body</p></details>
+    <details style="left:430px;top:300px;width:180px;background-color:transparent"><summary>Transparent</summary><p>Body</p></details>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  nativeRootEditor.addAppendix(frame)
+  const view = frame.contentWindow!
+  const assertColors = (current: Window) => {
+    const [white, custom, transparent] = current.document.querySelectorAll("details")
+    assert(current.getComputedStyle(white).backgroundColor === "rgb(255, 255, 255)" && !white.style.backgroundColor,
+      "Canvas Details did not get white from the layout stylesheet")
+    assert(current.getComputedStyle(custom).backgroundColor === "rgb(250, 240, 230)", "the Canvas default overrode authored CSS")
+    assert(current.getComputedStyle(transparent).backgroundColor === "rgba(0, 0, 0, 0)", "the Canvas default overrode inline transparency")
+  }
+  try {
+    await loaded
+    assert(view.editor?.features.canvas.active, `Canvas background fixture did not initialize: ${view.editorError}`)
+    assertColors(view)
+    const savedLoaded = new Promise<void>(resolve => saved.addEventListener("load", () => resolve(), {once: true}))
+    saved.setAttribute("sandbox", "allow-same-origin")
+    saved.srcdoc = view.editor!.toHTML(false, false)
+    nativeRootEditor.addAppendix(saved)
+    await savedLoaded
+    assertColors(saved.contentWindow!)
+  }
+  finally { view.editor?.destroy(); frame.remove(); saved.remove() }
+})
+
+await check("rotated editing keeps the Details chevron clickable and stationary", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:760px;height:560px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}${canvasStyles}</style>
+    <body class="ww-canvas"><details style="left:240px;top:185px;width:220px">
+    <summary>Heading <span style="position:absolute;pointer-events:none;width:0;height:0"></span></summary>
+    <!-- keep --><p>A disclosure body with enough text to wrap and change the height.</p></details>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  nativeRootEditor.addAppendix(frame)
+  const view = frame.contentWindow as Window & typeof globalThis
+  try {
+    await loaded
+    assert(view.editor?.features.canvas.active, `Canvas disclosure fixture did not initialize: ${view.editorError}`)
+    const doc = view.document, details = doc.querySelector("details")!, summary = details.querySelector("summary")!
+    const probe = summary.querySelector("span")!
+    const children = [...details.childNodes]
+    for(const direction of ["ltr", "rtl"]) for(const angle of [0, 60, 90, 150, 180, 270, -45]) {
+      details.dir = direction
+      details.style.rotate = `${angle}deg`
+      await layoutFrame()
+      const icon = view.getComputedStyle(summary, "::after")
+      const summaryText = doc.createRange()
+      summaryText.selectNode(summary.firstChild!)
+      const text = summaryText.getBoundingClientRect()
+      const clickAt = (x: number, y: number, label: string) => {
+        const hit = doc.elementFromPoint(x, y)
+        assert(hit && summary.contains(hit), `${direction}/${angle}: ${label} hit ${hit?.localName} at (${x}, ${y})`)
+        const down = new view.PointerEvent("pointerdown", {clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true, composed: true})
+        hit!.dispatchEvent(down)
+        hit!.dispatchEvent(new view.MouseEvent("click", {clientX: x, clientY: y, detail: 1, bubbles: true, cancelable: true, composed: true}))
+        return down.defaultPrevented
+      }
+      clickAt(text.left + text.width / 2, text.top + text.height / 2, "title")
+      assert(!details.open, `${direction}/${angle}: clicking the title opened Details`)
+      const side = direction === "rtl" ? "left" : "right"
+      Object.assign(probe.style, {left: "", right: "", top: `calc(${icon.top} + ${icon.height} / 2)`})
+      probe.style.setProperty(side, `calc(${icon[side]} + ${icon.width} / 2)`)
+      const closed = summary.getBoundingClientRect()
+      const marker = probe.getBoundingClientRect()
+      assert(clickAt(marker.x, marker.y, "closed chevron") && details.open, `${direction}/${angle}: clicking the chevron did not open Details`)
+      const open = summary.getBoundingClientRect()
+      assert(Math.hypot(open.x - closed.x, open.y - closed.y) < 1, `${direction}/${angle}: opening shifted the summary`)
+      assert(clickAt(marker.x, marker.y, "open chevron") && !details.open, `${direction}/${angle}: clicking the same point did not close Details`)
+      assert(children.length === details.childNodes.length && children.every((node, index) => node === details.childNodes[index]),
+        "toggling edited the disclosure structure")
+    }
+  }
+  finally { view.editor?.destroy(); frame.remove() }
+})
+
+await check("rotated editing keeps insertion carets on Details and widget boundaries", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:760px;height:560px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}${canvasStyles}</style>
+    <body class="ww-canvas">
+    <details open style="left:155px;top:140px;width:180px;padding:12px"><summary>Heading</summary></details>
+    <rotated-gap-widget style="display:block;left:435px;top:210px;width:180px"></rotated-gap-widget>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  nativeRootEditor.addAppendix(frame)
+  const view = frame.contentWindow as Window & typeof globalThis
+  try {
+    await loaded
+    const editor = view.editor!, doc = view.document
+    assert(editor?.features.canvas.active, `Canvas insertion caret fixture did not initialize: ${view.editorError}`)
+    const details = doc.querySelector("details")!, widget = doc.querySelector<HTMLElement>("rotated-gap-widget")!
+    view.customElements.define("rotated-gap-widget", class extends view.HTMLElement {
+      constructor() {
+        super()
+        this.attachShadow({mode: "open"}).innerHTML = '<div style="padding:12px;border:2px solid"><slot></slot></div>'
+      }
+    })
+    editor.schema.extendWidgets([{tagName: widget.localName, editingConfig: {content: "p*"}}])
+    for(const container of [details, widget]) {
+      container.querySelector("p")?.remove()
+      const paragraph = doc.createElement("p")
+      paragraph.style.cssText = "position:relative;margin:0 0 14px;padding:0;border:0"
+      paragraph.innerHTML = 'First block <span style="position:absolute;left:0;bottom:-14px"></span>'
+      container.append(paragraph, Object.assign(doc.createElement("p"), {textContent: "Second block"}))
+      const probe = paragraph.querySelector("span")!
+      const selection = doc.getSelection()!
+      selection.setPosition(container, Array.from(container.childNodes).indexOf(paragraph) + 1)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      for(const angle of [60, 135, 270, 0]) {
+        container.style.rotate = `${angle}deg`
+        await layoutFrame()
+        const caret = editor.features.selection.gapCaret!, style = view.getComputedStyle(caret)
+        assert(!caret.hasAttribute("visibility"), `${container.localName}: gap caret is hidden`)
+        const actual = caret.getBoundingClientRect(), expected = probe.getBoundingClientRect()
+        assert(Math.hypot(actual.x - expected.x, actual.y - expected.y) < 1.5,
+          `${container.localName}/${angle}: caret (${actual.x}, ${actual.y}) misses boundary (${expected.x}, ${expected.y})`)
+        const matrix = new view.DOMMatrix(style.transform === "none" ? undefined : style.transform)
+        assert(Math.abs(Math.atan2(matrix.b, matrix.a) - (angle === 270 ? -90 : angle) * Math.PI / 180) < .01,
+          `${container.localName}/${angle}: caret does not follow the flow angle`)
+      }
+      container.style.rotate = "60deg"
+      await layoutFrame()
+      const caret = editor.features.selection.gapCaret!
+      selection.setPosition(paragraph.firstChild, 2)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      assert(!caret.style.getPropertyValue("--gap-caret-transform"), "leaving the gap retained its rotation")
+    }
+  }
+  finally { view.editor?.destroy(); frame.remove() }
+})
+
 await check("widget-owned marks work through the ribbon and built-in font picker", async () => {
   const {AppRibbon} = await import("../src/components/ribbon")
   const ribbon = new AppRibbon()
@@ -3223,7 +3698,7 @@ await check("widget-created hints retain their caret and inherit popup text colo
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "hint fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const widgets = [
@@ -3484,7 +3959,7 @@ await check("popup content drags stay inside the bubble", async () => {
   nativeRootEditor.addAppendix(frame)
   const view = frame.contentWindow as Window & {editor?: DOMEditor, PointerEvent: typeof PointerEvent, MouseEvent: typeof MouseEvent}
   try {
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "popup fixture did not initialize")
     const doc = frame.contentDocument!, selection = view.getSelection()!, editor = view.editor!
     doc.body.innerHTML = '<p>Before <span class="ww-popup"><button popovertarget="note">toggle</button></span> after</p><div class="ww-popup-content" id="note" role="dialog" popover="auto"><p>First line of popup content</p><p>Second line of popup content</p></div><p>Later</p>'
@@ -3537,7 +4012,7 @@ await check("popup table and Details content clicks keep the bubble open", async
     nativeRootEditor.addAppendix(frame)
     const view = frame.contentWindow as Window & {editor?: DOMEditor, PointerEvent: typeof PointerEvent, MouseEvent: typeof MouseEvent}
     try {
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor, "popup container fixture did not initialize")
       const doc = frame.contentDocument!, selection = view.getSelection()!, editor = view.editor!
       doc.body.innerHTML = html
@@ -3585,7 +4060,7 @@ await check("popup table trailing gap accepts Enter", async () => {
   nativeRootEditor.addAppendix(frame)
   const view = frame.contentWindow as Window & {editor?: DOMEditor, KeyboardEvent: typeof KeyboardEvent}
   try {
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "popup table gap fixture did not initialize")
     const doc = frame.contentDocument!, selection = view.getSelection()!, editor = view.editor!
     doc.body.innerHTML = '<table><tbody><tr><td><p><span class="ww-popup"><button popovertarget="note">Toggle</button></span></p><div class="ww-popup-content" id="note" role="dialog" popover="auto"><p>Last</p></div></td><td><p>Other</p></td></tr></tbody></table>'
@@ -3616,7 +4091,7 @@ await check("popup toggle text selection contrasts with its button", async () =>
   nativeRootEditor.addAppendix(frame)
   const view = frame.contentWindow as Window & {editor?: DOMEditor}
   try {
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "popup selection fixture did not initialize")
     const doc = frame.contentDocument!, selection = view.getSelection()!, editor = view.editor!
     doc.body.innerHTML = '<p>Before <span class="ww-popup"><button popovertarget="note">Blue <strong>toggle</strong> text</button></span> after</p><div class="ww-popup-content" id="note" role="dialog" popover="auto"><p>Content</p></div>'
@@ -3640,7 +4115,7 @@ await check("popup parts receive scoped styles without changing their layout", a
   nativeRootEditor.addAppendix(frame)
   const view = frame.contentWindow as Window & {editor?: DOMEditor}
   try {
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "popup style fixture did not initialize")
     const doc = frame.contentDocument!, selection = view.getSelection()!, editor = view.editor!
     doc.body.innerHTML = '<table><tbody><tr><td><p><span class="ww-popup"><button popovertarget="note">Toggle</button></span></p><div class="ww-popup-content" id="note" role="dialog" popover="auto"><p>Bubble text</p></div></td></tr></tbody></table>'
@@ -3679,7 +4154,7 @@ await check("popup media remains rendered while editing locks block interaction"
   nativeRootEditor.addAppendix(frame)
   const view = frame.contentWindow as Window & {editor?: DOMEditor}
   try {
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "popup media fixture did not initialize")
     const doc = frame.contentDocument!, editor = view.editor!, selection = view.getSelection()!
     doc.body.innerHTML = '<p><span class="ww-popup"><button popovertarget="note">Toggle</button></span></p><div class="ww-popup-content" id="note" role="dialog" popover="auto"><p>Recorded audio</p><h2>Heading</h2><audio controls></audio></div><p id="outside">Outside</p>'
@@ -3721,7 +4196,7 @@ await check("popup content gaps support backward joins", async () => {
   nativeRootEditor.addAppendix(frame)
   const view = frame.contentWindow as Window & {editor?: DOMEditor, PointerEvent: typeof PointerEvent, KeyboardEvent: typeof KeyboardEvent}
   try {
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "popup gap fixture did not initialize")
     const doc = frame.contentDocument!, selection = view.getSelection()!, editor = view.editor!
     doc.body.innerHTML = '<p><span class="ww-popup"><button popovertarget="note">Toggle</button></span></p><div class="ww-popup-content" id="note" role="dialog" popover="auto"><p style="margin-bottom:24px">First</p><p>Second</p></div>'
@@ -3800,7 +4275,7 @@ await check("leaving a gap restores the native text caret", async () => {
   nativeRootEditor.addAppendix(frame)
   const view = frame.contentWindow!
   try {
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "gap-to-text fixture did not initialize")
     const doc = frame.contentDocument!, selection = doc.getSelection()!, feature = view.editor!.features.selection
     doc.body.innerHTML = "<p>Text caret</p>"
@@ -3834,7 +4309,7 @@ await check("gap carets track their authored boundary", async () => {
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "gap fixture did not initialize")
     const doc = frame.contentDocument!, selection = doc.getSelection()!, feature = view.editor!.features.selection
     const emptyStyle = doc.createElement("style")
@@ -4079,6 +4554,68 @@ await check("cropped images fit styled frames in editing and export", async () =
   }
 })
 
+await check("resized pictures fit their selection after an uneven crop", async () => {
+  const src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><rect width="200" height="120" fill="skyblue"/><circle cx="100" cy="60" r="40" fill="navy"/></svg>')}`
+  for(const mode of ["slides", "canvas", "document", "board"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:900px;height:680px"
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style></head><body><p></p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+    nativeRootEditor.addAppendix(frame)
+    try {
+      await loaded
+      const view = frame.contentWindow! as Window & typeof globalThis
+      await waitForFixtureEditor(view)
+      const editor = view.editor!, doc = frame.contentDocument!
+      assert(editor, `${mode}: crop fixture did not initialize: ${view.editorError}`)
+      if(mode !== "document") assert(editor.setDocumentLayout(mode, "document"), `${mode}: layout did not convert`)
+      if(mode === "canvas") editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "actual-size"})
+      if(mode === "board" && !doc.querySelector(".ww-board-card")) editor.features.board.actions.addBoardCard({type: "addBoardCard"})
+
+      const picture = doc.createElement("picture"), image = doc.createElement("img")
+      image.src = src
+      image.style.cssText = "width:200px;height:120px"
+      picture.style.width = "200px"
+      if(mode === "slides" || mode === "canvas") {
+        picture.style.left = "280px"
+        picture.style.top = "80px"
+      }
+      picture.append(image)
+      const parent = mode === "slides" ? doc.querySelector(".ww-slide") : mode === "board" ? doc.querySelector(".ww-board-card") : doc.body
+      assert(parent, `${mode}: missing layout container`)
+      parent!.append(picture)
+      await image.decode()
+      doc.body.focus({preventScroll: true})
+      editor.features.selection.captureElement(picture)
+      await layoutFrame()
+
+      const transform = editor.features.transformation
+      const drag = (selector: string, dx: number, dy: number) => {
+        const handle = transform.overlay.querySelector<HTMLElement>(selector)!
+        assert(handle?.getClientRects().length, `${mode}: handle is missing: ${selector}`)
+        const {left, top, width, height} = handle.getBoundingClientRect()
+        const x = left + width / 2, y = top + height / 2
+        handle.dispatchEvent(new view.MouseEvent("pointerdown", {bubbles: true, composed: true, cancelable: true, buttons: 1, clientX: x, clientY: y}))
+        doc.dispatchEvent(new view.MouseEvent("pointermove", {bubbles: true, buttons: 1, clientX: x + dx, clientY: y + dy}))
+        doc.dispatchEvent(new view.MouseEvent("pointerup", {bubbles: true, clientX: x + dx, clientY: y + dy}))
+      }
+      drag('[data-resize-direction="down-right"][data-transform-mode="scale"]', 40, 40)
+      await layoutFrame()
+      assert(picture.style.aspectRatio, `${mode}: resize did not set a picture aspect ratio`)
+      const before = image.getBoundingClientRect()
+      drag('[data-crop-direction="down-right"]', -80, -20)
+      await layoutFrame()
+      const cropped = image.getBoundingClientRect(), outline = transform.overlay.getBoundingClientRect()
+      assert(image.style.getPropertyValue("object-view-box"), `${mode}: crop did not commit`)
+      assert(Math.abs(cropped.width - before.width + 80) < 1 && Math.abs(cropped.height - before.height + 20) < 1,
+        `${mode}: image did not retain the crop dimensions (${cropped.width} × ${cropped.height})`)
+      assert(Math.abs(outline.right - cropped.right) < 1 && Math.abs(outline.bottom - cropped.bottom) < 1,
+        `${mode}: outline ${outline.width} × ${outline.height} does not match image ${cropped.width} × ${cropped.height}`)
+    }
+    finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+  }
+})
+
 await check("video crop controls remain available after repeated crops", async () => {
   const video = document.createElement("video")
   video.controls = true
@@ -4218,7 +4755,7 @@ await check("whitespace beside a lone floated figure selects document start", as
   let frameEditor: DOMEditor | undefined
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `float-only editor did not initialize: ${view.editorError}`)
     frameEditor = view.editor!
     const doc = frame.contentDocument!
@@ -4286,7 +4823,7 @@ await check("text containers resize horizontally and fit their content", async (
       frame.srcdoc = '<!doctype html><body><p>Text</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
       await loaded
       const view = frame.contentWindow! as Window & typeof globalThis
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor && !view.editorError, "text resizing fixture did not initialize")
       const editor = view.editor!, doc = frame.contentDocument!, theme = doc.createElement("style")
       theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)
@@ -4360,7 +4897,7 @@ await check("canvas and slide text exposes eight functional resize handles", asy
       frame.srcdoc = '<!doctype html><body><p>Text</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
       await loaded
       const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor && !view.editorError, "eight-handle fixture did not initialize")
       const editor = view.editor!, theme = doc.createElement("style")
       theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)
@@ -4430,7 +4967,7 @@ await check("canvas image resizing keeps caption text at its original size", asy
       <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
     await loaded
     const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "caption resize fixture did not initialize")
     const editor = view.editor!, feature = editor.features.transformation
     editor.features.head.ensureCaptionEnumeration()
@@ -4477,7 +5014,7 @@ await check("canvas image resizing keeps crop handles hidden on empty media", as
       <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
     await loaded
     const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "empty media fixture did not initialize")
     const editor = view.editor!, feature = editor.features.transformation
     editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "actual-size"})
@@ -4510,7 +5047,7 @@ await check("block formulas expose block controls and resize horizontally", asyn
     frame.srcdoc = '<!doctype html><body><p>Before</p><math display="block"><!--keep--><mfrac><mi>x</mi><mn>2</mn></mfrac></math><p>After</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
     await loaded
     const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "formula fixture did not initialize")
     const editor = view.editor!, theme = doc.createElement("style")
     theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)
@@ -4585,7 +5122,7 @@ await check("images stretch independently of their intrinsic aspect ratio", asyn
       frame.srcdoc = '<!doctype html><body><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
       await loaded
       const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor && !view.editorError, "image resize fixture did not initialize")
       const editor = view.editor!, theme = doc.createElement("style")
       theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)
@@ -4671,7 +5208,7 @@ await check("iframes default to 16:9 and resize vertically in document flow", as
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "iframe resize fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const theme = doc.createElement("style")
@@ -4915,6 +5452,57 @@ await check("tiny images open media inputs in a speech bubble", async () => {
   finally { placeholder.hide(); picture.remove() }
 })
 
+await check("compact media popups keep source buttons in one row", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:700px;height:340px;border:0"
+  frame.srcdoc = '<!doctype html><body><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  editor.addAppendix(frame)
+  const view = frame.contentWindow!
+  try {
+    await loaded
+    const frameEditor = view.editor
+    if(!frameEditor) throw new Error(view.editorError ?? "media popup fixture did not initialize")
+    const doc = frame.contentDocument!, placeholder = frameEditor.features.media.placeholder
+    const content = placeholder.root.querySelector<HTMLElement>(".content")!
+    const group = content.querySelector<HTMLElement>(".file-options")!
+    for(const [width, showLabels] of [[700, true], [320, false]] as const) {
+      frame.style.width = `${width}px`
+      for(const type of ["picture", "audio", "video", "iframe"]) {
+        const media = doc.createElement(type)
+        media.style.cssText = "display:block;width:120px;height:32px;min-width:0;min-height:0"
+        if(type === "picture") media.append(doc.createElement("img"))
+        if(type === "audio" || type === "video") media.setAttribute("controls", "")
+        doc.body.append(media)
+        try {
+          placeholder.showFor(media)
+          placeholder.focusUrl()
+          const context = `${type} popup at ${width}px`
+          assert(content.matches(":popover-open"), `${context} did not open for a ${media.offsetWidth}×${media.offsetHeight}px placeholder`)
+          const popup = content.getBoundingClientRect(), row = group.getBoundingClientRect()
+          const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>("button:not([hidden])"))
+          assert(buttons.length === (type === "iframe" ? 1 : 4), `${context} showed the wrong source options`)
+          assert(popup.left >= 0 && popup.right <= doc.documentElement.clientWidth, `${context} exceeded the viewport`)
+          assert(row.left >= popup.left && row.right <= popup.right, `${context} clipped the button group`)
+          for(const [index, button] of buttons.entries()) {
+            const box = button.getBoundingClientRect()
+            const label = button.querySelector<HTMLElement>(".label")!
+            assert(box.width >= 24 && box.height >= 24 && box.left >= row.left && box.right <= row.right,
+              `${context} clipped ${button.getAttribute("aria-label")}`)
+            assert(box.top === buttons[0].getBoundingClientRect().top, `${context} wrapped ${button.getAttribute("aria-label")}`)
+            assert((view.getComputedStyle(label).display !== "none") === (showLabels || type === "iframe"),
+              `${context} showed the wrong label layout`)
+            assert(button.getAttribute("aria-label") === label.textContent, `${context} lost a button name`)
+            if(index) assert(view.getComputedStyle(button).borderInlineStartWidth === "1px", `${context} lost a divider`)
+          }
+        }
+        finally { placeholder.hide(); media.remove() }
+      }
+    }
+  }
+  finally { view.editor?.destroy(); frame.remove() }
+})
+
 await check("empty caption numbering is visible as a grey editing placeholder", async () => {
   const previousLanguage = document.documentElement.getAttribute("lang")
   const previousStyle = document.head.querySelector("style[data-ww-caption-enumeration]")?.textContent
@@ -4966,6 +5554,36 @@ await check("empty caption numbering is visible as a grey editing placeholder", 
 await check("cut paragraphs retain a visible native caret position", () => checkParagraphCut(nativeRootEditor))
 await check("list markers survive native cut and paste", () => checkListClipboard(nativeRootEditor))
 
+await check("deleting an inline mark separator merges equivalent marks immediately", () => {
+  const paragraph = document.createElement("p")
+  const selection = document.getSelection()!
+  const history = nativeRootEditor.doc
+  const original = "<code>aaa</code> <code>bbb</code>"
+  const merged = "<code>aaabbb</code>"
+  document.body.append(paragraph)
+  try {
+    for(const key of ["Backspace", "Delete"]) {
+      paragraph.innerHTML = original
+      const first = paragraph.firstElementChild!, last = paragraph.lastElementChild!
+      selection.collapse((key === "Backspace" ? last : first).firstChild!, key === "Backspace" ? 0 : 3)
+      history.syncFromDOM()
+      history.stopCapturing()
+      paragraph.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}))
+      assert(paragraph.innerHTML === merged && paragraph.firstElementChild === first,
+        `${key}: equivalent wrappers remained after deleting the separator`)
+      assert(selection.anchorNode === first.firstChild && selection.anchorOffset === 3 && selection.isCollapsed,
+        `${key}: the caret moved away from the join`)
+      history.syncFromDOM()
+      history.undo()
+      assert(paragraph.innerHTML === original, `${key}: undo did not restore the separator and both wrappers`)
+      history.redo()
+      assert(paragraph.innerHTML === merged, `${key}: redo did not merge both wrappers`)
+      history.stopCapturing()
+    }
+  }
+  finally { paragraph.remove() }
+})
+
 await check("paragraph boundary deletion reverses Enter in Document and Board", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width:900px;height:600px"
@@ -4973,7 +5591,7 @@ await check("paragraph boundary deletion reverses Enter in Document and Board", 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "paragraph fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, selection = doc.getSelection()!
     for(const mode of ["document", "board"] as const) {
@@ -5018,7 +5636,7 @@ await check("triple clicks preserve native paragraph selections in Document and 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "paragraph selection fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, selection = doc.getSelection()!
     for(const mode of ["document", "board"] as const) {
@@ -5071,6 +5689,134 @@ await check("triple clicks preserve native paragraph selections in Document and 
           `${mode}: paragraph selection highlighted or captured the following image`)
       }
     }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
+await check("Board keeps native paragraph selections inside headings and cards", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:600px"
+  frame.srcdoc = `<!doctype html><body class="ww-board"><section class="ww-board-group">
+    <h2 id="group">Project <b>milestones</b></h2>
+    <section class="ww-board-column" style="width:185px">
+      <h2 id="column">An <em>intentionally long</em> column heading</h2>
+      <article class="ww-board-card"><p>First</p><p id="last">The <b>last</b> paragraph</p></article>
+      <article class="ww-board-card"><p>Another card</p></article>
+    </section>
+  </section><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board paragraph-selection fixture did not initialize: ${view.editorError ?? "timed out"}`)
+    const doc = frame.contentDocument!, selection = doc.getSelection()!
+    for(const id of ["group", "column", "last"]) {
+      const element = doc.getElementById(id)!, text = element.firstChild!
+      selection.collapse(text, 1)
+      selection.modify("move", "backward", "paragraphboundary")
+      selection.modify("extend", "forward", "paragraph")
+      assert(!element.contains(selection.focusNode), `${id}: native paragraph selection did not include its trailing break`)
+      await layoutFrame()
+      assert(selection.toString() === element.textContent && view.editor!.features.board.allowsSelection(),
+        `${id}: the full paragraph selection did not stay inside its Board scope`)
+      assert(element.contains(selection.anchorNode), `${id}: Board moved the selection anchor`)
+    }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
+await check("Board heading edits and card drops stay in scope", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:850px;height:420px"
+  frame.srcdoc = `<!doctype html><body class="ww-board">
+    <section class="ww-board-column" style="width:260px"><h2 id="board-title">Column <em>title</em></h2>
+      <article class="ww-board-card" id="board-source"><p>One</p><picture id="board-image"><img width="80" height="50" alt="Example"></picture></article>
+    </section>
+    <section class="ww-board-column" style="width:260px"><h2>Other column</h2>
+      <article class="ww-board-card" id="board-target"><p>Two</p></article>
+    </section>
+    <script type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow as Window & typeof globalThis
+    await waitForFixtureEditor(view)
+    const editor = view.editor!
+    assert(editor, `board editing fixture did not initialize: ${view.editorError}`)
+    const doc = frame.contentDocument!, selection = doc.getSelection()!
+    const title = doc.querySelector<HTMLHeadingElement>("#board-title")!
+    const card = doc.getElementById("board-source")!, target = doc.getElementById("board-target")!
+    const picture = doc.getElementById("board-image")!
+    const manipulation = editor.features.manipulation
+    selection.collapse(title.querySelector("em")!.firstChild!, 1)
+    await layoutFrame()
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    manipulation.actions.setStyle({type: "setStyle", topLevel: true, styles: {"text-align": "right", "text-transform": "uppercase", width: "300px"}})
+    assert(title.style.textAlign === "right" && title.style.textTransform === "uppercase", "the Board title did not receive text styles")
+    assert(title.parentElement!.style.getPropertyValue("width") === "300px" && view.getComputedStyle(card).textTransform === "none", "the Board card inherited title styles")
+    editor.doc.undo(); await layoutFrame()
+    assert(!title.style.textAlign && title.parentElement!.style.getPropertyValue("width") === "260px", "undo retained a Board title edit")
+    editor.doc.redo(); await layoutFrame()
+    assert(title.style.textAlign === "right" && title.parentElement!.style.getPropertyValue("width") === "300px", "redo lost a Board title edit")
+
+    editor.features.selection.selectElement(title)
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    assert(title.isConnected && !title.parentElement!.querySelector("svg"), "graphic insertion changed Board heading structure")
+    const clipboard = new view.DataTransfer()
+    clipboard.setData("text/html", "<p>First line</p><p>Second line</p>")
+    title.dispatchEvent(new view.ClipboardEvent("paste", {clipboardData: clipboard, bubbles: true, cancelable: true}))
+    assert(title.innerHTML === "First line<br>Second line" && card.parentElement === title.parentElement, "block paste escaped the Board heading")
+
+    for(const destination of [title, target]) {
+      editor.features.selection.selectElement(picture)
+      await layoutFrame()
+      const box = destination.getBoundingClientRect()
+      const data = new view.DataTransfer()
+      const event = (type: string) => new view.DragEvent(type, {dataTransfer: data, bubbles: true, cancelable: true,
+        clientX: box.left + box.width / 2, clientY: box.top + box.height / 2})
+      manipulation.startNodeDrag(event("dragstart"), picture)
+      destination.dispatchEvent(event("dragover"))
+      assert(hasPresentationState(doc.body, "drop-selection-active") === (destination === target), "wrong Board drop preview")
+      destination.dispatchEvent(event("drop"))
+      assert(picture.closest(".ww-board-card") === (destination === target ? target : card), "Board move used the wrong card")
+    }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
+await check("Board columns keep a responsive resize minimum and empty deletion focus", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "position:fixed;left:0;top:0;width:520px;height:420px;border:0"
+  frame.srcdoc = '<!doctype html><body><p>Board card</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow as Window & typeof globalThis
+    for(let attempt = 0; !view.editor && !view.editorError && attempt < 160; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert(view.editor, `board fixture did not initialize: ${view.editorError}`)
+    const editor = view.editor!, doc = frame.contentDocument!
+    assert(editor.features.board.convert("board"), "could not convert fixture to Board")
+    await layoutFrame()
+    const column = doc.querySelector<HTMLElement>(".ww-board-column")!
+    column.style.width = "34px"
+    await layoutFrame()
+    const minimum = Number.parseFloat(doc.defaultView!.getComputedStyle(column).minWidth)
+    assert(minimum >= 159 && column.getBoundingClientRect().width >= 159,
+      `column resized below its responsive editor minimum (${minimum}px computed, ${column.getBoundingClientRect().width}px rendered)`)
+    const cardButton = editor.appendix.querySelector<HTMLButtonElement>("[part~=board-add-card]")!
+    assert(doc.defaultView!.getComputedStyle(cardButton).whiteSpace === "normal", "localized Board action labels cannot wrap")
+    const bounds = column.getBoundingClientRect(), buttonBounds = cardButton.getBoundingClientRect()
+    assert(buttonBounds.left >= bounds.left && buttonBounds.right <= bounds.right && cardButton.scrollWidth <= cardButton.clientWidth,
+      "the Add card control overflowed the minimum-width column")
+    assert(editor.features.board.removeColumn(column), "could not remove the last column")
+    await layoutFrame()
+    const addColumn = editor.appendix.querySelector<HTMLButtonElement>("[part~=board-add-column]")!
+    assert(doc.getSelection()?.rangeCount === 0, "deleting the last column left a body selection")
+    assert(editor.appendix.activeElement === addColumn, "deleting the last column did not focus Add column")
+    addColumn.blur()
+    doc.getSelection()?.collapse(doc.body, 0)
+    editor.features.selection.processSelection(false, {scrollIntoView: false})
+    assert(doc.getSelection()?.rangeCount === 0, "an empty Board regained a body caret")
+    addColumn.click()
+    assert(editor.features.board.columns().length === 1, "the focused control could not add a column")
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 })
@@ -5132,13 +5878,13 @@ await check("attribution is limited to top-level elements and follows nesting", 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "top-level attribution fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const data = {name: "Ada", year: "2026", license: "MIT", contact: "mailto:ada@example.com"}
     for(const existing of [false, true]) {
-      doc.body.innerHTML = '<section><p>Nested element</p></section><p style="min-height:160px">Licensed element</p>'
-      const top = doc.querySelector("section")!, nested = top.firstElementChild!, source = doc.body.lastElementChild!
+      doc.body.innerHTML = '<figure><p>Nested element</p></figure><p style="min-height:160px">Licensed element</p>'
+      const top = doc.querySelector("figure")!, nested = top.firstElementChild!, source = doc.body.lastElementChild!
       for(const [key, value] of Object.entries(data)) source.setAttribute(attributionAttributes[key as keyof typeof data], value)
       if(existing) top.setAttribute(attributionAttributes.license, "CC0-1.0")
       editor.doc.syncFromDOM()
@@ -5157,7 +5903,7 @@ await check("attribution is limited to top-level elements and follows nesting", 
       if(!existing) {
         const add = editor.appendix.querySelector<HTMLButtonElement>(".copyright")!
         assert(add.parentElement === editor.features.transformation.overlay && !add.hidden,
-          "top-level section has no attribution affordance in its transform frame")
+          "top-level figure has no attribution affordance in its transform frame")
         add.click()
         assert(!ui.querySelector<HTMLElement>(".popup")!.hidden, "top-level section cannot open attribution")
         ui.querySelector<HTMLButtonElement>(".close")!.click()
@@ -5174,7 +5920,7 @@ await check("attribution is limited to top-level elements and follows nesting", 
       editor.doc.undo()
       assert(doc.body.lastElementChild!.getAttribute(attributionAttributes.license) === "MIT", "undo did not restore the attribution to its original element")
       editor.doc.redo()
-      assert(doc.querySelector("section")!.getAttribute(attributionAttributes.license) === (existing ? "CC0-1.0" : "MIT"), "redo lost the top-level attribution")
+      assert(doc.querySelector("figure")!.getAttribute(attributionAttributes.license) === (existing ? "CC0-1.0" : "MIT"), "redo lost the top-level attribution")
     }
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
@@ -5190,7 +5936,7 @@ await check("toolbox attribution opens for multiple elements and deletes metadat
   nativeRootEditor.addAppendix(toolbox)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "toolbox attribution fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, elements = Array.from(doc.querySelectorAll("p"))
     doc.getSelection()!.setBaseAndExtent(elements[0].firstChild!, 0, elements[1].firstChild!, 6)
@@ -5338,7 +6084,7 @@ await check("block splitting retains attribution only on the original part", asy
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "split fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, section = doc.body
     const select = (element: Element, offset: number) => doc.getSelection()!.setPosition(element.firstChild!, offset)
@@ -5577,9 +6323,54 @@ await check("whole formulas receive one blue selection layer", async () => {
   finally { paragraph.remove(); editor.features.selection.processSelection(undefined, {scrollIntoView: false}); editor.features.math.refresh() }
 })
 
+const withFormulaFrame = async (run: (view: Window & typeof globalThis, editor: DOMEditor, paragraph: HTMLParagraphElement) => Promise<void>) => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:640px;height:240px"
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  frame.srcdoc = '<!doctype html><p></p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>'
+  nativeRootEditor.addAppendix(frame)
+  try {
+    await loaded
+    const view = frame.contentWindow as Window & typeof globalThis
+    await waitForFixtureEditor(view)
+    if(!view.editor) throw new Error(`formula fixture did not initialize: ${view.editorError ?? "timed out"}`)
+    view.focus()
+    view.document.body.focus({preventScroll: true})
+    await run(view, view.editor, view.document.querySelector("p")!)
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+}
+
+await check("clicking an empty formula fills its existing row", () =>
+  withFormulaFrame(async (view, editor, paragraph) => {
+    const doc = view.document
+    for(const display of ["inline", "block"]) {
+      paragraph.innerHTML = `before <math display="${display}"><mrow></mrow></math> after`
+      const math = paragraph.querySelector("math")!
+      const row = math.firstElementChild!
+      // Exercise the same re-click that can replace the initial caret in a new formula.
+      doc.getSelection()!.collapse(row, 0)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      editor.features.math.refresh()
+      math.scrollIntoView({block: "center", behavior: "instant"})
+      await layoutFrame()
+      const bounds = math.getBoundingClientRect()
+      const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2
+      const target = doc.elementFromPoint(x, y)
+      assert(target && math.contains(target), "the middle of the formula could not be clicked")
+      target!.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, pointerId: 8, clientX: x, clientY: y}))
+      doc.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true, pointerId: 8}))
+      assert(doc.getSelection()!.focusNode === row, "the click put the caret beside the empty row")
+      doc.body.dispatchEvent(new view.KeyboardEvent("keydown", {key: "x", bubbles: true, cancelable: true}))
+      await layoutFrame()
+      assert(math.children.length === 1 && row.querySelector("mi")?.textContent === "x", "typing left the existing row empty")
+      assert(!presentationStateElements(math, "math-slot").length, "an empty slot lingered after typing")
+    }
+  }))
+
 await check("empty formula carets fit their space and blink across presentation refreshes", async () => {
   const paragraph = document.createElement("p")
-  fixture.append(paragraph)
+  document.body.append(paragraph)
   try {
     for(const display of ["inline", "block"]) for(const direction of ["ltr", "rtl"]) for(const content of ["", "<mrow></mrow>", "<mrow><mrow></mrow></mrow>", "<mstyle><mrow></mrow></mstyle>", "<mtext></mtext>", "<mfrac><mrow></mrow><mi>a</mi></mfrac>"]) {
       if(display === "inline" && content === "<mtext></mtext>") continue // Inline text tokens use the native text caret.
@@ -5702,7 +6493,7 @@ await check("empty roots keep their baseline and one caret across focus and form
 
 await check("structural formula carets match inserted text without duplicate capture carets", async () => {
   const paragraph = document.createElement("p")
-  fixture.append(paragraph)
+  document.body.append(paragraph)
   try {
     for(const display of ["inline", "block"]) for(const direction of ["ltr", "rtl"]) {
       for(const offset of [0, 1]) for(const content of [
@@ -5777,16 +6568,97 @@ await check("structural formula carets match inserted text without duplicate cap
   finally { paragraph.remove(); editor.features.math.refresh() }
 })
 
+await check("native text popups track canvas and slide zoom", async () => {
+  const {previewFrameHTML} = await import("../src/frame-document")
+  for(const mode of ["canvas", "slides"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:1000px;height:680px;max-width:none;border:0"
+    const content = `<p style="position:absolute;left:${mode === "slides" ? 560 : 120}px;top:125px"><span class="ww-popup"><button type="button" popovertarget="zoom-popup" style="anchor-name:--zoom-popup">Open popup</button></span></p>`
+    const popup = '<div id="zoom-popup" class="ww-popup-content" popover="auto" style="position-anchor:--zoom-popup"><p>Popup body text</p></div>'
+    const source = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-${mode}">`
+    const slide = (children: string) => `<div class="ww-slides-viewport"><section class="ww-slide" id="slide">${children}</section></div>`
+    const load = async (html: string) => {
+      const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+      frame.srcdoc = html
+      await loaded
+      await layoutFrame()
+    }
+    const measure = (stage: string) => {
+      const doc = frame.contentDocument!
+      const trigger = doc.querySelector<HTMLButtonElement>('[popovertarget="zoom-popup"]')!.getBoundingClientRect()
+      const target = doc.getElementById("zoom-popup")!
+      const rect = target.getBoundingClientRect()
+      assert(target.matches(":popover-open"), `${mode}: popup closed during zoom`)
+      assert(rect.left >= 0 && rect.top >= 0 && rect.right <= frame.clientWidth && rect.bottom <= frame.clientHeight,
+        `${mode}: popup outside the frame: ${JSON.stringify(rect)}`)
+      assert(Math.abs(rect.top - trigger.bottom) <= 5 || Math.abs(rect.bottom - trigger.top) <= 5,
+        `${mode} ${stage}: popup detached from its trigger: ${JSON.stringify({rect, trigger})}`)
+      return {width: rect.width, height: rect.height, triggerWidth: trigger.width}
+    }
+    const assertScale = (base: ReturnType<typeof measure>, current: ReturnType<typeof measure>, zoom: number) => {
+      for(const dimension of ["width", "height", "triggerWidth"] as const) {
+        assert(Math.abs(current[dimension] - base[dimension] * zoom) < 3,
+          `${mode}: ${dimension} changed from ${base[dimension]} to ${current[dimension]} at ${zoom}× zoom`)
+      }
+    }
+    nativeRootEditor.addAppendix(frame)
+    try {
+      await load(source + (mode === "slides" ? slide(content + popup) : content + popup)
+        + '<script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>')
+      const editor = frame.contentWindow!.editor!
+      assert(editor, `${mode}: missing editor`)
+      const navigate = (operation: "actual-size" | "zoom-in" | "zoom-out") => mode === "canvas"
+        ? editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation})
+        : editor.features.slides.actions.navigateSlides({type: "navigateSlides", operation})
+      navigate("actual-size")
+      await layoutFrame()
+      const doc = frame.contentDocument!
+      const target = doc.getElementById("zoom-popup")!
+      target.showPopover()
+      await layoutFrame()
+      const baseline = measure("actual size")
+      navigate("zoom-out")
+      navigate("zoom-out")
+      await layoutFrame()
+      assertScale(baseline, measure("zoomed out"), 1 / 1.2 ** 2)
+      navigate("actual-size")
+      navigate("zoom-in")
+      await layoutFrame()
+      assertScale(baseline, measure("zoomed in"), 1.2)
+      editor.destroy()
+      frame.contentWindow!.editor = undefined
+
+      // Exercise the real preview runtime. Imported slide popovers can live
+      // outside the slide that contains their trigger.
+      const parsed = new DOMParser().parseFromString(source + (mode === "slides" ? slide(content) + popup : content + popup), "text/html")
+      await load(previewFrameHTML(parsed, {bridgeNonce: "popup-zoom-check", hostOrigin: location.origin, frameOrigin: location.origin,
+        entryURL: new URL("../src/preview-entry.ts", import.meta.url).href, packages: [], importMap: null, executeScripts: true}))
+      const preview = frame.contentDocument!
+      const controls = preview.body.shadowRoot
+      const previewTrigger = preview.querySelector<HTMLButtonElement>('[popovertarget="zoom-popup"]')!
+      previewTrigger.click()
+      await layoutFrame()
+      const previewBaseline = measure("initial preview")
+      if(mode === "canvas") controls!.querySelector<HTMLButtonElement>('button[name="zoom-out"]')!.click()
+      else frame.style.width = "800px"
+      await layoutFrame()
+      assertScale(previewBaseline, measure("zoomed preview"), mode === "canvas" ? 1 / 1.2 : 800 / 1000)
+    }
+    finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+  }
+})
+
 await check("formula carets follow canvas and slide zoom", async () => {
   for(const mode of ["canvas", "slides"]) {
     const frame = document.createElement("iframe")
     frame.style.cssText = "width:1100px;max-width:none;height:800px"
     const content = `<p style="position:absolute;left:${mode === "slides" ? 500 : 120}px;top:100px;width:400px;font-size:32px"></p>`
     frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style></head><body class="ww-${mode}">${mode === "slides" ? `<div class="ww-slides-viewport"><section class="ww-slide" id="slide">${content}</section></div>` : content}<script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow!
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await loaded
       assert(view.editor, `${mode}: fixture did not initialize`)
       const editor = view.editor!, doc = frame.contentDocument!, paragraph = doc.querySelector("p")!
       await layoutFrame()
@@ -5854,6 +6726,164 @@ await check("formula carets follow canvas and slide zoom", async () => {
       assert(!editor.toHTML(true).includes("math-caret") && !editor.doc.body.toString().includes("◆"), `${mode}: measurement artifacts leaked`)
     }
     finally {frame.contentWindow?.editor?.destroy(); frame.remove()}
+  }
+})
+
+await check("rotated MathML carets stay on formula positions in Canvas and Slides", async () => {
+  for(const mode of ["canvas", "slides"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:1080px;height:780px;max-width:none;border:0"
+    const fixture = '<p>Formula fixture</p>'
+    const body = mode === "slides" ? `<div class="ww-slides-viewport"><section class="ww-slide">${fixture}</section></div>` : fixture
+    frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-${mode}">${body}
+      <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    nativeRootEditor.addAppendix(frame)
+    const view = frame.contentWindow as Window & typeof globalThis
+    try {
+      await loaded
+      const doc = view.document, editor = view.editor!, container = mode === "canvas" ? doc.body : doc.querySelector(".ww-slide")!
+      assert(editor, `${mode}: MathML rotation fixture did not initialize: ${view.editorError}`)
+      const selection = doc.getSelection()!, feature = editor.features.math
+      const activate = (node: Node, offset: number) => {
+        selection.setPosition(node, offset)
+        editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+        feature.refresh()
+      }
+      const center = (rect: DOMRect) => ({x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2})
+      const position = (element: Element) => center(element.getBoundingClientRect())
+      const near = (a: {x: number, y: number}, b: {x: number, y: number}, label: string) => {
+        assert(Math.hypot(a.x - b.x, a.y - b.y) < 2, `${label}: (${a.x}, ${a.y}) vs (${b.x}, ${b.y})`)
+      }
+      const part = (name: string) => editor.appendix.querySelector<HTMLElement>(`[part~="${name}"]`)
+      const angleOf = (caret: HTMLElement) => {
+        const transform = view.getComputedStyle(caret).transform
+        const parentTransform = caret.parentElement ? view.getComputedStyle(caret.parentElement).transform : "none"
+        const own = new view.DOMMatrix(transform === "none" ? undefined : transform)
+        const parent = new view.DOMMatrix(parentTransform === "none" ? undefined : parentTransform)
+        const matrix = parent.multiply(own)
+        return Math.atan2(matrix.b, matrix.a) * 180 / Math.PI
+      }
+      const visibleCaret = () => part("math-caret") ?? part("selection-caret-text")
+      const content = "<mrow><mfrac><mi>abc</mi><mrow></mrow></mfrac><msup><mi>x</mi><mn>2</mn></msup><mtext>note</mtext><mrow><mo>(</mo><mrow></mrow><mo>)</mo></mrow><mi>z</mi></mrow>"
+      for(const display of ["inline", "block"] as const) for(const direction of ["ltr", "rtl"] as const) {
+        const html = `<math display="${display}" dir="${direction}">${content}</math>`
+        container.innerHTML = display === "inline" ? `<p><span>Before</span>${html}<span>After</span></p>` : `<p>${html}</p>`
+        const formula = container.querySelector("math")!, item = container.firstElementChild as HTMLElement
+        item.style.cssText = "left:375px;top:230px;width:340px;font-size:30px"
+        const row = formula.firstElementChild!, token = formula.querySelector("mfrac mi")!.firstChild!
+        const slot = formula.querySelector("mfrac > mrow")!, text = formula.querySelector("mtext")!.firstChild!
+        const fenced = formula.querySelector("mrow > mrow > mrow")!
+        const points: [Node, number, string][] = [
+          [formula, 0, "inner start"], [formula, formula.childNodes.length, "inner end"],
+          [row, 1, "after fraction"], [row, 2, "after script"], [slot, 0, "empty argument"],
+          [token, 0, "token start"], [token, 1, "token middle"], [token, token.textContent!.length, "token end"],
+          [text, 2, "text token middle"], [fenced, 0, "empty fenced argument"],
+        ]
+        if(display === "inline") points.push([item, 1, "outside before"], [item, 2, "outside after"])
+        await layoutFrame()
+        for(const [node, offset, label] of points) {
+          item.style.rotate = "none"
+          activate(node, offset)
+          const reference = doc.createRange()
+          reference.setStart(node, offset)
+          reference.collapse(true)
+          const baseline = visibleCaret()?.getBoundingClientRect() ?? reference.getBoundingClientRect()
+          const origin = position(item), stop = center(baseline)
+          const authored = formula.innerHTML
+          for(const angle of [-35, 45, 90, 150]) {
+            item.style.rotate = `${angle}deg`
+            feature.refresh()
+            const caret = visibleCaret()
+            const context = `${mode}/${display}/${direction}/${label}/${angle}`
+            assert(caret && Math.abs(angleOf(caret) - angle) < 1, `${context}: caret did not rotate`)
+            const actualOrigin = position(item), delta = new view.DOMMatrix().rotate(angle)
+              .transformPoint({x: stop.x - origin.x, y: stop.y - origin.y})
+            near(center(caret!.getBoundingClientRect()), {x: actualOrigin.x + delta.x, y: actualOrigin.y + delta.y}, context)
+            assert((Boolean(part("math-caret")) ? 1 : 0) + (Boolean(part("selection-caret-text")) ? 1 : 0) === 1,
+              `${context}: duplicate caret`)
+            assert(formula.innerHTML === authored, `${context}: measuring changed the formula`)
+          }
+        }
+        if(display === "block") for(const [offset, label] of [[0, "before"], [1, "after"]] as const) {
+          activate(item, offset)
+          const gap = part("gap-caret")!
+          assert(gap && Math.abs(angleOf(gap) - 150) < 1, `${mode}/${label}: block gap did not rotate`)
+        }
+        if(display === "inline") {
+          item.style.rotate = "none"
+          const origin = position(item), bounds = formula.getBoundingClientRect()
+          item.style.rotate = "90deg"
+          const rotated = position(item)
+          for(const [x, offset] of [[bounds.left + .75, direction === "rtl" ? 2 : 1],
+            [bounds.right - .75, direction === "rtl" ? 1 : 2]]) {
+            const point = new view.DOMMatrix().rotate(90).transformPoint({x: x - origin.x, y: center(bounds).y - origin.y})
+            formula.dispatchEvent(new view.PointerEvent("pointerdown", {
+              bubbles: true, cancelable: true, clientX: rotated.x + point.x, clientY: rotated.y + point.y,
+            }))
+            formula.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true}))
+            assert(selection.focusNode === item && selection.focusOffset === offset, `${mode}/${direction}: wrong rotated inline edge`)
+          }
+        }
+      }
+      container.innerHTML = '<p style="left:375px;top:230px;width:340px;font-size:30px;rotate:-35deg"><math display="block"><mrow></mrow></math></p>'
+      const empty = container.querySelector("math")!
+      const {x, y} = position(empty)
+      empty.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: x, clientY: y}))
+      empty.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true}))
+      assert(empty.contains(selection.focusNode) && selection.focusOffset === 0, `${mode}: rotated empty formula was not hit`)
+      const caret = part("math-caret")!
+      assert(caret && Math.abs(angleOf(caret) + 35) < 1, `${mode}: empty-block caret did not rotate`)
+      near(center(caret.getBoundingClientRect()), position(empty), `${mode}: empty-block caret center`)
+      empty.dispatchEvent(new view.WheelEvent("wheel", {bubbles: true, cancelable: true, ctrlKey: true, deltaY: 210, clientX: x, clientY: y}))
+      await layoutFrame()
+      near(center(caret.getBoundingClientRect()), position(empty), `${mode}: rotated empty caret after zoom`)
+      activate(container, 1)
+      assert(!part("math-caret") && !hasPresentationState(doc.body, "math-structural-caret"), `${mode}: leaving the formula retained its caret`)
+    }
+    finally { view.editor?.destroy(); frame.remove() }
+  }
+})
+
+await check("rotated MathML block and inline conversion keeps the layout item aligned", async () => {
+  for(const mode of ["canvas", "slides"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:1020px;height:750px;max-width:none"
+    const formula = '<p style="position:absolute;left:300px;top:210px;width:230px"><math display="block" style="rotate:32deg;transform-origin:20px 10px;font-size:30px"><mrow><mi>x</mi><!--keep--></mrow></math></p>'
+    frame.srcdoc = `<!doctype html><body class="ww-${mode}">${mode === "slides" ? `<div class="ww-slides-viewport"><section class="ww-slide">${formula}</section></div>` : formula}
+      <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    nativeRootEditor.addAppendix(frame)
+    const view = frame.contentWindow!
+    try {
+      await loaded
+      const editor = view.editor!, doc = frame.contentDocument!
+      assert(editor, `${mode}: formula conversion fixture did not initialize: ${view.editorError}`)
+      const math = doc.querySelector("math")!, item = math.parentElement!, parent = item.parentElement!, token = math.querySelector("mi")!.firstChild!
+      const feature = editor.features.math, transform = editor.features.transformation
+      const selection = doc.getSelection()!
+      selection.setPosition(token, 1)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      assert(feature.execute("display:inline"), `${mode}: inline conversion failed`)
+      await layoutFrame()
+      const paragraph = math.parentElement!
+      assert(paragraph === item && paragraph.localName === "p" && paragraph.parentElement === parent && transform.target === paragraph,
+        `${mode}: the paragraph did not remain the selectable layout item`)
+      const matrix = transform.boxGeometry(paragraph).matrix
+      assert(Math.abs(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI - 32) < 1, `${mode}: inline layout frame lost rotation`)
+      assert(paragraph.style.left === "300px" && paragraph.style.top === "210px" && paragraph.style.width === "230px",
+        `${mode}: inline layout item lost its placement (${paragraph.style.cssText}, ${math.style.cssText})`)
+      assert(math.style.rotate === "" && math.style.fontSize === "30px" && selection.anchorNode === token && selection.anchorOffset === 1,
+        `${mode}: conversion changed formula formatting, applied double rotation or lost the selection`)
+      assert(feature.execute("display:block"), `${mode}: block conversion failed`)
+      await layoutFrame()
+      assert(math.parentElement === paragraph && paragraph.parentElement === parent && transform.target === paragraph
+        && paragraph.style.rotate === "32deg" && paragraph.style.left === "300px"
+        && paragraph.style.transformOrigin === "20px 10px", `${mode}: block conversion lost the original layout`)
+      assert(math.innerHTML.includes("<!--keep-->") && selection.anchorNode === token && selection.anchorOffset === 1,
+        `${mode}: roundtrip changed the authored formula or its selection`)
+    }
+    finally { view.editor?.destroy(); frame.remove() }
   }
 })
 
@@ -6631,7 +7661,8 @@ await check("table insertion controls follow rotated edges and preview lines", a
 })
 
 await check("selection feature treats custom element as atomic", async () => {
-  const widget = fixture.querySelector("native-audit-widget")!
+  const widget = document.querySelector("native-audit-widget")!
+  assert(widget, "fixture widget did not survive document initialization")
   $.selectElement(widget)
   editor.features.selection.processSelection()
   assert($.isElementSelection && $.selectedElement === widget, "selection feature did not select the widget host")
@@ -6640,7 +7671,7 @@ await check("selection feature treats custom element as atomic", async () => {
   assert(widget.getAttribute("contenteditable") === "false", "editor changed authored widget editability")
   const paragraph = document.createElement("p")
   paragraph.innerHTML = '<b>before</b><native-audit-widget></native-audit-widget><video></video><i>after</i>'
-  fixture.append(paragraph)
+  document.body.append(paragraph)
   try {
     const button = widget.shadowRoot!.querySelector("button")!
     editor.features.selection.captureElement(widget)
@@ -6746,7 +7777,7 @@ await check("drag ranges keep empty media icons while hiding source controls", a
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "image selection fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     doc.body.innerHTML = '<p style="height:30px;margin:0"></p><img style="display:block;width:240px;height:120px" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'240\' height=\'120\'%3E%3Crect width=\'240\' height=\'120\' fill=\'skyblue\'/%3E%3C/svg%3E">'
@@ -6818,7 +7849,7 @@ await check("backward media ranges suppress the boundary text caret", async () =
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "backward video range fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const video = doc.querySelector("video")!, paragraph = doc.querySelector("p")!, text = paragraph.firstChild!
@@ -6934,7 +7965,7 @@ await check("clicks below closed details keep hidden media collapsed", async () 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `disclosure editor did not initialize: ${view.editorError}`)
     const frameEditor = view.editor!, doc = frame.contentDocument!
     const details = doc.querySelector("details")!, video = details.querySelector("video")!
@@ -7026,6 +8057,49 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
     paragraph.remove()
     table.remove()
   }
+})
+
+await check("AI Board columns stay side by side in preview and exported HTML", async () => {
+  const editorFrame = document.createElement("iframe")
+  editorFrame.style.cssText = "width:1020px;height:370px"
+  const columns = ["Evaporation", "Condensation"].map(title =>
+    `<section class="ww-board-column"><h2>${title}</h2><article class="ww-board-card"><p>Describe this part of the water cycle.</p></article></section>`).join("")
+  const load = (frame: HTMLIFrameElement, html: string) => new Promise<void>(resolve => {
+    frame.addEventListener("load", () => resolve(), {once: true})
+    frame.srcdoc = html
+    if(!frame.isConnected) nativeRootEditor.addAppendix(frame)
+  })
+  const output = document.createElement("iframe")
+  output.style.width = "1020px"
+  const checkColumns = (frame: HTMLIFrameElement) => {
+    const doc = frame.contentDocument!
+    const [left, right] = Array.from(doc.querySelectorAll("body.ww-board > .ww-board-column"), column => column.getBoundingClientRect())
+    assert(left && right && left.width > 0 && right.left >= left.right && Math.abs(left.top - right.top) < 1,
+      "AI Board columns did not render side by side")
+  }
+  try {
+    await load(editorFrame, '<!doctype html><p></p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>')
+    await waitForFixtureEditor(editorFrame.contentWindow!)
+    const child = editorFrame.contentWindow!.editor!
+    assert(child, "AI Board test editor did not initialize")
+    const state = child.features.state.actions
+    const {target} = state.readAIDocument({type: "readAIDocument"})
+    state.previewAIOperations({type: "previewAIOperations", editId: "native-board", summary: "Make the Board.", operations: [
+      {type: "replace_document", target, layout: "board", html: columns},
+    ]})
+    await layoutFrame()
+    checkColumns(editorFrame)
+    state.acceptAIEdit({type: "acceptAIEdit", editId: "native-board"})
+    await load(output, child.toHTML(false, false))
+    checkColumns(output)
+    const bodyOnly = new DOMParser().parseFromString(`<!doctype html><body class="ww-board">${columns}</body>`, "text/html")
+    await load(output, previewFrameHTML(bodyOnly, {
+      bridgeNonce: "", hostOrigin: location.origin, frameOrigin: location.origin, importMap: null,
+      packages: [], entryURL: "", executeScripts: false, standalone: true,
+    }))
+    checkColumns(output)
+  }
+  finally {editorFrame.contentWindow?.editor?.destroy(); editorFrame.remove(); output.remove()}
 })
 
 await check("shape labels retain capture while typing and selecting text", async () => {
@@ -7413,20 +8487,32 @@ await check("font list previews load sprite chunks without loading web fonts", a
     input.click()
     await layoutFrame()
     const images = [...root.querySelectorAll<HTMLImageElement>(".font-preview img")]
-    assert(images.length > 1900, "catalog previews are missing before activation")
-    const first = images[0], last = images.at(-1)!
+    assert(images.length > 0 && images.length < 150, "opening mounts more than the nearby font previews")
+    assert(!root.querySelector(`[title="${metadata.families.at(-1)}"]`), "opening mounts the last font option")
+    const first = images[0]
+    const firstTitle = first.closest("button")?.title
     for(let count = 0; count < 120 && !first.hasAttribute("data-loaded"); count++) await nextFrame()
     assert(first.naturalWidth === metadata.width / 2 && first.hasAttribute("data-loaded"), "first sprite did not load at twice the display density")
-    assert(!last.complete, "opening eagerly loads distant sprite chunks")
     const loadedChunks = new Set(images.filter(image => image.complete && image.naturalWidth).map(image => image.currentSrc))
     assert(loadedChunks.size < 5, `opening loaded too many chunks: ${loadedChunks.size}`)
     const fallback = first.nextElementSibling!
     assert(getComputedStyle(fallback).opacity === "0", "loaded image overlaps its fallback label")
     const custom = root.querySelector<HTMLElement>('[aria-label="Custom fonts"]')!
+    const rowCount = field.options.filter(option => option.group === "Custom fonts").length
     custom.scrollTop = custom.scrollHeight
     await layoutFrame()
+    const lastOption = root.querySelector<HTMLButtonElement>(`[title="${metadata.families.at(-1)}"]`)!
+    const last = lastOption?.querySelector("img")!
+    assert(last && Number(lastOption.getAttribute("aria-setsize")) === rowCount
+      && Number(lastOption.getAttribute("aria-posinset")) === rowCount, "scrolling reaches the last option with its complete list position")
     for(let count = 0; count < 120 && !last.hasAttribute("data-loaded"); count++) await nextFrame()
     assert(last.naturalWidth > 0, "scrolling did not load the last sprite chunk")
+    custom.scrollTop = 0
+    await layoutFrame()
+    input.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowUp"}))
+    await layoutFrame()
+    assert(root.getElementById(input.getAttribute("aria-activedescendant")!)?.title === lastOption.title
+      && custom.scrollTop > 0, "keyboard navigation cannot move directly to a distant option")
     const label = last.closest("button")!.title
     const coordinates = fontPreview(label)!
     input.value = label
@@ -7437,6 +8523,23 @@ await check("font list previews load sprite chunks without loading web fonts", a
     const optionBox = result.closest("button")!.getBoundingClientRect(), imageBox = result.getBoundingClientRect()
     assert(imageBox.top >= optionBox.top && imageBox.bottom <= optionBox.bottom, "sprite overflows its option row")
     assert(imageBox.width <= custom.clientWidth, "sprite overflows the custom font column")
+    input.value = "Playwrite FR Trad"
+    input.dispatchEvent(new InputEvent("input", {bubbles: true}))
+    await layoutFrame()
+    const tallPreview = fontPreview(input.value)!
+    const bitmap = await createImageBitmap(await (await fetch(tallPreview.url)).blob())
+    const canvas = document.createElement("canvas")
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext("2d")!
+    context.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    const y = tallPreview.offset * 2, height = metadata.rowHeight
+    const hasInk = (y: number, height: number) => context.getImageData(0, y, canvas.width, height).data
+      .some((value, index) => index % 4 === 3 && value > 0)
+    assert(root.querySelector('[data-active]')?.getAttribute("title") === "Playwrite FR Trad", "search cannot find the tall font")
+    assert(hasInk(y + 1, height - 2) && !hasInk(y - 1, 2) && !hasInk(y + height - 1, 2),
+      "Playwrite FR Trad has missing or overlapping ink at sprite row boundaries")
     Object.assign(field, {devicePermissionGranted: true})
     input.value = "Noto"
     input.dispatchEvent(new InputEvent("input", {bubbles: true}))
@@ -7447,13 +8550,17 @@ await check("font list previews load sprite chunks without loading web fonts", a
       const row = image.closest("button")!.getBoundingClientRect(), box = image.getBoundingClientRect()
       assert(box.top >= row.top && box.bottom <= row.bottom && row.height === 28, "sprite overflows a split-search row")
     }
-    result.closest("button")!.dispatchEvent(new PointerEvent("pointerenter"))
+    root.querySelector(".search-section img")?.closest("button")?.dispatchEvent(new PointerEvent("pointerenter"))
     input.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown"}))
     await field.updateComplete
     assert(requests === 0 && [...document.fonts].every(face => faces.includes(face)), "browsing loads web font files")
     field.close()
     await field.updateComplete
     assert(!root.querySelector(".font-preview"), "closing retains font preview elements")
+    input.click()
+    await layoutFrame()
+    assert(root.querySelectorAll(".font-preview img").length < 150 && root.querySelector(".font-preview img")?.closest("button")?.title === firstTitle,
+      "reopening does not start with the first nearby previews")
   }
   finally { field.remove(); window.fetch = originalFetch }
 })
@@ -7593,6 +8700,14 @@ await check("custom fonts load and survive selection changes with the document t
       selection.addRange(range)
     }
     doc.body.focus()
+    selection.collapse(paragraph.firstChild, 1)
+    assert(setFont(font.value, font.stylesheet), "custom font was not selected at the caret")
+    let preloaded = false
+    for(let count = 0; count < 120 && !preloaded; count++) {
+      await nextFrame()
+      preloaded = [...doc.fonts].some(face => face.family.replaceAll('"', '') === font.family && face.status === "loaded")
+    }
+    assert(preloaded && !paragraph.querySelector("span"), "caret font did not load before typing")
     selectHeading()
     assert(setFont(font.value, font.stylesheet), "custom font was not applied to the selected heading")
     const [link] = fontLinks()
@@ -7756,8 +8871,8 @@ await check("bundled layouts render under the strict editor CSP without widgets"
         else if(mode === "canvas") {
           assert(view.getComputedStyle(doc.body).position === "relative", "canvas has no positioning context")
           assert(view.getComputedStyle(doc.querySelector("h1")!).position === "absolute", "canvas content is not positioned")
-          const background = doc.body.shadowRoot!.querySelector<HTMLElement>('[part=canvas-background]')!
-          assert(view.getComputedStyle(background).backgroundImage.includes("radial-gradient"), "canvas background is missing")
+          const background = doc.body.shadowRoot!.querySelector<HTMLCanvasElement>('canvas[part=canvas-background]')!
+          assert(background.width === Math.round(view.innerWidth * view.devicePixelRatio), "canvas background is missing")
         }
         else {
           assert(view.getComputedStyle(doc.body).display === "grid", "slides did not use their viewport layout")
@@ -8027,7 +9142,7 @@ await check("canvas and slide element selections keep Delete borderless", async 
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor, `${mode}: editor did not initialize: ${view.editorError}`)
       const editor = view.editor!, doc = frame.contentDocument!, target = doc.querySelector<HTMLElement>("#selected-image")!
       assert(editor.setDocumentLayout(mode, "document"), `${mode}: layout conversion failed`)
@@ -8057,7 +9172,7 @@ await check("canvas and slide captions remain available through toolbox commands
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor, `${mode}: editor did not initialize: ${view.editorError}`)
       const editor = view.editor!, doc = frame.contentDocument!, target = doc.querySelector<HTMLElement>("#caption-item")!
       assert(editor.setDocumentLayout(mode, "document"), `${mode}: layout conversion failed`)
@@ -8113,7 +9228,7 @@ await check("canvas and slide copyright controls share freeform placement", asyn
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor, `${mode}: editor did not initialize: ${view.editorError}`)
       const editor = view.editor!, doc = frame.contentDocument!, target = doc.querySelector<HTMLElement>("#copyright-item")!
       assert(editor.setDocumentLayout(mode, "document"), `${mode}: layout conversion failed`)
@@ -8161,7 +9276,7 @@ await check("canvas and slide delete affordances follow rotation placement", asy
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor, `${mode}: editor did not initialize: ${view.editorError}`)
       const editor = view.editor!, doc = frame.contentDocument!, target = doc.querySelector<HTMLElement>("#delete-item")!
       assert(editor.setDocumentLayout(mode, "document"), `${mode}: layout conversion failed`)
@@ -8422,60 +9537,65 @@ await check("editing frame blocks meta refresh and retains same-document navigat
   finally { frames.forEach(frame => frame.remove()) }
 })
 
-await check("dead-key composition stays outside authored formulas", async () => {
-  const paragraph = document.createElement("p")
-  fixture.append(paragraph)
-  try {
-    for(const data of ["^2", "â", "release", "cancel"]) {
+await check("dead-key composition stays outside authored formulas", () =>
+  withFormulaFrame(async (view, editor, paragraph) => {
+    const doc = view.document
+    const selection = doc.getSelection()!
+    for(const data of ["^2", "â", "ordinary input", "cancel"]) {
       paragraph.innerHTML = "<math><mi>x</mi><mi>a</mi></math>"
       const math = paragraph.querySelector("math")!
-      $.move(math.lastElementChild!.firstChild!, 1)
-      document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Dead", code: "IntlBackslash", keyCode: 229, bubbles: true, cancelable: true}))
-      document.body.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true, cancelable: true, data: ""}))
-      const input = editor.appendix.querySelector<HTMLTextAreaElement>('textarea[aria-label="Formula exponent input"]')!
-      assert(input && editor.appendix.activeElement === input, "native composition did not move to the appendix input")
+      selection.collapse(math.lastElementChild!.firstChild!, 1)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      editor.features.math.refresh()
+      doc.body.dispatchEvent(new view.KeyboardEvent("keydown", {key: "Dead", code: "IntlBackslash", keyCode: 229, bubbles: true, cancelable: true}))
+      assert(math.querySelector("msup"), `the physical dead key did not create an exponent for ${data}`)
+      doc.body.dispatchEvent(new view.CompositionEvent("compositionstart", {bubbles: true, cancelable: true, data: ""}))
+      const input = editor.appendix.activeElement
+      if(!(input instanceof view.HTMLTextAreaElement)) throw new Error(`native composition did not move to the appendix input for ${data}`)
+      input.dispatchEvent(new view.KeyboardEvent("keyup", {key: "Dead", code: "IntlBackslash", isComposing: true, bubbles: true}))
       await layoutFrame()
+      assert(editor.appendix.activeElement === input, "focus left the appendix before the composition was committed")
       assert((presentationStateElements(math, "math-slot")[0] ?? null), "exponent placeholder disappeared during composition")
       if(data === "cancel") {
-        const prose = document.createTextNode("outside")
+        const prose = doc.createTextNode("outside")
         paragraph.append(prose)
-        paragraph.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}))
-        $.move(prose, 2)
+        paragraph.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true}))
+        selection.collapse(prose, 2)
         editor.features.selection.processSelection(undefined, {scrollIntoView: false})
         editor.features.math.refresh()
         await layoutFrame()
         assert(!input.isConnected && !editor.features.math.isComposingPower, "composition input lingered after leaving the formula")
         assert(!editor.appendix.querySelector(".◆math-overlay") && !(presentationStateElements(math, "math-slot")[0] ?? null), "formula presentation lingered after leaving")
-        input.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data: "^2"}))
-        assert(document.getSelection()!.focusNode === prose && math.textContent === "xa", "late composition returned to the old formula")
+        input.dispatchEvent(new view.CompositionEvent("compositionend", {bubbles: true, data: "^2"}))
+        assert(selection.focusNode === prose && math.textContent === "xa", "late composition returned to the old formula")
         continue
       }
-      if(data === "release") {
+      if(data === "ordinary input") {
         input.value = "^"
-        input.dispatchEvent(new KeyboardEvent("keyup", {key: "Dead", code: "IntlBackslash", isComposing: true, bubbles: true}))
+        input.dispatchEvent(new view.InputEvent("input", {bubbles: true, inputType: "insertText", data: "^"}))
+        assert(editor.appendix.activeElement === input, "the bare circumflex ended the sequence before its continuation")
+        input.value = "^2"
+        input.dispatchEvent(new view.InputEvent("input", {bubbles: true, inputType: "insertText", data: "2"}))
         await layoutFrame()
         const slot = math.querySelector("msup > mrow:last-child")!
-        assert(!input.isConnected && document.activeElement === document.body, "formula did not regain focus after releasing the dead key")
-        assert(document.getSelection()!.focusNode === slot && document.getSelection()!.focusOffset === 0, "caret did not return to the exponent start")
-        document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "2", code: "Digit2", bubbles: true, cancelable: true}))
-        assert(slot.textContent === "2", "first exponent character was lost after focus restoration")
+        assert(!input.isConnected && doc.activeElement === doc.body, "formula did not regain focus after the continuation")
+        assert(slot.contains(selection.focusNode), "caret did not return to the exponent")
+        assert(slot.textContent === "2", "first exponent character was lost or duplicated")
         continue
       }
       for(const value of ["^", data]) {
-        input.dispatchEvent(new CompositionEvent("compositionupdate", {bubbles: true, data: value}))
-        input.dispatchEvent(new InputEvent("beforeinput", {bubbles: true, cancelable: false, isComposing: true, inputType: "insertCompositionText", data: value}))
+        input.dispatchEvent(new view.CompositionEvent("compositionupdate", {bubbles: true, data: value}))
+        input.dispatchEvent(new view.InputEvent("beforeinput", {bubbles: true, cancelable: false, isComposing: true, inputType: "insertCompositionText", data: value}))
         input.value = value
-        input.dispatchEvent(new InputEvent("input", {bubbles: true, isComposing: true, inputType: "insertCompositionText", data: value}))
+        input.dispatchEvent(new view.InputEvent("input", {bubbles: true, isComposing: true, inputType: "insertCompositionText", data: value}))
         assert(math.textContent === "xa", "composition changed the formula before commit")
       }
-      input.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data}))
+      input.dispatchEvent(new view.CompositionEvent("compositionend", {bubbles: true, data}))
       assert(!input.isConnected, "composition input was not removed")
       assert(math.querySelector("msup > mrow:last-child")?.textContent === (data === "^2" ? "2" : "a"), "exponent was lost or duplicated")
       assert(math.querySelector("msup > mrow:first-child")?.textContent === "a", "composition corrupted the base")
     }
-  }
-  finally { paragraph.remove(); editor.features.math.refresh() }
-})
+  }))
 
 await check("repeated canvas middle-click selections preserve item placement and camera", async () => {
   for(const tag of ["ul", "p", "canvas-selection-widget"]) {
@@ -8486,7 +9606,7 @@ await check("repeated canvas middle-click selections preserve item placement and
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & typeof globalThis
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor, "canvas editor did not initialize")
       const editor = view.editor!, doc = frame.contentDocument!, item = doc.querySelector<HTMLElement>(tag)!
       await layoutFrame()
@@ -8501,7 +9621,7 @@ await check("repeated canvas middle-click selections preserve item placement and
           slot.dispatchEvent(new view.WheelEvent("wheel", {bubbles: true, composed: true, cancelable: true, deltaX: 40, deltaY: 20}))
           await layoutFrame()
         }
-        const camera = slot.style.transform, initial = item.getBoundingClientRect()
+        const camera = slot.getAttribute("style"), initial = item.getBoundingClientRect()
         const mark = item.querySelector("em")!
         const path = tag === "ul" ? [mark, mark.parentElement!, item] : tag === "p" ? [mark, item] : [item]
         for(let i = 0; i < 6; i++) {
@@ -8515,7 +9635,7 @@ await check("repeated canvas middle-click selections preserve item placement and
           const expected = path[i % path.length]
           assert(path.every(target => hasPresentationState(target, "element-selected") === (target === expected)),
             `${tag}: middle-click did not select ${expected.localName}`)
-          assert(slot.style.transform === camera, `${tag} at ${zoom}: selection ${i} moved the camera: ${camera} -> ${slot.style.transform}`)
+          assert(slot.getAttribute("style") === camera, `${tag} at ${zoom}: selection ${i} moved the camera: ${camera} -> ${slot.getAttribute("style")}`)
           const after = item.getBoundingClientRect()
           assert(Math.abs(after.left - initial.left) < .01 && Math.abs(after.top - initial.top) < .01,
             `${tag} at ${zoom}: selection ${i} moved the rendered item`)
@@ -8540,7 +9660,7 @@ await check("canvas box selection retains disjoint ranges and stays in the docum
   let canvasEditor: DOMEditor | undefined
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `canvas editor did not initialize: ${view.editorError}`)
     canvasEditor = view.editor!
     await layoutFrame()
@@ -8585,7 +9705,7 @@ await check("freeform box selections transform as a group", async () => {
       frame.srcdoc = '<!doctype html><body><group-widget>Widget<!--keep--></group-widget><p>Outside</p><p>Last</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
       await loaded
       const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor && !view.editorError, "group fixture did not initialize")
       const editor = view.editor!, feature = editor.features.transformation
       assert(editor.setDocumentLayout(mode, "document"), "group fixture did not convert")
@@ -8727,7 +9847,7 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow! as Window & typeof globalThis
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "canvas fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, appendix = editor.appendix
     const embed = doc.querySelector("iframe")!, slot = appendix.querySelector("slot")!
@@ -8742,15 +9862,15 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       target.dispatchEvent(event)
       return event.defaultPrevented
     }
-    const before = slot.style.transform, authored = editor.toHTML()
-    assert(wheelAt(40, 400) && slot.style.transform !== before, "background wheel did not pan")
+    const before = slot.getAttribute("style"), authored = editor.toHTML()
+    assert(wheelAt(40, 400) && slot.getAttribute("style") !== before, "background wheel did not pan")
     const shield = appendix.querySelector<HTMLElement>('[part="canvas-pan-surface"]')!
     assert(appendix.elementFromPoint(x, y) === shield, "the embedded page would receive wheel input during the Canvas gesture")
     const hand = appendix.querySelector<HTMLButtonElement>('button[name="hand"]')!, controlRect = hand.getBoundingClientRect()
     assert(hand.contains(appendix.elementFromPoint(controlRect.x + controlRect.width / 2, controlRect.y + controlRect.height / 2)),
       "the wheel gesture blocked the Canvas toolbar")
-    const panned = slot.style.transform
-    assert(wheelAt(x, y) && slot.style.transform !== panned, "the camera stopped at the embedded page")
+    const panned = slot.getAttribute("style")
+    assert(wheelAt(x, y) && slot.getAttribute("style") !== panned, "the camera stopped at the embedded page")
     const settleWheel = async () => {
       for(let attempt = 0; !shield.hidden && attempt < 20; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
     }
@@ -8767,15 +9887,15 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       return event
     }
     assert(wheelAt(40, 400), "background touchpad wheel did not start a Canvas pan before the map event")
-    const callsBeforePanWheel = map.wheelCalls ?? 0, cameraDuringPanWheel = slot.style.transform
+    const callsBeforePanWheel = map.wheelCalls ?? 0, cameraDuringPanWheel = slot.getAttribute("style")
     assert(directMapWheel().defaultPrevented && (map.wheelCalls ?? 0) === callsBeforePanWheel
-      && slot.style.transform !== cameraDuringPanWheel,
+      && slot.getAttribute("style") !== cameraDuringPanWheel,
       "a composed wheel over the captured map reached its handler or failed to pan during the active Canvas gesture")
     await settleWheel()
     assert(shield.hidden, "the Canvas wheel gesture did not become idle")
-    const callsBeforeIdleWheel = map.wheelCalls ?? 0, cameraBeforeIdleWheel = slot.style.transform
+    const callsBeforeIdleWheel = map.wheelCalls ?? 0, cameraBeforeIdleWheel = slot.getAttribute("style")
     directMapWheel()
-    assert((map.wheelCalls ?? 0) === callsBeforeIdleWheel + 1 && slot.style.transform === cameraBeforeIdleWheel,
+    assert((map.wheelCalls ?? 0) === callsBeforeIdleWheel + 1 && slot.getAttribute("style") === cameraBeforeIdleWheel,
       "an idle wheel over the captured map did not reach its native handler")
 
     editor.features.selection.captureElement(embed)
@@ -8794,7 +9914,7 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       const point = center(media)
       const target = hit(point)
       assert(target === shield, `Hand mode does not cover ${media.localName}`)
-      const camera = slot.style.transform
+      const camera = slot.getAttribute("style")
       const pointer = (type: string, clientX: number, buttons: number) => new view.PointerEvent(type, {
         ...point, clientX, button: 0, buttons, pointerType: "mouse", pointerId: 71, bubbles: true, composed: true, cancelable: true,
       })
@@ -8803,7 +9923,7 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
       assert(view.getComputedStyle(shield).cursor === "grabbing", "dragging did not show the grabbing cursor")
       target!.dispatchEvent(pointer("pointermove", point.clientX + 16, 1))
       target!.dispatchEvent(pointer("pointerup", point.clientX + 16, 0))
-      assert(down.defaultPrevented && slot.style.transform !== camera, `dragging over ${media.localName} did not pan`)
+      assert(down.defaultPrevented && slot.getAttribute("style") !== camera, `dragging over ${media.localName} did not pan`)
     }
     appendix.querySelector('button[name="hand"]')!.dispatchEvent(new view.KeyboardEvent("keydown", {key: "Escape", bubbles: true, composed: true}))
     const framePoint = center(embed)
@@ -8812,6 +9932,8 @@ await check("canvas wheel and hand panning cover interactive embeds and restore 
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 })
+
+await check("canvas zoom keeps text, fractional grid dots and image credits aligned", () => checkCanvasCamera(nativeRootEditor))
 
 await check("canvas slot preserves hit testing and document coordinates at different zoom levels", async () => {
   const paragraph = document.createElement("p")
@@ -8915,14 +10037,14 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
     editor.features.selection.processSelection(undefined, {scrollIntoView: false})
     mover.addEventListener("mousedown", event => editor.features.transformation.handleMoveStart(event), {once: true})
     mover.dispatchEvent(new MouseEvent("mousedown", {bubbles: true, composed: true, button: 0, clientX: window.innerWidth - 20, clientY: 200}))
-    const cameraBeforeEdge = slot.style.transform
+    const cameraBeforeEdge = slot.getAttribute("style")
     editor.features.transformation.handleMoveDrag(new MouseEvent("mousemove", {buttons: 1, clientX: window.innerWidth - 1, clientY: 200}))
     await layoutFrame()
-    assert(slot.style.transform !== cameraBeforeEdge, "dragging at the edge did not pan the canvas")
+    assert(slot.getAttribute("style") !== cameraBeforeEdge, "dragging at the edge did not pan the canvas")
     editor.features.transformation.handleMoveEnd()
-    const cameraAfterDrag = slot.style.transform
+    const cameraAfterDrag = slot.getAttribute("style")
     await layoutFrame()
-    assert(slot.style.transform === cameraAfterDrag, "edge panning continued after release")
+    assert(slot.getAttribute("style") === cameraAfterDrag, "edge panning continued after release")
     paragraph.style.height = "120px"
     for(const direction of ["left", "right", "up", "down", "diagonal"]) {
       const current = paragraph.getBoundingClientRect()
@@ -8940,22 +10062,22 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
       editor.features.transformation.handleMoveDrag(new MouseEvent("mousemove", {buttons: 1, altKey: true, clientX: x + dx, clientY: y + dy}))
       const atEdge = paragraph.getBoundingClientRect()
       await layoutFrame()
-      const firstPan = slot.style.transform
+      const firstPan = slot.getAttribute("style")
       await layoutFrame()
-      assert(slot.style.transform !== firstPan, `${direction}: panning stopped while holding the item at the edge`)
+      assert(slot.getAttribute("style") !== firstPan, `${direction}: panning stopped while holding the item at the edge`)
       const panned = editor.features.canvas.clientPoint(0, 0)
       assert(dx ? (panned.x - camera.x) * dx > 0 : Math.abs(panned.x - camera.x) < .01, `${direction}: wrong horizontal pan`)
       assert(dy ? (panned.y - camera.y) * dy > 0 : Math.abs(panned.y - camera.y) < .01, `${direction}: wrong vertical pan`)
       const held = paragraph.getBoundingClientRect()
       assert(Math.abs(held.left - atEdge.left) < 1 && Math.abs(held.top - atEdge.top) < 1, `${direction}: panning displaced the item from the pointer`)
       editor.features.transformation.handleMoveDrag(new MouseEvent("mousemove", {buttons: 1, altKey: true, clientX: x, clientY: y}))
-      const centered = slot.style.transform
+      const centered = slot.getAttribute("style")
       await layoutFrame()
-      assert(slot.style.transform === centered, `${direction}: panning continued after moving away from the edge`)
+      assert(slot.getAttribute("style") === centered, `${direction}: panning continued after moving away from the edge`)
       editor.features.transformation.handleMoveEnd()
-      const released = slot.style.transform
+      const released = slot.getAttribute("style")
       await layoutFrame()
-      assert(slot.style.transform === released, `${direction}: panning continued after release`)
+      assert(slot.getAttribute("style") === released, `${direction}: panning continued after release`)
     }
     const deletionTarget = document.createElement("p")
     deletionTarget.textContent = "Text"
@@ -8964,11 +10086,11 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
     try {
       $.selectRange(deletionTarget.firstChild!, 1, deletionTarget.firstChild!, 3)
       editor.features.selection.processSelection(false, {scrollIntoView: false})
-      const beforeDelete = slot.style.transform
+      const beforeDelete = slot.getAttribute("style")
       deletionTarget.dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true}))
       await layoutFrame()
       assert(deletionTarget.textContent === "Tt", "Backspace did not delete selected canvas text")
-      assert(slot.style.transform === beforeDelete, "Backspace moved the canvas while deleting text")
+      assert(slot.getAttribute("style") === beforeDelete, "Backspace moved the canvas while deleting text")
       $.selectElement(deletionTarget)
       editor.features.selection.processSelection(false, {scrollIntoView: false})
       editor.features.manipulation.actions.hoverSnippet({type: "hoverSnippet", hovered: true})
@@ -8979,7 +10101,7 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
       deletionTarget.dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true}))
       await layoutFrame()
       assert(!deletionTarget.isConnected, "Backspace did not delete the canvas root")
-      assert(slot.style.transform === beforeDelete, "Backspace moved the canvas while deleting a root")
+      assert(slot.getAttribute("style") === beforeDelete, "Backspace moved the canvas while deleting a root")
     }
     finally { deletionTarget.remove() }
     const exported = new DOMParser().parseFromString(editor.toHTML(), "text/html")
@@ -9055,7 +10177,7 @@ await check("canvas and slide Enter preserves empty lists and repeated breaks", 
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor && !view.editorError, `${mode}: list fixture did not initialize`)
       const editor = view.editor!, doc = frame.contentDocument!, selection = doc.getSelection()!
       assert(editor.setDocumentLayout(mode, "document"), `${mode}: list fixture did not convert`)
@@ -9093,7 +10215,7 @@ await check("ribbon elements drop on the blank canvas slot", async () => {
   let canvasEditor: DOMEditor | undefined
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `canvas editor did not initialize: ${view.editorError}`)
     canvasEditor = view.editor!
     assert(canvasEditor.features.canvas.actions.startCanvas({type: "startCanvas"}), "empty canvas could not start")
@@ -9123,9 +10245,9 @@ await check("spatial ribbon drops use the Details body caret and preview", async
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor, `Details editor did not initialize: ${view.editorError}`)
-      assert(view.editor.setDocumentLayout(mode, "document"), `${mode}: Details fixture did not convert`)
+      assert(view.editor!.setDocumentLayout(mode, "document"), `${mode}: Details fixture did not convert`)
       await layoutFrame()
       const doc = frame.contentDocument!, details = doc.querySelector("details")!, paragraph = details.querySelector("p")!
       const text = doc.createRange()
@@ -9157,7 +10279,7 @@ await check("relayed standard elements preview and drop into a blank document", 
   let frameEditor: DOMEditor | undefined
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `standard drop editor did not initialize: ${view.editorError}`)
     frameEditor = view.editor!
     const doc = frame.contentDocument!
@@ -9225,7 +10347,7 @@ await check("relayed ribbon elements drop onto the selected element beneath edit
   let frameEditor: DOMEditor | undefined
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `overlay drop editor did not initialize: ${view.editorError}`)
     frameEditor = view.editor!
     const doc = frame.contentDocument!, heading = doc.querySelector("h2")!
@@ -9290,6 +10412,7 @@ await check("relayed ribbon elements drop onto the selected element beneath edit
 })
 
 await check("ribbon snippets drop at the caret and center in freeform layouts", () => checkRibbonSnippetDrop(nativeRootEditor, assert, layoutFrame))
+await check("ribbon images drop and select within rotated Canvas disclosures", () => checkRotatedRibbonImageDrop(nativeRootEditor, assert, layoutFrame))
 
 await check("typing after moving a text box preserves its text and position", async () => {
   const frame = document.createElement("iframe")
@@ -9301,7 +10424,7 @@ await check("typing after moving a text box preserves its text and position", as
       frame.srcdoc = '<!doctype html><head><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></head><body><p id="moving-text">Before <em>formatted</em><!--keep--> text</p><p id="neighbor">Keep neighbor</p></body>'
       await loaded
       const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor && !view.editorError, `${mode}: text fixture did not initialize`)
       const editor = view.editor!, feature = editor.features.transformation
       assert(editor.setDocumentLayout(mode, "document"), `${mode}: conversion failed`)
@@ -9367,7 +10490,7 @@ await check("a clean canvas retains its initial item when moving and typing with
   let canvasEditor: DOMEditor | undefined
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `canvas editor did not initialize: ${view.editorError}`)
     canvasEditor = view.editor!
     const doc = frame.contentDocument!, paragraph = doc.querySelector("p")!
@@ -9450,7 +10573,7 @@ await check("a clean canvas retains its initial item when moving and typing with
       const hit = canvasEditor.appendix.elementFromPoint(x, y) ?? doc.elementFromPoint(x, y)!
       const slot = canvasEditor.appendix.querySelector<HTMLSlotElement>("slot")!
       assert(hit === slot || hit === doc.body || hit === doc.documentElement, "background test point hits authored content")
-      const camera = slot.style.transform
+      const camera = slot.getAttribute("style")
       const down = new PointerEvent("pointerdown", {bubbles: true, composed: true, cancelable: true, button: 0, pointerId: 41, clientX: x, clientY: y})
       hit.dispatchEvent(down)
       const mouse = new MouseEvent("mousedown", {bubbles: true, composed: true, cancelable: true, button: 0, clientX: x, clientY: y})
@@ -9461,7 +10584,7 @@ await check("a clean canvas retains its initial item when moving and typing with
       assert(down.defaultPrevented && mouse.defaultPrevented, "blank canvas permits native nearest-text selection")
       assert(doc.getSelection()!.isCollapsed && doc.getSelection()!.anchorNode === doc.body
         && canvasEditor.features.transformation.target === null, "blank canvas selected a nearby item")
-      assert(slot.style.transform === camera, "blank canvas click moved the camera")
+      assert(slot.getAttribute("style") === camera, "blank canvas click moved the camera")
     }
     const lastEmpty = doc.createElement("p")
     doc.body.replaceChildren(lastEmpty)
@@ -9523,7 +10646,7 @@ await check("image source replacement preserves relative hotspots and undo", asy
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `image replacement fixture did not initialize: ${view.editorError ?? "loading"}`)
     const editor = view.editor!, doc = frame.contentDocument!, image = doc.querySelector("img")!, map = doc.querySelector("map")!
     await image.decode()
@@ -9578,7 +10701,7 @@ await check("canvas circle hotspots stay round while drawing and after image res
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "hotspot editor fixture did not initialize")
     const editor = view.editor!, image = frame.contentDocument!.querySelector("img")!
     await image.decode()
@@ -9619,7 +10742,7 @@ await check("hotspot URL fields retain native caret and selection visibility", a
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `hotspot URL fixture did not initialize: ${view.editorError ?? "loading"}`)
     const editor = view.editor!, doc = frame.contentDocument!, image = doc.querySelector("img")!
     await image.decode()
@@ -9670,7 +10793,7 @@ await check("hotspot popovers use grey editing placeholders and compact controls
   fixture.append(toolbox)
   try {
     const view = frame.contentWindow as Window & typeof globalThis & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "hotspot editor fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, image = doc.querySelector("img")!
     editor.features.selection.captureElement(image)
@@ -9726,7 +10849,7 @@ await check("image hotspots scale and open popovers in preview and standalone re
       let html: string
       if(preview) html = previewFrameHTML(source, {bridgeNonce:"hotspot-check", hostOrigin:location.origin, frameOrigin:location.origin,
         entryURL:new URL("../src/preview-entry.ts", import.meta.url).href, packages:[], importMap:null, executeScripts:true})
-      else { appendSerializedAssets(source, []); html = source.documentElement.outerHTML }
+      else { appendSerializedAssets(source, [], null, {inlineLayoutRuntime: true}); html = source.documentElement.outerHTML }
       const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once:true}))
       frame.srcdoc = html
       await loaded
@@ -9803,7 +10926,7 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       let html: string
       if(preview) html = previewFrameHTML(source, {bridgeNonce:"canvas-hotspot-check", hostOrigin:location.origin, frameOrigin:location.origin,
         entryURL:new URL("../src/preview-entry.ts", import.meta.url).href, packages:[], importMap:null, executeScripts:true})
-      else { appendSerializedAssets(source, []); html = source.documentElement.outerHTML }
+      else { appendSerializedAssets(source, [], null, {inlineLayoutRuntime: true}); html = source.documentElement.outerHTML }
       const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once:true}))
       frame.srcdoc = html
       await loaded
@@ -9814,7 +10937,7 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       const appendix = doc.body.shadowRoot!, slot = appendix.querySelector("slot")!
       const root = appendix.querySelector(".◆image-map-reader")!.shadowRoot!
       const link = root.querySelector<SVGAElement>('a[aria-label="Details"]')!
-      const camera = slot.style.transform, before = image.getBoundingClientRect(), authored = doc.body.innerHTML
+      const camera = slot.getAttribute("style"), before = image.getBoundingClientRect(), authored = doc.body.innerHTML
       const hotspot = link.getBoundingClientRect()
       const point = {clientX:hotspot.left + 4, clientY:hotspot.top + 4}
       const down = root.elementFromPoint(point.clientX, point.clientY)!
@@ -9825,18 +10948,82 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       assert(root.activeElement === link && doc.activeElement === doc.body, "hotspot focus was not retargeted through the appendix")
       await layoutFrame()
       const after = image.getBoundingClientRect()
-      assert(slot.style.transform === camera && after.left === before.left && after.top === before.top,
+      assert(slot.getAttribute("style") === camera && after.left === before.left && after.top === before.top,
         "focusing the canvas hotspot moved the camera before pointerup")
       const up = root.elementFromPoint(point.clientX, point.clientY)!
       assert(up.closest<SVGAElement>("a") === link, "canvas hotspot moved away from the pointer")
       up.dispatchEvent(new view.PointerEvent("pointerup", {bubbles:true, composed:true, cancelable:true, button:0, ...point}))
       up.dispatchEvent(new view.MouseEvent("click", {bubbles:true, composed:true, cancelable:true, button:0, ...point}))
-      assert(doc.querySelector("#details")!.matches(":popover-open"), "canvas hotspot click did not open its popover")
-      assert(slot.style.transform === camera, "opening the canvas hotspot popover moved the camera")
+      const popup = doc.querySelector("#details")!
+      assert(popup.matches(":popover-open"), "canvas hotspot click did not open its popover")
+      assert(slot.getAttribute("style") === camera, "opening the canvas hotspot popover moved the camera")
+      const popupWidth = popup.getBoundingClientRect().width
+      appendix.querySelector<HTMLButtonElement>('button[name="zoom-out"]')!.click()
+      await layoutFrame()
+      const scaled = popup.getBoundingClientRect(), scaledHotspot = link.getBoundingClientRect()
+      assert(popup.matches(":popover-open") && Math.abs(scaled.width - popupWidth / 1.2) < 2,
+        "open hotspot popup did not follow canvas zoom")
+      assert(Math.abs(scaled.left - scaledHotspot.left) < 2 && Math.abs(scaled.top - scaledHotspot.bottom - 8) < 2,
+        `hotspot popup moved away from its anchor during zoom: ${JSON.stringify({scaled, scaledHotspot})}`)
       assert(doc.body.innerHTML === authored, "canvas hotspot interaction changed authored content")
     }
   }
   finally { frame.remove() }
+})
+
+await check("canvas minimap renders block formulas alongside other element types", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:600px;border:0"
+  frame.srcdoc = `<!doctype html><style>${canvasStyles}</style><body class="ww-canvas">
+    <math display="block" style="position:absolute;left:-640px;top:-180px;color:blue;font-size:72px"><mfrac><mi>x</mi><mn style="color:purple">2</mn></mfrac></math>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow!
+    await waitForFixtureEditor(view)
+    assert(view.editor, view.editorError ?? "minimap fixture did not initialize")
+    const doc = frame.contentDocument!
+    const map = view.editor!.appendix.querySelector<HTMLButtonElement>('[part="canvas-minimap"]')!
+    const thumbnail = map.querySelector("image")!
+    const readThumbnail = async (previous: string | null = null) => {
+      for(let i = 0; thumbnail.getAttribute("href") === previous && i < 150; i++) await new Promise(resolve => setTimeout(resolve, 20))
+      const href = thumbnail.getAttribute("href")
+      assert(href?.startsWith("data:image/png") && href !== previous && !map.disabled, "minimap did not capture the canvas")
+      const bitmap = new Image()
+      bitmap.src = href!
+      await bitmap.decode().catch(() => { throw new Error("minimap PNG could not be decoded") })
+      const canvas = document.createElement("canvas")
+      canvas.width = bitmap.naturalWidth; canvas.height = bitmap.naturalHeight
+      const drawing = canvas.getContext("2d")!
+      drawing.drawImage(bitmap, 0, 0)
+      const pixels = drawing.getImageData(0, 0, canvas.width, canvas.height).data
+      return {href, hasColor: (r: number, g: number, b: number) => pixels.some((value, i) => i % 4 === 3 && value >= 128
+        && Math.abs(pixels[i - 3] - r) < 32 && Math.abs(pixels[i - 2] - g) < 32 && Math.abs(pixels[i - 1] - b) < 32)}
+    }
+    const first = await readThumbnail()
+    assert(first.hasColor(0, 0, 255) && first.hasColor(128, 0, 128), "formula-only minimap omitted part of the fraction")
+
+    const image = document.createElement("canvas")
+    image.width = 100; image.height = 70
+    const drawing = image.getContext("2d")!
+    drawing.fillStyle = "cyan"
+    drawing.fillRect(0, 0, image.width, image.height)
+    doc.body.insertAdjacentHTML("beforeend", `
+      <p style="left:0;top:20px;color:red;font-size:60px">Text</p>
+      <svg width="120" height="80" style="left:220px;top:120px"><rect width="120" height="80" fill="lime"/><circle cx="80" cy="40" r="24" fill="yellow"/></svg>
+      <img width="100" height="70" style="left:420px;top:20px" alt="Image" src="${image.toDataURL()}">
+      <minimap-test-widget style="left:580px;top:120px;display:block"></minimap-test-widget>
+    `)
+    doc.querySelector("minimap-test-widget")!.attachShadow({mode: "open"}).innerHTML = '<div style="width:120px;height:80px;background:orange"></div>'
+    await doc.querySelector("img")!.decode()
+    const mixed = await readThumbnail(first.href)
+    assert(mixed.hasColor(0, 0, 255) && mixed.hasColor(128, 0, 128), "mixed minimap clipped the distant formula")
+    assert(mixed.hasColor(255, 0, 0), "mixed minimap omitted HTML text")
+    assert(mixed.hasColor(0, 255, 0) && mixed.hasColor(255, 255, 0), "mixed minimap clipped the SVG")
+    assert(mixed.hasColor(0, 255, 255), "mixed minimap omitted the image")
+    assert(mixed.hasColor(255, 165, 0), "mixed minimap omitted widget shadow content")
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 })
 
 await check("exported canvas runs its standalone viewer without editor dependencies", async () => {
@@ -9844,7 +11031,7 @@ await check("exported canvas runs its standalone viewer without editor dependenc
   frame.style.cssText = "width:900px;height:700px;border:0"
   if(!savedCanvasHTML) {
     const source = new DOMParser().parseFromString(`<style>${canvasStyles}</style><body class="ww-canvas"><p style="left:-400px;top:-300px;width:200px">Exported canvas</p></body>`, "text/html")
-    appendSerializedAssets(source, [])
+    appendSerializedAssets(source, [], null, {inlineLayoutRuntime: true})
     savedCanvasHTML = `<!doctype html>${source.documentElement.outerHTML}`
   }
   frame.srcdoc = savedCanvasHTML
@@ -9882,14 +11069,14 @@ await check("exported canvas runs its standalone viewer without editor dependenc
     context.strokeRect = (x, y, width, height) => { rectangles.push([x, y, width, height]); stroke(x, y, width, height) }
     view.dispatchEvent(new Event("resize"))
     const width = rectangles.at(-1)![2]
-    const before = slot.style.transform
+    const before = slot.getAttribute("style")
     appendix.querySelector<HTMLButtonElement>('button[name="zoom-in"]')!.click()
     await layoutFrame()
-    assert(slot.style.transform !== before && appendix.querySelector("output")!.textContent === "120%", "reader zoom control did not move the camera")
+    assert(slot.getAttribute("style") !== before && appendix.querySelector("output")!.textContent === "120%", "reader zoom control did not move the camera")
     assert(rectangles.at(-1)![2] < width && thumbnail.getAttribute("href") === image, "zoom did not update the viewport independently of the snapshot")
-    const zoomed = slot.style.transform
+    const zoomed = slot.getAttribute("style")
     slot.dispatchEvent(new WheelEvent("wheel", {bubbles: true, composed: true, cancelable: true, deltaY: 100}))
-    assert(slot.style.transform !== zoomed, "reader did not pan with the wheel")
+    assert(slot.getAttribute("style") !== zoomed, "reader did not pan with the wheel")
     await layoutFrame()
     assert(svg.outerHTML === originalSVG, "panning or zooming changed the static thumbnail SVG")
     const minimapRect = map.getBoundingClientRect()
@@ -9897,7 +11084,7 @@ await check("exported canvas runs its standalone viewer without editor dependenc
     const centered = item.getBoundingClientRect()
     // Pointer coordinates can round by one minimap pixel, which projects to
     // several document pixels when the thumbnail is small.
-    const zoom = Number(slot.style.transform.match(/scale\(([^)]+)\)/)![1])
+    const zoom = Number(slot.style.getPropertyValue("--ww-canvas-scale"))
     const clickTolerance = 1 + zoom / scale
     assert(Math.abs((centered.left + centered.right) / 2 - view.innerWidth / 2) < clickTolerance
       && Math.abs((centered.top + centered.bottom) / 2 - view.innerHeight / 2) < clickTolerance, "minimap click did not center the camera")
@@ -9919,14 +11106,14 @@ await check("exported canvas runs its standalone viewer without editor dependenc
   finally { frame.remove() }
 })
 
-for(const mode of ["canvas", "slides"] as const) await check(`paragraphs grow with content and retain explicit sizes in ${mode}`, async () => {
+async function checkFreeformParagraphGrowth(mode: "canvas" | "slides") {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width:900px;height:700px"
   frame.srcdoc = '<!doctype html><body><p>Short</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "paragraph fixture did not initialize")
     const doc = frame.contentDocument!, theme = doc.createElement("style"), paragraph = doc.querySelector("p")!
     theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)
@@ -9954,7 +11141,36 @@ for(const mode of ["canvas", "slides"] as const) await check(`paragraphs grow wi
     assert(Math.abs(parseFloat(view.getComputedStyle(paragraph).width) - 160) < 1, "explicit logical paragraph size was overridden")
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+}
+
+await check("exported canvas remains readable with its CDN runtime blocked", async () => {
+  const {writeDistributionConfig} = await import("../src/distribution-dom")
+  const {emptyDistributionConfig} = await import("../src/distribution.js")
+  for(const permissions of [false, true]) {
+    const source = new DOMParser().parseFromString(`<head><meta http-equiv="Content-Security-Policy" content="script-src 'none'; style-src 'unsafe-inline'">
+      <style>${canvasStyles}</style></head><body class="ww-canvas">
+      <p style="position:absolute;left:-400px;top:-300px">Canvas content at negative coordinates</p></body>`, "text/html")
+    if(permissions) writeDistributionConfig(source.body, {...emptyDistributionConfig(), permissions: ["edit"]})
+    appendSerializedAssets(source, [])
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:900px;height:700px;border:0"
+    frame.srcdoc = `<!doctype html>${source.documentElement.outerHTML}`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    nativeRootEditor.addAppendix(frame)
+    try {
+      await loaded
+      const doc = frame.contentDocument!, item = doc.body.querySelector("p")!
+      const rect = item.getBoundingClientRect()
+      assert(!doc.body.shadowRoot, "the CSP-blocked viewer mounted")
+      assert(frame.contentWindow!.getComputedStyle(item).position === "static", "canvas fallback left content positioned")
+      assert(rect.left >= 0 && rect.top >= 0 && rect.bottom < 700, "canvas fallback put content outside the viewport")
+    }
+    finally { frame.remove() }
+  }
 })
+
+await check("paragraphs grow with content and retain explicit sizes in canvas", () => checkFreeformParagraphGrowth("canvas"))
+await check("paragraphs grow with content and retain explicit sizes in slides", () => checkFreeformParagraphGrowth("slides"))
 
 await check("Board columns and cards retain native editing and standalone layout", async () => {
   const checkOverflow = async (doc: Document) => {
@@ -10008,7 +11224,7 @@ await check("Board columns and cards retain native editing and standalone layout
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "board fixture did not initialize")
     const editor = view.editor!, board = editor.features.board, doc = frame.contentDocument!
     const theme = doc.createElement("style"); theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)
@@ -10405,7 +11621,7 @@ await check("CSS Slides use native fragment links while editing", async () => {
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, `slide editor did not initialize: ${view.editorError}`)
     const slideEditor = view.editor!, doc = frame.contentDocument!
     const documentGutter = getComputedStyle(doc.body).paddingRight
@@ -10691,7 +11907,7 @@ await check("Placement arrows move elements in normal document flow", async () =
   nativeRootEditor.addAppendix(toolbox)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "normal-flow movement fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, selected = doc.querySelector("#selected")!, text = selected.firstChild!
     doc.querySelector('script[class~="◆editor-only"]')?.remove()
@@ -10743,7 +11959,7 @@ await check("unfloated placements align within the content column", async () => 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "content alignment fixture did not initialize")
     const editor = view.editor!
     const doc = frame.contentDocument!, theme = doc.createElement("style")
@@ -10974,13 +12190,14 @@ await check("wrapped attribution keeps two text columns and moves contact to the
       figure.className = "ww-float-right"
       figure.setAttribute("data-ww-attribution-name", "A long figure attribution naming the original author and illustration team")
       figure.setAttribute("data-ww-attribution-contact", "https://example.com/figure")
-      const content = doc.createElement("div"), caption = doc.createElement("figcaption")
+      const content = doc.createElement("p"), caption = doc.createElement("figcaption")
       content.style.height = "160px"
+      content.style.margin = "0"
       content.textContent = "Captioned figure"
       caption.textContent = "Keep this caption"
       figure.append(content, caption)
       doc.body.append(figure)
-      const following = doc.createElement("aside")
+      const following = doc.createElement("p")
       following.className = "ww-float-right"
       following.style.minHeight = "80px"
       following.textContent = "Following float"
@@ -10994,7 +12211,8 @@ await check("wrapped attribution keeps two text columns and moves contact to the
         const noteBox = label.getBoundingClientRect(), box = figure.getBoundingClientRect()
         assert(view.getComputedStyle(label).writingMode === "horizontal-tb" && view.getComputedStyle(label).textAlign === "right", "captioned credit is not right aligned horizontally")
         assert(Math.abs(noteBox.right - box.right) < 1, "captioned credit is not at the right edge")
-        assert(position === "above" ? Math.abs(noteBox.top - box.bottom - 2) < 1 : Math.abs(noteBox.bottom + 2 - box.top) < 1, "float credit did not move opposite the current caption")
+        assert(position === "above" ? Math.abs(noteBox.top - box.bottom - 2) < 1 : Math.abs(noteBox.bottom + 2 - box.top) < 1,
+          `float credit did not move opposite the ${position} caption (editing: ${editing})`)
         const previous = elements[0].getBoundingClientRect()
         assert(box.top - previous.bottom >= 17, "captioned float lost its minimum vertical clearance")
         if(position !== "above") assert(noteBox.top >= previous.bottom, "horizontal attribution overlaps the preceding float")
@@ -11034,7 +12252,7 @@ await check("far floats adapt to column margins and survive standalone export", 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "far float fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const theme = doc.createElement("style")
@@ -11173,7 +12391,7 @@ await check("float previews match projected media bounds", async () => {
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "float preview fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const events = view as unknown as {MouseEvent: typeof MouseEvent, DragEvent: typeof DragEvent, DataTransfer: typeof DataTransfer}
@@ -11318,7 +12536,7 @@ await check("lane media fills available width and resizes with native handles", 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "media resize fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const theme = doc.createElement("style")
@@ -11398,7 +12616,7 @@ await check("pinned floats keep their selection frame aligned while scrolling", 
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "pinned float fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, theme = doc.createElement("style")
     theme.textContent = defaultDocumentTheme.source
@@ -11443,7 +12661,7 @@ await check("sticky float overlap updates full-width selection borders while scr
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "sticky overlap fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, pin = doc.querySelector<HTMLElement>("#pin")!, target = doc.querySelector<HTMLElement>("#wide")!
     const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
@@ -11482,7 +12700,7 @@ await check("pinned empty media stays in place and keeps its controls clickable"
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow!
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "empty media fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const {layout, media, selection, transformation} = editor.features
@@ -11533,7 +12751,7 @@ await check("wide widgets follow adaptive float lanes", async () => {
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "wide widget fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const theme = doc.createElement("style")
@@ -11728,7 +12946,7 @@ await check("two-column side width follows its widest element", async () => {
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor && !view.editorError, "two-column fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const theme = doc.createElement("style")
@@ -11819,7 +13037,7 @@ await check("empty document gutters prefer floats throughout the viewport", asyn
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "gutter fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, events = view as unknown as typeof globalThis
     editor.schema.extendWidgets([{tagName: "native-gutter-widget"}])
@@ -11872,7 +13090,7 @@ await check("outer document margins accept floats beside existing columns", asyn
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "outer-margin fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, events = view as unknown as typeof globalThis
     editor.schema.extendWidgets([{tagName: "native-gutter-widget"}])
@@ -11978,7 +13196,7 @@ await check("empty graphics drag through their full capture outline into floats"
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "empty graphic fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!, events = view as unknown as typeof globalThis
     for(const width of [418, 1400]) for(const edge of ["up", "right", "down", "left"]) for(const side of ["left", "right"] as const) {
@@ -12030,7 +13248,7 @@ await check("shape keyboard drops stay in captured graphics and ribbon shapes us
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "shape drop fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     for(const width of [1400, 1900]) for(const container of ["body", "main"]) for(const source of ["keyboard", "ribbon"]) for(const side of ["left", "right", "flow"] as const) {
@@ -12123,7 +13341,7 @@ await check("ribbon elements are rejected over captured graphics with native con
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "ribbon graphic fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const events = view as unknown as {DragEvent: typeof DragEvent, DataTransfer: typeof DataTransfer}
@@ -12183,7 +13401,7 @@ await check("shape keyboard drags retain capture through appendix surfaces", asy
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor}
-    for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForFixtureEditor(view)
     assert(view.editor, "keyboard drag fixture did not initialize")
     const editor = view.editor!, doc = frame.contentDocument!
     const events = view as unknown as {DragEvent: typeof DragEvent, DataTransfer: typeof DataTransfer}
@@ -12246,10 +13464,10 @@ await check("document float lanes leave widget-internal floats local", () => che
 await check("native drag floats in preview areas and preserves ordinary gap drops", () => checkNativeFloatDrag(nativeRootEditor, assert, layoutFrame))
 
 await check("version previews preserve editing mode and reject native and direct mutations", async () => {
-  const section = document.createElement("section")
+  const section = document.createElement("blockquote")
   section.id = "native-history-section"
   section.innerHTML = '<p>Hello</p><custom-history-widget state="ready"></custom-history-widget><template><b>Template</b></template><svg xmlns="http://www.w3.org/2000/svg"><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#shape"></use></svg>'
-  fixture.append(section)
+  document.body.append(section)
   const history = editor.features.history
   try {
     const snapshot = await history.actions.prepareVersionSave({type: "prepareVersionSave"})
@@ -14090,7 +15308,7 @@ await check("rotated figure captions flow upright and their transformation frame
         editor.doc.syncFromDOM()
         const html = editor.toHTML()
         assert(!new DOMParser().parseFromString(html, "text/html").body.innerHTML.includes("◆"), "layout markers leaked into saved content")
-        assert(new DOMParser().parseFromString(html, "text/html").querySelector("script#webwriter-figure-layout")?.textContent,
+        assert(new DOMParser().parseFromString(html, "text/html").querySelector("script#webwriter-figure-layout")?.getAttribute("src"),
           "standalone save lost caption layout")
         assert(!html.includes('src="./figure-rotation.ts"'), "test fixture script leaked into the standalone save")
         editor.destroy()
@@ -14232,7 +15450,7 @@ await check("full width resizing clears the float column", async () => {
     document.body.append(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
-      for(let attempt = 0; !view.editor && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+      await waitForFixtureEditor(view)
       assert(view.editor && !view.editorError, "wide resize fixture did not initialize")
       const editor = view.editor!, doc = frame.contentDocument!, theme = doc.createElement("style")
       theme.textContent = defaultDocumentTheme.source; doc.head.append(theme)

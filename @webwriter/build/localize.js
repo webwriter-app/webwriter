@@ -8,11 +8,14 @@ import deepl from "deepl-node"
 import {JSDOM} from "jsdom"
 import { promises as fs } from "fs"
 import {join} from "path"
-import {exec as execSync} from "child_process"
+import {execFile} from "child_process"
+import {fileURLToPath} from "node:url"
 import {promisify} from "util"
 import {createInterface} from "readline/promises"
+import {widgetLocales} from "./widget-locales.js"
 
-const exec = promisify(execSync)
+const run = promisify(execFile)
+const litLocalizeCLI = fileURLToPath(import.meta.resolve("@lit/localize-tools/bin/lit-localize.js"))
 
 
 export async function confirm(prompt="Do you want to continue?") {
@@ -64,13 +67,12 @@ export function mergeDeep(target, ...sources) {
 
 export async function localize(force=false) {
   try {
-    if(!(await getPackageTranslator())) {
-      throw Error("Initializing lit-localize + DeepL failed. Are you sure that both are set up properly? https://webwriter.app/docs/widgets/localization/")
-    }
+    if(!(await prepareLocalizationConfig(force))) return
   } catch(err) {
     console.error(err)
     return
   }
+  if(!process.env.DEEPL_API_KEY) console.log("No DEEPL_API_KEY found. Preparing and applying local exchange files.")
   const outputDir = await getXliffDir()
   try {
     await fs.access(outputDir)
@@ -93,16 +95,22 @@ export async function localizePackageJson(force=false) {
     const path = editingConfigExternalPath = pkg.exports["./editing-config.json"]
     editingConfigExternal = JSON.parse(await fs.readFile(path, "utf8"))
   }
-  let editingConfig = mergeDeep({".": {description: {en: pkg.description}}}, pkg?.editingConfig, editingConfigExternal)
-  const targetLocales = await getTargetLocales()
+  const {sourceLocale, targetLocales} = await readLocalizationConfig()
+  const sourceLanguage = sourceLocale.split("-")[0]
+  const editingConfig = mergeDeep({".": {}}, pkg.editingConfig, editingConfigExternal)
+  if(pkg.description && !editingConfig["."].description) {
+    editingConfig["."].description = {[sourceLocale]: pkg.description}
+  }
   const outputDir = await getXliffDir()
   const configEntries = Object.fromEntries(Object.keys(editingConfig).map(ek => {
     const entry = editingConfig[ek]
     const toLocalize = Object.keys(entry).filter(k => localizableKeys.includes(k))
-    const entries = Object.fromEntries(toLocalize.map(k => [k, entry[k]?.en ?? entry[k]?._]))
+    const entries = Object.fromEntries(toLocalize.map(k => {
+      const value = entry[k]
+      return [k, typeof value === "string" ? value : value?.[sourceLocale] ?? value?.[sourceLanguage] ?? value?._]
+    }))
     return [ek, toLocalize.length? entries: undefined]
   }).filter(([_, v]) => v))
-  let configValues = {}
   try {
     await fs.access(join(outputDir, "pkg"))
   }
@@ -123,40 +131,46 @@ export async function localizePackageJson(force=false) {
         configValues[sk] = {...configValues[sk], ...Object.fromEntries(ids.map(id => [id, xliff2Js.resources[sk][id].target]))}
       })
     }
-    const xliff = xliffFromUnits(configEntries, l, Object.keys(configValues).length? configValues: undefined)
+    const xliff = xliffFromUnits(configEntries, l, configValues, sourceLocale)
     return fs.writeFile(join(outputDir, "pkg", `${l}.xliff`), xliff, "utf8")
   }))
   
-  if(force || await confirm(`Localize package.json (${localizableKeys.map(k => k + "s").join(", ")}) to ${targetLocales.length} languages with the DeepL API?`)) {
+  if(process.env.DEEPL_API_KEY && (force || await confirm(`Localize package.json (${localizableKeys.map(k => k + "s").join(", ")}) to ${targetLocales.length} languages with the DeepL API?`))) {
     await Promise.allSettled(targetLocales.map(l => translateXLIFFDocument(join(outputDir, "pkg", `${l}.xliff`), false)))
   }
 
   console.log("Updating package.json with exchange files...")
+  const translatedLocales = new Set()
   await Promise.all(targetLocales.map(async l => {
     const path = join(outputDir, "pkg", `${l}.xliff`)
     const xliff2 = await fs.readFile(path, "utf8")
     const xliff2Js = await xliff2js(xliff2)
     Object.keys(editingConfig).forEach(ek => {
       localizableKeys.filter(k => k in editingConfig[ek]).forEach(k => {
-        k in (pkg.editingConfig[ek] ?? {}) && delete pkg.editingConfig?.[ek]?.[k]
+        const target = xliff2Js.resources?.[ek]?.[k]?.target
+        const source = editingConfig[ek][k]
+        const existing = editingConfigExternal[ek]?.[k]
+        if(pkg.editingConfig?.[ek]) delete pkg.editingConfig[ek][k]
         editingConfigExternal[ek] = {
           ...editingConfigExternal[ek],
           [k]: {
-            ...editingConfigExternal[ek]?.[k],
-            [l]: xliff2Js.resources?.[ek]?.[k]?.target
+            ...(typeof source === "string" ? {[sourceLocale]: source} : source),
+            ...(isObject(existing) ? existing : {}),
+            ...(target ? {[l]: target} : {})
           }
         }
+        if(target) translatedLocales.add(l)
       })
     })
   }))
   if(!editingConfigExternalPath) {
     pkg.exports = {...pkg.exports, "./editing-config.json": "./editing-config.json"}
   }
-  await fs.writeFile("./editing-config.json", JSON.stringify(editingConfigExternal, undefined, 2), "utf8")
+  await fs.writeFile(editingConfigExternalPath ?? "./editing-config.json", JSON.stringify(editingConfigExternal, undefined, 2), "utf8")
   pkg.keywords = Array.from(new Set([
-    ...pkg.keywords,
-    "widget-lang-en",
-    ...targetLocales.map(l => `widget-lang-${l}`)
+    ...(pkg.keywords ?? []),
+    `widget-lang-${sourceLocale}`,
+    ...targetLocales.filter(l => translatedLocales.has(l)).map(l => `widget-lang-${l}`)
   ]))
   await fs.writeFile("./package.json", JSON.stringify(pkg, undefined, 2), "utf8")
 }
@@ -167,7 +181,7 @@ export async function localizeSnippets(force=false) {
   const snippetKeys = Object.keys(pkgExports).filter(k => k.startsWith("./snippets/"))
   
   console.log(`Generating exchange files for snippets...`)
-  const targetLocales = await getTargetLocales()
+  const {sourceLocale, targetLocales} = await readLocalizationConfig()
   const outputDir = await getXliffDir()
   const snippetTextEntries = await Promise.all(snippetKeys.map(async k => {
     const path = pkgExports[k]
@@ -202,10 +216,10 @@ export async function localizeSnippets(force=false) {
         snippetValues[sk] = {...snippetValues[sk], ...Object.fromEntries(ids.map(id => [id, xliff2Js.resources[sk][id].target]))}
       })
     }
-    const xliff = xliffFromUnits(snippetEntries, l, Object.keys(snippetValues).length? snippetValues: undefined)
+    const xliff = xliffFromUnits(snippetEntries, l, snippetValues, sourceLocale)
     return fs.writeFile(join(outputDir, "snippets", `${l}.xliff`), xliff, "utf8")
   }))
-  if(force || await confirm(`Localize ${snippetKeys.length} snippet${snippetKeys.length > 1? "s": ""} to ${targetLocales.length} languages with the DeepL API?`)) {
+  if(process.env.DEEPL_API_KEY && snippetKeys.length && (force || await confirm(`Localize ${snippetKeys.length} snippet${snippetKeys.length > 1? "s": ""} to ${targetLocales.length} languages with the DeepL API?`))) {
     await Promise.allSettled(targetLocales.map(l => translateXLIFFDocument(join(outputDir, "snippets", `${l}.xliff`), false)))
   }
 
@@ -223,8 +237,12 @@ export async function localizeSnippets(force=false) {
       return
     }
     snippetKeys.forEach(sk => {
-      const ids = Object.keys(xliff2Js.resources?.[sk] ?? {})
-      json[sk] = {...json[sk], ...Object.fromEntries(ids.map(id => [id, {...json[sk]?.[id], [l]: xliff2Js.resources[sk][id].target}]))}
+      for(const [id, {target}] of Object.entries(xliff2Js.resources?.[sk] ?? {})) {
+        if(!target) continue
+        const entries = json[sk] ??= {}
+        const translations = entries[id] ??= {}
+        translations[l] = target
+      }
     })
   }))
   await Promise.all(Object.keys(json).map(async sk => {
@@ -236,7 +254,8 @@ export async function localizeSnippets(force=false) {
     const dom = new JSDOM(html)
     const localization = dom.window.document.querySelector(".snippet-localization")
     if(localization) {
-      localization.textContent = JSON.stringify(json[sk])
+      const translations = JSON.parse(localization.textContent)
+      localization.textContent = JSON.stringify(mergeDeep(translations, json[sk]))
     }
     else {
       const script = dom.window.document.createElement("script")
@@ -273,32 +292,30 @@ function htmlToUnits(html) {
 }
 
 export async function localizeWidgets(force=false) {
-  const litLocalize = JSON.parse(await fs.readFile("./lit-localize.json", "utf8"))
+  const litLocalize = await readLocalizationConfig()
   console.log("Generating exchange files for widgets...")
-  await exec("npx @lit/localize-tools extract")
+  await run(process.execPath, [litLocalizeCLI, "extract"])
   const dirPath = litLocalize.interchange.xliffDir
-  const dir = await fs.readdir(dirPath)
-  const paths = dir
-    .filter(relPath => relPath.endsWith(".xlf"))
-    .map(relPath => join(dirPath, relPath))
-  if(force || await confirm(`Localize widgets from '${litLocalize.sourceLocale}' to ${litLocalize.targetLocales.length} languages with the DeepL API?`)) {
-    await Promise.allSettled(paths.map(path => translateXLIFFDocument(path, true)))
+  if(process.env.DEEPL_API_KEY && (force || await confirm(`Localize widgets from '${litLocalize.sourceLocale}' to ${litLocalize.targetLocales.length} languages with the DeepL API?`))) {
+    await Promise.allSettled(litLocalize.targetLocales.map(locale => translateXLIFFDocument(join(dirPath, `${locale}.xlf`), true)))
   }
   console.log("Updating widgets with exchange files...")
-  await exec("npx @lit/localize-tools build")
+  await run(process.execPath, [litLocalizeCLI, "build"])
 }
 
-async function getPackageTranslator() {
+async function prepareLocalizationConfig(force) {
   const litLocalizePath = "./lit-localize.json"
   let litLocalize
   try {
     litLocalize = JSON.parse(await fs.readFile(litLocalizePath, "utf8"))
   }
   catch(err) {
+    if(err.code !== "ENOENT") throw err
+    const [sourceLocale, ...targetLocales] = widgetLocales.map(({code}) => code)
     const defaultLitLocalize = {
       "$schema": "https://raw.githubusercontent.com/lit/lit/main/packages/localize-tools/config.schema.json",
-      "sourceLocale": "en",
-      "targetLocales": ["de", "ar", "bg", "cs", "da", "nl", "et", "fi", "fr", "el", "hu", "it", "lv", "lt", "nb", "pl", "pt-PT", "ro", "ru", "sk", "sl", "es", "sv", "tr", "uk", "pt-BR", "ko", "ja", "id", "zh-hans", "zh-hant"],
+      sourceLocale,
+      targetLocales,
       "tsConfig": "./tsconfig.json",
       "output": {
         "mode": "runtime",
@@ -310,7 +327,7 @@ async function getPackageTranslator() {
         "xliffDir": "./localization"
       }
     }
-    if(!(await confirm(`No lit-localize.json found in this directory (or invalid JSON). Generate one (y) or abort (n)?`))) {
+    if(!force && !(await confirm("Generate lit-localize.json?"))) {
       return
     }
     await fs.writeFile(litLocalizePath, JSON.stringify(defaultLitLocalize, undefined, 2))
@@ -329,40 +346,24 @@ async function getPackageTranslator() {
     }
     await fs.writeFile(join(litLocalize.output.outputDir, "index.js"), text, "utf8")
   }
-  try {
-    return new deepl.Translator(process.env.DEEPL_API_KEY)
-  }
-  catch {
-    if(!process.env.DEEPL_API_KEY) {
-      console.log(`No DEEPL_API_KEY found in env - skipping machine translation`)
-      return
-    }
-    throw Error(`Invalid key *****${process.env.DEEPL_API_KEY.slice(-5)}`)
-  }
+  return litLocalize
 }
 
-async function getTargetLocales() {
-  const litLocalize = JSON.parse(await fs.readFile("./lit-localize.json", "utf8"))
-  return litLocalize?.targetLocales
-}
-
-async function getOutputDir() {
-  const litLocalize = JSON.parse(await fs.readFile("./lit-localize.json", "utf8"))
-  return litLocalize?.output?.outputDir
+async function readLocalizationConfig() {
+  return JSON.parse(await fs.readFile("./lit-localize.json", "utf8"))
 }
 
 async function getXliffDir() {
-  const litLocalize = JSON.parse(await fs.readFile("./lit-localize.json", "utf8"))
-  return litLocalize?.interchange?.xliffDir
+  return (await readLocalizationConfig()).interchange.xliffDir
 }
 
-export function xliffFromUnits(units, trgLang, values={}) {
+export function xliffFromUnits(units, trgLang, values={}, srcLang="en") {
   const ns = "urn:oasis:names:tc:xliff:document:2.0"
   const {window} = new JSDOM()
   const doc = window.document.implementation.createDocument(ns, "xliff")
   const root = doc.documentElement
   root.setAttribute("version", "2.1")
-  root.setAttribute("srcLang", "en")
+  root.setAttribute("srcLang", srcLang)
   root.setAttribute("trgLang", trgLang)
   for(const [fileId, unitsForFile] of Object.entries(units)) {
     const file = doc.createElementNS(ns, "file")
@@ -417,7 +418,7 @@ async function translateXLIFFDocument(path, isXliff1=true) {
     await translator.translateDocument(
       srcPath,
       targetPath,
-      sourceLanguage,
+      sourceLanguage.split("-")[0],
       targetLanguage
     )
     const doneXliff2 = await fs.readFile(targetPath, "utf8")

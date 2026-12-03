@@ -7,13 +7,11 @@ import chevronLeftIcon from "@tabler/icons/outline/chevron-left.svg?raw"
 import chevronRightIcon from "@tabler/icons/outline/chevron-right.svg?raw"
 import {WebWriterPackageRegistry, type PackageMember, type WebWriterPackage} from "../packages"
 import {fetchWithin} from "../npm-files"
-import {galleryDocument, galleryExample, galleryPreviewPackages, galleryPackages, galleryTagFilters, type GalleryWidget} from "../widget-gallery"
-import {editorFrameOrigin} from "../frame-origins"
-import {previewFrameHTML} from "../frame-document"
+import {galleryDocument, galleryExample, galleryPackageLabels, galleryPreviewPackages, galleryPackages, galleryTagFilters, type GalleryWidget} from "../widget-gallery"
+import {isGalleryPreviewMessage, prepareGalleryPreviewFrame, sendGalleryPreviewDocument, type GalleryPreviewFrame} from "../gallery-preview-frame"
 import {resolvePackageDependencies} from "../package-dependencies"
 import {cardOverlayStyles} from "./card-overlay"
-import {language, t, SiteLanguageController} from "../site-language"
-import galleryPreviewEntryURL from "virtual:app-entry/gallery-preview-entry"
+import {language, supportedLanguage, t, SiteLanguageController} from "../site-language"
 import type {EditorView} from "@codemirror/view"
 import {packageGalleryPath, packageGalleryURL, packageNameFromPath} from "../package-gallery-route"
 import {packageKeywordPresentations, type PackageKeywordPresentation} from "../package-keywords"
@@ -31,10 +29,12 @@ const tilePreviews = import.meta.glob("../assets/widgets/**/*.mp4", {eager: true
 /** A recording of editing and then using the widget, in the site language when one exists. */
 const tilePreviewURL = (pkg: WebWriterPackage) => {
   const name = pkg.name.replace(/^@webwriter\//, "")
-  return tilePreviews[`../assets/widgets/${language()}/${name}.mp4`] ?? tilePreviews[`../assets/widgets/${name}.mp4`]
+  const locale = language()
+  return tilePreviews[`../assets/widgets/${locale}/${name}.mp4`]
+    ?? tilePreviews[`../assets/widgets/${locale.split("-")[0]}/${name}.mp4`] ?? tilePreviews[`../assets/widgets/${name}.mp4`]
 }
-type GalleryFrame = {
-  url: string, nonce: string, html: string, ready: boolean, height: number,
+type GalleryFrame = GalleryPreviewFrame & {
+  ready: boolean, height: number,
   timeout?: ReturnType<typeof setTimeout>, markup?: string, editableMarkup?: string,
 }
 const previewMembers = (pkg: WebWriterPackage) => pkg.members.filter(member => member.insertable && (member.kind === "widget" || member.kind === "snippet"))
@@ -46,7 +46,7 @@ const extraEducationLevelIndex = ({kind, label}: KeywordLabel) =>
   extraEducationLevels.findIndex(level => level.kind === kind && level.label === label)
 
 export class WidgetGallery extends LitElement {
-  private languageController = new SiteLanguageController(this, () => this.stopTilePreview())
+  private languageController = new SiteLanguageController(this, () => this.updateLanguage())
   static properties = {
     wall: {type: Boolean, reflect: true},
     packages: {state: true}, loading: {state: true}, error: {state: true}, query: {state: true}, selectedTag: {state: true}, selectedLanguage: {state: true},
@@ -236,11 +236,12 @@ export class WidgetGallery extends LitElement {
   private shared = false
   private editing = true
   private fitVideo = false
-  private registry = new WebWriterPackageRegistry(undefined, "en")
+  private registry!: WebWriterPackageRegistry
   private catalogAbort = new AbortController()
   private catalogReady?: Promise<void>
   private previewRevision = 0
   private exampleMarkup: string | null = null
+  private exampleLanguage?: string
   private documentMarkup?: string
   private codeParticipant = 0
   private codeVisible = false
@@ -320,7 +321,7 @@ export class WidgetGallery extends LitElement {
     const controller = this.catalogAbort = new AbortController()
     this.registry = new WebWriterPackageRegistry((input, init) => fetchWithin(fetch, String(input), {
       ...init, signal: controller.signal, credentials: "omit",
-    }, 15_000), "en")
+    }, 15_000), language())
     this.dependencyPlans.clear()
     this.loading = true
     this.error = ""
@@ -334,7 +335,9 @@ export class WidgetGallery extends LitElement {
     try {
       const packages = await this.registry.search({includeDeprecation: true})
       if(!signal.aborted) {
+        const locale = language()
         this.packages = packages.filter(pkg => pkg.name.startsWith("@webwriter/"))
+          .map(pkg => galleryPackageLabels(pkg, locale))
         this.tagFilters = galleryTagFilters(this.packages)
         if(!this.tagFilters.has(this.selectedTag)) this.selectedTag = ""
       }
@@ -343,6 +346,19 @@ export class WidgetGallery extends LitElement {
       if(!signal.aborted) this.error = `The published widget catalog could not be loaded. ${String((error as Error).message ?? error)}`
     }
     finally { if(!signal.aborted) this.loading = false }
+  }
+
+  private updateLanguage() {
+    this.stopTilePreview()
+    const locale = language()
+    this.packages = this.packages.map(pkg => galleryPackageLabels(pkg, locale))
+    if(!this.detail) return
+    this.detail = galleryPackageLabels(this.detail, locale)
+    if(!this.selected) return
+    const member = this.detail.members.find(member => member.id === this.selected?.member.id)
+    if(!member) return
+    this.selected = {pkg: this.detail, member}
+    if(this.exampleMarkup === null) void this.loadPreview()
   }
 
   private onPopState = () => {
@@ -375,6 +391,7 @@ export class WidgetGallery extends LitElement {
   }
 
   private openPreview(pkg: WebWriterPackage) {
+    pkg = galleryPackageLabels(pkg, language())
     this.detail = pkg
     const members = previewMembers(pkg)
     const member = members.find(member => member.kind === "widget") ?? members[0]
@@ -450,6 +467,7 @@ export class WidgetGallery extends LitElement {
     this.codeEditor = undefined
     this.codeVisible = false
     this.exampleMarkup = null
+    this.exampleLanguage = undefined
     this.documentMarkup = undefined
     this.codeParticipant = 0
   }
@@ -487,7 +505,7 @@ export class WidgetGallery extends LitElement {
     try {
       const {mountExampleHTMLEditor} = await import("../example-code-editor")
       await this.updateComplete
-      if(selection !== this.selected || !this.codeVisible || this.exampleMarkup === null) return
+      if(selection?.member.id !== this.selected?.member.id || !this.codeVisible || this.exampleMarkup === null) return
       this.codeEditor ??= mountExampleHTMLEditor(this.renderRoot.querySelector<HTMLElement>(".preview-code-editor")!,
         this.codeMarkup ?? this.exampleMarkup, this.codeLabel, update => {
           clearTimeout(this.editTimer)
@@ -501,7 +519,7 @@ export class WidgetGallery extends LitElement {
       this.codeEditor.requestMeasure()
     }
     catch {
-      if(selection === this.selected && this.codeVisible) {
+      if(selection?.member.id === this.selected?.member.id && this.codeVisible) {
         this.codeVisible = false
         this.previewError = "The HTML editor could not be loaded."
       }
@@ -526,28 +544,39 @@ export class WidgetGallery extends LitElement {
     }, 45_000)
     try {
       let content = markup
-      if(content === undefined && widget.member.kind === "snippet") content = await this.registry.fetchSnippet(widget.member)
+      const locale = language()
+      let documentLocale = this.exampleLanguage ?? locale
+      if(content === undefined && widget.member.kind === "snippet") content = await this.registry.fetchSnippet(widget.member, locale)
       if(content === undefined) {
         const first = widget.pkg.members.find(member => member.kind === "snippet")
         let published: string | null = null
         if(first) {
           try {
-            const snippet = await this.registry.fetchSnippet(first)
+            const snippet = await this.registry.fetchSnippet(first, locale)
             if(galleryExample(snippet, widget)) published = snippet
           }
           catch { /* An existing lesson or the widget's defaults remain available. */ }
         }
-        const {galleryLessonExample} = await import("../gallery-examples")
-        if(!current()) return
-        const example = published ?? galleryLessonExample(widget)
+        let example = published
+        if(example === null) {
+          const [{galleryLessonExample}, {exampleTextTranslator}] = await Promise.all([
+            import("../gallery-examples"), import("../example-catalogs"),
+          ])
+          const translate = await exampleTextTranslator(locale)
+          if(!current()) return
+          const lesson = galleryLessonExample(widget, translate)
+          example = lesson?.html ?? null
+          if(lesson && !lesson.localized && !locale.startsWith("en-")) documentLocale = "en"
+        }
         if(example === null && !widget.member.tagName) {
           throw new Error("The published example could not be downloaded.")
         }
         content = example ?? document.createElement(widget.member.tagName!).outerHTML
       }
       if(!current()) return
-      const source = galleryDocument(content, widget.member.label)
+      const source = galleryDocument(content, widget.member.label, documentLocale)
       this.exampleMarkup ??= source.body.innerHTML
+      this.exampleLanguage ??= documentLocale
       this.documentMarkup = source.body.innerHTML
       this.updateCode()
       this.fitVideo = !!source.querySelector("webwriter-interactive-video")
@@ -568,37 +597,28 @@ export class WidgetGallery extends LitElement {
       }
       const {map} = await plan
       if(!current()) return
-      const frameOrigin = editorFrameOrigin()
-      const base = new URL(import.meta.env.BASE_URL, `${frameOrigin}/`)
-      const entry = new URL(galleryPreviewEntryURL, base)
-      if(widget.member.tagName && source.getElementsByTagName(widget.member.tagName).length) entry.searchParams.set("tag", widget.member.tagName)
+      const params = new URLSearchParams()
+      if(widget.member.tagName && source.getElementsByTagName(widget.member.tagName).length) params.set("tag", widget.member.tagName)
       const network = packages.find(pkg => pkg.name === "@webwriter/network")
-      if(network) entry.searchParams.set("network-version", network.version)
+      if(network) params.set("network-version", network.version)
       const slides = packages.find(pkg => pkg.name === "@webwriter/slides")
-      if(slides) entry.searchParams.set("slides-version", slides.version)
+      if(slides) params.set("slides-version", slides.version)
       const hash = packages.find(pkg => pkg.name === "@webwriter/hash")
-      if(hash) entry.searchParams.set("hash-version", hash.version)
+      if(hash) params.set("hash-version", hash.version)
       const model = packages.find(pkg => pkg.name === "@webwriter/deep-learning-model")
-      if(model) entry.searchParams.set("model-version", model.version)
+      if(model) params.set("model-version", model.version)
       const tags = packages.flatMap(pkg => pkg.members.flatMap(member => member.kind === "widget" && member.tagName ? [member.tagName] : []))
-      if(tags.length) entry.searchParams.set("tags", [...new Set(tags)].join(","))
+      if(tags.length) params.set("tags", [...new Set(tags)].join(","))
       // Keep parent widgets disconnected until their child widget definitions exist.
       const staged = source.createElement("template")
       staged.id = "webwriter-gallery-content"
       staged.content.append(...source.body.childNodes)
       source.body.append(staged)
-      this.createFrame = () => {
-        const nonce = crypto.randomUUID()
-        const html = previewFrameHTML(source.cloneNode(true) as Document, {
-          bridgeNonce: nonce, packages, importMap: map,
-          hostOrigin: location.origin, frameOrigin, entryURL: entry.href, executeScripts: true,
-        })
-        const url = new URL("frame-shell.html", base)
-        url.searchParams.set("kind", "preview")
-        url.searchParams.set("revision", String(revision))
-        url.hash = new URLSearchParams({nonce}).toString()
-        return {url: url.href, html, nonce, ready: false, height: 440}
-      }
+      this.createFrame = () => ({
+        ...prepareGalleryPreviewFrame(source.cloneNode(true) as Document, revision, crypto.randomUUID(), {packages, importMap: map}, params),
+        ready: false,
+        height: 440,
+      })
       this.previewStatus = "Loading widget…"
       this.frames = [this.createFrame()]
       this.addPeer()
@@ -672,13 +692,9 @@ export class WidgetGallery extends LitElement {
 
   private onMessage = (event: MessageEvent) => {
     const frame = this.frames.find(frame => event.data?.bridgeNonce === frame.nonce)
-    if(!frame || event.source !== this.frameElement(frame)?.contentWindow || event.origin !== new URL(frame.url).origin) return
-    if(event.data.type === "webwriter-frame-shell-ready" && event.data.kind === "preview"
-      && event.data.revision === String(this.previewRevision) && frame.html) {
-      this.postFrame(frame, {type: "webwriter-frame-document", html: frame.html})
-      frame.html = ""
-    }
-    else if(event.data.type === "gallery-preview-ready") {
+    if(!frame || !isGalleryPreviewMessage(event, frame, this.frameElement(frame)?.contentWindow)) return
+    if(sendGalleryPreviewDocument(event, frame, this.previewRevision, message => this.postFrame(frame, message))) return
+    if(event.data.type === "gallery-preview-ready") {
       if(frame.ready) return
       frame.ready = true
       clearTimeout(frame.timeout)
@@ -766,7 +782,7 @@ export class WidgetGallery extends LitElement {
       .sort((a, b) => extraEducationLevelIndex(a) - extraEducationLevelIndex(b))
     const fields = options.filter(option => option.kind === "field").sort(byCode)
     const general = options.filter(option => option.kind !== "level" && option.kind !== "field")
-      .sort((a, b) => a.label.localeCompare(b.label, locale))
+      .sort((a, b) => t(a.label).localeCompare(t(b.label), locale))
     const buttons = (tags: typeof options, extra = false) => repeat(tags, option => option.key, option => html`
       <button type="button" class="keyword-badge tag-filter" data-kind=${option.kind} ?data-extra-education-level=${extra}
         aria-pressed=${this.selectedTag === option.key}
@@ -775,7 +791,7 @@ export class WidgetGallery extends LitElement {
           this.selectedTag = this.selectedTag === option.key ? "" : option.key
         }}>
         ${this.keywordIcon(option.icon)}
-        <span>${option.label}</span>
+        <span>${t(option.label)}</span>
       </button>`)
     return html`<fieldset class="tag-filters">
       <legend>${t("Filter by tag")}</legend>
@@ -823,9 +839,9 @@ export class WidgetGallery extends LitElement {
       keywords.push(selectedLevel)
     }
     return keywords.length ? html`<ul class="keyword-list ${placement}-keywords" role="list" aria-label=${t("Package tags")}>
-      ${keywords.map(keyword => html`<li class="keyword-badge ${placement}-keyword" data-kind=${keyword.kind} title=${keyword.description ?? nothing}>
+      ${keywords.map(keyword => html`<li class="keyword-badge ${placement}-keyword" data-kind=${keyword.kind} title=${keyword.description ? t(keyword.description) : nothing}>
         ${this.keywordIcon(keyword.icon)}
-        <span>${keyword.label}</span>
+        <span>${keyword.kind === "language" || keyword.kind === "custom" ? keyword.label : t(keyword.label)}</span>
         ${keyword.additionalLanguages?.length ? html`<span title=${keyword.additionalLanguages.join(", ")}>+${keyword.additionalLanguages.length}</span>` : nothing}
       </li>`)}
     </ul>` : nothing
@@ -834,7 +850,7 @@ export class WidgetGallery extends LitElement {
   private renderTile(pkg: WebWriterPackage) {
     const siteLanguage = language()
     const locale = [new URLSearchParams(location.search).get("lang"), ...(navigator.languages ?? [navigator.language])]
-      .find(tag => tag?.toLowerCase().split("-")[0] === siteLanguage) ?? siteLanguage
+      .find(tag => supportedLanguage(tag) === siteLanguage) ?? siteLanguage
     const candidates = packagePreviewCandidates(pkg, locale)
     const bundled = tilePreviewURL(pkg)
     const start = candidates.length || bundled

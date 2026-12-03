@@ -10,6 +10,7 @@ import {isDataBlockType, stripActiveContent} from "../active-content"
 import {isWidgetOptionsState} from "../widget-options"
 import {effectiveDistribution} from "../distribution-dom"
 import {hasPresentationState} from "../presentation-state.js"
+import {language, setLanguage} from "../site-language"
 import type {ActionDeclaration, OptionDeclaration, PermissionDeclaration} from "../../../lit/index"
 
 class OptionsWidget extends HTMLElement {
@@ -529,11 +530,11 @@ describe("WidgetFeature", () => {
 
   it("assigns distinct UUIDv4 IDs to connected widgets, including nested and inline widgets", async () => {
     editor.schema.extendWidgets([{tagName: "demo-inline", editingConfig: {inline: true}}])
-    document.body.innerHTML = '<section><!--keep--><demo-note><p><demo-inline id=""></demo-inline></p></demo-note><unknown-element></unknown-element></section>'
+    document.body.innerHTML = '<blockquote><!--keep--><demo-note><p><demo-inline id=""></demo-inline></p></demo-note><unknown-element></unknown-element></blockquote>'
     editor.features.widget.refresh()
     const inserted = document.createElement("demo-widget")
     expect(inserted.id).toBe("")
-    document.querySelector("section")!.append(inserted)
+    document.querySelector("blockquote")!.append(inserted)
     await new Promise(resolve => setTimeout(resolve))
 
     const widgets = [...document.querySelectorAll("demo-note, demo-inline, demo-widget")]
@@ -541,7 +542,7 @@ describe("WidgetFeature", () => {
     ids.forEach(id => expect(id).toMatch(/^ww[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/))
     expect(new Set(ids).size).toBe(3)
     expect(document.querySelector("unknown-element")!.hasAttribute("id")).toBe(false)
-    expect(document.querySelector("section")!.hasAttribute("id")).toBe(false)
+    expect(document.querySelector("blockquote")!.hasAttribute("id")).toBe(false)
     ids.forEach(id => {
       expect(editor.toHTML(true)).toContain(`id="${id}"`)
       expect(sharedHTML()).toContain(`id="${id}"`)
@@ -861,10 +862,12 @@ describe("widget options", () => {
   })
 
   it("describes the options and actions of the selected widget", () => {
-    document.documentElement.lang = "de"
     document.body.innerHTML = '<p>Before</p><demo-options count="3" shuffled widget-data="[1,2]" mode="b"></demo-options>'
     const widget = document.querySelector("demo-options")!
+    const originalLanguage = language()
+    setLanguage("de", false)
     const state = editor.features.widget.getOptionsState([document.body, widget])!
+    setLanguage(originalLanguage, false)
     expect(state.path).toEqual([1])
     expect(state.options).toEqual([
       {name: "count", type: "number", label: "Anzahl", attribute: "count", value: 3, min: 0},
@@ -876,7 +879,6 @@ describe("widget options", () => {
     ])
     expect(state.actions).toEqual([{name: "reset", label: "Reset"}])
     expect(editor.features.widget.getOptionsState([document.body, document.querySelector("p")!])).toBeNull()
-    document.documentElement.removeAttribute("lang")
   })
 
   it("writes options to their reflected attributes", () => {
@@ -1075,7 +1077,7 @@ describe("widget element conversions", () => {
   })
 
   it("exports a fragment of sibling elements with their comments and undoes it together", () => {
-    document.body.innerHTML = '<section><demo-conversion id="quiz"><li>One</li><li>Two</li></demo-conversion><p>After</p></section>'
+    document.body.innerHTML = '<blockquote><demo-conversion id="quiz"><li>One</li><li>Two</li></demo-conversion><p>After</p></blockquote>'
     const widget = document.querySelector("demo-conversion")!
     feature.refresh()
     editor.doc.syncFromDOM()
@@ -1085,7 +1087,7 @@ describe("widget element conversions", () => {
     expect(state.targets.map(target => target.tag)).toEqual(["ul", "details"])
     expect(run(state.sourceId, "details")).toBe(true)
     const converted = editor.toHTML(true)
-    expect(converted).toBe("<section><details><summary>One</summary><p>Timeline entry</p></details><!--entry--><details><summary>Two</summary><p>Timeline entry</p></details><!--entry--><p>After</p></section>")
+    expect(converted).toBe("<blockquote><details><summary>One</summary><p>Timeline entry</p></details><!--entry--><details><summary>Two</summary><p>Timeline entry</p></details><!--entry--><p>After</p></blockquote>")
     expect(sharedHTML()).toContain("<details><summary>Two</summary><p>Timeline entry</p></details>")
     editor.doc.undo()
     expect(editor.toHTML(true)).toBe(original)

@@ -1,8 +1,11 @@
 import { ModuleCore, type CoreOptions } from "./base.js";
+import { formatDuration, parseDuration } from "./duration.js";
+import { localizedText as localized } from "./locale.js";
 import { type MessagesOption } from "./messages.js";
 import { type SettingsMessages } from "./messages/settings/index.js";
 import type { LocalizedText, OptionDeclaration } from "./options.js";
 export { settingsMessages, type SettingsMessages } from "./messages/settings/index.js";
+export { formatDuration, localized, parseDuration };
 /** What a setting can hold. A selection of several choices is a list of their values. */
 export type SettingValue = string | number | boolean | readonly string[];
 /**
@@ -136,12 +139,6 @@ export declare function normalizeSetting(declaration: SettingDeclaration, value:
 export declare function parseSetting(declaration: SettingDeclaration, attribute: string | null): SettingValue | undefined;
 /** The attribute value, or null for "no attribute": the default is never written. A list is written as JSON. */
 export declare function serializeSetting(declaration: SettingDeclaration, value: unknown): string | null;
-/** Picks the text for a language: the exact tag, then the language, then `_`. */
-export declare function localized(text: LocalizedText | undefined, locale: string): string | undefined;
-/** Seconds as `m:ss` or `h:mm:ss`, with a fraction if there is one: the form the editor's duration control shows. */
-export declare function formatDuration(seconds: number): string;
-/** The seconds of `90`, `1:30` or `1:00:00`, with or without a fraction. Undefined for anything else. */
-export declare function parseDuration(text: string): number | undefined;
 /** Options of `SettingsCore`. */
 export type SettingsOptions = CoreOptions & {
     /** Default: the host class's `static settings`. */
@@ -216,7 +213,7 @@ export declare class SettingsCore extends ModuleCore<SettingsSnapshot> {
      * Defines one accessor per setting on `target`, backed by the attribute.
      * For hosts whose library does not make the properties itself.
      */
-    defineProperties(target?: object): void;
+    defineProperties(target?: object): () => void;
     getSnapshot(): SettingsSnapshot;
     protected onConnect(): void;
     protected onRefresh(): void;

@@ -2,15 +2,13 @@
 
 import type {DistributionSelection} from "../features/distribution"
 import * as Y from "yjs"
-import {decodeSharedDOMAttribute, INTERNAL_NAMESPACE, INTERNAL_NODE_KIND, INTERNAL_QUALIFIED_NAME} from "../domdoc-codec"
 import {EditorDocumentReplica, isEditorDocumentUpdate} from "../editor-document-sync"
 import {isDataBlock} from "../active-content"
 import {closestElement, containsElement, hasClass, readableNodePath, type ReadableElement, type ReadableNode} from "../dom-readers"
-import {applyPreviewUpdate} from "../live-session-permissions.js"
 import {createBrowserDistributionValidator} from "../distribution-snapshot"
 import {filterLiveSessionDocument} from "../distribution-dom"
 import {prepareWidgetGroupingsForSerialization, restoreWidgetGroupingClones} from "../widget-grouping-dom"
-import {captureLiveSessionReplay, captureLiveSessionSnapshot, type LiveSessionReplay} from "../live-session-replay"
+import {advanceCheckpoint, captureLiveSessionReplay, captureLiveSessionSnapshot, type LiveSessionReplay} from "../live-session-replay"
 import {cleanLiveSessionDocument} from "../live-session-replay"
 import {LiveSessionLrs, createLrsConnection, type LrsConfiguration, type LrsStatus} from "../live-session-lrs"
 import type {ReplayLrsProgress} from "../live-session-replay-lrs"
@@ -105,6 +103,7 @@ import {
   type StyleMarkValues,
 } from "../marks"
 import {authoredClassValue, clearEditorArtifacts, clearInlinePlacement, isWidgetShadowInteraction, isTextFieldInteraction, getInertDocument} from "../utility"
+import {language, siteLanguageRevision, SiteLanguageController, t} from "../site-language"
 import {
   imageMapAreaAttributeOptions,
   isImageMapHotspotShape,
@@ -122,13 +121,16 @@ import {
 import type {DialogSelectionState} from "../dialog"
 import type {MathSelectionState} from "../math"
 import type {ElementAttributeState} from "../element-attributes"
-import {defaultMediaAccept, matchesWidgetFileFormat, readMediaFileAsDataUrl, widgetOptionValue, type WidgetOptionsState} from "../widget-options"
+import {defaultMediaAccept, isRecord, matchesWidgetFileFormat, readMediaFileAsDataUrl, widgetOptionValue, type WidgetOptionsState} from "../widget-options"
 import {groupWidgetFileFormats} from "../widget-file-formats"
 import {
   aiEditReviewEvent,
   attachmentConfirmationEvent,
+  captureEditorSelection,
   mediaSearchRequestEvent,
   editorFrameControlMessage,
+  focusActiveEditorInteraction,
+  restoreEditorSelectionBookmark,
   restoreSnapshotTextNodeRuns,
   executeCompleteEvent,
   emptyVersionHistoryState,
@@ -167,6 +169,7 @@ import {
   type ExecuteCompleteDetail,
   type ExecuteFailureDetail,
   type FigureSelectionState,
+  type SelectionBookmark,
   type SelectionGap,
   type SelectionPathItem,
   type SelectionPathSection,
@@ -202,6 +205,8 @@ import {isPackageImportMap, loadDocumentPackages, packageImportMapId, packageMod
 import type {IImportMap} from "@jspm/import-map"
 import {applyPreviewWidgetSnapshot, LivePreview, previewElementAtPath, previewElementPath, previewWidgetElements} from "../live-preview"
 import {editorFrameOrigin} from "../frame-origins"
+import {EditorFrameLifecycle, editorFrameShellURL, isEditorFrameMessage, postToEditorFrame} from "../editor-frame-lifecycle"
+import {prepareDocumentSave, writeDocumentFile} from "../editor-document-save"
 import {createLiveHostIdentity} from "../live-peer"
 import {frameImportMap, frameLocalPackageURL, framePackages} from "../frame-local-packages"
 import {getSectionOption, isSectionElement, isSectionName, type SectionName} from "../sections"
@@ -213,6 +218,7 @@ import {LOCAL_PACKAGE_ROUTE_PREFIX} from "../local-package-worker"
 import {LocalPackageManager} from "../local-package-manager"
 import {defaultDocumentTheme} from "../document-themes"
 import type {AIDocumentToolCall, AIDocumentToolHandler} from "../ai-client"
+import {AI_HTML_CHARACTERS} from "../ai-context"
 import {aiPage, type AIChangeOperation} from "../ai-tools"
 import {readmeAuthorNotes, shareAttributes, widgetReferenceExamples, widgetReferenceFromManifest, widgetReferenceFromReadme, type AIWidgetElementReference} from "../ai-widget-reference"
 import {aiWidgetMarkupProblems} from "../ai-widget-checks"
@@ -319,8 +325,12 @@ export const documentRecoveryMaxStalenessMs = 60_000
 const noPathItems: DocumentTreeItem[] = []
 
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === "object" && !Array.isArray(value)
+function parseFrameDocumentSnapshot(response: unknown) {
+  if(!isRecord(response) || typeof response.html !== "string") throw new Error("The editor did not return its document")
+  const source = new DOMParser().parseFromString(response.html, "text/html")
+  restoreSnapshotTextNodeRuns(source.body, response.textNodeRuns)
+  return source
+}
 
 /** Keeps the current value when a bridge message repeats it, so that a state
  * of plain data which did not change does not render the shell again. */
@@ -361,13 +371,6 @@ const isStoredPackage = (value: unknown): value is WebWriterPackage => {
     && Array.isArray(value.members) && value.members.every(isStoredPackageMember)
     && Array.isArray(value.scripts) && value.scripts.every(script => typeof script === "string")
     && Array.isArray(value.styles) && value.styles.every(style => typeof style === "string")
-}
-
-type SelectionBookmark = {
-  anchorNode: Node
-  anchorOffset: number
-  focusNode: Node
-  focusOffset: number
 }
 
 type RibbonInputEventDetail = {
@@ -416,6 +419,11 @@ export type EmbeddedAIService = {
  * runs the editor module there, keeping editor styles, selection and DOM
  * mutations isolated from the host document. */
 export class DomEditor extends LitElement {
+  private readonly locale = new SiteLanguageController(this, () => {
+    this.lang = language()
+    this.invalidateDocumentTree()
+    this.postFrameControl("interface-language", {interfaceLanguage: language()})
+  })
   static properties = {
     embedded: {type: Boolean, reflect: true},
     closeLabel: {type: String, attribute: "close-label"},
@@ -580,21 +588,13 @@ export class DomEditor extends LitElement {
 
   private editorDocument: Document | null = null
   private editorWindow: Window | null = null
+  private readonly frameLifecycle = new EditorFrameLifecycle()
   private editorOpaque = false
-  private editorFrameStartupError: {revision: number, message: string} | null = null
-  private editorShellRevision = -1
-  private editorShellInstanceId: string | null = null
   private editorFramePackageMapError: {error: unknown} | null = null
-  private editorInitializedRevision = -1
   private previewShellInstanceId: string | null = null
   private readonly registeredWidgetTags = new Set<string>()
-  private readonly frameRequests = new Map<string, {resolve: (value: any) => void, reject: (reason: unknown) => void,
-    timer: ReturnType<typeof setTimeout>}>()
   private readonly bridgeNonce = randomIdentifier("bridge")
   private documentTreeObserver: MutationObserver | null = null
-  private editorReadyPromise: Promise<Window> | null = null
-  private editorReadyResolve: ((editorWindow: Window) => void) | null = null
-  private editorReadyReject: ((reason: unknown) => void) | null = null
   private packageLoadPromise: Promise<unknown> | null = null
   private requestSequence = 0
   private packageLoadSequence = 0
@@ -1436,6 +1436,7 @@ export class DomEditor extends LitElement {
     @media (max-height: 600px) {
       .document-layouts-bar {padding-block: .25rem; min-height: 5.85rem}
       .document-layouts-heading {min-height: 1rem; margin-bottom: .2rem}
+      .document-layouts-main-title {display: none}
       .document-layouts-combined-title {display: inline}
       .document-layouts-main-heading {width: calc(100% - 1.8rem)}
       .document-layouts-bar .recent-documents-title {display: none}
@@ -1699,12 +1700,12 @@ export class DomEditor extends LitElement {
 
   private sendEditorFrameDocument(frame: HTMLIFrameElement) {
     const revision = this.frameRevision
-    const instanceId = this.editorShellInstanceId
+    const instanceId = this.frameLifecycle.shellInstanceId
     const packages = this.installedPackages
     const packageSetKey = this.packageSetKey(packages)
     const hostOrigin = window.location.origin
     const frameOrigin = editorFrameOrigin()
-    const isCurrent = () => this.isConnected && this.frameRevision === revision && this.editorShellInstanceId === instanceId
+    const isCurrent = () => this.isConnected && this.frameRevision === revision && this.frameLifecycle.shellInstanceId === instanceId
       && this.editorIframe() === frame && this.installedPackages === packages
     const send = (map: IImportMap | null) => frame.contentWindow?.postMessage({
       type: "webwriter-frame-document",
@@ -1756,10 +1757,7 @@ export class DomEditor extends LitElement {
     if(!this.editorOpaque) return this.currentPreviewHTML()
     await this.waitForEditorWindow()
     const response = await this.requestFrameControl("snapshot")
-    if(typeof response.html !== "string") throw new Error("The editor did not return its document")
-    const source = new DOMParser().parseFromString(response.html, "text/html")
-    restoreSnapshotTextNodeRuns(source.body, response.textNodeRuns)
-    return this.preparePreviewDocument(source)
+    return this.preparePreviewDocument(parseFrameDocumentSnapshot(response))
   }
 
   private preparePreviewDocument(source: Document, dependencies = {packages: this.installedPackages, importMap: this.packageImportMap}) {
@@ -1788,39 +1786,11 @@ export class DomEditor extends LitElement {
   }
 
   private frameShellURL(kind: "editor" | "preview", revision: number) {
-    const url = new URL(`${import.meta.env.BASE_URL}frame-shell.html`, `${editorFrameOrigin()}/`)
-    url.searchParams.set("kind", kind)
-    url.searchParams.set("revision", String(revision))
-    // An embedded editor's frames serve the embedding page (frame-origins.ts checks it may).
-    if(this.embedded) url.searchParams.set("host", window.location.origin)
-    url.hash = new URLSearchParams({nonce: this.bridgeNonce}).toString()
-    return url.href
-  }
-
-  /** The frame lives on the configured origin, distinct from the app. */
-  private editorTargetOrigin() {
-    if(this.editorOpaque) return editorFrameOrigin()
-    const origin = this.editorWindow?.location.origin
-    if(origin && origin !== "null") return origin
-    return window.location.origin === "null" ? "*" : window.location.origin
+    return editorFrameShellURL(kind, revision, this.bridgeNonce, this.embedded)
   }
 
   private postToEditor(message: object) {
-    const editorWindow = this.editorWindow
-    if(!editorWindow) return
-    try {
-      editorWindow.postMessage(message, this.editorTargetOrigin())
-    }
-    catch(error) {
-      // happy-dom reports srcdoc recipients as opaque even when the test
-      // frame is same-origin. Keep this test-only compatibility fallback.
-      const happyDom = globalThis.navigator?.userAgent.includes("HappyDOM")
-      if(happyDom && error && typeof error === "object" && (error as {name?: unknown}).name === "SecurityError") {
-        editorWindow.postMessage(message, "*")
-        return
-      }
-      throw error
-    }
+    if(this.editorWindow) postToEditorFrame(this.editorWindow, this.editorOpaque, message)
   }
 
   private postFrameControl(command: string, detail: object = {}) {
@@ -1829,27 +1799,13 @@ export class DomEditor extends LitElement {
 
   private requestFrameControl(command: string, detail: object = {}) {
     const requestId = `frame-${++this.requestSequence}`
-    return new Promise<any>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.frameRequests.delete(requestId)
-        reject(new Error("The editor frame did not respond"))
-      }, executeTimeoutMs)
-      this.frameRequests.set(requestId, {resolve, reject, timer})
-      this.postFrameControl(command, {requestId, ...detail})
-    })
+    return this.frameLifecycle.request(requestId, () => this.postFrameControl(command, {requestId, ...detail}), executeTimeoutMs)
   }
 
   private liveSessionIdFromURL() {
     if(this.embedded) return null
     const value = new URL(location.href).searchParams.get(liveSessionParameter)
     return value && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value) ? value : null
-  }
-
-  private liveSessionShareLink(sessionId: string, token: string) {
-    const url = new URL(location.href)
-    url.searchParams.set(liveSessionParameter, sessionId)
-    url.searchParams.set(liveSessionTokenParameter, token)
-    return liveLearnerURL(url, editorFrameOrigin(), import.meta.env.BASE_URL, this.backendSession?.collaborationUrl).href
   }
 
   private learnerIdentity(sessionId: string): LiveSessionIdentity {
@@ -2067,40 +2023,7 @@ export class DomEditor extends LitElement {
   private statesAtLiveStep(stepCount: number) {
     if(stepCount < this.liveStateCacheStep) this.resetLiveStateCache()
     for(const step of this.liveSteps.slice(this.liveStateCacheStep, stepCount)) {
-      if(!step.learner) continue
-      const previous = this.liveStateCache.get(step.learner)
-      let html = step.html
-      try {
-        if(step.html !== undefined || step.htmlCheckpoint !== undefined) {
-          this.livePreviewDocuments.get(step.learner)?.destroy()
-          this.livePreviewDocuments.delete(step.learner)
-        }
-        if(step.htmlCheckpoint !== undefined) {
-          const doc = new Y.Doc()
-          this.livePreviewDocuments.set(step.learner, doc)
-          html = applyPreviewUpdate(doc, step.htmlCheckpoint)
-        }
-        if(step.htmlUpdate !== undefined) {
-          const doc = this.livePreviewDocuments.get(step.learner)
-          if(doc) html = applyPreviewUpdate(doc, step.htmlUpdate)
-        }
-      }
-      catch {
-        this.livePreviewDocuments.get(step.learner)?.destroy()
-        this.livePreviewDocuments.delete(step.learner)
-      }
-      this.liveStateCache.set(step.learner, {
-        ...(previous ?? {learner: step.learner}),
-        learner: step.learner,
-        time: step.time,
-        ...(html !== undefined ? {html} : {}),
-        ...(step.cursor !== undefined ? {cursor: {...step.cursor}} : {}),
-        ...(step.pointer !== undefined ? {pointer: {...step.pointer}} : {}),
-        ...(step.click !== undefined ? {click: {...step.click}, clickStep: step.id} : {}),
-        ...(step.scroll !== undefined ? {scroll: {...step.scroll}} : {}),
-        ...(step.regions !== undefined ? {regions: step.regions.map(region => ({...region}))} : {}),
-        ...(step.widgets !== undefined ? {widgets: step.widgets.map(widget => ({...widget}))} : {}),
-      })
+      advanceCheckpoint(this.liveStateCache, this.livePreviewDocuments, step, {continueOnDocumentError: true})
     }
     this.liveStateCacheStep = stepCount
     return new Map(this.liveStateCache)
@@ -2665,18 +2588,11 @@ export class DomEditor extends LitElement {
 
   private initializeEditorFrame(iframe: HTMLIFrameElement) {
     if(iframe !== this.editorIframe()) return
+    this.detachEditorFrame(new Error("The editor iframe was reloaded"))
     this.textKeyboardEligible = false
     this.textKeyboardDisplay = "inactive"
     this.nativeTextKeyboard = false
     this.guidedTourReady = false
-    this.handleHostWindowFocus()
-    for(const pending of this.frameRequests.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(new Error("The editor iframe was reloaded"))
-    }
-    this.frameRequests.clear()
-    this.dirtyTrackingReady = false
-    this.dirtyTrackingMutationPending = false
     this.elementStyleRefreshSequence++
     this.elementStyle = {
       target: null,
@@ -2684,26 +2600,7 @@ export class DomEditor extends LitElement {
       computed: {},
       context: {display: "", parentDisplay: ""},
     }
-    if(this.dirtyTrackingTimer !== undefined) clearTimeout(this.dirtyTrackingTimer)
-    this.documentTreeObserver?.disconnect()
-    this.documentTreeObserver = null
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener(aiEditReviewEvent, this.handleInlineAIEditReview)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("focus", this.handleHostWindowFocus)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("blur", this.handleHostWindowBlur)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("pointerdown", this.handleEditorPointerDown, true)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("beforeinput", this.handleEditorBeforeInput, true)
-    this.editorDocument?.removeEventListener("focusin", this.handleEditorFocus)
-    this.editorDocument?.removeEventListener("keydown", this.handleConfiguredShortcut, true)
-    this.editorDocument?.removeEventListener("wheel", this.dismissFloatInfo, true)
-    iframe.removeEventListener("focus", this.handleEditorFrameFocus)
-    iframe.removeEventListener("blur", this.handleEditorFrameBlur)
-    this.clearMotionStylesheet()
-    this.documentReplica?.destroy()
-    this.documentReplica = null
-    this.documentReplicaCommitted = null
     this.documentReplicaId = randomIdentifier("replica")
-    this.documentReplicaSequence = 0
-    this.documentReplicaSyncPending = false
     this.editorOpaque = iframe.contentDocument === null
     this.editorDocument = iframe.contentDocument
     if(this.editorDocument) registerFrameArtifacts(this.editorDocument, this.bridgeNonce)
@@ -2811,21 +2708,23 @@ export class DomEditor extends LitElement {
         this.documentTreeObserver = null
       }
     }
-    // Observe before feature capture listeners can claim canvas/slide gestures.
-    if(!this.editorOpaque) this.editorWindow?.addEventListener("pointerdown", this.handleEditorPointerDown, true)
-    if(!this.editorOpaque) this.editorWindow?.addEventListener("beforeinput", this.handleEditorBeforeInput, true)
-    this.editorDocument?.addEventListener("focusin", this.handleEditorFocus)
-    this.editorDocument?.addEventListener("keydown", this.handleConfiguredShortcut, true)
-    this.editorDocument?.addEventListener("wheel", this.dismissFloatInfo, {capture: true, passive: true})
-    if(!this.editorOpaque) this.editorWindow?.addEventListener(aiEditReviewEvent, this.handleInlineAIEditReview)
-    if(!this.editorOpaque) this.editorWindow?.addEventListener("focus", this.handleHostWindowFocus)
-    if(!this.editorOpaque) this.editorWindow?.addEventListener("blur", this.handleHostWindowBlur)
-    iframe.addEventListener("focus", this.handleEditorFrameFocus)
-    iframe.addEventListener("blur", this.handleEditorFrameBlur)
+    const signal = this.frameLifecycle.startListeners()
+    if(!this.editorOpaque) {
+      // Observe before feature capture listeners can claim canvas/slide gestures.
+      this.editorWindow?.addEventListener("pointerdown", this.handleEditorPointerDown, {capture: true, signal})
+      this.editorWindow?.addEventListener("beforeinput", this.handleEditorBeforeInput, {capture: true, signal})
+      this.editorWindow?.addEventListener(aiEditReviewEvent, this.handleInlineAIEditReview, {signal})
+      this.editorWindow?.addEventListener("focus", this.handleHostWindowFocus, {signal})
+      this.editorWindow?.addEventListener("blur", this.handleHostWindowBlur, {signal})
+      this.editorDocument?.addEventListener("focusin", this.handleEditorFocus, {signal})
+      this.editorDocument?.addEventListener("keydown", this.handleConfiguredShortcut, {capture: true, signal})
+      this.editorDocument?.addEventListener("wheel", this.dismissFloatInfo, {capture: true, passive: true, signal})
+    }
+    iframe.addEventListener("focus", this.handleEditorFrameFocus, {signal})
+    iframe.addEventListener("blur", this.handleEditorFrameBlur, {signal})
     if(this.editorWindow) {
       const editorWindow = this.editorWindow
-      const editorReadyResolve = this.editorReadyResolve
-      const editorReadyReject = this.editorReadyReject
+      const {resolve: editorReadyResolve, reject: editorReadyReject} = this.frameLifecycle.readyCallbacks
       const initializeMessage: InitializeEditorMessage = {
         type: initializeEditorMessage,
         touchKeyboard: this.offerTextKeyboard,
@@ -2833,6 +2732,7 @@ export class DomEditor extends LitElement {
         bridgeNonce: this.bridgeNonce,
         documentReplicaId: this.documentReplicaId,
         language: this.settings.language,
+        interfaceLanguage: language(),
         username: this.username,
         disableAnimations: this.settings.disableAnimations,
         shortcuts: {...this.settings.shortcuts},
@@ -2955,10 +2855,9 @@ export class DomEditor extends LitElement {
       }, 0)
     }
     else {
-      this.editorReadyReject?.(new Error("The DOM editor iframe has no content window"))
+      this.frameLifecycle.readyCallbacks.reject?.(new Error("The DOM editor iframe has no content window"))
     }
-    this.editorReadyResolve = null
-    this.editorReadyReject = null
+    this.frameLifecycle.clearReadyCallbacks()
   }
 
   /** Dirty tracking for a generated Canvas or Slides document ignores local
@@ -3034,10 +2933,7 @@ export class DomEditor extends LitElement {
   private async captureAuthoredDocumentSnapshot() {
     if(!this.editorOpaque) return this.authoredDocumentSnapshot()
     const response = await this.requestFrameControl("snapshot")
-    if(typeof response.html !== "string") throw new Error("The editor did not return its document")
-    const source = new DOMParser().parseFromString(response.html, "text/html")
-    restoreSnapshotTextNodeRuns(source.body, response.textNodeRuns)
-    return this.authoredDocumentSnapshot(false, source)
+    return this.authoredDocumentSnapshot(false, parseFrameDocumentSnapshot(response))
   }
 
   private async retainFreshDocumentLayout(revision: number, initialSnapshot?: string | null) {
@@ -3047,10 +2943,7 @@ export class DomEditor extends LitElement {
       // only for this comparison; live host readers stay on the Yjs replica.
       const response = await this.requestFrameControl("snapshot")
       if(revision !== this.frameRevision) return
-      if(typeof response.html !== "string") throw new Error("The editor did not return its document")
-      const source = new DOMParser().parseFromString(response.html, "text/html")
-      restoreSnapshotTextNodeRuns(source.body, response.textNodeRuns)
-      convertedSnapshot = this.authoredDocumentSnapshot(false, source)
+      convertedSnapshot = this.authoredDocumentSnapshot(false, parseFrameDocumentSnapshot(response))
     }
     if(revision !== this.frameRevision || this.fileHandle !== null || this.backendDocumentId !== null) return
     if(initialSnapshot !== undefined) {
@@ -3306,51 +3199,13 @@ export class DomEditor extends LitElement {
       this.postFrameControl("save-selection")
       return
     }
-    const selection = this.editorDocument?.getSelection()
-    const body = this.editorDocument?.body
-    if(!selection?.anchorNode || !selection.focusNode || !body) return
-
-    const isInEditor = (node: Node) => node === body || body.contains(node)
-    if(!isInEditor(selection.anchorNode) || !isInEditor(selection.focusNode)) return
-
-    this.savedEditorSelection = {
-      anchorNode: selection.anchorNode,
-      anchorOffset: selection.anchorOffset,
-      focusNode: selection.focusNode,
-      focusOffset: selection.focusOffset,
-    }
+    this.savedEditorSelection = captureEditorSelection(this.editorDocument)
   }
 
   private restoreEditorSelection() {
-    if(this.editorOpaque) {
-      this.savedEditorSelection = null
-      return
-    }
     const bookmark = this.savedEditorSelection
     this.savedEditorSelection = null
-    const selection = this.editorDocument?.getSelection()
-    const body = this.editorDocument?.body
-    if(!bookmark || bookmark === "remote" || !selection || !body) return
-
-    const isInEditor = (node: Node) => node === body || body.contains(node)
-    if(!isInEditor(bookmark.anchorNode) || !isInEditor(bookmark.focusNode)) return
-
-    const offset = (node: Node, value: number) => Math.min(
-      value,
-      node.nodeType === Node.TEXT_NODE ? node.textContent?.length ?? 0 : node.childNodes.length,
-    )
-    try {
-      selection.setBaseAndExtent(
-        bookmark.anchorNode,
-        offset(bookmark.anchorNode, bookmark.anchorOffset),
-        bookmark.focusNode,
-        offset(bookmark.focusNode, bookmark.focusOffset),
-      )
-    }
-    catch {
-      // The command may have removed a bookmarked node. In that case the
-      // editor's current selection is safer than restoring a stale bookmark.
-    }
+    if(!this.editorOpaque && bookmark !== "remote") restoreEditorSelectionBookmark(this.editorDocument, bookmark)
   }
 
   /** The search for openly licensed media (media-search-dialog.ts): the chosen result, or null. */
@@ -3374,27 +3229,13 @@ export class DomEditor extends LitElement {
       return
     }
     const features = (this.editorWindow as Window & {editor?: DOMEditor} | null)?.editor?.features
-    const graphic = features?.graphic
-    if(graphic?.textEditingRange) {
-      this.savedEditorSelection = null
-      this.editorWindow?.focus()
-      graphic.focusTextInput()
-      return
-    }
-    if(features?.mark.focusWidgetText()) {
-      this.savedEditorSelection = null
-      return
-    }
-    if(features?.selection?.focusCapturedWidget?.()) {
+    if(focusActiveEditorInteraction(this.editorWindow, features)) {
       this.savedEditorSelection = null
       return
     }
     // Activating designMode can collapse the range established by a command.
     // Preserve that live range unless the caller requested its saved bookmark.
-    if(!restoreSelection) {
-      this.savedEditorSelection = null
-      this.saveEditorSelection()
-    }
+    if(!restoreSelection) this.saveEditorSelection()
     const iframe = this.editorIframe()
     iframe?.focus({preventScroll: true})
     this.editorWindow?.focus()
@@ -3408,7 +3249,7 @@ export class DomEditor extends LitElement {
     if(import.meta.env.MODE !== "test" && !this.backendSession) await this.loginToBackend()
     if(!this.isConnected) return
     if(!this.backendSession?.collaborationUrl) {
-      this.reportFileError(new Error("Connect to a collaboration server to join a live session"))
+      this.reportFileError(new Error(t("Connect to a collaboration server to join a live session")))
       return
     }
     const identity = this.learnerIdentity(sessionId)
@@ -3417,7 +3258,7 @@ export class DomEditor extends LitElement {
     const fragment = new URLSearchParams(url.hash.slice(1))
     const hostPublicKey = fragment.get("liveKey") ?? "", secret = fragment.get("liveSecret") ?? ""
     if(hostPublicKey ? !/^[A-Za-z0-9_-]{87}$/.test(hostPublicKey) || !/^[A-Za-z0-9_-]{32}$/.test(secret) : !/^[A-Za-z0-9_-]{24,256}$/.test(token)) {
-      this.reportFileError(new Error("This live-session link is missing its host identity"))
+      this.reportFileError(new Error(t("This live-session link is missing its host identity")))
       return
     }
     const session = new LiveSession({
@@ -3611,7 +3452,7 @@ export class DomEditor extends LitElement {
     try {
       if(!this.editorWindow) await this.waitForEditorWindow()
       if(generation !== this.previewGeneration) return
-      if(this.distributionPendingConfigs.size && !await this.distributionWriteQueue) throw new Error("Distribution settings could not be saved before preview")
+      if(this.distributionPendingConfigs.size && !await this.distributionWriteQueue) throw new Error(t("Distribution settings could not be saved before preview"))
       if(generation !== this.previewGeneration) return
       const lock = this.setPreviewEditingLocked(true)
       if(lock) await lock
@@ -3630,7 +3471,7 @@ export class DomEditor extends LitElement {
         ? await this.currentPreviewHTMLFromFrame()
         : this.currentPreviewHTML()
       if(generation !== this.previewGeneration) return
-      if(frameRevision !== this.frameRevision) throw new Error("The editor document changed while opening preview")
+      if(frameRevision !== this.frameRevision) throw new Error(t("The editor document changed while opening preview"))
       if(this.fullscreenEditing) {
         this.setPreviewEditingLocked(false)
         this.savedEditorSelection = this.previewSelection
@@ -4135,9 +3976,17 @@ export class DomEditor extends LitElement {
 
   private readonly handleAIDocumentTool: AIDocumentToolHandler = async (call: AIDocumentToolCall, options = {}) => {
     if(call.name === "read_editor_capabilities") {
-      if(call.id.endsWith("/context")) this.aiDocumentedPackages.clear()
-      const capabilities = await this.execute({...call.arguments, type: "readAIEditorCapabilities"}, options) as Record<string, unknown>
+      const prefetch = call.id.endsWith("/context")
+      if(prefetch) this.aiDocumentedPackages.clear()
+      const capabilities = await this.execute({...call.arguments, ...(prefetch ? {topic: "context"} : {}),
+        type: "readAIEditorCapabilities"}, options) as Record<string, unknown>
       if((call.arguments.topic ?? "overview") !== "overview") return capabilities
+      if(prefetch) return {...capabilities,
+        guidance: "Find named passages with inspect_elements text in long documents. Call read_editor_capabilities for detailed authoring and native layout guidance.",
+        widgets: this.aiWidgetOverview().map(({packageName, version, members}) =>
+          ({packageName, version, members: members.map(member => member.label)})).slice(0, 12),
+        widgetCatalog: "Use list_widgets to search installed and available packages when needed.",
+      }
       const catalog = this.aiWidgetCatalogOverview()
       return {...capabilities, widgets: this.aiWidgetOverview(), ...(catalog.length ? {widgetCatalog: {
         note: "Not installed yet. Read a package's reference, then install what the change needs with install_widget_packages.",
@@ -4146,12 +3995,18 @@ export class DomEditor extends LitElement {
     }
     if(call.name === "read_widget_reference") return this.readAIWidgetReference(call.arguments, options)
     if(call.name === "install_widget_packages") return this.installAIWidgetPackages(call, options)
-    if(call.name === "inspect_elements") return this.execute({...call.arguments, type: "inspectAIElements"}, options)
+    if(call.name === "inspect_elements") return this.execute({limit: 8, ...call.arguments, type: "inspectAIElements"}, options)
     if(call.name === "list_widgets") return this.listAIWidgets(call.arguments)
     if(call.name === "search_media") return this.searchAIMedia(call.arguments, options.signal)
     if(call.name === "read_widget_documentation") return this.readAIWidgetDocumentation(call.arguments, options)
     if(call.name === "read_current_document") {
-      return await this.execute({...call.arguments, type: "readAIDocument"}, options)
+      const {mode, limit} = call.arguments
+      if(limit !== undefined && typeof limit !== "number") throw new TypeError("Use a numeric document read limit")
+      return await this.execute({...call.arguments, type: "readAIDocument",
+        ...(mode === "outline" || mode === "head" ? {} : {
+          limit: Math.min(limit ?? AI_HTML_CHARACTERS, AI_HTML_CHARACTERS),
+        }),
+      }, options)
     }
     if(call.name === "read_current_selection") {
       return await this.execute({type: "readAISelection"}, options)
@@ -4260,7 +4115,7 @@ export class DomEditor extends LitElement {
       // Packages installed earlier in this turn belong to this proposal from now on.
       const turnInstalls = this.aiTurnInstalls.get(editId.split("/")[0]) ?? []
       const labels = turnInstalls.map(name => this.installedPackages.find(pkg => pkg.name === name)?.label || name)
-      const result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets,
+      const result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets, rejectGenericSections: true,
         summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}) as {status?: unknown}
       if(result?.status !== "previewing" || !turnInstalls.length) return result
       this.aiTurnInstalls.delete(editId.split("/")[0])
@@ -4353,7 +4208,6 @@ export class DomEditor extends LitElement {
     }
     this.updateCloudExpiry()
     this.updateUserIdentity()
-    this.lang = "en"
     this.updateMotionPreference()
     this.localPackageManager.autoReload = settings.autoReloadPackages
     if(settings.autoUpdatePackages && !previous.autoUpdatePackages) {
@@ -4669,7 +4523,7 @@ export class DomEditor extends LitElement {
       const blob = await worker.save(replay, handle ?? undefined)
       worker.close()
       this.replaySavingWorker = null
-      if(!handle && !blob) throw new Error("Could not create the replay file")
+      if(!handle && !blob) throw new Error(t("Could not create the replay file"))
       if(!handle && blob) {
         const url = URL.createObjectURL(blob)
         const link = document.createElement("a")
@@ -4883,7 +4737,7 @@ export class DomEditor extends LitElement {
         }
         if(!this.activeDocumentRecovery) {
           const claim = await this.claimDocumentRecovery(crypto.randomUUID())
-          if(!claim) throw new Error("Could not claim the recovery draft")
+          if(!claim) throw new Error(t("Could not claim the recovery draft"))
           if(!current()) { claim.release(); return }
           this.activeDocumentRecovery = claim
         }
@@ -4963,12 +4817,12 @@ export class DomEditor extends LitElement {
       try {
         await this.documentRecoveryWrite
         claim = this.activeDocumentRecovery?.id === id ? this.activeDocumentRecovery : await this.claimDocumentRecovery(id)
-        if(!claim) throw new Error("This recovery draft is open in another tab")
+        if(!claim) throw new Error(t("This recovery draft is open in another tab"))
         if(restore) {
           const latest = this.documentRecoveryCheckpoint?.id === id ? this.documentRecoveryCheckpoint : record
           const {html, assets} = await readDocumentRecoverySnapshot(id)
           if(!this.isConnected || revision !== this.documentChangeSequence || frame !== this.frameRevision) {
-            throw new Error("The document changed while opening the recovery draft. Try again.")
+            throw new Error(t("The document changed while opening the recovery draft. Try again."))
           }
           if(await this.reloadDocument(html, false, null, undefined, {
             recovery: claim, discardRecovery, assets, beforeSwitch: () => this.clearDocumentCollaboration(),
@@ -5017,7 +4871,7 @@ export class DomEditor extends LitElement {
   /** Returns whether the switch discards unsaved changes, or null if cancelled. */
   private confirmDocumentSwitch(): boolean | null {
     if(!this.fileDirty) return false
-    return window.confirm("Discard the unsaved changes to this document?") ? true : null
+    return window.confirm(t("Discard the unsaved changes to this document?")) ? true : null
   }
 
   private get documentProofreadingEnabled() {
@@ -5031,6 +4885,7 @@ export class DomEditor extends LitElement {
 
   private saveDocumentSettingsAs(id: string | null) {
     this.documentSettingsId = id
+    this.renderRoot.querySelector<AppRibbon>("app-ribbon")?.identifyAIDocument(id)
     persistDocumentSettings(id, this.documentSettings)
   }
 
@@ -5057,12 +4912,12 @@ export class DomEditor extends LitElement {
     await ribbon?.cancelAIWork()
     if(!this.isConnected || revision !== this.documentChangeSequence || frameRevision !== this.frameRevision
       || installed !== this.installedPackages) {
-      throw new Error("The document changed while loading its widgets. Open the file again.")
+      throw new Error(t("The document changed while loading its widgets. Open the file again."))
     }
     this.dismissGuidedTour()
     this.freshDocumentLayoutSnapshot = null
     this.aiDocumentedPackages.clear()
-    this.editorFrameStartupError = null
+    this.frameLifecycle.clearStartupError()
     beforeSwitch?.()
     if(this.previewActive || this.previewTransition) this.clearPreview()
     if(packages.length) {
@@ -5078,6 +4933,7 @@ export class DomEditor extends LitElement {
     }
     this.documentHead = emptyDocumentHeadState()
     this.documentSettingsId = settingsId
+    ribbon?.switchAIDocument(settingsId)
     if(isNewDocument) this.accessibilityReviewEnabled = false
     else if(accessibilityReviewEnabled !== undefined) this.accessibilityReviewEnabled = accessibilityReviewEnabled
     else if(settingsId) this.accessibilityReviewEnabled = true
@@ -5116,10 +4972,17 @@ export class DomEditor extends LitElement {
     finally { finishRecovery?.(switched && discardRecovery) }
   }
 
-  private markAccessibilityReviewEnabled() {
-    if(this.accessibilityReviewEnabled) return
-    this.accessibilityReviewEnabled = true
-    void this.execute({type: "setAccessibilityReviewEnabled", enabled: true}).catch(() => {})
+  private prepareSave(format: FileFormat) {
+    return prepareDocumentSave({
+      execute: action => this.execute(action),
+      offline: format === "offline",
+      currentFrameRevision: () => this.frameRevision,
+      enableAccessibilityReview: () => {
+        if(this.accessibilityReviewEnabled) return
+        this.accessibilityReviewEnabled = true
+        void this.execute({type: "setAccessibilityReviewEnabled", enabled: true}).catch(() => {})
+      },
+    })
   }
 
   private async runFileOperation(operation: () => Promise<void>) {
@@ -5142,7 +5005,7 @@ export class DomEditor extends LitElement {
   private openDocument() {
     if(this.settings.activeCloudServiceId) {
       if(this.fileOperationActive) return Promise.resolve()
-      if(!this.backendClient) {this.reportFileError(new Error("Connect to the configured cloud service in Settings to open a file.")); return Promise.resolve()}
+      if(!this.backendClient) {this.reportFileError(new Error(t("Connect to the configured cloud service in Settings to open a file."))); return Promise.resolve()}
       return this.showOpenDocumentMenu()
     }
     return this.runFileOperation(() => this.performOpenDocument())
@@ -5252,7 +5115,7 @@ export class DomEditor extends LitElement {
     try {
       const {exampleDocumentLayout, findExampleDocument, loadExampleDocument} = await import("../example-documents")
       const example = findExampleDocument(id)
-      if(!example) throw new Error("This example could not be found.")
+      if(!example) throw new Error(t("This example could not be found."))
       const layout = exampleDocumentLayout(new URL(location.href).searchParams.get("layout"))
       const source = await loadExampleDocument(id, layout)
       await startupReady
@@ -5291,7 +5154,7 @@ export class DomEditor extends LitElement {
         const document = await client.getSharedDocument(token)
         await startupReady
         if(!this.isConnected || this.liveSessionActive || !currentLink()) return
-        if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening the editing link. Open the link again.")
+        if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening the editing link. Open the link again."))
         if(await this.reloadDocument(document.content, false, this.backendDocumentReference(document.id, client), true, {
           beforeSwitch: () => {
             this.backendClient = client
@@ -5312,7 +5175,7 @@ export class DomEditor extends LitElement {
         this.focusEditor()
         return
       }
-      if(!reference) throw new Error("The document link is invalid.")
+      if(!reference) throw new Error(t("The document link is invalid."))
       if(!this.isConnected || this.liveSessionActive || !currentLink()) return
       const beforeLoad = async () => {
         await startupReady
@@ -5323,8 +5186,8 @@ export class DomEditor extends LitElement {
           const document = this.recentDocuments.find(document => document.kind === "local" && document.id === reference.id)
             ?? await readLocalDocumentReference(reference.id)
           if(!this.isConnected || !currentLink()) return
-          if(!document || document.kind !== "local") throw new Error("This local document is not stored in this browser. Open the file again to create a new link.")
-          if(!await recentDocumentAccessible(document, null, new Set())) throw new Error("This browser no longer has access to the linked local file. Open the file again to grant access.")
+          if(!document || document.kind !== "local") throw new Error(t("This local document is not stored in this browser. Open the file again to create a new link."))
+          if(!await recentDocumentAccessible(document, null, new Set())) throw new Error(t("This browser no longer has access to the linked local file. Open the file again to grant access."))
           if(!this.isConnected || !currentLink()) return
           await this.performOpenDocument(document.handle, document.id, beforeLoad)
         }
@@ -5337,7 +5200,7 @@ export class DomEditor extends LitElement {
             await this.loginToBackend(reference.apiBaseUrl)
             if(!this.isConnected || !currentLink()) return
           }
-          if(this.backendClient?.apiBaseUrl !== reference.apiBaseUrl) throw new Error("Could not connect to the document storage in this link.")
+          if(this.backendClient?.apiBaseUrl !== reference.apiBaseUrl) throw new Error(t("Could not connect to the document storage in this link."))
           await this.openBackendDocument(reference.documentId, beforeLoad)
           if(this.documentsError) throw new Error(this.documentsError)
         }
@@ -5420,7 +5283,7 @@ export class DomEditor extends LitElement {
     const client = this.backendClient
     const summary = this.savedDocuments.find(document => document.id === event.detail.id)
     if(!client || !summary || this.documentsLoading || this.fileOperationActive) return
-    if(!window.confirm(`Delete “${summary.title}”? This will remove the saved document.`)) return
+    if(!window.confirm(t("Delete “{title}”? This will remove the saved document.", {title: summary.title}))) return
     void this.runFileOperation(async() => {
       this.documentsError = ""
       try {
@@ -5450,14 +5313,14 @@ export class DomEditor extends LitElement {
     const existing = event.detail.id ? this.savedDocuments.find(document => document.id === event.detail.id)
       : this.savedDocuments.find(document => this.baseFileName(document.title) === this.baseFileName(name))
     if(event.detail.id && !existing) return
-    if(existing && !window.confirm(`Replace “${existing.title}”?`)) return
+    if(existing && !window.confirm(t("Replace “{title}”?", {title: existing.title}))) return
     void this.runFileOperation(async () => {
       this.documentsError = ""
       const saved = await this.saveBackendDocument(true, this.formatForFileName(name, this.documentDialogFormat), undefined,
         {name: this.baseFileName(name), id: existing?.id})
       if(client !== this.backendClient) return
       if(saved) this.renderRoot.querySelector<OpenDocumentMenu>("open-document-menu")?.close()
-      else this.documentsError = this.fileError || "Could not save the document."
+      else this.documentsError = this.fileError || t("Could not save the document.")
     })
   }
 
@@ -5517,19 +5380,13 @@ export class DomEditor extends LitElement {
   /** Embedded: the host page saves the document (`saveHandler`). */
   private async saveEmbeddedDocument() {
     const save = this.saveHandler
-    if(!save) {this.reportFileError(new Error("This page cannot save the document.")); return}
+    if(!save) {this.reportFileError(new Error(t("This page cannot save the document."))); return}
     const revision = this.documentChangeSequence
     try {
-      const frameRevision = this.frameRevision
-      const snapshot = await this.execute({type: "prepareVersionSave", offline: this.fileFormat === "offline"})
-      if(!isRecord(snapshot) || typeof snapshot.source !== "string" || typeof snapshot.checkpointId !== "string") {
-        throw new TypeError("The editor returned an invalid save snapshot")
-      }
+      const snapshot = await this.prepareSave(this.fileFormat)
       await save({content: snapshot.source, format: this.fileFormat})
-      this.markAccessibilityReviewEnabled()
-      if(frameRevision === this.frameRevision) {
-        this.updateHistoryState(await this.execute({type: "recordVersionSave", checkpointId: snapshot.checkpointId}))
-      }
+      const historyUpdate = snapshot.recordCheckpoint()
+      if(historyUpdate) this.updateHistoryState(await historyUpdate)
       this.fileDirty = revision !== this.documentChangeSequence
     }
     catch(error) {this.reportFileError(error)}
@@ -5539,7 +5396,7 @@ export class DomEditor extends LitElement {
     if(this.fileOperationActive) return Promise.resolve()
     if(this.embedded) return this.runFileOperation(() => this.saveEmbeddedDocument())
     if(this.settings.activeCloudServiceId) {
-      if(!this.backendClient) {this.reportFileError(new Error("Connect to the configured cloud service in Settings to save a file.")); return Promise.resolve()}
+      if(!this.backendClient) {this.reportFileError(new Error(t("Connect to the configured cloud service in Settings to save a file."))); return Promise.resolve()}
       if(saveAs || !this.backendDocumentId) return this.showOpenDocumentMenu("save", requestedFormat)
       return this.runFileOperation(async () => {await this.saveBackendDocument(false, requestedFormat)})
     }
@@ -5596,7 +5453,7 @@ export class DomEditor extends LitElement {
       this.documentLoading = true
       const source = await file.text()
       if(beforeLoad && !await beforeLoad()) return
-      if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening a file. Open it again to discard those changes.")
+      if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening a file. Open it again to discard those changes."))
       let localDocument: RecentDocument | null = handle ? {
         id: storedId ?? crypto.randomUUID(), title: file.name || handle.name, openedAt: Date.now(), kind: "local", handle,
       } : null
@@ -5606,7 +5463,7 @@ export class DomEditor extends LitElement {
         await this.recentDocumentsReady
         localDocument = (await rememberRecentDocument(this.recentDocuments, localDocument))[0]
       }
-      if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening a file. Open it again to discard those changes.")
+      if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening a file. Open it again to discard those changes."))
       if(await this.reloadDocument(source, false, localDocument ? documentOpenReference(localDocument) : null, true, {
         discardRecovery, beforeSwitch: () => this.clearDocumentCollaboration(),
       }) === false) return
@@ -5711,7 +5568,7 @@ export class DomEditor extends LitElement {
           name = handle.name
         }
         else if(saveAs || !this.downloadedFileName || this.formatForFileName(this.downloadedFileName) !== requestedFormat) {
-          const chosen = window.prompt("File name", this.fileNameForFormat(requestedFormat) || `document${requestedFormat === "offline" ? ".offline" : ""}.html`)
+          const chosen = window.prompt(t("File name"), this.fileNameForFormat(requestedFormat) || `document${requestedFormat === "offline" ? ".offline" : ""}.html`)
           if(chosen === null || !chosen.trim()) return
           name = chosen.trim()
           if(!/\.html?$/i.test(name)) name += requestedFormat === "offline" ? ".offline.html" : ".html"
@@ -5720,22 +5577,11 @@ export class DomEditor extends LitElement {
       const selectedFormat = this.formatForFileName(name, requestedFormat)
       const revision = this.documentChangeSequence
       const recoveryGeneration = this.documentRecoveryGeneration
-      const frameRevision = this.frameRevision
-      const snapshot = await this.execute({type: "prepareVersionSave", offline: selectedFormat === "offline"})
-      if(!isRecord(snapshot) || typeof snapshot.source !== "string" || typeof snapshot.checkpointId !== "string") {
-        throw new TypeError("The editor returned an invalid save snapshot")
-      }
-      const {source, checkpointId} = snapshot
-      if(handle) {
-        const writable = await handle.createWritable()
-        await writable.write(new Blob([source], {type: "text/html;charset=utf-8"}))
-        await writable.close()
-      }
-      else this.triggerFileDownload(source, name)
-      this.markAccessibilityReviewEnabled()
-      if(frameRevision === this.frameRevision) {
-        this.updateHistoryState(await this.execute({type: "recordVersionSave", checkpointId}))
-      }
+      const snapshot = await this.prepareSave(selectedFormat)
+      if(handle) await writeDocumentFile(handle, snapshot.source)
+      else this.triggerFileDownload(snapshot.source, name)
+      const historyUpdate = snapshot.recordCheckpoint()
+      if(historyUpdate) this.updateHistoryState(await historyUpdate)
       this.fileHandle = handle
       this.downloadedFileName = name
       if(!localCopy) {
@@ -5775,8 +5621,8 @@ export class DomEditor extends LitElement {
         }) : Promise.resolve({enabled: false}),
       ])
       if(beforeLoad && !await beforeLoad()) return
-      if(this.backendClient !== client) throw new Error("The document storage connection changed while opening the file.")
-      if(revision !== this.documentChangeSequence) throw new Error("The document changed while opening a file. Open it again to discard those changes.")
+      if(this.backendClient !== client) throw new Error(t("The document storage connection changed while opening the file."))
+      if(revision !== this.documentChangeSequence) throw new Error(t("The document changed while opening a file. Open it again to discard those changes."))
       if(await this.reloadDocument(document.content, false, this.backendDocumentReference(document.id, client), true, {
         discardRecovery,
         beforeSwitch: () => {
@@ -5822,27 +5668,20 @@ export class DomEditor extends LitElement {
     const recoveryGeneration = this.documentRecoveryGeneration
     const client = this.backendClient
     try {
-      const frameRevision = this.frameRevision
-      const snapshot = await this.execute({type: "prepareVersionSave", offline: requestedFormat === "offline"})
-      if(!isRecord(snapshot) || typeof snapshot.source !== "string" || typeof snapshot.checkpointId !== "string") {
-        throw new TypeError("The editor returned an invalid save snapshot")
-      }
-      const {source, checkpointId} = snapshot
-      if(this.backendClient !== client) throw new Error("The cloud service changed while saving the document.")
+      const snapshot = await this.prepareSave(requestedFormat)
+      if(this.backendClient !== client) throw new Error(t("The cloud service changed while saving the document."))
       if(expectedDocument && (!this.settings.autosaveCloudOnBundleChange || this.backendClient !== expectedDocument.client
         || this.backendDocumentId !== expectedDocument.id || this.storageLocation !== "development-server")) return
       const title = target?.name ?? (this.fileName.trim() || "Untitled")
       const targetId = target?.id ?? (!saveAs ? this.backendDocumentId : null)
       const document = targetId
-        ? await client.updateDocument(targetId, {title, content: source, format: requestedFormat})
-        : await client.createDocument({title, content: source, format: requestedFormat})
-      if(this.backendClient !== client) throw new Error("The cloud service changed while saving the document.")
+        ? await client.updateDocument(targetId, {title, content: snapshot.source, format: requestedFormat})
+        : await client.createDocument({title, content: snapshot.source, format: requestedFormat})
+      if(this.backendClient !== client) throw new Error(t("The cloud service changed while saving the document."))
       if(expectedDocument && (this.backendClient !== expectedDocument.client || this.backendDocumentId !== expectedDocument.id)) return
-      this.markAccessibilityReviewEnabled()
-      if(frameRevision === this.frameRevision) {
-        this.updateHistoryState(await this.execute({type: "recordVersionSave", checkpointId}))
-      }
-      if(this.backendClient !== client) throw new Error("The cloud service changed while saving the document.")
+      const historyUpdate = snapshot.recordCheckpoint()
+      if(historyUpdate) this.updateHistoryState(await historyUpdate)
+      if(this.backendClient !== client) throw new Error(t("The cloud service changed while saving the document."))
       if(this.backendDocumentId !== document.id) {
         this.sharedDocumentToken = null
         this.collaborationLink = ""
@@ -5924,9 +5763,9 @@ export class DomEditor extends LitElement {
       if(enabled && (!this.backendDocumentId || this.storageLocation !== "development-server")) {
         const ribbon = this.renderRoot.querySelector<AppRibbon>("app-ribbon")
         if(!await ribbon?.confirmLinkSharing() || !this.isConnected || revision !== this.sharingRequestRevision) return
-        if(!this.backendClient) throw new Error("Connect to a server in Settings before enabling link sharing.")
+        if(!this.backendClient) throw new Error(t("Connect to a server in Settings before enabling link sharing."))
         await this.runFileOperation(async () => { await this.saveBackendDocument(true, this.fileFormat) })
-        if(!this.backendDocumentId || this.storageLocation !== "development-server") throw new Error("Save the document on the server before enabling link sharing.")
+        if(!this.backendDocumentId || this.storageLocation !== "development-server") throw new Error(t("Save the document on the server before enabling link sharing."))
         this.fileHandle = null
         this.downloadedFileName = null
       }
@@ -6104,13 +5943,13 @@ export class DomEditor extends LitElement {
         const matchedFormat = group.formats.find(key => matchesWidgetFileFormat(file, key))
         if(!matchedFormat) throw new TypeError(`Choose a file in ${group.label} format.`)
         if(await this.execute({type: "importWidgetFile", sourceId, format: matchedFormat, file}) !== true) {
-          throw new Error("The file could not be imported into the selected widget.")
+          throw new Error(t("The file could not be imported into the selected widget."))
         }
       }
       else {
         const file = await this.execute({type: "exportWidgetFile", sourceId, format})
         if(!this.isConnected || revision !== this.frameRevision) return
-        if(!(file instanceof File)) throw new Error("The selected widget could not export this file.")
+        if(!(file instanceof File)) throw new Error(t("The selected widget could not export this file."))
         this.triggerFileDownload(file, file.name)
       }
     }
@@ -6150,9 +5989,9 @@ export class DomEditor extends LitElement {
       const [, sourceId, target] = label.split(":")
       if(this.widgetConversion?.sourceId !== sourceId || !this.widgetConversion.targets.some(item => item.tag === target)) return
       void this.execute({type: "convertWidgetElement", sourceId, target})
-        .then(result => { if(result !== true) this.fileError = "The selected element could not be converted." })
+        .then(result => { if(result !== true) this.fileError = t("The selected element could not be converted.") })
         // The widget words and localizes its own message.
-        .catch(error => { this.fileError = (error instanceof Error ? error.message : String(error)).trim() || "The selected element could not be converted." })
+        .catch(error => { this.fileError = (error instanceof Error ? error.message : String(error)).trim() || t("The selected element could not be converted.") })
         .finally(() => this.focusEditor())
       return
     }
@@ -6487,6 +6326,10 @@ export class DomEditor extends LitElement {
       const shape = label.slice("add-graphic-shape:".length)
       if(isGraphicShapeType(shape)) void this.execute({type: "addGraphicShape", shape}).finally(() => this.focusEditor())
       else this.focusEditor()
+      return
+    }
+    if(label === "delete-graphic-shapes") {
+      void this.execute({type: "deleteGraphicShapes"}).finally(() => this.focusEditor())
       return
     }
     if(label?.startsWith("toggle-graphic-option:")) {
@@ -6888,21 +6731,21 @@ export class DomEditor extends LitElement {
     try {
       const insertion = target ?? await this.execute({type: "capturePackageInsertion"})
       if(!isPackageInsertionSelection(insertion) && !(target && "layout" in target)) {
-        throw new Error("The snippet insertion target is no longer available.")
+        throw new Error(t("The snippet insertion target is no longer available."))
       }
       const [packages, html] = await Promise.all([
         this.resolveSnippetPackages(pkg, member, installed), this.packageMemberHTML(member),
       ])
       if(!html) throw new Error(`Package member '${member.label}' has no insertable content`)
-      if(installed !== this.installedPackages || revision !== this.frameRevision) throw new Error("The editor changed while preparing the snippet. Try again.")
+      if(installed !== this.installedPackages || revision !== this.frameRevision) throw new Error(t("The editor changed while preparing the snippet. Try again."))
       await this.loadSnippetPackages(installed, packages)
       if(this.frameRevision !== revision + Number(packages !== installed) || this.installedPackages !== packages) {
-        throw new Error("The editor changed while loading snippet packages. Try again.")
+        throw new Error(t("The editor changed while loading snippet packages. Try again."))
       }
       const result = target && "layout" in target
         ? await this.execute({type: "insertRibbonDrop", html, position: target, packageSnippet: true})
         : await this.execute({type: "insertPackageSnippet", html, selection: insertion as PackageInsertionSelection})
-      if(result === false) throw new Error("The snippet no longer fits its insertion target.")
+      if(result === false) throw new Error(t("The snippet no longer fits its insertion target."))
     }
     catch(error) { this.packageError = error instanceof Error ? error.message : String(error) }
     finally { this.focusEditor() }
@@ -7036,7 +6879,7 @@ export class DomEditor extends LitElement {
     const changed = snapshot.replicaSequence === undefined ? this.documentChangeSequence !== documentRevision
       : this.documentReplicaSyncPending || this.documentReplicaSequence !== snapshot.replicaSequence
     if(this.installedPackages !== currentPackages || this.frameRevision !== revision || changed) {
-      throw new Error("The editor changed while loading packages. Try again.")
+      throw new Error(t("The editor changed while loading packages. Try again."))
     }
     const shouldRefocus = this.isEditorFocused() || this.savedEditorSelection !== null
     this.resetEditorFrame(new Error("The editor iframe was reloaded for a package change"))
@@ -7057,36 +6900,14 @@ export class DomEditor extends LitElement {
     return this.dependencyRefreshPromise
   }
 
-  /** Drop requests bound to a replaced child realm while preserving the live
-   * document snapshot and host-owned document/file metadata. */
-  private resetEditorFrame(reloadError = new Error("The editor iframe was reloaded")) {
-    this.ribbonSnippetFrame = null
-    this.editorReadyPromise?.catch(() => {})
-    this.editorReadyReject?.(reloadError)
-    this.editorReadyPromise = null
-    this.editorReadyResolve = null
-    this.editorReadyReject = null
-    for(const pending of this.frameRequests.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(reloadError)
-    }
-    this.frameRequests.clear()
-    this.pendingExecutions.forEach(({reject, timer, abortCleanup}) => {
-      if(timer !== undefined) clearTimeout(timer)
-      abortCleanup?.()
-      reject(reloadError)
-    })
-    this.pendingExecutions.clear()
+  private detachEditorFrame(error: Error) {
+    this.frameLifecycle.detach(error, this.handleHostWindowFocus)
+    clearTimeout(this.dirtyTrackingTimer)
+    this.dirtyTrackingTimer = undefined
+    this.dirtyTrackingReady = false
+    this.dirtyTrackingMutationPending = false
     this.documentTreeObserver?.disconnect()
     this.documentTreeObserver = null
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener(aiEditReviewEvent, this.handleInlineAIEditReview)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("focus", this.handleHostWindowFocus)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("blur", this.handleHostWindowBlur)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("pointerdown", this.handleEditorPointerDown, true)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("beforeinput", this.handleEditorBeforeInput, true)
-    this.editorDocument?.removeEventListener("focusin", this.handleEditorFocus)
-    this.editorDocument?.removeEventListener("keydown", this.handleConfiguredShortcut, true)
-    this.editorDocument?.removeEventListener("wheel", this.dismissFloatInfo, true)
     this.clearMotionStylesheet()
     this.editorDocument = null
     this.documentReplica?.destroy()
@@ -7097,13 +6918,31 @@ export class DomEditor extends LitElement {
     this.documentReplicaSyncPending = false
     this.authoredSnapshotCache = null
     this.editorWindow = null
-    this.packageLoadPromise = null
-    this.editorFramePackageMapError = null
     this.savedEditorSelection = null
+  }
+
+  private rejectEditorFrameWork(error: Error) {
+    this.frameLifecycle.rejectReadiness(error)
+    this.packageLoadPromise = null
+    this.pendingExecutions.forEach(({reject, timer, abortCleanup}) => {
+      clearTimeout(timer)
+      abortCleanup?.()
+      reject(error)
+    })
+    this.pendingExecutions.clear()
+  }
+
+  /** Drop requests bound to a replaced child realm while preserving the live
+   * document snapshot and host-owned document/file metadata. */
+  private resetEditorFrame(reloadError = new Error("The editor iframe was reloaded")) {
+    this.ribbonSnippetFrame = null
+    this.detachEditorFrame(reloadError)
+    this.rejectEditorFrameWork(reloadError)
+    this.editorFramePackageMapError = null
     this.frameState = undefined
     this.invalidateDocumentTree()
     this.outlineTree = null
-    this.editorInitializedRevision = -1
+    this.frameLifecycle.resetInitialization()
     this.retainProofreadingDuringReload()
   }
 
@@ -8228,7 +8067,7 @@ export class DomEditor extends LitElement {
     void convert().then(async changed => {
       if(revision !== this.frameRevision) return
       if(changed === false) {
-        this.documentLayoutError = "The document layout changed before conversion could be applied. Try again."
+        this.documentLayoutError = t("The document layout changed before conversion could be applied. Try again.")
         return
       }
       if(fresh && this.fileHandle === null && this.backendDocumentId === null) {
@@ -8403,7 +8242,12 @@ export class DomEditor extends LitElement {
         <div class="bottom-detail-clip">
           ${when(this.detailPanelRendered && (!this.htmlMode || mode !== null), () => html`
             <bottom-detail-panel .mode=${mode}
-              ${bindEditingUI(this.editingUIProperties, this.editingUIListeners)}
+              .historyState=${this.historyState} .historyLoading=${this.historyLoading} .historyError=${this.historyError}
+              @ribbon-button-click=${this.handleRibbonButtonClick}
+              @history-checkpoint-select=${this.handleHistoryCheckpointSelect}
+              @history-revert=${this.handleHistoryRevert}
+              @history-preview-clear=${this.clearHistoryPreview}
+              @ribbon-input-pointerdown=${this.handleRibbonInputPointerDown}
               @review-panel-close=${this.handleReviewPanelClose}
               .documentRecoveries=${this.documentRecoveryCheckpoint ? [this.documentRecoveryCheckpoint, ...this.recoveredDocuments] : this.recoveredDocuments}
               .documentRecoveryBusy=${this.documentRecoveryBusy || this.fileOperationActive || this.documentLoading}
@@ -8416,21 +8260,21 @@ export class DomEditor extends LitElement {
               @local-package-test-run=${this.handleLocalPackageTestRun}
             ></bottom-detail-panel>
           `)}
-          ${cache(this.htmlMode ? html`<section class="html-source-editor" aria-label="Selected HTML source">
+          ${cache(this.htmlMode ? html`<section class="html-source-editor" aria-label=${t("Selected HTML source")}>
             <header class="html-source-header">
               <strong>HTML</strong>
               ${this.htmlPending ? html`
-                <button type="button" class="html-source-action discard" @click=${this.handleHTMLSourceDiscard}>Discard</button>
-                <button type="button" class="html-source-action apply" @click=${this.handleHTMLSourceApply}>Apply</button>
+                <button type="button" class="html-source-action discard" @click=${this.handleHTMLSourceDiscard}>${t("Discard")}</button>
+                <button type="button" class="html-source-action apply" @click=${this.handleHTMLSourceApply}>${t("Apply")}</button>
               ` : ""}
-              <button type="button" class="html-source-close" aria-label="Close HTML" title="Close HTML"
+              <button type="button" class="html-source-close" aria-label=${t("Close HTML")} title=${t("Close HTML")}
                 ?disabled=${this.htmlPending} @click=${() => void this.setHTMLMode(false)}>${ribbonIcon("Reject")}</button>
             </header>
             <div class="html-source-field">
               <pre class="html-source-highlight" aria-hidden="true">${cache(this.htmlSource ? html`${this.renderHTMLSourceHighlight()}` : nothing)}${"\n"}</pre>
               <textarea
                 class="html-source-input"
-                aria-label="Selected HTML"
+                aria-label=${t("Selected HTML")}
                 .value=${this.htmlSource}
                 spellcheck="false"
                 @input=${this.handleHTMLSourceInput}
@@ -8610,7 +8454,7 @@ export class DomEditor extends LitElement {
         : await this.execute({type: "selectLinkKind", kind, toggle: mode === "toggle"})
       this.dismissEditorMenus()
       this.linkKeyboardError = ""
-      if(!changed && kind === "attachment" && mode !== "remove") throw new Error("Place the caret or select text within one paragraph to attach a file.")
+      if(!changed && kind === "attachment" && mode !== "remove") throw new Error(t("Place the caret or select text within one paragraph to attach a file."))
       if(changed && kind !== "popup" && mode !== "remove" && this.hasLinkKeyboard) await this.focusLinkKeyboard()
       else this.focusEditor()
     }
@@ -9064,13 +8908,7 @@ export class DomEditor extends LitElement {
   }
 
   private isEditorMessage(event: MessageEvent) {
-    const iframe = this.editorIframe()
-    const sourceMatches = event.source === this.editorWindow || event.source === iframe?.contentWindow
-    const testOriginFallback = globalThis.navigator?.userAgent.includes("HappyDOM") && !event.origin
-    return sourceMatches
-      && event.data?.bridgeNonce === this.bridgeNonce
-      && (event.data.documentReplicaId === undefined || event.data.documentReplicaId === this.documentReplicaId)
-      && (event.origin === window.location.origin || event.origin === editorFrameOrigin() || testOriginFallback)
+    return isEditorFrameMessage(event, this.editorIframe()?.contentWindow, this.bridgeNonce, this.documentReplicaId, this.editorWindow)
   }
 
   private stylesVisible() {
@@ -9407,34 +9245,26 @@ export class DomEditor extends LitElement {
       if(event.data.kind === "editor" && event.data.revision === String(this.frameRevision)) {
         const frame = this.editorIframe()
         if(event.source !== frame?.contentWindow) return
-        if(hasInstanceId) {
-          if(instanceId === this.editorShellInstanceId) return
-          const restartedShell = this.editorShellInstanceId !== null && this.editorShellRevision === this.frameRevision
-          this.editorShellInstanceId = instanceId as string
-          this.editorShellRevision = this.frameRevision
-          if(restartedShell) {
-            const replica = this.documentReplica
-            const committed = this.documentReplicaCommitted
-            const pendingState = this.editorDocument ? undefined : this.frameState
-            const state: EditorStateSnapshot | undefined = replica ? {
-              update: committed ?? Y.encodeStateAsUpdate(replica.doc),
-              widgetDataDocumentId: replica.widgetDataDocumentId,
-              assets: [...this.frameMediaAssets].map(([url, blob]) => ({url, blob})),
-            } : pendingState
-            if(!state) {
-              const latestDocument = this.snapshotEditorDocumentHTML()
-              if(latestDocument !== null) this.frameDocumentHTML = latestDocument
-            }
-            this.resetEditorFrame()
-            this.frameState = state
-            // The review branch ended with the old frame; its pending decision cannot apply.
-            if(committed) void this.renderRoot.querySelector<AppRibbon>("app-ribbon")?.cancelAIWork()
+        const shell = this.frameLifecycle.rememberShell(this.frameRevision, hasInstanceId ? instanceId as string : undefined)
+        if(!shell) return
+        if(shell.restarted) {
+          const replica = this.documentReplica
+          const committed = this.documentReplicaCommitted
+          const pendingState = this.editorDocument ? undefined : this.frameState
+          const state: EditorStateSnapshot | undefined = replica ? {
+            update: committed ?? Y.encodeStateAsUpdate(replica.doc),
+            widgetDataDocumentId: replica.widgetDataDocumentId,
+            assets: [...this.frameMediaAssets].map(([url, blob]) => ({url, blob})),
+          } : pendingState
+          if(!state) {
+            const latestDocument = this.snapshotEditorDocumentHTML()
+            if(latestDocument !== null) this.frameDocumentHTML = latestDocument
           }
-          this.sendEditorFrameDocument(frame)
-          return
+          this.resetEditorFrame()
+          this.frameState = state
+          // The review branch ended with the old frame; its pending decision cannot apply.
+          if(committed) void this.renderRoot.querySelector<AppRibbon>("app-ribbon")?.cancelAIWork()
         }
-        if(this.editorShellRevision === this.frameRevision) return
-        this.editorShellRevision = this.frameRevision
         this.sendEditorFrameDocument(frame)
       }
       else if(event.data.kind === "preview" && event.data.revision === String(this.previewFrameRevision)) {
@@ -9456,18 +9286,15 @@ export class DomEditor extends LitElement {
         || event.data.kind !== "editor" || event.data.revision !== String(this.frameRevision)
         || event.data.bridgeNonce !== this.bridgeNonce || typeof event.data.message !== "string") return
       const message = event.data.message.slice(0, 2000)
-      this.editorFrameStartupError = {revision: this.frameRevision, message}
       this.fileError = message
       this.documentLoading = false
-      this.editorReadyReject?.(new Error(message))
+      this.frameLifecycle.failStartup(this.frameRevision, message)
       return
     }
     if(event.data?.type === "webwriter-editor-frame-ready") {
       const frame = this.editorIframe()
       if(event.origin !== editorFrameOrigin() || event.source !== frame?.contentWindow
-        || event.data.bridgeNonce !== this.bridgeNonce || this.editorInitializedRevision === this.frameRevision) return
-      this.editorFrameStartupError = null
-      this.editorInitializedRevision = this.frameRevision
+        || event.data.bridgeNonce !== this.bridgeNonce || !this.frameLifecycle.initialize(this.frameRevision)) return
       this.initializeEditorFrame(frame)
       return
     }
@@ -9504,23 +9331,10 @@ export class DomEditor extends LitElement {
         }
         else {
           const observe = (transaction: Y.Transaction) => {
-            for(const [type, keys] of transaction.changed) {
-              if(type instanceof Y.Map) {
-                if(type === this.documentReplica!.doc.getMap("domeditor") && keys.has("document")) {
-                  contentChanged = treeChanged = paletteChanged = true
-                }
-                if(keys.has("language")) contentChanged = true
-                continue
-              }
-              // lastChange and other collaboration bookkeeping are not authored content.
-              if(!(type instanceof Y.XmlElement || type instanceof Y.XmlText)) continue
-              contentChanged = true
-              if(keys.has(null) && type instanceof Y.XmlElement || [...keys].some(key => key !== null
-                && (documentTreeAttributeNames.has(decodeSharedDOMAttribute(key)?.name ?? key)
-                  || [INTERNAL_NAMESPACE, INTERNAL_NODE_KIND, INTERNAL_QUALIFIED_NAME].includes(key)))) treeChanged = true
-              if(type instanceof Y.XmlElement && keys.has("style")
-                && (type.nodeName === "body" || type.nodeName === "html" || type.nodeName === "document-attributes")) paletteChanged = true
-            }
+            const changes = this.documentReplica!.changedViews(transaction, documentTreeAttributeNames)
+            contentChanged ||= changes.content
+            treeChanged ||= changes.tree
+            paletteChanged ||= changes.palette
           }
           this.documentReplica!.doc.on("afterTransaction", observe)
           try { this.documentReplica!.apply(message.update) }
@@ -9552,11 +9366,7 @@ export class DomEditor extends LitElement {
     }
     if(event.data?.type === "editor-frame-response") {
       if(!this.editorOpaque || !this.isEditorMessage(event)) return
-      const pending = this.frameRequests.get(event.data.requestId)
-      if(!pending) return
-      this.frameRequests.delete(event.data.requestId)
-      clearTimeout(pending.timer)
-      pending.resolve(event.data)
+      this.frameLifecycle.resolveRequest(event.data.requestId, event.data)
       return
     }
     if(event.data?.type === textKeyboardRequestEvent) {
@@ -9933,22 +9743,7 @@ export class DomEditor extends LitElement {
   }
 
   private waitForEditorWindow() {
-    if(this.editorFrameStartupError?.revision === this.frameRevision) {
-      return Promise.reject(new Error(this.editorFrameStartupError.message))
-    }
-    if(this.editorWindow) {
-      const editorWindow = this.editorWindow
-      return this.packageLoadPromise
-        ? this.packageLoadPromise.then(() => editorWindow)
-        : Promise.resolve(editorWindow)
-    }
-    if(!this.editorReadyPromise) {
-      this.editorReadyPromise = new Promise<Window>((resolve, reject) => {
-        this.editorReadyResolve = resolve
-        this.editorReadyReject = reject
-      })
-    }
-    return this.editorReadyPromise
+    return this.frameLifecycle.waitForWindow(this.frameRevision, this.editorWindow, this.packageLoadPromise)
   }
 
   private deserializeError(error: unknown) {
@@ -10063,7 +9858,7 @@ export class DomEditor extends LitElement {
     })
     this.layoutResizeObserver.observe(this)
     this.recentDocumentsReady = this.restoreRecentDocuments()
-    this.lang = "en"
+    this.lang = language()
     this.localPackageManager.autoReload = this.settings.autoReloadPackages
     this.updateMotionPreference()
     this.updateCloudExpiry()
@@ -10162,15 +9957,12 @@ export class DomEditor extends LitElement {
     this.recentRefreshGeneration++
     clearTimeout(this.frameStartTimer)
     this.frameStartTimer = undefined
-    this.clearMotionStylesheet()
     this.disposeLiveSession()
     this.previewGeneration++
     this.setPreviewEditingLocked(false)
-    for(const pending of this.frameRequests.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(new Error("The DOM editor component was disconnected"))
-    }
-    this.frameRequests.clear()
+    const error = new Error("The DOM editor component was disconnected")
+    this.detachEditorFrame(error)
+    this.rejectEditorFrameWork(error)
     this.backendProbeController?.abort()
     this.backendProbeController = null
     clearTimeout(this.cloudExpiryTimer)
@@ -10191,35 +9983,7 @@ export class DomEditor extends LitElement {
     document.removeEventListener("keydown", this.handleConfiguredShortcut, true)
     document.removeEventListener("keyup", this.handleHostShapeKey, true)
     this.localPackageManager.disconnect()
-    if(this.dirtyTrackingTimer !== undefined) clearTimeout(this.dirtyTrackingTimer)
-    this.dirtyTrackingTimer = undefined
-    this.dirtyTrackingReady = false
-    this.dirtyTrackingMutationPending = false
     this.guidedTourReady = false
-    this.documentTreeObserver?.disconnect()
-    this.documentTreeObserver = null
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener(aiEditReviewEvent, this.handleInlineAIEditReview)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("focus", this.handleHostWindowFocus)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("blur", this.handleHostWindowBlur)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("pointerdown", this.handleEditorPointerDown, true)
-    if(!this.editorOpaque) this.editorWindow?.removeEventListener("beforeinput", this.handleEditorBeforeInput, true)
-    this.editorDocument?.removeEventListener("focusin", this.handleEditorFocus)
-    this.editorDocument?.removeEventListener("keydown", this.handleConfiguredShortcut, true)
-    this.editorDocument?.removeEventListener("wheel", this.dismissFloatInfo, true)
-    const iframe = this.editorIframe()
-    this.handleHostWindowFocus()
-    iframe?.removeEventListener("focus", this.handleEditorFrameFocus)
-    iframe?.removeEventListener("blur", this.handleEditorFrameBlur)
-    this.editorDocument = null
-    this.documentReplica?.destroy()
-    this.documentReplica = null
-    this.documentReplicaCommitted = null
-    this.documentReplicaId = ""
-    this.documentReplicaSequence = 0
-    this.documentReplicaSyncPending = false
-    this.authoredSnapshotCache = null
-    this.editorWindow = null
-    this.savedEditorSelection = null
     this.frameMediaAssets.clear()
     this.previewActive = false
     this.previewDocumentHTML = null
@@ -10233,11 +9997,6 @@ export class DomEditor extends LitElement {
     this.outlineOpen = false
     this.invalidateDocumentTree()
     this.presenceUsers = []
-    this.editorReadyReject?.(new Error("The DOM editor component was disconnected"))
-    this.packageLoadPromise = null
-    this.editorReadyPromise = null
-    this.editorReadyResolve = null
-    this.editorReadyReject = null
     this.distributionGeneration++
     this.distributionPendingConfigs.clear()
     this.distributionAcceptedStates.clear()
@@ -10323,13 +10082,6 @@ export class DomEditor extends LitElement {
     this.historyOperationCount = 0
     this.historyDocumentTransitionCount = 0
     this.historyError = ""
-    const error = new Error("The DOM editor component was disconnected")
-    this.pendingExecutions.forEach(({reject, timer, abortCleanup}) => {
-      clearTimeout(timer)
-      abortCleanup?.()
-      reject(error)
-    })
-    this.pendingExecutions.clear()
     super.disconnectedCallback()
   }
 
@@ -10453,12 +10205,19 @@ export class DomEditor extends LitElement {
   }
 
   render() {
+    const keyboardKind = this.linkKeyboardKind
+    const showLinkKeyboard = t({
+      link: "Show link keyboard",
+      "cross-reference": "Show cross reference keyboard",
+      citation: "Show citation keyboard",
+      attachment: "Show attachment keyboard",
+    }[keyboardKind])
     const documentLoading = (this.documentLoading || this.linkedDocumentLoading) && !this.linkedSignIn
     const recentDocumentsDependencies = [this.recentDocuments, this.accessibleRecentDocumentIds,
       this.savedDocuments, this.backendClient, this.backendClient?.session]
     return html`
       <dialog class="fullscreen-scope" open role=${this.fullscreenEditing ? "dialog" : "presentation"}
-        aria-label=${this.fullscreenEditing ? "WebWriter fullscreen editor" : nothing} @cancel=${(event: Event) => {
+        aria-label=${this.fullscreenEditing ? t("WebWriter fullscreen editor") : nothing} @cancel=${(event: Event) => {
           if(this.fullscreenEditing) {
             event.preventDefault()
             void this.ownerDocument.exitFullscreen()
@@ -10468,19 +10227,19 @@ export class DomEditor extends LitElement {
       <header class="app-bar">
         <div class="ribbon-header">
           ${this.sizeWarningDismissed ? "" : html`<div class="size-warning environment-warning" role="alert">
-            <button type="button" aria-label="Dismiss size warning" title="Dismiss" @click=${() => {this.sizeWarningDismissed = true}}>×</button>
-            <span>WebWriter may not work correctly at this size.</span>
+            <button type="button" aria-label=${t("Dismiss size warning")} title=${t("Dismiss")} @click=${() => {this.sizeWarningDismissed = true}}>×</button>
+            <span>${t("WebWriter may not work correctly at this size.")}</span>
           </div>`}
           ${!this.safariWarningDismissed && isOutdatedSafari(this.ownerDocument.defaultView?.navigator.userAgent ?? "") ? html`<div class="safari-warning environment-warning" role="status">
-            <button type="button" aria-label="Dismiss Safari warning" title="Dismiss" @click=${() => {this.safariWarningDismissed = true}}>×</button>
-            <span>WebWriter may not work correctly in this outdated version of Safari. Please update to Safari 26 or later.</span>
+            <button type="button" aria-label=${t("Dismiss Safari warning")} title=${t("Dismiss")} @click=${() => {this.safariWarningDismissed = true}}>×</button>
+            <span>${t("WebWriter may not work correctly in this outdated version of Safari. Please update to Safari 26 or later.")}</span>
           </div>` : nothing}
           ${this.replaySizeWarning ? html`<div class="replay-size-warning" role="status">
-            <span>This replay is larger than 256 MiB. Playback may be slow on this device.</span>
-            <button type="button" aria-label="Dismiss replay size warning" title="Dismiss" @click=${() => {this.replaySizeWarning = false}}>×</button>
+            <span>${t("This replay is larger than 256 MiB. Playback may be slow on this device.")}</span>
+            <button type="button" aria-label=${t("Dismiss replay size warning")} title=${t("Dismiss")} @click=${() => {this.replaySizeWarning = false}}>×</button>
           </div>` : nothing}
           ${this.liveSessionActive && this.liveSessionRole === "host" && !this.replayActive && this.liveRecoveryFailed ? html`<div class="replay-recovery-notice" role="status">
-            <span>Local recovery is unavailable; session activity is not currently being saved for recovery.</span>
+            <span>${t("Local recovery is unavailable; session activity is not currently being saved for recovery.")}</span>
           </div>` : nothing}
         <app-ribbon
           ${bindEditingUI(this.editingUIProperties, this.editingUIListeners)}
@@ -10500,7 +10259,7 @@ export class DomEditor extends LitElement {
           .collaborationStatus=${this.collaborationStatus}
           .collaborationError=${this.collaborationError}
           .packages=${this.packages}
-          .interfaceLanguage=${this.lang}
+          .interfaceLanguage=${language()}
           .documentLanguage=${this.documentLanguage}
           .localPackages=${this.localPackages}
           .installedPackages=${this.installedPackages}
@@ -10626,16 +10385,16 @@ export class DomEditor extends LitElement {
           <guided-tour .anchor=${this.guidedTourAnchor} .packages=${[...this.installedPackages, ...this.packages].filter((pkg, index, list) => list.findIndex(item => item.name === pkg.name) === index)} @tour-dismiss=${this.dismissGuidedTour}></guided-tour>
         ` : nothing}
         ${documentLoading ? html`
-          <div class="document-loading" role="status" aria-label="Loading document">
+          <div class="document-loading" role="status" aria-label=${t("Loading document")}>
             <div class="document-loading-spinner" aria-hidden="true"></div>
           </div>
         ` : ""}
         ${this.linkedSignIn ? html`
           <div class="linked-sign-in" role="alertdialog" aria-labelledby="linked-sign-in-text">
-            <span id="linked-sign-in-text">Sign in to ${this.linkedSignIn.host} to open this document. WebWriter never sees your password.</span>
+            <span id="linked-sign-in-text">${t("Sign in to {host} to open this document. WebWriter never sees your password.", {host: this.linkedSignIn.host})}</span>
             <span class="linked-sign-in-actions">
-              <button type="button" ?disabled=${this.linkedSignInBusy} @click=${this.acceptLinkedSignIn}>${this.linkedSignInBusy ? "Signing in…" : "Sign in"}</button>
-              <button type="button" @click=${this.declineLinkedSignIn}>Cancel</button>
+              <button type="button" ?disabled=${this.linkedSignInBusy} @click=${this.acceptLinkedSignIn}>${this.linkedSignInBusy ? t("Signing in…") : t("Sign in")}</button>
+              <button type="button" @click=${this.declineLinkedSignIn}>${t("Cancel")}</button>
             </span>
             ${this.linkedSignInMessage ? html`<span class="linked-sign-in-message" role="alert">${this.linkedSignInMessage}</span>` : ""}
           </div>
@@ -10643,7 +10402,7 @@ export class DomEditor extends LitElement {
         ${this.fileError || this.documentRecoveryError ? html`
           <div class="file-error" role="alert">
             <span>${this.fileError || this.documentRecoveryError}</span>
-            <button type="button" @click=${() => { if(this.fileError) this.fileError = ""; else this.documentRecoveryError = "" }}>Dismiss</button>
+            <button type="button" @click=${() => { if(this.fileError) this.fileError = ""; else this.documentRecoveryError = "" }}>${t("Dismiss")}</button>
           </div>
         ` : ""}
         ${this.previewActive && !this.previewFramePending ? html`
@@ -10651,7 +10410,7 @@ export class DomEditor extends LitElement {
             class="preview-frame"
             allow="camera; microphone; display-capture; geolocation; clipboard-read; clipboard-write; accelerometer; gyroscope; magnetometer"
             allowfullscreen
-            title=${this.replayActive ? "Session replay" : this.liveSessionActive ? "Live document preview" : "Document preview"}
+            title=${this.replayActive ? t("Session replay") : this.liveSessionActive ? t("Live document preview") : t("Document preview")}
             sandbox="allow-scripts allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"
             referrerpolicy="no-referrer"
             src=${import.meta.env.MODE === "test" ? nothing : this.frameShellURL("preview", this.previewFrameRevision)}
@@ -10663,7 +10422,7 @@ export class DomEditor extends LitElement {
           class=${`editor-frame${documentLoading || this.documentFramePending ? " loading" : ""}${this.documentRootHovered ? " root-hovered" : ""}${this.documentRootSelected ? " root-selected" : ""}`}
           allow="camera; microphone; display-capture"
           allowfullscreen
-          title="DOM editor"
+          title=${t("DOM editor")}
           sandbox="allow-scripts allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox"
           referrerpolicy="no-referrer"
           src=${import.meta.env.MODE === "test" ? nothing : this.frameShellURL("editor", this.frameRevision)}
@@ -10687,14 +10446,14 @@ export class DomEditor extends LitElement {
           ></live-session-overlay>
         ` : ""}
         ${this.hasTextKeyboard ? this.textKeyboardDisplay !== "open" || this.nativeTextKeyboard ? html`
-          <button class="math-keyboard-open" type="button" aria-label="Show text keyboard" title="Show text keyboard"
+          <button class="math-keyboard-open" type="button" aria-label=${t("Show text keyboard")} title=${t("Show text keyboard")}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => {
               this.textKeyboardDisplay = "open"
               if(this.nativeTextKeyboard) this.setNativeTextKeyboard(false)
               else this.focusEditor()
             }}>${ribbonIcon("Shortcuts")}</button>` : html`
-          <section class="text-keyboard-area" aria-label="Text input">
+          <section class="text-keyboard-area" aria-label=${t("Text input")}>
             <dom-editor-text-keyboard .deviceKeyboardAvailable=${supportsTouchKeyboard(window)} @text-keyboard-command=${this.handleTextKeyboardCommand}
               @text-keyboard-native=${() => this.setNativeTextKeyboard(true)}
               @text-keyboard-close=${() => { this.textKeyboardDisplay = "closed"; this.focusEditor() }}>
@@ -10702,11 +10461,12 @@ export class DomEditor extends LitElement {
           </section>` : nothing}
         ${this.graphicSelection?.capture && !this.previewActive && !this.liveSessionActive ? html`
           ${this.shapeKeyboardHidden ? html`<button class="math-keyboard-open" type="button"
-            title="Show shape keyboard" aria-label="Show shape keyboard"
+            title=${t("Show shape keyboard")} aria-label=${t("Show shape keyboard")}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => { this.shapeKeyboardHidden = false; this.focusEditor() }}>${ribbonIcon("Graphic")}</button>` : nothing}
-          <section class="shape-keyboard-area" aria-label="Shape input" ?hidden=${this.shapeKeyboardHidden}>
+          <section class="shape-keyboard-area" aria-label=${t("Shape input")} ?hidden=${this.shapeKeyboardHidden}>
             <dom-editor-shape-keyboard .paint=${this.shapePaint} .mode=${this.graphicSelection.mode ?? "select"}
+              .canDeleteSelection=${this.graphicSelection.canDeleteSelection === true && !this.svgText && !this.htmlPending && this.historyState.preview === null}
               .insertionDisabled=${this.svgText}
               @shape-keyboard-command=${this.handleShapeKeyboardCommand}
               @shape-keyboard-preview=${this.handleShapeKeyboardPreview}
@@ -10719,12 +10479,12 @@ export class DomEditor extends LitElement {
         ` : nothing}
         ${this.hasLinkKeyboard && !this.previewActive && !this.liveSessionActive ? html`
           ${this.linkKeyboardHidden ? html`<button class="math-keyboard-open" type="button"
-            title=${`Show ${linkKindOptions[this.linkKeyboardKind].label.toLowerCase()} keyboard`}
-            aria-label=${`Show ${linkKindOptions[this.linkKeyboardKind].label.toLowerCase()} keyboard`}
+            title=${showLinkKeyboard}
+            aria-label=${showLinkKeyboard}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
-            @click=${() => { void this.focusLinkKeyboard() }}>${ribbonIcon(linkKindOptions[this.linkKeyboardKind].icon)}</button>` : nothing}
+            @click=${() => { void this.focusLinkKeyboard() }}>${ribbonIcon(linkKindOptions[keyboardKind].icon)}</button>` : nothing}
           <section class=${`link-keyboard-area${this.attachmentSelection ? " attachment-keyboard-area" : ""}`}
-            aria-label=${`${linkKindOptions[this.linkKeyboardKind].label} input`} ?hidden=${this.linkKeyboardHidden}>
+            aria-label=${t("{label} input", {label: t(linkKindOptions[keyboardKind].label)})} ?hidden=${this.linkKeyboardHidden}>
             <dom-editor-link-keyboard .state=${this.linkSelection} .error=${this.linkKeyboardError}
               .attachment=${this.attachmentSelection} .attachmentBusy=${this.attachmentBusy}
               @link-keyboard-command=${this.handleLinkKeyboardCommand}
@@ -10735,13 +10495,13 @@ export class DomEditor extends LitElement {
           </section>
         ` : nothing}
         ${this.isMathEditing && this.mathKeyboardHidden && !this.previewActive && !this.liveSessionActive ? html`
-          <button class="math-keyboard-open" type="button" title="Show formula keyboard" aria-label="Show formula keyboard"
+          <button class="math-keyboard-open" type="button" title=${t("Show formula keyboard")} aria-label=${t("Show formula keyboard")}
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => { this.mathKeyboardHidden = false; this.focusEditor() }}
           >${ribbonIcon("Shortcuts")}</button>
         ` : ""}
         ${this.isMathEditing && !this.mathKeyboardHidden && !this.previewActive && !this.liveSessionActive ? html`
-          <section class="math-keyboard-area" aria-label="Formula input">
+          <section class="math-keyboard-area" aria-label=${t("Formula input")}>
             <dom-editor-math-keyboard
               .display=${this.mathSelection!.display}
               @math-keyboard-command=${this.handleMathKeyboardCommand}
@@ -10816,19 +10576,19 @@ export class DomEditor extends LitElement {
         <div class="document-layouts-panel" ?inert=${this.documentLayoutsDismissed} aria-hidden=${String(this.documentLayoutsDismissed)}>
           <div class="document-layouts-clip">
             ${when(!this.documentLayoutsDismissed && !documentLoading, () => guard([
-              this.documentLayout, this.historyState.preview, this.htmlPending, this.fileOperationActive,
+              this.documentLayout, this.historyState.preview, this.htmlPending, this.fileOperationActive, siteLanguageRevision(),
               this.documentLayoutError, this.documentThemeSignature, ...recentDocumentsDependencies,
             ], () => html`<section class="document-layouts-bar" aria-labelledby="document-layouts-title">
               <div class="document-layouts-heading">
-                <div class="document-layouts-main-heading"><h2 id="document-layouts-title">Layouts<span class="document-layouts-combined-title"> &amp; Recently opened</span></h2>
+                <div class="document-layouts-main-heading"><h2 id="document-layouts-title"><span class="document-layouts-main-title">${t("Layouts")}</span><span class="document-layouts-combined-title">${t("Layouts & Recently opened")}</span></h2>
                   <document-theme-presets select-only .themeStyles=${this.documentThemeStyles} ?disabled=${this.fileOperationActive || this.htmlPending || this.historyState.preview !== null}
                     @document-theme-customize=${() => void this.openDocumentThemeOptions()}
                     @document-theme-apply=${(event: CustomEvent<{styles: Record<string, ElementStyleMutation>}>) => {
                       void this.execute({type: "setDocumentThemeStyles", styles: event.detail.styles})
                         .then(() => this.refreshElementStyleState()).catch(() => this.refreshElementStyleState())
                     }}></document-theme-presets></div>
-                <h2 id="recent-documents-title" class="recent-documents-title"><span class="recent-documents-full-title">Recently opened</span><span class="recent-documents-short-title">Recent</span></h2>
-                <button class="document-layouts-close" type="button" aria-label="Hide layouts" title="Hide layouts"
+                <h2 id="recent-documents-title" class="recent-documents-title"><span class="recent-documents-full-title">${t("Recently opened")}</span><span class="recent-documents-short-title">${t("Recent")}</span></h2>
+                <button class="document-layouts-close" type="button" aria-label=${t("Hide layouts")} title=${t("Hide layouts")}
                   @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
                   @mousedown=${(event: MouseEvent) => { if(event.button === 0) event.preventDefault() }}
                   @click=${async () => {
@@ -10840,7 +10600,7 @@ export class DomEditor extends LitElement {
                 >×</button>
               </div>
               <div class="document-layouts-options">
-                <div class="document-layout-cards" role="group" aria-label="Layouts">
+                <div class="document-layout-cards" role="group" aria-label=${t("Layouts")}>
                   ${documentLayoutModes.map(mode => renderDocumentLayoutCard(mode, this.documentLayout,
                     this.historyState.preview !== null || this.htmlPending,
                     selected => this.handleDocumentLayoutChange(new CustomEvent("document-layout-change", {detail: {mode: selected}})),
@@ -10848,11 +10608,11 @@ export class DomEditor extends LitElement {
                 </div>
                 <nav class="document-layouts-documents" aria-labelledby="recent-documents-title">
                   ${this.visibleRecentDocuments.length ? html`<ul>${this.visibleRecentDocuments.map(document => html`<li>
-                    <button class="document-layout-document" type="button" aria-label=${`Open ${document.title}`} title=${document.title}
+                    <button class="document-layout-document" type="button" aria-label=${t("Open {title}", {title: document.title})} title=${document.title}
                       ?disabled=${this.fileOperationActive || this.htmlPending || this.historyState.preview !== null}
                       @click=${() => this.openRecentDocument(document.id)}
                     >${ribbonIcon("Document")}<span>${document.title}</span></button>
-                  </li>`)}</ul>` : html`<p>No recently opened documents</p>`}
+                  </li>`)}</ul>` : html`<p>${t("No recently opened documents")}</p>`}
                 </nav>
               </div>
               ${this.documentLayoutError ? html`<p class="document-layout-error" role="alert">${this.documentLayoutError}</p>` : ""}

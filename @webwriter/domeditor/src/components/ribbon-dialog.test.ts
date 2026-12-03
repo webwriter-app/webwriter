@@ -13,6 +13,7 @@ describe("dialog ribbon controls", () => {
   const dialogCases = [
     ["link sharing", "link-sharing-dialog", "confirmLinkSharing", "Enable link sharing?", "saved on the server", "Move and enable sharing"],
     ["live session stop", "live-session-stop-dialog", "confirmLiveSessionStop", "Stop live session?", "disconnects all learners", "Stop session"],
+    ["unsupported widgets", "unsupported-widget-packages-dialog", "confirmOpenWithoutWidgets", "Open without unsupported widgets?", "keeps the content", "Open anyway"],
   ] as const
   const outcomes = ["confirm", "cancel", "escape", "close", "direct close", "disconnect"] as const
   const cases = dialogCases.flatMap(config => outcomes.map(action => [...config, action] as const))
@@ -21,7 +22,7 @@ describe("dialog ribbon controls", () => {
     const ribbon = new AppRibbon()
     document.body.append(ribbon)
     await ribbon.updateComplete
-    const confirm = () => method === "confirmLinkSharing" ? ribbon.confirmLinkSharing() : ribbon.confirmLiveSessionStop()
+    const confirm = () => method === "confirmOpenWithoutWidgets" ? ribbon[method](["Unsupported widget"]) : ribbon[method]()
     const otherConfirm = () => method === "confirmLinkSharing" ? ribbon.confirmLiveSessionStop() : ribbon.confirmLinkSharing()
     const result = confirm()
     const dialog = ribbon.shadowRoot!.querySelector<HTMLDialogElement>(`#${dialogId}`)!

@@ -9,11 +9,37 @@ body {
   body.ww-slides:not(:state(ww-editing-locked)) > .ww-slides-viewport > section.ww-slide:not([is]) {
     overflow: visible;
   }
+
+  /* The editable slide and its margins are selection surfaces. Slide items
+   * still get the browser's contextual cursor, or their own authored one. */
+  :where(body.ww-slides:not(:state(ww-editing-locked))) {
+    cursor: default;
+  }
+  :where(body.ww-slides:not(:state(ww-editing-locked)) > .ww-slides-viewport > section.ww-slide:not([is]) > *) {
+    cursor: auto;
+  }
+
+  body.ww-slides:state(ww-box-selecting),
+  body.ww-slides:state(ww-box-selecting) > .ww-slides-viewport,
+  body.ww-slides:state(ww-box-selecting) > .ww-slides-viewport * {
+    cursor: crosshair !important;
+  }
 }
 
 /* Local scroll state also highlights the current bubble without native scroll-target support. */
 body.ww-slides > nav.ww-slides-navigation > a:state(ww-slide-current) {
   background: #dbeafe;
+}
+
+@media screen {
+  body.ww-slides > nav.ww-slides-navigation > a:state(ww-slide-reorderable) {
+    cursor: grab;
+    touch-action: pan-y;
+  }
+  body.ww-slides > nav.ww-slides-navigation > a:state(ww-slide-tab-dragging) {
+    cursor: grabbing;
+    opacity: .6;
+  }
 }
 
 html {
@@ -59,17 +85,19 @@ html:has(:fullscreen) {
  * Keep everything outside its fullscreen boundary hidden from focus and the
  * accessibility tree, including descendants with explicit visible styles.
  * Use the document's retargeted fullscreen host for opaque widget internals. */
-body:state(ww-appendix-fullscreen-active) :not(:state(ww-appendix-fullscreen-target), :state(ww-appendix-fullscreen-target) *) {
-  visibility: hidden !important;
-}
+@media screen {
+  body:state(ww-appendix-fullscreen-active) :not(:state(ww-appendix-fullscreen-target), :state(ww-appendix-fullscreen-target) *) {
+    visibility: hidden !important;
+  }
 
-:where(:state(ww-appendix-fullscreen-target)) {
-  visibility: visible;
-}
+  :where(:state(ww-appendix-fullscreen-target)) {
+    visibility: visible;
+  }
 
-/* Reserve the compact editor bar without changing authored widget styles. */
-:where(:state(ww-fullscreen-widget):fullscreen) {
-  padding-top: 40px;
+  /* Reserve the compact editor bar without changing authored widget styles. */
+  :where(:state(ww-fullscreen-widget):fullscreen) {
+    padding-top: 40px;
+  }
 }
 
 /* Legacy widget-owned controls stay in their original shadow/context tree.
@@ -132,6 +160,19 @@ body > :last-child:not(:where(:state(ww-gap-after-selected))) {
   :where(table:state(ww-table-resize-auto-layout)) {
     --ww-table-default-layout: auto;
   }
+}
+
+/* Keep native headings and tables usable when resized on a canvas or slide. */
+:where(body.ww-canvas) > :where(:is(h1, h2, h3, h4, h5, h6):not([is])),
+:where(body.ww-slides) > :where(div.ww-slides-viewport:not([is])) > :where(section.ww-slide:not([is]))
+  > :where(:is(h1, h2, h3, h4, h5, h6):not([is])) {
+  min-width: 6rem;
+}
+
+:where(body.ww-canvas) > :where(table:not([is])),
+:where(body.ww-slides) > :where(div.ww-slides-viewport:not([is])) > :where(section.ww-slide:not([is]))
+  > :where(table:not([is])) {
+  min-width: 12rem;
 }
 
 /* Forms have little useful authoring presentation without a site stylesheet.
@@ -1405,8 +1446,6 @@ body:state(ww-transform-rotating), body:state(ww-transform-rotating) * {
 }
 
 @media print {
-  body::part(transform-movement-overlay) { display: none !important; }
-
   html {
     overflow: visible;
     background: none;
@@ -1777,7 +1816,12 @@ body::part(gap-caret) {
   overflow: visible;
   position: fixed;
   position-anchor: --gap-anchor;
+  transform: var(--gap-caret-transform, none);
+  transform-origin: 0 0;
   --size: 1em;
+}
+body::part(gap-caret-transformed) {
+  width: 0;
 }
 body::part(gap-caret-drop-caret-before), body::part(gap-caret-drop-caret-after) {
     color: var(--sl-color-primary-400);
@@ -1794,15 +1838,17 @@ body::part(gap-caret-gap-before-selected), body::part(gap-caret-gap-after-select
     left: var(--gap-caret-inline-position, anchor(left));
 }
 body::part(gap-caret-gap-before-selected) {
-    top: anchor(top);
+    top: var(--gap-caret-block-position, anchor(top));
 }
 body::part(gap-caret-gap-after-selected) {
-    top: anchor(bottom);
+    top: var(--gap-caret-block-position, anchor(bottom));
 }
 body::part(gap-caret-drop-caret-before), body::part(gap-caret-drop-caret-after) {
     top: auto;
     left: auto;
+    width: auto;
     margin-top: 0;
+    transform: none;
 }
 body::part(gap-caret-drop-caret-before) {
     position-area: top center;
@@ -1860,6 +1906,8 @@ body::part(drop-range-caret) {
   position-anchor: auto;
   width: 2px;
   background: var(--sl-color-primary-400, #0078d7);
+  transform: var(--drop-range-transform, none);
+  transform-origin: 0 0;
 }
 
 body::part(drop-range-gap) {
@@ -1871,7 +1919,8 @@ body::part(drop-range-gap) {
   border: 1px dashed currentColor;
   border-radius: 4px;
   background: color-mix(in srgb, currentColor 12%, transparent);
-  transform: translateY(-50%);
+  transform: var(--drop-range-transform, translateY(-50%));
+  transform-origin: 0 0;
   pointer-events: none;
 }
 
@@ -2081,8 +2130,8 @@ body::part(transform-overlay-board-selected) {
   outline: 2px dotted var(--ww-transform-color);
   outline-offset: 2px;
 }
-body.ww-board:has(:is(.ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-node),
-body.ww-board:has(:is(.ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-capture) {
+body.ww-board:has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-node),
+body.ww-board:has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-capture) {
   outline-color: transparent;
 }
 body:is(.ww-canvas, .ww-slides):has(:state(ww-transform-target):state(ww-element-selected))::part(selection-caret-node),
@@ -2830,20 +2879,22 @@ body:state(ww-math-boundary-caret)::part(selection-caret-text) {
   top: var(--math-caret-top, calc(anchor(center) - 0.5em));
   height: var(--math-caret-height, 1em);
   width: 1px;
+  transform: var(--math-caret-transform, none);
+  transform-origin: 0 0;
   animation: var(--ww-ui-animation, blink 1s step-end infinite);
 }
 
 body:has(:state(ww-math-caret-inside-left))::part(selection-caret-text) {
-  left: calc(anchor(left) + 2px);
+  left: var(--math-caret-left, calc(anchor(left) + 2px));
 }
 body:has(:state(ww-math-caret-inside-right))::part(selection-caret-text) {
-  left: calc(anchor(right) - 3px);
+  left: var(--math-caret-left, calc(anchor(right) - 3px));
 }
 body:has(:state(ww-math-caret-outside-left))::part(selection-caret-text) {
-  left: calc(anchor(left) - 2px);
+  left: var(--math-caret-left, calc(anchor(left) - 2px));
 }
 body:has(:state(ww-math-caret-outside-right))::part(selection-caret-text) {
-  left: calc(anchor(right) + 1px);
+  left: var(--math-caret-left, calc(anchor(right) + 1px));
 }
 
 /* Popup boundaries need a visible caret independent of the button's native caret. */
@@ -2935,11 +2986,11 @@ svg image:state(ww-media-empty) {
 }
 
 /* Board drags retain their authored position until the drop is committed. */
-body.ww-board > section.ww-board-column:not([is]),
+body.ww-board > section:is(.ww-board-group, .ww-board-column):not([is]),
 body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) {
   cursor: pointer;
 }
-body.ww-board > section.ww-board-column:not([is]) > *,
+body.ww-board > section:is(.ww-board-group, .ww-board-column):not([is]) > *,
 body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) > * {
   cursor: auto;
 }

@@ -11,14 +11,14 @@ afterEach(() => {
 describe("app settings language", () => {
   it.each([
     {preferences: ["de-DE", "fr-CA"], fallback: "en-US", expected: "de-DE"},
-    {preferences: ["xx-ZZ", "fr-CA", "de-DE"], fallback: "en-US", expected: "fr-CA"},
+    {preferences: ["xx-ZZ", "fr-CA", "de-DE"], fallback: "en-US", expected: "fr"},
     {preferences: ["ja-JP", "en-US"], fallback: "en-US", expected: "ja"},
     {preferences: ["PT_br"], fallback: "en-US", expected: "pt-BR"},
     {preferences: ["zh-TW"], fallback: "en-US", expected: "zh-Hant"},
-    {preferences: ["sr-Latn-RS"], fallback: "en-US", expected: "sr-Latn"},
+    {preferences: ["sr-Latn-RS"], fallback: "en-US", expected: "sr"},
     {preferences: ["sr-ME"], fallback: "en-US", expected: "cnr"},
-    {preferences: ["tl"], fallback: "en-US", expected: "tl"},
-    {preferences: ["fr"], fallback: "en-US", expected: "fr-FR"},
+    {preferences: ["tl", "es-MX"], fallback: "en-US", expected: "es"},
+    {preferences: ["fr"], fallback: "en-US", expected: "fr"},
     {preferences: [], fallback: "nl-NL", expected: "nl"},
     {preferences: undefined, fallback: "it-IT", expected: "it"},
     {preferences: ["xx-ZZ"], fallback: "xx", expected: "en-US"},

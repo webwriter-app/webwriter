@@ -219,6 +219,30 @@ it("shows and toggles inherited SVG presentation decorations without changing th
   expect(feature().getState().marks).toEqual(["u", "s"])
 })
 
+it("keeps other lines when adding and removing underline over mixed SVG decorations", () => {
+  const text = load('<tspan style="text-decoration-line: overline; fill: red">a</tspan><tspan style="text-decoration-line: line-through">b</tspan>')
+  const first = text.firstElementChild!.firstChild!
+  const last = text.lastElementChild!.firstChild!
+  document.getSelection()!.setBaseAndExtent(first, 0, last, 1)
+  expect(feature().toggleMark("u")).toBe(true)
+  expect(text.querySelector('[style*="overline underline"]')?.textContent).toBe("a")
+  expect(text.querySelector('[style*="line-through underline"]')?.textContent).toBe("b")
+  expect(feature().toggleMark("u")).toBe(true)
+  expect(text.querySelector('[style*="overline"]')?.textContent).toBe("a")
+  expect(text.querySelector('[style*="line-through"]')?.textContent).toBe("b")
+  expect(text.querySelector('[style*="fill: red"]')?.textContent).toBe("a")
+  expect(text.querySelector('[style*="underline"]')).toBeNull()
+})
+
+it("keeps an existing SVG oblique angle when explicitly adding italic", () => {
+  const text = load('<tspan style="font-style: oblique 14deg">x</tspan><tspan>y</tspan>')
+  const first = text.firstElementChild!
+  document.getSelection()!.setBaseAndExtent(first.firstChild!, 0, text.lastElementChild!.firstChild!, 1)
+  expect(feature().addMark("i")).toBe(true)
+  expect(first.getAttribute("style")).toContain("oblique 14deg")
+  expect(feature().getState().marks).toContain("i")
+})
+
 
 it("routes native SVG text replacement through SVG marks instead of HTML insertion", () => {
   const text = load('<tspan style="font-weight: bold">old</tspan>')

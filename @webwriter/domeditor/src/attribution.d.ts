@@ -1,4 +1,5 @@
 export const attributionAttributes: Readonly<Record<"name" | "year" | "license" | "contact" | "type", string>>
+export const attributionSelector: string
 export type AttributionValues = Record<keyof typeof attributionAttributes, string>
 export interface AttributionController {
   element: HTMLElement
@@ -8,6 +9,8 @@ export interface AttributionController {
   destroy(): void
 }
 export function createAttributionController(doc: Document, options?: {
+  t?: (source: string, values?: Record<string, string | number>) => string
+  bind?: (element: Element, apply: () => void) => void
   anchorFactory?: typeof import("./anchor-positioning.js").createAnchorPositioner
   licenses?: ReadonlyArray<{code: string, name: string, url: string, description?: string}>
   createLicensePicker?: (input: HTMLInputElement) => HTMLElement & {value: string, close(reset?: boolean): void}
@@ -20,4 +23,5 @@ export function createAttributionController(doc: Document, options?: {
   append?: (element: HTMLElement) => void
   save?: (elements: Element[], values: Partial<AttributionValues>) => boolean
 }): AttributionController
-export function mountAttributionReader(licenses?: ReadonlyArray<{code: string, name: string, url: string, description?: string}>, anchorFactory?: typeof import("./anchor-positioning.js").createAnchorPositioner): AttributionController | null
+export const attributionReaderCopy: readonly string[]
+export function mountAttributionReader(licenses?: ReadonlyArray<{code: string, name: string, url: string, description?: string}>, anchorFactory?: typeof import("./anchor-positioning.js").createAnchorPositioner, translations?: Record<string, string>): AttributionController | null

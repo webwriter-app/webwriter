@@ -1,5 +1,5 @@
 import {isExcludedDescendantList, widgetDefinitionErrors} from "./schema"
-import {isWidgetFileFormat} from "./widget-options"
+import {isRecord, isWidgetFileFormat} from "./widget-options"
 import {localPackagePreviewUrls} from "./package-preview"
 import {
   editingConfigKey,
@@ -127,16 +127,13 @@ export function normalizeLocalPackagePath(value: string) {
 
 const normalizePath = normalizeLocalPackagePath
 
-const isMetadataRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === "object" && !Array.isArray(value)
-
 /** Validates a package export target, including nested conditional exports. */
 export function isLocalPackageExportTarget(value: unknown): boolean {
   if(typeof value === "string") {
     try { normalizeLocalPackagePath(value); return true }
     catch { return false }
   }
-  return isMetadataRecord(value)
+  return isRecord(value)
     && Object.keys(value).length > 0
     && Object.values(value).every(isLocalPackageExportTarget)
 }
@@ -150,7 +147,7 @@ export function parsePackageMetadataJSON(field: string, value: string) {
   catch { throw new Error(`${field} must be valid JSON`) }
 }
 
-export const isPersonMetadata = (value: unknown) => typeof value === "string" || isMetadataRecord(value)
+export const isPersonMetadata = (value: unknown) => typeof value === "string" || isRecord(value)
   && Object.values(value).every(part => typeof part === "string")
 
 export function parsePackagePerson(label: string, value: string) {
@@ -187,7 +184,7 @@ export const parseLocalPackageMetadata = (field: string, value: string): LocalPa
   if(field === "editingConfig") {
     if(!value.trim()) return {remove: true}
     const editingConfig = parsePackageMetadataJSON("Editing config", value)
-    if(!isMetadataRecord(editingConfig)) throw new Error("Editing config must be a JSON object")
+    if(!isRecord(editingConfig)) throw new Error("Editing config must be a JSON object")
     return {remove: false, value: editingConfig}
   }
   return {remove: false, value}

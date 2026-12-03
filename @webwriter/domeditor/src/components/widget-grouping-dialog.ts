@@ -3,6 +3,7 @@ import {editorInteractionStyles} from "./editing-controls.styles"
 import {ribbonIcon} from "../ribbon-icons"
 import {defaultGroupingRules, formWidgetGroups, validateGroupingRules} from "../widget-grouping.js"
 import type {WidgetGroupingContext, WidgetGroupingRules} from "../widget-grouping"
+import {t, SiteLanguageController} from "../site-language"
 
 let manualGroupSequence = 0
 const newManualGroupId = () => {
@@ -12,6 +13,7 @@ const newManualGroupId = () => {
 }
 
 export class WidgetGroupingDialog extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     rules: {attribute: false, state: true}, context: {attribute: false, state: true},
     loading: {type: Boolean, state: true}, offline: {type: Boolean, state: true},
@@ -121,44 +123,44 @@ export class WidgetGroupingDialog extends LitElement {
   }
   private addGroup() { let n = this.rules.manualGroups.length + 1; while(this.rules.manualGroups.some(group => group.name === `Group ${n}`)) n++; this.updateRule("manualGroups", [...this.rules.manualGroups, {id: newManualGroupId(), name: `Group ${n}`, members: []}]) }
   private manual(index: number, patch: Partial<WidgetGroupingRules["manualGroups"][number]>) { this.updateRule("manualGroups", this.rules.manualGroups.map((group, i) => i === index ? {...group, ...patch} : group)) }
-  private options(items: {id: string; name: string}[], selected = "") { return html`<option value="">All</option>${items.map(item => html`<option value=${item.id} ?selected=${selected === item.id}>${item.name}</option>`)}` }
+  private options(items: {id: string; name: string}[], selected = "") { return html`<option value="">${t("All")}</option>${items.map(item => html`<option value=${item.id} ?selected=${selected === item.id}>${item.name}</option>`)}` }
 
   render() {
     const r = this.rules, c = this.context, canEdit = this.canEdit(), canSave = this.canSave()
     const participants = c?.participants ?? [], groupings = c?.groupings ?? []
     return html`<dialog aria-labelledby="grouping-heading" @cancel=${(event: Event) => { event.preventDefault(); this.close(undefined) }} @close=${() => { if(this.resolveShow) this.close(undefined) }}>
-      <div class="shell"><header><h2 id="grouping-heading">Participant groups</h2><button class="dialog-close" type="button" aria-label="Close" title="Close" @click=${() => this.close(undefined)}>${ribbonIcon("Reject")}</button></header>
+      <div class="shell"><header><h2 id="grouping-heading">${t("Participant groups")}</h2><button class="dialog-close" type="button" aria-label=${t("Close")} title=${t("Close")} @click=${() => this.close(undefined)}>${ribbonIcon("Reject")}</button></header>
       <div class="content">
-        ${this.loading ? html`<p class="status" role="status">Loading participants…</p>` : nothing}
+        ${this.loading ? html`<p class="status" role="status">${t("Loading participants…")}</p>` : nothing}
         ${this.error ? html`<p class="status ${canSave ? "" : "error"}" role="status">${this.error}</p>` : nothing}
         <form id="rules-form" @submit=${this.save}><div class="grid">
-          <label>Method<select .value=${r.method} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("method", e)}><option value="automatic">Create groups automatically</option><option value="manual">Choose members manually</option><option value="existing">Use an existing grouping</option></select></label>
+          <label>${t("Method")}<select .value=${r.method} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("method", e)}><option value="automatic">${t("Create groups automatically")}</option><option value="manual">${t("Choose members manually")}</option><option value="existing">${t("Use an existing grouping")}</option></select></label>
           ${r.method === "automatic" ? html`
-            <label>Group names<input .value=${r.namingScheme} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.text("namingScheme", e)}><span class="hint">Use @ for letters or # for numbers. One group needs no token.</span></label>
-            <label>Set the number by<select .value=${r.groupBy} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("groupBy", e)}><option value="members">Members per group</option><option value="groups">Number of groups</option></select></label>
-            <label>${r.groupBy === "members" ? "Members per group" : "Number of groups"}<input type="number" min="1" max="10000" .value=${String(r.number)} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.updateRule("number", Number((e.currentTarget as HTMLInputElement).value))}></label>
-            <label>Allocate participants<select .value=${r.allocateBy} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("allocateBy", e)}><option value="random">Random (repeatable)</option><option value="firstname">First name</option><option value="lastname">Last name</option><option value="idnumber">ID number</option><option value="none">Do not allocate</option></select></label>
-            ${r.groupBy === "members" ? html`<label class="check"><input type="checkbox" .checked=${r.preventSmallGroup} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("preventSmallGroup", e)}>Prevent a small final group</label>` : nothing}
-            <label class="check"><input type="checkbox" .checked=${r.activeOnly} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("activeOnly", e)}>Active participants only</label>
-            <label class="check"><input type="checkbox" .checked=${r.ignoreGrouped} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("ignoreGrouped", e)}>Ignore participants already in a group</label>
-            <label>Role<select .value=${r.roleId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("roleId", e)}>${this.options(c?.roles ?? [], r.roleId)}</select></label>
-            <label>Cohort<select .value=${r.cohortId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("cohortId", e)}>${this.options(c?.cohorts ?? [], r.cohortId)}</select></label>
-            <label>Source group<select .value=${r.sourceGroupId} ?disabled=${!canEdit || r.ignoreGrouped || Boolean(r.sourceGroupingId)} @change=${(e: Event) => this.text("sourceGroupId", e)}>${this.options(c?.groups ?? [], r.sourceGroupId)}</select></label>
-            <label>Source grouping<select .value=${r.sourceGroupingId} ?disabled=${!canEdit || r.ignoreGrouped || Boolean(r.sourceGroupId)} @change=${(e: Event) => this.text("sourceGroupingId", e)}>${this.options(groupings, r.sourceGroupingId)}</select></label>
+            <label>${t("Group names")}<input .value=${r.namingScheme} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.text("namingScheme", e)}><span class="hint">${t("Use @ for letters or # for numbers. One group needs no token.")}</span></label>
+            <label>${t("Set the number by")}<select .value=${r.groupBy} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("groupBy", e)}><option value="members">${t("Members per group")}</option><option value="groups">${t("Number of groups")}</option></select></label>
+            <label>${r.groupBy === "members" ? t("Members per group") : t("Number of groups")}<input type="number" min="1" max="10000" .value=${String(r.number)} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.updateRule("number", Number((e.currentTarget as HTMLInputElement).value))}></label>
+            <label>${t("Allocate participants")}<select .value=${r.allocateBy} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("allocateBy", e)}><option value="random">${t("Random (repeatable)")}</option><option value="firstname">${t("First name")}</option><option value="lastname">${t("Last name")}</option><option value="idnumber">${t("ID number")}</option><option value="none">${t("Do not allocate")}</option></select></label>
+            ${r.groupBy === "members" ? html`<label class="check"><input type="checkbox" .checked=${r.preventSmallGroup} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("preventSmallGroup", e)}>${t("Prevent a small final group")}</label>` : nothing}
+            <label class="check"><input type="checkbox" .checked=${r.activeOnly} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("activeOnly", e)}>${t("Active participants only")}</label>
+            <label class="check"><input type="checkbox" .checked=${r.ignoreGrouped} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("ignoreGrouped", e)}>${t("Ignore participants already in a group")}</label>
+            <label>${t("Role")}<select .value=${r.roleId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("roleId", e)}>${this.options(c?.roles ?? [], r.roleId)}</select></label>
+            <label>${t("Cohort")}<select .value=${r.cohortId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("cohortId", e)}>${this.options(c?.cohorts ?? [], r.cohortId)}</select></label>
+            <label>${t("Source group")}<select .value=${r.sourceGroupId} ?disabled=${!canEdit || r.ignoreGrouped || Boolean(r.sourceGroupingId)} @change=${(e: Event) => this.text("sourceGroupId", e)}>${this.options(c?.groups ?? [], r.sourceGroupId)}</select></label>
+            <label>${t("Source grouping")}<select .value=${r.sourceGroupingId} ?disabled=${!canEdit || r.ignoreGrouped || Boolean(r.sourceGroupId)} @change=${(e: Event) => this.text("sourceGroupingId", e)}>${this.options(groupings, r.sourceGroupingId)}</select></label>
           ` : nothing}
-          ${r.method === "manual" ? html`<div class="wide"><h3>Manual groups</h3><div class="manual">${r.manualGroups.map((group, index) => html`<section class="manual-group">
-            <label>Group name<input .value=${group.name} ?disabled=${!canEdit} @input=${(e: Event) => this.manual(index, {name: (e.currentTarget as HTMLInputElement).value})}></label>
-            <label>Participants<select multiple ?disabled=${!canEdit} @change=${(e: Event) => this.manual(index, {members: [...(e.currentTarget as HTMLSelectElement).selectedOptions].map(option => option.value)})}>${participants.map(person => html`<option value=${person.id} ?selected=${group.members.includes(person.id)}>${person.firstName || person.lastName ? `${person.firstName ?? ""} ${person.lastName ?? ""}`.trim() : person.id}</option>`)}</select></label>
-            <button type="button" ?disabled=${!canEdit} @click=${() => this.updateRule("manualGroups", r.manualGroups.filter((_, i) => i !== index))}>Remove</button>
-          </section>`)}</div><button type="button" ?disabled=${!canEdit} @click=${this.addGroup}>Add group</button></div>` : nothing}
-          ${r.method === "existing" ? html`<label class="wide">Existing grouping<select .value=${r.existingGroupingId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("existingGroupingId", e)}><option value="">Choose a grouping</option>${groupings.map(item => html`<option value=${item.id} ?selected=${r.existingGroupingId === item.id}>${item.name}</option>`)}</select></label>` : nothing}
-          <label>Save groups in<select .value=${r.grouping} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("grouping", e)}><option value="new">Create a new grouping</option><option value="existing">Add to an existing grouping</option><option value="none">Do not use a grouping</option></select></label>
-          ${r.grouping === "new" ? html`<label>Grouping name<input .value=${r.groupingName} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.text("groupingName", e)}></label>` : nothing}
-          ${r.grouping === "existing" ? html`<label>Existing grouping<select .value=${r.groupingId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("groupingId", e)}><option value="">Choose a grouping</option>${groupings.map(item => html`<option value=${item.id} ?selected=${r.groupingId === item.id}>${item.name}</option>`)}</select></label>` : nothing}
-          <label class="check"><input type="checkbox" .checked=${r.messaging} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("messaging", e)}>Enable group messaging</label>
-          ${r.method === "automatic" ? html`<label class="wide">Random seed<input .value=${r.seed} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.text("seed", e)}></label>` : nothing}
-        </div>${this.preview ? html`<div class="preview" aria-live="polite"><strong>Preview</strong>${this.preview.map(group => html`<span>${group.name}: ${group.members.length} participant${group.members.length === 1 ? "" : "s"}</span>`)}</div>` : nothing}</form>
-      </div><footer><button type="button" ?disabled=${!canEdit} @click=${this.makePreview}>Preview</button><button type="button" @click=${() => this.close(undefined)}>Cancel</button><button class="primary" type="submit" form="rules-form" ?disabled=${!canSave}>Save rules</button></footer></div>
+          ${r.method === "manual" ? html`<div class="wide"><h3>${t("Manual groups")}</h3><div class="manual">${r.manualGroups.map((group, index) => html`<section class="manual-group">
+            <label>${t("Group name")}<input .value=${group.name} ?disabled=${!canEdit} @input=${(e: Event) => this.manual(index, {name: (e.currentTarget as HTMLInputElement).value})}></label>
+            <label>${t("Participants")}<select multiple ?disabled=${!canEdit} @change=${(e: Event) => this.manual(index, {members: [...(e.currentTarget as HTMLSelectElement).selectedOptions].map(option => option.value)})}>${participants.map(person => html`<option value=${person.id} ?selected=${group.members.includes(person.id)}>${person.firstName || person.lastName ? `${person.firstName ?? ""} ${person.lastName ?? ""}`.trim() : person.id}</option>`)}</select></label>
+            <button type="button" ?disabled=${!canEdit} @click=${() => this.updateRule("manualGroups", r.manualGroups.filter((_, i) => i !== index))}>${t("Remove")}</button>
+          </section>`)}</div><button type="button" ?disabled=${!canEdit} @click=${this.addGroup}>${t("Add group")}</button></div>` : nothing}
+          ${r.method === "existing" ? html`<label class="wide">${t("Existing grouping")}<select .value=${r.existingGroupingId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("existingGroupingId", e)}><option value="">${t("Choose a grouping")}</option>${groupings.map(item => html`<option value=${item.id} ?selected=${r.existingGroupingId === item.id}>${item.name}</option>`)}</select></label>` : nothing}
+          <label>${t("Save groups in")}<select .value=${r.grouping} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.text("grouping", e)}><option value="new">${t("Create a new grouping")}</option><option value="existing">${t("Add to an existing grouping")}</option><option value="none">${t("Do not use a grouping")}</option></select></label>
+          ${r.grouping === "new" ? html`<label>${t("Grouping name")}<input .value=${r.groupingName} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.text("groupingName", e)}></label>` : nothing}
+          ${r.grouping === "existing" ? html`<label>${t("Existing grouping")}<select .value=${r.groupingId} ?disabled=${!canEdit} @change=${(e: Event) => this.text("groupingId", e)}><option value="">${t("Choose a grouping")}</option>${groupings.map(item => html`<option value=${item.id} ?selected=${r.groupingId === item.id}>${item.name}</option>`)}</select></label>` : nothing}
+          <label class="check"><input type="checkbox" .checked=${r.messaging} ?disabled=${!canEdit && !this.offline} @change=${(e: Event) => this.check("messaging", e)}>${t("Enable group messaging")}</label>
+          ${r.method === "automatic" ? html`<label class="wide">${t("Random seed")}<input .value=${r.seed} ?disabled=${!canEdit && !this.offline} @input=${(e: Event) => this.text("seed", e)}></label>` : nothing}
+        </div>${this.preview ? html`<div class="preview" aria-live="polite"><strong>${t("Preview")}</strong>${this.preview.map(group => html`<span>${group.name}: ${group.members.length} ${t("participant")}${group.members.length === 1 ? "" : "s"}</span>`)}</div>` : nothing}</form>
+      </div><footer><button type="button" ?disabled=${!canEdit} @click=${this.makePreview}>${t("Preview")}</button><button type="button" @click=${() => this.close(undefined)}>${t("Cancel")}</button><button class="primary" type="submit" form="rules-form" ?disabled=${!canSave}>${t("Save rules")}</button></footer></div>
     </dialog>`
   }
 }

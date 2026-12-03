@@ -68,7 +68,7 @@ export function fontStylesheetFamily(href: string) {
 const linkedFamilies = new WeakMap<HTMLLinkElement, {href: string, family: string | null}>()
 
 /** Resource metadata is cached for undo; all usage is read from the live DOM. */
-export function syncFontResources(document: Document, resources: Map<string, string>, pending = "") {
+export function syncFontResources(document: Document, resources: Map<string, string>, pending = "", selectedFont?: string) {
   const links = [...document.head.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"][href]')]
     .flatMap(link => {
       let cached = linkedFamilies.get(link)
@@ -130,5 +130,26 @@ export function syncFontResources(document: Document, resources: Map<string, str
     link.href = href
     document.head.append(link)
     links.push({link, family})
+  }
+  if(selectedFont && document.fonts?.load) {
+    const family = fontFamilies(selectedFont)[0]
+    const link = links.find(entry => entry.link.isConnected
+      && (entry.family === family || entry.family.replaceAll("-", " ") === family))?.link
+    if(!link) return
+    const href = link.href
+    const selection = document.getSelection()
+    const anchor = selection?.anchorNode
+    const element = anchor instanceof Element ? anchor : anchor?.parentElement
+    const style = element && document.defaultView?.getComputedStyle(element)
+    const font = `${style?.fontStyle || "normal"} ${style?.fontWeight || "400"} 16px ${selectedFont}`
+    const sample = (selection?.toString() || anchor?.nodeValue || "").trim().slice(0, 64) || "Aa"
+    const load = () => {
+      if(link.isConnected && link.href === href) void document.fonts.load(font, sample).catch(() => {
+        // The authored font stack still provides a fallback if the font cannot load.
+      })
+    }
+    // At a caret the selected family is pending, so layout has no styled text to trigger the font download.
+    if(link.sheet?.href === href) load()
+    else link.addEventListener("load", load, {once: true})
   }
 }

@@ -1,12 +1,14 @@
+import {localizeControl, supportedLanguage, t} from "../site-language"
 import {clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
-import {CanvasViewer, canvasControlsStyles, canvasIcons, canvasStartingView, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
+import {CanvasViewer, canvasControlsStyles, canvasIcons, canvasStartingView, createCanvasBackground, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, clearInlinePlacement, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
 import {getDocumentRoot} from "../document-template"
+import {centerFreeLayoutItems, freeLayoutItemGap, isFreeLayoutItem, placeFreeLayoutItem, type FreeLayoutItem} from "../free-layout-placement"
 import {canvasClass, canvasStyles, createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
 
-type Item = HTMLElement | SVGSVGElement
+type Item = FreeLayoutItem
 type Point = {x: number, y: number}
 
 /** The DOM owns item placement. This feature owns only a disposable camera
@@ -18,7 +20,7 @@ export class CanvasFeature extends EditorFeature {
   private slot: HTMLSlotElement | null = null
   private controls: HTMLElement | null = null
   private controlButtons: HTMLElement | null = null
-  private background: HTMLElement | null = null
+  private background: HTMLCanvasElement | null = null
   private panSurface: HTMLElement | null = null
   private stylesheet: CSSStyleSheet | null = null
   private layoutStylesheet: CSSStyleSheet | null = null
@@ -158,7 +160,10 @@ export class CanvasFeature extends EditorFeature {
     const frame = existing ?? createLayoutPrimitive(document, "startingView")
     const end = this.editor.doc.beginUndoGroup()
     try {
-      frame.setAttribute("aria-label", "Starting view")
+      if(!frame.hasAttribute("aria-label")) {
+        const locale = supportedLanguage(document.documentElement.lang) ?? "en-US"
+        frame.setAttribute("aria-label", t("Starting view", {}, locale))
+      }
       this.writeStartingView(frame, {...origin, width: window.innerWidth / this.zoom, height: window.innerHeight / this.zoom})
       if(!frame.parentElement) document.body.append(frame)
     }
@@ -234,7 +239,7 @@ export class CanvasFeature extends EditorFeature {
 
   convert(mode: "canvas" | "document", captureUndo = true) {
     if(this.editor.isEditingLocked || !this.editor.allows("edit", document.body) || !this.getState().canConvert || this.getState().mode === mode) return false
-    const items = this.items()
+    const items = this.items().filter(item => !item.hasAttribute("popover"))
     const empty = this.emptyParagraph()
     const bodyRect = document.body.getBoundingClientRect()
     // Read all geometry before writing styles, so conversion cannot reflow
@@ -338,7 +343,7 @@ export class CanvasFeature extends EditorFeature {
     const nodes = Array.from(body.childNodes)
     if(!range || !body.contains(range.startContainer) || !body.contains(range.endContainer)) return command()
     const items = () => Array.from(body.children).filter((item): item is Item =>
-      (item instanceof HTMLElement || item instanceof SVGSVGElement) && !item.matches("style,script,link,meta,template") && slideLayoutRole(item) !== "navigation")
+      isFreeLayoutItem(item) && !item.matches("style,script,link,meta,template") && slideLayoutRole(item) !== "navigation")
     const itemIndex = (node: Node) => {
       while(node.parentNode && node.parentNode !== body) node = node.parentNode
       return nodes.indexOf(node as ChildNode)
@@ -369,39 +374,21 @@ export class CanvasFeature extends EditorFeature {
         && prefix.every((node, i) => current[i] === node)
         && suffix.every((node, i) => current[current.length - suffix.length + i] === node)
       if(valid) {
-        let offset = anchor?.parentElement === body ? height + 24 : 0
+        let offset = anchor?.parentElement === body ? height + freeLayoutItemGap : 0
         const added = items().filter(item => !before.includes(item))
         // A split of a slide text box shares its available space with its
         // continuations, so the new caret stays on the finite slide.
         const sharedHeight = !this.active && anchor?.style.height && anchor.parentElement === body && added.length && height > 48
-          ? Math.max(1, (height - 24 * added.length) / (added.length + 1)) : null
-        if(sharedHeight !== null) { anchor!.style.height = `${sharedHeight}px`; anchor!.style.bottom = "auto"; offset = sharedHeight + 24 }
+          ? Math.max(1, (height - freeLayoutItemGap * added.length) / (added.length + 1)) : null
+        if(sharedHeight !== null) { anchor!.style.height = `${sharedHeight}px`; anchor!.style.bottom = "auto"; offset = sharedHeight + freeLayoutItemGap }
         for(const item of added) {
           if(item.parentElement !== body) continue
-          item.style.position = "absolute"
-          item.style.left = `${origin.x}px`
-          item.style.top = `${origin.y + offset}px`
-          item.style.right = item.style.bottom = "auto"
-          if(!item.style.width && anchor?.style.width) item.style.width = anchor.style.width
-          if(!item.matches("p:not([is])")) {
-            if(!item.style.width) item.style.width = "320px"
-            if(!this.active && rect) item.style.width = `${rect.width / zoom}px`
-          }
+          placeFreeLayoutItem(item, {x: origin.x, y: origin.y + offset}, anchor?.style.width, !this.active && rect ? rect.width / zoom : undefined)
           if(sharedHeight !== null) item.style.height = `${sharedHeight}px`
-          offset += item.getBoundingClientRect().height / zoom + 24
+          offset += item.getBoundingClientRect().height / zoom + freeLayoutItemGap
         }
         this.editor.features.layout.placeNewElements(added)
-        if(centered && added.length) {
-          // Measure the final border boxes: margins, authored transforms and
-          // intrinsic widget sizes all affect their visual center.
-          const rects = added.map(item => item.getBoundingClientRect())
-          const x = (Math.min(...rects.map(rect => rect.left)) + Math.max(...rects.map(rect => rect.right))) / 2
-          const y = (Math.min(...rects.map(rect => rect.top)) + Math.max(...rects.map(rect => rect.bottom))) / 2
-          for(const item of added) {
-            item.style.left = `${parseFloat(item.style.left) + (center.x - x) / zoom}px`
-            item.style.top = `${parseFloat(item.style.top) + (center.y - y) / zoom}px`
-          }
-        }
+        if(centered) centerFreeLayoutItems(added, ({x, y}) => ({x: (center.x - x) / zoom, y: (center.y - y) / zoom}))
       }
       this.placing = false
     }
@@ -578,7 +565,8 @@ export class CanvasFeature extends EditorFeature {
     if(this.background) this.background.hidden = !this.active
     if(this.active && !this.slot) {
       this.slot = this.editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
-      this.viewer = new CanvasViewer(this.slot, this.background!, this.controls!, this.panSurface, this.cameraChanged, this.editor.options.loadCanvasSnapdom, isAuthoredMutation)
+      this.viewer = new CanvasViewer(this.slot, this.background!, this.controls!, this.panSurface,
+        this.cameraChanged, this.editor.options.loadCanvasSnapdom, isAuthoredMutation, t, localizeControl)
       if(!this.viewer.startView()) this.viewer.applyCamera()
       this.viewer.revealFragment()
       this.viewer.mountMinimap(this.controlButtons!.parentElement!, {
@@ -604,8 +592,12 @@ export class CanvasFeature extends EditorFeature {
     buttons.replaceChildren()
     const button = (name: string, label: string, title = label) => {
       const button = document.createElement("button")
-      button.type = "button"; button.name = name; button.textContent = label; button.title = title
-      button.setAttribute("aria-label", title)
+      button.type = "button"; button.name = name
+      localizeControl(button, () => {
+        if(label) button.textContent = t(label)
+        button.title = t(title)
+        button.setAttribute("aria-label", button.title)
+      })
       buttons.append(button)
       return button
     }
@@ -616,7 +608,7 @@ export class CanvasFeature extends EditorFeature {
       button("zoom-out", "", "Zoom out").innerHTML = canvasIcons.zoomOut
       buttons.append(document.createElement("output"))
       button("zoom-in", "", "Zoom in").innerHTML = canvasIcons.zoomIn
-      buttons.append(groupCanvasZoomPresets(button("actual-size", "", "Reset zoom to 100%"), button("fit-content", "", "Fit to view")))
+      buttons.append(groupCanvasZoomPresets(button("actual-size", "", "Reset zoom to 100%"), button("fit-content", "", "Fit to view"), t, localizeControl))
       updateCanvasZoomControls(this.controls, this.zoom)
     }
     this.controls!.hidden = !buttons.childElementCount
@@ -638,10 +630,7 @@ export class CanvasFeature extends EditorFeature {
     // Keep the layout working when CSP blocks its portable <style> element.
     this.layoutStylesheet = createStylesheet(canvasStyles)
     document.adoptedStyleSheets = [this.layoutStylesheet, ...document.adoptedStyleSheets]
-    this.background = document.createElement("div")
-    this.background.setAttribute("part", "canvas-background")
-    this.background.setAttribute("aria-hidden", "true")
-    Object.assign(this.background.style, {position: "fixed", inset: "0", zIndex: "-1", pointerEvents: "none"})
+    this.background = createCanvasBackground()
     this.editor.addAppendix(this.background)
     this.panSurface = createCanvasPanSurface()
     this.editor.addAppendix(this.panSurface)
@@ -650,7 +639,8 @@ export class CanvasFeature extends EditorFeature {
     this.controls.setAttribute("part", "canvas-controls")
     this.controls.contentEditable = "false"
     this.controls.setAttribute("role", "toolbar")
-    this.controls.setAttribute("aria-label", "Document canvas")
+    const controls = this.controls
+    localizeControl(controls, () => controls.setAttribute("aria-label", t("Document canvas")))
     this.controlButtons = document.createElement("div")
     this.controlButtons.className = "◆canvas-control-buttons"
     const toolbar = document.createElement("div")

@@ -9,7 +9,8 @@ import {hydrateDistributionInstructions} from "./distribution-dom"
 import {mountDocumentReader, type DocumentReader} from "./document-viewer.js"
 import {createAnchorPositioner} from "./anchor-positioning.js"
 import {creativeCommonsLicenses} from "./document-head"
-import {siteTranslations} from "./site-translations"
+import {translationsFor} from "./site-translations"
+import {language, languageDirection, loadInterfaceTranslations, t} from "./site-language"
 
 function showSessionEnded(root: Document) {
   const appendix = root.body.shadowRoot ?? root.body.attachShadow({mode: "open"})
@@ -38,16 +39,21 @@ function showSessionEnded(root: Document) {
   `
   const notice = root.createElement("aside")
   notice.className = "◆live-session-ended"
+  notice.lang = language()
+  notice.dir = languageDirection(language())
   notice.setAttribute("role", "status")
   notice.setAttribute("aria-live", "polite")
   notice.setAttribute("aria-atomic", "true")
   const title = root.createElement("h2")
-  title.textContent = "Session ended"
   const dismiss = root.createElement("button")
   dismiss.type = "button"
-  dismiss.textContent = "Dismiss"
   const message = root.createElement("p")
-  message.textContent = "The host has stopped this live session. Your activity is no longer being shared. You can keep viewing this document."
+  const localize = () => {
+    title.textContent = t("Session ended")
+    dismiss.textContent = t("Dismiss")
+    message.textContent = t("The host has stopped this live session. Your activity is no longer being shared. You can keep viewing this document.")
+  }
+  localize()
   const remove = () => {
     dismiss.removeEventListener("click", remove)
     notice.remove()
@@ -56,6 +62,7 @@ function showSessionEnded(root: Document) {
   dismiss.addEventListener("click", remove)
   notice.append(title, dismiss, message)
   appendix.append(style, notice)
+  void loadInterfaceTranslations()?.then(() => { if(notice.isConnected) localize() })
   if(typeof notice.showPopover === "function") {
     notice.popover = "manual"
     try { notice.showPopover() }
@@ -82,9 +89,8 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
       if(session.status !== "stopped") session.publish(step)
     })
     if(root === document) {
-      const locale = root.documentElement.lang.toLowerCase().split(/[-_]/)[0]
       reader = mountDocumentReader(creativeCommonsLicenses, `${import.meta.env.BASE_URL}assets/app-icon-transparent.svg`,
-        null, siteTranslations[locale], createAnchorPositioner)
+        null, translationsFor(root.documentElement.lang), createAnchorPositioner)
     }
   }
   const sync = () => {
@@ -92,8 +98,9 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
       if(!rendered) {
         const status = root.createElement("p")
         status.setAttribute("role", "status")
-        status.textContent = "This live session has ended."
+        status.textContent = t("This live session has ended.")
         root.body.replaceChildren(status)
+        void loadInterfaceTranslations()?.then(() => { if(status.isConnected) status.textContent = t("This live session has ended.") })
       }
       stopTracking()
       if(rendered && !removeSessionEnded) removeSessionEnded = showSessionEnded(root)

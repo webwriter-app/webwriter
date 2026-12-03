@@ -10,8 +10,9 @@ import * as decoding from "lib0/decoding"
 import {acceptLearnerUpdate, encodeLiveSessionFeedback, liveSessionFeedbackMessage, readLiveSessionFeedback} from "../src/live-session-permissions.js"
 import {createDistributionValidator} from "./distribution.mjs"
 import {installLiveSignaling} from "./live-signaling.mjs"
-import {distributionGroupingRevision, formWidgetGroups, groupingTarget, validateGroupingRules} from "../src/widget-grouping.js"
+import {formWidgetGroups, groupingTarget, resolveGroupingRevision, validateGroupingRules} from "../src/widget-grouping.js"
 import {decodeDistributionConfig, distributionTarget} from "../src/distribution.js"
+import {PROCESSING_INSTRUCTION_NODE_KIND, readSharedDOMScope, sharedDOMElementKind, sharedDOMProcessingInstructionTarget} from "../src/domdoc-codec.ts"
 
 const serverDirectory = dirname(fileURLToPath(import.meta.url))
 const projectRoot = resolve(serverDirectory, "..")
@@ -84,49 +85,51 @@ const readJSONFile = async (path, fallback) => {
 const safeId = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value)
 // Scoped IDs are hashed into room names; preserve valid authored Unicode IDs.
 const safeScopeId = value => typeof value === "string" && value.length > 0 && value.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(value)
+const validWidgetDataIdentity = identity => isRecord(identity) && safeScopeId(identity.userId)
+  && [identity.groupId, identity.namespaceId, identity.sessionId, identity.documentRoom].every(value => value === undefined || safeScopeId(value))
+const validWidgetGroupingContext = context => isRecord(context) && [context.participants, context.groups, context.groupings].every(Array.isArray)
 const safeSessionToken = value => typeof value === "string" && /^[A-Za-z0-9_-]{24,256}$/.test(value)
 const publicDocument = ({sharing: _sharing, ...document}) => document
-const widgetNodeKind = "__domeditor_node_kind"
-const widgetProcessingInstructionTarget = "__domeditor_processing_instruction_target"
-const widgetProcessingInstructionKind = "processing-instruction"
 const isYMap = value => value?.constructor?.name === "YMap" && typeof value.get === "function"
 const isYXmlElement = value => value?.constructor?.name === "YXmlElement"
   && typeof value.getAttribute === "function" && typeof value.toArray === "function"
 
+const readGroupingInstruction = (element, target, duplicateMessage) => {
+  const instructions = element.toArray().filter(node => isYXmlElement(node) && sharedDOMProcessingInstructionTarget(node) === target)
+  if(instructions.length > 1) throw Object.assign(new Error(duplicateMessage), {status: 409})
+  return instructions[0]?.toArray().map(child => child.toString()).join("")
+}
+
 const widgetGroupingDeclaration = (documentId, widgetId) => {
-  const document = getYDoc(documentId)
-  const mirror = document.getMap("domeditor").get("document")
-  const body = isYMap(mirror) ? mirror.get("body") : document.getXmlElement("body")
+  const body = readSharedDOMScope(getYDoc(documentId), "body", isYMap)
   if(!isYXmlElement(body)) return null
   const elements = []
   const visit = node => {
-    if(!isYXmlElement(node)) return
-    if(node.getAttribute(widgetNodeKind) !== widgetProcessingInstructionKind
-      && node.getAttribute("id") === widgetId) elements.push(node)
-    if(node.getAttribute(widgetNodeKind) !== widgetProcessingInstructionKind) node.toArray().forEach(visit)
+    if(!isYXmlElement(node) || sharedDOMElementKind(node) === PROCESSING_INSTRUCTION_NODE_KIND) return
+    if(node.getAttribute("id") === widgetId) elements.push(node)
+    node.toArray().forEach(visit)
   }
   body.toArray().forEach(visit)
   if(elements.length > 1) throw Object.assign(new Error("Widget ID is ambiguous in the shared document"), {status: 409})
   const widget = elements[0]
   if(!widget) return null
-  let policy
+  const legacyRevision = element => readGroupingInstruction(element, groupingTarget, "Widget has multiple grouping declarations")
   for(let element = widget; isYXmlElement(element); element = element.parent) {
-    const instructions = element.toArray().filter(node => isYXmlElement(node)
-      && node.getAttribute(widgetNodeKind) === widgetProcessingInstructionKind
-      && node.getAttribute(widgetProcessingInstructionTarget) === distributionTarget)
-    if(instructions.length > 1) throw Object.assign(new Error("Duplicate distribution grouping declaration"), {status: 409})
-    if(!instructions.length) continue
-    policy = decodeDistributionConfig(instructions[0].toArray().map(child => child.toString()).join(""))
+    const declaration = readGroupingInstruction(element, distributionTarget, "Duplicate distribution grouping declaration")
+    if(declaration === undefined) continue
+    const policy = decodeDistributionConfig(declaration)
     if(!policy) throw Object.assign(new Error("Invalid distribution grouping declaration"), {status: 409})
-    break
+    return resolveGroupingRevision(policy, () => legacyRevision(element), () => element === widget ? undefined : legacyRevision(widget)) ?? null
   }
-  const distributionRevision = distributionGroupingRevision(policy)
-  if(distributionRevision) return distributionRevision
-  const instructions = widget.toArray().filter(node => isYXmlElement(node)
-    && node.getAttribute(widgetNodeKind) === widgetProcessingInstructionKind
-    && node.getAttribute(widgetProcessingInstructionTarget) === groupingTarget)
-  if(instructions.length > 1) throw Object.assign(new Error("Widget has multiple grouping declarations"), {status: 409})
-  return instructions.length ? instructions[0].toArray().map(child => child.toString()).join("") : null
+  return legacyRevision(widget) ?? null
+}
+
+const widgetGroupingRules = declaration => {
+  if(declaration === null) return null
+  try { return validateGroupingRules(JSON.parse(decodeURIComponent(declaration))) }
+  catch(error) {
+    throw Object.assign(new Error(error instanceof Error ? error.message : "Invalid widget grouping declaration"), {status: 400})
+  }
 }
 
 const documentInput = (value, previous = {}) => {
@@ -289,8 +292,7 @@ export async function createDevServer(options = {}) {
     }
   }
   let widgetGroupingWriteQueue = Promise.resolve()
-  const persistWidgetGroupingTransaction = async (scope, widget, rules, result, context) => {
-    const registry = await loadWidgetGroupingRegistry(scope)
+  const persistWidgetGrouping = async (scope, registry, widget, rules, result, context) => {
     const prefix = createHash("sha256").update(JSON.stringify({scope, widget})).digest("hex")
     const groupIds = new Map(result.groups.map(group => [group.id, rules.method === "existing" ? group.id
       : `widget-group-${createHash("sha256").update(`${prefix}:${group.id}`).digest("hex")}`]))
@@ -327,9 +329,9 @@ export async function createDevServer(options = {}) {
         groups: [...new Set([...(savedGrouping?.groups ?? []), ...groups.map(group => group.id)])],
       }
     }
-    if(JSON.stringify(registry) === before) return {registry, record, changed: false, materializedResult: {groups, assignments, grouping}}
-    await atomicJSONWrite(widgetGroupingRegistryPath(scope), registry)
-    return {registry, record, changed: true, materializedResult: {groups, assignments, grouping}}
+    const changed = JSON.stringify(registry) !== before
+    if(changed) await atomicJSONWrite(widgetGroupingRegistryPath(scope), registry)
+    return {changed, materializedResult: {groups, assignments, grouping}}
   }
   const formationContext = (context, registry, widget, rules) => {
     if(rules.method !== "automatic" || !rules.ignoreGrouped) return context
@@ -349,11 +351,6 @@ export async function createDevServer(options = {}) {
       })),
     }
   }
-  const persistWidgetGrouping = (scope, widget, rules, result, context) => {
-    const transaction = widgetGroupingWriteQueue.then(() => persistWidgetGroupingTransaction(scope, widget, rules, result, context))
-    widgetGroupingWriteQueue = transaction.catch(() => {})
-    return transaction
-  }
   const mergeWidgetGroupingCatalogue = (context, registry) => {
     const groupsById = new Map(Object.values(registry?.groups ?? {}).map(group => [group.id, group]))
     const groupingsById = new Map(Object.values(registry?.groupings ?? {}).map(grouping => [grouping.id, grouping]))
@@ -367,6 +364,28 @@ export async function createDevServer(options = {}) {
       } : grouping)
     }
     return {...context, groups: [...groupsById.values()], groupings: [...groupingsById.values()]}
+  }
+  const materializeWidgetGrouping = async (request, scope, widget, identity, context, rules, requireAssignment = false) => {
+    const transaction = widgetGroupingWriteQueue.then(async () => {
+      const registry = await loadWidgetGroupingRegistry(scope)
+      const catalogue = mergeWidgetGroupingCatalogue(context, registry)
+      if(!rules) return {catalogue}
+
+      const currentContext = formationContext(catalogue, registry, widget, rules)
+      const result = formWidgetGroups(rules, currentContext)
+      const groupId = result.assignments[identity.userId]
+      if(requireAssignment && !groupId) {
+        throw Object.assign(new Error("The authenticated user has no assignment in this widget grouping"), {status: 403})
+      }
+      const persisted = await persistWidgetGrouping(scope, registry, widget, rules, result, currentContext)
+      return {...persisted, catalogue: mergeWidgetGroupingCatalogue(context, registry), groupId, groups: result.groups}
+    })
+    widgetGroupingWriteQueue = transaction.catch(() => {})
+    const resolution = await transaction
+    if(resolution.changed && typeof onWidgetGroupsFormed === "function") {
+      await onWidgetGroupsFormed(request, {document: scope.document, widget, identity, rules, result: resolution.materializedResult})
+    }
+    return resolution
   }
   const widgetDataPath = room => join(widgetDataDirectory, `${room}.bin`)
   const ensureWidgetDataDocument = async room => {
@@ -660,36 +679,15 @@ export async function createDevServer(options = {}) {
         if(!safeScopeId(document) || !safeScopeId(widget)) return apiError(response, 400, "Document and widget are required")
         if(requestedDocumentRoom !== null && !safeScopeId(requestedDocumentRoom)) return apiError(response, 400, "Invalid document room")
         const identity = await resolveWidgetDataIdentity(request, {document, widget, documentRoom: requestedDocumentRoom, mode: "group", format: "json"})
-        if(!isRecord(identity) || !safeScopeId(identity.userId)
-          || identity.documentRoom !== undefined && !safeScopeId(identity.documentRoom)) return apiError(response, 401, "A valid authenticated user identity is required")
+        if(!validWidgetDataIdentity(identity)) return apiError(response, 401, "A valid authenticated user identity is required")
         const documentRoom = identity.documentRoom ?? requestedDocumentRoom ?? document
-        let context = await resolveWidgetGroupingContext(request, {document, widget, documentRoom, identity})
+        const context = await resolveWidgetGroupingContext(request, {document, widget, documentRoom, identity})
         if(!isRecord(context) || context.canManage !== true) return apiError(response, 403, "Widget grouping management is not authorized")
-        if(!Array.isArray(context.participants) || !Array.isArray(context.groups) || !Array.isArray(context.groupings)) {
-          return apiError(response, 503, "Widget grouping context is unavailable")
-        }
-        const registryScope = widgetGroupingScope(document, documentRoom, identity)
-        let registry = await loadWidgetGroupingRegistry(registryScope)
-        context = mergeWidgetGroupingCatalogue(context, registry)
-        const declaration = widgetGroupingDeclaration(documentRoom, widget)
-        if(declaration !== null) {
-          let rules
-          try {
-            rules = validateGroupingRules(JSON.parse(decodeURIComponent(declaration)))
-          }
-          catch(error) {
-            return apiError(response, 400, error instanceof Error ? error.message : "Invalid widget grouping declaration")
-          }
-          const currentContext = formationContext(context, registry, widget, rules)
-          const result = formWidgetGroups(rules, currentContext)
-          const persisted = await persistWidgetGrouping(registryScope, widget, rules, result, currentContext)
-          registry = persisted.registry
-          if(persisted.changed && typeof onWidgetGroupsFormed === "function") {
-            await onWidgetGroupsFormed(request, {document, widget, identity, rules, result: persisted.materializedResult})
-          }
-          context = mergeWidgetGroupingCatalogue(context, registry)
-        }
-        json(response, 200, context)
+        if(!validWidgetGroupingContext(context)) return apiError(response, 503, "Widget grouping context is unavailable")
+        const rules = widgetGroupingRules(widgetGroupingDeclaration(documentRoom, widget))
+        const scope = widgetGroupingScope(document, documentRoom, identity)
+        const {catalogue} = await materializeWidgetGrouping(request, scope, widget, identity, context, rules)
+        json(response, 200, catalogue)
         return
       }
 
@@ -709,13 +707,7 @@ export async function createDevServer(options = {}) {
           mode: input.mode,
           format,
         })
-        if(!isRecord(identity) || !safeScopeId(identity.userId)
-          || identity.groupId !== undefined && !safeScopeId(identity.groupId)
-          || identity.namespaceId !== undefined && !safeScopeId(identity.namespaceId)
-          || identity.sessionId !== undefined && !safeScopeId(identity.sessionId)
-          || identity.documentRoom !== undefined && !safeScopeId(identity.documentRoom)) {
-          return apiError(response, 401, "A valid authenticated user identity is required")
-        }
+        if(!validWidgetDataIdentity(identity)) return apiError(response, 401, "A valid authenticated user identity is required")
         const documentRoom = identity.documentRoom ?? input.documentRoom ?? input.document
         let resolvedGroupId = identity.groupId
         let groupingConfig
@@ -726,30 +718,13 @@ export async function createDevServer(options = {}) {
             return apiError(response, 409, "Widget grouping changed; retry with the current declaration")
           }
           if(declaration !== null) {
-            let rules
-            try {
-              rules = validateGroupingRules(JSON.parse(decodeURIComponent(declaration)))
-            }
-            catch(error) {
-              return apiError(response, 400, error instanceof Error ? error.message : "Invalid widget grouping declaration")
-            }
-            let context = await resolveWidgetGroupingContext(request, {document: input.document, widget: input.widget, documentRoom, identity})
-            if(!isRecord(context) || !Array.isArray(context.participants) || !Array.isArray(context.groups)
-              || !Array.isArray(context.groupings)) {
-              return apiError(response, 503, "Widget grouping context is unavailable")
-            }
-            const registryScope = widgetGroupingScope(input.document, documentRoom, identity)
-            const registry = await loadWidgetGroupingRegistry(registryScope)
-            context = mergeWidgetGroupingCatalogue(context, registry)
-            const currentContext = formationContext(context, registry, input.widget, rules)
-            const result = formWidgetGroups(rules, currentContext)
-            resolvedGroupId = result.assignments[identity.userId]
-            if(!resolvedGroupId) return apiError(response, 403, "The authenticated user has no assignment in this widget grouping")
-            groupingConfig = createHash("sha256").update(JSON.stringify({rules, groups: result.groups})).digest("hex")
-            const persisted = await persistWidgetGrouping(registryScope, input.widget, rules, result, currentContext)
-            if(persisted.changed && typeof onWidgetGroupsFormed === "function") {
-              await onWidgetGroupsFormed(request, {document: input.document, widget: input.widget, identity, rules, result: persisted.materializedResult})
-            }
+            const rules = widgetGroupingRules(declaration)
+            const context = await resolveWidgetGroupingContext(request, {document: input.document, widget: input.widget, documentRoom, identity})
+            if(!validWidgetGroupingContext(context)) return apiError(response, 503, "Widget grouping context is unavailable")
+            const scope = widgetGroupingScope(input.document, documentRoom, identity)
+            const {groupId, groups} = await materializeWidgetGrouping(request, scope, input.widget, identity, context, rules, true)
+            resolvedGroupId = groupId
+            groupingConfig = createHash("sha256").update(JSON.stringify({rules, groups})).digest("hex")
           }
           if(!resolvedGroupId) return apiError(response, 403, "The authenticated user has no group assignment")
         }

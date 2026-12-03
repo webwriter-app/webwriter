@@ -1,7 +1,6 @@
 import { baseSchema, baseSchemaMathML, baseSchemaSVG } from "./baseschema"
 import { $, cloneInert, getContainer, getIndexBefore, getInertDocument, isContentfulWidget, isParagraphContent } from "./utility"
 import {isWidgetDataContainer} from "./active-content"
-import {normalizeTableStructure} from "./table"
 import {popupElementRole} from "./element-names"
 import {layoutContainerOf} from "./document-layout"
 import {allowsLayoutChildren} from "./layout-schema"
@@ -1332,7 +1331,6 @@ export class Schema {
     try {
       root = this.enforceMedia(root).get(root) ?? root
       if(!(root instanceof Element)) return
-      if(root instanceof HTMLTableElement) normalizeTableStructure(root)
       this.fixInvalidContent(root)
     }
     finally { this.#repairingContent = repairing }

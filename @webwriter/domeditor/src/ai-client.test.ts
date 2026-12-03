@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {describe, expect, it, vi} from "vitest"
 import aiGuidance from "@webwriter/guidance/ai-guidance.json"
-import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, requestsReadOnlyAI, withAttachmentFiles} from "./ai-client"
+import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, prepareAIConversation, requestsReadOnlyAI, reviewAIConversation, withAttachmentFiles, type AIConversationMessage} from "./ai-client"
 import {aiTools} from "./ai-tools"
 import {createAIProvider, normalizeAIProvider, type AIProviderConfig} from "./ai-provider"
 import {BackendClient, type BackendSession} from "./backend-client"
@@ -9,6 +9,92 @@ import {BackendClient, type BackendSession} from "./backend-client"
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status,
   headers: {"content-type": "application/json"},
+})
+
+describe("AI context budget and compaction", () => {
+  const config = {provider: createAIProvider("ollama"), model: "test", effort: "low" as const}
+  const toolReply = (id: string, name: string, args: unknown) =>
+    response({choices: [{message: {tool_calls: [{id, function: {name, arguments: JSON.stringify(args)}}]}}]})
+  const answer = (content: string) => response({choices: [{message: {content}}]})
+
+  it("only sends historical media when the latest request refers to it", async () => {
+    const fetch = vi.fn().mockImplementation(() => answer("Done"))
+    const toolHandler = vi.fn().mockResolvedValue({})
+    const attachment = {id: "photo", name: "river.png", mimeType: "image/png", size: 12, kind: "image" as const, data: "data:image/png;base64,abc"}
+    const earlier = {role: "user" as const, content: "Use this photo.", attachments: [attachment]}
+    const complete = (content: string) => completeAIConversation({...config, fetch, toolHandler, readOnly: true,
+      messages: [earlier, {role: "user", content}]})
+    await complete("Explain the heading.")
+    await complete("What color is the boat in river.png?")
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[0][1].body).toContain(attachment.name)
+    expect(fetch.mock.calls[0][1].body).not.toContain(attachment.data)
+    expect(fetch.mock.calls[1][1].body).toContain(attachment.data)
+  })
+
+  it("only compacts overflowing history and reuses the summary for later edits", async () => {
+    const fetch = vi.fn().mockImplementation(() => answer('{"summary":"The user calls the edition marker the blue flag."}'))
+    const toolHandler = vi.fn()
+    const prior: AIConversationMessage = {id: "earlier", role: "user", content: "Call it the blue flag. " + "field report ".repeat(2_000)}
+    const recent: AIConversationMessage = {id: "recent", role: "assistant", content: "Accepted: Updated the edition marker."}
+    const latest: AIConversationMessage = {id: "current", role: "user", content: "Put 🌊 next to my flag."}
+    const options = {...config, fetch, toolHandler}
+    await prepareAIConversation({...options, messages: [recent, latest]})
+    expect(fetch).not.toHaveBeenCalled()
+    const context = await prepareAIConversation({...options, messages: [prior, recent, latest]})
+    expect(context.latest).toBe(latest)
+    expect(context.memory).toEqual({through: "earlier", summary: "The user calls the edition marker the blue flag."})
+    expect(context.history).toHaveLength(2)
+    expect(fetch).toHaveBeenCalledOnce()
+    const request = JSON.parse(fetch.mock.calls[0][1].body)
+    expect(request).not.toHaveProperty("tools")
+    expect(request.max_completion_tokens).toBe(1536)
+    expect(request.messages.at(-1).content).not.toContain(latest.content)
+    const followup = {...latest, id: "followup", content: "Now remove it."}
+    const next = await prepareAIConversation({...options, messages: [prior, recent, latest, followup]}, context.memory)
+    expect(next.history[0].content).toContain("blue flag")
+    expect(next.latest).toBe(followup)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(toolHandler).not.toHaveBeenCalled()
+  })
+
+  it("drops complete exchanges and retries a provider context error without redoing editor actions", async () => {
+    const original = "Look at the blue flag."
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("first", "read_current_document", {mode: "outline"}))
+      .mockResolvedValueOnce(toolReply("second", "inspect_elements", {selector: "#flag"}))
+      .mockResolvedValueOnce(response({error: {message: "This model's context window is full."}}, 400))
+      .mockResolvedValueOnce(answer("It says hello."))
+    const toolHandler = vi.fn().mockResolvedValue({target: "flag", html: "<p>Hello</p>"})
+    await expect(completeAIConversation({...config, fetch, readOnly: true, toolHandler,
+      messages: [{role: "user", content: original}]})).resolves.toBe("It says hello.")
+    const retry = JSON.parse(fetch.mock.calls[3][1].body)
+    expect(retry.messages.some((message: {content: string}) => message.content === original)).toBe(true)
+    expect(retry.messages.some((message: {tool_call_id?: string}) => message.tool_call_id === "first")).toBe(false)
+    expect(retry.messages.at(-1).tool_call_id).toBe("second")
+    expect(retry.messages.at(-2).tool_calls[0].id).toBe("second")
+    expect(retry.max_completion_tokens).toBe(8192)
+    expect(toolHandler).toHaveBeenCalledTimes(3)
+  })
+
+  it("uses targeted read-only evidence to review a document that exceeds the snapshot budget", async () => {
+    const original = "Set the document title to Riverwatch and make the last note say Ready."
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("audit", "inspect_elements", {selector: "#last"}))
+      .mockResolvedValueOnce(answer('{"checks":[{"requirement":"Last note says Ready","observed":"The note says Wait","met":false,"verified":true},{"requirement":"Earlier notes remained unchanged","observed":"No comparison available","met":false,"verified":false}]}'))
+    const toolHandler = vi.fn().mockResolvedValueOnce({html: "DISCARDED PARTIAL HTML", truncated: true,
+      head: {title: "Riverwatch"}, layout: "document", total: 130_000})
+      .mockResolvedValueOnce({elements: [{html: '<p id="last">Wait</p>'}]})
+    await expect(reviewAIConversation({...config, fetch, toolHandler, messages: [{role: "user", content: original}]}))
+      .resolves.toEqual({findings: ["Last note says Ready — The note says Wait"],
+        unverified: ["Earlier notes remained unchanged — No comparison available"]})
+    const first = JSON.parse(fetch.mock.calls[0][1].body)
+    expect(first.messages).toContainEqual({role: "user", content: original})
+    expect(fetch.mock.calls[0][1].body).toContain("Riverwatch")
+    expect(fetch.mock.calls[0][1].body).not.toContain("DISCARDED PARTIAL HTML")
+    expect(first.tools.map((tool: {function: {name: string}}) => tool.function.name)).toEqual(["read_current_document", "inspect_elements"])
+    expect(toolHandler.mock.calls[1][0].arguments).toEqual({selector: "#last"})
+  })
 })
 
 describe("OpenAI-compatible AI client", () => {
@@ -315,7 +401,7 @@ describe("OpenAI-compatible AI client", () => {
     })
 
     const body = JSON.parse((fetch.mock.calls[0][1] as RequestInit).body as string)
-    const content = body.messages[1].content
+    const content = body.messages.find((message: {role: string}) => message.role === "user").content
     expect(content).toEqual(expect.arrayContaining([
       {type: "image_url", image_url: {url: "data:image/png;base64,AQID"}},
       expect.objectContaining({type: "text", text: expect.stringContaining("notes.txt")}),
@@ -403,9 +489,9 @@ describe("OpenAI-compatible AI client", () => {
   })
 
   describe("attached files in a change", () => {
-    const messages = [{role: "user" as const, content: "Use my photo", attachments: [
-      {name: "Fox photo.png", kind: "image" as const, mimeType: "image/png", size: 4, data: "data:image/png;base64,Zm94"},
-      {name: "notes.pdf", kind: "file" as const, mimeType: "application/pdf", size: 4, data: "data:application/pdf;base64,cGRm"},
+    const messages: AIConversationMessage[] = [{role: "user", content: "Use my photo", attachments: [
+      {id: "fox-photo", name: "Fox photo.png", kind: "image", mimeType: "image/png", size: 4, data: "data:image/png;base64,Zm94"},
+      {id: "notes", name: "notes.pdf", kind: "file", mimeType: "application/pdf", size: 4, data: "data:application/pdf;base64,cGRm"},
     ]}]
 
     it("puts in the data of files the change names with attachment:", () => {

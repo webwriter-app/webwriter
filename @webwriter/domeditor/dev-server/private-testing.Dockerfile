@@ -1,23 +1,21 @@
 # syntax=docker/dockerfile:1
 FROM node:24-bookworm-slim AS dependencies
-WORKDIR /app/@webwriter/domeditor
-COPY @webwriter/domeditor/package.json ./
-COPY @webwriter/lit/package.json @webwriter/lit/index.js /app/@webwriter/lit/
-# This package has no npm lockfile. Keep the generated lock throughout the build
-# so the runtime dependencies match the frontend's resolved installation.
-# Vite's optional esbuild peer conflicts with the editor's explicit esbuild
-# version. Install the declared versions, as in the existing Bun workspace.
-# Pack the local Lit widget runtime so its peer resolves from this installation.
-RUN npm install --save-dev --install-links --legacy-peer-deps --include=dev --no-audit --no-fund ../lit
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
+COPY @webwriter/ ./@webwriter/
+RUN bun install --frozen-lockfile
 
 FROM dependencies AS frontend
-COPY @webwriter/domeditor/ ./
+WORKDIR /app/@webwriter/domeditor
 ARG VITE_APP_ORIGIN
 ARG VITE_EDITOR_ORIGIN
 RUN test -n "$VITE_APP_ORIGIN" && test -n "$VITE_EDITOR_ORIGIN" && npm run build
 
 FROM dependencies AS runtime-dependencies
-RUN npm prune --legacy-peer-deps --omit=dev --ignore-scripts --no-audit --no-fund
+RUN rm -rf node_modules @webwriter/*/node_modules \
+    && bun install --frozen-lockfile --production \
+    && mkdir -p @webwriter/domeditor/node_modules
 
 FROM node:24-bookworm-slim AS backend
 RUN apt-get update \
@@ -25,10 +23,22 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o node -g node -m 0700 /var/lib/webwriter
 WORKDIR /app/@webwriter/domeditor
+COPY --from=runtime-dependencies /app/node_modules/ /app/node_modules/
 COPY --from=runtime-dependencies /app/@webwriter/domeditor/node_modules/ ./node_modules/
 COPY @webwriter/domeditor/package.json ./
-COPY @webwriter/domeditor/dev-server/server.mjs @webwriter/domeditor/dev-server/live-signaling.mjs @webwriter/domeditor/dev-server/admin.html ./dev-server/
-COPY @webwriter/domeditor/src/live-session-permissions.js @webwriter/domeditor/src/widget-grouping.js @webwriter/domeditor/src/url-input.js @webwriter/domeditor/src/example-documents.json ./src/
+COPY @webwriter/domeditor/dev-server/server.mjs \
+     @webwriter/domeditor/dev-server/distribution.mjs \
+     @webwriter/domeditor/dev-server/live-signaling.mjs \
+     @webwriter/domeditor/dev-server/admin.html ./dev-server/
+COPY @webwriter/domeditor/src/live-session-permissions.js \
+     @webwriter/domeditor/src/widget-grouping.js \
+     @webwriter/domeditor/src/distribution.js \
+     @webwriter/domeditor/src/distribution-validation.js \
+     @webwriter/domeditor/src/authored-id-references.js \
+     @webwriter/domeditor/src/domdoc-codec.ts \
+     @webwriter/domeditor/src/editor-artifacts.ts \
+     @webwriter/domeditor/src/print-class.js \
+     @webwriter/domeditor/src/example-documents.json ./src/
 COPY @webwriter/domeditor/examples/subjects/ ./examples/subjects/
 RUN node -e "import('./dev-server/server.mjs')"
 USER node

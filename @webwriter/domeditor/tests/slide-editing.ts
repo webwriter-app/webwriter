@@ -20,6 +20,9 @@ export async function checkSlideEditing(host?: DOMEditor) {
     await settle()
     const slide = doc.querySelector<HTMLElement>("section.ww-slide")!, paragraphs = slide.querySelectorAll("p")
     const selection = doc.getSelection()!
+    const cursor = (element: Element) => view.getComputedStyle(element).cursor
+    assert(cursor(slide) === "default", "blank slide did not show the default cursor")
+    assert(cursor(paragraphs[0]) === "auto", "slide background cursor overrode native text editing")
     const clearOnBackground = async (grey = false) => {
       const rect = slide.getBoundingClientRect(), clientX = rect.right - 50, clientY = grey ? rect.top / 2 : rect.bottom - 50
       const background = grey ? doc.elementFromPoint(clientX, clientY)! : slide
@@ -31,6 +34,7 @@ export async function checkSlideEditing(host?: DOMEditor) {
       }
       await settle()
       assert(selection.isCollapsed && selection.anchorNode === slide, "background click did not clear the selection")
+      assert(!editor.features.mark.getState().canMark, "background click left text formatting enabled")
       assert(!editor.features.selection.captureSelectedElement && !editor.features.transformation.target, "background click retained capture or resize handles")
       assert(!(presentationStateElements(doc, "element-selected", "text-selected", "gap-before-selected", "gap-after-selected")[0] ?? null), "background click retained visible selection markers")
       assert(view.getComputedStyle(slide).caretColor === "rgba(0, 0, 0, 0)"
@@ -53,6 +57,7 @@ export async function checkSlideEditing(host?: DOMEditor) {
         assert(selection.anchorNode === text && selection.focusNode === text
           && selection.anchorOffset === (backward ? 8 : 2) && selection.focusOffset === (backward ? 2 : 8), "slide focus reset the text range")
         assert(editor.features.transformation.target === paragraph, "text selection lost its item frame")
+        assert(editor.features.mark.getState().canMark, "text selection did not enable formatting")
         assert(!hasPresentationState(slide, "element-selected"), "text selection selected the slide")
         assert(view.getComputedStyle(paragraph).caretColor !== "rgba(0, 0, 0, 0)", "text editing retained background caret suppression")
         await clearOnBackground(backward)
@@ -92,11 +97,16 @@ export async function checkSlideEditing(host?: DOMEditor) {
       assert(rect.top > 5, "box-selection fixture lacks a grey margin")
       const origin = doc.elementFromPoint(start.clientX, start.clientY)!
       assert(origin && origin !== slide && !slide.contains(origin), "box selection did not start in the grey margin")
+      assert(cursor(origin) === "default", "grey margin did not show the default cursor")
       origin.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, pointerId: 4, button: 0, buttons: 1, ...start}))
       doc.body.dispatchEvent(new view.PointerEvent("pointermove", {bubbles: true, cancelable: true, pointerId: 4, button: 0, buttons: 1, ...end}))
+      assert([doc.body, origin, slide, paragraphs[0]].every(element => cursor(element) === "crosshair"),
+        "box selection did not keep its cursor over the slide and text boxes")
       assert(editor.appendix.querySelectorAll('[part~="box-selection-preview"]').length === 2, "grey-to-slide drag did not preview the enclosed items")
       doc.body.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true, cancelable: true, pointerId: 4, button: 0, ...end}))
       await settle()
+      assert(cursor(origin) === "default" && cursor(slide) === "default" && cursor(paragraphs[0]) === "auto",
+        "box selection cursor survived release")
       assert(Array.from(paragraphs).every(paragraph => hasPresentationState(paragraph, "element-selected"))
         && presentationStateElements(doc, "element-selected").length === 2, "grey-to-slide drag did not select exactly the enclosed items")
       assert(!hasPresentationState(slide, "element-selected"), "marquee selected the slide itself")
@@ -108,6 +118,7 @@ export async function checkSlideEditing(host?: DOMEditor) {
     const emptySlide = doc.querySelectorAll<HTMLElement>("section.ww-slide")[1]
     assert(!emptySlide.querySelector("h1, p"), "new slide contains automatic text boxes")
     assert(selection.anchorNode === emptySlide && !editor.features.transformation.target, "blank slide retains text box controls")
+    assert(!editor.features.mark.getState().canMark, "blank slide left text formatting enabled")
     const firstContent = slide.textContent
     const typing = new view.InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data: "New slide text"})
     doc.body.dispatchEvent(typing)
@@ -158,6 +169,19 @@ export async function checkSlideEditing(host?: DOMEditor) {
     assert(Math.abs(viewport.scrollLeft - scrollLeft) < 1, "typing near the edge changed slides")
     doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(sheet => sheet !== style)
     await navigate(0, slide)
+    const duplicate = editor.appendix.querySelector<HTMLButtonElement>('[name="duplicate"].shown')!
+    const remove = editor.appendix.querySelector<HTMLButtonElement>('[name="remove"].shown')!
+    const linkRect = navigation[0].getBoundingClientRect(), duplicateRect = duplicate.getBoundingClientRect()
+    const removeRect = remove.getBoundingClientRect()
+    assert(!duplicate.hidden && duplicateRect.width > 0 && duplicateRect.width === removeRect.width
+      && duplicateRect.height === removeRect.height, "duplicate and remove overlays have different sizes")
+    assert(Math.abs(duplicateRect.x + duplicateRect.width / 2 - (linkRect.right - 4)) < 2
+      && Math.abs(duplicateRect.y + duplicateRect.height / 2 - (linkRect.bottom - 4)) < 2, "duplicate overlay is not in the bottom-right corner")
+    duplicate.click()
+    await settle()
+    const copy = slide.nextElementSibling!
+    assert(copy.id !== slide.id && copy.querySelector("h1")?.textContent === slide.querySelector("h1")?.textContent
+      && editor.features.slides.current() === copy, "duplicate overlay did not insert and open the copy")
     assert(!editor.toHTML(true).includes("◆"), "slide editing serialized editor markers")
   }
   finally { view.editor?.destroy(); frame.remove() }

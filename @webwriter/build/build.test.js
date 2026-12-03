@@ -2,13 +2,15 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
-import {mkdtemp, mkdir, writeFile, readFile, readdir, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, dirname} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {JSDOM} from 'jsdom'
 import xliff2js from 'xliff/xliff2js'
 import {xliffFromUnits} from './localize.js'
+import {widgetLocales} from './widget-locales.js'
+import {resolveCustomElementsManifestPath} from './package-manifest.js'
 import {README_MARKERS, analyzerGlobs, editingConfigKey, inheritancePlugin, mergeEditingConfig, readmeManualPart, renderReadme, snippetExamples, widgetReference, widgetSources} from './document.js'
 import {declarationsPlugin, parseDataTag, settingDefaultProblem} from './manifest-plugin.js'
 
@@ -92,6 +94,49 @@ test('prebuild threshold requires the shared-dependencies opt-in', async () => {
   finally {await rm(directory, {recursive: true, force: true})}
 })
 
+test('localize scaffolds the supported locales and applies manual exchanges without a provider', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'webwriter-localize-'))
+  const manifestPath = join(directory, 'package.json')
+  const env = {...process.env, DEEPL_API_KEY: ''}
+  const localize = () => run(process.execPath, [buildScript, 'localize', '--yes'], {cwd: directory, env})
+  try {
+    const localizePackage = fileURLToPath(import.meta.resolve('@lit/localize/package.json'))
+    await mkdir(join(directory, 'node_modules', '@lit'), {recursive: true})
+    await symlink(dirname(localizePackage), join(directory, 'node_modules', '@lit', 'localize'), 'junction')
+    await writeFile(manifestPath, JSON.stringify({
+      name: '@webwriter/test', description: 'Explore a topic.',
+      editingConfig: {'.': {label: {'en-US': 'Explore'}}},
+    }))
+    await writeFile(join(directory, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: {module: 'NodeNext', moduleResolution: 'NodeNext', skipLibCheck: true},
+      files: ['widget.ts'],
+    }))
+    await writeFile(join(directory, 'widget.ts'), 'import {msg} from "@lit/localize"; export const text = msg("Explore");')
+    const {stderr} = await localize()
+    assert.equal(stderr, '')
+    const configPath = join(directory, 'lit-localize.json')
+    const config = JSON.parse(await readFile(configPath, 'utf8'))
+    assert.equal(config.sourceLocale, 'en-US')
+    assert.deepEqual([config.sourceLocale, ...config.targetLocales], widgetLocales.map(({code}) => code))
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')).keywords, ['widget-lang-en-US'])
+    const exchange = join(directory, 'localization', 'pkg', 'de-AT.xliff')
+    const original = await readFile(exchange, 'utf8')
+    assert.match(original, /srcLang="en-US" trgLang="de-AT"/)
+    assert.match(original, /<source>Explore<\/source>/)
+    await writeFile(exchange, xliffFromUnits({'.': {label: 'Explore', description: 'Explore a topic.'}},
+      'de-AT', {'.': {label: 'Erkunden'}}, 'en-US'))
+    config.targetLocales = ['de-AT']
+    await writeFile(configPath, JSON.stringify(config))
+    assert.equal((await localize()).stderr, '')
+    const metadata = JSON.parse(await readFile(join(directory, 'editing-config.json'), 'utf8'))
+    assert.deepEqual(metadata['.'].label, {'en-US': 'Explore', 'de-AT': 'Erkunden'})
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')).keywords, ['widget-lang-en-US', 'widget-lang-de-AT'])
+  }
+  finally {
+    await rm(directory, {recursive: true, force: true})
+  }
+})
+
 test('snippet XLIFF preserves multiline IDs, XML text, and existing translations', async () => {
   const fileId = './snippets/example.html'
   const source = 'This text contains\n    a line break & <tag> "quoted"'
@@ -173,6 +218,13 @@ test('fixture files of plain text formats import as strings, and inline: reads a
   finally {await rm(directory, {recursive: true, force: true})}
 })
 
+test('custom elements manifest paths prefer the explicit path and use browser exports as a fallback', () => {
+  const exports = {'./custom-elements.json': {default: './default.json', import: './import.json', browser: {default: './browser.json'}}}
+  assert.equal(resolveCustomElementsManifestPath({customElements: './explicit.json', exports}), './explicit.json')
+  assert.equal(resolveCustomElementsManifestPath({exports}), './browser.json')
+  assert.equal(resolveCustomElementsManifestPath({}), undefined)
+})
+
 test('the documentation analyzer reads only the folders of the widget sources', () => {
   const sources = widgetSources({
     './widgets/ww-a.*': {source: './src/widgets/ww-a.ts', default: './dist/widgets/ww-a.*'},
@@ -181,11 +233,12 @@ test('the documentation analyzer reads only the folders of the widget sources', 
     './widgets/ww-b.icon.svg': './widgets/ww-b.icon.svg',
     './widgets/ww-c.*': {source: './ww-c.ts', default: './dist/ww-c.*'},
     './widgets/ww-d.*': './widgets/ww-d.*',
+    './widgets/ww-e.js': {default: './ww-e-default.js', import: './ww-e-import.js', browser: {import: './ww-e-browser.js'}},
     './tests/t.*': {source: './src/tests/t.ts', default: './dist/tests/t.*'},
     './snippets/s.html': './snippets/s.html',
   })
-  assert.deepEqual(sources, ['src/widgets/ww-a.ts', 'widgets/ww-b.js', 'ww-c.ts'])
-  assert.deepEqual(analyzerGlobs(sources), ['src/**/*.{js,ts,tsx}', 'widgets/**/*.{js,ts,tsx}', 'ww-c.ts'])
+  assert.deepEqual(sources, ['src/widgets/ww-a.ts', 'widgets/ww-b.js', 'ww-c.ts', 'ww-e-browser.js'])
+  assert.deepEqual(analyzerGlobs(sources), ['src/**/*.{js,ts,tsx}', 'widgets/**/*.{js,ts,tsx}', 'ww-c.ts', 'ww-e-browser.js'])
 })
 
 test('document works without a network connection and keeps dist and catalogs out of the manifest', async () => {
@@ -199,7 +252,9 @@ test('document works without a network connection and keeps dist and catalogs ou
     await writeFile(join(directory, 'package.json'), JSON.stringify({name: '@fixture/doc', version: '1.0.0', type: 'module', license: 'MIT',
       exports: {'./widgets/ww-doc.*': {source: './src/widgets/ww-doc.js', default: './dist/widgets/ww-doc.*'},
         './widgets/ww-set.*': {source: './src/widgets/ww-set.js', default: './dist/widgets/ww-set.*'},
-        './snippets/filled.html': './snippets/filled.html', './editing-config.json': './editing-config.json'}}))
+        './snippets/filled.html': {default: './snippets/default.html', import: './snippets/filled.html', browser: {node: './snippets/default.html'}},
+        './editing-config.json': {default: './editing-config.json', import: './editing-config.json', browser: {import: './browser-config.json'}}},
+      editingConfig: {'./widgets/ww-doc.*': {group: 'docs'}}}))
     await writeFile(join(directory, 'schemas/doc.schema.json'), JSON.stringify({$schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties: {planets: {type: 'array'}}}))
     await writeFile(join(directory, 'src/widgets/choices.js'), 'export const CHOICES = [{value: "size", label: "Size"}, {value: "name"}]\n')
     await writeFile(join(directory, 'src/widgets/ww-set.js'), [
@@ -209,7 +264,8 @@ test('document works without a network connection and keeps dist and catalogs ou
       '  showMoons: {type: Boolean, default: true, label: widget => widget.msg("Show moons")},',
       '  sort: {type: "select", default: "size", options: CHOICES},', '}) {}', 'customElements.define("ww-set", WwSet)', ''].join('\n'))
     await writeFile(join(directory, 'snippets/filled.html'), '<ww-doc title="Planets"><p>Mercury is closest to the sun.</p></ww-doc>')
-    await writeFile(join(directory, 'editing-config.json'), JSON.stringify({'./widgets/ww-doc': {group: 'docs'}}))
+    await writeFile(join(directory, 'editing-config.json'), JSON.stringify({'./widgets/ww-doc': {group: 'default', label: {_:'Default widget'}}}))
+    await writeFile(join(directory, 'browser-config.json'), JSON.stringify({'widgets/ww-doc.js': {group: 'browser', label: {_:'Browser widget'}}}))
     await writeFile(join(directory, 'README.md'), '# Doc widget\n\nHand-written notes.\n')
     await writeFile(join(directory, 'src/widgets/base.js'), [
       '/** A shared base class. */', 'export class WwBase extends HTMLElement {',
@@ -254,7 +310,7 @@ test('document works without a network connection and keeps dist and catalogs ou
     assert.match(readme, /<!-- webwriter:manual:start -->\n# Doc widget\n\nHand-written notes\.\n<!-- webwriter:manual:end -->/)
     assert.doesNotMatch(readme, /^# Doc \(/m)
     // Editing config from its own file, and an example from the snippet.
-    assert.match(readme, /\*\*Editing config:\*\* `group: docs`/)
+    assert.match(readme, /\*\*Editing config:\*\* `group: docs` · `label: Browser widget`/)
     assert.match(readme, /\*\*Data block:\*\* The planets, as JSON\.\n\n<details>\n<summary>JSON Schema<\/summary>/)
     assert.match(readme, /\*\*Data block `script\[type="application\/xml"\]`:\*\* A score\. Format: https:\/\/example\.org\/score\.xsd\./)
     assert.match(readme, /\*\*Signals:\*\*\n- `picked` \(string\): The planet the reader picked\./)

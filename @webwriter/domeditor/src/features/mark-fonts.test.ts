@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import {afterEach, beforeEach, describe, expect, it} from "vitest"
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {DOMEditor} from "../domeditor"
 import {bunnyFontStylesheet} from "../fonts"
 import {$} from "../utility"
@@ -113,6 +113,29 @@ describe("document font lifecycle", () => {
     document.getSelection()!.removeAllRanges()
     expect(editor.features.mark.setStyleMark("font-family", '"Alegreya", serif', href)).toBe(false)
     expect(links()).toHaveLength(0)
+  })
+
+  it("loads the selected web font when its stylesheet is ready and skips a removed stylesheet", async () => {
+    const previous = Object.getOwnPropertyDescriptor(document, "fonts")
+    const load = vi.fn().mockResolvedValue([])
+    Object.defineProperty(document, "fonts", {value: {load}, configurable: true})
+    try {
+      $.move(document.querySelector("p")!.firstChild!, 1)
+      editor.features.mark.setStyleMark("font-family", '"Alegreya", serif', href)
+      const removed = links()[0]
+      expect(load).not.toHaveBeenCalled()
+      editor.features.mark.removeMarks()
+      removed.dispatchEvent(new Event("load"))
+      expect(load).not.toHaveBeenCalled()
+
+      editor.features.mark.setStyleMark("font-family", '"Alegreya", serif', href)
+      links()[0].dispatchEvent(new Event("load"))
+      expect(load).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('16px "Alegreya", serif'), "One")
+    }
+    finally {
+      if(previous) Object.defineProperty(document, "fonts", previous)
+      else Reflect.deleteProperty(document, "fonts")
+    }
   })
 
   it("combines imported faces of one family while replacing only the matching face", async () => {

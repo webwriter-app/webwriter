@@ -1,3 +1,5 @@
+import {supportedLanguage, type SiteLanguage} from "./site-locales"
+
 /** Static copy used by the public site. Placeholder tokens stay in braces for runtime interpolation. */
 export const siteTranslations: Record<string, Record<string, string>> = {
   de: {
@@ -17,8 +19,8 @@ export const siteTranslations: Record<string, Record<string, string>> = {
     "of {total}": "von {total}",
     "widget": "Widget",
     "widgets": "Widgets",
-    "snippet": "Codeausschnitt",
-    "snippets": "Codeausschnitte",
+    "snippet": "Schnipsel",
+    "snippets": "Schnipsel",
     "learner preview": "Vorschau für Lernende",
     "Run": "Ausführen",
     "Create interactive learning materials with WebWriter, a collaborative editor built on the web.": "Erstelle mit WebWriter interaktive Lernmaterialien in einem kollaborativen Editor fürs Web.",
@@ -108,7 +110,7 @@ export const siteTranslations: Record<string, Record<string, string>> = {
     "Loading published widgets…": "Veröffentlichte Widgets werden geladen…",
     "package": "Paket",
     "packages": "Pakete",
-    "No widgets match your search.": "Keine Widgets entsprechen Ihrer Suche.",
+    "No widgets match your search.": "Keine passenden Widgets gefunden.",
     "No published widgets were found.": "Es wurden keine veröffentlichten Widgets gefunden.",
     "Package details unavailable. Refresh to retry.": "Paketdetails sind nicht verfügbar. Aktualisiere die Seite und versuche es erneut.",
     "Explore {label} in a learning activity.": "Entdecke {label} in einer Lernaktivität.",
@@ -116,14 +118,14 @@ export const siteTranslations: Record<string, Record<string, string>> = {
     "Explore the widgets →": "Widgets entdecken →",
     "Loading widget…": "Widget wird geladen…",
     "This widget took too long to load. Try resetting the example.": "Das Laden dieses Widgets hat zu lange gedauert. Setze das Beispiel zurück und versuche es erneut.",
-    "The published example could not be downloaded. Reset to retry.": "Das veröffentlichte Beispiel konnte nicht heruntergeladen werden. Setzen Sie es zurück, um es erneut zu versuchen.",
+    "The published example could not be downloaded. Reset to retry.": "Das veröffentlichte Beispiel konnte nicht heruntergeladen werden. Das Beispiel zurücksetzen und erneut versuchen.",
     "The learner preview could not be loaded. {message}": "Die Vorschau für Lernende konnte nicht geladen werden. {message}",
     "This published widget could not start. {message}": "Dieses veröffentlichte Widget konnte nicht gestartet werden. {message}",
     "Try another example or reset the preview.": "Probiere ein anderes Beispiel aus oder setze die Vorschau zurück.",
     "Close": "Schließen",
     "Back to gallery": "Zurück zur Galerie",
-    "Widget or snippet": "Widget oder Codeausschnitt",
-    "Snippets": "Codeausschnitte",
+    "Widget or snippet": "Widget oder Schnipsel",
+    "Snippets": "Schnipsel",
     "Reset example": "Beispiel zurücksetzen",
     "Learner view": "Ansicht für Lernende",
     "Code": "Code",
@@ -145,7 +147,7 @@ export const siteTranslations: Record<string, Record<string, string>> = {
     "The package could not be loaded.": "Das Paket konnte nicht geladen werden.",
     "The second preview took too long to load.": "Das Laden der zweiten Vorschau hat zu lange gedauert.",
     "Widget HTML": "Widget-HTML",
-    "Snippet HTML": "HTML des Codeausschnitts",
+    "Snippet HTML": "HTML des Schnipsels",
     "The HTML editor could not be loaded.": "Der HTML-Editor konnte nicht geladen werden.",
     "The example could not be found.": "Das Beispiel wurde nicht gefunden.",
     "The example took too long to load. Close and reopen it to try again.": "Das Laden des Beispiels hat zu lange gedauert. Schließe es und öffne es erneut.",
@@ -1093,17 +1095,17 @@ Object.assign(siteTranslations.de, {
   "Go to citation": "Zum Zitat springen", "Couldn’t format this reference.": "Diese Quelle konnte nicht formatiert werden.",
   "Copied references": "Quellenangaben kopiert", "Couldn’t copy references": "Quellenangaben konnten nicht kopiert werden",
   "Copy references": "Quellenangaben kopieren", "Copy BibTeX": "BibTeX kopieren", "License": "Lizenz",
-  "You may copy, edit and share this document, including commercially, without requesting permission. Credit is appreciated.": "Sie dürfen dieses Dokument ohne Genehmigung kopieren, bearbeiten und teilen, auch kommerziell. Eine Namensnennung ist willkommen.",
-  "You may copy and share this document{commercial}. {editing}": "Sie dürfen dieses Dokument{commercial} kopieren und teilen. {editing}",
+  "You may copy, edit and share this document, including commercially, without requesting permission. Credit is appreciated.": "Dieses Dokument darf ohne zusätzliche Erlaubnis kopiert, bearbeitet und geteilt werden, auch kommerziell. Eine Namensnennung ist willkommen.",
+  "You may copy and share this document{commercial}. {editing}": "Dieses Dokument darf{commercial} kopiert und geteilt werden. {editing}",
   " for noncommercial purposes": " für nichtkommerzielle Zwecke", ", including commercially": ", auch kommerziell",
-  "You may edit it privately, but cannot distribute modified versions.": "Sie dürfen es privat bearbeiten, aber keine veränderten Fassungen verbreiten.",
-  "You may also edit and adapt it.": "Sie dürfen es auch bearbeiten und anpassen.",
-  "Credit {creator}, retain supplied notices, link to the document and license, and indicate changes. Do not imply endorsement.": "Nennen Sie {creator}, erhalten Sie vorhandene Hinweise, verlinken Sie das Dokument und die Lizenz und kennzeichnen Sie Änderungen. Erwecken Sie nicht den Eindruck einer Empfehlung.",
+  "You may edit it privately, but cannot distribute modified versions.": "Bearbeitungen zum privaten Gebrauch sind erlaubt. Geänderte Fassungen dürfen nicht verbreitet werden.",
+  "You may also edit and adapt it.": "Auch Bearbeitungen und Anpassungen sind erlaubt.",
+  "Credit {creator}, retain supplied notices, link to the document and license, and indicate changes. Do not imply endorsement.": "{creator} nennen, vorhandene Hinweise beibehalten, Dokument und Lizenz verlinken und Änderungen kennzeichnen. Keinen Eindruck einer Empfehlung erwecken.",
   "the creator": "die Urheberin oder den Urheber", "Share adaptations under the same or a compatible license.": "Teilen Sie Bearbeitungen unter derselben oder einer kompatiblen Lizenz.",
-  "Do not add legal or technical restrictions that prevent others from exercising the license permissions.": "Fügen Sie keine rechtlichen oder technischen Einschränkungen hinzu, die andere an der Nutzung der Lizenzrechte hindern.",
-  "This is a summary. Check the full terms and any separately credited material before reuse.": "Dies ist eine Zusammenfassung. Prüfen Sie vor der Weiternutzung die vollständigen Bedingungen und separat gekennzeichnetes Material.",
-  "Review the linked license for permission and conditions before copying, editing or sharing this document.": "Prüfen Sie vor dem Kopieren, Bearbeiten oder Teilen die verlinkte Lizenz und ihre Bedingungen.",
-  "No reuse license is specified. Ask {holder} for permission unless your use is otherwise permitted.": "Es ist keine Lizenz zur Weiternutzung angegeben. Fragen Sie {holder} um Erlaubnis, sofern Ihre Nutzung nicht anderweitig zulässig ist.",
+  "Do not add legal or technical restrictions that prevent others from exercising the license permissions.": "Keine rechtlichen oder technischen Beschränkungen hinzufügen, die andere an der Ausübung der eingeräumten Rechte hindern.",
+  "This is a summary. Check the full terms and any separately credited material before reuse.": "Vor der Weiternutzung die vollständigen Bedingungen und die Hinweise zu gesondert gekennzeichnetem Material prüfen.",
+  "Review the linked license for permission and conditions before copying, editing or sharing this document.": "Vor dem Kopieren, Bearbeiten oder Teilen des Dokuments die Rechte und Bedingungen in der verlinkten Lizenz prüfen.",
+  "No reuse license is specified. Ask {holder} for permission unless your use is otherwise permitted.": "Es ist keine Lizenz zur Weiternutzung angegeben. Wenn die Nutzung nicht anderweitig erlaubt ist, {holder} um Erlaubnis bitten.",
   "the copyright holder": "die Rechteinhaberin oder den Rechteinhaber", "Read license terms": "Lizenzbedingungen lesen",
   "{kind} controls": "Steuerung für {kind}", "Copy link to this section": "Link zu diesem Abschnitt kopieren", "Link copied!": "Link kopiert!",
   "Couldn’t copy link": "Link konnte nicht kopiert werden", "View fullscreen": "Vollbild anzeigen",
@@ -1530,3 +1532,27 @@ Object.assign(siteTranslations.it, {
   "Footer navigation": "Navigazione a piè di pagina",
   "All rights reserved.": "Tutti i diritti riservati."
 })
+
+const localeCatalogs = import.meta.env.MODE === "reader" ? {} :
+  import.meta.glob<Record<string, string>>("./locales/*.json", {eager: true, import: "default"})
+const baseCatalogs: Partial<Record<SiteLanguage, string>> = {
+  "de-DE": "de", "de-AT": "de", "de-CH": "de", "pt-BR": "pt", "pt-PT": "pt",
+}
+const regionalDefaults: Partial<Record<SiteLanguage, SiteLanguage>> = {"de-AT": "de-DE", "de-CH": "de-DE"}
+const catalogs = new Map<SiteLanguage, Record<string, string>>()
+
+export function translationsFor(tag: string | null | undefined): Record<string, string> | undefined {
+  const locale = supportedLanguage(tag)
+  if(!locale) return
+  let catalog = catalogs.get(locale)
+  if(!catalog) {
+    const region = regionalDefaults[locale]
+    catalog = {
+      ...siteTranslations[baseCatalogs[locale] ?? locale],
+      ...(region && localeCatalogs[`./locales/${region}.json`]),
+      ...localeCatalogs[`./locales/${locale}.json`],
+    }
+    catalogs.set(locale, catalog)
+  }
+  return catalog
+}

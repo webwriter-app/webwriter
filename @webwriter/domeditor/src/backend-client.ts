@@ -1,5 +1,5 @@
 import {cloudOIDC, cloudServiceURL, cloudServiceExpired, tokenExpiresAt, type CloudOIDC, type CloudService} from "./cloud-services"
-import {isWithinBaseURL} from "./ai-provider"
+import {isWithinBaseURL} from "./url-input.js"
 
 export type BackendSession = {
   kind: "webwriter-dev-server" | "webwriter-cloud-service"

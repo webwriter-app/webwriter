@@ -1,3 +1,4 @@
+import {t} from "../site-language"
 import {MATH_NAMESPACE, mathRowNames} from "../math"
 import {fixedClientX} from "../utility"
 import {continuesMathCompletion, exactMathCompletion, mathCompletions, type MathCompletion} from "../math-input"
@@ -160,7 +161,7 @@ export class MathCompletionInput {
       this.menu = document.createElement("div")
       this.menu.className = "◆math-completions"
       this.menu.setAttribute("role", "listbox")
-      this.menu.setAttribute("aria-label", "Formula completions")
+      this.menu.setAttribute("aria-label", t("Formula completions"))
       this.menu.style.cssText = "position:fixed;z-index:2147483647;box-sizing:border-box;width:290px;overflow:hidden;border:1px solid #b9c5d2;border-radius:6px;background:#fff;color:#26313d;box-shadow:0 3px 12px #0002;font:14px system-ui;pointer-events:auto"
       this.list = document.createElement("div")
       this.list.style.cssText = "display:grid;grid-template-columns:minmax(45px,max-content) minmax(0,1fr) max-content;max-height:inherit;overflow:auto;scrollbar-width:thin"
@@ -194,7 +195,7 @@ export class MathCompletionInput {
         preview.replaceChildren(icon)
       }
       const label = document.createElement("span")
-      label.textContent = entry.label
+      label.textContent = t(entry.label)
       label.style.cssText = "min-width:0;white-space:normal;overflow-wrap:anywhere"
       const name = document.createElement("span")
       name.textContent = entry.name

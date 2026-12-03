@@ -1,16 +1,21 @@
-import {css, html, noChange, nothing, type TemplateResult} from "lit"
+import {LitElement, css, html, noChange, nothing, type TemplateResult} from "lit"
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import type {DocumentRecovery} from "../document-recovery"
+import {emptyVersionHistoryState} from "../editor-bridge"
 import type {LocalPackageWarning} from "../local-package"
 import type {PackageTestResult, WebWriterPackage} from "../packages"
 import {ribbonIcon} from "../ribbon-icons"
-import {EditingControls} from "./editing-controls"
+import {editorInteractionStyles, localPackageCheckStyles, versionHistoryStyles} from "./editing-controls.styles"
+import {preserveEditorFocusOnPointerDown} from "./ribbon-input"
 import {popupAnchorCSS} from "./popup-position"
-import type {RibbonMenuGroup} from "./ribbon-menu"
+import {historyTimestamp, renderHistoryChange, renderHistoryEntry, renderHistoryPreviewClear, versionChanges, versionHistoryProperties} from "./version-history-controls"
+import {t, SiteLanguageController} from "../site-language"
 
-export class BottomDetailPanel extends EditingControls {
+export class BottomDetailPanel extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
-    ...EditingControls.properties,
+    ...versionHistoryProperties,
+    localPackages: {attribute: false},
     mode: {type: String, reflect: true},
     activeVersionId: {state: true},
     documentRecoveries: {attribute: false},
@@ -24,7 +29,9 @@ export class BottomDetailPanel extends EditingControls {
   }
 
   static styles = css`
-    ${EditingControls.styles}
+    ${editorInteractionStyles}
+    ${versionHistoryStyles}
+    ${localPackageCheckStyles}
     :host {box-sizing: border-box; display: grid; position: relative; grid-template-columns: 14rem minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 300px; min-width: 0; color: #2f3742; background: #e9e9e9; border-top: 1px solid #c8c8c8; font-family: system-ui, sans-serif}
     .version-sidebar {grid-column: 1; grid-row: 1 / -1; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid #c8c8c8}
     .version-list {display: grid; align-content: start; gap: .35rem; margin: 0; padding: .35rem; list-style: none; min-height: 0; overflow: auto; scrollbar-width: thin}
@@ -106,6 +113,10 @@ export class BottomDetailPanel extends EditingControls {
 
   mode: "versions" | "checks" | null = null
   private activeVersionId: string | null = null
+  historyState = emptyVersionHistoryState()
+  historyLoading = false
+  historyError = ""
+  localPackages: WebWriterPackage[] = []
   localPackagesLoading = false
   localPackageError = ""
   selectedLocalPackageName = ""
@@ -129,7 +140,7 @@ export class BottomDetailPanel extends EditingControls {
     }
   }
 
-  protected get currentMenuGroups(): RibbonMenuGroup[] { return [] }
+  private readonly handleRibbonPointerDown = (event: MouseEvent) => preserveEditorFocusOnPointerDown(this, event)
 
   private get selectedLocalPackage() {
     return this.localPackages.find(pkg => pkg.name === this.selectedLocalPackageName) ?? this.localPackages[0]
@@ -184,8 +195,8 @@ export class BottomDetailPanel extends EditingControls {
   private renderLocalPackageList() {
     const displayPackages = this.localPackages
     return html`
-      <aside class="local-packages-drawer" aria-label="Local packages">
-        <nav class="local-package-list" aria-label="Choose a local package">
+      <aside class="local-packages-drawer" aria-label=${t("Local packages")}>
+        <nav class="local-package-list" aria-label=${t("Choose a local package")}>
           <ul>
             ${displayPackages.map((pkg, index) => html`<li>
               <button type="button" class="local-package-item"
@@ -206,7 +217,7 @@ export class BottomDetailPanel extends EditingControls {
               </aside>
             </li>`)}
           </ul>
-          ${!displayPackages.length ? html`<span class="package-status">${this.localPackagesLoading ? "Loading packages…" : "No local packages"}</span>` : ""}
+          ${!displayPackages.length ? html`<span class="package-status">${this.localPackagesLoading ? t("Loading packages…") : t("No local packages")}</span>` : ""}
         </nav>
       </aside>
     `
@@ -231,16 +242,16 @@ export class BottomDetailPanel extends EditingControls {
     ]
     return html`
       <section class="develop-section" aria-labelledby="develop-check-fields">
-        <span id="develop-check-fields" class="develop-section-title">Checks</span>
+        <span id="develop-check-fields" class="develop-section-title">${t("Checks")}</span>
         <ul class="develop-checklist">${checks.map(check => {
           const failures = warnings.filter(warning => check.codes.includes(warning.code))
           return failures.length ? failures.map(warning => html`<li class="develop-check" data-status="failed" data-code=${warning.code}>
-            <span class="check-icon" aria-label="Failed">${ribbonIcon("Reject")}</span><span>${warning.message}</span></li>`)
+            <span class="check-icon" aria-label=${t("Failed")}>${ribbonIcon("Reject")}</span><span>${warning.message}</span></li>`)
             : html`<li class="develop-check" data-status=${check.checked ? "passed" : "pending"}>
-              <span class="check-icon" aria-label=${check.checked ? "Passed" : "Not checked"}>${check.checked ? ribbonIcon("Accept") : "–"}</span>
-              <span>${check.label}${check.checked ? "" : " (not checked)"}</span></li>`
+              <span class="check-icon" aria-label=${check.checked ? t("Passed") : t("Not checked")}>${check.checked ? ribbonIcon("Accept") : "–"}</span>
+              <span>${check.label}${check.checked ? "" : t(" (not checked)")}</span></li>`
         })}${warnings.filter(warning => !checks.some(check => check.codes.includes(warning.code))).map(warning => html`<li class="develop-check" data-status="failed" data-code=${warning.code}>
-          <span class="check-icon" aria-label="Failed">${ribbonIcon("Reject")}</span><span>${warning.message}</span></li>`)}</ul>
+          <span class="check-icon" aria-label=${t("Failed")}>${ribbonIcon("Reject")}</span><span>${warning.message}</span></li>`)}</ul>
       </section>
     `
   }
@@ -249,7 +260,7 @@ export class BottomDetailPanel extends EditingControls {
     if(!pkg.tests?.length) return nothing
     return html`
       <section class="develop-section" aria-labelledby="develop-test-fields">
-        <span id="develop-test-fields" class="develop-section-title">Tests</span>
+        <span id="develop-test-fields" class="develop-section-title">${t("Tests")}</span>
         ${pkg.tests.map(test => {
           const result = this.localPackageTestResults[`${pkg.name}/${test.name}`]
           const running = result === "running"
@@ -263,12 +274,12 @@ export class BottomDetailPanel extends EditingControls {
               <div class="develop-section-title-row">
                 <span class="develop-field-label">${test.name}</span>
                 <button class="develop-icon-button" type="button" ?disabled=${running}
-                  aria-label=${`Run test ${test.name}`} title="Run test"
+                  aria-label=${`Run test ${test.name}`} title=${t("Run test")}
                   @click=${() => this.dispatchEvent(new CustomEvent("local-package-test-run", {detail: {name: test.name}, bubbles: true, composed: true}))}
                 >${ribbonIcon(running ? "Refresh" : "Preview")}</button>
               </div>
               ${summary ? html`<span class="develop-field-help" role="status">${summary}</span>` : nothing}
-              ${failures.length ? html`<ul class="develop-checks">${failures.map(item => html`<li class="develop-check">${item.path.join(" › ")}${item.timedOut ? " (timed out)" : ""}</li>`)}</ul>` : nothing}
+              ${failures.length ? html`<ul class="develop-checks">${failures.map(item => html`<li class="develop-check">${item.path.join(" › ")}${item.timedOut ? t(" (timed out)") : ""}</li>`)}</ul>` : nothing}
             </div>
           `
         })}
@@ -285,8 +296,8 @@ export class BottomDetailPanel extends EditingControls {
         <button type="button" class="history-checkpoint" data-checkpoint-id=${record.id}
           aria-pressed=${selected} title=${record.title}>
           <span class="history-checkpoint-avatar" aria-hidden="true">${ribbonIcon("Restore")}</span>
-          <span class="history-checkpoint-label">Recovery version</span>
-          <span class="history-checkpoint-meta">${this.historyTimestamp(record.updatedAt)}</span>
+          <span class="history-checkpoint-label">${t("Recovery version")}</span>
+          <span class="history-checkpoint-meta">${historyTimestamp(record.updatedAt)}</span>
         </button>
       </div>
     </li>`
@@ -314,37 +325,33 @@ export class BottomDetailPanel extends EditingControls {
     const recovery = this.documentRecoveries.find(record => record.id === this.activeVersionId)
       ?? (!versions.length ? this.documentRecoveries[0] : undefined)
     const active = versions.find(version => version.id === this.activeVersionId) ?? versions[0]
-    const checkpoints = new Map(this.historyState.checkpoints.map(checkpoint => [checkpoint.id, checkpoint]))
-    const changes = active ? this.historyChangeIds(active, checkpoints) : []
+    const changes = active ? versionChanges(this.historyState, active) : []
     return html`
-      <aside class="version-sidebar" aria-label="Document versions">
+      <aside class="version-sidebar" aria-label=${t("Document versions")}>
         <ul class="version-list" @click=${(event: MouseEvent) => {
           const button = (event.target as Element).closest<HTMLElement>(".history-checkpoint")
           if(button) this.activeVersionId = button.dataset.checkpointId ?? null
         }}>
           ${this.documentRecoveries.map(record => this.renderRecoveryVersion(record, record === recovery))}
           ${versions.map(version => html`<li ?data-active=${!recovery && version.id === active?.id}>
-            ${this.renderHistoryEntry(version, true, version.isCurrent, version.isUnsaved, !recovery && version.id === active?.id)}
+            ${renderHistoryEntry(this, version, true, version.isCurrent, version.isUnsaved, !recovery && version.id === active?.id)}
           </li>`)}
         </ul>
       </aside>
-      ${this.renderPanelHeader("Changes", "Close versions", this.renderHistoryPreviewClear())}
-      <section class="panel-content version-changes" aria-label="Version changes">
+      ${this.renderPanelHeader("Changes", "Close versions", renderHistoryPreviewClear(this))}
+      <section class="panel-content version-changes" aria-label=${t("Version changes")}>
         ${this.historyError ? html`<p class="version-empty" role="alert">${this.historyError}</p>` : nothing}
-        ${this.historyLoading && !versions.length ? html`<p class="version-empty">Loading versions…</p>` : nothing}
+        ${this.historyLoading && !versions.length ? html`<p class="version-empty">${t("Loading versions…")}</p>` : nothing}
         ${recovery ? html`
-          <p class="version-empty">${recovery.title} · Checkpoint saved on this device</p>
+          <p class="version-empty">${t("{title} · Checkpoint saved on this device", {title: recovery.title})}</p>
           <div class="recovery-version-actions">
             <button type="button" ?disabled=${this.documentRecoveryBusy}
-              @click=${() => this.recoveryAction("restore-recovered-document", recovery.id)}>Restore</button>
+              @click=${() => this.recoveryAction("restore-recovered-document", recovery.id)}>${t("Restore")}</button>
             <button type="button" ?disabled=${this.documentRecoveryBusy}
-              @click=${() => this.recoveryAction("discard-recovered-document", recovery.id)}>Discard</button>
+              @click=${() => this.recoveryAction("discard-recovered-document", recovery.id)}>${t("Discard")}</button>
           </div>` : changes.length ? html`<ul class="version-change-list" aria-label=${`Changes in ${active.label}`}>
-          ${changes.map(id => {
-            const checkpoint = checkpoints.get(id)!
-            return html`<li>${this.renderHistoryEntry(checkpoint, false, checkpoint.id === this.historyState.currentCheckpointId)}</li>`
-          })}
-        </ul>` : html`<p class="version-empty">${active ? "No changes in this version" : "No versions yet"}</p>`}
+          ${changes.map(checkpoint => html`<li>${renderHistoryChange(this, checkpoint)}</li>`)}
+        </ul>` : html`<p class="version-empty">${active ? t("No changes in this version") : t("No versions yet")}</p>`}
       </section>
     `
   }
@@ -358,12 +365,12 @@ export class BottomDetailPanel extends EditingControls {
       ${this.renderPanelHeader("Checks & Tests", "Close checks and tests", html`
         <a class="documentation-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
       `)}
-      <section class="panel-content" aria-label="Checks &amp; Tests">
+      <section class="panel-content" aria-label=${t("Checks & Tests")}>
         <div class="test-content" @mousedown=${this.handleRibbonPointerDown}>
-          <div class="tests-column">${pkg?.tests?.length ? this.renderLocalPackageTests(pkg) : html`<section class="develop-section"><span class="develop-section-title">Tests</span><span class="develop-empty">${pkg ? "No tests defined" : "Select a package to view tests"}</span></section>`}</div>
+          <div class="tests-column">${pkg?.tests?.length ? this.renderLocalPackageTests(pkg) : html`<section class="develop-section"><span class="develop-section-title">${t("Tests")}</span><span class="develop-empty">${pkg ? t("No tests defined") : t("Select a package to view tests")}</span></section>`}</div>
           <div class="checks-column">
             ${this.packageIssueError ? html`<div class="package-issue" role="alert">${ribbonIcon("Reject")}<span>${this.packageIssueError}</span></div>` : ""}
-            ${pkg ? this.renderLocalPackageChecks(pkg) : html`<section class="develop-section"><span class="develop-section-title">Checks</span><span class="develop-empty">Select a package to view checks</span></section>`}
+            ${pkg ? this.renderLocalPackageChecks(pkg) : html`<section class="develop-section"><span class="develop-section-title">${t("Checks")}</span><span class="develop-empty">${t("Select a package to view checks")}</span></section>`}
           </div>
         </div>
       </section>

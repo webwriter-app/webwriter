@@ -304,11 +304,12 @@ describe("DependencyFeature", () => {
     editor.destroy()
   })
 
-  it("preserves loaded package assets as ordinary serialized resources", async () => {
+  it("preserves loaded package assets as ordinary serialized resources", async ({onTestFinished}) => {
     vi.spyOn(document.head, "append").mockImplementation((...assets: (string | Node)[]) => {
       queueMicrotask(() => assets.forEach(asset => asset instanceof HTMLElement && asset.dispatchEvent(new Event("load"))))
     })
     const editor = new DOMEditor()
+    onTestFinished(() => editor.destroy())
     document.body.innerHTML = "<webwriter-demo></webwriter-demo>"
     // Parsing the authored script keeps Happy DOM from trying to fetch its
     // external URL while still exercising its serialization path.
@@ -329,11 +330,10 @@ describe("DependencyFeature", () => {
     expect(serializedScript.classList.contains("◆editor-only")).toBe(false)
     expect(parsed.head.querySelector(`link[href="${demoPackage.styles[0]}"]`)).not.toBeNull()
     const adapter = parsed.head.querySelector<HTMLScriptElement>('#webwriter-scoped-registry')
-    expect(adapter?.textContent).toBeTruthy()
-    expect(adapter?.hasAttribute("src")).toBe(false)
+    expect(adapter?.getAttribute("src")).toContain("/dist/scoped-registry.js")
+    expect(adapter?.textContent).toBe("")
     expect(parsed.head.querySelectorAll("#webwriter-scoped-registry")).toHaveLength(1)
     expect(parsed.head.querySelector('script[src*="scoped-custom-element-registry"]')).toBeNull()
-    editor.destroy()
   })
 
   it("serializes only assets of widgets in the current document, including templates", async () => {

@@ -67,11 +67,14 @@ function dragData(target: Element) {
 describe("package ribbon controls", () => {
   it("adds compatible snippets to the named host package category as action-only drags", async () => {
     const ribbon = new AppRibbon()
+    ribbon.interfaceLanguage = "de"
     const tasks = packageFixture("task")
-    tasks.members[0].editingConfig = {compatibleSnippets: {category: "Interact"}}
+    tasks.members[0].editingConfig = {compatibleSnippets: {category: {_: "Interact", de: "Interagieren"}}}
     const scale = packageFixture("scale")
-    scale.members[1].editingConfig = {compatibleHosts: ["@webwriter/task/widgets/webwriter-task"]}
     scale.manifest = {name: scale.name, version: scale.version, optionalDependencies: {[tasks.name]: "^1.0.0"}}
+    scale.editingConfig = {"./snippets/scale": {
+      label: {_: scale.members[1].label, de: "Bewertungsskala"}, compatibleHosts: ["@webwriter/task/widgets/webwriter-task"],
+    }}
     ribbon.installedPackages = [tasks, scale]
     document.body.append(ribbon)
     await ribbon.updateComplete
@@ -79,13 +82,13 @@ describe("package ribbon controls", () => {
     await button.updateComplete
     const [variant] = packageCompatibleSnippets([tasks, scale])
     expect(button.submenu).toContainEqual(expect.objectContaining({
-      label: "Interact", menuOnly: true, submenu: [expect.objectContaining({
-        label: scale.members[1].label, action: packageMemberAction(variant), dragHTML: undefined,
+      label: "Interagieren", menuOnly: true, submenu: [expect.objectContaining({
+        label: "Bewertungsskala", action: packageMemberAction(variant), dragHTML: undefined,
       })],
     }))
     ribbon.installedPackages = [tasks]
     await ribbon.updateComplete
-    expect(button.submenu).not.toContainEqual(expect.objectContaining({label: "Interact"}))
+    expect(button.submenu).not.toContainEqual(expect.objectContaining({label: "Interagieren"}))
   })
 
   it("opens the package dropdown by click and its category submenu on hover", async () => {
@@ -188,14 +191,14 @@ describe("package ribbon controls", () => {
 
   it("groups widgets and snippets at the first member of each category", async () => {
     const ribbon = new AppRibbon()
-    ribbon.documentLanguage = "de-DE"
+    ribbon.documentLanguage = "en"
     const pkg = packageFixture()
     const [widget, snippet] = pkg.members
     const widgetIconUrl = "https://example.com/widget.svg"
     const snippetIconUrl = "https://example.com/snippet.svg"
     pkg.manifest = {name: pkg.name, version: pkg.version, exports: {
       "./widgets/webwriter-demo.icon.svg": "./widget.svg",
-    }}
+    }, editingConfig: {".": {label: {_: "Demo", de: "Beispiel"}}}}
     const standalone = {...widget, id: "standalone", label: "Standalone"}
     const practiceCategory = {_: "Practice", de: "Üben"}
     const second = {...snippet, id: "second", label: "Second", iconUrl: snippetIconUrl, editingConfig: {category: "Explore"}}
@@ -204,13 +207,17 @@ describe("package ribbon controls", () => {
       {...widget, iconUrl: widgetIconUrl, editingConfig: {category: practiceCategory}},
       standalone,
       second,
-      {...snippet, iconUrl: snippetIconUrl, editingConfig: {category: practiceCategory}},
+      {...snippet, iconUrl: snippetIconUrl, editingConfig: {category: practiceCategory, label: {_: snippet.label, de: "Textbaustein"}}},
     ]
     ribbon.installedPackages = [pkg]
     document.body.append(ribbon)
     await ribbon.updateComplete
     const button = ribbon.shadowRoot!.querySelector<RibbonButton>('ribbon-button[label="Demo"]')!
     await button.updateComplete
+    ribbon.interfaceLanguage = "de-DE"
+    await ribbon.updateComplete
+    await button.updateComplete
+    expect(button.label).toBe("Beispiel")
     button.shadowRoot!.querySelector<HTMLButtonElement>(".submenu-trigger")!.click()
     await button.updateComplete
     const menu = button.shadowRoot!.querySelector<RibbonMenu>("ribbon-menu")!
@@ -220,6 +227,7 @@ describe("package ribbon controls", () => {
     expect(rows.map(row => row.querySelector("img")?.getAttribute("src"))).toEqual([widgetIconUrl, pkg.iconUrl, snippetIconUrl])
 
     const practice = rows[0]
+    expect(practice.dataset.action).toBe("package-category:Practice")
     const chevron = practice.querySelector<HTMLElement>('.submenu-toggle-chevron[aria-hidden="true"]')!
     expect(chevron).not.toBeNull()
     expect(practice.closest(".item-row")!.querySelectorAll("button")).toHaveLength(1)
@@ -229,7 +237,7 @@ describe("package ribbon controls", () => {
     await menu.updateComplete
     expect(practice.getAttribute("aria-expanded")).toBe("true")
     const leaves = [...menu.shadowRoot!.querySelectorAll<HTMLButtonElement>(".submenu button.item")]
-    expect(leaves.map(leaf => leaf.getAttribute("aria-label"))).toEqual([widget.label, snippet.label])
+    expect(leaves.map(leaf => leaf.getAttribute("aria-label"))).toEqual([widget.label, "Textbaustein"])
     expect(leaves.map(leaf => getComputedStyle(leaf.querySelector(".item-icon")!).filter))
       .toEqual(["grayscale(1)", "grayscale(1)"])
     expect(click).not.toHaveBeenCalled()
@@ -241,6 +249,10 @@ describe("package ribbon controls", () => {
     await menu.updateComplete
     menu.shadowRoot!.querySelector<HTMLButtonElement>(`.submenu [data-action="${packageMemberAction(snippet)}"]`)!.click()
     expect(click.mock.calls[0][0].detail.label).toBe(packageMemberAction(snippet))
+
+    ribbon.shadowRoot!.querySelector("package-search")!.dispatchEvent(new CustomEvent("package-search-change", {detail: {query: "textbaustein"}}))
+    await ribbon.updateComplete
+    expect(ribbon.shadowRoot!.querySelector('ribbon-button[label="Textbaustein"]')).not.toBeNull()
   })
 
   it("shows a separate update action only for outdated packages in management mode", async () => {

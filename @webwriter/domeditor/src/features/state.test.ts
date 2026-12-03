@@ -11,6 +11,7 @@ import * as Y from "yjs"
 import {completeAIConversation} from "../ai-client"
 import {createAIProvider} from "../ai-provider"
 import type {AIChangeOperation} from "../ai-tools"
+import {documentLayoutMode} from "../document-layout"
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -30,15 +31,20 @@ const aiElementTarget = (editor: DOMEditor, selector: string) => (
 ).elements[0].target
 
 describe("the AI's view of the selection", () => {
-  it("names selected text in the capabilities overview and nothing for a caret", async () => {
-    await withAIEditor("<h2>Heart</h2><p>The heart has four chambers. Special cells start each beat.</p>", editor => {
-      const state = editor.features.state.actions
+  it("includes meaningful selected text in the capabilities overview", async () => {
+    const whitespace = " \n\t "
+    await withAIEditor(`<h2>Heart</h2><p>The heart has four chambers.${whitespace}Special cells start each beat.</p>`, editor => {
+      const capabilities = () => editor.features.state.actions.readAIEditorCapabilities({type: "readAIEditorCapabilities"})
+      const selection = document.getSelection()!
       const text = document.querySelector("p")!.firstChild as Text
       const start = text.data.indexOf("Special")
-      document.getSelection()!.setBaseAndExtent(text, start, text, text.data.length)
-      expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities"})).toMatchObject({selectedText: {text: "Special cells start each beat.", note: expect.stringContaining("read_current_selection")}})
-      document.getSelection()!.collapse(text, 3)
-      expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities"})).not.toHaveProperty("selectedText")
+      selection.setBaseAndExtent(text, start, text, text.data.length)
+      expect(capabilities()).toMatchObject({selectedText: {text: "Special cells start each beat.", note: expect.stringContaining("read_current_selection")}})
+      selection.collapse(text, 3)
+      expect(capabilities()).not.toHaveProperty("selectedText")
+      selection.setBaseAndExtent(text, start - whitespace.length, text, start)
+      expect(selection.toString()).toBe(whitespace)
+      expect(capabilities()).not.toHaveProperty("selectedText")
     })
   })
 })
@@ -193,6 +199,17 @@ describe("document state operation boundaries", () => {
       expect(tail.elements.map(element => element.text)).toEqual(["Second", "Third"])
       expect(tail.elements[0].attributes.title).toBe("Second")
       expect(editor.toHTML(true)).not.toContain("◆")
+    })
+  })
+
+  it("finds phrased text in an authored block without paging through the body", async () => {
+    const filler = "<p>Other content.</p>".repeat(100)
+    await withAIEditor(filler + '<p id="marker">Appendix <em>MARKER</em>: Final.</p>', editor => {
+      const state = editor.features.state.actions
+      expect(state.inspectAIElements({type: "inspectAIElements", text: " appendix   marker "})).toMatchObject({
+        total: 1, elements: [{attributes: {id: "marker"}, html: '<p id="marker">Appendix <em>MARKER</em>: Final.</p>', truncated: false}],
+      })
+      expect(state.inspectAIElements({type: "inspectAIElements", selector: "h2", text: "marker"})).toMatchObject({total: 0})
     })
   })
 
@@ -752,14 +769,14 @@ describe("StateFeature", () => {
     })
   })
 
-  it("reads atomic widget outlines without exposing children and includes read-only head state", async () => {
+  it("reads atomic widget outlines without exposing children and identifies writable head fields", async () => {
     await withAIEditor('<read-outline-widget><p>Private</p></read-outline-widget>', editor => {
       const state = editor.features.state.actions
       const target = aiElementTarget(editor, "read-outline-widget")
       const result = state.readAIDocument({type: "readAIDocument", target, mode: "outline", includeHead: true})
-      expect(result).toMatchObject({nodes: [], total: 0, truncated: false, headWritable: false})
+      expect(result).toMatchObject({nodes: [], total: 0, truncated: false, headWritable: ["title"]})
       expect(result.head).toBeDefined()
-      expect(result.nextOffset).toBeUndefined()
+      expect(result).toHaveProperty("nextOffset", undefined)
       expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities", topic: "styles"})).toMatchObject({writes: expect.stringContaining("read-only")})
     })
   })
@@ -1041,6 +1058,7 @@ describe("StateFeature", () => {
     const second = read({type: "readAIDocument", offset: first.nextOffset}) as any
     expect(first.truncated).toBe(true)
     expect(first).toMatchObject({nodeType: Node.ELEMENT_NODE, tagName: "body", htmlScope: "contents", language: "en-GB"})
+    expect(first).not.toHaveProperty("text")
     expect(first.html + second.html).toBe(editor.toHTML(true))
     const outline = read({type: "readAIDocument", mode: "outline", limit: 1}) as any
     expect(outline.nodes[0].tagName).toBe("hgroup")
@@ -1049,6 +1067,25 @@ describe("StateFeature", () => {
     document.documentElement.removeAttribute("lang")
     expect(read({type: "readAIDocument"})).not.toHaveProperty("language")
     editor.destroy()
+  })
+
+  it("reads compact head metadata with a title-only BODY target", async () => {
+    await withAIEditor("<p>Large body content</p>", editor => {
+      const state = editor.features.state.actions
+      const read = state.readAIDocument({type: "readAIDocument", mode: "head"})
+      expect(read).toMatchObject({mode: "head", head: {title: editor.features.head.title}, headWritable: ["title"]})
+      expect(read).not.toHaveProperty("html")
+      expect(read).not.toHaveProperty("review")
+      const operations: AIChangeOperation[] = [{type: "set_document_title", target: read.target, text: "New title"}]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations})).toEqual({status: "checked", findings: []})
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "head-title", summary: "Set title", operations}))
+        .toMatchObject({status: "previewing"})
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "head-title"})
+      const fresh = state.readAIDocument({type: "readAIDocument", mode: "head"})
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "forbidden", summary: "Try body", operations: [
+        {type: "set_text", target: fresh.target, text: "Oops"},
+      ]})).toThrow("title-only")
+    })
   })
 
   it("inspects exact targets independently of the selection and excludes widget internals", () => {
@@ -1279,9 +1316,9 @@ describe("StateFeature", () => {
     document.body.innerHTML = "<h1>Before</h1><p>Keep me informed</p>"
     const editor = new DOMEditor()
 
-    const context = editor.getActionHandler("readAIDocument")({type: "readAIDocument"}) as {html: string, text: string}
-    expect(context.html).toContain('<h1 id="before">Before</h1>')
-    expect(context.text).toContain("Keep me informed")
+    const context = editor.getActionHandler("readAIDocument")({type: "readAIDocument"})
+    expect(context).toHaveProperty("html", expect.stringContaining('<h1 id="before">Before</h1>'))
+    expect(context).not.toHaveProperty("text")
 
     const result = editor.getActionHandler("replaceAIDocument")({
       type: "replaceAIDocument",
@@ -1757,14 +1794,121 @@ describe("StateFeature", () => {
 })
 
 describe("AI document operations preserve authored layout DOM", () => {
+  it.each(["before", "after"] as const)("previews and exports a Board with its title operation %s the body rewrite", async order => {
+    await withAIEditor("<p></p>", async editor => {
+      const state = editor.features.state.actions
+      const {target, head} = state.readAIDocument({type: "readAIDocument", includeHead: true})
+      const title = "Haiku & Seasons <Archive>"
+      const html = '<section class="ww-board-column"><h2>Spring</h2><article class="ww-board-card"><p>Petals fall softly</p></article></section>'
+      const operations: AIChangeOperation[] = [
+        {type: "set_document_title", target, text: title},
+        {type: "replace_document", target, layout: "board", html},
+      ]
+      if(order === "after") operations.reverse()
+      expect(state.checkAIOperations({type: "checkAIOperations", operations})).toMatchObject({status: "checked"})
+      const preview = (editId: string) => state.previewAIOperations({type: "previewAIOperations", editId, summary: "Create a Haiku Board", operations})
+      expect(preview("discard")).toMatchObject({status: "previewing"})
+      expect(editor.features.head.title).toBe(title)
+      expect(documentLayoutMode()).toBe("board")
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "discard"})
+      expect(editor.features.head.title).toBe(head!.title)
+      expect(documentLayoutMode()).toBe("document")
+      preview("keep")
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "keep"})
+      const exported = new DOMParser().parseFromString(await editor.serializeHTML(), "text/html")
+      expect(exported.head.querySelector("title")?.textContent).toBe(title)
+      expect(state.undoAIEdit({type: "undoAIEdit", editId: "keep"})).toMatchObject({status: "undone"})
+      expect(editor.features.head.title).toBe(head!.title)
+      expect(documentLayoutMode()).toBe("document")
+    })
+  })
+
+  it("previews metadata-only changes and validates their title and target", async () => {
+    await withAIEditor("<p>Keep this body</p>", editor => {
+      const state = editor.features.state.actions
+      const {target} = state.readAIDocument({type: "readAIDocument"})
+      const paragraph = aiElementTarget(editor, "p")
+      const title = editor.features.head.title
+      const preview = (text: string, id = target) => state.previewAIOperations({
+        type: "previewAIOperations", editId: "title", summary: "Name the document",
+        operations: [{type: "set_document_title", target: id, text}],
+      })
+      expect(() => preview(" ")).toThrow("nonblank")
+      expect(() => preview("a".repeat(301))).toThrow("300 characters")
+      expect(() => preview("New title", paragraph)).toThrow("BODY target")
+      expect(preview("New title")).toMatchObject({status: "previewing"})
+      expect(editor.features.head.title).toBe("New title")
+      expect(document.body.innerHTML).toBe("<p>Keep this body</p>")
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "title"})
+      expect(editor.features.head.title).toBe(title)
+      editor.features.head.actions.setDocumentHeadField({type: "setDocumentHeadField", field: "title", value: "Author's title"})
+      expect(() => preview("New title")).toThrow("document title changed")
+      editor.features.head.actions.setDocumentHeadField({type: "setDocumentHeadField", field: "title", value: title})
+    })
+  })
+  it.each([
+    {layout: "board", selector: "section.ww-board-column > article.ww-board-card", html: '<section class="ww-board-column"><h2>One</h2><article class="ww-board-card"><p>First</p></article></section><section class="ww-board-column"><h2>Two</h2><article class="ww-board-card"><p>Second</p></article></section>'},
+    {layout: "canvas", selector: "body > p", html: '<p style="left:40px;top:40px;width:200px">First</p><p style="left:300px;top:40px;width:200px">Second</p>'},
+    {layout: "slides", selector: ".ww-slides-viewport > .ww-slide", html: '<div class="ww-slides-viewport"><section class="ww-slide"><p style="left:40px;top:40px;width:200px">First</p></section><section class="ww-slide"><p style="left:40px;top:40px;width:200px">Second</p></section></div>'},
+  ] as const)("previews and exports a new native $layout atomically", async ({layout, selector, html}) => {
+    await withAIEditor("<p></p>", async editor => {
+      document.body.classList.add("authored-class")
+      const state = editor.features.state.actions
+      const {target} = state.readAIDocument({type: "readAIDocument"})
+      const operations: AIChangeOperation[] = [{type: "replace_document", target, layout, html}]
+      const check = () => state.checkAIOperations({type: "checkAIOperations", operations})
+      const preview = (editId: string) => state.previewAIOperations({type: "previewAIOperations", editId, summary: "Create", operations})
+      expect(check()).toMatchObject({status: "checked"})
+      expect(documentLayoutMode()).toBe("document")
+      expect(preview("discard")).toMatchObject({status: "previewing"})
+      expect(documentLayoutMode()).toBe(layout)
+      expect(document.querySelectorAll(selector)).toHaveLength(2)
+      if(layout === "slides") expect(document.querySelectorAll(".ww-slides-navigation > a")).toHaveLength(2)
+      expect(state.rejectAIEdit({type: "rejectAIEdit", editId: "discard"})).toMatchObject({status: "rejected"})
+      expect(documentLayoutMode()).toBe("document")
+      expect(preview("keep")).toMatchObject({status: "previewing"})
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "keep"})
+      const result = await editor.serializeHTML()
+      const saved = new DOMParser().parseFromString(result, "text/html")
+      expect(documentLayoutMode(saved.body)).toBe(layout)
+      expect(saved.body.classList.contains("authored-class")).toBe(true)
+      expect(saved.querySelectorAll(selector)).toHaveLength(2)
+      expect(saved.head.querySelector(`link[data-webwriter-layout-stylesheet="${layout}"]`)?.getAttribute("href")).toContain(`/dist/${layout}.css`)
+      expect(state.undoAIEdit({type: "undoAIEdit", editId: "keep"})).toMatchObject({status: "undone"})
+      expect(documentLayoutMode()).toBe("document")
+      expect(document.body.classList.contains("authored-class")).toBe(true)
+    })
+  })
+
+  it("rejects malformed or overlapping generated native layouts before mutating the document", async () => {
+    await withAIEditor("<p></p>", editor => {
+      const state = editor.features.state.actions
+      const {target} = state.readAIDocument({type: "readAIDocument"})
+      const check = (layout: "board" | "canvas" | "slides", html: string) => state.checkAIOperations({
+        type: "checkAIOperations", operations: [{type: "replace_document", target, layout, html}],
+      })
+      expect(() => check("board", "<h2>Title</h2><p>No columns</p>")).toThrow(/layout/)
+      expect(() => check("board", '<section class="ww-board-column"><h2>Title</h2><p>No cards</p></section>')).toThrow(/layout/)
+      expect(() => check("canvas", "<p>No coordinates</p>")).toThrow(/left and top/)
+      expect(() => check("canvas", '<p style="left:40px;top:40px;width:200px;height:80px">One</p><p style="left:50px;top:40px;width:200px;height:80px">Two</p>')).toThrow(/overlap/)
+      expect(() => check("slides", '<div class="ww-slides-viewport"><section class="ww-slide"><p style="left:1300px;top:40px">Off slide</p></section></div>')).toThrow(/within the slide/)
+      expect(documentLayoutMode()).toBe("document")
+    })
+  })
+
   it("flattens grid and flex wrappers and still supports nested moves", async () => {
     await withAIEditor('<p>Existing</p><blockquote><p>Nested</p></blockquote>', editor => {
       const nested = aiElementTarget(editor, "blockquote")
       const existing = aiElementTarget(editor, "body > p")
-      editor.getActionHandler("previewAIOperations")({type: "previewAIOperations", editId: "nested", summary: "Arrange content", operations: [
+      const operations: AIChangeOperation[] = [
         {type: "insert_html", target: nested, position: "append", html: '<section style="display:grid"><p>Grid</p></section><div style="display:flex"><p>Flex</p></div>'},
         {type: "move", target: existing, destination: nested, position: "append"},
-      ]})
+      ]
+      const preview = {type: "previewAIOperations", editId: "nested", summary: "Arrange content", operations} as const
+      expect(() => editor.getActionHandler("checkAIOperations")({type: "checkAIOperations", operations})).toThrow(/generic section/)
+      expect(() => editor.getActionHandler("previewAIOperations")({...preview, rejectGenericSections: true})).toThrow(/generic section/)
+      expect(document.querySelector("blockquote")?.innerHTML).toBe("<p>Nested</p>")
+      editor.getActionHandler("previewAIOperations")(preview)
       expect(document.querySelector("blockquote")?.innerHTML).toBe("<p>Nested</p><p>Grid</p><p>Flex</p><p>Existing</p>")
     })
   })

@@ -17,6 +17,7 @@ import {
   packageCompatibleSnippets,
   packageContents,
   packageInsertionItems,
+  packageDisplayText,
   packageMemberAction,
   packageSnippetDependencies,
   packageWidgetSchemaDefinitions,
@@ -352,7 +353,7 @@ describe("WebWriterPackageRegistry", () => {
         || url === "https://cdn.jsdelivr.net/npm/@webwriter/demo@1.2.3/package.json") {
         const exports = {
           "./icon": "./icon.svg",
-          "./editing-config.json": "./editing-config.json",
+          "./editing-config.json": {default: "./editing-config.json", import: "./import-config.json", browser: {import: "./browser-config.json"}},
           "./widgets/webwriter-demo.*": {source: "./src/demo.ts", default: "./dist/demo.*"},
           "./snippets/example.html": "./snippets/example.html",
         }
@@ -371,14 +372,14 @@ describe("WebWriterPackageRegistry", () => {
           },
         })
       }
-      if(url === "https://cdn.jsdelivr.net/npm/@webwriter/demo@1.2.3/editing-config.json") {
+      if(url === "https://cdn.jsdelivr.net/npm/@webwriter/demo@1.2.3/browser-config.json") {
         return Response.json({
           ".": {label: {_: "Demo Package"}, description: {de: "Detaillierte Beschreibung"}},
-          "./widgets/webwriter-demo": {
+          "./widgets/webwriter-demo.js": {
             label: {_: "Demo Widget"}, content: "(p | flow)+", isolating: false,
             importFormats: [".txt"], exportFormats: ["text/javascript"],
           },
-          "./snippets/example": {label: {_: "Example Snippet"}},
+          "./snippets/example": {label: {_: "Example Snippet", de: "Beispielbaustein"}},
         })
       }
       throw new Error(`Unexpected request: ${url}`)
@@ -398,8 +399,11 @@ describe("WebWriterPackageRegistry", () => {
     })
     expect(pkg.members.map(member => [member.kind, member.label])).toEqual([
       ["widget", "Demo Widget"],
-      ["snippet", "Example Snippet"],
+      ["snippet", "Beispielbaustein"],
     ])
+    expect(packageDisplayText(pkg, "label", "en")).toBe("Demo Package")
+    expect(packageDisplayText(pkg, "description", "en")).toBe("Manifest description")
+    expect(packageDisplayText(pkg, "label", "en", pkg.members[1])).toBe("Example Snippet")
     expect(pkg.members.find(member => member.insertable)?.tagName).toBe("webwriter-demo")
     expect(Object.keys(pkg.manifest!.exports!)).toEqual([
       "./icon", "./editing-config.json", "./widgets/webwriter-demo.*", "./snippets/example.html",
@@ -565,6 +569,15 @@ describe("WebWriterPackageRegistry", () => {
     const source = "This text contains\n    a line break"
     const html = `<p>\n  ${source}\n</p><script type="application/json" class="snippet-localization">${JSON.stringify({[`${source}#1`]: {de: "Dieser Text enthält einen Zeilenumbruch"}})}</script>`
     expect(localizeSnippet(html, "de")).toBe("<p>\n  Dieser Text enthält einen Zeilenumbruch\n</p>")
+  })
+
+  it("skips empty regional translations in package labels and snippets", () => {
+    const label = {"de-AT": "", de: "Größe", _: "Size"}
+    expect(packageCategoryLabel(label, "de-AT")).toBe("Größe")
+    expect(packageCategoryLabel({...label, de: ""}, "de-AT")).toBe("Size")
+    const html = `<p>Source</p><script type="application/json" class="snippet-localization">${JSON.stringify({"Source#1": label})}</script>`
+    expect(localizeSnippet(html, "de-AT")).toBe("<p>Größe</p>")
+    expect(localizeSnippet(html, "fr")).toBe("<p>Size</p>")
   })
 
   it("fetches snippets translated to the requested language", async () => {

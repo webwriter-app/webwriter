@@ -47,6 +47,8 @@ export function responsesRequest(body: Record<string, unknown>) {
     ? [{type: "function", name: tool.function.name, description: tool.function.description, parameters: tool.function.parameters}] : [])
   return {
     model: body.model, input, store: false,
+    ...typeof body.max_completion_tokens === "number" ? {max_output_tokens: body.max_completion_tokens} : {},
+    ...typeof body.prompt_cache_key === "string" ? {prompt_cache_key: body.prompt_cache_key} : {},
     ...tools.length ? {tools, tool_choice: body.tool_choice ?? "auto"} : {},
     ...typeof body.reasoning_effort === "string" ? {reasoning: {effort: body.reasoning_effort}, include: ["reasoning.encrypted_content"]} : {},
   }
@@ -54,7 +56,10 @@ export function responsesRequest(body: Record<string, unknown>) {
 
 /** A Responses answer as a chat-completions answer with one assistant message. */
 export function chatCompletionFromResponse(value: unknown) {
-  const response = value && typeof value === "object" ? value as {output?: unknown, usage?: Record<string, unknown>, error?: unknown} : {}
+  const response = value && typeof value === "object" ? value as {output?: unknown, usage?: Record<string, unknown>, error?: unknown, incomplete_details?: {reason?: string}} : {}
+  if(response.incomplete_details?.reason === "max_output_tokens") {
+    throw new Error("The model reached its output limit before finishing. Try a smaller edit or lower effort.")
+  }
   const output = Array.isArray(response.output) ? response.output as {type?: unknown, content?: unknown, call_id?: unknown, name?: unknown, arguments?: unknown}[] : []
   const text = output.filter(item => item.type === "message").flatMap(item => Array.isArray(item.content) ? item.content as {type?: unknown, text?: unknown}[] : [])
     .filter(part => part.type === "output_text" && typeof part.text === "string").map(part => part.text as string).join("")
@@ -65,6 +70,8 @@ export function chatCompletionFromResponse(value: unknown) {
   const usage = response.usage
   return {
     choices: [{message: {role: "assistant", content: text || null, ...toolCalls.length ? {tool_calls: toolCalls} : {}, ...reasoning.length ? {reasoning_items: reasoning} : {}}}],
-    ...usage ? {usage: {prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, total_tokens: usage.total_tokens}} : {},
+    ...usage ? {usage: {prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, total_tokens: usage.total_tokens,
+      ...usage.input_tokens_details ? {prompt_tokens_details: usage.input_tokens_details} : {},
+    }} : {},
   }
 }

@@ -3,6 +3,7 @@ import {isWidgetDataContainer} from "./active-content"
 import type {IImportMap} from "@jspm/import-map"
 import {describePackageExport, packageCdnUrl, packageUpdateKind, packageVersionMajor, packageWidgetSchemaDefinitions, parsePackageWidgetReference, resolvePackageExport, type WebWriterPackage, type WebWriterPackageRegistry} from "./packages"
 import {canonicalNpmUrl, fetchWithin, JSDELIVR_DATA_ENDPOINT, JSDELIVR_NPM_ENDPOINT, NPM_FILE_MIRRORS, NPM_FILE_TIMEOUT_MS, npmPublishedVersions} from "./npm-files"
+import {runtimePackageName} from "./serialization-primitives"
 import {parseLocalPackageRoute} from "./local-package-worker"
 export {runtimeDocumentBaseURL} from "./document-base-url"
 
@@ -92,7 +93,8 @@ export async function loadDocumentPackages(
   for(const script of scripts) {
     const url = packageURL(script.getAttribute("src")!)
     const ref = packageProvider.parseUrlPkg(url)
-    if(!ref || !ref.name.startsWith("@webwriter/")) continue
+    // The serializer supplies the layout package outside the widget registry.
+    if(!ref || !ref.name.startsWith("@webwriter/") || ref.name === runtimePackageName) continue
     const version = ref.version.replace(/%2b/gi, "+")
     if(packageVersionMajor(version) === undefined) continue
     const reference = references.get(ref.name) ?? {name: ref.name, version, scripts: []}

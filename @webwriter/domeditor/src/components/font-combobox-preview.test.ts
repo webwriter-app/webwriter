@@ -123,15 +123,16 @@ describe("font option previews", () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
-  it("previews every web font immediately using lazy rows from shared sprite images", async () => {
+  it("shows the preloaded sprite eagerly and loads later preview chunks lazily", async () => {
     const {combo, input} = await mount()
     const changed = vi.fn()
     combo.addEventListener("font-change", changed)
     const alegreya = combo.shadowRoot!.querySelector<HTMLButtonElement>('[title="Alegreya"]')!
     const arimo = combo.shadowRoot!.querySelector<HTMLButtonElement>('[title="Arimo"]')!
     const first = alegreya.querySelector("img")!, second = arimo.querySelector("img")!
+    expect(first.getAttribute("loading")).toBe("eager")
+    expect(second.getAttribute("loading")).toBe("lazy")
     for(const image of [first, second]) {
-      expect(image.getAttribute("loading")).toBe("lazy")
       expect(image.getAttribute("srcset")).toMatch(/chunk-\d+\.webp.* 2x$/)
       expect(image.getAttribute("alt")).toBe("")
       expect(image.getAttribute("aria-hidden")).toBe("true")

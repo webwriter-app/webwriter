@@ -1,3 +1,5 @@
+import {isScopedWidgetDataType} from "../widget/widget-data-block.js"
+
 export type WidgetResultType = "application/json" | "application/xml"
 export type WidgetResult = {type: WidgetResultType, text: string}
 export type StoredWidgetResult = WidgetResult & {revision: string}
@@ -12,7 +14,7 @@ export class WidgetResultConflict extends Error {
 }
 
 export function isWidgetResultType(type: unknown): type is WidgetResultType {
-  return type === "application/json" || type === "application/xml"
+  return isScopedWidgetDataType(type)
 }
 
 export function validateWidgetResult(result: WidgetResult) {

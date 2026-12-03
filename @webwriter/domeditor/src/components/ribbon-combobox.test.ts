@@ -198,6 +198,7 @@ it("keeps custom colors out of text menus", async () => {
   await combo.updateComplete
   combo.shadowRoot!.querySelector<HTMLButtonElement>(".combobox")!.click()
   await combo.updateComplete
+  expect(combo.shadowRoot!.querySelector(".listbox")!.hasAttribute("popover")).toBe(false)
   expect(combo.shadowRoot!.querySelector('[aria-label="Custom"]')).toBeNull()
   expect(combo.shadowRoot!.querySelector('input[type="color"]')).toBeNull()
 })
@@ -267,6 +268,7 @@ it("dismisses the palette on Escape or outside pointerdown without changing the 
   const trigger = combo.shadowRoot!.querySelector<HTMLButtonElement>(".combobox")!
   trigger.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}))
   await combo.updateComplete
+  expect(combo.shadowRoot!.querySelector(".listbox")!.getAttribute("popover")).toBe("manual")
   expect(combo.shadowRoot!.activeElement).toBe(combo.shadowRoot!.querySelector(".palette-automatic"))
   document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))
   await combo.updateComplete

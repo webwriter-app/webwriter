@@ -6,7 +6,7 @@ import {test} from "vitest"
 import {mkdir, readFile, writeFile} from "node:fs/promises"
 import {join} from "node:path"
 import {createAIProvider, type AIEffort, type AIProviderPreset} from "../src/ai-provider"
-import {loadFolderPackage, type LoadedPackage} from "./lib/local-package"
+import {evaluationPackageLoader} from "./lib/local-package"
 import {runAttempt} from "./lib/attempt"
 import {loadAttachment, resolveRequest, type EvalCase} from "./lib/cases"
 
@@ -27,17 +27,7 @@ test("widget requests", async () => {
   // Happy DOM replaces fetch with a browser-like one that enforces CORS for its page; requests to
   // the provider use Node's own fetch, as the browser would after the provider's CORS preflight.
   const {fetch: nodeFetch} = await import("undici") as unknown as {fetch: typeof globalThis.fetch}
-  const packages = new Map<string, Promise<{loaded: LoadedPackage, manifest: unknown}>>()
-  const loadPackage = (folder: string, locale = "en") => {
-    const key = `${folder}\n${locale}`
-    if(!packages.has(key)) packages.set(key, (async () => {
-      const root = join(widgets, folder)
-      const loaded = await loadFolderPackage(root, locale)
-      const manifestPath = typeof loaded.pkg.manifest?.customElements === "string" ? loaded.pkg.manifest.customElements : "custom-elements.json"
-      return {loaded, manifest: JSON.parse(await readFile(join(root, manifestPath), "utf8").catch(() => "{}"))}
-    })())
-    return packages.get(key)!
-  }
+  const loadPackage = evaluationPackageLoader(widgets)
   for(const name of cases) {
     const evalCase = JSON.parse(await readFile(join("evals/cases", `${name}.json`), "utf8")) as EvalCase
     const requests = evalCase.requests.filter(request => (split === "all" || request.split === split) && (!only.length || only.includes(request.id)))
@@ -51,8 +41,7 @@ test("widget requests", async () => {
       const turnAttachments = new Map(await Promise.all((request.turns ?? []).flatMap(turn => turn.attachments ?? []).map(async file => [file, await loadAttachment(file)] as const)))
       for(let repeat = 1; repeat <= repeats; repeat++) {
         const record = await runAttempt({
-          packages: installed.map(item => item.loaded), catalog: catalog.map(item => item.loaded),
-          manifests: new Map([...installed, ...catalog].map(item => [item.loaded.pkg.name, item.manifest])),
+          packages: installed, catalog,
           request: request.request, turns: request.turns, attachments, turnAttachments,
           startDocument: request.document, body: request.body, head: request.head, selection: request.selection, locale,
           checks: {expect: request.expect, preserve: request.preserve, preserveComments: request.preserveComments, addresses: request.addresses,

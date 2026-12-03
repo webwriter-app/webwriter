@@ -75,6 +75,38 @@ afterEach(() => {
 })
 
 describe("distribution reader runtime", () => {
+  it("uses the supplied offline copy and preserves palette recipes and document language", async () => {
+    const previousLanguage = document.documentElement.getAttribute("lang")
+    document.documentElement.lang = "en-US"
+    try {
+      document.body.innerHTML = '<p id="editable">Author text</p>'
+      const item = {id: "element:span", label: "Reader palette", html: "<span>Insert elements</span>"}
+      writeDistributionConfig(document.body, config(["edit", "insert"], [item.id], [item]))
+      const authoredConfig = document.body.outerHTML
+      context = mountDistributionReader(document, {}, {
+        "Insert elements": "Add approved content",
+        "Insertable elements": "Approved elements",
+        "Reader palette": "Available recipes",
+        "Insert": "Add selection",
+      })!
+      installInsert(context)
+      await waitForReady(context, document.querySelector("#editable")!)
+      expect(context.controls.parentElement?.getAttribute("aria-label")).toBe("Add approved content")
+      expect(context.controls.getAttribute("aria-label")).toBe("Approved elements")
+      const picker = context.controls.querySelector<HTMLSelectElement>("select")!
+      expect(picker.getAttribute("aria-label")).toBe("Available recipes")
+      expect(picker.options[0].textContent).toBe(item.label)
+      expect(picker.options[0].value).toBe(item.id)
+      expect(button(context, "Add selection")).toBeDefined()
+      expect(document.body.outerHTML).toBe(authoredConfig)
+      expect(document.documentElement.lang).toBe("en-US")
+    }
+    finally {
+      if(previousLanguage === null) document.documentElement.removeAttribute("lang")
+      else document.documentElement.lang = previousLanguage
+    }
+  })
+
   it("uses the actual editing features and appendix affordances without a separate select switch or text dialog", async () => {
     const {context} = setup('<p id="editable">Before<!--keep--></p><x-widget><button id="widget-action">Widget action</button></x-widget>')
     const paragraph = document.querySelector<HTMLParagraphElement>("#editable")!
@@ -157,7 +189,8 @@ describe("distribution reader runtime", () => {
     const item = {
       id: "element:input",
       label: "Name field",
-      html: '<!--start--><label for="name">Name</label><input id="name" aria-describedby="help"><span id="help">Help</span><svg xmlns="http://www.w3.org/2000/svg"><use href="#help"></use></svg><!--end-->',
+      html: '<!--start--><label for="name">Name</label><input id="name" aria-describedby="help"><button popovertarget="help">Show</button>'
+        + '<span id="help" popover>Help</span><svg xmlns="http://www.w3.org/2000/svg"><use href="#help" fill="url(#help)"></use></svg><!--end-->',
     }
     const {context} = setup('<p id="container">Start</p>', undefined, [], [], undefined, item)
     const paragraph = document.querySelector<HTMLParagraphElement>("#container")!
@@ -170,6 +203,7 @@ describe("distribution reader runtime", () => {
 
     const labels = Array.from(paragraph.querySelectorAll("label"))
     const inputs = Array.from(paragraph.querySelectorAll("input"))
+    const invokers = Array.from(paragraph.querySelectorAll("button"))
     const helps = Array.from(paragraph.querySelectorAll("span"))
     expect(labels).toHaveLength(2)
     expect(inputs).toHaveLength(2)
@@ -178,7 +212,8 @@ describe("distribution reader runtime", () => {
     for(let index = 0; index < 2; index++) {
       expect(labels[index].htmlFor).toBe(inputs[index].id)
       expect(inputs[index].getAttribute("aria-describedby")).toBe(helps[index].id)
-      expect(paragraph.querySelector(`use[href="#${helps[index].id}"]`)).not.toBeNull()
+      expect(invokers[index].getAttribute("popovertarget")).toBe(helps[index].id)
+      expect(paragraph.querySelector(`use[href="#${helps[index].id}"]`)?.getAttribute("fill")).toBe(`url(#${helps[index].id})`)
     }
     expect(paragraph.childNodes[1]?.nodeType).toBe(Node.COMMENT_NODE)
     expect(paragraph.childNodes[2]?.nodeType).toBe(Node.ELEMENT_NODE)

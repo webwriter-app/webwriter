@@ -51,6 +51,14 @@ describe("package dependency resolution", () => {
     manifest: {name, version},
   })
 
+  it("skips generated layout bundles when resolving an exported document's widgets", async () => {
+    const source = documentWith('<head><script id="webwriter-canvas-viewer" type="module" src="https://cdn.jsdelivr.net/npm/@webwriter/runtime@0.1.0/dist/canvas.js"></script></head><body class="ww-canvas"><p>Canvas</p></body>')
+    const getPackage = vi.fn()
+    await expect(loadDocumentPackages(source, {getPackage} as never)).resolves.toEqual([])
+    await expect(loadDocumentPackages(source, {getPackage} as never, [], {forEditing: true})).resolves.toEqual([])
+    expect(getPackage).not.toHaveBeenCalled()
+  })
+
   it("loads unique exact WebWriter package refs and preserves their authored script order", async () => {
     const source = documentWith(`<script type="module" src="https://cdn.jsdelivr.net/npm/@webwriter/demo@1.2.3/dist/second.js"></script>
       <script type="module" src="https://unpkg.com/@webwriter/demo@1.2.3/dist/first.js"></script>

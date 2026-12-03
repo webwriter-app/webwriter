@@ -1,4 +1,6 @@
 import {ModuleCore, warnOnce, type CoreOptions} from "./base.js"
+import {formatDuration, parseDuration} from "./duration.js"
+import {localizedText as localized} from "./locale.js"
 import {followLanguage, Messages, type MessagesOption} from "./messages.js"
 import {settingsMessages, type SettingsMessages} from "./messages/settings/index.js"
 import type {LocalizedText, OptionDeclaration} from "./options.js"
@@ -6,6 +8,7 @@ import {can, requestPermissions} from "./permissions.js"
 import {transaction} from "./transaction.js"
 
 export {settingsMessages, type SettingsMessages} from "./messages/settings/index.js"
+export {formatDuration, localized, parseDuration}
 
 // ── Declarations ──────────────────────────────────────────────────────────
 
@@ -268,37 +271,6 @@ export function serializeSetting(declaration: SettingDeclaration, value: unknown
   return typeof normalized === "object" ? JSON.stringify(normalized) : String(normalized)
 }
 
-/** Picks the text for a language: the exact tag, then the language, then `_`. */
-export function localized(text: LocalizedText | undefined, locale: string): string | undefined {
-  if(typeof text !== "object") return text
-  const keys = Object.keys(text)
-  const find = (tag: string) => keys.find(key => key.toLowerCase() === tag)
-  const key = find(locale.toLowerCase()) ?? find(locale.toLowerCase().split("-")[0]) ?? "_"
-  return text[key] ?? text._
-}
-
-/** Seconds as `m:ss` or `h:mm:ss`, with a fraction if there is one: the form the editor's duration control shows. */
-export function formatDuration(seconds: number): string {
-  if(!Number.isFinite(seconds) || seconds < 0) return ""
-  const [whole, fraction = ""] = seconds.toFixed(3).split(".")
-  const total = Number(whole)
-  const hours = Math.floor(total / 3600)
-  const minutes = Math.floor(total / 60) % 60
-  const rest = fraction.replace(/0+$/, "")
-  const head = hours ? `${hours}:${String(minutes).padStart(2, "0")}` : String(minutes)
-  return `${head}:${String(total % 60).padStart(2, "0")}${rest ? `.${rest}` : ""}`
-}
-
-/** The seconds of `90`, `1:30` or `1:00:00`, with or without a fraction. Undefined for anything else. */
-export function parseDuration(text: string): number | undefined {
-  const parts = text.trim().split(":")
-  const fits = (part: string, index: number) => (index === parts.length - 1 ? /^\d+(\.\d+)?$/ : /^\d+$/).test(part)
-  if(parts.length > 3 || !parts.every(fits)) return undefined
-  const numbers = parts.map(Number)
-  if(numbers.slice(1).some(number => number >= 60)) return undefined
-  return numbers.reduce((total, part) => total * 60 + part, 0)
-}
-
 // ── Bound controls ────────────────────────────────────────────────────────
 
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
@@ -548,10 +520,29 @@ export class SettingsCore extends ModuleCore<SettingsSnapshot> {
    * Defines one accessor per setting on `target`, backed by the attribute.
    * For hosts whose library does not make the properties itself.
    */
-  defineProperties(target: object = this.host): void {
-    for(const name of Object.keys(this.declarations)) {
-      Object.defineProperty(target, name, {get: () => this.get(name), set: (value: unknown) => void this.set(name, value), configurable: true, enumerable: true})
+  defineProperties(target: object = this.host): () => void {
+    const installed: {name: string, previous: PropertyDescriptor | undefined, descriptor: PropertyDescriptor}[] = []
+    const restore = () => {
+      for(const {name, previous, descriptor} of installed.splice(0).reverse()) {
+        const current = Object.getOwnPropertyDescriptor(target, name)
+        if(current?.get !== descriptor.get || current?.set !== descriptor.set) continue
+        if(previous) Object.defineProperty(target, name, previous)
+        else Reflect.deleteProperty(target, name)
+      }
     }
+    try {
+      for(const name of Object.keys(this.declarations)) {
+        const previous = Object.getOwnPropertyDescriptor(target, name)
+        const descriptor = {get: () => this.get(name), set: (value: unknown) => void this.set(name, value), configurable: true, enumerable: true}
+        Object.defineProperty(target, name, descriptor)
+        installed.push({name, previous, descriptor})
+      }
+    }
+    catch(error) {
+      restore()
+      throw error
+    }
+    return restore
   }
 
   getSnapshot(): SettingsSnapshot {

@@ -34,6 +34,42 @@ export type PrimaryMarkName = typeof primaryMarkNames[number]
 export type SecondaryMarkName = typeof secondaryMarkNames[number]
 export type MarkName = PrimaryMarkName | SecondaryMarkName
 
+export const textStyleMarks = ["b", "i", "u", "s"] as const
+export type TextStyleMark = typeof textStyleMarks[number]
+export const textStyleMarkRules = {
+  b: {property: "font-weight", value: "bold"},
+  i: {property: "font-style", value: "italic"},
+  u: {property: "text-decoration-line", value: "underline"},
+  s: {property: "text-decoration-line", value: "line-through"},
+} as const
+
+const decorationLines = new Set(["underline", "line-through", "overline", "blink"])
+
+function decorationLinesIn(value: string) {
+  return value.trim().toLowerCase().split(/\s+/).filter(line => decorationLines.has(line))
+}
+
+export function decorationLineFromShorthand(value: string) {
+  return decorationLinesIn(value).join(" ") || (value.toLowerCase().split(/\s+/).includes("none") ? "none" : "")
+}
+
+export function hasTextStyleMark(value: string, mark: TextStyleMark) {
+  const normalized = value.trim().toLowerCase()
+  if(mark === "b") return normalized === "bold" || Number.parseFloat(normalized) >= 600
+  if(mark === "i") return /^(italic|oblique)(\s|$)/.test(normalized)
+  return decorationLinesIn(normalized).includes(textStyleMarkRules[mark].value)
+}
+
+export function textStyleMarkValue(value: string, mark: TextStyleMark, enabled: boolean) {
+  if(hasTextStyleMark(value, mark) === enabled) return value
+  const rule = textStyleMarkRules[mark]
+  if(mark === "b" || mark === "i") return enabled ? rule.value : "normal"
+  const lines = new Set(decorationLinesIn(value))
+  if(enabled) lines.add(rule.value)
+  else lines.delete(rule.value)
+  return [...lines].join(" ") || "none"
+}
+
 export type RubyComponentState = {
   /** Child-node index inside the live ruby element, used as a stale-state guard. */
   index: number
@@ -373,6 +409,20 @@ export function isMarkElement(node: unknown) {
     && canonicalMarkName(element.localName) !== null
 }
 
+/** A span carrying only the declarations managed by the inline style controls. */
+export function isStyleMarkSpan(element: Element) {
+  return element instanceof HTMLElement
+    && element.localName === "span"
+    && element.hasAttribute("style")
+    && element.style.length > 0
+    && Array.from({length: element.style.length}, (_, index) => element.style.item(index))
+      .every(isStyleMarkName)
+    && Array.from(element.attributes).every(attribute => attribute.name === "style" || (
+      attribute.name === "class"
+      && attribute.value.split(/\s+/).every(name => !name || name.startsWith("◆"))
+    ))
+}
+
 function normalizedMarkAttributes(element: Element) {
   return Array.from(element.attributes).flatMap(attribute => {
     if(attribute.name !== "class") return [[attribute.name, attribute.value] as const]
@@ -411,6 +461,12 @@ export function normalizeEditingContent(root: Element) {
   let current: ChildNode | null = root.firstChild
   while(current) {
     const next: ChildNode | null = current.nextSibling
+    // Range deletion can leave an empty separator between adjacent marks.
+    // Remove it before testing the surviving siblings for equivalence.
+    if(next instanceof Text && !next.length) {
+      next.remove()
+      continue
+    }
     if(current instanceof Text) {
       if(next instanceof Text) {
         current.appendData(next.data)

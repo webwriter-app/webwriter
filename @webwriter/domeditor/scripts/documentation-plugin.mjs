@@ -14,6 +14,7 @@ const guideIndex = "/docs/widgets/guides/index.md"
 const referenceIndex = "/docs/widgets/reference/index.md"
 const adapterReference = "/docs/widgets/reference/adapters.md"
 const litReference = "/docs/widgets/reference/lit.md"
+const referenceFragmentDirectory = "docs/widgets/reference/.shared"
 const sandboxPage = "/docs/widgets/sandbox.md"
 const keywordReference = "/docs/widgets/reference/keywords.md"
 const searchIndexPath = "/docs/search-index.json"
@@ -43,6 +44,8 @@ const libraries = [
 const adapterTitle = library => `C2. @webwriter/${library === "vanilla" ? "widget" : library}`
 const sourceExtensions = {react: "jsx", vue: "vue", angular: "ts", svelte: "svelte"}
 const sourcePattern = /\.(?:js|mjs|jsx|ts|tsx|vue|svelte)$/
+const libraryBlocks = /^<!-- library:([\w-]+)( optional)? -->\r?\n([\s\S]*?)^<!-- \/library -->(\r?\n|$)/gm
+const isReferenceFragment = (root, file) => /^[\w-]+\.md$/.test(relative(resolve(root, referenceFragmentDirectory), file))
 const exampleFallback = "The examples on this page currently use JS."
 const escapeHTML = value => String(value).replace(/[&<>"']/g, character => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -66,14 +69,13 @@ function renderGuideKeywords(path, href) {
 }
 
 function markdown(source, library = "lit") {
-  const blocks = /^<!-- library:([\w-]+)( optional)? -->\r?\n([\s\S]*?)^<!-- \/library -->$/gm
   // Optional blocks add instructions without declaring a full page variant.
-  const variants = [...source.matchAll(blocks)].flatMap(([, variant, optional]) => optional ? [] : [variant])
+  const variants = [...source.matchAll(libraryBlocks)].flatMap(([, variant, optional]) => optional ? [] : [variant])
   const selected = variants.includes(library) ? library : "vanilla"
   const result = source
     .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "")
-    .replace(blocks, (_match, variant, optional, content) => variant === (optional ? library : selected)
-      ? `\n\n<!-- library:${variant} -->\n\n${content}\n<!-- /library -->\n\n` : "")
+    .replace(libraryBlocks, (_match, variant, optional, content, ending) => variant === (optional ? library : selected)
+      ? `\n\n<!-- library:${variant} -->\n\n${content}\n<!-- /library -->\n\n${ending}` : ending)
   return variants.length && selected !== library
     ? result.replace(/^(# .+)$/m, `$1\n\n${exampleFallback}`)
     : result
@@ -114,9 +116,17 @@ async function embedExamples(source, {root, path, library, highlighter}) {
     const url = new URL(libraryURL(href, path, library), `http://docs.local${path}`)
     const file = resolve(root, `.${url.pathname}`)
     const withinExamples = relative(resolve(root, "docs/widgets/examples"), file)
-    if(url.origin !== "http://docs.local" || withinExamples.startsWith("..")
-      || isAbsolute(withinExamples) || !(kind === "include" ? /\.md$/ : sourcePattern).test(file)) throw new Error("Invalid documentation example")
+    const reference = kind === "include" && (path === adapterReference || path === litReference) && isReferenceFragment(root, file)
+    const example = !withinExamples.startsWith("..") && !isAbsolute(withinExamples)
+      && (kind === "include" ? /\.md$/ : sourcePattern).test(file)
+    if(url.origin !== "http://docs.local" || !reference && !example) throw new Error("Invalid documentation example")
     const content = await readFile(file, "utf8")
+    if(reference) {
+      // Reference fragments use links relative to the reference pages and retain
+      // ordinary Markdown fences for syntax highlighting and copy buttons.
+      const variant = path === litReference || library === "lit" ? "lit" : "vanilla"
+      return content.replace(libraryBlocks, (_match, name, _optional, text) => name === variant ? text : "").replace(/\r?\n$/, "")
+    }
     if(kind === "include") {
       // Included explanations keep links relative to their own example directory.
       return content.replace(/(\]\()([^\s)]+)(\))/g, (_match, start, href, end) => {
@@ -828,8 +838,10 @@ export function documentationPlugin() {
       const file = id.split("?")[0]
       if(/[?&](?:raw|url)(?:[=&]|$)/.test(id)) return
       if(file.endsWith(".vue") && /\/docs\/widgets\/examples\/(?:disco\/)?vue\//.test(file)) {
-        const {compileVue} = await import("../docs/widgets/examples/vue/compile.mjs")
-        return {code: compileVue(await readFile(file, "utf8"), file), map: null}
+        const [compiler, {compileVue}, source] = await Promise.all([
+          import("@vue/compiler-sfc"), import("../docs/widgets/examples/vue/compile.mjs"), readFile(file, "utf8"),
+        ])
+        return {code: compileVue(compiler, source, file), map: null}
       }
       if(file.endsWith(".ts") && /\/docs\/widgets\/examples\/(?:disco\/)?angular\//.test(file)) {
         const {transform} = await import("esbuild-wasm")
@@ -908,7 +920,7 @@ export function documentationPlugin() {
         }
         const file = resolve(root, `.${path}`)
         const withinDocs = relative(resolve(root, "docs"), file)
-        if(path.includes("\0") || inDocs && (withinDocs.startsWith("..") || isAbsolute(withinDocs))) {
+        if(path.includes("\0") || inDocs && (withinDocs.startsWith("..") || isAbsolute(withinDocs) || isReferenceFragment(root, file))) {
           response.writeHead(404).end("Documentation page not found")
           return
         }
@@ -963,6 +975,7 @@ export function documentationPlugin() {
       for(const [library, searchIndex] of searchIndexes) emit(searchIndexAsset(library), JSON.stringify(searchIndex))
       // Downloads retain their original source; executable previews are Vite HTML entries.
       for(const file of files.filter(file => !file.endsWith(".md")
+        && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)
         && !["docs/widgets/examples/preview.html", "docs/widgets/examples/hello.html"].includes(relative(root, file)))) {
         emit(relative(root, file), await readFile(file))
       }

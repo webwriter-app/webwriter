@@ -834,7 +834,7 @@ describe("specialized element toolbox", () => {
       .querySelector<ElementStyleEditor>("element-style-editor")!
     for(const name of ["text-align", "line-height"]) {
       const row = editor.shadowRoot!.querySelector(`[data-property="${name}"]`)!
-      expect(row.querySelector(".field-label .property-action")).not.toBeNull()
+      expect(row.querySelector(".field-label .property-action:not([hidden])")).not.toBeNull()
       expect(row.querySelector(".compact-controls .property-action")).toBeNull()
     }
     const changes = vi.fn()
@@ -844,8 +844,7 @@ describe("specialized element toolbox", () => {
     toolbox.elementStyle = {...styleState("p"), computed: {"text-align": "center", "line-height": "1.5"}}
     await toolbox.updateComplete
     await editor.updateComplete
-    expect(Array.from(editor.shadowRoot!.querySelectorAll<HTMLButtonElement>(".property-action"))
-      .every(button => button.style.visibility === "hidden")).toBe(true)
+    expect(editor.shadowRoot!.querySelector(".property-action:not([hidden])")).toBeNull()
   })
 
   it("keeps specialized controls inert during a history preview", async () => {

@@ -1,3 +1,7 @@
+import {isWithinBaseURL} from "./url-input.js"
+
+export {isWithinBaseURL} from "./url-input.js"
+
 /** `device` keeps the key in this browser's application-origin storage;
  * `memory` forgets it with the tab; `encrypted` needs a passphrase after reload. */
 export type AIKeyMode = "device" | "memory" | "encrypted"
@@ -91,17 +95,6 @@ const keyMode = (value: unknown): AIKeyMode => value === "device" || value === "
 export function aiEndpointOrigin(baseUrl: string) {
   try { return new URL(baseUrl).origin }
   catch { return "" }
-}
-
-/** Whether `url` lies below `baseUrl` (same origin, path within it): where a cloud service's
- * token may go (BackendClient.authorizedFetch) and where its managed providers must point. */
-export function isWithinBaseURL(url: string, baseUrl: string) {
-  try {
-    const target = new URL(url)
-    const base = new URL(`${baseUrl.replace(/\/+$/, "")}/`)
-    return target.origin === base.origin && `${target.pathname}/`.startsWith(base.pathname)
-  }
-  catch { return false }
 }
 
 /** Headers a provider needs beyond authentication for direct browser requests. */
@@ -241,12 +234,26 @@ const compareNumbers = (left: number[], right: number[]) => {
   return 0
 }
 
+/** Whether a provider-listed model is intended for conversational document editing. */
+export const isAIChatModel = (model: string) => !specialisedModel.test(model.toLowerCase())
+
+/** Sort compatible models with stable releases first, then by newest version/date. */
+export function sortAIChatModels(models: readonly string[]) {
+  return models.filter(isAIChatModel).sort((left, right) => {
+    const leftId = left.toLowerCase(), rightId = right.toLowerCase()
+    return Number(unstableModel.test(leftId)) - Number(unstableModel.test(rightId))
+      || compareNumbers(modelVersion(rightId), modelVersion(leftId))
+      || modelDate(right) - modelDate(left)
+      || left.localeCompare(right)
+  })
+}
+
 /** Pick a sensible everyday model from a provider's list: its main chat family,
  * a stable release in the balanced tier (Sonnet, Flash, Medium) rather than the
  * premium or smallest tier, a "-latest" alias where offered, then the newest version. */
 export function recommendAIModel(models: readonly string[]) {
   if(models.includes("openrouter/auto")) return "openrouter/auto"
-  const candidates = models.filter(model => !specialisedModel.test(model.toLowerCase()))
+  const candidates = models.filter(isAIChatModel)
   if(!candidates.length) return models[0] ?? ""
   const families = new Map<string, number>()
   for(const model of candidates) families.set(modelFamily(model.toLowerCase()), (families.get(modelFamily(model.toLowerCase())) ?? 0) + 1)

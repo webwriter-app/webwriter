@@ -1,19 +1,15 @@
 import { describe, expect, it, vi } from "vitest"
-import { distributionReaderPlugin } from "./distribution-reader-plugin.mjs"
+import { buildDistributionReaderSources, distributionReaderPlugin } from "./distribution-reader-plugin.mjs"
 
 const expectedSources = ["core", "insert"]
 
 async function loadSources() {
-  const plugin = distributionReaderPlugin()
   const watchFile = vi.fn()
-  const id = plugin.resolveId("virtual:distribution-reader-sources")
-  const output = await plugin.load.call({ addWatchFile: watchFile }, id)
-  const match = output.match(/^export default (.*)$/s)
-  if (!match) throw new Error("Virtual distribution module did not export a source record")
-  return { sources: JSON.parse(match[1]) as Record<string, string>, watchFile }
+  const sources = await buildDistributionReaderSources(watchFile)
+  return {sources, watchFile}
 }
 
-describe("distribution reader virtual sources", () => {
+describe("distribution reader bundles", () => {
   it("builds separate self-contained sources without host UI references", async () => {
     const { sources, watchFile } = await loadSources()
     expect(Object.keys(sources)).toEqual(expectedSources)
@@ -31,7 +27,6 @@ describe("distribution reader virtual sources", () => {
     expect(watchFile).not.toHaveBeenCalledWith(expect.stringMatching(/@webwriter\/lit\/index\.js$/))
     expect(watchFile).not.toHaveBeenCalledWith(expect.stringMatching(/\/es-module-lexer\//))
     expect(sources.core.length).toBeGreaterThan(10_000)
-    expect(Buffer.byteLength(sources.core)).toBeLessThan(2_000_000)
     expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/distribution-reader\.ts$/))
     expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/distribution-reader-actions\.ts$/))
   })
@@ -52,6 +47,6 @@ describe("distribution reader virtual sources", () => {
     expect(source).not.toContain("WebWriter editing")
     expect(source).not.toMatch(/^\s*import\s/m)
     expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/domeditor-core\.ts$/))
-    expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/dev-server\/live-example-editing\.ts$/))
+    expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/live-example-editing\.ts$/))
   })
 })

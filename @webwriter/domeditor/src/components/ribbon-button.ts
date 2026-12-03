@@ -4,13 +4,15 @@ import {LitElement, css, html, nothing, unsafeCSS, type TemplateResult} from "li
 import {keyed} from "lit/directives/keyed.js"
 import { ribbonIcon } from "../ribbon-icons"
 import {createAnchorPositioner} from "../anchor-positioning.js"
-import {popupAnchorCSS} from "./popup-position"
+import {popupAnchorCSS, popupJoinGeometry} from "./popup-position"
 import type {PackageKeywordPresentation} from "../package-keywords"
 import packageKeywordStyles from "../package-keywords.css?raw"
 import {disposePackagePreview, loadPackagePreview, type PackagePreview} from "../package-preview"
 import "./qr-code"
 import {isWidgetConversionAction, type RibbonMenu, type RibbonMenuButton, type RibbonMenuGroup} from "./ribbon-menu"
-import {ribbonElementInsertionAction, ribbonElementTag, ribbonInsertionAction, startElementDrag, startRibbonInsertionDrag} from "./insertion-menu"
+import {isRibbonInsertionDragAction, ribbonElementTag, ribbonInsertionAction, startInsertionDrag} from "../insertion"
+import {InsertionHover, showsInsertionHover, type InsertionHoverSource} from "./insertion-hover"
+import {SiteLanguageController, t} from "../site-language"
 
 export type RibbonButtonDetails = {
   heading: string
@@ -28,8 +30,10 @@ const detailsPreviewCaches = new WeakMap<Document, Map<string, LoadedDetailsPrev
 
 /** A compact action used inside a ribbon group. */
 export class RibbonButton extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     label: {type: String},
+    literalLabel: {type: Boolean, attribute: false},
     action: {type: String},
     dragAction: {attribute: false},
     dragHTML: {attribute: false},
@@ -1166,6 +1170,7 @@ export class RibbonButton extends LitElement {
   `]
 
   label = "Placeholder"
+  literalLabel = false
   action = ""
   dragAction: string | undefined
   dragHTML: string | undefined
@@ -1216,9 +1221,7 @@ export class RibbonButton extends LitElement {
   private detailsPreviewAbort?: AbortController
   private anchors = createAnchorPositioner(this.ownerDocument)
   private submenuTrigger: HTMLButtonElement | null = null
-  private insertionHoverPointer = false
-  private insertionHoverFocus = false
-  private insertionHoverActive = false
+  private readonly insertionHover = new InsertionHover(this)
 
   private showPopoverElement(element: HTMLElement | null) {
     if(typeof element?.showPopover !== "function") return
@@ -1280,7 +1283,7 @@ export class RibbonButton extends LitElement {
   }
 
   disconnectedCallback() {
-    this.clearInsertionHover()
+    this.insertionHover.clear(this)
     document.removeEventListener("pointerdown", this.handleDocumentPointerDown)
     document.removeEventListener("keydown", this.handleDocumentKeydown)
     this.closeSubmenuPopover()
@@ -1292,7 +1295,7 @@ export class RibbonButton extends LitElement {
   }
 
   protected updated(changedProperties: Map<PropertyKey, unknown>) {
-    if(changedProperties.has("disabled") && this.disabled || changedProperties.has("insertionDisabled") && this.insertionDisabled) this.clearInsertionHover()
+    if(changedProperties.has("disabled") && this.disabled || changedProperties.has("insertionDisabled") && this.insertionDisabled) this.insertionHover.clear(this)
     if(changedProperties.has("disabled") && this.disabled && this.submenuOpen) {
       this.closeSubmenuPopover()
     }
@@ -1361,30 +1364,13 @@ export class RibbonButton extends LitElement {
     }))
   }
 
-  private dispatchInsertionHover(hovered: boolean, source: "pointer" | "focus") {
-    if(source === "pointer") this.insertionHoverPointer = hovered
-    else this.insertionHoverFocus = hovered
+  private dispatchInsertionHover(hovered: boolean, source: InsertionHoverSource) {
     const action = this.action || this.label
-    const insertable = !isWidgetConversionAction(action) && !action.startsWith("insert-math:") && !action.startsWith("list-style:") && action !== "element:math"
-      && ((this.variant === "insertion" && Boolean(ribbonElementTag(this.label, action)))
-        || ribbonInsertionAction(action) || ribbonElementInsertionAction(action))
-    const active = insertable && !this.disabled && !this.insertionDisabled && (this.insertionHoverPointer || this.insertionHoverFocus)
-    if(active === this.insertionHoverActive) return
-    this.insertionHoverActive = active
-    const tag = active ? ribbonElementTag(this.label, action) : null
-    this.dispatchEvent(new CustomEvent<{hovered: boolean, tag?: string}>("insertion-hover-change", {
-      detail: {hovered: active, ...(tag ? {tag} : {})}, bubbles: true, composed: true,
-    }))
-  }
-
-  private clearInsertionHover() {
-    this.insertionHoverPointer = false
-    this.insertionHoverFocus = false
-    if(!this.insertionHoverActive) return
-    this.insertionHoverActive = false
-    this.dispatchEvent(new CustomEvent<{hovered: boolean}>("insertion-hover-change", {
-      detail: {hovered: false}, bubbles: true, composed: true,
-    }))
+    const tag = ribbonElementTag(this.label, action)
+    const eligible = !isWidgetConversionAction(action) && showsInsertionHover(action)
+      && ((this.variant === "insertion" && Boolean(tag)) || isRibbonInsertionDragAction(action))
+      && !this.disabled && !this.insertionDisabled
+    this.insertionHover.update(this, source, hovered, eligible, tag)
   }
 
   private handleClick(event: Event) {
@@ -1430,24 +1416,17 @@ export class RibbonButton extends LitElement {
         this.anchors.bind(submenu, row, popupAnchorCSS(-1) + `min-width:min(anchor-size(width),calc(100vw - 16px));${galleryHeight}`)
         this.anchors.refresh()
         // Border joins describe the native placement; they do not position it.
-        const button = row.getBoundingClientRect(), menu = submenu.getBoundingClientRect()
-        const left = menu.left, top = menu.top
-        const opensBelow = Math.abs(menu.top - button.bottom + 1) < .5
+        const join = popupJoinGeometry(row.getBoundingClientRect(), submenu.getBoundingClientRect(), {edgeTolerance: 0})
         submenu.focusEditingLabel()
         if(this.variant === "element-conversion") {
           submenu.renderRoot.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll: true})
         }
-        if(opensBelow || top + menu.height === button.top + 1) {
-          const placement = opensBelow ? "below" : "above"
-          row.setAttribute("data-connected", placement)
-          submenu.setAttribute("data-connected", placement)
-          submenu.style.setProperty("--ribbon-menu-join-left", `${button.left - left + 1}px`)
-          submenu.style.setProperty("--ribbon-menu-join-width", `${button.width - 2}px`)
-          const joinsLeft = left === button.left
-          const joinsRight = left + menu.width === button.right
-          submenu.style.setProperty("--ribbon-menu-border-radius", opensBelow
-            ? `${joinsLeft ? "0" : "0.35rem"} ${joinsRight ? "0" : "0.35rem"} 0.35rem 0.35rem`
-            : `0.35rem 0.35rem ${joinsRight ? "0" : "0.35rem"} ${joinsLeft ? "0" : "0.35rem"}`)
+        if(join) {
+          row.setAttribute("data-connected", join.placement)
+          submenu.setAttribute("data-connected", join.placement)
+          submenu.style.setProperty("--ribbon-menu-join-left", `${join.left + 1}px`)
+          submenu.style.setProperty("--ribbon-menu-join-width", `${join.width}px`)
+          submenu.style.setProperty("--ribbon-menu-border-radius", join.borderRadius)
         }
     })
   }
@@ -1639,18 +1618,20 @@ export class RibbonButton extends LitElement {
     const hasDropdown = this.hasDropdown
     const showSubmenuTrigger = (hasDropdown || this.openDrawer) && (!this.dropdownOnClick || Boolean(this.iconAction))
     const action = this.action || this.label
+    const conversion = isWidgetConversionAction(action)
+    const rawLabel = this.literalLabel || ["package", "widget-action", "element-conversion"].includes(this.variant) || conversion
+    const label = rawLabel ? this.label : t(this.label)
     const hoverSubmenus = this.variant === "insertion" || this.variant === "package" || action === "Formula"
     const dragAction = this.dragAction ?? action
-    const conversion = isWidgetConversionAction(action)
     const dragTag = !conversion && (this.variant === "insertion" || dragAction === "Formula") ? ribbonElementTag(this.label, dragAction) : null
-    const dragPackageInsertion = this.variant === "package" && ribbonInsertionAction(dragAction)
+    const dragPackageInsertion = this.variant === "package" && ribbonInsertionAction(dragAction) ? dragAction : null
     const shapeGallery = this.submenu.some(item => typeof item !== "string" && item.category)
     const disabledTooltip = this.disabledTooltip
     const disabledTitle = this.disabled ? this.disabledTitle : ""
     const showDetailsPreview = this.detailsOpen && (this.detailsPreviewLoading || this.detailsPreview)
-    const title = this.variant === "element-conversion" ? `Conversion options for ${this.label}`
-      : action.startsWith("widget-conversion:") ? `Convert to ${this.label}`
-      : `${this.label}${this.selectionCount > 0 ? ` +${this.selectionCount}`: ""}${this.shortcut ? ` (${this.shortcut})`: ""}`
+    const title = this.variant === "element-conversion" ? t("Conversion options for {label}", {label})
+      : action.startsWith("widget-conversion:") ? t("Convert to {label}", {label})
+      : `${label}${this.selectionCount > 0 ? ` +${this.selectionCount}`: ""}${this.shortcut ? ` (${this.shortcut})`: ""}`
     return html`
       <div class=${`button-row${hasDropdown || this.openDrawer ? " has-submenu" : ""}${this.corner ? " has-corner" : ""}${this.iconAction ? " has-icon-action" : ""}`}
         @mouseenter=${this.scheduleDetailsShow} @mouseleave=${this.leaveDetails}>
@@ -1658,8 +1639,8 @@ export class RibbonButton extends LitElement {
           <button
             class="icon-action-trigger"
             type="button"
-            aria-label=${this.iconActionLabel || this.iconAction}
-            title=${this.iconActionLabel || this.iconAction}
+            aria-label=${this.iconActionLabel ? t(this.iconActionLabel) : this.iconAction}
+            title=${this.iconActionLabel ? t(this.iconActionLabel) : this.iconAction}
             ?disabled=${this.disabled}
             @mouseenter=${() => this.dispatchIconHover(true)}
             @mouseleave=${() => this.dispatchIconHover(false)}
@@ -1673,7 +1654,7 @@ export class RibbonButton extends LitElement {
           ?data-conversion=${conversion}
           type="button"
           draggable=${String(Boolean(dragTag || dragPackageInsertion) && !this.disabled && !this.insertionDisabled)}
-          aria-label=${conversion ? title : this.label}
+          aria-label=${conversion ? title : label}
           aria-disabled=${disabledTooltip || disabledTitle ? "true" : nothing}
           aria-describedby=${disabledTooltip ? "disabled-reason" : nothing}
           aria-description=${disabledTitle || nothing}
@@ -1691,15 +1672,14 @@ export class RibbonButton extends LitElement {
           @click=${this.handleClick}
           @dragstart=${(event: DragEvent) => {
             if(this.disabled || this.insertionDisabled) { event.preventDefault(); return }
-            this.clearInsertionHover()
+            this.insertionHover.clear(this)
             const icon = (event.currentTarget as HTMLElement).querySelector(".button-icon")
-            if(dragTag) startElementDrag(event, dragTag, icon)
-            else if(dragPackageInsertion) startRibbonInsertionDrag(event, dragAction, icon, this.dragHTML)
+            startInsertionDrag(event, dragTag, dragPackageInsertion, icon, this.dragHTML)
           }}
         >
           ${this.iconAction ? nothing : this.renderIcon()}
           <span class="button-label">
-            <span class="button-label-text">${this.label}</span>
+            <span class="button-label-text" dir="auto">${label}</span>
             ${this.selectionCount > 0 ? html`<small class="selection-count">+${this.selectionCount}</small>`: ""}
           </span>
           ${this.variant === "element-conversion" ? html`<span class="submenu-chevron" aria-hidden="true"></span>` : nothing}
@@ -1715,8 +1695,8 @@ export class RibbonButton extends LitElement {
           <button
             class="submenu-toggle corner-trigger"
             type="button"
-            aria-label=${this.cornerLabel || `Manage ${this.label}`}
-            title=${this.cornerLabel || `Manage ${this.label}`}
+            aria-label=${this.cornerLabel || t("Manage {label}", {label})}
+            title=${this.cornerLabel || t("Manage {label}", {label})}
             ?disabled=${this.disabled}
             @click=${this.handleCornerClick}
           >
@@ -1727,8 +1707,8 @@ export class RibbonButton extends LitElement {
           <button
             class="submenu-toggle submenu-trigger"
             type="button"
-            aria-label=${`Show more ${this.label} options`}
-            title=${`Show more ${this.label} options`}
+            aria-label=${t("Show more {label} options", {label})}
+            title=${t("Show more {label} options", {label})}
             aria-haspopup=${this.openDrawer ? nothing : this.dropdown !== null ? "dialog" : "menu"}
             aria-expanded=${this.openDrawer ? nothing : this.submenuOpen}
             ?disabled=${this.disabled}
@@ -1751,10 +1731,10 @@ export class RibbonButton extends LitElement {
         <ribbon-menu
           variant="button"
           popover="manual"
-          .groups=${this.dropdown === null && (!shapeGallery || this.submenuOpen) ? this.submenuGroups ?? [{label: `${this.label} options`, buttons: this.submenu}] : []}
+          .groups=${this.dropdown === null && (!shapeGallery || this.submenuOpen) ? this.submenuGroups ?? [{label: t("{label} options", {label}), buttons: this.submenu}] : []}
           .customContent=${this.dropdown !== null}
           .hoverSubmenus=${hoverSubmenus}
-          .label=${`${this.label} options`}
+          .label=${t("{label} options", {label})}
           ?no-scroll=${this.dropdownNoScroll}
           ?compact-content=${this.dropdownCompact}
           ?hidden=${!this.submenuOpen}
@@ -1789,7 +1769,7 @@ export class RibbonButton extends LitElement {
                   <h3>${this.details.heading}</h3>
                   ${this.details.subheading ? html`<div class="details-subheading">${this.details.subheading}</div>` : ""}
                   ${this.details.authors?.length ? html`
-                    <div class="details-authors" title=${this.details.authors.join(", ")}>By ${this.details.authors.join(", ")}</div>
+                    <div class="details-authors" title=${this.details.authors.join(", ")}>${t("By")} ${this.details.authors.join(", ")}</div>
                   ` : ""}
                 </div>
               </div>

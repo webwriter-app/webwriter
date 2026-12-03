@@ -7,6 +7,7 @@ import { ribbonIcon } from "../ribbon-icons"
 import type { SelectionGap, SelectionPathItem, SelectionPathSection } from "../editor-bridge"
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import {popupAnchorCSS} from "./popup-position"
+import {t, SiteLanguageController} from "../site-language"
 
 export type DocumentTreeItem = SelectionPathItem & {
   children: DocumentTreeItem[]
@@ -22,6 +23,11 @@ type BreadcrumbEntry = {
   item: SelectionPathItem
   state: "visible" | "entering"
   fillDocument?: boolean
+}
+
+function selectionItemName(item: SelectionPathItem) {
+  if(item.literalName) return item.name
+  return item.numberedName ? t(item.numberedName.source, {number: item.numberedName.number}) : t(item.name)
 }
 
 type TreeIndex = {items: Map<string, DocumentTreeItem>, sections: Map<string, SelectionPathSection>}
@@ -53,6 +59,7 @@ function treeIndex(tree: DocumentTreeItem) {
 
 /** A compact, clickable path for the element containing the current selection. */
 export class DomEditorBreadcrumb extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     path: {attribute: false},
     fillElement: {attribute: false},
@@ -451,6 +458,9 @@ export class DomEditorBreadcrumb extends LitElement {
         && entry.state === other.state
         && entry.fillDocument === other.fillDocument
         && entry.item.name === other.item.name
+        && entry.item.literalName === other.item.literalName
+        && entry.item.numberedName?.source === other.item.numberedName?.source
+        && entry.item.numberedName?.number === other.item.numberedName?.number
         && entry.item.targetId === other.item.targetId
         && entry.item.targetSelected === other.item.targetSelected
         && entry.item.icon === other.item.icon
@@ -732,7 +742,8 @@ export class DomEditorBreadcrumb extends LitElement {
 
   private outlineButtons(items: DocumentTreeItem[]): RibbonMenuButton[] {
     return items.map(item => ({
-      label: item.name,
+      label: selectionItemName(item),
+      literalLabel: true,
       action: `outline:${item.path.join(",")}`,
       icon: item.icon ?? item.name,
       iconUrl: item.iconUrl,
@@ -775,7 +786,8 @@ export class DomEditorBreadcrumb extends LitElement {
 
   private renderTreeToggle(item: SelectionPathItem, fillDocument = false) {
     const isSameTree = this.treeOpen && this.pathsEqual(this.treeRootPath, item.path)
-    const label = isSameTree ? `Close ${item.name} tree` : `Show ${item.name} tree`
+    const name = selectionItemName(item)
+    const label = isSameTree ? t("Close {name} tree", {name}) : t("Show {name} tree", {name})
     return html`
       <button
         class="separator-trigger"
@@ -827,12 +839,13 @@ export class DomEditorBreadcrumb extends LitElement {
     const balloon = position === "relative" ? "BalloonFilled"
       : position === "absolute" || position === "fixed" || pinnedFloat ? "Balloon" : null
     if(!anchor && !balloon && !float) return ""
-    const balloonLabel = pinnedFloat ? "Pinned float" : `${position} positioning`
+    const balloonLabel = pinnedFloat ? t("Pinned float") : position === "relative" ? t("relative positioning")
+      : position === "absolute" ? t("absolute positioning") : t("fixed positioning")
     const balloonIcon = balloon ? html`<span class=${`position-icon position-balloon${pinnedFloat ? " position-balloon-pinned" : ""}`} role="img" aria-label=${balloonLabel} title=${balloonLabel}>${ribbonIcon(balloon)}</span>` : ""
-    const floatLabel = float === "far-left" ? "Left float" : "Right float"
+    const floatLabel = float === "far-left" ? t("Left float") : t("Right float")
     const floatIcon = float ? html`<span class="position-icon position-float" role="img" aria-label=${floatLabel} title=${floatLabel}>${ribbonIcon(float === "far-left" ? "Float left" : "Float right")}</span>` : ""
     return html`<sup class="position-icons">
-      ${anchor ? html`<span class="position-icon position-anchor" role="img" aria-label="Positioning anchor" title="Positioning anchor">${ribbonIcon("Anchor")}</span>` : ""}
+      ${anchor ? html`<span class="position-icon position-anchor" role="img" aria-label=${t("Positioning anchor")} title=${t("Positioning anchor")}>${ribbonIcon("Anchor")}</span>` : ""}
       ${pinnedFloat ? [floatIcon, balloonIcon] : [balloonIcon, floatIcon]}
       ${(float === "far-left" && current.floatForcedRight) || (float === "far-right" && current.floatRightInFlow)
         ? html`<float-info placement="right" .side=${float === "far-right" ? "right" : "left"}></float-info>` : ""}
@@ -862,19 +875,19 @@ export class DomEditorBreadcrumb extends LitElement {
   private renderSections(item: SelectionPathItem) {
     if(!item.sections?.length) return ""
     return html`
-      <span class="item-sections" aria-label="Quotes and figures">
+      <span class="item-sections" aria-label=${t("Quotes and figures")}>
         ${item.sections.map(section => html`
           <button
             class=${`section-item${this.isSectionSelected(section) ? " section-selected" : ""}`}
             type="button"
             data-section-path=${section.path.join(",")}
-            title=${`Select ${section.name} section`}
-            aria-label=${`Select ${section.name} section`}
+            title=${t("Select {name} section", {name: t(section.name)})}
+            aria-label=${t("Select {name} section", {name: t(section.name)})}
             aria-pressed=${this.isSectionSelected(section)}
             @mouseenter=${() => this.dispatchSectionHover(section)}
             @mouseleave=${() => this.dispatchSectionHover(null)}
             @click=${(event: MouseEvent) => this.selectSection(section, event.detail === 2)}
-          >${section.name}${this.renderPositionIcons(section)}</button>
+          >${t(section.name)}${this.renderPositionIcons(section)}</button>
         `)}
       </span>
     `
@@ -917,7 +930,8 @@ export class DomEditorBreadcrumb extends LitElement {
 
     const {item} = entry
     const itemClass = `item${this.isCollapsedBreadcrumbItem(entry) ? " icon-only" : ""}${this.isNodeSelected(item) ? " node-selected" : ""}${this.isCaptured(item.path) ? " capture-selected" : ""}`
-    const label = `Select ${item.name}`
+    const name = selectionItemName(item)
+    const label = t("Select {name}", {name})
     const targetId = this.isSelected(item) ? item.targetId : undefined
     return html`
       <li class=${`breadcrumb-entry ${transitionClass}${fillClass}`}>
@@ -941,8 +955,8 @@ export class DomEditorBreadcrumb extends LitElement {
           }}
         >
           ${this.renderItemIcon(item)}
-          <span class="item-label">${item.name}</span>
-          ${item.imageMap ? html`<span class="image-hotspot-indicator" role="img" aria-label="Interactive image hotspots" title="Interactive image hotspots">${ribbonIcon("Image hotspot")}</span>` : ""}
+          <span class="item-label">${name}</span>
+          ${item.imageMap ? html`<span class="image-hotspot-indicator" role="img" aria-label=${t("Interactive image hotspots")} title=${t("Interactive image hotspots")}>${ribbonIcon("Image hotspot")}</span>` : ""}
           ${this.renderPositionIcons(item)}
         </button>
         ${this.renderSections(item)}
@@ -961,12 +975,12 @@ export class DomEditorBreadcrumb extends LitElement {
   render() {
     const root = this.treeItemAtPath(this.treeRootPath) ?? this.tree
     return html`
-      <nav aria-label="Current selection path" @pointerdown=${this.handlePointerDown}>
+      <nav aria-label=${t("Current selection path")} @pointerdown=${this.handlePointerDown}>
         ${this.renderBreadcrumbList()}
       </nav>
       ${this.treeOpen && root ? html`
         <ribbon-menu id="document-tree" variant="button" popover="auto" label="Document outline"
-          .groups=${[{label: root.name, buttons: this.outlineButtons(root.children)}]}
+          .groups=${[{label: selectionItemName(root), literalLabel: true, buttons: this.outlineButtons(root.children)}]}
           @pointerdown=${this.handlePointerDown}
           @ribbon-button-click=${this.handleOutlineSelect}
           @mouseover=${this.handleOutlineHover}

@@ -115,9 +115,9 @@ const accessibilityIssues = () => editor.features.proofreading.state().issues.fi
 
 describe("proofreading prose extraction", () => {
   it("joins inline text without merging block, line break or atomic boundaries", () => {
-    content('<section>Loose <b>prose</b><p>One<br>Two <em>words</em></p><unknown-widget>Private</unknown-widget>After<!--keep--><aside>Aside</aside></section>')
+    content('<blockquote>Loose <b>prose</b><p>One<br>Two <em>words</em></p><unknown-widget>Private</unknown-widget>After<!--keep--><p>Last</p></blockquote>')
     expect(proofreadingRuns(document.body, editor.schema).map(run => run.text)).toEqual([
-      "Loose prose", "One", "Two words", "After", "Aside",
+      "Loose prose", "One", "Two words", "After", "Last",
     ])
   })
 
@@ -224,7 +224,7 @@ describe("proofreading feature", () => {
   it("rechecks identical prose after its text nodes or inherited language are replaced", async () => {
     const batch = vi.fn(async (runs: {text: string, language: string}[]) => runs.map(() => [] as ProofreadingIssue[]))
     vi.mocked(createProofreader).mockResolvedValue({check, checkBatch: batch, dispose})
-    content('<section><p>English prose.</p></section>')
+    content('<blockquote><p>English prose.</p></blockquote>')
     await start()
     batch.mockClear()
     const paragraph = document.querySelector("p")!
@@ -232,11 +232,11 @@ describe("proofreading feature", () => {
     await editor.features.proofreading.checkNow(true)
     expect(batch.mock.calls[0][0]).toEqual([expect.objectContaining({text: "English prose.", language: "en-US"})])
     batch.mockClear()
-    document.querySelector("section")!.setAttribute("lang", "en-GB")
+    document.querySelector("blockquote")!.setAttribute("lang", "en-GB")
     await editor.features.proofreading.checkNow(true)
     expect(batch.mock.calls[0][0]).toEqual([expect.objectContaining({text: "English prose.", language: "en-GB"})])
     batch.mockClear()
-    document.querySelector("section")!.setAttribute("hidden", "")
+    document.querySelector("blockquote")!.setAttribute("hidden", "")
     await editor.features.proofreading.checkNow(true)
     expect(batch).not.toHaveBeenCalled()
   })
@@ -1095,7 +1095,7 @@ describe("proofreading feature", () => {
   })
 
   it("keeps all cards until replacement results are ready while removing stale underlines", async () => {
-    content('<p>teh first.</p><aside><p>te<!--keep--><em>h</em> second.</p></aside>')
+    content('<p>teh first.</p><blockquote><p>te<!--keep--><em>h</em> second.</p></blockquote>')
     check.mockImplementation(async text => text.startsWith("teh") ? [spelling()] : [])
     const [changed, unchanged] = await start()
     const painted = highlights.get("webwriter-spelling") as Set<Range>
@@ -1116,7 +1116,7 @@ describe("proofreading feature", () => {
     expect(editor.features.proofreading.state().issues).toEqual([unchanged])
     expect([...painted][0]).toBe(range)
     expect(editor.features.proofreading.applySuggestion(unchanged.id, 0)).toBe(true)
-    expect(document.querySelector("aside p")!.textContent).toBe("the second.")
+    expect(document.querySelector("blockquote p")!.textContent).toBe("the second.")
     expect(document.body.innerHTML).toContain("<!--keep-->")
   })
 

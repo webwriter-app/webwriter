@@ -9,7 +9,7 @@ import {bunnyFontStylesheet} from "./fonts"
 import {fontCSSDataURL, embeddedFontRules} from "./local-fonts"
 import type {WebWriterPackage} from "./packages"
 import {writeDistributionConfig} from "./distribution-dom"
-import type {DistributionConfig} from "./distribution.js"
+import {emptyDistributionConfig, type DistributionConfig} from "./distribution.js"
 
 vi.mock("./offline-module-bundler", () => ({bundleOfflineModules: vi.fn()}))
 
@@ -36,6 +36,18 @@ afterEach(() => {
 })
 
 describe("offline HTML resources", () => {
+  it("embeds the permission reader and its insert action from the local build", async () => {
+    document.body.innerHTML = "<p>Editable text</p>"
+    writeDistributionConfig(document.body, {...emptyDistributionConfig(), permissions: ["edit", "insert"]})
+    const fetch = mockResources({})
+    const exported = await exportDocument()
+    const reader = exported.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
+    expect(reader.hasAttribute("src")).toBe(false)
+    expect(reader.hasAttribute("data-webwriter-insert-src")).toBe(false)
+    expect(reader.textContent?.includes("var distributionAction=")).toBe(true)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it("preserves embedded local fonts online, offline and when reopening without the source file", async () => {
     const href = fontCSSDataURL('@font-face {font-family: "Local Font"; font-weight: 400; src: url("data:font/woff2;base64,AQID");}')
     document.head.insertAdjacentHTML("beforeend", `<link rel="stylesheet" href="${href}">`)

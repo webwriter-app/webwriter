@@ -62,6 +62,7 @@ for(const [alias, name] of Object.entries(aliases)) {
 }
 
 export function exactMathCompletion(text: string) { return dictionary.find(entry => entry.name === text) }
+export const mathCompletionCopy = [...new Set(dictionary.map(entry => entry.label))]
 export function continuesMathCompletion(text: string) { return dictionary.some(entry => entry.name.toLowerCase().startsWith(text.toLowerCase())) }
 export function mathCompletions(text: string, command = false): MathCompletion[] {
   if(!text) return []

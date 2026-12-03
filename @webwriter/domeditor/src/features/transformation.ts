@@ -1,3 +1,4 @@
+import {localizeControl, t} from "../site-language"
 import {clearPresentationState, hasPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import { DocumentListenerMap, EditorFeature } from "."
 import { $, closestAlignment, fixedClientX, clearInlinePlacement, editingFlowRoot, figureSelectionTarget, findContainingBlock, findScrollingAncestor, findStackingContainer, flowSibling, getDescendantsInStackingOrder, isElement, modifierKeyDown, removeEditorMarker, renderedParentElement, roundByDPR, roundTo, setPart } from "../utility"
@@ -5,7 +6,7 @@ import {getDocumentRoot, isDocumentRoot} from "../document-template"
 import {SVG_NAMESPACE, standaloneGraphicShape} from "../graphic"
 import {boardLayoutRole, documentLayoutMode, isSlide, slideLayoutRole} from "../document-layout"
 import {alignmentFromStyles, floatSideFromStyles, type FloatSide} from "../element-styles"
-import {isWebsiteType, mediaCropInsets} from "../media"
+import {isEmptyMedia, isWebsiteType, mediaContainerForNode, mediaCropInsets} from "../media"
 import {captionIconSource} from "../caption-icon"
 import {mathRoot} from "../math"
 import {captionedFigureContent} from "../figure-layout.js"
@@ -48,6 +49,7 @@ type Gesture = {
   mode: Mode
   handle: HTMLElement
   pointerId?: number
+  viewOrigin?: {x: number, y: number}
   x: number
   y: number
   rect: DOMRect
@@ -187,7 +189,7 @@ export class TransformationFeature extends EditorFeature {
   }
 
   /** Board context controls share document affordances and resize gestures. */
-  createFlowOverlay(prefix: string, role: "card" | "column") {
+  createFlowOverlay(prefix: string, role: "card" | "column" | "group") {
     const overlay = document.createElement("div")
     overlay.id = prefix
     overlay.setAttribute("part", "transform-overlay transform-overlay-board")
@@ -199,12 +201,16 @@ export class TransformationFeature extends EditorFeature {
       setPart(edge, "transform-overlay-edge-move", true)
       return edge
     })
-    const scaler = this.#createScaler(role === "card" ? "down-down" : "right-right", false, prefix)
-    setPart(scaler, `transform-overlay-board-resize-${role}`, true)
-    overlay.append(...edges, scaler,
+    overlay.append(...edges)
+    if(role !== "group") {
+      const scaler = this.#createScaler(role === "card" ? "down-down" : "right-right", false, prefix) as HTMLButtonElement
+      setPart(scaler, `transform-overlay-board-resize-${role}`, true)
+      scaler.type = "button"
+      overlay.append(scaler)
+    }
+    overlay.append(
       this.#createControl("mover", "Move", "move", prefix), this.#createControl("delete", "Delete", undefined, prefix))
     overlay.querySelectorAll("button").forEach(button => setPart(button, "transform-overlay-board-control", true))
-    overlay.querySelector<HTMLButtonElement>("[data-transform-mode=scale]")!.type = "button"
     return overlay
   }
 
@@ -543,6 +549,17 @@ export class TransformationFeature extends EditorFeature {
       || this.editor.features.slides.active && isSlide(target.parentElement)
   }
 
+  #freeformImageTarget(origin: EventTarget | undefined) {
+    if(!(origin instanceof HTMLImageElement)) return null
+    const root = this.editor.features.canvas.editingRoot
+    if(!root) return null
+    const media = mediaContainerForNode(origin)
+    if(!media || isEmptyMedia(media)) return null
+    const target = this.#resizeTarget(media)
+    return target.parentElement === root && this.#canTransform(target)
+      && this.editor.features.media.transformMediaFor(target) === origin ? target : null
+  }
+
   #isGroupItem(element: Element) {
     return element.isConnected && this.#isFreeformItem(element) && !isCanvasStartingView(element)
       && !slideLayoutRole(element) && !element.matches("style,script,link,meta,template")
@@ -860,7 +877,7 @@ export class TransformationFeature extends EditorFeature {
     return [values[0], values[1] ?? values[0]]
   }
 
-  #size(element: TransformElement, matrices?: WeakMap<Element, DOMMatrix>, rect?: DOMRect) {
+  #size(element: Element, matrices?: WeakMap<Element, DOMMatrix>, rect?: DOMRect) {
     const style = getComputedStyle(element)
     const extra = (properties: string[]) => properties.reduce((sum, property) => sum + (parseFloat(style.getPropertyValue(property)) || 0), 0)
     const paddingWidth = style.boxSizing === "border-box" ? 0 : extra(["padding-left", "padding-right", "border-left-width", "border-right-width"])
@@ -896,7 +913,7 @@ export class TransformationFeature extends EditorFeature {
 
   /** Border-box geometry shared by transform, selection and hover overlays.
    * Matrices may be shared only within one synchronous batch of layout reads. */
-  boxGeometry(element: TransformElement, cropped = true, matrices = new WeakMap<Element, DOMMatrix>(), measuredRect?: DOMRect): BoxGeometry {
+  boxGeometry(element: Element, cropped = true, matrices = new WeakMap<Element, DOMMatrix>(), measuredRect?: DOMRect): BoxGeometry {
     if(this.#gesture?.mode === "rotate" && this.#gesture.target === element && this.editor.features.layout.hasFigureFlow(element)) {
       const content = captionedFigureContent(element)
       if(content && this.#canTransform(content)) return this.boxGeometry(content, cropped, matrices)
@@ -957,6 +974,17 @@ export class TransformationFeature extends EditorFeature {
     return {rect, width, height, matrix, styles, corners}
   }
 
+  /** Map the axes of a rotated border box to and from viewport coordinates. */
+  orientedBox(element: Element, matrices = new WeakMap<Element, DOMMatrix>()) {
+    const {a, b, c, d, is2D} = this.#matrix(element, matrices)
+    if(!is2D || Math.abs(a * d - b * c) < 1e-8 || b === 0 && c === 0 && a > 0 && d > 0) return null
+    if(getComputedStyle(element).display === "contents") return null
+    const box = this.boxGeometry(element, false, matrices)
+    const [origin] = box.corners
+    const toClient = new DOMMatrix([a, b, c, d, origin.x, origin.y])
+    return {...box, toClient, toLocal: toClient.inverse()}
+  }
+
   updateInfo(measuredRect?: DOMRect) {
     if(!this.#gesture && this.#targetSource && this.#resizeTarget(this.#targetSource) !== this.#target) {
       const source = this.#targetSource
@@ -966,6 +994,9 @@ export class TransformationFeature extends EditorFeature {
     }
     const target = this.target
     if(!target) { if(this.#target) this.clearTransform(); return }
+    const overlay = this.overlay
+    const canvasZoom = this.#group.length ? 1 : this.editor.features.canvas.zoom
+    overlay.style.zoom = canvasZoom === 1 ? "" : String(canvasZoom)
     if(this.#group.length) {
       this.#clearGroupContext()
       this.#anchors.release(this.overlay); this.#anchored = false
@@ -985,7 +1016,6 @@ export class TransformationFeature extends EditorFeature {
     this.#observeGeometry(members.length > 1 ? members : [target])
     const matrices = new WeakMap<Element, DOMMatrix>()
     const {rect, width, height, matrix, styles, corners} = this.boxGeometry(target, true, matrices, measuredRect)
-    const overlay = this.overlay
     // A custom element can paint an out-of-flow shadow child while its host
     // has no box. Its own controls own that geometry; do not draw at BODY@0.
     if(rect.width <= 0 || rect.height <= 0) {
@@ -1025,8 +1055,16 @@ export class TransformationFeature extends EditorFeature {
     }
     else {
       this.#anchors.release(overlay)
-      Object.assign(overlay.style, {...styles, left: fixedLeft})
-      this.editor.features.selection.positionTransformCaret(target, overlay.style, floats)
+      const placement = {...styles, left: fixedLeft}
+      // Rasterize the controls at the canvas zoom. The remaining matrix
+      // carries the item's own transform, and the caret uses viewport geometry.
+      Object.assign(overlay.style, canvasZoom === 1 ? placement : {
+        ...placement,
+        left: `${(parseFloat(fixedLeft) + width / 2) / canvasZoom - width / 2}px`,
+        top: `${(parseFloat(styles.top) + height / 2) / canvasZoom - height / 2}px`,
+        transform: `matrix(${matrix.a / canvasZoom}, ${matrix.b / canvasZoom}, ${matrix.c / canvasZoom}, ${matrix.d / canvasZoom}, 0, 0)`,
+      })
+      this.editor.features.selection.positionTransformCaret(target, placement, floats)
     }
     this.#narrow = rect.width < 120
     const centerY = rect.top + rect.height / 2
@@ -1376,7 +1414,8 @@ export class TransformationFeature extends EditorFeature {
       this.#groupContext = document.createElement("button")
       this.#groupContext.type = "button"
       this.#groupContext.setAttribute("part", "transform-overlay transform-overlay-group-context")
-      this.#groupContext.setAttribute("aria-label", "Select group")
+      const context = this.#groupContext
+      localizeControl(context, () => context.setAttribute("aria-label", t("Select group")))
       for(const direction of ["up", "right", "down", "left"]) {
         const edge = document.createElement("span")
         edge.setAttribute("part", `transform-overlay-edge transform-overlay-edge-${direction} transform-overlay-group-context-edge`)
@@ -1421,6 +1460,7 @@ export class TransformationFeature extends EditorFeature {
     const first = members[0]
     this.#gesture = {...first, mode, handle, pointerId: event instanceof PointerEvent ? event.pointerId : undefined,
       x: event.clientX, y: event.clientY, rect, width, height, cssWidth: width, cssHeight: height,
+      viewOrigin: mode === "rotate" ? undefined : this.#layoutView(first.target.parentElement!).origin,
       matrix, parentMatrix: this.#matrix(renderedParentElement(first.target)), rotate: angle,
       moved: false, captured: false, group: {members, center, angle, persistent}, endUndoGroup: this.editor.doc.beginUndoGroup()}
     this.editor.features.canvas.setMinimapRefreshPaused(true)
@@ -1435,7 +1475,8 @@ export class TransformationFeature extends EditorFeature {
 
   #dragGroup(event: MouseEvent) {
     const gesture = this.#gesture!, group = gesture.group!
-    const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y
+    const viewShift = gesture.mode === "scale" ? this.#layoutShift(gesture) : {x: 0, y: 0}
+    const dx = event.clientX - gesture.x - viewShift.x, dy = event.clientY - gesture.y - viewShift.y
     if(!gesture.moved && Math.hypot(dx, dy) < (gesture.mode === "move" ? 8 : 1)) return
     gesture.moved = true
     this.#resetWritten()
@@ -1500,7 +1541,8 @@ export class TransformationFeature extends EditorFeature {
     const offsets = group.members.flatMap(member => {
       const center = transform.transformPoint({x: member.rect.left + member.rect.width / 2, y: member.rect.top + member.rect.height / 2})
       const current = member.target.getBoundingClientRect()
-      const dx = center.x - current.left - current.width / 2, dy = center.y - current.top - current.height / 2
+      const dx = center.x + viewShift.x - current.left - current.width / 2
+      const dy = center.y + viewShift.y - current.top - current.height / 2
       if(Math.abs(dx) < .01 && Math.abs(dy) < .01) return []
       const delta = this.#vector(this.#matrix(renderedParentElement(member.target), matrices).inverse(), dx, dy)
       return [{member, delta, needsPosition: getComputedStyle(member.target).position === "static"}]
@@ -1515,9 +1557,9 @@ export class TransformationFeature extends EditorFeature {
     if(movement) {
       this.#showMovementOverlay(movement)
       this.updateInfo()
-      this.#schedulePan(event)
     }
     else this.#scheduleFrame()
+    if(gesture.mode === "move" || gesture.mode === "scale") this.#schedulePan(event)
   }
 
   #resizeDimension(styles: GestureStyles, property: "width" | "height", size: number, delta: number) {
@@ -1541,22 +1583,44 @@ export class TransformationFeature extends EditorFeature {
   }
 
   #schedulePan(event: MouseEvent) {
+    const {canvas, slides} = this.editor.features
+    const root = this.#gesture?.target.parentElement ?? null
+    if(!canvas.active && !(slides.active && isSlide(root))) return
     this.#panEvent = event
-    if(this.editor.features.canvas.active && this.#panFrame === null) {
-      this.#panFrame = requestAnimationFrame(() => {
-        this.#panFrame = null
-        const pointer = this.#panEvent
-        if(pointer && !this.#pendingPointer && this.#validGesture()
-          && this.editor.features.canvas.panAtEdge({x: pointer.clientX, y: pointer.clientY})) this.handleMoveDrag(pointer)
-      })
-    }
+    if(this.#panFrame !== null) return
+    this.#panFrame = requestAnimationFrame(() => {
+      this.#panFrame = null
+      const pointer = this.#panEvent
+      if(!pointer || this.#pendingPointer || !this.#validGesture()) return
+      const point = {x: pointer.clientX, y: pointer.clientY}
+      const panned = canvas.active ? canvas.panAtEdge(point)
+        : isSlide(root) && canvas.editingRoot === root && slides.panAtEdge(root, point)
+      if(!panned) return
+      this.#movementPeers = null
+      if(this.#gesture?.mode === "scale") this.handleScaleDrag(pointer)
+      else this.handleMoveDrag(pointer)
+    })
   }
 
-  #begin(event: MouseEvent, mode: Mode, handle: HTMLElement) {
-    const target = this.target
-    if(!(this.#group.length ? this.#group : target ? [target] : []).every(element => this.editor.allows(mode === "move" ? "move" : "style", element))) return false
+  #layoutView(root: HTMLElement) {
+    const {canvas, slides} = this.editor.features
+    const zoom = canvas.active ? canvas.zoom : slides.zoom
+    const world = canvas.active ? canvas.clientPoint(0, 0) : slides.clientPoint(root, 0, 0)
+    return {zoom, origin: {x: -world.x * zoom, y: -world.y * zoom}}
+  }
+
+  #layoutShift(gesture: Gesture) {
+    if(!gesture.viewOrigin || !this.#isFreeformItem(gesture.target) || !(gesture.parent instanceof HTMLElement)) return {x: 0, y: 0}
+    const {origin} = this.#layoutView(gesture.parent)
+    return {x: origin.x - gesture.viewOrigin.x, y: origin.y - gesture.viewOrigin.y}
+  }
+
+  #begin(event: MouseEvent, mode: Mode, handle: HTMLElement, singleTarget?: TransformElement) {
+    const target = singleTarget ?? this.target
+    const group = !singleTarget && this.#group.length
+    if(!(group ? this.#group : target ? [target] : []).every(element => this.editor.allows(mode === "move" ? "move" : "style", element))) return false
     if(!target || this.#gesture || this.editor.isEditingLocked || event.button !== 0 || mode === "scale" && handle.hidden) return false
-    if(this.#group.length) return this.#beginGroup(event, mode, handle)
+    if(group) return this.#beginGroup(event, mode, handle)
     if(mode === "crop" && !cropDirections.some(direction => direction === handle.dataset.cropDirection)) return false
     if(mode === "rotate" && (!this.#isFreeformItem(target) || getComputedStyle(target).position !== "absolute" || isCanvasStartingView(target))) return false
     const matrix = this.#matrix(target)
@@ -1588,6 +1652,7 @@ export class TransformationFeature extends EditorFeature {
     this.#gesture = {
       target, parent: target.parentElement, mode, handle,
       pointerId: event instanceof PointerEvent ? event.pointerId : undefined,
+      viewOrigin: (mode === "move" || mode === "scale") && this.#isFreeformItem(target) ? this.#layoutView(target.parentElement!).origin : undefined,
       x: event.clientX, y: event.clientY, rect: (rotationTarget ?? target).getBoundingClientRect(), ...this.#size(target),
       matrix, parentMatrix: this.#matrix(renderedParentElement(rotationTarget ?? target)), rotate: this.#angle(getComputedStyle(rotationTarget ?? target).getPropertyValue("rotate")),
       initial, written: new Map(), moved: false,
@@ -1886,10 +1951,7 @@ export class TransformationFeature extends EditorFeature {
   #snapMovement(event: MouseEvent, dx: number, dy: number, current?: DOMRect): MovementPreview {
     const gesture = this.#gesture!, root = gesture.target.parentElement!
     const canvas = this.editor.features.canvas
-    const slides = this.editor.features.slides
-    const zoom = canvas.active ? canvas.zoom : slides.zoom
-    const world = canvas.active ? canvas.clientPoint(0, 0) : slides.clientPoint(root, 0, 0)
-    const origin = {x: -world.x * zoom, y: -world.y * zoom}
+    const {zoom, origin} = this.#layoutView(root)
     const area = canvas.active ? new DOMRect(0, 0, window.innerWidth, window.innerHeight) : root.getBoundingClientRect()
     const selected = new Set(gesture.group?.members.map(member => member.target) ?? [gesture.target])
     // Keep peer geometry for a gesture; authored changes and viewport movement
@@ -1917,7 +1979,10 @@ export class TransformationFeature extends EditorFeature {
     const offset = {x: dx, y: dy}
     const guides: Partial<Record<"x" | "y", {value: number, kind: string}>> = {}
     for(const axis of ["x", "y"] as const) {
-      if(locked === axis) { offset[axis] = 0; continue }
+      if(locked === axis) {
+        offset[axis] = origin[axis] - (gesture.viewOrigin?.[axis] ?? origin[axis])
+        continue
+      }
       if(event.altKey) { offset[axis] = roundByDPR(offset[axis]); continue }
       const start = axis === "x" ? gesture.rect.left : gesture.rect.top
       const size = axis === "x" ? gesture.rect.width : gesture.rect.height
@@ -2003,7 +2068,10 @@ export class TransformationFeature extends EditorFeature {
     const image = !player && Boolean(gesture.image || target instanceof HTMLImageElement && !target.hasAttribute("is"))
     const direction = gesture.handle.dataset.resizeDirection ?? gesture.handle.id.replace("◆transform-overlay-scale-", "")
     if(text && !direction.includes("left") && !direction.includes("right")) return
-    const delta = this.#vector(gesture.matrix.inverse(), event.clientX - gesture.x, event.clientY - gesture.y)
+    // Panning moves the fixed edge in client coordinates while the handle
+    // stays under the pointer. Account for both when resizing.
+    const viewShift = this.#layoutShift(gesture)
+    const delta = this.#vector(gesture.matrix.inverse(), event.clientX - gesture.x - viewShift.x, event.clientY - gesture.y - viewShift.y)
     if(!gesture.moved && (text ? Math.abs(delta.x) : Math.hypot(delta.x, delta.y)) < 1) return
     gesture.moved = true
     const x = !axes.width ? 0 : direction.includes("left") ? -1 : direction.includes("right") ? 1 : 0
@@ -2177,13 +2245,14 @@ export class TransformationFeature extends EditorFeature {
     if(keepAnchor) {
       const shift = this.#vector(gesture.matrix, symmetric ? 0 : x * actualDW / 2, text ? actualDH / 2 : symmetric ? 0 : y * actualDH / 2)
       const box = rect ?? this.targetRect
-      if(this.#offsetBy(gesture.rect.left + gesture.rect.width / 2 + shift.x - (box.left + box.width / 2),
-        gesture.rect.top + gesture.rect.height / 2 + shift.y - (box.top + box.height / 2))) {
+      if(this.#offsetBy(gesture.rect.left + viewShift.x + gesture.rect.width / 2 + shift.x - (box.left + box.width / 2),
+        gesture.rect.top + viewShift.y + gesture.rect.height / 2 + shift.y - (box.top + box.height / 2))) {
         rect = undefined
         this.editor.features.layout.refreshFigureLayout(target)
       }
     }
     this.#scheduleFrame()
+    if(freeform) this.#schedulePan(event)
     return rect
   }
 
@@ -2407,8 +2476,14 @@ export class TransformationFeature extends EditorFeature {
       && $.selectedElement === target && !this.editor.features.selection.captureSelectedElement
     if(valid) {
       const clicked = gesture.group?.clickedMember
+      const clickedImage = !cancel && !gesture.moved && this.#freeformImageTarget(gesture.handle) === target
+        ? mediaContainerForNode(gesture.handle) : null
       if(!cancel && !gesture.moved && clicked) {
         this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(clicked))
+        this.editor.postSelectionPath()
+      }
+      else if(clickedImage) {
+        this.editor.features.selection.captureElement(clickedImage)
         this.editor.postSelectionPath()
       }
       else if(settling && gesture.mode === "scale" && boardLayoutRole(target)) {
@@ -2582,9 +2657,20 @@ export class TransformationFeature extends EditorFeature {
       this.#groupPress = null
       if(!(origin instanceof Node) || !getDocumentRoot().contains(origin) || isWidgetShadowInteraction(event, this.editor.schema)) return
       if(this.handleGroupedPointer(event, origin)) return
-      if(!this.#group.length || event.defaultPrevented || event.button !== 0 || event.detail >= 2
-        || modifierKeyDown(event) || event.shiftKey || !this.#group.some(element => element.contains(origin))) return
-      if(this.#begin(event, "move", this.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-right")!)) event.stopImmediatePropagation()
+      if(event.defaultPrevented || event.button !== 0 || event.detail >= 2 || modifierKeyDown(event) || event.shiftKey) return
+      if(this.#group.some(element => element.contains(origin))) {
+        if(this.#begin(event, "move", this.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-right")!)) event.stopImmediatePropagation()
+        return
+      }
+      if(event.pointerType === "touch" || !(origin instanceof HTMLImageElement)) return
+      const target = this.#freeformImageTarget(origin)
+      if(target && this.editor.features.selection.withoutSelectionScroll(() => this.#begin(event, "move", origin, target))) {
+        event.stopImmediatePropagation()
+      }
+    },
+    dragstart: event => {
+      // Native image data would be imported as a new item on drop.
+      if(this.#freeformImageTarget(event.composedPath()[0])) event.preventDefault()
     },
     mousedown: event => {
       if(this.#groupPress && event.composedPath().includes(this.#groupPress)) event.preventDefault()

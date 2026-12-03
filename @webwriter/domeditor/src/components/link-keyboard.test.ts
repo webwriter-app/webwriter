@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
+import {loadInterfaceTranslations, setLanguage} from "../site-language"
 import type {LinkEdit, LinkSelectionState} from "../links"
 import {LinkKeyboard, linkHistoryKey} from "./link-keyboard"
 
@@ -37,9 +38,21 @@ async function openDialog(keyboard: LinkKeyboard) {
 }
 const submit = (keyboard: LinkKeyboard) => root(keyboard).querySelector<HTMLButtonElement>("dialog .actions button:last-child")!.click()
 beforeEach(() => localStorage.clear())
-afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
+afterEach(() => { document.body.replaceChildren(); setLanguage("en-US", false); vi.restoreAllMocks() })
 
 describe("link keyboard", () => {
+  it("updates the web address label and placeholder without changing the address", async () => {
+    const keyboard = await mount()
+    await type(keyboard, "https://example.test/Paragraph")
+
+    setLanguage("de-DE", false)
+    await loadInterfaceTranslations("de-DE")
+    await keyboard.updateComplete
+    expect(input(keyboard).getAttribute("aria-label")).toBe("Webadresse")
+    expect(input(keyboard).placeholder).toBe("Webadresse suchen oder eingeben")
+    expect(input(keyboard).value).toBe("https://example.test/Paragraph")
+  })
+
   it("shows the current filename and previews the selected media without submitting the attachment form", async () => {
     const keyboard = await mount()
     keyboard.attachment = {identity: "attachment", filename: "uploaded-notes.txt", media: [

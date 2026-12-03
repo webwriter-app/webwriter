@@ -294,26 +294,26 @@ describe("paragraph insertion content", () => {
   })
   it.each(["svg", "iframe", "hr", "inline-widget"])("splits nested marks around inserted %s", tag => {
     editor.schema.extendWidgets([{tagName: "inline-widget", editingConfig: {inline: true, group: "phrasing"}}])
-    document.body.innerHTML = '<section><!--keep--><p class="authored">one <b><i>abcd</i></b> end</p><p>Other</p></section>'
-    const section = document.querySelector("section")!, other = section.lastChild
+    document.body.innerHTML = '<blockquote><!--keep--><p class="authored">one <b><i>abcd</i></b> end</p><p>Other</p></blockquote>'
+    const quote = document.querySelector("blockquote")!, other = quote.lastChild
     const text = document.querySelector("i")!.firstChild!
     $.move(text, 2)
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
     const node = tag === "svg" ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag)
     editor.features.manipulation.insert(node)
-    expect(node.parentElement).toBe(section)
-    expect(section.querySelectorAll("p")[0].innerHTML).toBe('one <b><i>ab</i></b>')
-    expect(section.querySelectorAll("p")[1].innerHTML).toBe('<b><i>cd</i></b> end')
-    expect(section.querySelectorAll("p")[1].classList.contains("authored")).toBe(true)
-    expect(section.lastChild).toBe(other)
-    expect(section.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
+    expect(node.parentElement).toBe(quote)
+    expect(quote.querySelectorAll("p")[0].innerHTML).toBe('one <b><i>ab</i></b>')
+    expect(quote.querySelectorAll("p")[1].innerHTML).toBe('<b><i>cd</i></b> end')
+    expect(quote.querySelectorAll("p")[1].classList.contains("authored")).toBe(true)
+    expect(quote.lastChild).toBe(other)
+    expect(quote.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
     editor.doc.syncFromDOM()
     editor.doc.undo()
-    expectBodyToBe('<section><!--keep--><p class="authored">one <b><i>abcd</i></b> end</p><p>Other</p></section>')
+    expectBodyToBe('<blockquote><!--keep--><p class="authored">one <b><i>abcd</i></b> end</p><p>Other</p></blockquote>')
     editor.doc.redo()
     expect(document.querySelector(`p ${tag}`)).toBeNull()
-    expect(document.querySelector(tag)?.parentElement?.localName).toBe("section")
+    expect(document.querySelector(tag)?.parentElement?.localName).toBe("blockquote")
     expect(editor.toHTML(true)).not.toContain("◆")
   })
 
@@ -401,10 +401,9 @@ describe("saved snippet capture", () => {
   })
 
   it("captures a nested gap's surrounding container and rejects top-level gaps", () => {
-    document.body.innerHTML = '<section><p>One</p><p>Two</p></section><p>Outside</p>'
-    const section = document.querySelector("section")!
-    $.move(section, 1)
-    expect(editor.features.manipulation.actions.getSnippet({type: "getSnippet"})?.html).toBe('<section><p>One</p><p>Two</p></section>')
+    document.body.innerHTML = '<blockquote><p>One</p><p>Two</p></blockquote><p>Outside</p>'
+    $.move(document.body.firstElementChild!, 1)
+    expect(editor.features.manipulation.actions.getSnippet({type: "getSnippet"})?.html).toBe('<blockquote><p>One</p><p>Two</p></blockquote>')
     $.move(document.body, 1)
     expect(editor.features.manipulation.actions.getSnippet({type: "getSnippet"})).toBeNull()
   })
@@ -468,12 +467,12 @@ describe("captions", () => {
     expect(document.querySelector("figure")).toBeNull()
   })
 
-  it("does not convert a section when its nested paragraph is selected", () => {
-    document.body.innerHTML = '<section><p>Nested content</p></section>'
+  it("does not convert a quote when its nested paragraph is selected", () => {
+    document.body.innerHTML = '<blockquote><p>Nested content</p></blockquote>'
     editor.features.selection.selectElement(document.querySelector("p")!)
     expect(editor.features.manipulation.getCaptionPosition()).toBeNull()
     expect(setCaption("below")).toBe(false)
-    expect(editor.toHTML(true)).toBe('<section><p>Nested content</p></section>')
+    expect(editor.toHTML(true)).toBe('<blockquote><p>Nested content</p></blockquote>')
   })
 
   it.each(["hr", "h1", "h2", "h3", "h4", "h5", "h6"])("does not convert %s to a figure", tag => {
@@ -699,20 +698,20 @@ describe("captions", () => {
 
 describe("top-level captions", () => {
   it.each(["p", "td", "nested-widget"])("requires explicit selection of the top-level container around a nested %s", tag => {
-    document.body.innerHTML = '<section title="Keep"><p>Text</p><table><tbody><tr><td>Cell</td></tr></tbody></table><nested-widget></nested-widget></section><p>Other</p>'
-    const section = document.querySelector("section")!, selected = section.querySelector(tag)!
+    document.body.innerHTML = '<blockquote title="Keep"><p>Text</p><table><tbody><tr><td>Cell</td></tr></tbody></table><nested-widget></nested-widget></blockquote><p>Other</p>'
+    const quote = document.querySelector("blockquote")!, selected = quote.querySelector(tag)!
     if(tag === "nested-widget") editor.features.selection.captureElement(selected)
     else $.move(selected.firstChild!, 1)
     expect(editor.features.manipulation.getCaptionPosition()).toBeNull()
     expect(editor.features.manipulation.setCaption("below")).toBe(false)
-    editor.features.selection.selectSectionElement(section)
+    editor.features.selection.selectSectionElement(quote)
     expect(editor.features.manipulation.getCaptionPosition()).toBe("none")
     editor.features.manipulation.setCaption("below")
     const figure = document.body.firstElementChild!
     expect(figure.localName).toBe("figure")
-    expect(figure.firstElementChild).toBe(section)
+    expect(figure.firstElementChild).toBe(quote)
     expect(figure.lastElementChild!.localName).toBe("figcaption")
-    expect(section.querySelector("figcaption, caption")).toBeNull()
+    expect(quote.querySelector("figcaption, caption")).toBeNull()
     expect(document.body.lastElementChild!.textContent).toBe("Other")
     expect($.anchor).toBe(figure.lastElementChild)
   })
@@ -728,14 +727,14 @@ describe("top-level captions", () => {
   })
 
   it("uses the document template as the top-level boundary", () => {
-    document.body.innerHTML = '<document-template role="document"><section><p>Text</p></section></document-template>'
-    const root = document.body.firstElementChild!, section = root.firstElementChild!
-    $.move(section.querySelector("p")!.firstChild!, 1)
-    editor.features.selection.selectSectionElement(section)
+    document.body.innerHTML = '<document-template role="document"><blockquote><p>Text</p></blockquote></document-template>'
+    const root = document.body.firstElementChild!, quote = root.firstElementChild!
+    $.move(quote.querySelector("p")!.firstChild!, 1)
+    editor.features.selection.selectSectionElement(quote)
     editor.features.manipulation.setCaption("above")
     expect(document.body.firstElementChild).toBe(root)
     expect(root.firstElementChild!.localName).toBe("figure")
-    expect(root.querySelector("figure")!.lastElementChild).toBe(section)
+    expect(root.querySelector("figure")!.lastElementChild).toBe(quote)
   })
 
   it.each([
@@ -750,7 +749,7 @@ describe("top-level captions", () => {
       const paragraph = document.querySelector("p")!
       paragraph.innerHTML = '<b>Text</b>'
       const root = paragraph.parentElement!
-      const container = document.createElement("section")
+      const container = document.createElement("blockquote")
       paragraph.before(container)
       container.append(paragraph)
       editor.features.selection.selectSectionElement(container)
@@ -781,19 +780,19 @@ describe("top-level captions", () => {
   })
 
   it("does not caption the document root or disconnected selection content", () => {
-    document.body.innerHTML = '<section><p>Text</p></section>'
+    document.body.innerHTML = '<blockquote><p>Text</p></blockquote>'
+    const quote = document.body.firstElementChild!, paragraph = quote.firstElementChild!
     $.move(document.body, 0)
     expect(editor.features.manipulation.setCaption("below")).toBe(false)
-    const paragraph = document.querySelector("p")!
     $.move(paragraph.firstChild!, 1)
-    paragraph.parentElement!.remove()
+    quote.remove()
     expect(editor.features.manipulation.setCaption("below")).toBe(false)
     expect(document.querySelector("figure, caption, figcaption")).toBeNull()
   })
 
   it("repositions the top-level caption without changing nested authored captions", () => {
-    document.body.innerHTML = '<figure><section><figure><img><figcaption>Inner</figcaption></figure></section><figcaption>Outer</figcaption></figure>'
-    const outer = document.body.firstElementChild!, inner = outer.querySelector("section > figure")!, caption = outer.lastElementChild!
+    document.body.innerHTML = '<figure><blockquote><figure><img><figcaption>Inner</figcaption></figure></blockquote><figcaption>Outer</figcaption></figure>'
+    const outer = document.body.firstElementChild!, inner = outer.querySelector("blockquote > figure")!, caption = outer.lastElementChild!
     $.selectElement(inner)
     editor.features.manipulation.setCaption("above")
     expect(outer.firstElementChild).toBe(caption)
@@ -1286,18 +1285,24 @@ describe("insertable element placement and previews", () => {
 
   it("pastes a copied popup into a table cell without moving its dialog outside the cell", () => {
     document.body.innerHTML = '<table><tbody><tr><td><p><span class="ww-popup"><button popovertarget="popup-00000000-0000-4000-8000-000000000003">Toggle</button></span> after</p><div class="ww-popup-content" id="popup-00000000-0000-4000-8000-000000000003" popover><p>Bubble text</p></div></td><td><p>Other</p></td></tr></tbody></table>'
-    $.selectElement(document.querySelector(".ww-popup")!)
+    const cell = document.querySelector("td")!, original = cell.querySelector(".ww-popup")!
+    $.selectElement(original)
     const data = new DataTransfer()
     document.dispatchEvent(new ClipboardEvent("copy", {clipboardData: data, bubbles: true, cancelable: true}))
     $.move(document.querySelector("td p")!.lastChild!, 0)
     document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
 
-    const toggles = Array.from(document.querySelectorAll("td:first-child .ww-popup button[popovertarget]"))
-    expect(toggles).toHaveLength(1)
-    expect(document.querySelector("td:first-child")?.textContent).not.toContain("after")
-    const copiedContent = document.getElementById(toggles[0].getAttribute("popovertarget")!)
-    expect(copiedContent?.textContent).toBe("Bubble text")
-    expect(copiedContent?.closest("td")).toBe(toggles[0].closest("td"))
+    const toggles = Array.from(cell.querySelectorAll(".ww-popup button[popovertarget]"))
+    expect(toggles).toHaveLength(2)
+    expect(cell.contains(original)).toBe(true)
+    expect(cell.textContent).toContain("after")
+    const ids = toggles.map(toggle => toggle.getAttribute("popovertarget")!)
+    expect(new Set(ids).size).toBe(2)
+    for(const id of ids) {
+      const content = document.getElementById(id)
+      expect(content?.textContent).toBe("Bubble text")
+      expect(content?.closest("td")).toBe(cell)
+    }
   })
 
   it.each(["td", "th"])("inserts a ribbon image after the current paragraph in %s and supports undo", tag => {
@@ -1373,10 +1378,10 @@ describe("insertable element placement and previews", () => {
   })
 
   it("uses the nearest non-floated sibling and preserves explicit inserted layout", () => {
-    document.body.innerHTML = '<p class="ww-full-width">Wide</p><p>Normal</p><aside class="ww-float-right">Float</aside><p><br></p>'
+    document.body.innerHTML = '<p class="ww-full-width">Wide</p><p>Normal</p><blockquote class="ww-float-right">Float</blockquote><p><br></p>'
     $.move(document.body.lastElementChild!)
-    insert('<section class="ww-full-width" style="--ww-full-width-size: 700px">New</section>')
-    const section = document.querySelector("section")!
+    insert('<blockquote id="inserted" class="ww-full-width" style="--ww-full-width-size: 700px">New</blockquote>')
+    const section = document.querySelector<HTMLQuoteElement>("#inserted")!
     expect(section).toHaveClass("ww-full-width")
     expect(section.style.getPropertyValue("--ww-full-width-size")).toBe("700px")
     $.move(document.body, document.body.childNodes.length)
@@ -1385,13 +1390,13 @@ describe("insertable element placement and previews", () => {
   })
 
   it("does not inherit width from an earlier wide block past a normal block", () => {
-    document.body.innerHTML = '<p class="ww-full-width">Wide</p><p>Normal</p><aside class="ww-float-right">Float</aside><p><br></p>'
+    document.body.innerHTML = '<p class="ww-full-width">Wide</p><p>Normal</p><blockquote class="ww-float-right">Float</blockquote><p><br></p>'
     $.move(document.body.lastElementChild!)
-    insert('<section>New</section>')
-    expect(document.querySelector("section")).not.toHaveClass("ww-full-width")
+    insert('<blockquote id="inserted">New</blockquote>')
+    expect(document.querySelector("#inserted")).not.toHaveClass("ww-full-width")
   })
 
-  it.each(["p", "table", "section", "custom-widget"])("previews the caret and inserts %s in the content column", tag => {
+  it.each(["p", "table", "blockquote", "custom-widget"])("previews the caret and inserts %s in the content column", tag => {
     document.body.innerHTML = '<p>ab<b>cd</b></p><p>Neighbor</p>'
     const paragraph = document.querySelector("p")!, neighbor = paragraph.nextElementSibling!
     const neighborHTML = neighbor.outerHTML
@@ -1411,8 +1416,8 @@ describe("insertable element placement and previews", () => {
   })
 
   it.each(["", " ", "<br>", "<b><em></em></b>"])("replaces an empty paragraph on command insertion: %s", html => {
-    document.body.innerHTML = `<section><p>Before</p><!--keep--><p>${html}</p><p>After</p></section>`
-    const section = document.querySelector("section")!, paragraph = section.children[1]
+    document.body.innerHTML = `<blockquote><p>Before</p><!--keep--><p>${html}</p><p>After</p></blockquote>`
+    const section = document.querySelector("blockquote")!, paragraph = section.children[1]
     const before = section.firstChild!, comment = before.nextSibling!, after = section.lastChild!
     $.move(paragraph.firstChild instanceof Text ? paragraph.firstChild : paragraph)
     editor.doc.syncFromDOM()
@@ -1476,8 +1481,8 @@ describe("insertable element placement and previews", () => {
     document.body.innerHTML = '<p>Text</p>'
     const paragraph = document.querySelector("p")!
     $.move(paragraph.firstChild!, 1)
-    insert('<!--before-->\n<aside title="Keep">Snippet</aside><!--after-->')
-    const aside = document.querySelector("aside")!
+    insert('<!--before-->\n<blockquote title="Keep">Snippet</blockquote><!--after-->')
+    const aside = document.querySelector("blockquote")!
     expect(aside.style.float).toBe("")
     expect(aside.getAttribute("title")).toBe("Keep")
     expect(editor.toHTML(true)).toContain("<!--before-->")
@@ -1485,7 +1490,7 @@ describe("insertable element placement and previews", () => {
     expect(document.body.textContent).toContain("Snippet")
   })
 
-  it.each(["picture", "video", "iframe", "table", "section", "custom-widget"])("inserts ribbon %s at a text caret without floating", tag => {
+  it.each(["picture", "video", "iframe", "table", "blockquote", "custom-widget"])("inserts ribbon %s at a text caret without floating", tag => {
     if(tag === "custom-widget") editor.schema.extendWidgets([{tagName: tag, editingConfig: {}}])
     document.body.innerHTML = '<p>Before after</p>'
     $.move(document.querySelector("p")!.firstChild!, 7)
@@ -1500,8 +1505,8 @@ describe("insertable element placement and previews", () => {
   })
 
   it("inserts ribbon media outside a float containing the text caret", () => {
-    document.body.innerHTML = '<aside style="float:left"><p>Floating text</p></aside><p>Keep</p>'
-    const floated = document.querySelector("aside")!, paragraph = floated.querySelector("p")!
+    document.body.innerHTML = '<blockquote style="float:left"><p>Floating text</p></blockquote><p>Keep</p>'
+    const floated = document.querySelector("blockquote")!, paragraph = floated.querySelector("p")!
     $.move(paragraph.firstChild!, 3)
     editor.features.manipulation.actions.insertElement({type: "insertElement", tag: "video"})
     const video = document.querySelector("video")!
@@ -1515,7 +1520,7 @@ describe("insertable element placement and previews", () => {
     document.body.innerHTML = '<p>Text</p>'
     const paragraph = document.querySelector("p")!
     $.move(paragraph.firstChild!, 1)
-    editor.features.manipulation.actions.insert({type: "insert", html: "<aside>New</aside>", strict: true})
+    editor.features.manipulation.actions.insert({type: "insert", html: "<blockquote>New</blockquote>", strict: true})
     expect((paragraph.nextElementSibling as HTMLElement).style.float).toBe("")
     expect(paragraph.textContent).toBe("T")
     expect(document.body.textContent).toBe("TNewext")
@@ -1545,24 +1550,24 @@ describe("insertable element placement and previews", () => {
   })
 
   it("highlights the gap caret and inserts at a nested gap without float spacing", () => {
-    document.body.innerHTML = '<section><p>Before</p><!--keep--><hr></section>'
-    const section = document.querySelector("section")!, before = section.firstChild!, comment = before.nextSibling!, after = section.lastChild!
+    document.body.innerHTML = '<blockquote><p>Before</p><!--keep--><hr></blockquote>'
+    const section = document.querySelector("blockquote")!, before = section.firstChild!, comment = before.nextSibling!, after = section.lastChild!
     $.move(section, 2)
     editor.features.selection.processSelection()
     hover()
     expect(hasPresentationState(document.body, "insertion-gap-preview")).toBe(true)
     expect(editor.features.selection.gapCaret).not.toBeNull()
     expect(editor.appendix.querySelector("#◆float-drop-preview, #◆insertion-preview")).toBeNull()
-    insert('<aside title="Inserted">Content</aside>')
-    const inserted = section.querySelector("aside")!
+    insert('<blockquote title="Inserted">Content</blockquote>')
+    const inserted = section.querySelector("blockquote")!
     expect(Array.from(section.childNodes)).toEqual([before, comment, inserted, after])
     expect(inserted.style.float).toBe("")
     expect(hasPresentationState(document.body, "insertion-gap-preview")).toBe(false)
   })
 
   it.each(["left", "right"] as const)("keeps a %s float's lane, manual size, and document position when replacing it", side => {
-    document.body.innerHTML = '<section><p>Before</p><!--keep--><picture style="width:180px;max-width:150px!important"><img alt="Old"></picture><p>After</p></section>'
-    const parent = document.querySelector("section")!, target = document.querySelector("picture")!
+    document.body.innerHTML = '<blockquote><p>Before</p><!--keep--><picture style="width:180px;max-width:150px!important"><img alt="Old"></picture><p>After</p></blockquote>'
+    const parent = document.querySelector("blockquote")!, target = document.querySelector("picture")!
     editor.features.manipulation.setFloat(target, side)
     const size = target.style.getPropertyValue("--ww-float-size"), maximum = target.style.maxWidth
     const before = Array.from(parent.childNodes), neighbor = target.nextSibling!
@@ -1621,9 +1626,9 @@ describe("insertable element placement and previews", () => {
     expect(overlay.style.height).toBe("")
     expect(overlay.getAttribute("part")).toContain("anchor-control-")
     expect(editor.toHTML(true)).not.toContain("preview")
-    insert('<section title="Replacement"><p>New</p></section>')
+    insert('<blockquote title="Replacement"><p>New</p></blockquote>')
     expect(target.isConnected).toBe(false)
-    const replacement = document.querySelector("section")!
+    const replacement = document.querySelector("blockquote")!
     expect(Array.from(document.body.childNodes)).toEqual([before, replacement, after])
     expect(replacement.style.float).toBe("")
     expect(document.querySelector("span")).toBeNull()
@@ -1643,7 +1648,7 @@ describe("insertable element placement and previews", () => {
     expect(editor.appendix.querySelector("#◆insertion-preview")).toBeNull()
   })
 
-  it.each(["p", "h1", "ul", "ol", "details", "table", "section"])("converts a selected paragraph to %s while retaining its positioned subtree", tag => {
+  it.each(["p", "h1", "ul", "ol", "details", "table", "blockquote"])("converts a selected paragraph to %s while retaining its positioned subtree", tag => {
     document.body.innerHTML = '<p>Replace<span style="float: left">Floated child</span></p><p>After</p>'
     const target = document.querySelector("p")!, neighbor = target.nextElementSibling!, floating = target.querySelector("span")!
     $.selectElement(target)
@@ -1709,16 +1714,17 @@ describe("insertable element placement and previews", () => {
 
 describe("deleting the selected document", () => {
   it.each(["Delete", "Backspace", "beforeinput"])("removes floated descendants with %s and supports undo and redo", input => {
-    document.body.innerHTML = '<p>before<span style="float: left">nested</span></p><!--keep--><custom-widget style="float: right">widget</custom-widget><aside style="float: left"><p>floating</p></aside><p>after</p>'
+    document.body.innerHTML = '<p>before<span style="float: left">nested</span></p><!--keep--><custom-widget style="float: right">widget</custom-widget><blockquote style="float: left"><p>floating</p></blockquote><p>after</p>'
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
     const original = editor.toHTML(true)
+    expect(document.querySelector("blockquote")).toHaveStyle({float: "left"})
     $.selectElement(document.body)
     const event = input === "beforeinput" ? new InputEvent("beforeinput", {inputType: "deleteContentForward", bubbles: true, cancelable: true})
       : new KeyboardEvent("keydown", {key: input, bubbles: true, cancelable: true})
     document.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
-    expect(document.body.querySelector("span, custom-widget, aside")).toBeNull()
+    expect(document.body.querySelector("span, custom-widget, blockquote")).toBeNull()
     expect(document.body.textContent).toBe("")
     editor.doc.syncFromDOM()
     const deleted = editor.toHTML(true)
@@ -1730,20 +1736,20 @@ describe("deleting the selected document", () => {
 
   it("deletes floats after selecting all with Cmd+A", () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel")
-    document.body.innerHTML = '<p>before</p><aside style="float: right">floating</aside><p>after</p>'
+    document.body.innerHTML = '<p>before</p><blockquote style="float: right"><p>floating</p></blockquote><p>after</p>'
     $.move(document.querySelector("p")!.firstChild!, 1)
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "a", metaKey: true, bubbles: true, cancelable: true}))
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "Delete", bubbles: true, cancelable: true}))
-    expect(document.querySelector("aside")).toBeNull()
+    expect(document.querySelector("blockquote")).toBeNull()
     expect(document.body.textContent).toBe("")
   })
 })
 
 describe("line breaks inside floated text blocks", () => {
   it.each(["left", "right"])("keeps %s floats intact on Enter and native paragraph input", side => {
-    for(const tag of ["p", "h1", "section", "ul", "details"]) {
+    for(const tag of ["p", "h1", "blockquote", "ul", "details"]) {
       for(const input of ["key", "beforeinput"]) {
-        document.body.innerHTML = `<${tag} style="float: ${side}">${tag === "section" ? "<p>a<b>bc</b></p>"
+        document.body.innerHTML = `<${tag} style="float: ${side}">${tag === "blockquote" ? "<p>a<b>bc</b></p>"
           : tag === "ul" ? "<li>a<b>bc</b></li>" : tag === "details" ? "<summary>a<b>bc</b></summary><p>Body</p>"
           : "a<b>bc</b>"}</${tag}><p>Neighbor</p>`
         const root = document.body.firstElementChild!, neighbor = root.nextElementSibling!
@@ -1826,10 +1832,10 @@ describe.each(["canvas", "slides"] as const)("line breaks inside %s text roots",
   beforeEach(() => { headHTML = document.head.innerHTML })
   afterEach(() => { document.head.innerHTML = headHTML })
 
-  it.each(["p", "h1", "section", "details"])("keeps a %s root intact on Enter and native paragraph input", tag => {
+  it.each(["p", "h1", "blockquote", "details"])("keeps a %s root intact on Enter and native paragraph input", tag => {
     for(const input of ["key", "beforeinput"]) {
       const root = document.createElement(tag)
-      root.innerHTML = tag === "section" ? "<p>ab</p>" : tag === "details" ? "<summary>ab</summary><p>Body</p>" : "ab"
+      root.innerHTML = tag === "blockquote" ? "<p>ab</p>" : tag === "details" ? "<summary>ab</summary><p>Body</p>" : "ab"
       document.body.replaceChildren(root)
       document.body.className = ""
       expect(editor.setDocumentLayout(mode, "document")).toBe(true)
@@ -1874,7 +1880,7 @@ describe.each(["canvas", "slides"] as const)("line breaks inside %s text roots",
   })
 
   it("inserts a line break into an empty text root", () => {
-    document.body.innerHTML = "<section><p></p></section>"
+    document.body.innerHTML = "<blockquote><p></p></blockquote>"
     expect(editor.setDocumentLayout(mode, "document")).toBe(true)
     const paragraph = document.querySelector("p")!, parent = paragraph.parentElement!
     $.move(paragraph)
@@ -2008,6 +2014,139 @@ beforeEach(async () => {
 
 afterEach(() => editor.destroy())
 
+describe("Board editing boundaries", () => {
+  const heading = () => document.querySelector<HTMLHeadingElement>("#board-heading")!
+  const firstCard = () => document.querySelector<HTMLElement>("#first-card")!
+  const secondCard = () => document.querySelector<HTMLElement>("#second-card")!
+  const manipulation = () => editor.features.manipulation
+
+  beforeEach(() => {
+    document.body.classList.add("ww-board")
+    document.body.innerHTML = '<section class="ww-board-column" id="first-column"><!--keep--><h2 id="board-heading">Column <em>title</em></h2><article class="ww-board-card" id="first-card"><p>One</p><picture id="source"><img alt="Card image"></picture></article><article class="ww-board-card" id="next-card"><p>Next</p></article></section>'
+      + '<section class="ww-board-column"><h2>Other column</h2><article class="ww-board-card" id="second-card"><p>Two</p></article></section>'
+  })
+
+  it.each([false, true])("applies paragraph styles to the live heading and keeps column sizing separate (grouped: %s)", grouped => {
+    const column = heading().parentElement!
+    if(grouped) expect(editor.features.board.setGrouping("new", column)).toBe(true)
+    column.style.textAlign = "left"
+    $.move(heading().querySelector("em")!.firstChild!, 1)
+    manipulation().actions.setStyle({type: "setStyle", topLevel: true, styles: {
+      "text-align": "right", "text-transform": "uppercase", width: "300px",
+    }})
+    expect(heading().style.textAlign).toBe("right")
+    expect(heading().style.textTransform).toBe("uppercase")
+    expect(column.style.textAlign).toBe("left")
+    expect(column.style.textTransform).toBe("")
+    expect(firstCard().getAttribute("style")).toBeNull()
+    expect(column.style.width).toBe("300px")
+    const state = manipulation().actions.getStyleState({type: "getStyleState", topLevel: true, properties: ["text-align", "text-transform", "width"]})
+    expect(state.inline).toMatchObject({"text-align": {value: "right"}, "text-transform": {value: "uppercase"}, width: {value: "300px"}})
+    expect(state.authoredProperties).toContain("text-align")
+
+    $.move(heading().firstChild!, 1)
+    manipulation().actions.resetStyle({type: "resetStyle", topLevel: true})
+    expect(heading().style.textAlign).toBe("")
+    expect(heading().parentElement!.style.width).toBe("")
+    expect(column.style.textAlign).toBe("left")
+
+    editor.features.selection.selectElement(heading().parentElement!)
+    manipulation().actions.setStyle({type: "setStyle", topLevel: true, styles: {"text-align": "center"}})
+    expect(heading().parentElement!.style.textAlign).toBe("center")
+    expect(heading().style.textAlign).toBe("")
+  })
+
+  it.each([false, true])("rejects element commands in a column heading (whole heading selected: %s)", selected => {
+    const title = heading()
+    if(selected) editor.features.selection.selectElement(title)
+    else $.move(title.querySelector("em")!.firstChild!, 2)
+    const html = document.body.innerHTML
+    const unavailable = manipulation().unavailableInsertions()
+    expect(unavailable).toEqual(expect.arrayContaining(["element:svg", "element:math", "element:table", "element:details"]))
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    editor.features.math.actions.insertMath({type: "insertMath"})
+    editor.features.table.actions.insertTable({type: "insertTable", rows: 2, columns: 2})
+    editor.features.list.actions.insertDetails({type: "insertDetails"})
+    editor.features.media.actions.insertMedia({type: "insertMedia", media: "picture"})
+    manipulation().actions.insert({type: "insert", html: "<h2>Another heading</h2>"})
+    expect(document.body.innerHTML).toBe(html)
+
+    $.move(firstCard().querySelector("p")!.firstChild!, 1)
+    expect(manipulation().unavailableInsertions()).not.toContain("element:svg")
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    expect(firstCard().querySelector("svg")).not.toBeNull()
+  })
+
+  it.each(["<strong>Rich title</strong>", "<p>First line</p><p>Second line<svg></svg></p>"])(
+    "pastes heading-safe content into the existing heading from %s", html => {
+      const title = heading(), column = title.parentElement!
+      const structure = Array.from(column.childNodes)
+      const data = new DataTransfer()
+      data.setData("text/html", html)
+      editor.features.selection.selectElement(title)
+      editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+      title.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+      expect(Array.from(column.childNodes)).toEqual(structure)
+      expect(heading()).toBe(title)
+      expect(title.innerHTML).toBe(html.startsWith("<strong>") ? "<b>Rich title</b>" : "First line<br>Second line")
+      editor.doc.undo()
+      expect(heading().innerHTML).toBe("Column <em>title</em>")
+    },
+  )
+
+  it("encodes only live card hits as drop destinations and keeps the original element on a valid move", () => {
+    vi.spyOn(DataTransfer.prototype, "setDragImage").mockImplementation(() => {})
+    const source = firstCard().querySelector("picture")!, target = secondCard()
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(heading())
+    const caret = vi.spyOn($, "pointFromCoords").mockReturnValue({node: target, offset: 1})
+    const begin = () => {
+      editor.features.selection.selectElement(source)
+      const data = new DataTransfer()
+      manipulation().startNodeDrag(transferEvent("dragstart", data) as DragEvent, source)
+      expect(manipulation().hasNodeDrag).toBe(true)
+      return data
+    }
+
+    for(const outside of [heading(), heading().parentElement!, document.body]) {
+      const data = begin()
+      hit.mockReturnValue(outside)
+      outside.dispatchEvent(transferEvent("dragover", data))
+      expect(data.dropEffect).toBe("none")
+      expect(hasPresentationState(document.body, "drop-selection-active")).toBe(false)
+      outside.dispatchEvent(transferEvent("drop", data))
+      expect(source.parentElement).toBe(firstCard())
+    }
+
+    const stale = begin()
+    hit.mockReturnValue(target)
+    target.dispatchEvent(transferEvent("dragover", stale))
+    expect(stale.dropEffect).toBe("move")
+    hit.mockReturnValue(document.body)
+    document.body.dispatchEvent(transferEvent("drop", stale))
+    expect(source.parentElement).toBe(firstCard())
+
+    const snapped = begin()
+    hit.mockReturnValue(target)
+    caret.mockReturnValue({node: heading().firstChild!, offset: 1})
+    target.dispatchEvent(transferEvent("dragover", snapped))
+    expect(snapped.dropEffect).toBe("none")
+    target.dispatchEvent(transferEvent("drop", snapped))
+    expect(source.parentElement).toBe(firstCard())
+
+    for(const destination of [document.querySelector<HTMLElement>("#next-card")!, target]) {
+      const data = begin()
+      hit.mockReturnValue(destination)
+      caret.mockReturnValue({node: destination, offset: 1})
+      destination.dispatchEvent(transferEvent("dragover", data))
+      expect(data.dropEffect).toBe("move")
+      destination.dispatchEvent(transferEvent("drop", data))
+      expect(source.parentElement).toBe(destination)
+      expect(document.querySelectorAll("picture")).toHaveLength(1)
+    }
+    expect(hasPresentationState(document.body, "drop-selection-active")).toBe(false)
+  })
+})
+
 describe("legacy column groups", () => {
   const groupHTML = '<div class="ww-column-group"><p class="ww-column-left">left</p><p class="ww-column-right">right</p></div><p>outside</p>'
   const mutationsDelivered = () => new Promise<void>(resolve => setTimeout(resolve))
@@ -2029,14 +2168,19 @@ describe("legacy column groups", () => {
     remote.destroy()
   })
 
-  it("keeps the remaining content after a local child removal", async () => {
+  it("keeps the remaining authored nodes after flattening and a local removal", async () => {
     document.body.innerHTML = groupHTML
+    const group = document.querySelector(".ww-column-group")!
+    group.insertAdjacentHTML("beforeend", '<!--keep--><unknown-widget custom="yes"></unknown-widget>')
+    const widget = group.lastElementChild!, comment = widget.previousSibling
     $.move(document.body.lastElementChild!.firstChild!, 1)
     await mutationsDelivered()
     document.querySelector(".ww-column-right")!.remove()
     await mutationsDelivered()
     expect(document.querySelector(".ww-column-group")).toBeNull()
-    expectBodyToBe('<p class="ww-column-left">left</p><p>outside</p>')
+    expect(document.querySelector("unknown-widget")).toBe(widget)
+    expect(widget.previousSibling).toBe(comment)
+    expectBodyToBe('<p class="ww-column-left">left</p><!--keep--><unknown-widget custom="yes"></unknown-widget><p>outside</p>')
   })
 })
 
@@ -2329,11 +2473,11 @@ describe("column insertion", () => {
   })
 
   it("shares, undoes and redoes a far float without DOM artifacts", () => {
-    document.body.innerHTML = '<p>before</p><aside title="Keep">content</aside><p>after</p>'
+    document.body.innerHTML = '<p>before</p><blockquote title="Keep">content</blockquote><p>after</p>'
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
     const before = editor.toHTML(true)
-    editor.features.manipulation.setFloat(document.querySelector("aside")!, "far-left")
+    editor.features.manipulation.setFloat(document.querySelector("blockquote")!, "far-left")
     editor.doc.syncFromDOM()
     const after = editor.toHTML(true)
     expect(after).toContain("ww-float-left")
@@ -2491,7 +2635,7 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
     })
 
     it("handles native paragraph input while preserving inline content and siblings", () => {
-      document.body.innerHTML = `<section><${tag}><b><i>hello</i></b><span> world</span></${tag}><p>after</p></section>`
+      document.body.innerHTML = `<blockquote><${tag}><b><i>hello</i></b><span> world</span></${tag}><p>after</p></blockquote>`
       const following = document.querySelector("p")!
       $.move(document.querySelector("i")!.firstChild!, 2)
       const event = new InputEvent("beforeinput", {
@@ -2501,7 +2645,7 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
       document.body.dispatchEvent(event)
 
       expect(event.defaultPrevented).toBe(true)
-      expectBodyToBe(`<section><${tag} id="he"><b><i>he</i></b></${tag}><p><b><i>llo</i></b><span> world</span></p><p>after</p></section>`)
+      expectBodyToBe(`<blockquote><${tag} id="he"><b><i>he</i></b></${tag}><p><b><i>llo</i></b><span> world</span></p><p>after</p></blockquote>`)
       expect(document.querySelectorAll("p")[1]).toBe(following)
       expect($.anchor).toBe(document.querySelectorAll("i")[1].firstChild)
       expect($.anchorOffset).toBe(0)
@@ -2795,14 +2939,14 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
   it("preserves absent contenteditable when HTML is inserted through its action handler", async () => {
     editor.features.manipulation.actions.insert({
       type: "insert",
-      html: "<section><webwriter-demo></webwriter-demo></section>",
+      html: "<blockquote><webwriter-demo></webwriter-demo></blockquote>",
     })
 
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(document.querySelector("webwriter-demo")).not.toHaveAttribute("contenteditable")
-    expect(Array.from(document.body.children, element => element.localName)).toEqual(["section"])
-    expect(document.querySelector("section > webwriter-demo")).not.toBeNull()
-    expectNoFloat(document.querySelector("section")!)
+    expect(Array.from(document.body.children, element => element.localName)).toEqual(["blockquote"])
+    expect(document.querySelector("blockquote > webwriter-demo")).not.toBeNull()
+    expectNoFloat(document.querySelector("blockquote")!)
   })
   it("preserves authored contenteditable through inserted widget undo and redo", async () => {
     editor.features.manipulation.actions.insert({
@@ -2926,7 +3070,7 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
   })
   it.each(["open", "closed"] as const)("inserts a widget without selecting its %s shadow content", mode => {
     editor.schema.extendWidgets([{tagName: "webwriter-demo"}])
-    document.body.innerHTML = "<section><p>before</p><!--keep--><p>after</p></section>"
+    document.body.innerHTML = "<blockquote><p>before</p><!--keep--><p>after</p></blockquote>"
     $.selectGap(document.querySelector("p")!)
     const widget = document.createElement("webwriter-demo")
     const shadow = widget.attachShadow({mode})
@@ -2941,7 +3085,7 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
     expect(selection.toString()).toBe("")
     expect(editor.features.selection.captureSelectedElement).toBe(widget)
     expect(hasPresentationState(widget, "element-selected") && hasPresentationState(widget, "element-capture-selected")).toBe(true)
-    expect(editor.toHTML(true)).toBe(`<section><p>before</p><webwriter-demo id="${widget.id}"></webwriter-demo><!--keep--><p>after</p></section>`)
+    expect(editor.toHTML(true)).toBe(`<blockquote><p>before</p><webwriter-demo id="${widget.id}"></webwriter-demo><!--keep--><p>after</p></blockquote>`)
 
     const editable = shadow.querySelector<HTMLElement>("div")!
     editable.focus()
@@ -3042,8 +3186,8 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
     expectBodyToBe("<p>hello</p><p> world</p>")
   })
   it.each(["command", "key", "beforeinput"])("keeps attribution only on the first split block with %s and supports undo and redo", input => {
-    document.body.innerHTML = '<!--keep--><p class="authored" data-other="keep">abcdef</p><aside>Untouched</aside>'
-    const paragraph = document.querySelector("p")!, aside = document.querySelector("aside")!
+    document.body.innerHTML = '<!--keep--><p class="authored" data-other="keep">abcdef</p><blockquote>Untouched</blockquote>'
+    const paragraph = document.querySelector("p")!, aside = document.querySelector("blockquote")!
     for(const [key, name] of Object.entries(attributionAttributes)) paragraph.setAttribute(name, key === "license" ? "CC-BY-4.0" : key)
     $.move(paragraph.firstChild!, 3)
     editor.doc.syncFromDOM()
@@ -3068,7 +3212,7 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
       expect(document.body.firstChild!.nodeType).toBe(Node.COMMENT_NODE)
     }
     verify()
-    expect(document.querySelector("aside")).toBe(aside)
+    expect(document.querySelector("blockquote")).toBe(aside)
     editor.doc.syncFromDOM()
     editor.doc.undo()
     expectBodyToBe(original)
@@ -3089,12 +3233,12 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
 
   it("keeps only the first top-level attribution when splitting ancestors", () => {
     editor.schema.extendWidgets([{tagName: "custom-widget"}])
-    document.body.innerHTML = '<section data-ww-license="MIT"><p data-ww-license="CC0-1.0"><b data-ww-attribution-name="Inline">abcd</b></p><custom-widget data-ww-license="BSD-3-Clause">Original widget</custom-widget></section>'
+    document.body.innerHTML = '<blockquote data-ww-license="MIT"><p data-ww-license="CC0-1.0"><b data-ww-attribution-name="Inline">abcd</b></p><custom-widget data-ww-license="BSD-3-Clause">Original widget</custom-widget></blockquote>'
     editor.doc.syncFromDOM()
     const widget = document.querySelector("custom-widget")!
     $.move(document.querySelector("b")!.firstChild!, 2)
     editor.features.manipulation.insert(undefined, 1)
-    const [left, right] = document.querySelectorAll("section")
+    const [left, right] = document.querySelectorAll("blockquote")
     expect(left.getAttribute(attributionAttributes.license)).toBe("MIT")
     expect(left.querySelector("p")!.hasAttribute(attributionAttributes.license)).toBe(false)
     expect(left.querySelector("b")!.hasAttribute(attributionAttributes.name)).toBe(false)
@@ -3120,14 +3264,14 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
   })
 
   it("uses the primary modifier to split the parent", () => {
-    document.body.innerHTML = "<section><p>ab</p><p>tail</p></section>"
+    document.body.innerHTML = "<blockquote><p>ab</p><p>tail</p></blockquote>"
     $.move(document.querySelector("p")!.firstChild!, 1)
 
     document.dispatchEvent(new KeyboardEvent("keydown", {
       key: "Enter", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true,
     }))
 
-    expectBodyToBe("<section><p>a</p></section><section><p>b</p><p>tail</p></section>")
+    expectBodyToBe("<blockquote><p>a</p></blockquote><blockquote><p>b</p><p>tail</p></blockquote>")
   })
   it("falls back to splitting the element when its parent cannot be split validly", () => {
     document.body.innerHTML = "<details><summary>Heading</summary><p>ab</p></details>"
@@ -3140,21 +3284,21 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
     expectBodyToBe("<details><summary>Heading</summary><p>a</p><p>b</p></details>")
   })
   it("validates a block split without cloning unrelated document siblings", () => {
-    document.body.innerHTML = `<section><p>ab</p><p>tail</p></section><aside>${"<span>unrelated</span>".repeat(100)}</aside>`
-    const section = document.querySelector("section")!
-    $.move(document.querySelector("section p")!.firstChild!, 1)
+    document.body.innerHTML = `<blockquote><p>ab</p><p>tail</p></blockquote><blockquote>${"<span>unrelated</span>".repeat(100)}</blockquote>`
+    const section = document.querySelector("blockquote")!
+    $.move(document.querySelector("blockquote p")!.firstChild!, 1)
     const importNode = vi.spyOn(getInertDocument(section), "importNode")
 
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}))
 
     expect(importNode).toHaveBeenNthCalledWith(1, section, false)
     expect(importNode).toHaveBeenNthCalledWith(2, section.querySelector("p")!, true)
-    expectBodyToBe(`<section><p>a</p><p>b</p><p>tail</p></section><aside>${"<span>unrelated</span>".repeat(100)}</aside>`)
+    expectBodyToBe(`<blockquote><p>a</p><p>b</p><p>tail</p></blockquote><blockquote>${"<span>unrelated</span>".repeat(100)}</blockquote>`)
   })
   it("validates direct body splits without cloning unrelated sibling subtrees", () => {
-    document.body.innerHTML = `<p>ab</p>${"<aside><span>unrelated</span></aside>".repeat(100)}`
+    document.body.innerHTML = `<p>ab</p>${"<blockquote><span>unrelated</span></blockquote>".repeat(100)}`
     const body = document.body
-    const unrelated = document.querySelector("aside")!
+    const unrelated = document.querySelector("blockquote")!
     $.move(document.querySelector("p")!.firstChild!, 1)
     const importNode = vi.spyOn(getInertDocument(body), "importNode")
 
@@ -3164,12 +3308,12 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
     expect(importNode).toHaveBeenNthCalledWith(2, document.querySelector("p")!, true)
     expect(document.querySelector("p")!.textContent).toBe("a")
     expect(document.querySelectorAll("p").item(1).textContent).toBe("b")
-    expect(document.querySelectorAll("aside")).toHaveLength(100)
+    expect(document.querySelectorAll("blockquote")).toHaveLength(100)
   })
   it("uses full range context when splitting a selection across paragraphs", () => {
-    document.body.innerHTML = "<section><p>first</p><p>second</p><p>third</p></section><aside>keep</aside>"
-    const section = document.querySelector("section")!
-    const aside = document.querySelector("aside")!
+    document.body.innerHTML = "<blockquote><p>first</p><p>second</p><p>third</p></blockquote><blockquote>keep</blockquote>"
+    const section = document.querySelector("blockquote")!
+    const aside = document.querySelectorAll("blockquote")[1]
     const paragraphs = section.querySelectorAll("p")
     $.selectRange(paragraphs[0].firstChild!, 1, paragraphs[1].firstChild!, 2)
     const importNode = vi.spyOn(getInertDocument(document.body), "importNode")
@@ -3178,8 +3322,8 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
 
     expect(importNode).toHaveBeenCalledWith(document.body, true)
     expect(Array.from(section.children).map(element => element.textContent)).toEqual(["first", "second", "third"])
-    expect(document.querySelector("section")).toBe(section)
-    expect(document.querySelector("aside")).toBe(aside)
+    expect(document.querySelector("blockquote")).toBe(section)
+    expect(document.querySelectorAll("blockquote")[1]).toBe(aside)
     $.move(paragraphs[0].firstChild!, 0)
   })
   it("uses full root context for selector rules and rejects an invalid split", () => {
@@ -3989,11 +4133,12 @@ describe("delete()", () => {
     }
   })
 
-  it.each(["details", "widget"])("distinguishes visual and hard line deletion beforeinput inside %s", scope => {
+  it.each(["details", "widget", "board", "slides"])("preserves deletion granularity from beforeinput inside %s", scope => {
     editor.schema.extendWidgets([{tagName: "content-widget", editingConfig: {content: "p+"}}])
     document.body.innerHTML = scope === "details"
       ? '<details open><summary>Heading</summary><p>Text</p></details>'
-      : '<content-widget><p>Text</p></content-widget>'
+      : scope === "widget" ? '<content-widget><p>Text</p></content-widget>' : '<p>Text</p>'
+    if(scope === "board" || scope === "slides") expect(editor.setDocumentLayout(scope, "document")).toBe(true)
     editor.features.widget.refresh()
     $.move(document.querySelector("p")!.firstChild!, 2)
     const deletion = vi.spyOn(editor.features.manipulation, "delete").mockImplementation(() => undefined)
@@ -4010,6 +4155,36 @@ describe("delete()", () => {
       expect(event.defaultPrevented).toBe(true)
       expect(deletion).toHaveBeenLastCalledWith(direction, granularity)
     }
+  })
+
+  it.each(["board", "slides"] as const)("keeps native line deletion within the active %s editing region", layout => {
+    document.body.innerHTML = '<p>Keep this</p>'
+    expect(editor.setDocumentLayout(layout, "document")).toBe(true)
+    const previous = document.querySelector("p")!
+    if(layout === "board") expect(editor.features.board.addCard()).toBe(true)
+    else {
+      expect(editor.features.slides.actions.addSlide({type: "addSlide"})).toBe(true)
+      Array.from(document.querySelectorAll(".ww-slides-viewport > .ww-slide")).at(-1)!.prepend(document.createElement("p"))
+    }
+    const paragraph = document.querySelectorAll("p")[1]
+    paragraph.innerHTML = 'Before <b>middle</b> after'
+    const caret = paragraph.querySelector("b")!.firstChild!
+    $.move(caret, 3)
+    const dispatch = (startContainer: Node, startOffset: number) => {
+      const event = new InputEvent("beforeinput", {inputType: "deleteSoftLineBackward", bubbles: true, cancelable: true})
+      Object.defineProperty(event, "getTargetRanges", {value: () => [{startContainer, startOffset, endContainer: caret, endOffset: 3}]})
+      paragraph.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    }
+
+    dispatch(previous.firstChild!, 0)
+    expect(paragraph.innerHTML).toBe('Before <b>middle</b> after')
+    expect($.anchor).toBe(caret)
+    expect($.anchorOffset).toBe(3)
+
+    dispatch(paragraph.firstChild!, 2)
+    expect(paragraph.innerHTML).toBe('Be<b>dle</b> after')
+    expect(previous.textContent).toBe("Keep this")
   })
 
   it.each(["deleteSoftLineBackward", "deleteSoftLineForward", "deleteHardLineBackward", "deleteHardLineForward", "deleteEntireSoftLine"])("uses the native target for %s and supports undo and redo", inputType => {
@@ -4104,6 +4279,48 @@ describe("delete()", () => {
     editor.features.manipulation.delete()
     expectBodyToBe("<p>world</p>")
   })
+
+  it("removes inline style spans emptied by deletion and restores them on undo", () => {
+    document.body.innerHTML = '<p style="font-size: 20px"><span style="font-size: 48px"><span style="color: red">test</span></span></p>'
+    const paragraph = document.querySelector("p")!
+    const text = paragraph.querySelector("span span")!.firstChild!
+    $.selectRange(text, 0, text, 4)
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+
+    editor.features.manipulation.delete("backward")
+
+    expect(paragraph.childNodes).toHaveLength(0)
+    expect($.anchor).toBe(paragraph)
+    expect($.anchorOffset).toBe(0)
+    expect(paragraph.style.fontSize).toBe("20px")
+    editor.doc.syncFromDOM()
+    const after = editor.toHTML(true)
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    editor.doc.redo()
+    expect(editor.toHTML(true)).toBe(after)
+  })
+
+  it("preserves surviving text and authored markup around the deletion", () => {
+    document.body.innerHTML = '<p><span style="font-size: 48px"></span><span id="keep" style="font-size: 48px">ab</span>'
+      + '<span style="font-size: 48px"><!--note-->cd<br></span><span style="font-size: 48px; color: red">ef</span></p>'
+    const paragraph = document.querySelector("p")!
+    const [existingEmpty, identified, withBreak, partial] = [...paragraph.children]
+    const comment = withBreak.firstChild!, br = withBreak.lastChild!
+    for(const text of [identified.firstChild!, comment.nextSibling!, partial.firstChild!]) {
+      $.selectRange(text, 0, text, text.parentElement === partial ? 1 : 2)
+      editor.features.manipulation.delete("forward")
+    }
+
+    expect([...paragraph.children]).toEqual([existingEmpty, identified, withBreak, partial])
+    expect(identified.id).toBe("keep")
+    expect(identified.textContent).toBe("")
+    expect([...withBreak.childNodes]).toEqual([comment, br])
+    expect(partial.textContent).toBe("f")
+  })
+
   it("deletes a selected element", () => {
     document.body.innerHTML = "<p>hello</p>"
     $.selectElement(document.body.firstElementChild!)
@@ -4155,6 +4372,43 @@ describe("delete()", () => {
     expectBodyToBe("<p><b>helloworld</b></p>")
     expect($.anchor).toBe(document.querySelector("b")!.firstChild)
     expect($.anchorOffset).toBe(5)
+  })
+  it("joins equivalent inline marks immediately after deleting their separator and keeps the caret at the join", () => {
+    document.body.innerHTML = '<p><code class="literal">aaa</code> <code class="literal">bbb</code></p>'
+    const paragraph = document.querySelector("p")!, first = paragraph.firstElementChild!
+    const separator = first.nextSibling!
+    $.selectRange(separator, 0, separator, 1)
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+
+    editor.features.manipulation.delete("backward")
+
+    expect(paragraph.innerHTML).toBe('<code class="literal">aaabbb</code>')
+    expect(paragraph.firstElementChild).toBe(first)
+    expect($.anchor).toBe(first.firstChild)
+    expect($.anchorOffset).toBe(3)
+
+    editor.doc.syncFromDOM()
+    const after = editor.toHTML(true)
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    editor.doc.redo()
+    expect(editor.toHTML(true)).toBe(after)
+  })
+
+  it.each([
+    ['<code title="one">aaa</code>', '<code title="two">bbb</code>', ""],
+    ["<code>aaa</code>", "<code>bbb</code>", "<!--keep-->"],
+  ])("preserves distinct marks and authored separators after deleting intervening text", (left, right, between) => {
+    document.body.innerHTML = `<p>${left} ${between}${right}</p>`
+    const paragraph = document.querySelector("p")!
+    const separator = paragraph.firstElementChild!.nextSibling!
+    $.selectRange(separator, 0, separator, 1)
+
+    editor.features.manipulation.delete("backward")
+
+    expect(paragraph.innerHTML).toBe(left + between + right)
   })
   it("merges two blocks on forward delete at the gap between them", () => {
     document.body.innerHTML = "<p>hello</p><p>world</p>"
@@ -4213,14 +4467,12 @@ describe("delete()", () => {
   // character/word/line granularities rely on Selection.modify(), which
   // happy-dom does not implement, so they cannot be tested in this environment.
 })
-describe("split()")
-describe("join()")
 describe("wrap()", () => {
-  it("wraps a <p> in a <div>", async () => {
+  it("wraps a <p> in a blockquote", async () => {
     document.body.innerHTML = "<p>hello world</p>"
     $.selectElement(document.body.firstElementChild!)
-    editor.features.manipulation.wrap(document.createElement("div"))
-    expectBodyToBe(`<div><p>hello world</p></div>`)
+    editor.features.manipulation.wrap(document.createElement("blockquote"))
+    expectBodyToBe(`<blockquote><p>hello world</p></blockquote>`)
   })
   it("wraps text in a <b>", async () => {
     document.body.innerHTML = "hello world"
@@ -4231,8 +4483,8 @@ describe("wrap()", () => {
   it("accepts a fragment as wrapper", () => {
     document.body.innerHTML = "<p>a</p>"
     $.selectElement(document.body.firstElementChild!)
-    editor.features.manipulation.wrap(fragmentFromHTML("<section></section>"))
-    expectBodyToBe(`<section><p>a</p></section>`)
+    editor.features.manipulation.wrap(fragmentFromHTML("<blockquote></blockquote>"))
+    expectBodyToBe(`<blockquote><p>a</p></blockquote>`)
   })
   it("does nothing for an empty or text-only fragment wrapper", () => {
     document.body.innerHTML = "<p>a</p>"
@@ -4246,14 +4498,14 @@ describe("wrap()", () => {
   it("wraps multiple selected blocks", () => {
     document.body.innerHTML = "<p>a</p><p>b</p>"
     $.selectRange(document.body, 0, document.body, 2)
-    editor.features.manipulation.wrap(document.createElement("div"))
-    expectBodyToBe(`<div><p>a</p><p>b</p></div>`)
+    editor.features.manipulation.wrap(document.createElement("blockquote"))
+    expectBodyToBe(`<blockquote><p>a</p><p>b</p></blockquote>`)
   })
   it("moves the current block into the previous element when called without a wrapper", () => {
-    document.body.innerHTML = "<div>x</div><p>b</p>"
+    document.body.innerHTML = "<blockquote>x</blockquote><p>b</p>"
     $.move(document.body.lastElementChild!.firstChild!, 0)
     editor.features.manipulation.wrap()
-    expectBodyToBe(`<div>x<p>b</p></div>`)
+    expectBodyToBe(`<blockquote>x<p>b</p></blockquote>`)
   })
   it("does nothing without a wrapper when there is no adjacent element", () => {
     document.body.innerHTML = "<p>b</p>"
@@ -4265,31 +4517,31 @@ describe("wrap()", () => {
 })
 describe("lift()", () => {
   it("lifts an element out of its parent", () => {
-    document.body.innerHTML = "<div><p>hello</p></div>"
+    document.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
     $.selectElement(document.querySelector("p")!)
     editor.features.manipulation.lift()
     expectBodyToBe(`<p>hello</p>`)
   })
   it("lifts the element containing the caret", () => {
-    document.body.innerHTML = "<div><p>hello</p></div>"
+    document.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
     $.move(document.querySelector("p")!.firstChild!, 2)
     editor.features.manipulation.lift()
     expectBodyToBe(`<p>hello</p>`)
   })
   it("lifts the block rather than a mark containing the caret", () => {
-    document.body.innerHTML = "<div><p><b>hello</b></p></div>"
+    document.body.innerHTML = "<blockquote><p><b>hello</b></p></blockquote>"
     $.move(document.querySelector("b")!.firstChild!, 2)
     editor.features.manipulation.lift()
     expectBodyToBe("<p><b>hello</b></p>")
   })
   it("splits the parent around a lifted element with siblings", () => {
-    document.body.innerHTML = "<div><p>a</p><p>b</p><p>c</p></div>"
+    document.body.innerHTML = "<blockquote><p>a</p><p>b</p><p>c</p></blockquote>"
     $.selectElement(document.querySelectorAll("p").item(1))
     editor.features.manipulation.lift()
-    expectBodyToBe(`<div><p>a</p></div><p>b</p><div><p>c</p></div>`)
+    expectBodyToBe(`<blockquote><p>a</p></blockquote><p>b</p><blockquote><p>c</p></blockquote>`)
   })
   it("lifts multiple levels with depth", () => {
-    document.body.innerHTML = "<section><div><p>x</p></div></section>"
+    document.body.innerHTML = "<blockquote><blockquote><p>x</p></blockquote></blockquote>"
     $.selectElement(document.querySelector("p")!)
     editor.features.manipulation.lift(2)
     expectBodyToBe(`<p>x</p>`)
@@ -4301,7 +4553,7 @@ describe("lift()", () => {
     expectBodyToBe(`<p>top</p>`)
   })
   it("selects the lifted element", () => {
-    document.body.innerHTML = "<div><p>hello</p></div>"
+    document.body.innerHTML = "<blockquote><p>hello</p></blockquote>"
     const p = document.querySelector("p")!
     $.selectElement(p)
     editor.features.manipulation.lift()
@@ -4515,7 +4767,7 @@ describe("copy()", () => {
 })
 describe("cut()", () => {
   it.each(["p", "custom-widget"])("cuts a whole selected %s through the native clipboard event", tag => {
-    document.body.innerHTML = `<div><!--before--><${tag} title="authored">hello</${tag}><!--after--></div><p>outside</p>`
+    document.body.innerHTML = `<blockquote><!--before--><${tag} title="authored">hello</${tag}><!--after--></blockquote><p>outside</p>`
     const target = document.querySelector(tag)!
     editor.features.selection.selectElement(target)
     editor.doc.syncFromDOM()
@@ -4525,7 +4777,7 @@ describe("cut()", () => {
     document.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
     expect(data.getData("text/html")).toContain(`<${tag} title="authored">hello</${tag}>`)
-    expect(document.querySelector("div")!.innerHTML).toBe("<!--before--><!--after-->")
+    expect(document.querySelector("blockquote")!.innerHTML).toBe("<!--before--><!--after-->")
     expect(editor.toHTML(true)).not.toContain("◆")
     editor.doc.syncFromDOM()
     editor.doc.undo()
@@ -4577,6 +4829,17 @@ describe("cut()", () => {
     const item = (await navigator.clipboard.read()).find(item => item.types.includes("text/plain"))
     const text = await (await item?.getType("text/plain"))?.text()
     expect(text).toBe("hello")
+  })
+  it("keeps the formatting on the clipboard and removes the emptied span", async () => {
+    document.body.innerHTML = '<p><span style="font-size: 48px">test</span></p>'
+    const text = document.querySelector("span")!.firstChild!
+    $.selectRange(text, 0, text, 4)
+
+    expect(await editor.features.manipulation.cut()).toBe(true)
+
+    const [item] = await navigator.clipboard.read()
+    expect(await (await item.getType("text/html")).text()).toContain('<span style="font-size: 48px">test</span>')
+    expectBodyToBe("<p></p>")
   })
   it("does not delete content when the clipboard write fails", async () => {
     document.body.innerHTML = "<p>keep me</p>"
@@ -4812,9 +5075,9 @@ describe("paste()", () => {
 
   it.each(["native", "beforeinput", "async"].flatMap(method =>
     ["start", "middle", "end", "range", "empty"].map(target => ({method, target})),
-  ))("preserves multiple copied paragraphs within a section ($method, $target)", async ({method, target}) => {
-    document.body.innerHTML = '<p><b>B</b></p><p><i>C</i></p><section><!--keep--><p id="target"><b><i>AD</i></b></p><test-widget>Widget</test-widget></section>'
-    const section = document.querySelector("section")!, paragraph = document.querySelector("#target")!
+  ))("preserves multiple copied paragraphs within a quote ($method, $target)", async ({method, target}) => {
+    document.body.innerHTML = '<p><b>B</b></p><p><i>C</i></p><blockquote><!--keep--><p id="target"><b><i>AD</i></b></p><test-widget>Widget</test-widget></blockquote>'
+    const section = document.querySelector("blockquote")!, paragraph = document.querySelector("#target")!
     const comment = section.firstChild!, widget = section.lastChild!
     const [second, third] = Array.from(document.querySelectorAll("p"))
     $.selectRange(second.querySelector("b")!.firstChild!, 0, third.querySelector("i")!.firstChild!, 1)
@@ -4863,7 +5126,7 @@ describe("paste()", () => {
   it.each(["native", "native-cut", "beforeinput", "async"].flatMap(method =>
     ["gap-before", "gap-after", "caret", "range", "empty-block", "element"].map(target => ({method, target})),
   ))("pastes copied heading text according to the destination ($method, $target)", async ({method, target}) => {
-    document.body.innerHTML = '<h2 id="source" title="authored"><b><i>Heading</i></b><!--source--></h2><section><!--keep--><p title="destination">hello</p><test-widget>Widget</test-widget></section>'
+    document.body.innerHTML = '<h2 id="source" title="authored"><b><i>Heading</i></b><!--source--></h2><blockquote><!--keep--><p title="destination">hello</p><test-widget>Widget</test-widget></blockquote>'
     const source = document.querySelector("h2")!, paragraph = document.querySelector("p")!, widget = document.querySelector("test-widget")!
     const text = source.querySelector("i")!.firstChild!
     $.selectRange(text, 1, text, 5)
@@ -4893,7 +5156,7 @@ describe("paste()", () => {
     const structural = target.startsWith("gap") || target === "element"
     expect(document.querySelectorAll("h2")).toHaveLength(structural ? 2 : 1)
     if(structural) {
-      const pasted = document.querySelector("section h2")!
+      const pasted = document.querySelector("blockquote h2")!
       expect(pasted.innerHTML).toBe("<b><i>eadi</i></b>")
       expect(pasted.getAttribute("title")).toBe("authored")
       if(target === "gap-before") expect(pasted.nextElementSibling).toBe(paragraph)
@@ -4906,7 +5169,7 @@ describe("paste()", () => {
     }
     expect(document.querySelector("#source")).toBe(source)
     expect(document.querySelector("test-widget")).toBe(widget)
-    expect(document.querySelector("section")!.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
+    expect(document.querySelector("blockquote")!.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
     const changed = editor.toHTML(true)
     expect(changed).not.toContain("◆")
     expect(changed).not.toContain("webwriter-clipboard")
@@ -5052,6 +5315,26 @@ describe("paste()", () => {
     $.move(document.body.firstElementChild!)
     await editor.features.manipulation.paste()
     expectBodyToBe("<p>hello world</p>")
+  })
+  it.each(["move selection", "replace target", "disable and re-enable"])("discards a delayed clipboard read after %s", async change => {
+    document.body.innerHTML = "<p>First</p><p>Second</p>"
+    const [first, second] = Array.from(document.body.querySelectorAll("p"))
+    $.move(first.firstChild!, 1)
+    let resolve!: (items: ClipboardItem[]) => void
+    vi.spyOn(navigator.clipboard, "read").mockImplementation(() => new Promise(complete => { resolve = complete }))
+    try {
+      const pending = editor.features.manipulation.paste()
+      if(change === "move selection") $.move(second.firstChild!, 1)
+      if(change === "replace target") first.replaceWith(first.cloneNode(true))
+      if(change === "disable and re-enable") {
+        editor.features.manipulation.disable()
+        editor.features.manipulation.enable()
+      }
+      resolve([new ClipboardItem({"text/plain": "Clipboard"})])
+      expect(await pending).toBe(false)
+      expectBodyToBe("<p>First</p><p>Second</p>")
+    }
+    finally { vi.mocked(navigator.clipboard.read).mockRestore() }
   })
   it("replaces the selected element with clipboard content", async () => {
     await navigator.clipboard.write([new ClipboardItem({
@@ -5375,7 +5658,7 @@ describe("explicit multi-element selection editing", () => {
   })
 
   it("changes and clears website zoom without changing its figure or other declarations", () => {
-    document.body.innerHTML = '<section><figure style="zoom: 90%"><!--keep--><iframe style="width: 300px; height: 160px; max-width: 100%"></iframe><figcaption>Lesson</figcaption></figure><iframe></iframe></section>'
+    document.body.innerHTML = '<blockquote><figure style="zoom: 90%"><!--keep--><iframe style="width: 300px; height: 160px; max-width: 100%"></iframe><figcaption>Lesson</figcaption></figure><iframe></iframe></blockquote>'
     const figure = document.querySelector("figure")!
     const [website, sibling] = document.querySelectorAll("iframe")
     $.selectElement(figure)
@@ -5421,13 +5704,13 @@ describe("explicit multi-element selection editing", () => {
   })
 
   it("projects and edits the paragraph and its ancestors at a collapsed text caret", () => {
-    document.body.innerHTML = '<section id="section"><div id="container"><p id="target">hello</p></div></section>'
+    document.body.innerHTML = '<blockquote id="quote"><figure id="container"><p id="target">hello</p></figure></blockquote>'
     const text = document.querySelector("p")!.firstChild!
     $.selectRange(text, 2)
 
     const states = editor.features.manipulation.getSelectedElementTypes()
     expect(states.map(state => [state.element.localName, state.count])).toEqual(expect.arrayContaining([
-      ["p", 1], ["div", 1], ["section", 1],
+      ["p", 1], ["figure", 1], ["blockquote", 1],
     ]))
     editor.features.manipulation.actions.setSelectedElementAttribute({
       type: "setSelectedElementAttribute", selectionType, name: "title", value: "selected",
@@ -5456,19 +5739,19 @@ describe("explicit multi-element selection editing", () => {
   })
 
   it("groups and edits all authored containers intersected across nested sections", () => {
-    document.body.innerHTML = '<section id="first-section"><p id="first"><span>one</span><!--keep--></p></section><section id="second-section"><p id="second"><em>two</em></p></section>'
+    document.body.innerHTML = '<blockquote id="first-section"><p id="first"><span>one</span><!--keep--></p></blockquote><blockquote id="second-section"><p id="second"><em>two</em></p></blockquote>'
     const [firstText, secondText] = [document.querySelector("span")!.firstChild!, document.querySelector("em")!.firstChild!]
     $.selectRange(firstText, 0, secondText, 3)
 
     const states = editor.features.manipulation.getSelectedElementTypes()
     expect(states.map(state => [state.element.localName, state.count])).toEqual(expect.arrayContaining([
-      ["p", 2], ["section", 2], ["span", 1], ["em", 1],
+      ["p", 2], ["blockquote", 2], ["span", 1], ["em", 1],
     ]))
     editor.features.manipulation.actions.setSelectedElementAttribute({
       type: "setSelectedElementAttribute", selectionType, name: "data-selected", value: "yes",
     })
     editor.features.manipulation.actions.setSelectedElementStyles({
-      type: "setSelectedElementStyles", selectionType: {localName: "section", namespaceURI: htmlNamespace},
+      type: "setSelectedElementStyles", selectionType: {localName: "blockquote", namespaceURI: htmlNamespace},
       styles: {"background-color": "gold"},
     })
 
@@ -5516,7 +5799,7 @@ describe("text input normalization", () => {
 describe("setBlockType()", () => {
   it("does not change heading levels on a board", () => {
     try {
-      document.body.innerHTML = '<section class="ww-board-column"><h2>Title</h2><section class="ww-board-card"><h3>Card heading</h3></section></section>'
+      document.body.innerHTML = '<blockquote class="ww-board-column"><h2>Title</h2><blockquote class="ww-board-card"><h3>Card heading</h3></blockquote></blockquote>'
       const heading = document.querySelector("h3")!
       $.move(heading.firstChild!)
       document.body.classList.add("ww-board")
@@ -5527,8 +5810,8 @@ describe("setBlockType()", () => {
   })
 
   it("changes only scoped headings in a mixed selection and preserves DOM and undo", () => {
-    document.body.innerHTML = '<section><h2 id="intro" class="lead"><b>Hello</b><!--keep--></h2><p>Paragraph</p><h3>Other level</h3><h2>Second</h2><test-widget><h2>Widget heading</h2></test-widget></section>'
-    const section = document.querySelector("section")!, first = document.querySelector("h2")!
+    document.body.innerHTML = '<blockquote><h2 id="intro" class="lead"><b>Hello</b><!--keep--></h2><p>Paragraph</p><h3>Other level</h3><h2>Second</h2><test-widget><h2>Widget heading</h2></test-widget></blockquote>'
+    const section = document.querySelector("blockquote")!, first = document.querySelector("h2")!
     const children = Array.from(first.childNodes)
     const paragraph = document.querySelector("p"), other = document.querySelector("h3"), widget = document.querySelector("test-widget")
     $.selectRange(section, 0, section, section.childNodes.length)
@@ -5540,16 +5823,16 @@ describe("setBlockType()", () => {
     expect(replacement.id).toBe("intro")
     expect(replacement).toHaveClass("lead")
     expect(Array.from(replacement.childNodes)).toEqual(children)
-    expect(document.querySelector("section")).toBe(section)
+    expect(document.querySelector("blockquote")).toBe(section)
     expect(document.querySelector("p")).toBe(paragraph)
     expect(document.querySelector("h3")).toBe(other)
     expect(widget!.innerHTML).toBe("<h2>Widget heading</h2>")
     editor.doc.syncFromDOM()
     expect(editor.doc.body.toString()).not.toContain("◆")
     editor.doc.undo()
-    expect(document.querySelectorAll("section > h2")).toHaveLength(2)
+    expect(document.querySelectorAll("blockquote > h2")).toHaveLength(2)
     editor.doc.redo()
-    expect(document.querySelectorAll("section > h6")).toHaveLength(2)
+    expect(document.querySelectorAll("blockquote > h6")).toHaveLength(2)
   })
 
   it("does nothing when the scoped heading was replaced before the command", () => {
@@ -5562,8 +5845,8 @@ describe("setBlockType()", () => {
   })
 
   it.each(["caret", "range", "node"])("converts paragraphs to heading text and back with a %s selection", selection => {
-    document.body.innerHTML = '<section><test-widget></test-widget><!--keep--><p id="intro" class="lead">  first\n<b>hello</b><br>tail</p></section>'
-    const section = document.querySelector("section")!
+    document.body.innerHTML = '<blockquote><test-widget></test-widget><!--keep--><p id="intro" class="lead">  first\n<b>hello</b><br>tail</p></blockquote>'
+    const section = document.querySelector("blockquote")!
     const paragraph = document.querySelector("p")!
     const children = Array.from(paragraph.childNodes)
     const siblings = Array.from(section.childNodes).slice(0, 2)
@@ -5579,7 +5862,7 @@ describe("setBlockType()", () => {
       expect(replacement).toHaveClass("lead")
       expect(Array.from(replacement.childNodes)).toEqual(children)
       expect(Array.from(section.childNodes).slice(0, 2)).toEqual(siblings)
-      expect(document.querySelector("section")).toBe(section)
+      expect(document.querySelector("blockquote")).toBe(section)
       if(selection === "node") expect($.selectedElement).toBe(replacement)
       else {
         expect($.anchor).toBe(text)
@@ -5645,16 +5928,16 @@ describe("setBlockType()", () => {
   })
 
   it("converts every selected leaf block without rebuilding their container", () => {
-    document.body.innerHTML = "<section><p>one</p><h1>two</h1><pre>three</pre></section>"
-    const section = document.querySelector("section")!
+    document.body.innerHTML = "<blockquote><p>one</p><h1>two</h1><pre>three</pre></blockquote>"
+    const section = document.querySelector("blockquote")!
     const first = section.firstElementChild!.firstChild!
     const last = section.lastElementChild!.firstChild!
     $.selectRange(first, 1, last, 3)
 
     editor.features.manipulation.setBlockType("h3")
 
-    expectBodyToBe('<section><h3 id="one">one</h3><h3 id="two">two</h3><h3 id="three">three</h3></section>')
-    expect(document.querySelector("section")).toBe(section)
+    expectBodyToBe('<blockquote><h3 id="one">one</h3><h3 id="two">two</h3><h3 id="three">three</h3></blockquote>')
+    expect(document.querySelector("blockquote")).toBe(section)
   })
 
   it("disallows converting paragraphs nested in list items to headings", () => {
@@ -5698,13 +5981,13 @@ describe("setBlockType()", () => {
   })
 
   it("retains parent selector constraints when unfamiliar siblings are present", () => {
-    document.body.innerHTML = "<address><p>contact</p><demo-widget></demo-widget></address>"
+    document.body.innerHTML = '<address data-ww-attribution-name="Author"><p>contact</p><demo-widget></demo-widget></address>'
     $.move(document.querySelector("p")!.firstChild!, 2)
 
     const count = editor.features.manipulation.setBlockType("h2")
 
     expect(count).toBe(0)
-    expectBodyToBe("<address><p>contact</p><demo-widget></demo-widget></address>")
+    expectBodyToBe('<address data-ww-attribution-name="Author"><p>contact</p><demo-widget></demo-widget></address>')
   })
 
   it("formats the schema-provided initial paragraph", () => {
@@ -5777,7 +6060,7 @@ describe("setStyle()", () => {
   })
 
   it("reads and adopts legacy frame decoration on an explicit figure style edit", () => {
-    document.body.innerHTML = '<section><figure style="background-color: blue"><div style="background-color: red; border-radius: 8px; width: 160px"><p>Text</p><!--keep--></div><figcaption>Caption</figcaption></figure></section>'
+    document.body.innerHTML = '<blockquote><figure style="background-color: blue"><blockquote style="background-color: red; border-radius: 8px; width: 160px"><p>Text</p><!--keep--></blockquote><figcaption>Caption</figcaption></figure></blockquote>'
     const figure = document.querySelector("figure")!, content = figure.firstElementChild!
     const paragraph = content.querySelector("p")!
     $.move(paragraph.firstChild!, 1)
@@ -5797,8 +6080,8 @@ describe("setStyle()", () => {
   })
 
   it("resets the figure without restyling multiple independently authored children", () => {
-    document.body.innerHTML = '<figure style="background-color: blue"><p style="color:red">One</p><!--keep--><aside style="border:1px solid">Two</aside><figcaption>Caption</figcaption></figure>'
-    const figure = document.querySelector("figure")!, aside = figure.querySelector("aside")!
+    document.body.innerHTML = '<figure style="background-color: blue"><p style="color:red">One</p><!--keep--><blockquote style="border:1px solid">Two</blockquote><figcaption>Caption</figcaption></figure>'
+    const figure = document.querySelector("figure")!, aside = figure.querySelector("blockquote")!
     const markup = figure.innerHTML
     $.selectElement(aside)
     const {getStyleState, resetStyle} = editor.features.manipulation.actions
@@ -6232,8 +6515,8 @@ describe("setStyle()", () => {
     })
   })
 
-  it.each(["section", "div", "demo-widget"])("styles the top-level %s from nested content in the Edit toolbox", tag => {
-    document.body.innerHTML = `<${tag}><div><p style="color: blue">hello</p></div></${tag}><p>other</p>`
+  it.each(["blockquote", "figure", "demo-widget"])("styles the top-level %s from nested content in the Edit toolbox", tag => {
+    document.body.innerHTML = `<${tag}><blockquote><p style="color: blue">hello</p></blockquote></${tag}><p>other</p>`
     const outer = document.body.firstElementChild!
     const paragraph = outer.querySelector("p")!
     $.move(paragraph.firstChild!, 2)
@@ -6247,7 +6530,7 @@ describe("setStyle()", () => {
   })
 
   it("resets all top-level inline styles without changing nested content and supports undo", () => {
-    document.body.innerHTML = '<section id="target" style="color: red; --custom: 1; rotate: 30deg"><p style="color: blue">hello</p></section><p style="opacity: 0.5">other</p>'
+    document.body.innerHTML = '<blockquote id="target" style="color: red; --custom: 1; rotate: 30deg"><p style="color: blue">hello</p></blockquote><p style="opacity: 0.5">other</p>'
     const target = document.body.firstElementChild!
     $.move(target.querySelector("p")!.firstChild!, 2)
     editor.doc.syncFromDOM()
@@ -6280,11 +6563,11 @@ describe("setStyle()", () => {
   })
 
   it("styles selected document contents without styling the document itself", () => {
-    document.body.innerHTML = '<p style="color: red">one</p><!--keep--><section><p>two</p></section>'
+    document.body.innerHTML = '<p style="color: red">one</p><!--keep--><blockquote><p>two</p></blockquote>'
     const children = Array.from(document.body.children)
     $.selectRange(document.body, 0, document.body, document.body.childNodes.length)
     const manipulation = editor.features.manipulation
-    expect(manipulation.getSelectedElementTypes().map(group => group.element.localName)).toEqual(["p", "section"])
+    expect(manipulation.getSelectedElementTypes().map(group => group.element.localName)).toEqual(["p", "blockquote"])
     expect(manipulation.actions.getStyleState({type: "getStyleState", topLevel: true}).target?.localName).toBe("p")
     manipulation.actions.setStyle({type: "setStyle", topLevel: true, styles: {padding: "4px"}})
     expect(children.every(child => (child as HTMLElement).style.padding === "4px")).toBe(true)
@@ -6298,7 +6581,7 @@ describe("setStyle()", () => {
     // a widget (atomic: its light DOM is not addressed), an empty element and a
     // table, and ends at the start of a paragraph, whose content it does not reach.
     document.body.innerHTML = `${far(0)}<ul id="list"><li id="skipped">zero</li><li id="item"><b id="bold">one</b> two</li></ul>bare<!--keep-->`
-      + '<demo-widget id="widget"><span id="inner">inner</span></demo-widget><div id="empty"></div>'
+      + '<demo-widget id="widget"><span id="inner">inner</span></demo-widget><blockquote id="empty"></blockquote>'
       + `<table id="table"><tbody id="body"><tr id="row"><td id="cell">cell</td></tr></tbody></table><p id="untouched">untouched</p>${far(30)}`
     const outside = new Set<Node>(document.querySelectorAll(".far"))
     const bold = document.querySelector("#bold")!, untouched = document.querySelector("#untouched")!
@@ -6339,7 +6622,7 @@ describe("setStyle()", () => {
   })
 
   it("keeps captured widget styling on its top-level container", () => {
-    document.body.innerHTML = '<section><demo-widget></demo-widget></section><p>other</p>'
+    document.body.innerHTML = '<blockquote><demo-widget></demo-widget></blockquote><p>other</p>'
     const container = document.body.firstElementChild!, widget = container.firstElementChild!
     $.selectGap(container, "before")
     editor.features.selection.captureElement(widget, {preserveNativeSelection: true})
@@ -6361,7 +6644,7 @@ describe("setStyle()", () => {
   })
 
   it("disables top-level gap styling while preserving document styling", () => {
-    document.body.innerHTML = '<section><p>one</p></section><p>two</p>'
+    document.body.innerHTML = '<blockquote><p>one</p></blockquote><p>two</p>'
     $.selectGap(document.body.lastElementChild!, "before")
     expect(editor.features.manipulation.actions.getStyleState({type: "getStyleState", topLevel: true}).target).toBeNull()
     editor.features.manipulation.actions.setStyle({type: "setStyle", topLevel: true, styles: {"background-color": "red"}})
@@ -6378,19 +6661,19 @@ describe("setStyle()", () => {
   })
 
   it("resolves a replaced top-level container from the current selection", () => {
-    document.body.innerHTML = '<section><p>old</p></section>'
+    document.body.innerHTML = '<blockquote><p>old</p></blockquote>'
     $.move(document.querySelector("p")!.firstChild!, 1)
     const previous = editor.features.manipulation.topLevelStyleTarget!
-    previous.replaceWith(document.createElement("article"))
-    document.querySelector("article")!.innerHTML = '<div><p>new</p></div>'
+    previous.replaceWith(document.createElement("figure"))
+    document.querySelector("figure")!.innerHTML = '<div><p>new</p></div>'
     $.move(document.querySelector("p")!.firstChild!, 1)
     editor.features.manipulation.actions.setStyle({type: "setStyle", topLevel: true, styles: {opacity: "0.5"}})
-    expect(document.querySelector("article")).toHaveStyle({opacity: "0.5"})
+    expect(document.querySelector("figure")).toHaveStyle({opacity: "0.5"})
     expect(previous).not.toHaveAttribute("style")
   })
 
   it.each(["caret", "range", "summary", "inline"])("styles the details containing a %s selection in its summary", mode => {
-    document.body.innerHTML = '<section><details open><summary title="keep">Hello <b>world</b></summary><!--keep--><p>Body</p><test-widget></test-widget></details><p>Outside</p></section>'
+    document.body.innerHTML = '<blockquote><details open><summary title="keep">Hello <b>world</b></summary><!--keep--><p>Body</p><test-widget></test-widget></details><p>Outside</p></blockquote>'
     const details = document.querySelector("details")!, summary = details.querySelector("summary")!
     const bold = summary.querySelector("b")!, body = details.querySelector("p")!, widget = details.querySelector("test-widget")!
     if(mode === "caret") $.move(bold.firstChild!, 2)
@@ -6407,7 +6690,7 @@ describe("setStyle()", () => {
     expect(summary).not.toHaveAttribute("style")
     expect(body).not.toHaveAttribute("style")
     expect(widget).not.toHaveAttribute("style")
-    expect(document.querySelector("section")).not.toHaveAttribute("style")
+    expect(document.querySelector("blockquote")).not.toHaveAttribute("style")
     editor.doc.syncFromDOM()
     const changed = editor.toHTML(true)
     expect(changed).not.toContain("◆")
@@ -6619,7 +6902,7 @@ describe("setStyle()", () => {
     expect(paragraph).toHaveStyle({minHeight: "20px"})
   })
   it("does not change root layout when the selection is a gap", () => {
-    document.body.innerHTML = "<section><p>one</p><p>two</p></section>"
+    document.body.innerHTML = "<blockquote><p>one</p><p>two</p></blockquote>"
     const section = document.body.firstElementChild!
     $.selectGap(section.lastElementChild!, "before")
 
@@ -6649,10 +6932,9 @@ describe("setStyle()", () => {
     expect(paragraph.firstElementChild).not.toHaveAttribute("style")
     expect(paragraph.lastElementChild).not.toHaveAttribute("style")
   })
-  it("skips a section wrapper as the structural common ancestor across blocks", () => {
-    document.body.innerHTML = "<section><p>one</p><p>two</p></section>"
+  it("skips a quote wrapper as the structural common ancestor across blocks", () => {
+    document.body.innerHTML = "<blockquote><p>one</p><p>two</p></blockquote>"
     const section = document.body.firstElementChild!
-    $.selectRange(section.firstElementChild!.firstChild!, 0, section.lastElementChild!.firstChild!, 3)
 
     editor.features.manipulation.setStyle({"background-color": "gold"})
 
@@ -6662,8 +6944,8 @@ describe("setStyle()", () => {
     expect(section.firstElementChild).not.toHaveAttribute("style")
   })
   it("applies paragraph styles to every selected block instead of their common ancestor", () => {
-    document.body.innerHTML = '<section><p style="color: red">one</p><p>two</p></section>'
-    const section = document.querySelector("section")!
+    document.body.innerHTML = '<blockquote><p style="color: red">one</p><p>two</p></blockquote>'
+    const section = document.querySelector("blockquote")!
     const paragraphs = Array.from(document.querySelectorAll<HTMLElement>("p"))
     $.selectRange(paragraphs[0].firstChild!, 1, paragraphs[1].firstChild!, 2)
 
@@ -6695,7 +6977,7 @@ describe("setStyle()", () => {
     expect(paragraphs.every(paragraph => paragraph.style.textIndent === "")).toBe(true)
   })
   it("projects a shared paragraph declaration from a multi-block selection", () => {
-    document.body.innerHTML = '<section><p style="text-align: center">one</p><p style="text-align: center">two</p></section>'
+    document.body.innerHTML = '<blockquote><p style="text-align: center">one</p><p style="text-align: center">two</p></blockquote>'
     const paragraphs = document.querySelectorAll("p")
     $.selectRange(paragraphs[0].firstChild!, 0, paragraphs[1].firstChild!, 3)
 
@@ -6716,7 +6998,7 @@ describe("setStyle()", () => {
     expect(document.body).not.toHaveStyle({display: "grid"})
   })
   it("reports a mixed paragraph declaration as unset", () => {
-    document.body.innerHTML = '<section><p style="text-align: start">one</p><p style="text-align: end">two</p></section>'
+    document.body.innerHTML = '<blockquote><p style="text-align: start">one</p><p style="text-align: end">two</p></blockquote>'
     const paragraphs = document.querySelectorAll("p")
     $.selectRange(paragraphs[0].firstChild!, 0, paragraphs[1].firstChild!, 3)
 
@@ -6747,7 +7029,7 @@ describe("setStyle()", () => {
     expect(table).toHaveStyle({borderCollapse: "collapse"})
   })
   it.each([false, true])("styles selected cells and mirrors their shared borders (Edit toolbox: %s)", topLevel => {
-    document.body.innerHTML = '<section><!--keep--><table><thead><tr><th colspan="2">Heading</th><th>Other</th></tr></thead><tbody><tr><td><p>one</p></td><td><demo-widget></demo-widget></td><td>three</td></tr></tbody></table></section>'
+    document.body.innerHTML = '<blockquote><!--keep--><table><thead><tr><th colspan="2">Heading</th><th>Other</th></tr></thead><tbody><tr><td><p>one</p></td><td><demo-widget></demo-widget></td><td>three</td></tr></tbody></table></blockquote>'
     const table = document.querySelector("table")!
     const [heading, other, first, second, third] = Array.from(table.querySelectorAll("td, th")) as HTMLTableCellElement[]
     const children = Array.from(table.querySelectorAll("*"))
@@ -6770,7 +7052,7 @@ describe("setStyle()", () => {
       expect(neighbor.style.padding).toBe("")
       expect(neighbor.style.color).toBe("")
     }
-    for(const element of [table, document.querySelector("section"), first.firstElementChild, second.firstElementChild]) {
+    for(const element of [table, document.querySelector("blockquote"), first.firstElementChild, second.firstElementChild]) {
       expect(element).not.toHaveAttribute("style")
     }
     expect(Array.from(table.querySelectorAll("*"))).toEqual(children)
@@ -6815,7 +7097,7 @@ describe("setStyle()", () => {
     expect(document.querySelector("table")).not.toHaveAttribute("style")
   })
   it.each([false, true])("styles the whole table without spreading layout styles to cells (Edit toolbox: %s)", topLevel => {
-    document.body.innerHTML = '<section><!--keep--><table><caption>Title</caption><thead><tr><th>Heading</th><th>Other</th></tr></thead><tbody><tr><td style="background: white">one<table><tbody><tr><td>Nested</td></tr></tbody></table></td><td><demo-widget><table><tbody><tr><td>Private</td></tr></tbody></table></demo-widget></td></tr></tbody></table></section>'
+    document.body.innerHTML = '<blockquote><!--keep--><table><caption>Title</caption><thead><tr><th>Heading</th><th>Other</th></tr></thead><tbody><tr><td style="background: white">one<table><tbody><tr><td>Nested</td></tr></tbody></table></td><td><demo-widget><table><tbody><tr><td>Private</td></tr></tbody></table></demo-widget></td></tr></tbody></table></blockquote>'
     const table = document.querySelector("table")!
     const cells = Array.from(table.querySelectorAll<HTMLTableCellElement>(":scope > thead > tr > th, :scope > tbody > tr > td"))
     const descendants = Array.from(table.querySelectorAll("*"))
@@ -7393,6 +7675,34 @@ describe("unified content transfer", () => {
     expect(hasPresentationState(document.body, "drop-selection-active")).toBe(false)
   })
 
+  it("uses the rotated disclosure's painted box and local gap for ribbon dragover", () => {
+    document.body.innerHTML = '<details open style="width:200px;height:120px;rotate:90deg">'
+      + '<summary>Title</summary><p style="width:200px;height:20px">Before</p><p style="width:200px;height:20px">After</p></details>'
+    const details = document.querySelector("details")!, [before, after] = details.querySelectorAll("p")
+    document.body.className = "ww-canvas"
+    const rects = [
+      vi.spyOn(details, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 100, 120, 200)),
+      vi.spyOn(details.querySelector("summary")!, "getBoundingClientRect").mockReturnValue(new DOMRect(177, 100, 20, 200)),
+      vi.spyOn(before, "getBoundingClientRect").mockReturnValue(new DOMRect(157, 100, 20, 200)),
+      vi.spyOn(after, "getBoundingClientRect").mockReturnValue(new DOMRect(117, 100, 20, 200)),
+    ]
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(details)
+    const data = ribbonData("picture")
+    try {
+      document.body.dispatchEvent(transferEvent("dragover", data, {clientX: 147, clientY: 165}))
+      const marker = editor.appendix.querySelector<HTMLElement>('[part~="drop-range-gap"]')!
+      expect(marker.style.left).toBe("147px")
+      expect(marker.style.top).toBe("100px")
+      expect(marker.style.getPropertyValue("--drop-range-transform")).toContain("translateY(-50%)")
+
+      hit.mockReturnValue(document.body)
+      vi.spyOn($, "pointFromCoords").mockReturnValue({node: before.firstChild!, offset: 1})
+      document.body.dispatchEvent(transferEvent("dragover", data, {clientX: 147, clientY: 165}))
+      expect(marker.isConnected).toBe(false)
+    }
+    finally { hit.mockRestore(); rects.forEach(rect => rect.mockRestore()) }
+  })
+
   it.each(["document", "canvas", "slides"] as const)("captures ribbon drops on editor overlays in %s", mode => {
     document.body.className = ""
     if(mode !== "document") expect(editor.setDocumentLayout(mode, "document")).toBe(true)
@@ -7528,11 +7838,13 @@ describe("unified content transfer", () => {
       expect($.selectedElement).not.toBe(root)
     })
 
-    it.each(["ul", "ol"])("uses the virtual empty-list selection for %s", tag => {
+    it.each(["ul", "ol"])("places the caret in the first item of a dropped %s", tag => {
       const list = drop(tag)
       expect(list.localName).toBe(tag)
-      expect(list.children).toHaveLength(0)
-      expect($.anchor).toBe(list)
+      expect(list.children).toHaveLength(1)
+      expect(list.firstElementChild!.matches("li:empty")).toBe(true)
+      expect($.anchor).toBe(list.firstElementChild)
+      expect($.anchorOffset).toBe(0)
       expect(editor.features.list.getState().type).toBe(tag)
     })
 
@@ -7878,17 +8190,17 @@ describe("unified content transfer", () => {
   })
 
   it.each((["canvas", "slides"] as const).flatMap(mode => [false, true].map(copy => ({mode, copy}))))("preserves a $mode item's layer on native move and raises only a new copy (copy: $copy)", ({mode, copy}) => {
-    document.body.innerHTML = '<article style="z-index:1">Background</article><p style="z-index:40">Front</p>'
+    document.body.innerHTML = '<blockquote style="z-index:1">Background</blockquote><p style="z-index:40">Front</p>'
     expect(editor.setDocumentLayout(mode, "document")).toBe(true)
     const root = mode === "canvas" ? document.body : document.querySelector<HTMLElement>(".ww-slide")!
-    const source = root.querySelector("article")!, front = root.querySelector("p")!
+    const source = root.querySelector("blockquote")!, front = root.querySelector("p")!
     vi.spyOn(root, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600))
     $.selectElement(source)
     const data = new DataTransfer()
     editor.features.manipulation.startNodeDrag(transferEvent("dragstart", data) as DragEvent, source)
     vi.spyOn($, "pointFromCoords").mockReturnValue({node: root, offset: root.childNodes.length})
     root.dispatchEvent(transferEvent("drop", data, {clientX: 300, clientY: 250, ctrlKey: copy}))
-    const items = root.querySelectorAll("article")
+    const items = root.querySelectorAll("blockquote")
     expect(items).toHaveLength(copy ? 2 : 1)
     expect(source.style.zIndex).toBe("1")
     expect(front.style.zIndex).toBe("40")
@@ -8184,8 +8496,8 @@ describe("unified content transfer", () => {
 
   it.each(["mover", "scale-up", "scale-right", "scale-down", "scale-left"].flatMap(handle =>
     [false, true].map(copy => ({handle, copy}))))("uses native element drag semantics from $handle (copy: $copy)", ({handle, copy}) => {
-    document.body.innerHTML = '<section><demo-widget draggable="false">before<!--keep--><b>content</b></demo-widget></section><p>target</p>'
-    const source = document.querySelector("demo-widget")!, section = source.parentElement!
+    document.body.innerHTML = '<blockquote><demo-widget draggable="false">before<!--keep--><b>content</b></demo-widget></blockquote><p>target</p>'
+    const source = document.querySelector("demo-widget")!, quote = source.parentElement!
     const children = Array.from(source.childNodes)
     editor.features.selection.captureElement(source)
     const mover = editor.features.transformation.overlay.querySelector<HTMLElement>(`#◆transform-overlay-${handle}`)!
@@ -8209,7 +8521,7 @@ describe("unified content transfer", () => {
     expect(result.localName).toBe("demo-widget")
     expect(result.getAttribute("draggable")).toBe("false")
     if(copy) {
-      expect(source.parentElement).toBe(section)
+      expect(source.parentElement).toBe(quote)
       expect(result).not.toBe(source)
     }
     else {
@@ -8223,8 +8535,8 @@ describe("unified content transfer", () => {
   })
 
   it.each([[80, "left"], [220, "right"], [500, "right"]] as const)("floats dragged content at x=%i with native CSS", (x, side) => {
-    document.body.innerHTML = '<pre>source</pre><article><p>nested</p></article>'
-    const source = document.querySelector("pre") as HTMLPreElement, target = document.querySelector("article")!
+    document.body.innerHTML = '<pre>source</pre><blockquote><p>nested</p></blockquote>'
+    const source = document.querySelector("pre")!, target = document.querySelector("blockquote")!
     const nested = target.querySelector("p")!
     vi.spyOn(nested, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 100, 100))
     const {data} = beginDrag(source)
@@ -8278,8 +8590,8 @@ describe("unified content transfer", () => {
     ["a descendant", "nested"],
   ] as const)("does not float or preview a drop onto %s in either half", (_description, hitSelector) => {
     for(const x of [125, 175]) {
-      document.body.innerHTML = '<aside style="color: red; float: left; margin: 8px; width: 80px"><p>source <strong>nested</strong></p></aside><p>end</p>'
-      const source = document.querySelector("aside") as HTMLElement
+      document.body.innerHTML = '<blockquote style="color: red; float: left; margin: 8px; width: 80px"><p>source <strong>nested</strong></p></blockquote><p>end</p>'
+      const source = document.querySelector("blockquote")!
       const hit = hitSelector === "source" ? source : source.querySelector("strong")!
       const originalStyle = source.getAttribute("style")
       const originalOrder = Array.from(document.body.childNodes)
@@ -8464,11 +8776,11 @@ describe("unified content transfer", () => {
   })
 
   it.each([false, true].flatMap(copy => ["before", "after"].map(edge => ({copy, edge}))))("returns floated content to a zero-margin flow gap from $edge (copy: $copy)", ({copy, edge}) => {
-    document.body.innerHTML = '<picture style="width:80px;margin:9px;color:teal" class="ww-float-right"><!--keep--><img alt="source"></picture><section><p>first</p><!--boundary--><p>second</p></section>'
-    const source = document.querySelector("picture")!, section = document.querySelector("section")!
-    const [first, second] = Array.from(section.children)
+    document.body.innerHTML = '<picture style="width:80px;margin:9px;color:teal" class="ww-float-right"><!--keep--><img alt="source"></picture><blockquote><p>first</p><!--boundary--><p>second</p></blockquote>'
+    const source = document.querySelector("picture")!, quote = document.querySelector("blockquote")!
+    const [first, second] = Array.from(quote.children)
     const child = source.querySelector("img")!
-    const comment = section.childNodes[1]
+    const comment = quote.childNodes[1]
     vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 50, 100, 80))
     vi.spyOn(second, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 130, 100, 80))
     const target = edge === "before" ? second : first
@@ -8482,15 +8794,15 @@ describe("unified content transfer", () => {
     expect(editor.appendix.querySelector("#◆float-drop-preview")).toBeNull()
     expect(editor.appendix.querySelector('[part~="drop-range-gap"]')).not.toBeNull()
     target.dispatchEvent(transferEvent("drop", data, point))
-    const placed = section.children[1] as HTMLElement
-    expect(Array.from(section.children).map(element => element.localName)).toEqual(["p", "picture", "p"])
+    const placed = quote.children[1] as HTMLElement
+    expect(Array.from(quote.children).map(element => element.localName)).toEqual(["p", "picture", "p"])
     expect(placed).not.toHaveClass("ww-float-right")
     expect(placed.style.margin).toBe("9px")
     expect(placed.style.width).toBe("80px")
     expect(placed.style.color).toBe("teal")
     expect(placed === source).toBe(!copy)
     if(!copy) expect(placed.querySelector("img")).toBe(child)
-    expect(section.contains(comment)).toBe(true)
+    expect(quote.contains(comment)).toBe(true)
     expect(editor.appendix.querySelector('[part~="drop-range-gap"]')).toBeNull()
     editor.doc.syncFromDOM()
     const changed = editor.toHTML(true)
@@ -8652,7 +8964,7 @@ describe("unified content transfer", () => {
   })
 
   it.each(["left", "right"] as const)("offers both float columns when the existing float is on the %s", side => {
-    document.body.innerHTML = `<aside class="ww-float-${side}">Existing</aside><p>Anchor</p><video style="width:80px;height:60px"></video>`
+    document.body.innerHTML = `<blockquote class="ww-float-${side}">Existing</blockquote><p>Anchor</p><video style="width:80px;height:60px"></video>`
     document.body.style.cssText = '--ww-float-width:280px;padding-left:340px;padding-right:340px'
     vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1400, 700))
     const anchor = document.querySelector("p")!, source = document.querySelector("video")!
@@ -8664,7 +8976,7 @@ describe("unified content transfer", () => {
       expect(editor.appendix.querySelector("#◆float-drop-preview")?.getAttribute("part")).toContain(`float-drop-preview-${targetSide}`)
       document.documentElement.dispatchEvent(transferEvent("drop", data, point))
       expect(source.classList.contains(`ww-float-${targetSide}`)).toBe(true)
-      expect(document.querySelector("aside")!.classList.contains(`ww-float-${side}`)).toBe(true)
+      expect(document.querySelector("blockquote")!.classList.contains(`ww-float-${side}`)).toBe(true)
     }
   })
 
@@ -8711,10 +9023,10 @@ describe("unified content transfer", () => {
   })
 
   it("extends a narrow nested element's side targets through the full viewport margins", () => {
-    document.body.innerHTML = '<div><p>nested</p></div>'
+    document.body.innerHTML = '<blockquote><p>nested</p></blockquote>'
     document.body.style.cssText = '--ww-float-width:280px;padding-left:340px;padding-right:340px'
     vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1400, 700))
-    vi.spyOn(document.querySelector("div")!, "getBoundingClientRect").mockReturnValue(new DOMRect(500, 20, 200, 30))
+    vi.spyOn(document.querySelector("blockquote")!, "getBoundingClientRect").mockReturnValue(new DOMRect(500, 20, 200, 30))
     vi.spyOn(document.querySelector("p")!, "getBoundingClientRect").mockReturnValue(new DOMRect(500, 20, 200, 30))
     const source = document.createElement("p")
     expect(editor.features.manipulation.floatDropTarget(new MouseEvent("mousemove", {clientX:1000, clientY:690}), source)).toBe(document.querySelector("p"))
@@ -9060,22 +9372,22 @@ describe("unified content transfer", () => {
     expect(media.nextElementSibling?.textContent).toBe("last")
   })
 
-  it("does not float a drop into a section background gap between its paragraphs", () => {
-    document.body.innerHTML = '<p>source</p><section><p>first</p><p>last</p></section>'
+  it("does not float a drop into a quote's background gap between paragraphs", () => {
+    document.body.innerHTML = '<p>source</p><blockquote><p>first</p><p>last</p></blockquote>'
     const source = document.body.firstElementChild! as HTMLElement
-    const section = document.querySelector("section")!
-    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 100, 100))
+    const quote = document.querySelector("blockquote")!
+    vi.spyOn(quote, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 100, 100))
     const {data} = beginDrag(source)
-    vi.spyOn($, "pointFromCoords").mockReturnValue({node: section, offset: 1})
+    vi.spyOn($, "pointFromCoords").mockReturnValue({node: quote, offset: 1})
 
-    section.dispatchEvent(transferEvent("dragover", data, {clientX: 150, clientY: 75}))
+    quote.dispatchEvent(transferEvent("dragover", data, {clientX: 150, clientY: 75}))
     expect(editor.appendix.querySelector("#◆float-drop-preview")).toBeNull()
-    section.dispatchEvent(transferEvent("drop", data, {clientX: 150, clientY: 75}))
+    quote.dispatchEvent(transferEvent("drop", data, {clientX: 150, clientY: 75}))
 
     expect(source.style.float).toBe("")
     expect(source.style.maxWidth).toBe("")
     expect(source.style.margin).toBe("")
-    expect(Array.from(section.children).map(child => child.textContent)).toEqual(["first", "source", "last"])
+    expect(Array.from(quote.children).map(child => child.textContent)).toEqual(["first", "source", "last"])
   })
 
   it.each(["webwriter-map", "webwriter-code-javascript", "svg"])("capture-selects %s when its node drag surface is clicked", tag => {
@@ -9472,9 +9784,9 @@ describe("unified content transfer", () => {
   })
 
   it.each(["static", "relative", "absolute", "fixed", "sticky"])("drops a widget with %s positioning into flow between irregular siblings and supports collaboration undo/redo", position => {
-    document.body.innerHTML = '<section><p>first</p><!--keep--><test-widget class="authored" style="color:red"><strong>unchanged</strong></test-widget><p>last</p></section>'
+    document.body.innerHTML = '<blockquote><p>first</p><!--keep--><test-widget class="authored" style="color:red"><strong>unchanged</strong></test-widget><p>last</p></blockquote>'
     const widget = document.querySelector("test-widget")!
-    const section = document.querySelector("section")!
+    const quote = document.querySelector("blockquote")!
     const style = (widget as HTMLElement).style
     style.setProperty("position", position, "important")
     style.width = "80px"
@@ -9485,8 +9797,8 @@ describe("unified content transfer", () => {
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
     const {data} = beginDrag(widget)
-    expect(dropAt(data, section, 0).defaultPrevented).toBe(true)
-    expect(section.firstElementChild).toBe(widget)
+    expect(dropAt(data, quote, 0).defaultPrevented).toBe(true)
+    expect(quote.firstElementChild).toBe(widget)
     widget.dispatchEvent(new Event("custom-action"))
     expect(clicked).toHaveBeenCalledOnce()
     expect(widget.querySelector("strong")).not.toBeNull()
@@ -9503,14 +9815,14 @@ describe("unified content transfer", () => {
     expect(editor.doc.body.toString()).not.toContain("node-drag-surface")
     expect(editor.toHTML(true)).not.toContain("◆")
     editor.doc.undo()
-    expect(document.querySelector("section")!.childNodes[2].nodeName).toBe("TEST-WIDGET")
+    expect(document.querySelector("blockquote")!.childNodes[2].nodeName).toBe("TEST-WIDGET")
     expect(document.querySelector("test-widget")!.getAttribute("style")).toBe(originalStyle)
     editor.doc.redo()
-    expect(document.querySelector("section")!.firstElementChild!.nodeName).toBe("TEST-WIDGET")
+    expect(document.querySelector("blockquote")!.firstElementChild!.nodeName).toBe("TEST-WIDGET")
     expect(document.querySelector("test-widget")!.getAttribute("style")).toBe(droppedStyle)
   })
 
-  it.each(["aside", "svg"])("clears float and margin while preserving other styles and descendants on a gap drop of %s", tag => {
+  it.each(["blockquote", "svg"])("clears float and margin while preserving other styles and descendants on a gap drop of %s", tag => {
     document.body.innerHTML = `<${tag} style="position: absolute !important; inset: 30px 40px; inset-block: 10px 20px; inset-inline: 5px 15px; width: 80px; height: 50px; min-width: 20px; max-width: 100px; min-height: 30px; max-height: 90px; inline-size: 80px; block-size: 50px; min-inline-size: 20px; max-inline-size: 100px; min-block-size: 30px; max-block-size: 90px; aspect-ratio: 2; float: left; z-index: 7; transform: translateX(10px); translate: 5px; rotate: 15deg; scale: 2; color: red; margin: 8px; --authored: value"><unfamiliar-node style="position: absolute; width: 12px">keep</unfamiliar-node></${tag}><p>end</p>`
     const source = document.body.firstElementChild! as HTMLElement | SVGSVGElement
     const child = source.firstElementChild!
@@ -9533,18 +9845,18 @@ describe("unified content transfer", () => {
 
   it.each(["static", "fixed"])("lets destination stylesheet positioning apply when dropping a %s element", position => {
     const sheet = document.createElement("style")
-    sheet.textContent = `.drop-positioned { position: ${position} !important } section > .drop-positioned { position: sticky !important }`
+    sheet.textContent = `.drop-positioned { position: ${position} !important } blockquote > .drop-positioned { position: sticky !important }`
     document.head.append(sheet)
     try {
-      document.body.innerHTML = '<p class="drop-positioned" style="width: 80px; height: 50px; inset: 30px">source</p><section><p>target</p></section>'
+      document.body.innerHTML = '<p class="drop-positioned" style="width: 80px; height: 50px; inset: 30px">source</p><blockquote><p>target</p></blockquote>'
       const source = document.body.firstElementChild!
-      const section = document.querySelector("section")!
+      const quote = document.querySelector("blockquote")!
       expect(getComputedStyle(source).position).toBe(position)
       const {data} = beginDrag(source)
 
-      dropAt(data, section, 1)
+      dropAt(data, quote, 1)
 
-      expect(section.lastElementChild).toBe(source)
+      expect(quote.lastElementChild).toBe(source)
       expect((source as HTMLElement).style.width).toBe("80px")
       expect((source as HTMLElement).style.height).toBe("50px")
       expect((source as HTMLElement).style.getPropertyValue("inset")).toBe("30px")
@@ -9606,7 +9918,7 @@ describe("unified content transfer", () => {
   })
 
   it.each(["cancel", "self", "disconnected"])("preserves positioning when a drop ends with %s", ending => {
-    document.body.innerHTML = '<aside style="position: absolute; left: 30px; top: 40px; width: 80px; height: 50px"><p>source</p></aside><p>end</p>'
+    document.body.innerHTML = '<blockquote style="position: absolute; left: 30px; top: 40px; width: 80px; height: 50px"><p>source</p></blockquote><p>end</p>'
     const source = document.body.firstElementChild!
     const originalStyle = source.getAttribute("style")
     const {data, surface} = beginDrag(source)
@@ -9860,9 +10172,9 @@ describe("unified content transfer", () => {
     ["p", "p"], ["p", "h1"], ["h2", "p"], ["h3", "h4"], ["h5", "h6"],
   ].flatMap(([sourceTag, targetTag]) => [0, 3, 6].map(offset => ({sourceTag, targetTag, offset}))))(
     "joins a dragged $sourceTag into $targetTag at offset $offset", ({sourceTag, targetTag, offset}) => {
-      document.body.innerHTML = `<${sourceTag}>source</${sourceTag}><section><!--keep--><${targetTag} id="target" title="authored">target</${targetTag}></section>`
+      document.body.innerHTML = `<${sourceTag}>source</${sourceTag}><blockquote><!--keep--><${targetTag} id="target" title="authored">target</${targetTag}></blockquote>`
       const source = document.body.firstElementChild!, target = document.querySelector("#target")!
-      const section = target.parentElement!, comment = section.firstChild
+      const quote = target.parentElement!, comment = quote.firstChild
       editor.doc.syncFromDOM(); editor.doc.stopCapturing()
       const original = editor.toHTML(true)
       const {data} = beginDrag(source)
@@ -9870,8 +10182,8 @@ describe("unified content transfer", () => {
       expect(target.textContent).toBe("target".slice(0, offset) + "source" + "target".slice(offset))
       expect(source.isConnected).toBe(false)
       expect(document.body.children).toHaveLength(1)
-      expect(target.parentElement).toBe(section)
-      expect(section.firstChild).toBe(comment)
+      expect(target.parentElement).toBe(quote)
+      expect(quote.firstChild).toBe(comment)
       expect(target.getAttribute("title")).toBe("authored")
       expect(target.children).toHaveLength(0)
       expect($.range.collapsed).toBe(true)
@@ -10075,8 +10387,8 @@ describe("independent positioned flows", () => {
   })
 
   it("formats only text blocks belonging to the selected flow", () => {
-    document.body.innerHTML = '<p>before</p><aside style="position: fixed"><p>floating</p></aside><p>after</p>'
-    const floating = document.querySelector("aside")!
+    document.body.innerHTML = '<p>before</p><blockquote style="position: fixed"><p>floating</p></blockquote><p>after</p>'
+    const floating = document.querySelector("blockquote")!
     $.selectRange(document.body.firstElementChild!.firstChild!, 0, document.body.lastElementChild!.firstChild!, 5)
     editor.features.manipulation.setBlockType("h2")
     expect(document.querySelectorAll("h2")).toHaveLength(2)
@@ -10094,22 +10406,6 @@ describe("independent positioned flows", () => {
     expect(event.defaultPrevented).toBe(true)
     expect(floating.parentElement).toBe(block)
     expect(block.textContent).toBe("beXfloatinger")
-  })
-})
-
-describe("legacy column groups", () => {
-  it("preserves an authored group and its unfamiliar children during ordinary insertion", () => {
-    document.body.innerHTML = '<div class="ww-column-group"><!--keep--><p class="ww-column-left">left</p><unknown-widget custom="yes"></unknown-widget></div>'
-    const group = document.querySelector(".ww-column-group")!
-    const widget = group.querySelector("unknown-widget")!
-    const heading = document.createElement("h2")
-    heading.textContent = "Heading"
-    group.append(heading)
-    expect(group).toHaveClass("ww-column-group")
-    expect(group.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
-    expect(widget.parentElement).toBe(group)
-    expect(widget.getAttribute("custom")).toBe("yes")
-    expect(heading.parentElement).toBe(group)
   })
 })
 
@@ -10406,13 +10702,13 @@ describe("element insertion conversions", () => {
   })
 
   it("preserves block content in a disclosure summary and its body", () => {
-    document.body.innerHTML = '<details><summary><h2 id="heading">Heading</h2> tail</summary><!--keep--><section><p>Body</p></section></details>'
-    const heading = document.querySelector("h2")!, section = document.querySelector("section")!
+    document.body.innerHTML = '<details><summary><h2 id="heading">Heading</h2> tail</summary><!--keep--><blockquote><p>Body</p></blockquote></details>'
+    const heading = document.querySelector("h2")!, section = document.querySelector("blockquote")!
     $.selectElement(document.querySelector("details")!)
     convert("p")
-    expect(editor.toHTML(true)).toBe('<h2 id="heading">Heading</h2><p> tail</p><!--keep--><section><p>Body</p></section>')
+    expect(editor.toHTML(true)).toBe('<h2 id="heading">Heading</h2><p> tail</p><!--keep--><blockquote><p>Body</p></blockquote>')
     expect(document.querySelector("h2")).toBe(heading)
-    expect(document.querySelector("section")).toBe(section)
+    expect(document.querySelector("blockquote")).toBe(section)
   })
 
   it("unwraps a list inside a disclosure without unwrapping the disclosure", () => {
@@ -10476,12 +10772,13 @@ describe("conversion boundaries", () => {
   })
 
   it("leaves an invalid heading conversion untouched", () => {
-    document.body.innerHTML = "<address><p>keep</p></address>"
-    const paragraph = document.querySelector("p")!
-    $.move(paragraph.firstChild!, 2)
+    document.body.innerHTML = "<details open><summary>keep</summary></details>"
+    const details = document.querySelector("details")!, summary = details.querySelector("summary")!
+    $.move(summary.firstChild!, 2)
     editor.features.manipulation.actions.insertElement({type: "insertElement", tag: "h2"})
-    expect(document.querySelector("p")).toBe(paragraph)
-    expect(editor.toHTML(true)).toBe("<address><p>keep</p></address>")
+    expect(document.querySelector("details")).toBe(details)
+    expect(document.querySelector("summary")).toBe(summary)
+    expect(summary.textContent).toBe("keep")
   })
 
   it("converts tables to lists while retaining comments and cell content", () => {
@@ -10495,12 +10792,12 @@ describe("conversion boundaries", () => {
     expect(editor.toHTML(true)).toContain("<!--keep-->")
   })
 
-  it("wraps a range in a section when its content model permits it", () => {
+  it("wraps a range in a quote when its content model permits it", () => {
     document.body.innerHTML = "<p>before selected after</p>"
     const text = document.querySelector("p")!.firstChild!
     $.selectRange(text, 7, text, 15)
-    editor.features.manipulation.actions.insertElement({type: "insertElement", tag: "section"})
-    expect(editor.toHTML(true)).toBe("<p>before </p><section>selected</section><p> after</p>")
+    editor.features.manipulation.actions.insertElement({type: "insertElement", tag: "blockquote"})
+    expect(editor.toHTML(true)).toBe("<p>before </p><blockquote>selected</blockquote><p> after</p>")
   })
 })
 

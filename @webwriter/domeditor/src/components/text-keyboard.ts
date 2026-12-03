@@ -1,6 +1,7 @@
 import {LitElement, css, html, nothing} from "lit"
 import {ribbonIcon} from "../ribbon-icons"
 import {isOnApple} from "../utility"
+import {t, SiteLanguageController} from "../site-language"
 
 export type TextKeyboardCommand = {command: "insert", text: string} | {command: "enter" | "backspace"}
 
@@ -11,6 +12,7 @@ const rows = {
 }
 
 export class TextKeyboard extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     deviceKeyboardAvailable: {attribute: false},
     layer: {state: true},
@@ -121,30 +123,30 @@ export class TextKeyboard extends LitElement {
     const letters = this.layer === "letters"
     const apple = isOnApple()
     const [top, middle, bottom] = rows[this.layer]
-    return html`<section aria-label="Text keyboard" dir="ltr" class=${`${apple ? "apple" : "android"} ${this.layer}`}
+    return html`<section aria-label=${t("Text keyboard")} dir="ltr" class=${`${apple ? "apple" : "android"} ${this.layer}`}
       @pointerdown=${(event: PointerEvent) => event.preventDefault()}>
       <div class="row">${this.characters(top)}</div>
       <div class="row middle">${this.characters(middle)}</div>
       <div class="row">
-        ${letters ? html`<button type="button" class="action side" aria-label=${this.shift === "locked" ? "Caps Lock" : "Shift"}
+        ${letters ? html`<button type="button" class="action side" aria-label=${this.shift === "locked" ? t("Caps Lock") : "Shift"}
           aria-pressed=${this.shift !== "off"} @click=${this.toggleShift}>${this.shift === "locked" ? "⇪" : "⇧"}</button>`
-          : html`<button type="button" class="action side" aria-label=${this.layer === "numbers" ? "More symbols" : "Numbers"}
+          : html`<button type="button" class="action side" aria-label=${this.layer === "numbers" ? t("More symbols") : t("Numbers")}
             @click=${() => this.switchLayer(this.layer === "numbers" ? "symbols" : "numbers")}>${this.layer === "numbers" ? "#+=" : "123"}</button>`}
         ${this.characters(bottom)}
-        <button type="button" class="action side" aria-label="Backspace" @click=${() => this.command({command: "backspace"})}>⌫</button>
+        <button type="button" class="action side" aria-label=${t("Backspace")} @click=${() => this.command({command: "backspace"})}>⌫</button>
       </div>
       <div class="row bottom">
-        <button type="button" class="action layout" aria-label=${letters ? "Numbers and symbols" : "Letters"}
+        <button type="button" class="action layout" aria-label=${letters ? t("Numbers and symbols") : t("Letters")}
           @click=${() => this.switchLayer(letters ? "numbers" : "letters")}>${letters ? (apple ? "123" : "?123") : "ABC"}</button>
-        ${this.deviceKeyboardAvailable ? html`<button type="button" class="action" title="Use device keyboard" aria-label="Use device keyboard"
+        ${this.deviceKeyboardAvailable ? html`<button type="button" class="action" title=${t("Use device keyboard")} aria-label=${t("Use device keyboard")}
           @click=${() => this.dispatchEvent(new CustomEvent("text-keyboard-native", {bubbles: true, composed: true}))}>
           ${ribbonIcon("Language")}
         </button>` : nothing}
         ${apple ? nothing : this.characters(",")}
-        <button type="button" class="space" aria-label="Space" @click=${() => this.insert(" ")}>space</button>
+        <button type="button" class="space" aria-label=${t("Space")} @click=${() => this.insert(" ")}>${t("space")}</button>
         ${apple ? nothing : this.characters(".")}
-        <button type="button" class="action enter" aria-label="Return" @click=${() => this.command({command: "enter"})}>${apple ? "return" : "↵"}</button>
-        <button type="button" class="action" title="Hide text keyboard" aria-label="Hide text keyboard"
+        <button type="button" class="action enter" aria-label=${t("Return")} @click=${() => this.command({command: "enter"})}>${apple ? t("return") : "↵"}</button>
+        <button type="button" class="action" title=${t("Hide text keyboard")} aria-label=${t("Hide text keyboard")}
           @click=${() => this.dispatchEvent(new CustomEvent("text-keyboard-close", {bubbles: true, composed: true}))}>
           ${ribbonIcon("KeywordNoKeyboard")}
         </button>

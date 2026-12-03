@@ -185,9 +185,9 @@ it("anchors ordinary flow frames and retains measured geometry during transforma
 })
 
 it.each(["left", "right"])("connects a %s float to the opposite edge of its live flow anchor", async side => {
-  document.body.innerHTML = `<main><p id="before">Before</p><aside style="float:${side}">Selected float</aside>
-    <!-- Keep this comment --><aside class="ww-float-left">Another float</aside><p id="after">After</p></main>`
-  const target = document.querySelector("aside")!
+  document.body.innerHTML = `<blockquote><p id="before">Before</p><blockquote style="float:${side}">Selected float</blockquote>
+    <!-- Keep this comment --><blockquote class="ww-float-left">Another float</blockquote><p id="after">After</p></blockquote>`
+  const target = document.querySelector<HTMLQuoteElement>("blockquote blockquote")!
   const before = document.querySelector<HTMLElement>("#before")!
   const after = document.querySelector<HTMLElement>("#after")!
   const floatLeft = side === "left" ? 40 : 710
@@ -212,8 +212,8 @@ it.each(["left", "right"])("connects a %s float to the opposite edge of its live
 })
 
 it("refreshes a pinned float's anchor on scroll and hides it when the float collapses into flow", () => {
-  document.body.innerHTML = '<aside class="ww-float-left" style="position:sticky">Float</aside><p>Prose</p>'
-  const target = document.querySelector("aside")!
+  document.body.innerHTML = '<blockquote class="ww-float-left" style="position:sticky">Float</blockquote><p>Prose</p>'
+  const target = document.querySelector("blockquote")!
   const prose = document.querySelector("p")!
   mockRect(target, {left: 25, top: 16})
   mockRect(prose, {left: 150, top: 120, width: 500})
@@ -229,8 +229,8 @@ it("refreshes a pinned float's anchor on scroll and hides it when the float coll
 })
 
 it("switches an idle selection between anchored and masked outlines as a sticky float overlaps it", () => {
-  document.body.innerHTML = '<aside style="float:left;position:sticky">Pinned</aside><p>Selected</p>'
-  const pin = document.querySelector("aside")!
+  document.body.innerHTML = '<blockquote style="float:left;position:sticky">Pinned</blockquote><p>Selected</p>'
+  const pin = document.querySelector("blockquote")!
   const target = document.querySelector("p")!
   mockRect(target, {left: 0, top: 240, width: 400, height: 150})
   vi.spyOn(pin, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 16, 100, 120))
@@ -1807,7 +1807,7 @@ describe("selection-owned transformation", () => {
   it.each(["p", "demo-widget", "svg"])("element-selects a %s with the Move affordance without moving it", async tag => {
     const target = tag === "svg" ? append(document.createElementNS("http://www.w3.org/2000/svg", "svg")) : targetElement(tag)
     target.innerHTML = tag === "svg" ? '<g><circle r="5"/></g><!--keep-->' : "before<!--keep--><b>target</b><i>after</i>"
-    const section = document.createElement("section")
+    const section = document.createElement("blockquote")
     target.replaceWith(section)
     section.append(target)
     const children = Array.from(target.childNodes)
@@ -1974,7 +1974,7 @@ describe("selection-owned transformation", () => {
     const target = targetElement("demo-widget")
     target.innerHTML = "before<!--keep--><b>target</b><i>after</i>"
     const children = Array.from(target.childNodes)
-    const section = document.createElement("section")
+    const section = document.createElement("blockquote")
     target.replaceWith(section)
     section.append(target)
     mockRect(target)
@@ -1993,6 +1993,52 @@ describe("selection-owned transformation", () => {
   })
 
   describe.each(["canvas", "slides"] as const)("selections inside %s items", mode => {
+    it.each([
+      '<img src="photo.png" draggable="true">',
+      '<picture><source srcset="photo.webp"><img src="photo.png"></picture>',
+      '<figure><figcaption>Keep caption</figcaption><!--keep--><picture><img src="photo.png"></picture></figure>',
+    ])("moves the original image item from its interior (%s)", markup => {
+      document.body.innerHTML = markup
+      const target = document.body.firstElementChild as HTMLElement
+      const image = document.querySelector("img")!
+      expect(editor.setDocumentLayout(mode, "document")).toBe(true)
+      if(mode === "slides") editor.features.slides.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
+      Object.assign(target.style, {position: "absolute", left: "0px", top: "0px", width: "100px", height: "50px"})
+      mockRect(target)
+      const parent = target.parentElement!, children = Array.from(target.childNodes)
+      const draggable = image.getAttribute("draggable")
+      const start = pointer("pointerdown", {cancelable: true, pointerId: 3, clientX: 150, clientY: 125})
+      image.dispatchEvent(start)
+      expect(start.defaultPrevented).toBe(true)
+      const nativeDrag = new DragEvent("dragstart", {bubbles: true, composed: true, cancelable: true})
+      image.dispatchEvent(nativeDrag)
+      expect(nativeDrag.defaultPrevented).toBe(true)
+      movePointer(pointer("pointermove", {pointerId: 3, buttons: 1, altKey: true, clientX: 170, clientY: 155}))
+      document.dispatchEvent(pointer("pointerup", {pointerId: 3}))
+      expect(target.parentElement).toBe(parent)
+      expect(target.style.left).toBe("20px")
+      expect(target.style.top).toBe("30px")
+      expect(Array.from(target.childNodes)).toEqual(children)
+      expect(Array.from(document.querySelectorAll("img"))).toEqual([image])
+      expect(image.getAttribute("draggable")).toBe(draggable)
+      expect($.selectedElement).toBe(target)
+      expect(hasPresentationState(document.body, "transform-moving")).toBe(false)
+    })
+
+    it("keeps a press without movement available for media editing", () => {
+      document.body.innerHTML = '<picture><img src="photo.png"></picture>'
+      expect(editor.setDocumentLayout(mode, "document")).toBe(true)
+      const image = document.querySelector("img")!
+      const picture = image.parentElement!
+      mockRect(picture)
+      const before = picture.style.cssText
+      image.dispatchEvent(pointer("pointerdown", {cancelable: true, pointerId: 3, clientX: 150, clientY: 125}))
+      image.dispatchEvent(pointer("pointerup", {pointerId: 3, clientX: 150, clientY: 125}))
+      image.dispatchEvent(new MouseEvent("click", {bubbles: true, composed: true, button: 0}))
+      expect(editor.features.selection.captureSelectedElement).toBe(picture)
+      expect(picture.style.cssText).toBe(before)
+    })
+
     it.each(["p", "demo-widget", "svg"])("exposes Delete for a %s item and supports undo/redo", async tag => {
       const target = tag === "svg" ? append(document.createElementNS("http://www.w3.org/2000/svg", "svg")) : targetElement(tag)
       target.innerHTML = tag === "svg" ? '<g><circle r="5"/></g><!--keep-->' : 'before<!--keep--><unfamiliar-node>keep</unfamiliar-node>'
@@ -2099,8 +2145,8 @@ describe("selection-owned transformation", () => {
     })
 
     function item() {
-      document.body.innerHTML = "<article><p>Hello <em>world</em></p><p></p><hr><table><tr><td>A</td><td>B</td></tr></table><ul></ul><demo-widget></demo-widget></article>"
-      const article = document.querySelector("article")!
+      document.body.innerHTML = "<blockquote><p>Hello <em>world</em></p><p></p><hr><table><tr><td>A</td><td>B</td></tr></table><ul></ul><demo-widget></demo-widget></blockquote>"
+      const article = document.querySelector("blockquote")!
       expect(editor.setDocumentLayout(mode, "document")).toBe(true)
       // These rect mocks model unscaled CSS pixels. Zoom has separate coverage.
       if(mode === "slides") editor.features.slides.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
@@ -2555,7 +2601,7 @@ describe("transform controls and geometry", () => {
     })
 
     it("falls back to offset dimensions for a rect scaled by an ancestor", () => {
-      const ancestor = document.createElement("section")
+      const ancestor = document.createElement("blockquote")
       ancestor.style.transform = "scale(2)"
       const target = document.createElement("demo-widget")
       target.style.width = "100%"
@@ -2613,7 +2659,7 @@ describe("transform controls and geometry", () => {
     }
 
     const setup = (height: number, floatSide: "left" | "right" = "right") => {
-      const float = document.createElement("aside")
+      const float = document.createElement("blockquote")
       float.style.float = floatSide
       float.style.margin = "5px"
       document.body.append(float)
@@ -2693,15 +2739,25 @@ describe("transform controls and geometry", () => {
     const caret = editor.features.selection.selectionCaret!
     const expectGeometry = () => {
       const overlay = feature.overlay
+      const zoom = parseFloat(overlay.style.zoom) || 1
+      expect(zoom).toBe(mode === "canvas" ? editor.features.canvas.zoom : 1)
       for(const property of ["left", "top", "width", "height", "transform"] as const) {
-        expect(caret.style[property]).toBe(overlay.style[property])
         expect(caret.style.getPropertyPriority(property)).toBe("important")
+      }
+      for(const [position, size] of [["left", "width"], ["top", "height"]] as const) {
+        expect(caret.style[size]).toBe(overlay.style[size])
+        const halfSize = parseFloat(caret.style[size]) / 2
+        expect((parseFloat(overlay.style[position]) + halfSize) * zoom)
+          .toBeCloseTo(parseFloat(caret.style[position]) + halfSize)
       }
       expect(caret.style.width).toBe("160px")
       expect(caret.style.height).toBe("80px")
       expect(caret.style.getPropertyValue("position-anchor")).toBe("auto")
       expect(caret.style.transformOrigin).toBe("center")
-      expect(new DOMMatrix(caret.style.transform).b).not.toBe(0)
+      const frame = new DOMMatrix(overlay.style.transform).scale(zoom)
+      const outline = new DOMMatrix(caret.style.transform)
+      for(const component of ["a", "b", "c", "d"] as const) expect(outline[component]).toBeCloseTo(frame[component])
+      expect(outline.b).not.toBe(0)
     }
     expectGeometry()
     if(mode === "canvas") editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "zoom-in"})
@@ -2740,7 +2796,7 @@ describe("transform controls and geometry", () => {
   }
 
   it.each(["absolute", "fixed"])("places the %s anchor at the positioning ancestor's top-left corner", position => {
-    const ancestor = append(document.createElement("section"))
+    const ancestor = append(document.createElement("blockquote"))
     ancestor.style.cssText = "position: relative; display: block; transform: scale(2)"
     mockRect(ancestor, {left: 30, top: 40})
     const wrapper = ancestor.appendChild(document.createElement("span"))
@@ -2772,7 +2828,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("updates the anchor when the positioning ancestor moves or is replaced", () => {
-    const ancestor = append(document.createElement("section"))
+    const ancestor = append(document.createElement("blockquote"))
     ancestor.style.position = "relative"
     mockRect(ancestor, {left: 30, top: 40})
     const target = ancestor.appendChild(document.createElement("p"))
@@ -2785,7 +2841,7 @@ describe("transform controls and geometry", () => {
     feature.updateInfo()
     expectAnchorAt(30, 20)
 
-    const replacement = append(document.createElement("section"))
+    const replacement = append(document.createElement("blockquote"))
     replacement.style.position = "relative"
     mockRect(replacement, {left: 70, top: 80})
     replacement.append(target)
@@ -2928,10 +2984,66 @@ describe("transform controls and geometry", () => {
     expect(minimap).toHaveBeenLastCalledWith(false)
   })
 
+  it.each(["canvas", "slides"].flatMap(layout => ["move", "axis-locked move", "resize"].map(operation => ({layout, operation}))))(
+    "continues a $layout $operation while edge panning with the pointer held still", ({layout, operation}) => {
+      const target = targetElement("demo-widget")
+      const {canvas, slides} = editor.features
+      document.body.className = `ww-${layout}`
+      if(layout === "slides") {
+        const viewport = append(document.createElement("div"))
+        viewport.className = "ww-slides-viewport"
+        const slide = viewport.appendChild(document.createElement("section"))
+        slide.className = "ww-slide"
+        slide.append(target)
+        editor.features.slides.ensureContent()
+        flushAnimationFrame()
+        slides.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
+      }
+      target.style.cssText = "position:absolute;left:0px;top:0px;width:100px;height:50px"
+      mockRect(target)
+      const unpannedRect = vi.mocked(target.getBoundingClientRect).getMockImplementation()!
+      const shift = {x: 0, y: 0}
+      vi.mocked(target.getBoundingClientRect).mockImplementation(() => {
+        const rect = unpannedRect()
+        return new DOMRect(rect.left + shift.x, rect.top + shift.y, rect.width, rect.height)
+      })
+      const pan = () => { shift.x -= 8; shift.y -= 4; return true }
+      const panAtEdge = layout === "canvas" ? vi.spyOn(canvas, "panAtEdge").mockImplementation(pan)
+        : vi.spyOn(slides, "panAtEdge").mockImplementation(pan)
+      if(layout === "canvas") vi.spyOn(canvas, "clientPoint").mockImplementation((x, y) => ({x: x - shift.x, y: y - shift.y}))
+      else vi.spyOn(slides, "clientPoint").mockImplementation((_slide, x, y) => ({x: x - shift.x, y: y - shift.y}))
+      selectNode(target)
+
+      const resizing = operation === "resize"
+      const shiftKey = operation === "axis-locked move"
+      const handle = feature.overlay.querySelector<HTMLElement>(resizing ? "#◆transform-overlay-scale-down-right" : ".◆transform-overlay-edge")!
+      const initial = target.getBoundingClientRect()
+      const x = resizing ? initial.right : initial.left, y = resizing ? initial.bottom : initial.top
+      handle.dispatchEvent(pointer("pointerdown", {pointerId: 19, clientX: x, clientY: y, altKey: true}))
+      movePointer(pointer("pointermove", {pointerId: 19, buttons: 1, clientX: x + 30, clientY: y + 20, altKey: true, shiftKey}))
+      flushAnimationFrame()
+      flushAnimationFrame()
+      expect(panAtEdge).toHaveBeenCalledTimes(2)
+      const panned = target.getBoundingClientRect()
+      if(resizing) {
+        expect(panned.left).toBeCloseTo(initial.left + shift.x)
+        expect(panned.top).toBeCloseTo(initial.top + shift.y)
+        expect(panned.right).toBeCloseTo(initial.right + 30)
+        expect(panned.bottom).toBeCloseTo(initial.bottom + 20)
+      }
+      else {
+        expect(panned.left).toBeCloseTo(initial.left + 30)
+        expect(panned.top).toBeCloseTo(initial.top + (shiftKey ? shift.y : 20))
+      }
+      document.dispatchEvent(pointer("pointerup", {pointerId: 19}))
+      flushAnimationFrame()
+      expect(panAtEdge).toHaveBeenCalledTimes(2)
+    })
+
   it.each(["resize", "rotate"] as const)("groups a paused %s gesture into one exact undo item", async mode => {
     if(mode === "rotate") document.body.classList.add("ww-canvas")
     const target = targetElement("demo-widget")
-    const sibling = targetElement("aside")
+    const sibling = targetElement("blockquote")
     sibling.setAttribute("data-neighbor", "keep")
     Object.assign(target.style, {position: "absolute", width: "100px", height: "50px", left: "0px", top: "0px"})
     mockRect(target)
@@ -3063,7 +3175,7 @@ describe("transform controls and geometry", () => {
   it.each(["canvas", "slides"])("preserves explicit %s layers throughout dragging and subsequent move starts", mode => {
     document.body.replaceChildren()
     document.body.className = `ww-${mode}`
-    const first = targetElement(), second = targetElement("section")
+    const first = targetElement(), second = targetElement("blockquote")
     if(mode === "slides") {
       const viewport = document.createElement("div"), slide = document.createElement("section")
       viewport.className = "ww-slides-viewport"; slide.className = "ww-slide"
@@ -3280,7 +3392,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("keeps the iframe transformation frame at the same size across website zoom levels", () => {
-    document.body.innerHTML = '<section style="scale: 1.5"><iframe title="Activity" style="width: 320px; height: 180px; box-sizing: border-box"></iframe></section>'
+    document.body.innerHTML = '<blockquote style="scale: 1.5"><iframe title="Activity" style="width: 320px; height: 180px; box-sizing: border-box"></iframe></blockquote>'
     const target = document.querySelector("iframe")!
     vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 120, 480, 270))
     captureNode(target)
@@ -3296,7 +3408,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("refreshes measured iframe frames and selection outlines after a non-bubbling scroll", () => {
-    document.body.innerHTML = '<section style="overflow: auto"><iframe title="Activity" style="width: 320px; height: 180px; zoom: 1.25"></iframe></section>'
+    document.body.innerHTML = '<blockquote style="overflow: auto"><iframe title="Activity" style="width: 320px; height: 180px; zoom: 1.25"></iframe></blockquote>'
     const target = document.querySelector<HTMLIFrameElement>("iframe")!
     let rect = new DOMRect(100, 120, 400, 225)
     vi.spyOn(target, "getBoundingClientRect").mockImplementation(() => rect)
@@ -3436,7 +3548,7 @@ describe("transform controls and geometry", () => {
 
   it.each([false, true])("clamps the figure to its child's bounds and box chrome (captioned=%s)", captioned => {
     document.body.innerHTML = `<figure style="box-sizing:border-box; padding:10px; border:2px solid">
-      <div style="min-width:120px; max-width:260px; min-height:50px; max-height:140px; margin:4px; padding:3px; border:1px solid"></div>
+      <blockquote style="min-width:120px; max-width:260px; min-height:50px; max-height:140px; margin:4px; padding:3px; border:1px solid"></blockquote>
       ${captioned ? "<figcaption>Caption</figcaption>" : ""}</figure>`
     const figure = document.querySelector("figure")!, child = figure.firstElementChild as HTMLElement
     const original = child.getAttribute("style")
@@ -3464,7 +3576,7 @@ describe("transform controls and geometry", () => {
       const target = targetElement(tag)
       target.innerHTML = tag === "table" ? '<tbody><tr><td>Cell<!--keep--></td></tr></tbody>' : 'Content<!--keep-->'
       if(tag === "demo-widget") target.attachShadow({mode: "open"}).innerHTML = '<button>Widget control</button>'
-      target.style.cssText = "width:200px;height:100px"
+      target.style.cssText = "width:240px;height:100px"
       if(mode === "canvas") target.style.position = "absolute"
       mockRect(target)
       captureNode(target)
@@ -3474,13 +3586,13 @@ describe("transform controls and geometry", () => {
       const original = editor.toHTML(true), content = target.innerHTML
       const handle = feature.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-down-right")!
       handle.hidden = false
-      handle.dispatchEvent(pointer("pointerdown", {pointerId: 3, clientX: 300, clientY: 200}))
-      const move = (shiftKey: boolean) => movePointer(pointer("pointermove", {pointerId: 3, clientX: 270, clientY: 185, altKey: true, shiftKey}))
+      handle.dispatchEvent(pointer("pointerdown", {pointerId: 3, clientX: 340, clientY: 200}))
+      const move = (shiftKey: boolean) => movePointer(pointer("pointermove", {pointerId: 3, clientX: 310, clientY: 185, altKey: true, shiftKey}))
       move(false)
       const resizedStyle = target.style.cssText
       move(true)
       expect(target.style.cssText).toBe(resizedStyle)
-      expect(target.style.maxWidth).toBe("170px")
+      expect(target.style.maxWidth).toBe("210px")
       expect(target.style.getPropertyValue("scale")).toBe("")
       move(false)
       expect(target.style.cssText).toBe(resizedStyle)
@@ -3512,6 +3624,50 @@ describe("transform controls and geometry", () => {
       expect(target.style.getPropertyValue("scale")).toBe("1.5")
       document.dispatchEvent(pointer("pointercancel", {pointerId: 3}))
       expect(target.style.cssText).toBe(original)
+    })
+  })
+
+  describe.each(["canvas", "slides"] as const)("%s resize minimums", mode => {
+    function scene() {
+      editor.setDocumentLayout(mode, "document")
+      return mode === "canvas" ? document.body : document.querySelector<HTMLElement>("section.ww-slide")!
+    }
+
+    it.each([
+      ["h2", "<h2>Section title</h2>", "96px"],
+      ["table", "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>", "192px"],
+      ["demo-widget", '<demo-widget style="min-width: 52px"></demo-widget>', "52px"],
+    ])("stops shrinking %s at its CSS minimum", (_tag, html, minimum) => {
+      const root = scene()
+      root.insertAdjacentHTML("beforeend", html)
+      const target = root.lastElementChild as HTMLElement
+      Object.assign(target.style, {position: "absolute", width: "240px", height: "100px"})
+      mockRect(target, {width: 240, height: 100})
+      captureNode(target)
+
+      const handle = feature.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-right-right")!
+      expect(handle.hidden).toBe(false)
+      handle.dispatchEvent(pointer("pointerdown", {pointerId: 3, clientX: 340, clientY: 150}))
+      movePointer(pointer("pointermove", {pointerId: 3, clientX: 101, clientY: 150, altKey: true}))
+      document.dispatchEvent(pointer("pointerup", {pointerId: 3}))
+
+      expect(target.style.width).toBe(minimum)
+      expect(target.style.maxWidth).toBe(minimum)
+    })
+
+    it("only gives direct native headings and tables default minimums", () => {
+      const root = scene()
+      root.insertAdjacentHTML("beforeend", `
+        <h1 is="demo-heading">Widget</h1>
+        <table is="demo-table"></table>
+        <demo-widget></demo-widget>
+        <div><h2>Nested</h2><table></table></div>
+        <h6 style="min-width: 40px">Authored</h6>
+      `)
+      for(const element of root.querySelectorAll("[is], demo-widget, div > h2, div > table")) {
+        expect(getComputedStyle(element).minWidth).toBe("")
+      }
+      expect(getComputedStyle(root.querySelector("h6")!).minWidth).toBe("40px")
     })
   })
 
@@ -3609,7 +3765,7 @@ describe("transform controls and geometry", () => {
     {modifiers: {ctrlKey: true}, width: "130px", left: "0px", scale: ""},
     {modifiers: {shiftKey: true}, width: "110px", left: "0px", scale: ""},
   ])("preserves resize modifiers at edges: $modifiers", ({modifiers, width, left, scale}) => {
-    const target = targetElement("div")
+    const target = targetElement("blockquote")
     Object.assign(target.style, {position: "absolute", width: "100px", height: "50px", left: "0px", top: "0px"})
     mockRect(target)
     selectNode(target)
@@ -3713,7 +3869,7 @@ describe("transform controls and geometry", () => {
   })
 
   it("resizes a float's preferred width and restores it on cancellation and undo", async () => {
-    const target = targetElement("aside")
+    const target = targetElement("blockquote")
     target.style.width = "100px"
     editor.features.manipulation.setFloat(target, "far-right")
     mockRect(target)
@@ -3740,10 +3896,10 @@ describe("transform controls and geometry", () => {
     expect(resized).toContain("--ww-float-size: 140px")
     editor.doc.undo()
     await mutationsDelivered()
-    expect(document.querySelector("aside")!.getAttribute("style")).toBe(initial)
+    expect(document.querySelector("blockquote")!.getAttribute("style")).toBe(initial)
     editor.doc.redo()
     await mutationsDelivered()
-    expect(document.querySelector("aside")!.getAttribute("style")).toBe(resized)
+    expect(document.querySelector("blockquote")!.getAttribute("style")).toBe(resized)
   })
 
   it("retains a concurrent maximum while restoring other gesture-owned properties", () => {
@@ -4340,7 +4496,7 @@ describe("drop, cancellation, and document ownership", () => {
 
   it.each(["absolute", "fixed"])("skips %s elements and their descendants as flow drop anchors", position => {
     const target = targetElement()
-    const floating = targetElement("div")
+    const floating = targetElement("blockquote")
     floating.style.position = position
     const child = floating.appendChild(document.createElement("span"))
     const dropTarget = targetElement()

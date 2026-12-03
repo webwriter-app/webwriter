@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import {describe, expect, it} from "vitest"
-import {connectPopup} from "./popup-position"
+import {connectPopup, popupJoinGeometry} from "./popup-position"
 
 describe("connected font dropdowns", () => {
   it.each(["below", "above"] as const)("matches the trigger's shared border when opening %s", placement => {
@@ -36,5 +36,16 @@ describe("connected font dropdowns", () => {
     connectPopup(trigger, popup, "4px", 2)
     expect(trigger.dataset.connected).toBe(placement)
     expect(popup.dataset.connected).toBe(placement)
+  })
+
+  it("keeps exact opt-in alignment for ribbon popups while the default tolerates fractions", () => {
+    const trigger = new DOMRect(40, 100, 90, 28)
+    const popup = new DOMRect(40.25, 21.25, 200, 80)
+    expect(popupJoinGeometry(trigger, popup)?.placement).toBe("above")
+    expect(popupJoinGeometry(trigger, popup, {edgeTolerance: 0})).toBeNull()
+
+    const below = new DOMRect(40.25, 127.25, 200, 80)
+    expect(popupJoinGeometry(trigger, below)).toMatchObject({placement: "below", borderRadius: "0 0.35rem 0.35rem 0.35rem"})
+    expect(popupJoinGeometry(trigger, below, {edgeTolerance: 0})).toMatchObject({placement: "below", borderRadius: "0.35rem 0.35rem 0.35rem 0.35rem"})
   })
 })

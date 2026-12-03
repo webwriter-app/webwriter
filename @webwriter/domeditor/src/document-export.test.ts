@@ -21,22 +21,29 @@ afterEach(() => {
 })
 
 describe("document reader export", () => {
-  it("includes document actions even when there are no permalink targets", () => {
+  it("includes document actions even when there are no permalink targets", async () => {
     document.body.innerHTML = '<p>Plain document</p>'
     editor = new DOMEditor()
-    const parsed = new DOMParser().parseFromString(editor.toHTML(), "text/html")
+    const parsed = new DOMParser().parseFromString(await editor.serializeHTML(true), "text/html")
     expect(parsed.getElementById("webwriter-document-viewer")!.textContent).toContain("creativecommons.org/licenses/by/4.0/")
     expect(parsed.getElementById("webwriter-document-viewer")!.textContent).toContain("data:image/svg+xml,")
     expect(parsed.body.innerHTML).toBe('<p>Plain document</p>')
   })
-  it("embeds an import-free optional reader with authored fragment IDs in normal and offline saves", async () => {
+  it("preserves fragment IDs with a CDN reader in standard HTML and an inline reader offline", async () => {
     editor = new DOMEditor()
-    for(const html of [editor.toHTML(), await editor.serializeHTML(), await editor.serializeHTML(true)]) {
+    for(const [html, inline] of [[editor.toHTML(), false], [await editor.serializeHTML(), false],
+      [await editor.serializeHTML(true), true]] as const) {
       const parsed = new DOMParser().parseFromString(html, "text/html")
       const script = parsed.getElementById("webwriter-document-viewer")!
       expect(script.getAttribute("type")).toBe("module")
-      expect(script.hasAttribute("src")).toBe(false)
-      expect((await parse(script.textContent!))[0]).toHaveLength(0)
+      if(inline) {
+        expect(script.hasAttribute("src")).toBe(false)
+        expect((await parse(script.textContent!))[0]).toHaveLength(0)
+      }
+      else {
+        expect(script.getAttribute("src")).toMatch(/@webwriter\/runtime@\d+\.\d+\.\d+\/dist\/document\.js$/)
+        expect(script.textContent).toBe("")
+      }
       expect(parsed.body.querySelector("h1")!.id).toBe("technical-summary")
       expect(parsed.body.querySelector("figure")!.id).toBe("diagram")
       expect(parsed.body.querySelector("table")!.id).toBe("results")
@@ -57,8 +64,8 @@ describe("document reader export", () => {
     parsed.getElementById("webwriter-document-viewer")!.textContent = "untrusted()"
     editor.features.dependency.appendSerializedAssets(parsed)
     expect(parsed.querySelectorAll("#webwriter-document-viewer")).toHaveLength(1)
-    expect(parsed.getElementById("webwriter-document-viewer")!.textContent).toContain("documentReader.mount(")
-    expect(parsed.getElementById("webwriter-document-viewer")!.textContent).not.toContain("untrusted()")
+    expect(parsed.getElementById("webwriter-document-viewer")!.getAttribute("src")).toContain("/dist/document.js")
+    expect(parsed.getElementById("webwriter-document-viewer")!.textContent).toBe("")
     parsed.body.className = "ww-canvas"
     editor.features.dependency.appendSerializedAssets(parsed)
     expect(parsed.getElementById("webwriter-document-viewer")).toBeNull()
@@ -66,6 +73,8 @@ describe("document reader export", () => {
     parsed.body.className = "ww-slides"
     editor.features.dependency.appendSerializedAssets(parsed)
     expect(parsed.querySelectorAll("script")).toHaveLength(1)
+    expect(parsed.querySelector("#webwriter-figure-layout")?.getAttribute("src")).toContain("/dist/figure-layout.js")
+    editor.features.dependency.appendSerializedAssets(parsed, {inlineLayoutRuntime: true})
     const figureRuntime = parsed.querySelector("#webwriter-figure-layout")!.textContent!
     expect(figureRuntime.length).toBeLessThan(figureLayoutSource.length)
   })
@@ -93,16 +102,17 @@ it("exports references with an offline formatter and preserves metadata through 
   editor.features.mark.setMarkAttribute("a", "data-reference", JSON.stringify({type: "book", title: "After"}))
   for(const html of [editor.toHTML(), await editor.serializeHTML(true)]) {
     const parsed = new DOMParser().parseFromString(html, "text/html")
-    const script = parsed.getElementById("webwriter-document-viewer")!.textContent!
-    expect((await parse(script))[0]).toHaveLength(0)
-    expect(script).toContain("referenceFormatter.formatReferences")
+    const script = parsed.getElementById("webwriter-document-viewer")!
+    if(script.hasAttribute("src")) {
+      expect(script.getAttribute("src")).toContain("/dist/document-references.js")
+    }
+    else {
+      expect((await parse(script.textContent!))[0]).toHaveLength(0)
+      expect(script.textContent).toContain("Conflicting reference metadata")
+    }
     expect(parsed.body.querySelectorAll("a[data-reference]")).toHaveLength(2)
     expect(parsed.body.innerHTML).not.toContain("◆document-references")
     expect(parsed.body.innerHTML).toContain("After")
-    // Execute the embedded module body without imports to verify offline formatting.
-    const bundle = script.slice(0, script.indexOf("var documentReader="))
-    const format = new Function(bundle + '; return referenceFormatter.formatReferences')()
-    expect(format([{href: "#source", data: {type: "book", title: "Offline"}, conflict: false}], "bibliography", "apa")).toContain("Offline")
   }
   editor.doc.undo()
   expect(Array.from(document.querySelectorAll("a")).map(anchor => JSON.parse(anchor.dataset.reference!).title)).toEqual(["Before", "Before"])

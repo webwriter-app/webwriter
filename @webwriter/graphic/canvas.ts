@@ -1,4 +1,4 @@
-import {SVG_NAMESPACE, boundsForPoints, graphicShapeForNode, graphicShapeGeometry, graphicShapeRoots, graphicStrokePoints} from "./graphic"
+import {SVG_NAMESPACE, boundsForPoints, graphicShapeBounds, graphicShapeForNode, graphicShapeRoots} from "./graphic"
 
 export type GraphicCanvasTool = "pen" | "line" | "rect" | "ellipse" | "eraser"
 
@@ -24,46 +24,6 @@ const ALLOWED_SHAPE_ATTRS = new Set([
 
 function roundCoord(value: number) {
   return Math.round(value * 10) / 10
-}
-
-function shapeBounds(shape: Element): {x: number, y: number, width: number, height: number} | null {
-  const geom = graphicShapeGeometry(shape) ?? (shape as SVGGraphicsElement)
-  const tag = geom.localName
-  if(tag === "rect") {
-    return {
-      x: Number(geom.getAttribute("x") ?? 0),
-      y: Number(geom.getAttribute("y") ?? 0),
-      width: Number(geom.getAttribute("width") ?? 0),
-      height: Number(geom.getAttribute("height") ?? 0),
-    }
-  }
-  if(tag === "ellipse" || tag === "circle") {
-    const cx = Number(geom.getAttribute("cx") ?? 0)
-    const cy = Number(geom.getAttribute("cy") ?? 0)
-    const rx = Number(geom.getAttribute(tag === "circle" ? "r" : "rx") ?? 0)
-    const ry = Number(geom.getAttribute(tag === "circle" ? "r" : "ry") ?? 0)
-    return {x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2}
-  }
-  if(tag === "line") {
-    return boundsForPoints([
-      {x: Number(geom.getAttribute("x1") ?? 0), y: Number(geom.getAttribute("y1") ?? 0)},
-      {x: Number(geom.getAttribute("x2") ?? 0), y: Number(geom.getAttribute("y2") ?? 0)},
-    ])
-  }
-  const points = graphicStrokePoints(geom)
-  if(points?.length) return boundsForPoints(points)
-  if(geom.localName === "path") {
-    const d = geom.getAttribute("d") ?? ""
-    const coords = Array.from(d.matchAll(/-?\d*\.?\d+/g), m => Number(m[0]))
-    const pairs: Array<{x: number, y: number}> = []
-    for(let i = 0; i + 1 < coords.length; i += 2) pairs.push({x: coords[i], y: coords[i + 1]})
-    if(pairs.length) return boundsForPoints(pairs)
-  }
-  try {
-    const box = geom.getBBox?.()
-    if(box && (box.width > 0 || box.height > 0)) return box
-  } catch { /* Detached or non-rendered SVG elements */ }
-  return null
 }
 
 function sanitizeSvgNode(doc: Document, node: Element): Element | null {
@@ -242,7 +202,7 @@ export class GraphicCanvas {
       const shapes = graphicShapeRoots(this.svg)
       const pad = Math.max(6, this.#strokeWidth)
       for(let i = shapes.length - 1; i >= 0; i--) {
-        const box = shapeBounds(shapes[i])
+        const box = graphicShapeBounds(shapes[i])
         if(!box) continue
         if(pt.x >= box.x - pad && pt.x <= box.x + box.width + pad
           && pt.y >= box.y - pad && pt.y <= box.y + box.height + pad) {

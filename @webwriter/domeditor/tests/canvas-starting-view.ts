@@ -69,12 +69,12 @@ export async function checkCanvasStartingView() {
     const pointer = (type: string, clientX: number, clientY: number, handle: Element = hit) => handle.dispatchEvent(new view.PointerEvent(type, {
       button: 0, pointerId: 7, isPrimary: true, clientX, clientY, bubbles: true, cancelable: true, composed: true,
     }))
-    const slot = editor.appendix.querySelector("slot")!, camera = slot.style.transform, zoom = canvas.zoom
+    const slot = editor.appendix.querySelector("slot")!, camera = slot.getAttribute("style"), zoom = canvas.zoom
     const savedPosition = bounds.style.left
     const width = bounds.style.width, height = bounds.style.height
     pointer("pointerdown", x, y)
     pointer("pointermove", x + 8, y - 7)
-    assert(outline.getBoundingClientRect().left > outlineRect.left && slot.style.transform !== camera
+    assert(outline.getBoundingClientRect().left > outlineRect.left && slot.getAttribute("style") !== camera
       && canvas.zoom === zoom && bounds.style.left === savedPosition, "drag did not move the frame and pan the camera live")
     pointer("pointerup", x + 8, y - 7)
     await settle()
@@ -120,14 +120,14 @@ export async function checkCanvasStartingView() {
     for(const html of [legacy.documentElement.outerHTML, previewHTML]) for(const [width, height] of [[900, 600], [450, 700], [1400, 400]]) {
       preview.style.cssText = `width:${width}px;height:${height}px;border:0`
       // Record the camera on the very first animation frame, before load.
-      preview.srcdoc = html.replace("<head>", '<head><script>window.firstCamera = new Promise(resolve => requestAnimationFrame(() => resolve(document.body?.shadowRoot?.querySelector("slot")?.style.transform)))</script>')
+      preview.srcdoc = html.replace("<head>", '<head><script>window.firstCamera = new Promise(resolve => requestAnimationFrame(() => resolve(document.body?.shadowRoot?.querySelector("slot")?.getAttribute("style"))))</script>')
       const loaded = new Promise<void>(resolve => preview.addEventListener("load", () => resolve(), {once: true}))
       document.body.append(preview)
       await loaded
       const output = preview.contentDocument!, outputView = preview.contentWindow! as Window & typeof globalThis & {firstCamera?: Promise<string>}
       const slot = output.body.shadowRoot!.querySelector("slot")!
       const first = await outputView.firstCamera
-      assert(first === slot.style.transform, `reader shifted after its first frame (${first} -> ${slot.style.transform})`)
+      assert(first === slot.getAttribute("style"), `reader shifted after its first frame (${first} -> ${slot.getAttribute("style")})`)
       const result = output.querySelector<HTMLElement>(".ww-canvas-starting-view")!.getBoundingClientRect()
       assert(Math.abs((result.left + result.right) / 2 - width / 2) < 1 && Math.abs((result.top + result.bottom) / 2 - height / 2) < 1, "reader did not center starting view")
       assert(result.width <= width + 1 && result.height <= height + 1 && (Math.abs(result.width - width) < 1 || Math.abs(result.height - height) < 1), "reader did not fit starting view to available screen")
@@ -160,7 +160,7 @@ export async function checkCanvasStartingView() {
         const rect = action.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
         const hit = appendix.elementFromPoint(x, y)!
         assert(hit === panSurface, `Hand surface does not cover widget control (${hit?.outerHTML})`)
-        const before = slot.style.transform
+        const before = slot.getAttribute("style")
         const pointer = (type: string, clientX: number, clientY: number) => new outputView.PointerEvent(type, {
           button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 12,
           clientX, clientY, bubbles: true, composed: true, cancelable: true,
@@ -168,7 +168,7 @@ export async function checkCanvasStartingView() {
         hit.dispatchEvent(pointer("pointerdown", x, y))
         output.dispatchEvent(pointer("pointermove", x + 36, y + 24))
         output.dispatchEvent(pointer("pointerup", x + 36, y + 24))
-        assert(slot.style.transform !== before, "Hand drag over widget control did not pan the canvas")
+        assert(slot.getAttribute("style") !== before, "Hand drag over widget control did not pan the canvas")
       }
       pan.click()
       assert(panSurface.hidden, "Hand off did not hide the canvas pan surface")

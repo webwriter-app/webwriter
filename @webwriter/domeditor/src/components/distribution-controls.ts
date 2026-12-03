@@ -14,6 +14,7 @@ import {
   type DistributionPermission,
 } from "../distribution.js"
 import type {WidgetPermissionState} from "../widget-options"
+import {t, SiteLanguageController} from "../site-language"
 
 export interface DistributionSelectionState {
   identity: string
@@ -51,6 +52,7 @@ const cloneConfig = (config: DistributionConfig): DistributionConfig => ({
 })
 
 export class DistributionControls extends LitElement {
+  private readonly locale = new SiteLanguageController(this)
   static properties = {
     state: { attribute: false },
     items: { attribute: false },
@@ -496,7 +498,7 @@ export class DistributionControls extends LitElement {
   private renderInsertionOptions() {
     const selectedAdditions = this.selectedAdditions
     return html`<div class="insert-options">
-      <ul aria-label="Allowed additions">
+      <ul aria-label=${t("Allowed additions")}>
         ${selectedAdditions.map(({ id, label }) => html`<li>
           <span class="allowed-icon" aria-hidden="true">${ribbonIcon(this.additionIcon(id))}</span>
           <span class="allowed-name">${label}</span>
@@ -505,15 +507,15 @@ export class DistributionControls extends LitElement {
           </button>
         </li>`)}
       </ul>
-      <button class="insert-add insert-icon-button" type="button" aria-label="Add element" title="Add element" ?disabled=${this.permissionFieldsDisabled} @click=${this.openPicker}>
+      <button class="insert-add insert-icon-button" type="button" aria-label=${t("Add element")} title=${t("Add element")} ?disabled=${this.permissionFieldsDisabled} @click=${this.openPicker}>
         <span aria-hidden="true">${ribbonIcon("Plus")}</span>
       </button>
       ${this.pickerOpen && this.viewEnabled ? html`<div class="picker">
         <input
           class="picker-search"
           type="search"
-          placeholder="++ Search elements"
-          aria-label="Search elements to allow"
+          placeholder=${t("++ Search elements")}
+          aria-label=${t("Search elements to allow")}
           .value=${this.query}
           @input=${(event: Event) => { this.query = (event.currentTarget as HTMLInputElement).value }}
           @keydown=${this.onPickerKeydown}
@@ -537,7 +539,7 @@ export class DistributionControls extends LitElement {
       @drop=${permission === "insert" ? this.onInsertDrop : nothing}>
       <label class="permission">
         <span class="permission-icon" aria-hidden="true">${ribbonIcon(permissionIcons[permission])}</span>
-        <span>${permissionLabels[permission]}</span>
+        <span>${t(permissionLabels[permission])}</span>
         <input type="checkbox" .checked=${Boolean(this.currentConfig?.permissions.includes(permission))} ?disabled=${this.permissionFieldsDisabled}
           @change=${(event: Event) => this.togglePermission(permission, (event.currentTarget as HTMLInputElement).checked)} />
       </label>
@@ -548,7 +550,7 @@ export class DistributionControls extends LitElement {
   private renderWidgetPermissions() {
     const state = this.state
     if(this.general || !state?.widgetPermissions?.length) return nothing
-    return html`<div class="nested-permissions" role="group" aria-label="Widget editing permissions">
+    return html`<div class="nested-permissions" role="group" aria-label=${t("Widget editing permissions")}>
       ${state.widgetPermissions.map(permission => {
         const disabled = this.permissionFieldsDisabled || permission.disabled || permission.readOnly
         return html`<div class="permission-card">
@@ -573,15 +575,15 @@ export class DistributionControls extends LitElement {
       ${permission === "edit" ? this.renderWidgetPermissions() : nothing}`)
     return html`<div class="permissions">
       ${this.general ? cards : html`<div class="permission-card" data-permission="view">
-        <label class="permission" title=${this.state?.hiddenByAncestor ? "An ancestor is hidden from participants" : "Include this element in live sessions"}>
+        <label class="permission" title=${this.state?.hiddenByAncestor ? t("An ancestor is hidden from participants") : t("Include this element in live sessions")}>
           <span class="permission-icon" aria-hidden="true">${ribbonIcon("Visible")}</span>
-          <span>View</span>
+          <span>${t("View")}</span>
           <input type="checkbox" aria-controls="editing-permissions" .checked=${Boolean(this.state) && this.viewEnabled}
             ?disabled=${this.fieldsDisabled || this.state?.hiddenByAncestor}
             @change=${(event: Event) => this.toggleView((event.currentTarget as HTMLInputElement).checked)} />
         </label>
       </div>
-      <div class="nested-permissions" id="editing-permissions" role="group" aria-label="Editing permissions" ?data-hidden=${!this.viewEnabled}>
+      <div class="nested-permissions" id="editing-permissions" role="group" aria-label=${t("Editing permissions")} ?data-hidden=${!this.viewEnabled}>
         ${cards}
       </div>`}
     </div>`
@@ -590,29 +592,29 @@ export class DistributionControls extends LitElement {
   render() {
     const state = this.state
     if (!state && this.view === "all") {
-      return html`<section class="panel" aria-label="Distribution settings"><p class="inheritance">Select an element to configure distribution.</p></section>`
+      return html`<section class="panel" aria-label=${t("Distribution settings")}><p class="inheritance">${t("Select an element to configure distribution.")}</p></section>`
     }
 
-    return html`<section class="panel" aria-label="Distribution settings">
-      ${this.hideHeading ? nothing : html`<h2>${this.heading || (this.general ? "Permissions for readers" : "Grouping")}</h2>`}
+    return html`<section class="panel" aria-label=${t("Distribution settings")}>
+      ${this.hideHeading ? nothing : html`<h2>${this.heading || (this.general ? t("Permissions for readers") : t("Grouping"))}</h2>`}
       ${state?.error ? html`<p class="error" role="status">${state.error}</p>` : nothing}
-      ${this.general || this.view === "permissions" ? nothing : html`<div class="grouping" role="group" aria-label="Grouping" aria-disabled=${this.fieldsDisabled}>
-        <div class="grouping-counter" role="group" aria-label="Group size" @click=${this.selectGroups}>
-          <button type="button" aria-label="Smaller group" title="Smaller group" ?disabled=${this.fieldsDisabled || (this.groupingSize || this.lastGroupingSize) === 1}
+      ${this.general || this.view === "permissions" ? nothing : html`<div class="grouping" role="group" aria-label=${t("Grouping")} aria-disabled=${this.fieldsDisabled}>
+        <div class="grouping-counter" role="group" aria-label=${t("Group size")} @click=${this.selectGroups}>
+          <button type="button" aria-label=${t("Smaller group")} title=${t("Smaller group")} ?disabled=${this.fieldsDisabled || (this.groupingSize || this.lastGroupingSize) === 1}
             @click=${(event: Event) => { event.stopPropagation(); this.changeGrouping(-1) }}>
             <svg viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
           </button>
           <button class="grouping-select" type="button" aria-live="polite" aria-pressed=${this.groupingSize !== 0} ?disabled=${this.fieldsDisabled}>
             ${this.renderGroupingGlyph(this.groupingSize || this.lastGroupingSize)}
             ${(this.groupingSize || this.lastGroupingSize) > 2 ? html`<span class="grouping-multiplier">×${this.groupingSize || this.lastGroupingSize}</span>` : nothing}
-            <span>${(this.groupingSize || this.lastGroupingSize) === 1 ? "single" : (this.groupingSize || this.lastGroupingSize) === 2 ? "pair" : "groups"}</span>
+            <span>${(this.groupingSize || this.lastGroupingSize) === 1 ? t("single") : (this.groupingSize || this.lastGroupingSize) === 2 ? t("pair") : t("groups")}</span>
           </button>
-          <button type="button" aria-label="Bigger group" title="Bigger group" ?disabled=${this.fieldsDisabled || this.groupingSize === 999}
+          <button type="button" aria-label=${t("Bigger group")} title=${t("Bigger group")} ?disabled=${this.fieldsDisabled || this.groupingSize === 999}
             @click=${(event: Event) => { event.stopPropagation(); this.changeGrouping(1) }}>
             <span aria-hidden="true">${ribbonIcon("Plus")}</span>
           </button>
         </div>
-        <button class="grouping-all" type="button" aria-pressed=${this.groupingSize === 0} ?disabled=${this.fieldsDisabled} @click=${this.selectAll}>All</button>
+        <button class="grouping-all" type="button" aria-pressed=${this.groupingSize === 0} ?disabled=${this.fieldsDisabled} @click=${this.selectAll}>${t("All")}</button>
       </div>`}
 
       ${this.view === "grouping" ? nothing : this.renderPermissions()}

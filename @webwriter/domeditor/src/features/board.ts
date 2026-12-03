@@ -1,10 +1,11 @@
+import {localizeControl, t} from "../site-language"
 import {clearPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
-import {$, atomicEditingContainer, clearEditorMarkerClasses, createAnchorPositioner, createStylesheet, isAppendixInteraction, isCaretAtBoundary, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, setPart} from "../utility"
+import {$, atomicEditingContainer, clearEditorMarkerClasses, createAnchorPositioner, createStylesheet, isAppendixInteraction, isCaretAtBoundary, isFormControlInteraction, isWidgetShadowInteraction, setPart} from "../utility"
 import {getDocumentRoot} from "../document-template"
-import {boardClass, boardColumns, boardColumnSelector, boardStyles, createLayoutPrimitive, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup} from "../document-layout"
-import {flattenDocumentSections} from "../document-sections"
-import {attributionAttributes} from "../attribution.js"
+import {boardClass, boardColumns, boardColumnSelector, boardLayoutRole, boardStyles, createLayoutPrimitive, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup} from "../document-layout"
+import {flattenDocumentSections, retainsDocumentSection} from "../document-sections"
+import {attributionSelector} from "../attribution.js"
 import {isAuthoredMutation} from "../editor-artifacts"
 
 /** Authored sections and articles own the board; editing controls stay in the appendix. */
@@ -24,7 +25,7 @@ export class BoardFeature extends EditorFeature {
   private anchorsDirty = true
   private conversionStateCache: {exitReason: string | null, canvasCanConvert: boolean} | null = null
   private pressedHandle = false
-  private drag: {source: HTMLElement, parent: HTMLElement, token: string} | null = null
+  private drag: {source: HTMLElement, parent: HTMLElement, role: NonNullable<ReturnType<typeof boardLayoutRole>>, token: string} | null = null
   private dropIndicator: HTMLElement | null = null
   private readonly dragType = "application/x-webwriter-board"
   private transformOverlays = new Map<HTMLElement, HTMLElement>()
@@ -32,6 +33,7 @@ export class BoardFeature extends EditorFeature {
   private permissionSignature = ""
   private placements: Array<{button: HTMLButtonElement, target: HTMLElement, position: "add-card" | "add-column"}> = []
   get active() { return documentLayoutMode() === "board" }
+  get isEmpty() { return this.active && !this.columns().length && !this.groups().length }
   groups() { return Array.from(document.body.children).filter(isBoardGroup) }
   columns() { return boardColumns() }
   cards(column: HTMLElement) { return Array.from(column.children).filter(isBoardCard) }
@@ -58,7 +60,6 @@ export class BoardFeature extends EditorFeature {
   allowsSelection(range = document.getSelection()?.rangeCount ? $.range : null) {
     if(!this.active) return true
     if(!range || !document.body.contains(range.startContainer) || !document.body.contains(range.endContainer)) return false
-    if(!this.columns().length && !this.groups().length) return range.collapsed && range.startContainer === document.body
     const selected = range.startContainer === range.endContainer && range.endOffset === range.startOffset + 1
       ? range.startContainer.childNodes[range.startOffset] : null
     if(isBoardGroup(selected) || isBoardColumn(selected) || isBoardCard(selected) || selected && this.editingScope(selected) === selected) return true
@@ -70,11 +71,15 @@ export class BoardFeature extends EditorFeature {
     // The breadcrumb selects BODY to expose document options and layouts.
     if($.selectedElement === document.body) return
     const selection = document.getSelection(), scope = this.editingScope(selection?.anchorNode ?? null)
-    if(scope && selection) selection.collapse(selection.anchorNode, selection.anchorOffset)
+    if(scope && selection?.focusNode) {
+      // Native paragraph selection can include the trailing break and end
+      // inside the next heading or card. Keep the range within its origin.
+      selection.extend(scope, $.isBackwards ? 0 : scope.childNodes.length)
+    }
     else {
       const first = this.columns()[0]?.firstElementChild
       if(first) $.move(first)
-      else selection?.removeAllRanges()
+      else if(selection?.rangeCount) selection.removeAllRanges()
     }
   }
   /** Do not let text deletion join adjacent cards or erase a column heading. */
@@ -122,9 +127,14 @@ export class BoardFeature extends EditorFeature {
   }
   /** The content that remains when the board layout is removed. */
   documentContent() {
-    const content = (node: Node): Node[] => (isBoardGroup(node) || isBoardColumn(node) || isBoardCard(node)) && !node.hasAttribute("popover")
+    const content = (node: Node): Node[] => (isBoardGroup(node) || isBoardColumn(node) || isBoardCard(node)) && !retainsDocumentSection(node)
       ? Array.from(node.childNodes).flatMap(content) : [node]
     return Array.from(document.body.childNodes).flatMap(content)
+  }
+  private releaseRetainedWrapper(element: HTMLElement, layoutClass: string) {
+    if(!retainsDocumentSection(element)) return
+    element.classList.remove(layoutClass)
+    if(!element.classList.length) element.removeAttribute("class")
   }
   exitConversionReason() {
     return this.conversionState().exitReason
@@ -134,9 +144,8 @@ export class BoardFeature extends EditorFeature {
     this.noteMutations(this.observer?.takeRecords() ?? [])
     if(this.observer && this.conversionStateCache) return this.conversionStateCache
     const content = this.documentContent()
-    const selector = Object.values(attributionAttributes).map(name => `[${name}]`).join(",")
     const exitReason = content.some(node => node instanceof Element
-      && Number(node.matches(selector)) + node.querySelectorAll(selector).length > 1)
+      && Number(node.matches(attributionSelector)) + node.querySelectorAll(attributionSelector).length > 1)
       ? "Remove overlapping board attributions before changing layouts." : null
     return this.conversionStateCache = {exitReason, canvasCanConvert: this.editor.features.canvas.canConvertContent(content)}
   }
@@ -162,11 +171,14 @@ export class BoardFeature extends EditorFeature {
           for(const heading of column.querySelectorAll(":scope > h2")) {
             if(this.emptyHeading(heading)) heading.remove()
           }
+          for(const card of this.cards(column)) this.releaseRetainedWrapper(card, "ww-board-card")
+          this.releaseRetainedWrapper(column, "ww-board-column")
         }
         for(const group of groups) {
           for(const heading of group.querySelectorAll(":scope > h2")) {
             if(this.emptyHeading(heading)) heading.remove()
           }
+          this.releaseRetainedWrapper(group, "ww-board-group")
         }
         document.body.classList.remove(boardClass)
         if(!document.body.classList.length) document.body.removeAttribute("class")
@@ -184,10 +196,17 @@ export class BoardFeature extends EditorFeature {
     try { target = run() }
     finally { end() }
     if(!target) return false
-    $.move(target)
-    this.editor.features.selection.processSelection()
-    target.scrollIntoView?.({block: "nearest", inline: "nearest"})
+    const emptyBoard = target === document.body && this.isEmpty
+    if(!emptyBoard) {
+      $.move(target)
+      this.editor.features.selection.processSelection()
+      target.scrollIntoView?.({block: "nearest", inline: "nearest"})
+    }
     this.refresh(); this.editor.postSelectionPath()
+    if(emptyBoard) {
+      this.controls?.querySelector<HTMLButtonElement>("[part~=board-add-column]")?.focus({preventScroll: true})
+      document.getSelection()?.removeAllRanges()
+    }
     return true
   }
   addColumn() {
@@ -322,6 +341,14 @@ export class BoardFeature extends EditorFeature {
     if(!isBoardColumn(column) || !this.editor.allows("delete", column)) return false
     return this.edit(() => { const parent = column.parentElement; column.remove(); this.removeEmptyGroup(parent); return this.columns()[0]?.firstElementChild as HTMLElement ?? this.columns()[0] ?? document.body })
   }
+  private removeGroup(group: HTMLElement) {
+    if(!isBoardGroup(group) || !this.editor.allows("delete", group)) return false
+    return this.edit(() => {
+      group.remove()
+      const next = this.columns()[0] ?? this.groups()[0]
+      return next?.querySelector<HTMLElement>(":scope > h2:not([is])") ?? next ?? document.body
+    })
+  }
   removeCard(card: HTMLElement) {
     if(!isBoardCard(card) || !document.body.contains(card) || !this.editor.allows("delete", card)) return false
     const column = card.parentElement!
@@ -343,19 +370,20 @@ export class BoardFeature extends EditorFeature {
     })
   }
   private validDrag() {
-    const source = this.drag?.source
-    return Boolean(this.active && !this.editor.isEditingLocked && source?.isConnected
-      && this.editor.allows("move", source) && source.parentElement === this.drag?.parent && (isBoardColumn(source) || isBoardCard(source)))
+    const drag = this.drag
+    return Boolean(drag && this.active && !this.editor.isEditingLocked && drag.source.isConnected
+      && drag.source.parentElement === drag.parent && boardLayoutRole(drag.source) === drag.role && this.editor.allows("move", drag.source))
   }
   private startDrag(event: DragEvent, source: HTMLElement) {
     event.stopPropagation()
+    const role = boardLayoutRole(source)
     if(!this.isEnabled || !this.active || this.editor.isEditingLocked || !event.dataTransfer || event.defaultPrevented
-      || !document.body.contains(source) || !this.editor.allows("move", source) || !isBoardColumn(source) && !isBoardCard(source)) {
+      || !document.body.contains(source) || !role || !this.editor.allows("move", source)) {
       this.endDrag(); event.preventDefault(); return
     }
     this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(source))
     this.endDrag()
-    this.drag = {source, parent: source.parentElement!, token: crypto.randomUUID()}
+    this.drag = {source, parent: source.parentElement!, role, token: crypto.randomUUID()}
     try {
       event.dataTransfer.setData(this.dragType, this.drag.token)
       event.dataTransfer.effectAllowed = "move"
@@ -372,21 +400,29 @@ export class BoardFeature extends EditorFeature {
     if(this.dropIndicator) this.dropIndicator.hidden = true
     this.schedule()
   }
-  /** Resolve insertion against the current DOM, including empty columns. */
+  /** Resolve insertion against the current DOM, including empty groups and columns. */
   private dragDestination(event: DragEvent) {
     if(!this.validDrag()) return null
-    const source = this.drag!.source
-    if(isBoardColumn(source)) {
-      const group = this.groups().find(group => {
+    const {source, role} = this.drag!
+    if(role === "column" || role === "group") {
+      const group = role === "column" ? this.groups().find(group => {
         const rect = group.getBoundingClientRect()
         return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom
-      })
+      }) : null
       const parent = group ?? document.body
       if(!this.editor.allows("insert", parent)) return null
-      const peers = Array.from(parent.children).filter((node): node is HTMLElement => node !== source && (isBoardColumn(node) || isBoardGroup(node)))
-      const before = peers.find(column => event.clientX < column.getBoundingClientRect().left + column.getBoundingClientRect().width / 2) ?? null
-      const edge = before?.getBoundingClientRect() ?? peers.at(-1)?.getBoundingClientRect() ?? parent.getBoundingClientRect()
-      return {parent, before, left: before ? edge.left - 8 : peers.length ? edge.right + 8 : edge.left + 16, top: edge.top, width: 3, height: Math.max(edge.height, 80)}
+      const items = Array.from(parent.children).filter((node): node is HTMLElement => isBoardColumn(node) || isBoardGroup(node))
+      const peers = items.filter(item => item !== source)
+      const before = peers.find(peer => {
+        const rect = peer.getBoundingClientRect()
+        return event.clientX < rect.left + rect.width / 2
+      }) ?? null
+      if(role === "group" && before === (items[items.indexOf(source) + 1] ?? null)) return null
+      const last = peers.at(-1)
+      const edge = (before ?? last ?? parent).getBoundingClientRect()
+      // Keep any trailing non-Board nodes after the last Board item.
+      const reference = before ?? (role === "group" ? last?.nextSibling ?? null : null)
+      return {parent, before: reference, left: before ? edge.left - 8 : last ? edge.right + 8 : edge.left + 16, top: edge.top, width: 3, height: Math.max(edge.height, 80)}
     }
     const column = this.columns().find(column => {
       const rect = column.getBoundingClientRect()
@@ -460,11 +496,12 @@ export class BoardFeature extends EditorFeature {
   }
   captureListeners: DocumentListenerMap = {
     pointerdown: event => {
+      const target = event.target
       if(event.button !== 0 || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-        || this.editor.isEditingLocked || !isBoardColumn(event.target instanceof Node ? event.target : null)) return
-      const column = event.target as HTMLElement
+        || this.editor.isEditingLocked || !(target instanceof HTMLElement) || !(isBoardColumn(target) || isBoardGroup(target))
+        || !this.editor.allows("select", target)) return
       event.preventDefault(); event.stopImmediatePropagation()
-      this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(column))
+      this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(target))
     },
     scroll: () => { if(this.dropIndicator) this.dropIndicator.hidden = true; if(this.measuredTransforms) this.schedule() },
     dragover: event => this.dragOver(event),
@@ -474,20 +511,21 @@ export class BoardFeature extends EditorFeature {
     pointercancel: () => { this.pressedHandle = false; this.schedule() },
     dragleave: event => { if(!event.relatedTarget && this.dropIndicator) this.dropIndicator.hidden = true },
     keydown: event => {
-      if(!this.active || event.isComposing || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
+      if(!this.active || event.defaultPrevented || event.isComposing || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
       if(event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) {
         event.preventDefault(); event.stopImmediatePropagation(); this.splitAtSelection(event.shiftKey)
       }
-      else if(event.key === "Backspace" && (event.metaKey || event.ctrlKey) && !event.altKey) {
-        event.preventDefault(); event.stopImmediatePropagation(); this.joinBackward(event.shiftKey)
+      else if(event.key === "Backspace" && (event.metaKey || event.ctrlKey) && !event.altKey
+        && (event.shiftKey || this.atBoundary("backward")) && this.joinBackward(event.shiftKey)) {
+        event.preventDefault(); event.stopImmediatePropagation()
       }
       else if(event.key === "Enter" && this.editingScope(document.getSelection()?.anchorNode ?? null)?.matches("h2")) {
         event.preventDefault(); event.stopImmediatePropagation(); this.enterHeading()
       }
     },
     beforeinput: event => {
-      if(!this.active || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
-      if(!this.columns().length && !this.groups().length || !this.allowsSelection() || event.inputType.startsWith("delete") && this.atBoundary(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")) {
+      if(!this.active || event.defaultPrevented || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
+      if(!this.allowsSelection() || event.inputType.startsWith("delete") && this.atBoundary(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")) {
         event.preventDefault(); event.stopImmediatePropagation()
       }
       else if(event.inputType === "insertParagraph" && this.editingScope($.anchor)?.matches("h2")) {
@@ -495,7 +533,7 @@ export class BoardFeature extends EditorFeature {
       }
       else if(event.inputType.startsWith("delete")) {
         event.preventDefault(); event.stopImmediatePropagation()
-        this.editor.features.manipulation.delete(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")
+        this.editor.features.manipulation.deleteInput(event)
       }
     },
   }
@@ -533,14 +571,14 @@ export class BoardFeature extends EditorFeature {
     const selection = document.getSelection()
     const explicit = this.editor.features.selection.captureSelectedElement ?? $.selectedElement
     const owner = explicit ?? selection?.anchorNode ?? null
-    const column = this.active ? this.containingColumn(owner) : null
-    const card = this.active ? this.containingCard(owner) : null
+    const target = this.active ? (isBoardGroup(owner) ? owner
+      : this.containingCard(owner) ?? this.containingColumn(owner) ?? this.editingScope(owner)?.parentElement) : null
     const hovered = this.active ? (presentationStateElements(document, "element-hovered")[0] ?? null) : null
-    const hoverTarget = isBoardColumn(hovered) || isBoardCard(hovered) ? hovered : null
+    const hoverTarget = hovered instanceof HTMLElement && boardLayoutRole(hovered) ? hovered : null
     const targets = (this.active && (this.drag || this.pressedHandle)
-      ? Array.from(this.transformOverlays.keys()).filter(target => target.isConnected && (isBoardColumn(target) || isBoardCard(target)))
-      : [hoverTarget ?? card ?? column].filter((target): target is HTMLElement => Boolean(target)))
-      .filter(target => this.editor.allows("select", target))
+      ? Array.from(this.transformOverlays.keys()) : [hoverTarget ?? target])
+      .filter((target): target is HTMLElement => target instanceof HTMLElement && target.isConnected
+        && Boolean(boardLayoutRole(target)) && this.editor.allows("select", target))
     const matrices = new WeakMap<Element, DOMMatrix>()
     const frames = targets.map(target => ({
       target,
@@ -548,7 +586,7 @@ export class BoardFeature extends EditorFeature {
         ? this.editor.features.transformation.boxGeometry(target, true, matrices).styles : null,
     }))
     for(const [target, overlay] of this.transformOverlays) {
-      if(!targets.includes(target)) {
+      if(!targets.includes(target) || overlay.id !== `◆board-transform-${boardLayoutRole(target)}`) {
         this.anchors.release(overlay)
         overlay.remove()
         this.transformOverlays.delete(target)
@@ -557,17 +595,18 @@ export class BoardFeature extends EditorFeature {
     }
     for(const {target, geometry} of frames) {
       let overlay = this.transformOverlays.get(target)
-      const columns = this.columns(), column = this.containingColumn(target)!
-      const label = isBoardColumn(target) ? `column ${columns.indexOf(column) + 1}`
-        : `card ${this.cards(column).indexOf(target) + 1} in column ${columns.indexOf(column) + 1}`
+      const role = boardLayoutRole(target)!
+      const column = this.containingColumn(target)
+      const columnNumber = column ? this.columns().indexOf(column) + 1 : 0
+      const label = !column ? "group" : role === "column" ? `column ${columnNumber}`
+        : `card ${this.cards(column).indexOf(target) + 1} in column ${columnNumber}`
       if(!overlay) {
         changed = true
-        const role = isBoardColumn(target) ? "column" : "card"
         overlay = this.editor.features.transformation.createFlowOverlay(`◆board-transform-${role}`, role)
         this.transformOverlays.set(target, overlay)
         this.editor.addAppendix(overlay)
         const selectTarget = () => {
-          if(this.active && !this.editor.isEditingLocked && target.isConnected && (isBoardColumn(target) || isBoardCard(target))
+          if(this.active && !this.editor.isEditingLocked && target.isConnected && boardLayoutRole(target)
             && $.selectedElement !== target && this.editor.allows("select", target)) {
             this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(target))
           }
@@ -591,19 +630,20 @@ export class BoardFeature extends EditorFeature {
           handle.addEventListener("dragstart", event => this.startDrag(event, target))
           handle.addEventListener("dragend", () => this.endDrag())
           handle.addEventListener("click", event => {
-            if(target.isConnected && (isBoardColumn(target) || isBoardCard(target)) && !this.editor.isEditingLocked
+            if(target.isConnected && boardLayoutRole(target) && !this.editor.isEditingLocked
               && this.editor.allows("select", target)) this.editor.features.selection.selectElement(target)
             event.stopPropagation()
           })
         }
-        overlay.querySelector<HTMLElement>('[data-transform-mode="scale"]')!.addEventListener("pointerdown", event => {
+        overlay.querySelector<HTMLElement>('[data-transform-mode="scale"]')?.addEventListener("pointerdown", event => {
           if(target.isConnected && (isBoardColumn(target) || isBoardCard(target)) && this.editor.allows("style", target)) this.editor.features.transformation.startFlowScale(event, target)
           event.stopPropagation()
         })
         const deleter = overlay.querySelector<HTMLButtonElement>('[part~="transform-overlay-delete"]')!
         deleter.addEventListener("pointerdown", event => event.preventDefault())
         deleter.addEventListener("click", event => {
-          if(isBoardColumn(target)) this.removeColumn(target)
+          if(role === "column") this.removeColumn(target)
+          else if(role === "group") this.removeGroup(target)
           else this.removeCard(target)
           event.stopPropagation()
         })
@@ -671,9 +711,14 @@ export class BoardFeature extends EditorFeature {
       this.permissionSignature = permissionSignature
       this.controls.replaceChildren(); this.placements = []
       this.anchorsDirty = true
-      const button = (label: string, text: string, target: HTMLElement, position: typeof this.placements[number]["position"], run: () => unknown) => {
+      const button = (label: string, text: string, target: HTMLElement, position: typeof this.placements[number]["position"], run: () => unknown, values = {}) => {
         const button = document.createElement("button")
-        button.type = "button"; button.title = label; button.setAttribute("aria-label", label); button.textContent = text; button.disabled = locked
+        button.type = "button"; button.disabled = locked
+        localizeControl(button, () => {
+          button.title = t(label, values)
+          button.setAttribute("aria-label", button.title)
+          button.textContent = t(text)
+        })
         button.hidden = !this.editor.allows("insert", position === "add-column" ? document.body : target)
         button.setAttribute("part", `board-${position}`)
         button.addEventListener("pointerdown", event => event.preventDefault())
@@ -681,7 +726,7 @@ export class BoardFeature extends EditorFeature {
         this.controls!.append(button); this.placements.push({button, target, position})
       }
       columns.forEach((column, i) => {
-        button(`Add card to column ${i + 1}`, "+ Add card", column, "add-card", () => this.addCard(column))
+        button("Add card to column {number}", "+ Add card", column, "add-card", () => this.addCard(column), {number: i + 1})
       })
       if(this.active) button("Add column", "+ Add column", document.body, "add-column", () => this.addColumn())
     }
@@ -695,7 +740,9 @@ export class BoardFeature extends EditorFeature {
     super.enable()
     if(this.active) this.ensureStyles()
     this.controls = document.createElement("div"); this.controls.setAttribute("part", "board-actions"); this.controls.contentEditable = "false"
-    this.controls.setAttribute("role", "toolbar"); this.controls.setAttribute("aria-label", "Board actions")
+    this.controls.setAttribute("role", "toolbar")
+    const controls = this.controls
+    localizeControl(controls, () => controls.setAttribute("aria-label", t("Board actions")))
     this.editor.addAppendix(this.controls)
     this.dropIndicator = document.createElement("div"); this.dropIndicator.setAttribute("part", "board-drop-indicator"); this.dropIndicator.hidden = true
     this.editor.addAppendix(this.dropIndicator)
@@ -704,7 +751,7 @@ export class BoardFeature extends EditorFeature {
       [part=board-drop-indicator][hidden] {display:none}
       [part=board-actions] {position:fixed;inset:0;z-index:2;pointer-events:none}
       [part=board-actions][hidden], [part=board-actions] button[hidden] {display:none}
-      [part=board-actions] button {position:fixed;pointer-events:auto;padding:1rem;border:1px dashed #9299a2;background:transparent;color:#707780;font:13px/1.2 system-ui;cursor:pointer;box-sizing:border-box;user-select:none;-webkit-user-select:none;transition:background-color .12s,border-color .12s,color .12s}
+      [part=board-actions] button {position:fixed;pointer-events:auto;padding:1rem;border:1px dashed #9299a2;background:transparent;color:#707780;font:13px/1.2 system-ui;cursor:pointer;box-sizing:border-box;white-space:normal;overflow-wrap:break-word;user-select:none;-webkit-user-select:none;transition:background-color .12s,border-color .12s,color .12s}
       [part~=board-add-card] {border-radius:.5rem}
       [part~=board-add-column] {border-radius:.75rem}
       [part=board-actions] button:hover:enabled {background:#7077800c;border-color:#626972;color:#4e555e}
@@ -720,7 +767,7 @@ export class BoardFeature extends EditorFeature {
       body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {--ww-placeholder:"Group heading"}
       body.ww-board {padding-right:1.25rem}
       body.ww-board::after {content:"";box-sizing:border-box;flex:0 0 min(450px, calc(100vw - 2.5rem));width:min(450px, calc(100vw - 2.5rem));height:10rem;align-self:flex-start;border-radius:.75rem;pointer-events:none}
-      ${boardColumnSelector()} {padding-bottom:1rem}
+      ${boardColumnSelector()} {min-width:min(10rem, calc(100vw - 2.5rem));padding-bottom:1rem}
       ${boardColumnSelector("::after")} {content:"";box-sizing:border-box;flex:0 0 auto;width:100%;height:calc(1.5rem + 1lh + 6px);border-radius:.5rem;pointer-events:none}
       @media print {body.ww-board::after, ${boardColumnSelector("::after")} {display:none}}
     `)

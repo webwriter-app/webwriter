@@ -18,6 +18,8 @@
 | `--prebuild-threshold=<modules>` | With `--shared-dependencies`, reconsider whether to bundle dependencies above this module count. The default is 200. |
 | `--help`, `-h` | Show CLI help. |
 
+The localization command uses the [supported widget locales](../guides/localization.md#supported-widget-locales) when it creates `lit-localize.json`. It reads the source and targets from that file on later runs. Run without `DEEPL_API_KEY` to prepare exchange files and apply manual translations. Review regional variants and fill in translations for any targets your machine translation provider cannot translate.
+
 By default, the build puts dependencies in each widget for compatibility with WebWriter 1. With `--shared-dependencies`, shared dependencies stay as bare imports. The build bundles the prebuilt dependencies.
 
 The build uses an unconfirmed prebuild choice for the current build only. This also applies to a build without a terminal. Standalone previews include all dependencies in the bundle.

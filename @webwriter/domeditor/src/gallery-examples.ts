@@ -1,4 +1,5 @@
 import {galleryExample, type GalleryWidget} from "./widget-gallery"
+import {translateExampleTree, type TranslateExampleText} from "./example-localization"
 
 const lessons = import.meta.glob("../examples/[0-9][0-9]-*.html", {query: "?raw", import: "default", eager: true}) as Record<string, string>
 
@@ -13,17 +14,18 @@ const answerExamples = [
 ]
 
 /** Existing authored lessons provide usable defaults for widgets without published snippets. */
-export function galleryLessonExample(widget: GalleryWidget) {
+export function galleryLessonExample(widget: GalleryWidget, translate?: TranslateExampleText) {
   if(widget.member.kind !== "widget") return null
-  for(const html of Object.values(lessons)) {
+  const examples = widget.pkg.name === "@webwriter/quiz"
+    ? [...Object.values(lessons), ...answerExamples] : Object.values(lessons)
+  for(const html of examples) {
     const example = galleryExample(html, widget)
-    if(example) return example
-  }
-  if(widget.pkg.name === "@webwriter/quiz") {
-    for(const html of answerExamples) {
-      const example = galleryExample(html, widget)
-      if(example) return example
-    }
+    if(!example) continue
+    if(!translate) return {html: example, localized: false}
+    const source = new DOMParser().parseFromString(example, "text/html")
+    return translateExampleTree(source, translate)
+      ? {html: source.body.innerHTML, localized: true}
+      : {html: example, localized: false}
   }
   return null
 }

@@ -43,11 +43,19 @@ export async function checkLayoutGrid(host?: DOMEditor) {
         assert(Math.abs(parseFloat(target.style.left) - 100) < .05 && Math.abs(parseFloat(target.style.top) - 160) < .05, `${mode} did not land on the grid at zoom ${zoom}: ${target.style.left}/${target.style.top}`)
         assert(Boolean(editor.appendix.querySelector('[part="transform-grid"]')) === (mode === "slides"), "slide grid missing")
         if(mode === "canvas") {
-          const background = editor.appendix.querySelector<HTMLElement>('[part="canvas-background"]')!
-          const [x, y] = background.style.backgroundPosition.split(" ").map(parseFloat)
-          const size = parseFloat(background.style.backgroundSize)
+          const background = editor.appendix.querySelector<HTMLCanvasElement>('canvas[part="canvas-background"]')!
+          const context = background.getContext("2d")!
+          const period = 20 * zoom
           const origin = editor.features.canvas.clientPoint(0, 0)
-          assert(Math.abs(x + size / 2 + origin.x * zoom) < .01 && Math.abs(y + size / 2 + origin.y * zoom) < .01, "canvas dots do not share the snapping origin")
+          const dot = (coordinate: number, index: number, pixelsPerCSSPixel: number) =>
+            Math.round(((index - Math.floor(-coordinate / 20) - coordinate / 20) * period) * pixelsPerCSSPixel)
+          for(const [column, row] of [[2, 2], [15, 7]]) {
+            const x = dot(origin.x, column, background.width / view.innerWidth)
+            const y = dot(origin.y, row, background.height / view.innerHeight)
+            const data = context.getImageData(x - 1, y - 1, 3, 3).data
+            assert(data.some((value, index) => index % 4 === 3 && value >= 128),
+              "canvas dots do not share the snapping origin")
+          }
         }
         feature.handleMoveEnd()
         const current = target.getBoundingClientRect(), other = peer.getBoundingClientRect()
@@ -81,4 +89,90 @@ export async function checkLayoutGrid(host?: DOMEditor) {
       view.editor?.destroy(); frame.remove()
     }
   }
+}
+
+/** Exercise the shared Canvas camera, painted grid, and live credit together. */
+export async function checkCanvasCamera(host?: DOMEditor) {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:960px;height:680px;max-width:none;border:0"
+  frame.srcdoc = `<!doctype html><body class="ww-canvas">
+    <p style="position:absolute;left:40px;top:56px;margin:0;font:16px/1.2 Arial,sans-serif">Hello World!</p>
+    <img alt="" data-ww-attribution-name="Author" style="position:absolute;left:204px;top:165px;width:220px;height:114px"
+      src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 1'%3E%3Cpath fill='steelblue' d='M0 0h2v1H0z'/%3E%3C/svg%3E">
+    <script type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script>`
+  if(host) host.addAppendix(frame)
+  else document.body.append(frame)
+  try {
+    const view = frame.contentWindow! as Window & typeof globalThis
+    for(let attempt = 0; !view.editor && !view.editorError && attempt < 100; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    const nextFrame = () => new Promise<void>(resolve => view.requestAnimationFrame(() => resolve()))
+    const layoutFrame = async () => { await nextFrame(); await nextFrame() }
+    const doc = frame.contentDocument!
+    const editor = view.editor
+    assert(editor?.features.canvas.active, `Canvas did not initialize: ${view.editorError}`)
+    const appendix = editor!.appendix, slot = appendix.querySelector("slot:not([name])")!
+    const grid = appendix.querySelector<HTMLCanvasElement>("canvas[part=canvas-background]")!
+    const image = doc.querySelector("img")!, paragraph = doc.querySelector("p")!
+    const wheelZoom = (ratio: number, x: number, y: number) => {
+      const event = new view.WheelEvent("wheel", {
+        bubbles: true, composed: true, cancelable: true, deltaY: -Math.log(ratio) * 500, ctrlKey: true, clientX: x, clientY: y,
+      })
+      doc.body.dispatchEvent(event)
+      assert(event.defaultPrevented, "canvas did not handle wheel zoom")
+    }
+    await layoutFrame()
+    const textWidth = paragraph.getBoundingClientRect().width
+    wheelZoom(4, 32, 32)
+    await layoutFrame()
+    assert(Math.abs(parseFloat(view.getComputedStyle(slot).zoom) - 4) < .001, "canvas did not use layout zoom")
+    assert(Math.abs(paragraph.getBoundingClientRect().width / textWidth - 4) < .02, "text did not scale 4×")
+    const range = doc.createRange()
+    range.selectNodeContents(paragraph)
+    range.collapse(true)
+    doc.getSelection()!.removeAllRanges()
+    doc.getSelection()!.addRange(range)
+    editor!.features.selection.processSelection(false, {scrollIntoView: false})
+    const overlay = editor!.features.transformation.overlay
+    assert(Math.abs(parseFloat(view.getComputedStyle(overlay).zoom) - 4) < .001,
+      "canvas selection controls did not use layout zoom")
+    const textBox = paragraph.getBoundingClientRect(), controls = overlay.getBoundingClientRect()
+    assert(Math.abs(controls.left - textBox.left) < 1 && Math.abs(controls.top - textBox.top) < 1,
+      "canvas selection controls were displaced by layout zoom")
+    doc.getSelection()!.removeAllRanges()
+    const zoom = 2.013
+    wheelZoom(zoom / editor!.features.canvas.zoom, 32, 32)
+    await layoutFrame()
+    const {left, top} = slot.getBoundingClientRect(), spacing = 20 * zoom
+    const context = grid.getContext("2d")!
+    const gridX = grid.width / view.innerWidth, gridY = grid.height / view.innerHeight
+    const x = left - Math.floor(left / spacing) * spacing
+    const y = top - Math.floor(top / spacing) * spacing + spacing * 2
+    for(let column = 2; column <= 20; column++) {
+      const center = (x + spacing * column) * gridX
+      const {data} = context.getImageData(Math.round(center) - 1, Math.round(y * gridY) - 1, 3, 3)
+      assert(data.some((value, index) => index % 4 === 3 && value >= 128), `grid dot ${column} drifted`)
+    }
+
+    const label = appendix.querySelector<HTMLElement>(".attribution-note")!
+    assert(label.textContent!.includes("Author"), "image credit is missing")
+    doc.body.dispatchEvent(new view.PointerEvent("pointerdown", {
+      button: 1, pointerId: 31, clientX: 270, clientY: 210, bubbles: true, cancelable: true,
+    }))
+    const initial = image.getBoundingClientRect()
+    for(const [clientX, clientY] of [[380, 230], [210, 170], [120, 300]]) {
+      doc.dispatchEvent(new view.PointerEvent("pointermove", {
+        buttons: 4, pointerId: 31, clientX, clientY, bubbles: true, cancelable: true,
+      }))
+      await nextFrame()
+      const target = image.getBoundingClientRect(), credit = label.getBoundingClientRect()
+      assert(Math.abs(target.left - initial.left - (clientX - 270)) < .1, "pan moved the image by the wrong amount")
+      assert(Math.abs(credit.left - target.right) < 1 && Math.abs(credit.bottom - target.bottom) < 1,
+        "credit lagged behind its image during pan")
+    }
+    doc.dispatchEvent(new view.PointerEvent("pointerup", {button: 1, pointerId: 31, bubbles: true}))
+    assert(!editor!.toHTML(true).includes('part="canvas-background"'), "runtime grid leaked into authored HTML")
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 }

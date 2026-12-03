@@ -3,6 +3,7 @@ import {hasPresentationState, setPresentationState} from "./presentation-state.j
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {CanvasViewer, canvasStartingView, mountCanvasReader} from "./canvas-viewer.js"
 import {DOMEditor} from "./domeditor"
+import {MATH_NAMESPACE} from "./math"
 import {parse} from "es-module-lexer"
 
 let reader: ReturnType<typeof mountCanvasReader>
@@ -28,9 +29,15 @@ afterEach(() => {
 const control = (name: string) => document.body.shadowRoot!.querySelector<HTMLButtonElement>(`button[name="${name}"]`)!
 const settle = async () => { await new Promise<void>(resolve => setTimeout(resolve, 0)) }
 const cameraFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+const cameraPosition = (slot: HTMLSlotElement) => {
+  const zoom = Number(slot.style.getPropertyValue("--ww-canvas-scale")) || 1
+  return [(parseFloat(slot.style.left) || 0) * zoom, (parseFloat(slot.style.top) || 0) * zoom, zoom]
+}
 const mockCameraCanvas = () => {
   const context = {setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), strokeRect: vi.fn()}
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function(this: HTMLCanvasElement) {
+    return this.getAttribute("part") === "canvas-background" ? null : context as unknown as CanvasRenderingContext2D
+  })
   let resize!: (width: number, height: number) => void
   const disconnect = vi.fn()
   vi.stubGlobal("ResizeObserver", class {
@@ -46,6 +53,71 @@ const mockCameraCanvas = () => {
 }
 
 describe("standalone canvas reader", () => {
+  it("draws the grid once per frame at fractional zoom and resizes its pixel buffer", async () => {
+    vi.stubGlobal("devicePixelRatio", 2)
+    vi.stubGlobal("innerWidth", 960)
+    vi.stubGlobal("innerHeight", 680)
+    const pattern = {setTransform: vi.fn()}
+    const context = {setTransform: vi.fn(), clearRect: vi.fn(), createPattern: vi.fn(() => pattern), fillRect: vi.fn()}
+    const tile = {beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn()}
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function(this: HTMLCanvasElement) {
+      return (this.getAttribute("part") === "canvas-background" ? context : tile) as unknown as CanvasRenderingContext2D
+    })
+    reader = mountCanvasReader()!
+    const appendix = document.body.shadowRoot!
+    const slot = appendix.querySelector("slot")!
+    const grid = appendix.querySelector<HTMLCanvasElement>("canvas[part=canvas-background]")!
+    vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => {
+      const [x, y, zoom] = cameraPosition(slot)
+      return new DOMRect(x, y, 1280 * zoom, 720 * zoom)
+    })
+    reader.viewer.zoomAt(1.5, {x: 340, y: 170})
+    reader.viewer.zoomAt(2.013, {x: 340, y: 170})
+    expect(context.fillRect).not.toHaveBeenCalled()
+    await cameraFrame()
+    expect(context.fillRect).toHaveBeenCalledExactlyOnceWith(0, 0, 960, 680)
+    expect([grid.width, grid.height]).toEqual([1920, 1360])
+    expect(context.setTransform).toHaveBeenLastCalledWith(2, 0, 0, 2, 0, 0)
+    const [x, y, zoom] = cameraPosition(slot)
+    const spacing = 20 * zoom
+    const matrix = pattern.setTransform.mock.lastCall![0]
+    expect(matrix.a * 81).toBeCloseTo(spacing, 8)
+    expect(matrix.e + spacing / 2).toBeCloseTo(x % spacing, 8)
+    expect(matrix.f + spacing / 2).toBeCloseTo(y % spacing, 8)
+
+    vi.stubGlobal("innerWidth", 820)
+    window.dispatchEvent(new Event("resize"))
+    await cameraFrame()
+    expect([grid.width, grid.height]).toEqual([1640, 1360])
+    expect(context.createPattern).toHaveBeenCalledOnce()
+
+    context.fillRect.mockClear()
+    reader.viewer.zoomAt(2)
+    reader.destroy(); reader = null
+    await cameraFrame()
+    expect(context.fillRect).not.toHaveBeenCalled()
+    expect(grid.isConnected).toBe(false)
+  })
+
+  it("uses the supplied catalog for the toolbar and minimap states", () => {
+    reader = mountCanvasReader(() => Promise.resolve(vi.fn() as unknown as typeof import("@zumer/snapdom").snapdom), {
+      "Document canvas": "Canevas du document",
+      "Canvas minimap": "Minicarte du canevas",
+      "Hide minimap": "Masquer la minicarte",
+      "Show minimap": "Afficher la minicarte",
+      "Zoom presets": "Préréglages du zoom",
+    })
+    const root = document.body.shadowRoot!
+    expect(root.querySelector("[role=toolbar]")?.getAttribute("aria-label")).toBe("Canevas du document")
+    expect(root.querySelector(".◆canvas-button-group")?.getAttribute("aria-label")).toBe("Préréglages du zoom")
+    const toggle = control("minimap-toggle")
+    expect(toggle.getAttribute("aria-label")).toBe("Minicarte du canevas")
+    expect(toggle.title).toBe("Masquer la minicarte")
+    toggle.click()
+    expect(toggle.title).toBe("Afficher la minicarte")
+    expect(control("zoom-in").getAttribute("aria-label")).toBe("Zoom in")
+  })
+
   it.each(["native", "blank", "tainted"])("uses native rasterization when usable and cleans up the %s capture", async mode => {
     const {context} = mockCameraCanvas()
     const draw = vi.fn(), fallback = vi.fn(async () => ({src: "data:image/png,fallback"}))
@@ -138,23 +210,26 @@ describe("standalone canvas reader", () => {
       window.dispatchEvent(new Event("resize"))
     }
     resize(1000, 500)
-    document.body.innerHTML = '<p>Near</p><p>Far</p><div class="ww-canvas-starting-view"></div>'
+    document.body.innerHTML = '<p>Near</p><div class="ww-canvas-starting-view"></div>'
+    const formula = document.createElementNS(MATH_NAMESPACE, "math")
+    formula.setAttribute("display", "block")
+    document.body.append(formula)
     const appendix = document.body.shadowRoot ?? document.body.attachShadow({mode: "open"})
     const slot = document.createElement("slot")
     appendix.replaceChildren(slot)
     const rect = (left: number, top: number, width: number, height: number) => ({
       left, top, width, height, right: left + width, bottom: top + height,
     } as DOMRect)
-    const camera = () => slot.style.transform.match(/[-\d.]+(?=px|\))/g)?.map(Number) ?? [0, 0, 1]
+    const camera = () => cameraPosition(slot)
     vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => {
       const [x, y, zoom] = camera()
       return rect(x, y, 1280 * zoom, 720 * zoom)
     })
-    for(const [index, item] of [...document.body.children].entries()) {
+    for(const item of document.body.children) {
       vi.spyOn(item, "getBoundingClientRect").mockImplementation(() => {
         const [x, y, zoom] = camera()
-        const position = Math.min(index, 1)
-        return rect(x + (position * 500 - 200) * zoom, y + (position * 200 - 50) * zoom, 100 * zoom, 60 * zoom)
+        const [left, top] = item === formula ? [300, 150] : [-200, -50]
+        return rect(x + left * zoom, y + top * zoom, 100 * zoom, 60 * zoom)
       })
     }
     const snapshot = vi.fn(async () => ({
@@ -198,11 +273,11 @@ describe("standalone canvas reader", () => {
     expect(reader.viewer.clientPoint(window.innerWidth / 2, window.innerHeight / 2)).toEqual({
       x: expect.closeTo(488), y: expect.closeTo(-114),
     })
-    const dragged = slot.style.transform
+    const dragged = slot.getAttribute("style")
     pointer("pointermove", 594, 47, 8)
     pointer("pointercancel", 710, -10)
     pointer("pointermove", 594, 47)
-    expect(slot.style.transform).toBe(dragged)
+    expect(slot.getAttribute("style")).toBe(dragged)
     expect(reader.viewer.zoom).toBeCloseTo(1.2)
     setPresentationState(document.body.firstElementChild!, "element-selected")
     await new Promise(resolve => setTimeout(resolve, 160))
@@ -289,7 +364,7 @@ describe("standalone canvas reader", () => {
     const slot = document.createElement("slot")
     appendix.replaceChildren(slot)
     const slotRect = vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => {
-      const [x = 0, y = 0, zoom = 1] = slot.style.transform.match(/[-\d.]+(?=px|\))/g)?.map(Number) ?? []
+      const [x = 0, y = 0, zoom = 1] = cameraPosition(slot)
       return new DOMRect(37 + x, 19 + y, 1280 * zoom, 720 * zoom)
     })
     const snapshot = vi.fn(async () => ({
@@ -623,9 +698,9 @@ describe("standalone canvas reader", () => {
     const zoom = Math.min(window.innerWidth / frameRect.width, window.innerHeight / frameRect.height)
     expect(reader.viewer.zoom).toBeCloseTo(zoom)
     const slot = document.body.shadowRoot!.querySelector("slot")!
-    const match = slot.style.transform.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/)!
-    expect(Number(match[1]) + frameRect.left * zoom).toBeCloseTo((window.innerWidth - frameRect.width * zoom) / 2)
-    expect(Number(match[2]) + frameRect.top * zoom).toBeCloseTo((window.innerHeight - frameRect.height * zoom) / 2)
+    const [x, y] = cameraPosition(slot)
+    expect(x + frameRect.left * zoom).toBeCloseTo((window.innerWidth - frameRect.width * zoom) / 2)
+    expect(y + frameRect.top * zoom).toBeCloseTo((window.innerHeight - frameRect.height * zoom) / 2)
     expect(reader.viewer.items()).not.toContain(frame)
   })
 
@@ -680,7 +755,7 @@ describe("standalone canvas reader", () => {
     expect(reset.disabled).toBe(true)
     control("zoom-in").click()
     expect(reader.viewer.zoom).toBe(1.2)
-    expect(slot.style.transform).toContain("scale(1.2)")
+    expect(cameraPosition(slot)[2]).toBe(1.2)
     expect(reset.disabled).toBe(false)
     reset.click()
     expect(reader.viewer.zoom).toBe(1)
@@ -747,9 +822,9 @@ describe("standalone canvas reader", () => {
       expect(wheel(slot).defaultPrevented).toBe(true)
       expect(shield.hidden).toBe(false)
       vi.advanceTimersByTime(100)
-      const camera = slot.style.transform
+      const camera = slot.getAttribute("style")
       expect(wheel(map).defaultPrevented).toBe(true)
-      expect(slot.style.transform).not.toBe(camera)
+      expect(slot.getAttribute("style")).not.toBe(camera)
       expect(onWheel).toHaveBeenCalledTimes(1)
       vi.advanceTimersByTime(100)
       expect(shield.hidden).toBe(false)
@@ -805,7 +880,7 @@ describe("standalone canvas reader", () => {
     vi.spyOn(replacement, "getBoundingClientRect").mockReturnValue({left: -500, top: -300, right: -300, bottom: -200, width: 200, height: 100} as DOMRect)
     control("fit-content").click()
     const x = (window.innerWidth - 200) / 2 + 500, y = (window.innerHeight - 100) / 2 + 300
-    expect(document.body.shadowRoot!.querySelector("slot")!.style.transform).toContain(`translate(${x}px, ${y}px)`)
+    expect(cameraPosition(document.body.shadowRoot!.querySelector("slot")!)).toEqual([x, y, 1])
     expect(replacement.hasAttribute("style")).toBe(false)
   })
 
@@ -863,7 +938,7 @@ describe("standalone canvas reader", () => {
     document.body.classList.add("ww-canvas")
     reader = mountCanvasReader()!
     const slot = document.body.shadowRoot!.querySelector("slot")!
-    const camera = new CanvasViewer(slot, document.createElement("div"), document.createElement("div"))
+    const camera = new CanvasViewer(slot, document.createElement("canvas"), document.createElement("div"))
     expect(document.body.shadowRoot!.querySelector("[part=canvas-controls]")).toBeNull()
     expect(hasPresentationState(document.documentElement, "canvas-active")).toBe(true)
     camera.destroy()
@@ -875,8 +950,10 @@ describe("standalone canvas reader", () => {
     expect(mountCanvasReader()).toBeNull()
     document.body.className = "ww-canvas ww-slides"
     expect(mountCanvasReader()).toBeNull()
+    document.body.className = "ww-canvas ww-board"
+    expect(mountCanvasReader()).toBeNull()
     document.body.className = "ww-canvas"
-    document.body.innerHTML = '<canvas-widget role="document"></canvas-widget>'
+    document.body.innerHTML = '<p><br></p><canvas-widget role="document"></canvas-widget>'
     expect(mountCanvasReader()).toBeNull()
     document.body.innerHTML = "<p>Content</p>"
     document.designMode = "on"
@@ -885,28 +962,38 @@ describe("standalone canvas reader", () => {
 })
 
 describe("canvas export assets", () => {
-  it("embeds a runnable, import-free runtime in normal and offline HTML only for canvas", async () => {
+  it("links the canvas runtime and lazy snapshot in standard HTML and embeds both for offline use", async () => {
     editor = new DOMEditor()
     const liveScripts = document.head.querySelectorAll("script").length
-    for(const html of [editor.toHTML(), await editor.serializeHTML(), await editor.serializeHTML(true)]) {
+    for(const html of [editor.toHTML(), await editor.serializeHTML()]) {
       const parsed = new DOMParser().parseFromString(html, "text/html")
       const script = parsed.querySelector<HTMLScriptElement>("#webwriter-canvas-viewer")!
-      expect(script?.type).toBe("module")
-      expect(script?.getAttribute("blocking")).toBe("render")
-      expect(script.hasAttribute("src")).toBe(false)
-      const [imports] = await parse(script.textContent!)
-      expect(imports).toHaveLength(0)
-      // Execute the exact serialized source after removing only module export
-      // declarations. It must not depend on Vite or any editor globals.
-      editor.destroy(); editor = undefined
-      document.designMode = "off"
-      new Function(script.textContent!.replace(/^export /gm, ""))()
-      expect(document.body.shadowRoot!.querySelector("[part=canvas-controls]")).not.toBeNull()
-      expect(control("minimap-toggle").getAttribute("aria-expanded")).toBe("true")
-      // A new editor claims and disposes the reader synchronously.
-      editor = new DOMEditor()
-      expect(document.body.shadowRoot!.querySelectorAll("[part=canvas-controls]")).toHaveLength(1)
+      expect(script.type).toBe("module")
+      expect(script.src).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@webwriter\/runtime@\d+\.\d+\.\d+\/dist\/canvas\.js$/)
+      expect(script.integrity).toMatch(/^sha384-/)
+      expect(script.crossOrigin).toBe("anonymous")
+      expect(script.getAttribute("referrerpolicy")).toBe("no-referrer")
+      expect(script.hasAttribute("blocking")).toBe(false)
+      expect(script.textContent).toBe("")
+      expect(script.dataset.webwriterSnapshotSrc).toBe(script.src.replace(/canvas\.js$/, "canvas-snapshot.js"))
+      expect(script.dataset.webwriterSnapshotIntegrity).toMatch(/^sha384-/)
+      expect(parsed.querySelector("#webwriter-canvas-fallback")).not.toBeNull()
     }
+
+    const parsed = new DOMParser().parseFromString(await editor.serializeHTML(true), "text/html")
+    const offline = parsed.querySelector<HTMLScriptElement>("#webwriter-canvas-viewer")!
+    expect(offline.hasAttribute("src")).toBe(false)
+    expect(offline.hasAttribute("data-webwriter-snapshot-src")).toBe(false)
+    expect(parsed.querySelector("#webwriter-canvas-fallback")).toBeNull()
+    expect((await parse(offline.textContent!))[0]).toHaveLength(0)
+    editor.destroy(); editor = undefined
+    document.designMode = "off"
+    new Function(offline.textContent!)()
+    expect(document.body.shadowRoot!.querySelector("[part=canvas-controls]")).not.toBeNull()
+    expect(control("minimap-toggle").getAttribute("aria-expanded")).toBe("true")
+    // A new editor claims and disposes the reader synchronously.
+    editor = new DOMEditor()
+    expect(document.body.shadowRoot!.querySelectorAll("[part=canvas-controls]")).toHaveLength(1)
     expect(document.head.querySelectorAll("script")).toHaveLength(liveScripts)
     expect(editor.toHTML(true)).not.toContain("webwriter-canvas-viewer")
     const clone = new DOMParser().parseFromString(editor.toHTML(), "text/html")
@@ -915,6 +1002,7 @@ describe("canvas export assets", () => {
     clone.body.className = "ww-slides"
     editor.features.dependency.appendSerializedAssets(clone)
     expect(clone.querySelector("#webwriter-canvas-viewer")).toBeNull()
+    expect(clone.querySelector("#webwriter-canvas-fallback")).toBeNull()
     document.body.className = ""
     expect(editor.toHTML()).not.toContain("webwriter-canvas-viewer")
   })

@@ -293,15 +293,17 @@ export function graphicContainerForNode(node: Node | null) {
   return graphic?.namespaceURI === SVG_NAMESPACE ? graphic as SVGSVGElement : null
 }
 
+const numberPattern = "[-+]?(?:\\d*\\.)?\\d+(?:[eE][-+]?\\d+)?"
+const numberList = new RegExp(numberPattern, "g")
+
 /** The absolute M/Q/L geometry used for freehand strokes. Inspect authored
  * geometry on every read; no editor metadata or retained point model is needed. */
 export function graphicStrokePoints(element: Element) {
   if(element.namespaceURI !== SVG_NAMESPACE || element.localName !== "path" || element.getAttribute("fill") !== "none") return null
-  const number = "[-+]?(?:\\d*\\.)?\\d+(?:[eE][-+]?\\d+)?"
-  const pair = `${number}[ ,]+${number}`
+  const pair = `${numberPattern}[ ,]+${numberPattern}`
   const path = element.getAttribute("d") ?? ""
   if(!new RegExp(`^M\\s*${pair}(?:\\s*Q\\s*${pair}[ ,]+${pair})*\\s*L\\s*${pair}\\s*$`).test(path)) return null
-  const values = path.match(new RegExp(number, "g"))!.map(Number)
+  const values = path.match(numberList)!.map(Number)
   if(!values.every(Number.isFinite) || !path.includes("Q") && (values[0] !== values[2] || values[1] !== values[3])) return null
   return Array.from({length: values.length / 2}, (_, index) => ({x: values[index * 2], y: values[index * 2 + 1]}))
 }
@@ -309,12 +311,11 @@ export function graphicStrokePoints(element: Element) {
 /** Editable absolute line/cubic paths. Unsupported SVG commands stay untouched. */
 export function graphicPathGeometry(element: Element) {
   if(element.namespaceURI !== SVG_NAMESPACE || element.localName !== "path") return null
-  const number = "[-+]?(?:\\d*\\.)?\\d+(?:[eE][-+]?\\d+)?"
-  const pair = `${number}[ ,]+${number}`
+  const pair = `${numberPattern}[ ,]+${numberPattern}`
   const path = element.getAttribute("d") ?? ""
   const cubic = new RegExp(`^M\\s*${pair}(?:\\s*C\\s*${pair}[ ,]+${pair}[ ,]+${pair})+\\s*Z?\\s*$`).test(path)
   if(!cubic && !new RegExp(`^M\\s*${pair}(?:\\s*L\\s*${pair})+\\s*Z?\\s*$`).test(path)) return null
-  const values = path.match(new RegExp(number, "g"))!.map(Number)
+  const values = path.match(numberList)!.map(Number)
   if(!values.every(Number.isFinite)) return null
   return {
     kind: cubic ? "curves" as const : "lines" as const,
@@ -339,7 +340,7 @@ function primitiveGraphicShapeType(element: Element | null): GraphicShapeType | 
   if(element.localName === "image") return "image"
   if(element.localName === "polyline") return "connector"
   if(element.localName !== "polygon") return null
-  const coordinateCount = element.getAttribute("points")?.match(/[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?/g)?.length ?? 0
+  const coordinateCount = element.getAttribute("points")?.match(numberList)?.length ?? 0
   const pointCount = Math.floor(coordinateCount / 2)
   if(pointCount === 3) return "triangle"
   if(pointCount === 4) return "diamond"
@@ -364,6 +365,108 @@ export function graphicShapeGeometry(element: Element | null) {
 
 export function graphicShapeType(element: Element | null): GraphicShapeType | null {
   return primitiveGraphicShapeType(graphicShapeGeometry(element))
+}
+
+const attributeNumber = (element: Element, name: string, fallback = 0) => {
+  const value = Number.parseFloat(element.getAttribute(name) ?? "")
+  return Number.isFinite(value) ? value : fallback
+}
+
+export const graphicPolygonPoints = (element: Element) => {
+  const values = element.getAttribute("points")?.match(numberList)?.map(Number) ?? []
+  const points: Point[] = []
+  for(let index = 0; index + 1 < values.length; index += 2) {
+    if(Number.isFinite(values[index]) && Number.isFinite(values[index + 1])) {
+      points.push({x: values[index], y: values[index + 1]})
+    }
+  }
+  return points
+}
+
+const quadraticStrokeBounds = (points: Point[]) => {
+  const extrema = [points[0], points.at(-1)!]
+  for(let index = 1; index + 1 < points.length; index += 2) {
+    const start = points[index - 1], control = points[index], end = points[index + 1]
+    extrema.push(end)
+    for(const axis of ["x", "y"] as const) {
+      const denominator = start[axis] - 2 * control[axis] + end[axis]
+      const t = denominator ? (start[axis] - control[axis]) / denominator : 0
+      if(t > 0 && t < 1) extrema.push({
+        x: (1 - t) ** 2 * start.x + 2 * (1 - t) * t * control.x + t ** 2 * end.x,
+        y: (1 - t) ** 2 * start.y + 2 * (1 - t) * t * control.y + t ** 2 * end.y,
+      })
+    }
+  }
+  return boundsForPoints(extrema)
+}
+
+const cubicBounds = (points: Point[]) => {
+  const extrema = [points[0]]
+  for(let index = 1; index + 2 < points.length; index += 3) {
+    const [start, a, b, end] = points.slice(index - 1, index + 3)
+    extrema.push(end)
+    for(const axis of ["x", "y"] as const) {
+      const qa = -start[axis] + 3 * a[axis] - 3 * b[axis] + end[axis]
+      const qb = 2 * (start[axis] - 2 * a[axis] + b[axis])
+      const qc = a[axis] - start[axis]
+      const discriminant = qb * qb - 4 * qa * qc
+      const roots = Math.abs(qa) < 1e-10 ? Math.abs(qb) < 1e-10 ? [] : [-qc / qb]
+        : discriminant < 0 ? [] : [(-qb + Math.sqrt(discriminant)) / (2 * qa), (-qb - Math.sqrt(discriminant)) / (2 * qa)]
+      roots.filter(t => t > 0 && t < 1).forEach(t => extrema.push({
+        x: (1 - t) ** 3 * start.x + 3 * (1 - t) ** 2 * t * a.x + 3 * (1 - t) * t ** 2 * b.x + t ** 3 * end.x,
+        y: (1 - t) ** 3 * start.y + 3 * (1 - t) ** 2 * t * a.y + 3 * (1 - t) * t ** 2 * b.y + t ** 3 * end.y,
+      }))
+    }
+  }
+  return boundsForPoints(extrema)
+}
+
+/** The selectable shape's local fill bounds, including Bézier extrema.
+ * Supported authored primitives also work outside a rendered SVG. */
+export function graphicShapeBounds(shape: Element): Bounds | null {
+  const geometry = graphicShapeGeometry(shape)
+  if(!geometry) return null
+  const preset = readGraphicPreset(geometry)
+  if(preset) {
+    try {
+      const {x, y, width, height} = geometry.getBBox()
+      if([x, y, width, height].every(Number.isFinite) && width >= 0 && height >= 0 && (width || height)) return {x, y, width, height}
+    }
+    catch { /* Detached SVGs and DOM shims may not expose native geometry. */ }
+    return preset.bounds
+  }
+  switch(geometry.localName) {
+    case "image":
+    case "rect": return {
+      x: attributeNumber(geometry, "x"),
+      y: attributeNumber(geometry, "y"),
+      width: Math.max(0, attributeNumber(geometry, "width")),
+      height: Math.max(0, attributeNumber(geometry, "height")),
+    }
+    case "circle":
+    case "ellipse": {
+      const circle = geometry.localName === "circle"
+      const cx = attributeNumber(geometry, "cx")
+      const cy = attributeNumber(geometry, "cy")
+      const rx = Math.max(0, attributeNumber(geometry, circle ? "r" : "rx"))
+      const ry = Math.max(0, attributeNumber(geometry, circle ? "r" : "ry", rx))
+      return {x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2}
+    }
+    case "line": return boundsForPoints([
+      {x: attributeNumber(geometry, "x1"), y: attributeNumber(geometry, "y1")},
+      {x: attributeNumber(geometry, "x2"), y: attributeNumber(geometry, "y2")},
+    ])
+    case "path": {
+      const stroke = graphicStrokePoints(geometry)
+      if(stroke) return quadraticStrokeBounds(stroke)
+      const path = graphicPathGeometry(geometry)
+      if(!path) return null
+      return path.kind === "curves" ? cubicBounds(path.points) : boundsForPoints(path.points)
+    }
+    case "polygon":
+    case "polyline": return boundsForPoints(graphicPolygonPoints(geometry))
+    default: return null
+  }
 }
 
 export function graphicShapeForNode(node: Node | null) {

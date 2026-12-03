@@ -1106,7 +1106,12 @@ describe("table cell selection", () => {
     editor.features.table.selectCells(cell)
     const read = navigator.clipboard.read
     let resolveType!: (blob: Blob) => void
-    const getType = vi.fn(() => new Promise<Blob>(resolve => { resolveType = resolve }))
+    let startType!: () => void
+    const readingType = new Promise<void>(resolve => { startType = resolve })
+    const getType = vi.fn(() => new Promise<Blob>(resolve => {
+      resolveType = resolve
+      startType()
+    }))
     const readClipboard = vi.fn(() => [{types: ["text/plain"], getType}])
     Object.defineProperty(navigator.clipboard, "read", {
       configurable: true,
@@ -1114,7 +1119,7 @@ describe("table cell selection", () => {
     })
     try {
       const paste = editor.features.table.paste()
-      await Promise.resolve()
+      await Promise.race([readingType, paste])
       expect(readClipboard).toHaveBeenCalledOnce()
       expect(getType).toHaveBeenCalledOnce()
       cell.textContent = "Changed during getType"
@@ -1204,6 +1209,44 @@ describe("table cell selection", () => {
     expect(cells()[0].textContent).toBe("Old")
     editor.doc.redo()
     expect(cells()[0].textContent).toBe("New")
+  })
+
+  it("rebases cross-cell references with each repeated clipboard grid", () => {
+    document.body.innerHTML = '<div id="note" popover><p>Original</p></div>'
+      + '<table><tbody><tr><td>A</td><td>B</td><td>C</td><td>D</td></tr></tbody></table>'
+    const [first, second, third, fourth] = cells()
+    editor.features.table.selectCells(first, fourth)
+    const data = new DataTransfer()
+    data.setData("text/html", '<meta name="webwriter-clipboard" content="1">'
+      + '<table><tbody><tr><td><p aria-controls="note">Label</p></td>'
+      + '<td><div id="note" popover><p>Copy</p></div></td></tr></tbody></table>')
+    document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+    const left = second.querySelector("[popover]")!, right = fourth.querySelector("[popover]")!
+    expect(new Set(["note", left.id, right.id]).size).toBe(3)
+    expect(first.querySelector("p")?.getAttribute("aria-controls")).toBe(left.id)
+    expect(third.querySelector("p")?.getAttribute("aria-controls")).toBe(right.id)
+    editor.doc.syncFromDOM()
+    expect(second.querySelector("[popover]")?.id).toBe(left.id)
+    expect(document.getElementById("note")?.textContent).toBe("Original")
+  })
+
+  it("keeps local references with each copy of a spanning clipboard cell", () => {
+    document.body.innerHTML = '<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>'
+    const [first, second] = cells()
+    editor.features.table.selectCells(first, second)
+    const data = new DataTransfer()
+    data.setData("text/html", '<meta name="webwriter-clipboard" content="1">'
+      + '<table><tbody><tr><td colspan="2"><p aria-controls="note">Label</p>'
+      + '<div id="note" popover><p>Content</p></div></td></tr></tbody></table>')
+    document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+
+    const firstId = first.querySelector("[popover]")?.id
+    const secondId = second.querySelector("[popover]")?.id
+    expect(firstId).toBe("note")
+    expect(secondId).toBeTruthy()
+    expect(secondId).not.toBe(firstId)
+    expect(first.querySelector("p")?.getAttribute("aria-controls")).toBe(firstId)
+    expect(second.querySelector("p")?.getAttribute("aria-controls")).toBe(secondId)
   })
 
   it.each([
@@ -1702,7 +1745,7 @@ describe("table gap controls", () => {
   })
 
   it("keeps ordinary gap controls anchored without measuring on scroll and releases the anchor when hidden", async () => {
-    document.body.innerHTML = "<section><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table></section>"
+    document.body.innerHTML = "<blockquote><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table></blockquote>"
     const table = document.querySelector("table")!
     mockTableGeometry(table, Array.from(table.rows), [Array.from(table.rows[0].cells)])
     tableAnchorsSupported = true
@@ -1738,7 +1781,7 @@ describe("table gap controls", () => {
   })
 
   it("batches gap geometry before overlay writes and reuses ancestor matrices only for that batch", async () => {
-    document.body.innerHTML = '<div><table><tbody><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></tbody></table></div>'
+    document.body.innerHTML = '<blockquote><table><tbody><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></tbody></table></blockquote>'
     const table = document.querySelector("table")!, parent = table.parentElement!
     const rows = Array.from(table.rows), cellsByRow = rows.map(row => Array.from(row.cells))
     mockTableGeometry(table, rows, cellsByRow)
@@ -1771,7 +1814,7 @@ describe("table gap controls", () => {
     {angle: -90, rtl: true, parentScale: 1},
     {angle: 75, rtl: true, parentScale: 1.5},
   ])("follows a $angle degree table (rtl: $rtl, ancestor scale: $parentScale)", async ({angle, rtl, parentScale}) => {
-    document.body.innerHTML = '<div><table><tbody><tr><td colspan="2">A</td></tr><tr><td>B</td><td>C</td></tr></tbody></table></div>'
+    document.body.innerHTML = '<blockquote><table><tbody><tr><td colspan="2">A</td></tr><tr><td>B</td><td>C</td></tr></tbody></table></blockquote>'
     const table = document.querySelector("table")!
     table.id = "rotated-table"
     table.style.setProperty("rotate", `${angle}deg`)

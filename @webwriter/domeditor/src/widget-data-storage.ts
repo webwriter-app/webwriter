@@ -1,4 +1,5 @@
 import * as Y from "yjs"
+import {openIndexedDatabase} from "./indexed-db"
 
 export type WidgetDataPersistenceState = Readonly<{state: "pending" | "saved" | "error", message?: string}>
 export type StoredWidgetDataConnection = {
@@ -91,25 +92,18 @@ export class WidgetDataStorage {
   }
 
   #open() {
-    if(!this.#database) this.#database = new Promise<IDBDatabase>((resolve, reject) => {
-      try {
-        if(!this.indexedDatabase) throw new Error(this.#unavailable().message)
-        const request = this.indexedDatabase.open(databaseName, 1)
-        let failed = false
-        request.onupgradeneeded = () => {
-          const updates = request.result.createObjectStore("updates", {keyPath: "id", autoIncrement: true})
-          updates.createIndex("scope", "scope")
-          request.result.createObjectStore("checkpoints")
-        }
-        request.onsuccess = () => {
-          if(failed || this.#destroyed) { request.result.close(); reject(new Error("Widget storage was closed")); return }
-          request.result.onversionchange = () => { request.result.close(); this.#database = undefined }
-          resolve(request.result)
-        }
-        request.onerror = () => { failed = true; reject(request.error ?? new Error("Cannot open widget storage")) }
-        request.onblocked = () => { failed = true; reject(new Error("Widget storage upgrade is blocked by another tab")) }
-      }
-      catch(error) { reject(error) }
+    if(!this.#database) this.#database = openIndexedDatabase(this.indexedDatabase, databaseName, 1, ({result}) => {
+      const updates = result.createObjectStore("updates", {keyPath: "id", autoIncrement: true})
+      updates.createIndex("scope", "scope")
+      result.createObjectStore("checkpoints")
+    }, {
+      unavailable: this.#unavailable().message!,
+      open: "Cannot open widget storage",
+      blocked: "Widget storage upgrade is blocked by another tab",
+    }).then(database => {
+      if(this.#destroyed) { database.close(); throw new Error("Widget storage was closed") }
+      database.onversionchange = () => { database.close(); this.#database = undefined }
+      return database
     }).catch(error => { this.#database = undefined; throw error })
     return this.#database
   }

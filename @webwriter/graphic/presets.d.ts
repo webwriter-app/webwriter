@@ -75,8 +75,8 @@ export declare const legacyChordPreset: {
 };
 export declare const speechBubbleTypes: readonly ["rectangular-callout", "rounded-rectangular-callout", "oval-callout"];
 export declare const connectedCalloutTypes: readonly ["rectangular-callout", "rounded-rectangular-callout", "oval-callout", "cloud-callout", "line-callout-1", "line-callout-2"];
-export declare const isConnectedCalloutType: (type: string) => type is (typeof connectedCalloutTypes)[number];
-export declare const isSpeechBubbleType: (type: string) => type is (typeof speechBubbleTypes)[number];
+export declare const isConnectedCalloutType: (type: string) => type is typeof connectedCalloutTypes[number];
+export declare const isSpeechBubbleType: (type: string) => type is typeof speechBubbleTypes[number];
 /** The untouched half of the visible body also identifies its frame on reload. */
 export declare function speechBubblePrefix(type: string, r: number, direction: number): string;
 /** Earlier independent connector endpoints remain readable without rewriting saved paths. */
@@ -108,67 +108,67 @@ export declare const legacySequentialStoragePreset: {
 };
 declare const originalGraphicShapePresets: {
     "straight-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "double-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "elbow-connector": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "elbow-connector-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "elbow-connector-double-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "curved-connector": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "curved-connector-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "curved-connector-double-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     curve: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "square-rectangle": {
         label: string;
@@ -225,14 +225,14 @@ declare const originalGraphicShapePresets: {
         draw: (values: number[]) => string;
     };
     "text-box": {
-        contentSize: {
-            maxWidth: number;
-            padding: number;
-        };
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        contentSize: {
+            maxWidth: number;
+            padding: number;
+        };
     };
     "right-triangle": {
         label: string;
@@ -403,53 +403,53 @@ declare const originalGraphicShapePresets: {
         draw: (values: number[]) => string;
     };
     arc: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     parentheses: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     braces: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "left-bracket": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "right-bracket": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "left-brace": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "right-brace": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "left-arrow": {
         label: string;
@@ -974,94 +974,68 @@ export declare const legacyArrowPresets: Partial<Record<keyof typeof originalGra
 }>>;
 export declare const legacyCurvedArrowPresets: Partial<Record<keyof typeof originalGraphicShapePresets, GraphicShapePreset>>;
 export declare const graphicShapePresets: {
-    "left-arrow": GraphicShapePreset;
-    "up-arrow": GraphicShapePreset;
-    "down-arrow": GraphicShapePreset;
-    "left-right-arrow": GraphicShapePreset;
-    "up-down-arrow": GraphicShapePreset;
-    "quad-arrow": GraphicShapePreset;
-    "left-right-up-arrow": GraphicShapePreset;
-    "bent-arrow": GraphicShapePreset;
-    "u-turn-arrow": GraphicShapePreset;
-    "left-up-arrow": GraphicShapePreset;
-    "bent-up-arrow": GraphicShapePreset;
-    "curved-left-arrow": GraphicShapePreset;
-    "curved-right-arrow": GraphicShapePreset;
-    "curved-up-arrow": GraphicShapePreset;
-    "curved-down-arrow": GraphicShapePreset;
-    "striped-right-arrow": GraphicShapePreset;
-    "notched-right-arrow": GraphicShapePreset;
-    "home-plate": GraphicShapePreset;
-    chevron: GraphicShapePreset;
-    "right-arrow-callout": GraphicShapePreset;
-    "down-arrow-callout": GraphicShapePreset;
-    "left-arrow-callout": GraphicShapePreset;
-    "up-arrow-callout": GraphicShapePreset;
-    "left-right-arrow-callout": GraphicShapePreset;
-    "quad-arrow-callout": GraphicShapePreset;
-    "circular-arrow": GraphicShapePreset;
     "straight-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "double-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "elbow-connector": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "elbow-connector-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "elbow-connector-double-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "curved-connector": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "curved-connector-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "curved-connector-double-arrow": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     curve: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "square-rectangle": {
         label: string;
@@ -1118,14 +1092,14 @@ export declare const graphicShapePresets: {
         draw: (values: number[]) => string;
     };
     "text-box": {
-        contentSize: {
-            maxWidth: number;
-            padding: number;
-        };
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        contentSize: {
+            maxWidth: number;
+            padding: number;
+        };
     };
     "right-triangle": {
         label: string;
@@ -1296,53 +1270,53 @@ export declare const graphicShapePresets: {
         draw: (values: number[]) => string;
     };
     arc: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     parentheses: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     braces: {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "left-bracket": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "right-bracket": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "left-brace": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "right-brace": {
-        open: true;
         label: string;
         category: string;
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
+        open: true;
     };
     "equation-plus": {
         label: string;
@@ -1704,5 +1678,31 @@ export declare const graphicShapePresets: {
         adjustments: GraphicShapeAdjustment[];
         draw: (values: number[]) => string;
     };
+    "left-arrow": GraphicShapePreset;
+    "up-arrow": GraphicShapePreset;
+    "down-arrow": GraphicShapePreset;
+    "left-right-arrow": GraphicShapePreset;
+    "up-down-arrow": GraphicShapePreset;
+    "quad-arrow": GraphicShapePreset;
+    "left-right-up-arrow": GraphicShapePreset;
+    "bent-arrow": GraphicShapePreset;
+    "u-turn-arrow": GraphicShapePreset;
+    "left-up-arrow": GraphicShapePreset;
+    "bent-up-arrow": GraphicShapePreset;
+    "curved-left-arrow": GraphicShapePreset;
+    "curved-right-arrow": GraphicShapePreset;
+    "curved-up-arrow": GraphicShapePreset;
+    "curved-down-arrow": GraphicShapePreset;
+    "striped-right-arrow": GraphicShapePreset;
+    "notched-right-arrow": GraphicShapePreset;
+    "home-plate": GraphicShapePreset;
+    chevron: GraphicShapePreset;
+    "right-arrow-callout": GraphicShapePreset;
+    "down-arrow-callout": GraphicShapePreset;
+    "left-arrow-callout": GraphicShapePreset;
+    "up-arrow-callout": GraphicShapePreset;
+    "left-right-arrow-callout": GraphicShapePreset;
+    "quad-arrow-callout": GraphicShapePreset;
+    "circular-arrow": GraphicShapePreset;
 };
 export {};

@@ -2,6 +2,7 @@
 import {afterEach, beforeEach, expect, it, vi} from "vitest"
 import type {WebWriterPackage} from "../packages"
 import {setLanguage, t} from "../site-language"
+import {documentLanguages} from "../document-languages"
 import {EditorView} from "@codemirror/view"
 import * as packagePreviews from "../package-preview"
 
@@ -48,26 +49,32 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it("translates gallery controls while keeping package data and registry language English", async () => {
-  const pkg = {...fixture(), label: "History", description: "Make it interactive."}
+it("uses the active locale and the publisher's translated package metadata", async () => {
+  const pkg = {
+    ...fixture(), label: "History", description: "Make it interactive.",
+    editingConfig: {".": {label: {_: "History", de: "Geschichte"}}},
+  }
   search.mockResolvedValue([pkg])
   document.documentElement.lang = "de"
   setLanguage("de", false)
   gallery = new WidgetGallery()
   document.body.append(gallery)
-  await vi.waitFor(() => expect(gallery.shadowRoot?.querySelector("h3")?.textContent).toBe("History"))
+  await vi.waitFor(() => expect(gallery.shadowRoot?.querySelector("h3")?.textContent).toBe("Geschichte"))
   const root = gallery.shadowRoot!
   expect(root.querySelector(".description")?.textContent).toBe("Make it interactive.")
   expect(root.textContent).toContain(t("Search widgets"))
   const tryLink = root.querySelector<HTMLAnchorElement>(".try")!
   expect(tryLink.textContent?.trim()).toBe(t("Try"))
-  expect(tryLink.getAttribute("aria-label")).toBe(t("Try {name}", {name: "History"}))
+  expect(tryLink.getAttribute("aria-label")).toBe(t("Try {name}", {name: "Geschichte"}))
   expect(tryLink.querySelector('[aria-hidden="true"] svg')).not.toBeNull()
   expect(root.querySelector(".card-heading .try")).toBe(tryLink)
   expect(root.querySelector(".component")).toBeNull()
   expect([...root.querySelectorAll<HTMLAnchorElement>(".cards a")].some(link => link.hostname === "www.npmjs.com")).toBe(false)
-  expect(registryLocales).toEqual(["en", "en"])
+  expect(registryLocales).toEqual(["de-DE"])
   expect(search).toHaveBeenCalledWith({includeDeprecation: true})
+  setLanguage("en", false)
+  await vi.waitFor(() => expect(gallery.shadowRoot?.querySelector("h3")?.textContent).toBe("History"))
+  expect(search).toHaveBeenCalledTimes(1)
 })
 async function mount() {
   gallery = new WidgetGallery()
@@ -171,12 +178,12 @@ it("shows standard package tags after the gallery card description", async () =>
 
 it("combines a positive tag or language with live search", async () => {
   const learning = {...fixture(), keywords: [
-    "webwriter-widget", "widget-practical", "widget-lang-en", "widget-lang-fr", "atoms", "widget-allows-touch-input", "widget-configurable",
+    "webwriter-widget", "widget-practical", "widget-lang-en", "widget-lang-fr-CA", "atoms", "widget-allows-touch-input", "widget-configurable",
   ]}
   const physics = {...fixture(), name: "@webwriter/physics", label: "Physics",
     description: "Explore science and atoms", keywords: ["webwriter-widget", "widget-simulational", "widget-lang-de"]}
   const historyPackage = {...fixture(), name: "@webwriter/history", label: "History",
-    description: "Explore local archives", keywords: ["webwriter-widget", "widget-practical", "widget-lang-EN-gb", "WIDGET-ALLOWS-TOUCH-INPUT"]}
+    description: "Explore local archives", keywords: ["webwriter-widget", "widget-practical", "widget-lang-EN-gb", "widget-lang-zh-Hant", "WIDGET-ALLOWS-TOUCH-INPUT"]}
   search.mockResolvedValue([learning, physics, historyPackage])
   gallery = new WidgetGallery()
   document.body.append(gallery)
@@ -202,10 +209,7 @@ it("combines a positive tag or language with live search", async () => {
   expect(language.dataset.kind).toBe("language")
   expect(language.parentElement?.querySelector('.keyword-icon[aria-hidden="true"] svg')).not.toBeNull()
   const languageOptions = () => [...language.options].filter(option => option.value)
-  const languageCodes = `en en-US en-GB en-CA en-AU en-IN ar bg zh zh-Hans zh-Hant hr cs da nl et fi fr de el hu ga it lv lt mt
-    pl pt pt-PT pt-BR ro ru sk sl es sv fa hi ja ko no nb nn tr uk sr sr-Cyrl sr-Latn sr-ijekavsk cnr sq mk is bs ca
-    ca-ES-valencia eu gl cy lb bn pa gu mr te ur kn or ne si ta ml ps jv id ms tl my th lo vi km kk ky mn uz tg ka hy he
-    az tk dv be la tpi am om so ti sw ha yue-Hans yue-Hant kmr kmr-Latn kmr-Arab ckb ckb-Arab af-ZA af-NA`.split(/\s+/)
+  const languageCodes = documentLanguages.map(({code}) => code)
   expect(languageOptions().map(option => option.value).sort()).toEqual(languageCodes.sort())
   const selectLanguage = (code: string) => {
     language.value = code
@@ -213,18 +217,17 @@ it("combines a positive tag or language with live search", async () => {
     language.dispatchEvent(new Event("change", {bubbles: true}))
   }
   const languageLabels = Object.fromEntries(languageOptions().map(option => [option.value, option.text]))
-  expect(languageLabels).toMatchObject({en: "English", "en-GB": "English (UK)", fr: "French", de: "German",
-    "ca-ES-valencia": "Catalan (Valencian)", "kmr-Latn": "Northern Kurdish (Latin)"})
+  expect(languageLabels).toMatchObject({"en-GB": "English (UK)", fr: "French", "de-DE": "German (Germany)", cnr: "Montenegrin"})
   const labels = Object.values(languageLabels)
   expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en")))
 
-  selectLanguage("en")
+  selectLanguage("en-US")
   await gallery.updateComplete
-  expect(cards()).toEqual(["History", "Learning"])
+  expect(cards()).toEqual(["Learning"])
   selectLanguage("en-GB")
   await gallery.updateComplete
-  expect(cards()).toEqual(["History"])
-  selectLanguage("ja")
+  expect(cards()).toEqual(["History", "Learning"])
+  selectLanguage("zh-Hans")
   await gallery.updateComplete
   expect(cards()).toEqual([])
   expect(root.textContent).toContain("No widgets match your search.")
@@ -240,7 +243,7 @@ it("combines a positive tag or language with live search", async () => {
   await gallery.updateComplete
   expect(cards()).toEqual(["Learning"])
 
-  selectLanguage("de")
+  selectLanguage("de-DE")
   await gallery.updateComplete
   expect(cards()).toEqual(["Physics"])
   expect(selectedTags()).toEqual([])
@@ -270,7 +273,7 @@ it("combines a positive tag or language with live search", async () => {
   expect(selectedTags()).toEqual([])
   expect(input.value).toBe("atoms")
 
-  selectLanguage("de")
+  selectLanguage("de-DE")
   await gallery.updateComplete
   expect(cards()).toEqual(["Physics"])
   selectLanguage("")
@@ -737,7 +740,7 @@ it("shows one card per package and switches between widgets and snippets in deta
     expect(root.querySelector("iframe")).not.toBeNull()
     expect(root.querySelector("iframe")!.src).not.toBe(resetURL)
   })
-  expect(fetchSnippet).toHaveBeenCalledWith(snippet)
+  expect(fetchSnippet).toHaveBeenCalledWith(snippet, "en-US")
   expect(root.querySelector<HTMLElement>("#preview-code")?.hidden).toBe(true)
   const snippetTab = memberButton(root, "Published activity")
   expect(snippetTab.getAttribute("aria-selected")).toBe("true")

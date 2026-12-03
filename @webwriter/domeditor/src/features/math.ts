@@ -1,17 +1,23 @@
+import {localizeControl, t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, fixedClientX, createAnchorPositioner, cloneWithoutEditorMarkers, clearEditorMarkerClasses, authoredClassValue, isAppendixInteraction, isFormControlInteraction, isOnApple, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
 import {MATH_NAMESPACE, mathArity, mathBoundaryPoint, mathCommandAliases, mathElement, mathOutsidePoint, mathRoot, mathRowNames, mathStructureOptions, mathTokenNames, mathTokenType, parseMathFragment, type MathSelectionState} from "../math"
 
-import {styleMarkNames, type MarkName} from "../marks"
+import {hasTextStyleMark, styleMarkNames, textStyleMarks, textStyleMarkRules, textStyleMarkValue, type MarkName, type TextStyleMark} from "../marks"
+import {parseInlineStyle} from "../inline-style-declarations"
 import {MathCompletionInput} from "./math-completion"
+import type {TransformationFeature} from "./transformation"
+import {isSlide} from "../document-layout"
 import {mathKeyboardTabEvent} from "../editor-bridge"
 import formulaIcon from "@tabler/icons/outline/math.svg?raw"
 
-const formulaMarks = {b: ["font-weight", "bold"], i: ["font-style", "italic"], u: ["text-decoration-line", "underline"], s: ["text-decoration-line", "line-through"]} as const
-const formulaStyleNames = [...styleMarkNames, "font-weight", "font-style", "text-decoration-line"]
+const formulaStyleNames: readonly string[] = [...styleMarkNames, ...new Set(textStyleMarks.map(mark => textStyleMarkRules[mark].property))]
 
 type Point = [Node, number]
+type FormulaBox = NonNullable<ReturnType<TransformationFeature["orientedBox"]>>
+type FormulaGeometry = {box: FormulaBox, matrices: WeakMap<Element, DOMMatrix>}
+const formulaPlacementProperty = /^(?:position|top|right|bottom|left|inset(?:-.+)?|(?:min-|max-)?(?:width|height|inline-size|block-size)|margin(?:-.+)?|box-sizing|aspect-ratio|z-index|translate|rotate|scale|transform(?:-origin|-box)?)$/
 const indexOf = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)
 const isMath = (node: Node): node is Element => node instanceof Element && node.namespaceURI === MATH_NAMESPACE
 const emptyMath = (node: Node): boolean => node instanceof Text ? !node.data.trim()
@@ -24,6 +30,9 @@ const before = (node: Node): Point => [node.parentNode!, indexOf(node)]
 const after = (node: Node): Point => [node.parentNode!, indexOf(node) + 1]
 const fencePairs: Record<string, string> = {")": "(", "]": "[", "}": "{", "⟩": "⟨", "⌋": "⌊", "⌉": "⌈"}
 const closingFences = Object.fromEntries(Object.entries(fencePairs).map(([close, open]) => [open, close]))
+const directions: Record<string, string> = {ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end"}
+const editingKeys = ["Backspace", "Delete", "Tab", "Enter", "Escape"]
+const deadPowerText = (text: string) => text.normalize("NFD").replace(/\u0302/g, "").replace(/^[\^\u02c6]/, "")
 const fenceText = (node: Node | null) => node && plainToken(node) && node.localName === "mo" && node.textContent?.length === 1 ? node.textContent : ""
 const fencedRow = (node: Node): boolean => isMath(node) && node.localName === "mrow"
   && Boolean(fenceText(node.firstChild)) && fencePairs[fenceText(node.lastChild)] === fenceText(node.firstChild)
@@ -84,12 +93,6 @@ export class MathFeature extends EditorFeature {
     return this.typingStyles
   }
 
-  private inlineStyle(element: Element) {
-    const style = document.createElement("span").style
-    style.cssText = element.getAttribute("style") ?? ""
-    return style
-  }
-
   private formatTargets() {
     const root = this.activeMath
     const selection = document.getSelection()
@@ -121,6 +124,19 @@ export class MathFeature extends EditorFeature {
     }).filter((element, _, all) => !all.some(parent => parent !== element && parent.contains(element)))
   }
 
+  private formattingValues(target: Element) {
+    const values: Record<string, string> = {}
+    for(let element: Element | null = target; element && isMath(element); element = element.parentElement) {
+      const style = parseInlineStyle(element)
+      for(const property of formulaStyleNames) {
+        if(property in values) continue
+        const value = style.getPropertyValue(property)
+        if(value) values[property] = value
+      }
+    }
+    return values
+  }
+
   getFormatting() {
     const pending = this.pendingStyles()
     const targets = this.formatTargets()
@@ -128,35 +144,18 @@ export class MathFeature extends EditorFeature {
       const tokens = Array.from(target.querySelectorAll("*")).filter(element => isToken(element) && !this.inWidget(element))
       return tokens.length ? tokens : [target]
     })
-    const values = samples.map(target => {
-      const styles: Record<string, string> = {}
-      let element: Element | null = target
-      while(element && isMath(element)) {
-        const inline = this.inlineStyle(element)
-        for(const property of formulaStyleNames) {
-          if(!(property in styles) && inline.getPropertyValue(property)) styles[property] = inline.getPropertyValue(property)
-        }
-        element = element.parentElement
-      }
-      return {...styles, ...pending}
-    })
+    const values = samples.map(target => ({...this.formattingValues(target), ...pending}))
     const styles = Object.fromEntries(formulaStyleNames.flatMap(property =>
       values.length && values[0][property] && values.every(value => value[property] === values[0][property])
         ? [[property, values[0][property]]] : []))
     const math = this.activeMath
     if(math) {
-      const family = this.inlineStyle(math).getPropertyValue("font-family")
+      const family = parseInlineStyle(math).getPropertyValue("font-family")
       if(family) styles["font-family"] = family
       else delete styles["font-family"]
     }
-    const marks = (Object.keys(formulaMarks) as (keyof typeof formulaMarks)[]).filter(mark => {
-      const [property, value] = formulaMarks[mark]
-      return values.length > 0 && values.every(styles => {
-        const current = styles[property] ?? ""
-        if(mark === "b" && Number.parseFloat(current) >= 600) return true
-        return current.split(" ").includes(value)
-      })
-    })
+    const marks = textStyleMarks.filter(mark => values.length > 0 && values.every(styles =>
+      hasTextStyleMark(styles[textStyleMarkRules[mark].property] ?? "", mark)))
     return {canMark: targets.length > 0, marks, styles}
   }
 
@@ -164,7 +163,7 @@ export class MathFeature extends EditorFeature {
     if(!formulaStyleNames.includes(property)) return false
     const math = this.activeMath
     if(property === "font-family" && math) {
-      if(this.inlineStyle(math).getPropertyValue(property) === value) return false
+      if(parseInlineStyle(math).getPropertyValue(property) === value) return false
       this.writeFormatting(math, {[property]: value})
       this.editor.postMarkState()
       return true
@@ -180,7 +179,7 @@ export class MathFeature extends EditorFeature {
       this.writeFormatting(element, {[property]: value})
       // A selected structure can contain explicit styles which override its own.
       for(const descendant of Array.from(element.querySelectorAll("*"))) {
-        if(isMath(descendant) && !this.inWidget(descendant) && this.inlineStyle(descendant).getPropertyValue(property)) {
+        if(isMath(descendant) && !this.inWidget(descendant) && parseInlineStyle(descendant).getPropertyValue(property)) {
           this.writeFormatting(descendant, {[property]: value})
         }
       }
@@ -190,7 +189,7 @@ export class MathFeature extends EditorFeature {
   }
 
   private writeFormatting(element: Element, values: Record<string, string>) {
-    const style = this.inlineStyle(element)
+    const style = parseInlineStyle(element)
     for(const [property, value] of Object.entries(values)) {
       if(value) style.setProperty(property, value)
       else style.removeProperty(property)
@@ -200,18 +199,32 @@ export class MathFeature extends EditorFeature {
   }
 
   formatMark(mark: MarkName, enabled?: boolean) {
-    if(!(mark in formulaMarks)) return false
-    const [property, value] = formulaMarks[mark as keyof typeof formulaMarks]
-    const state = this.getFormatting()
-    const active = state.marks.includes(mark as keyof typeof formulaMarks)
-    const next = enabled ?? !active
-    if(property === "text-decoration-line") {
-      const lines = new Set((state.styles[property] ?? "").split(" ").filter(Boolean))
-      lines.delete(value)
-      if(next) lines.add(value)
-      return this.setFormatting(property, [...lines].filter(line => line !== "none").join(" ") || "none")
+    const styleMark = mark as TextStyleMark
+    if(!textStyleMarks.includes(styleMark)) return false
+    const targets = this.formatTargets()
+    if(!targets.length) return false
+    const {property} = textStyleMarkRules[styleMark]
+    const next = enabled ?? !this.getFormatting().marks.includes(styleMark)
+    if(document.getSelection()?.isCollapsed) {
+      const values = {...this.formattingValues(targets[0]), ...this.pendingStyles()}
+      return this.setFormatting(property, textStyleMarkValue(values[property] ?? "", styleMark, next))
     }
-    return this.setFormatting(property, next ? value : "normal")
+    for(const target of targets) {
+      // Snapshot declarations before changing an ancestor. Explicit
+      // descendants keep their individual values for the other marks.
+      const values = [{element: target, current: this.formattingValues(target)[property] ?? ""}]
+      for(const element of target.querySelectorAll("*")) {
+        if(!isMath(element) || this.inWidget(element)) continue
+        const current = parseInlineStyle(element).getPropertyValue(property)
+        if(current) values.push({element, current})
+      }
+      for(const {element, current} of values) {
+        const value = textStyleMarkValue(current, styleMark, next)
+        if(value !== current) this.writeFormatting(element, {[property]: value})
+      }
+    }
+    this.editor.postMarkState()
+    return true
   }
 
   get selectedFormulas() {
@@ -243,7 +256,7 @@ export class MathFeature extends EditorFeature {
       : Array.from(document.body.querySelectorAll("math, math *"))
     for(const element of elements) {
       if(!isMath(element) || this.inWidget(element) || !element.hasAttribute("style") || !range.intersectsNode(element)) continue
-      const style = this.inlineStyle(element)
+      const style = parseInlineStyle(element)
       if(!formulaStyleNames.some(property => style.getPropertyValue(property))) continue
       this.writeFormatting(element, Object.fromEntries(formulaStyleNames.map(property => [property, ""])))
       changed = true
@@ -359,7 +372,7 @@ export class MathFeature extends EditorFeature {
         || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema)
         || !(event.target instanceof Node)) return
       const root = mathRoot(event.target)
-      if(!root || mathBoundaryPoint(root, event.clientX, event.clientY)) return
+      if(!root || mathBoundaryPoint(root, event.clientX, event.clientY, this.formulaGeometry(root)?.box)) return
       event.preventDefault()
       event.stopImmediatePropagation()
       this.drag = null
@@ -422,7 +435,7 @@ export class MathFeature extends EditorFeature {
       event.preventDefault()
       event.stopImmediatePropagation()
       if(deadPower && ["insertText", "insertCompositionText"].includes(event.inputType)) {
-        const text = (event.data ?? "").normalize("NFD").replace(/\u0302/g, "").replace(/^[\^\u02c6]/, "")
+        const text = deadPowerText(event.data ?? "")
         if(text) {
           this.deadPowerPoint = null
           this.typeInput(text)
@@ -458,7 +471,8 @@ export class MathFeature extends EditorFeature {
     cut: event => this.clipboard(event, true),
     scroll: event => {
       const root = this.activeMath
-      if(root && event.target instanceof Node && event.target.contains(root)) this.scheduleRefresh()
+      if(root && event.target instanceof Node && event.target.contains(root)
+        || hasPresentationState(document.body, "math-boundary-caret")) this.scheduleRefresh()
     },
   }
 
@@ -472,14 +486,17 @@ export class MathFeature extends EditorFeature {
       if(!this.drag.root.isConnected || !document.getSelection()?.anchorNode?.isConnected) { this.drag = null; return }
       event.preventDefault()
       const root = this.drag.root
-      const rect = root.getBoundingClientRect()
-      const outside = root.getAttribute("display") !== "block" && (event.clientX < rect.left || event.clientX > rect.right
-        || event.clientY < rect.top || event.clientY > rect.bottom || Boolean(mathBoundaryPoint(root, event.clientX, event.clientY)))
-      if(outside) {
-        const point = $.pointFromCoords(event.clientX, event.clientY, event.target, this.editor.schema, $.flowRoot)
-        if(point) document.getSelection()?.extend(point.node, point.offset)
+      const geometry = this.formulaGeometry(root)
+      const rect = this.formulaRect(root, geometry)
+      const point = geometry?.box.toLocal.transformPoint({x: event.clientX, y: event.clientY}) ?? {x: event.clientX, y: event.clientY}
+      const boundary = mathBoundaryPoint(root, event.clientX, event.clientY, geometry?.box)
+      const overFormula = point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom
+      if(root.getAttribute("display") !== "block" && (!overFormula || boundary)) {
+        const target = (geometry && overFormula ? boundary : null)
+          ?? $.pointFromCoords(event.clientX, event.clientY, event.target, this.editor.schema, $.flowRoot)
+        if(target) document.getSelection()?.extend(target.node, target.offset)
       }
-      else document.getSelection()?.extend(...this.nearestPoint(root, event.clientX, event.clientY))
+      else document.getSelection()?.extend(...this.nearestPoint(root, point.x, point.y, geometry))
       this.refresh()
     },
     selectionchange: () => { this.pendingStyles(); this.scheduleRefresh() },
@@ -529,6 +546,25 @@ export class MathFeature extends EditorFeature {
     math.setAttribute("display", this.textBlockAt(container) ? "inline" : "block")
   }
 
+  private isSpatialItem(element: Element) {
+    const {canvas, slides} = this.editor.features
+    return canvas.active && element.parentElement === document.body || slides.active && isSlide(element.parentElement)
+  }
+
+  /** The top-level layout item owns its placement and rotation in either mode. */
+  private transferSpatialPlacement(from: Element, to: Element) {
+    const source = parseInlineStyle(from), target = parseInlineStyle(to)
+    const properties = Array.from(source).filter(property => formulaPlacementProperty.test(property) && !target.getPropertyValue(property))
+    if(!properties.length) return
+    for(const property of properties) {
+      target.setProperty(property, source.getPropertyValue(property), source.getPropertyPriority(property))
+      source.removeProperty(property)
+    }
+    if(source.length) from.setAttribute("style", source.cssText)
+    else from.removeAttribute("style")
+    if(target.length) to.setAttribute("style", target.cssText)
+  }
+
   private setDisplay(math: Element, display: "inline" | "block") {
     if(display === "block" && math.parentElement?.closest("caption, figcaption")) return false
     const block = this.textBlockAt(math.parentNode)
@@ -536,7 +572,13 @@ export class MathFeature extends EditorFeature {
     const selected = this.selectedMath === math
     const anchor = selection.anchorNode, focus = selection.focusNode
     const anchorOffset = selection.anchorOffset, focusOffset = selection.focusOffset
-    if(display === "block" && block) {
+    // Canvas and Slides keep MathML in an HTML layout item. Keep the same
+    // item when toggling a formula that occupies the whole paragraph.
+    const layoutParagraph = block?.localName === "p" && math.parentNode === block && this.isSpatialItem(block)
+      && Array.from(block.childNodes).every(node => node === math || node.nodeType === Node.COMMENT_NODE
+        || node instanceof Text && !node.data.trim()) ? block : null
+    if(layoutParagraph) this.transferSpatialPlacement(math, layoutParagraph)
+    else if(display === "block" && block) {
       // Split only the ancestor path around the formula, moving authored nodes
       // so comments, custom elements, and their identity survive conversion.
       const parent = block.parentElement
@@ -556,6 +598,7 @@ export class MathFeature extends EditorFeature {
     else if(display === "inline" && !block) {
       const paragraph = document.createElement("p")
       if(!math.parentElement || !this.editor.schema.canInsert(math.parentElement, paragraph, indexOf(math))) return false
+      if(this.isSpatialItem(math)) this.transferSpatialPlacement(math, paragraph)
       math.before(paragraph)
       paragraph.append(math)
     }
@@ -613,6 +656,7 @@ export class MathFeature extends EditorFeature {
     this.editor.features.manipulation.ensureTextBlock()
     if(!this.textBlockAt(selection.anchorNode)) return false
     const math = mathElement("math", mathElement("mrow"))
+    if(this.editor.features.board.active && !this.editor.features.manipulation.allowsInsertionAt([math])) return false
     selection.getRangeAt(0).insertNode(math)
     $.move(math.firstChild!, 0)
     if(structure) this.insertStructure(selection.getRangeAt(0).cloneRange(), structure)
@@ -1286,7 +1330,11 @@ export class MathFeature extends EditorFeature {
     const deadPower = event.key === "Dead" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
       && ["Backquote", "IntlBackslash"].includes(event.code)
     const continuingDeadPower = this.atDeadPowerPoint()
-    if(!root || event.isComposing && !deadPower && !continuingDeadPower) return
+    if(!root) return
+    if(!deadPower && (event.isComposing || continuingDeadPower && event.keyCode === 229)) {
+      if(continuingDeadPower) event.stopImmediatePropagation()
+      return
+    }
     if(event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey
       && this.editor.features.selection.captureSelectedElement === root) {
       event.preventDefault()
@@ -1323,9 +1371,13 @@ export class MathFeature extends EditorFeature {
       event.stopImmediatePropagation()
       return
     }
-    const key = deadPower ? "^" : continuingDeadPower ? event.key.normalize("NFD").replace(/\u0302/g, "") : event.key
-    const directions: Record<string, string> = {ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end"}
-    const handled = key.length === 1 || key in directions || ["Backspace", "Delete", "Tab", "Enter", "Escape"].includes(key)
+    const key = deadPower ? "^" : event.key
+    if(continuingDeadPower && !deadPower && key.length === 1) {
+      // Some layouts deliver the continuation as both keydown and text input.
+      event.stopImmediatePropagation()
+      return
+    }
+    const handled = key.length === 1 || key in directions || editingKeys.includes(key)
     if(!handled) return
     this.deadPowerPoint = null
     event.preventDefault()
@@ -1375,35 +1427,39 @@ export class MathFeature extends EditorFeature {
     const [slot, offset] = point
     const root = mathRoot(slot)
     const input = document.createElement("textarea")
-    input.setAttribute("aria-label", "Formula exponent input")
+    localizeControl(input, () => input.setAttribute("aria-label", t("Formula exponent input")))
     input.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none"
     this.deadPowerInput = input
     this.deadPowerTarget = point
-    const finish = (data: string | null) => {
-      if(this.deadPowerInput !== input) return
+    const finish = (text: string | null) => {
+      if(this.deadPowerInput !== input) return false
       this.deadPowerInput = null
       this.deadPowerTarget = null
       input.remove()
       // A click elsewhere, deletion, or remote replacement must not restore
       // an obsolete selection or insert into content that changed meanwhile.
-      if(data === null || !slot.isConnected || mathRoot(slot) !== root || slot.childNodes.length || offset !== 0) return
+      if(text === null || !slot.isConnected || mathRoot(slot) !== root || slot.childNodes.length || offset !== 0) return false
       document.body.focus({preventScroll: true})
       $.move(slot, offset)
-      const text = data.normalize("NFD").replace(/\u0302/g, "").replace(/^[\^\u02c6]/, "")
       if(text) this.typeInput(text)
       else {
         this.editor.features.selection.processSelection(undefined, {scrollIntoView: false})
         this.refresh()
       }
+      return true
     }
-    input.addEventListener("compositionend", event => finish(event.data))
+    input.addEventListener("compositionend", event => finish(deadPowerText(event.data)))
     input.addEventListener("blur", () => finish(null))
-    input.addEventListener("keyup", event => {
-      if(event.key === "Dead" || ["Backquote", "IntlBackslash"].includes(event.code)) finish("")
+    input.addEventListener("keydown", event => {
+      if(event.isComposing || event.keyCode === 229) return
+      if((event.key in directions || editingKeys.includes(event.key)) && finish("")) this.keydown(event)
     })
-    // Chrome can finish a dead-key sequence with ordinary text input.
+    // Keep focus until the continuation arrives, including when a layout
+    // sends the bare circumflex as a separate input.
     input.addEventListener("input", event => {
-      if(!(event as InputEvent).isComposing) finish(input.value)
+      if((event as InputEvent).isComposing) return
+      const text = deadPowerText(input.value)
+      if(text) finish(text)
     })
     this.editor.addAppendix(input)
     // Chrome ignores cancellation of dead-key composition and its beforeinput
@@ -1457,11 +1513,12 @@ export class MathFeature extends EditorFeature {
     // Native MathML hit testing can report MATH for all of its arguments.
     // Resolve the deepest rendered child under the pointer from the live DOM.
     if(root && target === root) {
+      const geometry = this.formulaGeometry(root)
+      const {x, y} = geometry?.box.toLocal.transformPoint({x: event.clientX, y: event.clientY}) ?? {x: event.clientX, y: event.clientY}
       target = Array.from(root.querySelectorAll("*")).reverse().find(element => {
         if(!isMath(element) || mathRoot(element) !== root) return false
-        const rect = element.getBoundingClientRect()
-        return rect.width > 0 && rect.height > 0 && event.clientX >= rect.left && event.clientX < rect.right
-          && event.clientY >= rect.top && event.clientY < rect.bottom
+        const rect = this.formulaRect(element, geometry)
+        return rect.width > 0 && rect.height > 0 && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
       }) ?? root
     }
     let position: Element | null = null
@@ -1485,22 +1542,28 @@ export class MathFeature extends EditorFeature {
     if(this.drag?.root.isConnected && this.drag.pointerId !== event.pointerId || event.pointerType === "touch" && event.isPrimary === false) return
     const root = mathRoot(event.target)
     if(!root) return
-    if(mathBoundaryPoint(root, event.clientX, event.clientY)) return
+    const geometry = this.formulaGeometry(root)
+    const boundary = mathBoundaryPoint(root, event.clientX, event.clientY, geometry?.box)
+    if(boundary && !geometry) return
     event.preventDefault()
     event.stopImmediatePropagation()
     this.dismissCommand()
-    const nearest = this.nearestPoint(root, event.clientX, event.clientY)
+    const point = geometry?.box.toLocal.transformPoint({x: event.clientX, y: event.clientY}) ?? {x: event.clientX, y: event.clientY}
+    const nearest: Point = boundary ? [boundary.node, boundary.offset] : this.nearestPoint(root, point.x, point.y, geometry)
     if(event.shiftKey && document.getSelection()?.rangeCount) document.getSelection()?.extend(...nearest)
     else $.move(...nearest)
-    this.drag = {root, pointerId: event.pointerId}
+    if(!boundary) this.drag = {root, pointerId: event.pointerId}
     this.changed()
   }
 
-  private nearestPoint(root: Element, x: number, y: number): Point {
+  private nearestPoint(root: Element, x: number, y: number, geometry?: FormulaGeometry): Point {
     const points = this.stops(root)
+    // The formula's leading boundary can share the empty row's geometry.
+    // A click inside an empty formula should enter its existing row.
+    const candidates = points.length > 1 && emptyMath(root) ? points.slice(1) : points
     let nearest: Point = [root, 0]
     let distance = Infinity
-    points.forEach(point => {
+    candidates.forEach(point => {
       // Once the pointer passes a script's edge, address the containing row,
       // rather than the visually nearby final character inside the script.
       let element = point[0] instanceof Element ? point[0] : point[0].parentElement
@@ -1508,13 +1571,13 @@ export class MathFeature extends EditorFeature {
         const parent = element.parentElement
         if(parent && ["msub", "msup", "msubsup"].includes(parent.localName)
           && element !== parent.firstElementChild) {
-          const bounds = element.getBoundingClientRect()
+          const bounds = this.formulaRect(element, geometry)
           const rtl = getComputedStyle(parent).direction === "rtl"
           if(bounds.width && (rtl ? x < bounds.left - 1 : x > bounds.right + 1)) return
         }
         element = parent
       }
-      const rect = this.pointRect(point)
+      const rect = this.pointRect(point, false, geometry)
       const value = Math.abs(x - rect.left) + Math.abs(y - (rect.top + rect.height / 2)) * 2
       if(value < distance) { distance = value; nearest = point }
     })
@@ -1617,13 +1680,41 @@ export class MathFeature extends EditorFeature {
     this.caret = null
   }
 
+  private formulaGeometry(root: Element): FormulaGeometry | undefined {
+    const matrices = new WeakMap<Element, DOMMatrix>()
+    const box = this.editor.features.transformation.orientedBox(root, matrices)
+    if(box) return {box, matrices}
+  }
+
+  private formulaRect(element: Element, geometry?: FormulaGeometry) {
+    if(!geometry) return element.getBoundingClientRect()
+    const {box, matrices} = geometry
+    const {corners} = this.editor.features.transformation.boxGeometry(element, false, matrices)
+    const points = corners.map(point => box.toLocal.transformPoint(point))
+    const left = Math.min(...points.map(point => point.x)), right = Math.max(...points.map(point => point.x))
+    const top = Math.min(...points.map(point => point.y)), bottom = Math.max(...points.map(point => point.y))
+    return new DOMRect(left, top, right - left, bottom - top)
+  }
+
+  /** The shared inline boundary caret uses the same local baseline as the formula caret. */
+  rotatedBoundaryCaret(root: Element, start: boolean, inside: boolean, left: boolean) {
+    const geometry = this.formulaGeometry(root)
+    if(!geometry) return null
+    const {box} = geometry
+    const rect = this.structuralTextRect(root, start ? 0 : root.childNodes.length, !inside, geometry)
+    const height = rect?.height || parseFloat(getComputedStyle(inside ? root : root.parentElement ?? root).fontSize) || 16
+    const x = left ? inside ? 2 : -2 : box.width + (inside ? -3 : 1)
+    const {x: clientX, y: clientY} = box.toClient.transformPoint({x, y: rect?.top ?? (box.height - height) / 2})
+    return {left: fixedClientX(clientX), top: clientY, height, transform: box.styles.transform}
+  }
+
   /** Measure a character at a structural stop without touching authored DOM.
    * A zero-height inline box gives the probe's baseline before and after the
    * insertion, so fractions and radicals cannot inflate the caret height. */
-  structuralTextRect(node: Node, offset: number, outside = false): DOMRect | null {
+  structuralTextRect(node: Node, offset: number, outside = false, geometry?: FormulaGeometry): DOMRect | null {
     const root = mathRoot(node)
     if(!root) return null
-    const actual = root.getBoundingClientRect()
+    const actual = geometry ? new DOMRect(0, 0, geometry.box.width, geometry.box.height) : root.getBoundingClientRect()
     if(!actual.height) return null
     const originals = [root, ...root.querySelectorAll("*")]
     if(originals.some(element => !isMath(element) || element.localName.includes("-") || element.hasAttribute("is"))) return null
@@ -1636,10 +1727,10 @@ export class MathFeature extends EditorFeature {
       copies[index].setAttribute("style", properties.map(key => `${key}:${style.getPropertyValue(key)}`).join(";"))
     })
     clone.setAttribute("style", `${clone.getAttribute("style")};display:inline math`)
-    const zoom = this.zoom
+    const zoom = geometry ? 1 : this.zoom
     const probe = document.createElement("span")
     // The appendix is outside the canvas transform and the slide's CSS zoom.
-    // Keep probe measurements in the same client coordinates as authored math.
+    // Measure in the formula's layout coordinates when it has its own axes.
     probe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;transform-origin:0 0"
     if(this.editor.features.slides.active) probe.style.zoom = String(zoom)
     else probe.style.transform = `scale(${zoom})`
@@ -1688,7 +1779,7 @@ export class MathFeature extends EditorFeature {
       }
       range.collapse(true)
       const start = range.getBoundingClientRect()
-      const bounds = container.getBoundingClientRect()
+      const bounds = container === root ? actual : this.formulaRect(container, geometry)
       const fitPlaceholder = !outside && !element.childNodes.length && !this.isFencedPlaceholder(element)
       const style = getComputedStyle(element)
       const paddingTop = node === root ? (parseFloat(style.paddingTop) || 0) * zoom : 0
@@ -1713,8 +1804,8 @@ export class MathFeature extends EditorFeature {
     finally { probe.remove() }
   }
 
-  private pointRect([node, offset]: Point, measureText = false): DOMRect {
-    const measured = measureText ? this.structuralTextRect(node, offset) : null
+  private pointRect([node, offset]: Point, measureText = false, geometry?: FormulaGeometry): DOMRect {
+    const measured = measureText ? this.structuralTextRect(node, offset, false, geometry) : null
     if(measured) return measured
     if(node instanceof Element) {
       const previous = node.childNodes[offset - 1]
@@ -1722,12 +1813,12 @@ export class MathFeature extends EditorFeature {
       const adjacent = previous instanceof Element && !Boolean(plainToken(previous)) ? previous
         : next instanceof Element && !Boolean(plainToken(next)) ? next : null
       if(adjacent) {
-        const bounds = adjacent.getBoundingClientRect()
+        const bounds = this.formulaRect(adjacent, geometry)
         // A row boundary after a script belongs to the base's baseline and
         // font size. A collapsed native Range can instead resolve into it.
         let baseline = adjacent
         while(["msub", "msup", "msubsup"].includes(baseline.localName) && baseline.firstElementChild) baseline = baseline.firstElementChild
-        const vertical = baseline.getBoundingClientRect()
+        const vertical = this.formulaRect(baseline, geometry)
         const rtl = getComputedStyle(node).direction === "rtl"
         const end = adjacent === previous
         return new DOMRect(end !== rtl ? bounds.right : bounds.left, vertical.top, 0, vertical.height || 20)
@@ -1737,15 +1828,25 @@ export class MathFeature extends EditorFeature {
     range.setStart(node, offset)
     range.collapse(true)
     const rect = range.getBoundingClientRect()
-    if(rect.height) return rect
+    if(geometry && (rect.width || rect.height)) {
+      // The client rect encloses the transformed caret segment. Its center is
+      // invariant, and the length follows the stronger axis of the transform.
+      const {matrix: {c, d}, toLocal} = geometry.box
+      const height = Math.abs(c) > Math.abs(d) ? rect.width / Math.abs(c) : rect.height / Math.abs(d)
+      if(height > 0) {
+        const center = toLocal.transformPoint({x: rect.left + rect.width / 2, y: rect.top + rect.height / 2})
+        return new DOMRect(center.x, center.y - height / 2, 0, height)
+      }
+    }
+    else if(rect.height) return rect
     if(node instanceof Element) {
       const previous = node.childNodes[offset - 1]
       const next = node.childNodes[offset]
       const element = next instanceof Element ? next : previous instanceof Element ? previous : node
-      const bounds = element.getBoundingClientRect()
+      const bounds = this.formulaRect(element, geometry)
       return new DOMRect(next || element === node ? bounds.left : bounds.right, bounds.top, 0, bounds.height || 20)
     }
-    const bounds = node.parentElement!.getBoundingClientRect()
+    const bounds = this.formulaRect(node.parentElement!, geometry)
     return new DOMRect(offset ? bounds.right : bounds.left, bounds.top, 0, bounds.height)
   }
 
@@ -1839,6 +1940,7 @@ export class MathFeature extends EditorFeature {
 
   refresh() {
     this.refreshPlaceholders()
+    this.editor.features.selection.refreshMathBoundaryCaret()
     this.validateCommand()
     if(this.deadPowerInput && (!this.isComposingPower || !this.deadPowerTarget?.[0].isConnected)) this.cancelDeadPowerComposition()
     if(this.hovered && !mathRoot(this.hovered)) this.setHovered(null)
@@ -1900,7 +2002,12 @@ export class MathFeature extends EditorFeature {
       this.overlay.setAttribute("aria-hidden", "true")
       this.editor.addAppendix(this.overlay)
     }
-    this.overlay.style.left = `${fixedClientX(0)}px`
+    const geometry = this.formulaGeometry(root)
+    const box = geometry?.box
+    Object.assign(this.overlay.style, {
+      left: box ? `${fixedClientX(box.toClient.e)}px` : "0px", top: box ? `${box.toClient.f}px` : "0px",
+      transform: box?.styles.transform ?? "", transformOrigin: "0 0",
+    })
     // Keep the caret connected so refreshing guides cannot restart its blink.
     Array.from(this.overlay.children).forEach(child => { if(child !== this.caret) child.remove() })
     const caretPoint: Point | null = this.deadPowerTarget ?? (selection?.isCollapsed && selection.focusNode ? [selection.focusNode, selection.focusOffset] : null)
@@ -1908,7 +2015,7 @@ export class MathFeature extends EditorFeature {
     const caretOffset = caretPoint?.[1] ?? 0
     const caretElement = caretNode instanceof Element ? caretNode : caretNode?.parentElement
     const structuralCaret = Boolean(caretNode && caretElement
-      && (emptyBlock || Boolean(isRow(caretElement)) || caretElement.localName !== "mtext" && plainToken(caretElement))
+      && (emptyBlock || Boolean(isRow(caretElement)) || (geometry || caretElement.localName !== "mtext") && plainToken(caretElement))
       && !(caretNode === root && root.childNodes.length && root.getAttribute("display") !== "block"
         && (caretOffset === 0 || caretOffset === root.childNodes.length)))
     if(!structuralCaret) { this.caret?.remove(); this.caret = null }
@@ -1926,11 +2033,12 @@ export class MathFeature extends EditorFeature {
     }
     markers.forEach((marker, element) => {
       if(marker !== "math-slot" || outerRows.has(element) || emptyBlock) return
-      const rect = element.getBoundingClientRect()
-      const glyph = this.isFencedPlaceholder(element) ? this.structuralTextRect(element, 0) : null
+      const rect = this.formulaRect(element, geometry)
+      const glyph = this.isFencedPlaceholder(element) ? this.structuralTextRect(element, 0, false, geometry) : null
       const style = getComputedStyle(element)
-      const paddingLeft = (parseFloat(style.paddingLeft) || 0) * this.zoom
-      const paddingRight = (parseFloat(style.paddingRight) || 0) * this.zoom
+      const zoom = geometry ? 1 : this.zoom
+      const paddingLeft = (parseFloat(style.paddingLeft) || 0) * zoom
+      const paddingRight = (parseFloat(style.paddingRight) || 0) * zoom
       const guide = document.createElement("span")
       // Fenced slots reserve only ink ascent for delimiter layout, but their
       // visible guide and caret use the full character box. Other slots keep
@@ -1940,13 +2048,20 @@ export class MathFeature extends EditorFeature {
       this.overlay!.append(guide)
     })
     if(selection?.isCollapsed && selection.focusNode) {
-      const rect = this.pointRect(caretPoint ?? [selection.focusNode, selection.focusOffset], structuralCaret)
-      this.input?.refresh(rect)
+      const measure = structuralCaret && (emptyBlock || caretElement?.localName !== "mtext")
+      const rect = this.pointRect(caretPoint ?? [selection.focusNode, selection.focusOffset], measure, geometry)
+      if(box) {
+        const top = box.toClient.transformPoint({x: rect.left, y: rect.top})
+        const bottom = box.toClient.transformPoint({x: rect.left, y: rect.bottom})
+        this.input?.refresh(new DOMRect(Math.min(top.x, bottom.x), Math.min(top.y, bottom.y), Math.abs(bottom.x - top.x), Math.abs(bottom.y - top.y)))
+      }
+      else this.input?.refresh(rect)
       if(structuralCaret) {
-        const inset = !emptyBlock && caretNode instanceof Element && markers.get(caretNode) === "math-slot" && !outerRows.has(caretNode) ? 1 : 0
+        const width = box ? 1 / Math.hypot(box.matrix.a, box.matrix.b) : 1
+        const inset = !emptyBlock && caretNode instanceof Element && markers.get(caretNode) === "math-slot" && !outerRows.has(caretNode) ? width : 0
         const caret = this.caret ??= document.createElement("span")
         caret.setAttribute("part", "math-caret")
-        caret.style.cssText = `position:absolute;background:currentColor;width:1px;left:${rect.left + inset}px;top:${rect.top}px;height:${rect.height}px;animation:var(--ww-ui-animation, blink 1s step-end 0s infinite)`
+        caret.style.cssText = `position:absolute;background:currentColor;width:${width}px;left:${rect.left + inset}px;top:${rect.top}px;height:${rect.height}px;animation:var(--ww-ui-animation, blink 1s step-end 0s infinite)`
         if(caret.parentNode !== this.overlay) this.overlay.append(caret)
       }
     }

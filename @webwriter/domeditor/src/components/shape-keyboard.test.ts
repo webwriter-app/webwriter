@@ -1180,4 +1180,32 @@ describe("shape keyboard", () => {
     expect(closeEvent).toMatchObject({bubbles: true, composed: true})
     expect(document.activeElement).toBe(focusedInput)
   })
+
+  it("shows an icon-only delete button after Curves and enables it only for a deletable selection", async () => {
+    const keyboard = await mountKeyboard()
+    const root = keyboard.shadowRoot!
+    const curves = root.querySelector<HTMLButtonElement>('.drawing-modes button[aria-label="Curves"]')!
+    const remove = root.querySelector<HTMLButtonElement>("button.delete-selection")!
+
+    expect(keyboard.canDeleteSelection).toBe(false)
+    expect(remove.disabled).toBe(true)
+    expect(remove.getAttribute("aria-label")).toBe("Delete selected shapes")
+    expect(remove.textContent?.trim()).toBe("")
+    expect(curves.parentElement?.lastElementChild).toBe(curves)
+    expect(curves.parentElement?.nextElementSibling).toBe(remove)
+
+    const clicks: string[] = []
+    keyboard.addEventListener("ribbon-button-click", event => {
+      clicks.push((event as CustomEvent<{label: string}>).detail.label)
+    })
+    keyboard.canDeleteSelection = true
+    await keyboard.updateComplete
+    expect(remove.disabled).toBe(false)
+    remove.click()
+    expect(clicks).toEqual(["delete-graphic-shapes"])
+
+    keyboard.canDeleteSelection = false
+    await keyboard.updateComplete
+    expect(remove.disabled).toBe(true)
+  })
 })

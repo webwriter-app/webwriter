@@ -4,8 +4,11 @@ import {editorFrameControlMessage, initializeEditorMessage} from "./editor-bridg
 import {EditorDocumentReplica, isEditorDocumentUpdate, publishEditorDocument, type EditorDocumentUpdate} from "./editor-document-sync"
 import {SharedDOMDoc} from "./domdoc"
 import {shouldCaptureFrameShortcut} from "./editor-entry"
+import {language, loadInterfaceTranslations, localizeControl, setLanguage, siteLanguageKey, t} from "./site-language"
 
-const {providerDisconnect, sharedDocs, replicas} = vi.hoisted(() => ({providerDisconnect: vi.fn(), sharedDocs: [] as any[], replicas: [] as any[]}))
+const {providerDisconnect, postSelectionPath, sharedDocs, replicas} = vi.hoisted(() => ({
+  providerDisconnect: vi.fn(), postSelectionPath: vi.fn(), sharedDocs: [] as any[], replicas: [] as any[],
+}))
 const {graphicInputState} = vi.hoisted(() => ({graphicInputState: {
   graphic: {textEditingRange: null as Range | null, focusTextInput: vi.fn()},
   media: {isPlaceholderInteraction: false},
@@ -14,6 +17,7 @@ const {graphicInputState} = vi.hoisted(() => ({graphicInputState: {
 }}))
 vi.mock("./domeditor", () => ({
   DOMEditor: class {
+    appendix = document.body.shadowRoot ?? document.body.attachShadow({mode: "open"})
     editingLocks = new Set<unknown>()
     lockEditing(owner: unknown) { this.editingLocks.add(owner) }
     unlockEditing(owner: unknown) { this.editingLocks.delete(owner) }
@@ -24,6 +28,7 @@ vi.mock("./domeditor", () => ({
       vi.spyOn(this.doc, "disconnectCollaboration").mockImplementation(providerDisconnect)
     }
     destroy = vi.fn(() => this.doc.destroy())
+    postSelectionPath = postSelectionPath
     features = {
       graphic: graphicInputState.graphic,
       media: graphicInputState.media,
@@ -43,8 +48,10 @@ const flushMutations = async() => {
 afterEach(() => {
   for(const replica of replicas.splice(0)) replica.destroy()
   for(const doc of sharedDocs.splice(0)) doc.destroy()
+  document.body.shadowRoot?.replaceChildren()
   document.body.replaceChildren()
   document.body.removeAttribute("contenteditable")
+  setLanguage("en-US", false)
   if(document.doctype) document.replaceChild(document.implementation.createDocumentType("html", "", ""), document.doctype)
   vi.restoreAllMocks()
 })
@@ -167,10 +174,30 @@ it("publishes document updates, owns only document shortcuts, and disconnects co
   paragraph.append(document.createTextNode(""))
   const postMessage = vi.spyOn(window, "postMessage")
   window.dispatchEvent(new MessageEvent("message", {source: window, origin, data: {
-    type: initializeEditorMessage, syncUrl: "ws://localhost:1234", bridgeNonce: nonce,
+    type: initializeEditorMessage, syncUrl: "ws://localhost:1234", bridgeNonce: nonce, interfaceLanguage: "de-DE",
     shortcuts: {"editor.undo": "Ctrl+Z", "document.print": "Ctrl+P"},
   }}))
   await flushMutations()
+
+  const authoredLanguage = document.documentElement.lang
+  postSelectionPath.mockClear()
+  const control = document.createElement("button")
+  localizeControl(control, () => { control.title = t("Joining live session") })
+  document.body.shadowRoot!.append(control)
+  expect(language()).toBe("de-DE")
+  expect(postSelectionPath).not.toHaveBeenCalled()
+  const interfaceMessage = {type: editorFrameControlMessage, command: "interface-language", interfaceLanguage: "fr"}
+  window.dispatchEvent(new MessageEvent("message", {source: window, origin, data: {...interfaceMessage, bridgeNonce: "unrelated-nonce"}}))
+  expect(language()).toBe("de-DE")
+  window.dispatchEvent(new MessageEvent("message", {source: window, origin, data: {...interfaceMessage, bridgeNonce: nonce}}))
+  await loadInterfaceTranslations()
+  expect(language()).toBe("fr")
+  expect(postSelectionPath).toHaveBeenCalledOnce()
+  expect(control.lang).toBe("fr")
+  expect(control.title).toBe(t("Joining live session"))
+  expect(control.title).not.toBe("Joining live session")
+  expect(document.documentElement.lang).toBe(authoredLanguage)
+  expect(localStorage.getItem(siteLanguageKey)).toBeNull()
 
   document.querySelector("template")!.content.querySelector("p")!.textContent = "After template edit"
   await flushMutations()

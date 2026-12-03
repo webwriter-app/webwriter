@@ -1,9 +1,21 @@
 import {readFileSync} from "node:fs"
-import {describe, expect, it} from "vitest"
+import {describe, expect, it, vi} from "vitest"
 import metadata from "./assets/font-previews/metadata.json"
-import {fontPreview} from "./font-previews"
+import {fontPreview, preloadFirstFontPreview} from "./font-previews"
 
 describe("bundled font preview sprites", () => {
+  it("preloads the first sprite only once per document", () => {
+    const image = {decode: vi.fn().mockResolvedValue(undefined), src: "", fetchPriority: ""}
+    const createElement = vi.fn(() => image)
+    const doc = {createElement} as unknown as Document
+    preloadFirstFontPreview(doc)
+    preloadFirstFontPreview(doc)
+    expect(createElement).toHaveBeenCalledExactlyOnceWith("img")
+    expect(image.src).toBe(fontPreview(metadata.families[0])!.url)
+    expect(image.fetchPriority).toBe("low")
+    expect(image.decode).toHaveBeenCalledTimes(1)
+  })
+
   it("shares chunk URLs and crops adjacent families to different rows", () => {
     const first = fontPreview(metadata.families[0])!, next = fontPreview(metadata.families[1])!
     expect(first.url).toBe(next.url)

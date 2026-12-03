@@ -1,0 +1,13 @@
+<style>body{font-family:system-ui,sans-serif;color:#263142;font-size:20px;line-height:1.55}h1,h2,h3{color:#172033;line-height:1.2}.subtitle{color:#617084;font-size:16px}
+html:has(> body.ww-canvas) {
+  min-height: 100%; overflow: auto;
+  background-image: radial-gradient(#ccd7e3 1px, transparent 1px); background-size: 20px 20px; background-repeat: repeat;
+}
+body.ww-canvas {
+  position: relative; box-sizing: border-box; width: auto; inline-size: auto;
+  max-width: none; max-inline-size: none; min-height: 100vh; margin: 0; padding: 0; background: transparent;
+}
+body.ww-canvas > :not(style, script, link, meta, template) { position: absolute; }
+body.ww-canvas > p:not([is]) { inline-size: max-content; min-inline-size: 25px; max-inline-size: none; }
+body.ww-canvas details:not([is]) { background-color: white; }
+</style><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@webwriter/flowchart@2.1.1/dist/widgets/webwriter-flowchart.css"><script type="module" src="https://cdn.jsdelivr.net/npm/@webwriter/flowchart@2.1.1/dist/widgets/webwriter-flowchart.js"></script><style>webwriter-flowchart.layout-media::part(options){display:none}</style></head><body class="ww-canvas"><h1 style="left:72px;top:48px;font-size:32px">{{title}}</h1><h2 style="position:absolute;left:80px;top:130px;width:240px;box-sizing:border-box;margin:0;padding:16px;background:#fff2ce;border:1px solid #e7d7a5;border-bottom:0;border-radius:8px 8px 0 0;font-size:22px">{{foodHeading}}</h2><p style="position:absolute;left:80px;top:184px;width:240px;box-sizing:border-box;margin:0;padding:16px;background:#fff2ce;border:1px solid #e7d7a5;border-radius:0 0 8px 8px">{{foodNote}}</p><h2 style="position:absolute;left:390px;top:190px;width:268px;box-sizing:border-box;margin:0;padding:12px;background:#e7f0fa;border:1px solid #c3d6e7;border-bottom:0;border-radius:8px 8px 0 0;font-size:22px">{{pollinationHeading}}</h2><webwriter-flowchart class="layout-media" contenteditable="false" lang="{{widgetLang}}" aria-label="{{mediaLabel}}" height="132" zoomlevel="50" fontsize="16" font="Arial" graphnodes="{{graphNodes}}" disablestudentedit style="position:absolute;left:398px;top:242px;width:124px;height:132px"></webwriter-flowchart><p id="edit-sentence" style="position:absolute;left:534px;top:246px;width:112px;margin:0;font-size:16px;line-height:1.25">{{editBefore}}<strong>{{editEmphasis}}</strong>{{editAfter}}</p></body></html>

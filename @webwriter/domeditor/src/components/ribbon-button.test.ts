@@ -3,10 +3,29 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import {RibbonButton} from "./ribbon-button"
 import type {RibbonMenu} from "./ribbon-menu"
 import {hasAnchorTarget} from "../anchor-positioning.test-utils"
+import {setLanguage} from "../site-language"
 
 afterEach(() => {
   document.body.replaceChildren()
+  setLanguage("en-US", false)
   vi.restoreAllMocks()
+})
+
+it("updates the visible action label while keeping its command identifier", async () => {
+  const button = new RibbonButton()
+  button.label = "Save"
+  button.action = "Save"
+  const commands: string[] = []
+  button.addEventListener("ribbon-button-click", event => commands.push((event as CustomEvent<{label: string}>).detail.label))
+  document.body.append(button)
+  await button.updateComplete
+  const main = button.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!
+
+  setLanguage("de-CH", false)
+  await button.updateComplete
+  expect(main.getAttribute("aria-label")).toBe("Speichern")
+  main.click()
+  expect(commands).toEqual(["Save"])
 })
 
 it("shows a disabled reason on focus and clears the tooltip when the action becomes available", async () => {

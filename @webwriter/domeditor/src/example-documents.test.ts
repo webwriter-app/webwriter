@@ -2,13 +2,19 @@
 import {existsSync} from "node:fs"
 import {resolve} from "node:path"
 import {afterEach, expect, it, vi} from "vitest"
-import {setLanguage, siteLanguages, t} from "./site-language"
+import {setLanguage, siteLanguages, t, type SiteLanguage} from "./site-language"
 import {exampleDocumentLayout, exampleDocuments, findExampleDocument, loadExampleDocument, loadExamplePackages} from "./example-documents"
+import * as catalogSource from "./example-catalogs"
+import {translateExampleTree} from "./example-localization"
 import {defaultDocumentTheme} from "./document-themes"
 import {documentLayoutMode} from "./document-layout"
+import {readCaptionEnumeration} from "./caption-enumeration"
 import type {WebWriterPackageRegistry} from "./packages"
 
-afterEach(() => setLanguage("en", false))
+afterEach(() => {
+  setLanguage("en", false)
+  vi.restoreAllMocks()
+})
 
 const authoredLayouts = {
   "ahr-valley": "canvas", "printing-press": "board", "machine-learning": "board", "ozone-hole": "canvas",
@@ -26,7 +32,7 @@ it("lists one example per subject, with chemistry twice", () => {
 
 it.each(exampleDocuments)("loads the English $id document in its authored layout with the editor's real theme", async example => {
   const source = await loadExampleDocument(example.id)
-  expect(source.documentElement.lang).toBe("en")
+  expect(source.documentElement.lang).toBe("en-US")
   expect(source.title).toBe(example.title)
   expect(documentLayoutMode(source.body)).toBe(authoredLayouts[example.id as keyof typeof authoredLayouts])
   expect(source.querySelector("style[data-ww-theme=base]")?.textContent).toBe(defaultDocumentTheme.source)
@@ -54,23 +60,153 @@ it.each(exampleDocuments)("keeps $id media in shared files that resolve to absol
   expect(embedded.every(url => url!.length < 12_000)).toBe(true)
 })
 
-it("loads German originals in German and the English documents in every other language", async () => {
+it("keeps the original German documents for every German interface locale", async () => {
   for(const example of exampleDocuments) {
     setLanguage("en", false)
     const english = await loadExampleDocument(example.id)
     setLanguage("de", false)
     const german = await loadExampleDocument(example.id)
-    expect(german.documentElement.lang).toMatch(/^de/)
+    expect(german.documentElement.lang).toBe("de-DE")
     expect(german.title).toBe(t(example.title))
     expect(german.title).not.toBe(english.title)
     expect(documentLayoutMode(german.body)).toBe(documentLayoutMode(english.body))
     expect([...german.body.querySelectorAll("[id]")].map(element => element.id)).toEqual([...english.body.querySelectorAll("[id]")].map(element => element.id))
     expect([...german.querySelectorAll("img[src], audio[src], script[src]")].map(element => element.getAttribute("src"))).toEqual([...english.querySelectorAll("img[src], audio[src], script[src]")].map(element => element.getAttribute("src")))
-    for(const locale of Object.keys(siteLanguages).filter(locale => locale !== "en" && locale !== "de")) {
+    for(const locale of ["de-AT", "de-CH"]) {
       setLanguage(locale, false)
-      expect((await loadExampleDocument(example.id)).documentElement.outerHTML, `${locale}/${example.id}`).toBe(english.documentElement.outerHTML)
+      const regional = await loadExampleDocument(example.id)
+      expect(regional.documentElement.lang).toBe(locale)
+      expect(regional.documentElement.dir).toBe("ltr")
+      expect(regional.documentElement.innerHTML, `${locale}/${example.id}`).toBe(german.documentElement.innerHTML)
     }
   }
+})
+
+it("translates public copy and chart labels without modifying authored structure or widget identities", () => {
+  const source = new DOMParser().parseFromString(`<!doctype html><html lang="en"><head>
+      <title>Try the example</title><meta name="description" content="Try the example">
+      <script type="module">const untouched = "Try the example"</script>
+    </head><body>
+      <p>  Try the example <strong>Try the example</strong>.</p>
+      <code>Try the example</code><span lang="es">Try the example</span><p translate="no">Try the example</p>
+      <a href="https://example.com/untouched" id="link" style="color: red" aria-label="Try the example">Try the example</a>
+      <webwriter-chart id="plot" scatter-x="1"><script type="application/json" slot="data">{"scatterDatasets":{"selected":{"axis":{"x":"Try the example"}},"sets":[{"id":"Try the example","labels":["Try the example"]}]},"activeVisualizationId":"Try the example"}</script></webwriter-chart>
+      <webwriter-text solution="Try the example" placeholder="Try the example"></webwriter-text>
+    </body></html>`, "text/html")
+  const localized = "Prueba el ejemplo </script><img src=x>"
+  translateExampleTree(source, value => value === "Try the example" ? localized : value)
+  expect(source.title).toBe(localized)
+  expect(source.querySelector("meta")?.getAttribute("content")).toBe(localized)
+  expect(source.querySelector("p")?.firstChild?.textContent).toBe(`  ${localized} `)
+  expect(source.querySelector("p strong")?.textContent).toBe(localized)
+  expect(source.querySelector("a")?.getAttribute("aria-label")).toBe(localized)
+  expect(source.querySelector("a")?.outerHTML).toContain('href="https://example.com/untouched" id="link" style="color: red"')
+  expect([...source.querySelectorAll("code, [lang=es], [translate=no]")].map(node => node.textContent)).toEqual(Array(3).fill("Try the example"))
+  expect(source.querySelector('script[type="module"]')?.textContent).toBe('const untouched = "Try the example"')
+  expect(source.querySelector("webwriter-text")?.getAttribute("solution")).toBe("Try the example")
+  expect(source.querySelector("webwriter-text")?.getAttribute("placeholder")).toBe(localized)
+  const reopened = new DOMParser().parseFromString(source.documentElement.outerHTML, "text/html")
+  expect(reopened.querySelector("img")).toBeNull()
+  expect(reopened.querySelector("#plot")?.getAttribute("scatter-x")).toBe("1")
+  expect(JSON.parse(reopened.querySelector("#plot script")!.textContent!)).toEqual({
+    scatterDatasets: {selected: {axis: {x: localized}}, sets: [{id: "Try the example", labels: [localized]}]},
+    activeVisualizationId: "Try the example",
+  })
+})
+
+it("uses the current locale for opening and downloading an example and preserves the source language on fallback", async () => {
+  const example = findExampleDocument("pendulum")!
+  const translate = vi.spyOn(catalogSource, "exampleTextTranslator").mockImplementation(async locale =>
+    locale === "ar" ? source => source === example.title ? "قس تسارع الجاذبية في غرفة معيشتك" : source
+      : locale === "fr" ? source => source === example.title ? "Mesurez la gravité chez vous" : undefined : undefined)
+  setLanguage("ar", false)
+  const source = await loadExampleDocument(example.id)
+  const saved = new DOMParser().parseFromString(source.documentElement.outerHTML, "text/html")
+  expect(saved.documentElement.lang).toBe("ar")
+  expect(saved.documentElement.dir).toBe("rtl")
+  expect(saved.title).toBe("قس تسارع الجاذبية في غرفة معيشتك")
+  expect(translate).toHaveBeenLastCalledWith("ar")
+
+  setLanguage("fr", false)
+  const fallback = await loadExampleDocument(example.id)
+  expect(fallback.documentElement.lang).toBe("en")
+  expect(fallback.documentElement.hasAttribute("dir")).toBe(false)
+  expect(fallback.title).toBe(example.title)
+  expect(translate).toHaveBeenLastCalledWith("fr")
+})
+
+it("uses the selected regional English tag when the authored English copy is shared", async () => {
+  vi.spyOn(catalogSource, "exampleTextTranslator").mockResolvedValue(undefined)
+  for(const locale of ["en-AU", "en-CA", "en-GB", "en-IN"]) {
+    setLanguage(locale, false)
+    const source = await loadExampleDocument("pendulum")
+    expect(source.documentElement.lang).toBe(locale)
+    expect(source.documentElement.dir).toBe("ltr")
+    expect(source.title).toBe("Measure gravity in your living room")
+  }
+})
+
+it("ships every authored lesson and gallery activity translation in all supported locales", async () => {
+  setLanguage("en-US", false)
+  const lessonCopy = new Set<string>()
+  for(const example of exampleDocuments) {
+    translateExampleTree(await loadExampleDocument(example.id), source => {
+      lessonCopy.add(source)
+      return source
+    })
+  }
+  const galleryCopy = new Set<string>()
+  const parser = new DOMParser()
+  const galleryLessons = import.meta.glob<string>("../examples/[0-9][0-9]-*.html", {query: "?raw", import: "default", eager: true})
+  for(const markup of Object.values(galleryLessons)) {
+    translateExampleTree(parser.parseFromString(markup, "text/html"), source => {
+      galleryCopy.add(source)
+      return source
+    })
+  }
+  for(const locale of Object.keys(siteLanguages) as SiteLanguage[]) {
+    if(locale.startsWith("en-")) continue
+    const translate = await catalogSource.exampleTextTranslator(locale)
+    const required = locale.startsWith("de-") ? galleryCopy : new Set([...lessonCopy, ...galleryCopy])
+    const missing = [...required].filter(source => translate?.(source) === undefined)
+    expect(missing, locale).toEqual([])
+  }
+})
+
+it("accepts an explicit empty fragment when the target language omits the article", () => {
+  const source = new DOMParser().parseFromString("<p>The <strong>apple tree</strong></p>", "text/html")
+  expect(translateExampleTree(source, copy => ({The: "", "apple tree": "ఆపిల్ చెట్టు"})[copy])).toBe(true)
+  expect(source.querySelector("p")?.innerHTML).toBe(" <strong>ఆపిల్ చెట్టు</strong>")
+})
+
+it("keeps flowchart links and executable expressions when translating example widget labels and program output", () => {
+  const source = new DOMParser().parseFromString(`<webwriter-flowchart graphnodes='[{"id":"start","text":"Read moisture","connections":[{"connectedToId":"end","text":"Yes"}]}]'></webwriter-flowchart>
+    <webwriter-code-javascript code='const i = 1, speed = 3; console.log(\`Interval \${i}: \${speed} m/s\`); console.log("Water the plants");'></webwriter-code-javascript>`, "text/html")
+  const catalog: Record<string, string> = {
+    "Read moisture": "Mesurer l’humidité", "Yes": "Oui", "Water the plants": "Arroser les plantes",
+    "Interval {interval}: {speed} m/s": "{speed} m/s à l’intervalle {interval} (` \${unknown})",
+  }
+  expect(translateExampleTree(source, text => catalog[text])).toBe(true)
+  expect(JSON.parse(source.querySelector("webwriter-flowchart")!.getAttribute("graphnodes")!))
+    .toEqual([{id: "start", text: "Mesurer l’humidité", connections: [{connectedToId: "end", text: "Oui"}]}])
+  const log = vi.fn()
+  new Function("console", source.querySelector("webwriter-code-javascript")!.getAttribute("code")!)({log})
+  expect(log.mock.calls).toEqual([["3 m/s à l’intervalle 1 (` \${unknown})"], ["Arroser les plantes"]])
+})
+
+it("keeps authored caption counting and references when adding a localized label", async () => {
+  const original = await loadExampleDocument("ahr-valley")
+  setLanguage("fr", false)
+  const french = await loadExampleDocument("ahr-valley")
+  const originalCaptions = readCaptionEnumeration(original.head)!
+  const translatedCaptions = readCaptionEnumeration(french.head)!
+  expect(french.documentElement.lang).toBe("fr")
+  expect(translatedCaptions.figure.labels.fr).toBe(t("Figure"))
+  expect(translatedCaptions.table.labels.fr).toBe(t("Table"))
+  expect(translatedCaptions.figure.start).toBe(originalCaptions.figure.start)
+  expect(translatedCaptions.table.style).toBe(originalCaptions.table.style)
+  expect([...french.querySelectorAll("figure[id], table[id]")].map(node => node.id))
+    .toEqual([...original.querySelectorAll("figure[id], table[id]")].map(node => node.id))
 })
 
 it("ignores the layout of older links", async () => {
