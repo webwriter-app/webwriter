@@ -21,6 +21,14 @@ afterAll(() => detailsDispatch.mockRestore())
 
 const cleanHTML = () => editor.toHTML(true)
 
+const selectItemlessList = () => {
+  document.body.innerHTML = "<ul></ul>"
+  const list = document.querySelector("ul")!
+  $.move(list)
+  editor.features.list.refreshSelectionPresentation()
+  return list
+}
+
 const keydown = (key: string, init: KeyboardEventInit = {}) => {
   const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...init})
   document.dispatchEvent(event)
@@ -330,25 +338,30 @@ describe("semantic list editing", () => {
   it("supports menu as a bulleted list type", () => {
     editor.features.list.toggleList("menu")
 
-    expect(cleanHTML()).toBe("<menu></menu>")
-    expect($.anchor).toBe(document.querySelector("menu"))
+    expect(cleanHTML()).toBe("<menu><li></li></menu>")
+    expect($.anchor).toBe(document.querySelector("li"))
     expect(editor.features.list.getState().type).toBe("menu")
   })
 
-  it("inserts an empty authored list and paints its first item from the body shadow root", () => {
-    editor.features.list.toggleList("ul")
+  it.each(["ul", "ol"] as const)("inserts %s with a real first item and restores it through undo and redo", async type => {
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    editor.features.list.insertList(type)
 
-    expect(cleanHTML()).toBe("<ul></ul>")
-    expect($.anchor).toBe(document.querySelector("ul"))
+    const inserted = `<${type}><li></li></${type}>`
+    expect(cleanHTML()).toBe(inserted)
+    expect($.anchor).toBe(document.querySelector("li"))
     expect($.anchorOffset).toBe(0)
-    expect(document.body.querySelector(".◆virtual-list-item")).toBeNull()
-    expect(editor.appendix.querySelector(".◆virtual-list-item")?.getAttribute("part"))
-      .not.toContain("virtual-list-item-hidden")
+    expect(editor.features.list.isVirtualSelection).toBe(false)
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    expect(sharedDOMBody(editor.doc.doc).toString()).toContain(inserted)
+    editor.doc.undo(); await Promise.resolve()
+    expect(cleanHTML()).toBe("<p></p>")
+    editor.doc.redo(); await Promise.resolve()
+    expect(cleanHTML()).toBe(inserted)
   })
 
   it("uses CSS anchors for the virtual item and releases its target marker when cleared", () => {
-    editor.features.list.toggleList("ul")
-    const list = document.querySelector("ul")!
+    const list = selectItemlessList()
     const marker = editor.appendix.querySelector<HTMLElement>(".◆virtual-list-item")!
     expect(marker.style.left).toBe("")
     expect(marker.style.top).toBe("")
@@ -373,7 +386,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes the virtual item on text input", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
     const event = new InputEvent("beforeinput", {
       inputType: "insertText",
       data: "A",
@@ -394,28 +407,23 @@ describe("semantic list editing", () => {
   })
 
   it("hides the virtual marker when focus leaves the editor", () => {
-    editor.features.list.toggleList("ul")
+    const list = selectItemlessList()
     const marker = editor.appendix.querySelector(".◆virtual-list-item")!
     expect(marker.getAttribute("part")).not.toContain("virtual-list-item-hidden")
 
     window.dispatchEvent(new Event("blur"))
 
     expect(marker.getAttribute("part")).toContain("virtual-list-item-hidden")
-    expect(hasPresentationState(document.querySelector("ul"), "virtual-list-selected")).toBe(false)
+    expect(hasPresentationState(list, "virtual-list-selected")).toBe(false)
   })
 
-  it("uses the insertion state when an empty paragraph is toggled into a list", () => {
-    document.body.innerHTML = "<p></p>"
-    $.move(document.querySelector("p")!)
+  it.each(["ul", "ol"] as const)("converts an empty paragraph into %s with a real first item", type => {
+    editor.features.list.toggleList(type)
 
-    editor.features.list.toggleList("ul")
-
-    const list = document.querySelector("ul")!
-    expect(cleanHTML()).toBe("<ul></ul>")
-    expect($.anchor).toBe(list)
+    expect(cleanHTML()).toBe(`<${type}><li></li></${type}>`)
+    expect($.anchor).toBe(document.querySelector("li"))
     expect($.anchorOffset).toBe(0)
-    expect(editor.appendix.querySelector(".◆virtual-list-item")?.getAttribute("part"))
-      .not.toContain("virtual-list-item-hidden")
+    expect(editor.features.list.isVirtualSelection).toBe(false)
   })
 
   it("preserves an empty paragraph's attributes on its list item", () => {
@@ -426,7 +434,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes the virtual item before a modified Enter inserts a break", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     keydown("Enter", {altKey: true})
 
@@ -444,7 +452,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes a virtual item before Shift+Enter inserts a soft break", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     keydown("Enter", {shiftKey: true})
 
@@ -452,7 +460,7 @@ describe("semantic list editing", () => {
   })
 
   it("materializes the virtual item before Alt+Shift+Enter inserts a word break", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     keydown("Enter", {altKey: true, shiftKey: true})
 
@@ -1425,7 +1433,7 @@ describe("semantic list editing", () => {
   })
 
   it("sustains the virtual position while switching an empty list type", () => {
-    editor.features.list.toggleList("ul")
+    selectItemlessList()
 
     editor.features.list.toggleList("ol")
 

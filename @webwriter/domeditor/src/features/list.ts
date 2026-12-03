@@ -170,10 +170,6 @@ export class ListFeature extends EditorFeature {
     return point && !this.directItems(point.list).length ? point : null
   }
 
-  private moveToVirtual(list: HTMLElement, offset: number) {
-    $.move(list, Math.max(0, Math.min(offset, list.childNodes.length)))
-  }
-
   private readonly handleWindowBlur = () => {
     this.clearVirtualMarker()
   }
@@ -1093,14 +1089,20 @@ export class ListFeature extends EditorFeature {
     if(after) $.move(after)
   }
 
+  private createList(type: ListType) {
+    const list = document.createElement(type)
+    if(type !== "dl") list.append(document.createElement("li"))
+    return list
+  }
+
   insertList(type: ListType) {
     if(this.editor.features.manipulation.convertInsertion(type)) {
       this.syncVirtualMarker()
       return this.activeList
     }
-    const list = document.createElement(type)
+    const list = this.createList(type)
     this.editor.features.manipulation.insert(list, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
-    if(list.isConnected) this.moveToVirtual(list, 0)
+    if(list.isConnected) $.move(list.firstElementChild ?? list)
     this.syncVirtualMarker()
     return list
   }
@@ -1121,9 +1123,9 @@ export class ListFeature extends EditorFeature {
     if(blocks.length) {
       if(blocks.length === 1 && this.isEmptyTextBlock(blocks[0])
         && !(cloneWithoutEditorMarkers(blocks[0], false) as Element).attributes.length) {
-        const list = document.createElement(type)
+        const list = this.createList(type)
         blocks[0].replaceWith(list)
-        this.moveToVirtual(list, 0)
+        $.move(list.firstElementChild ?? list)
       }
       else {
         this.wrapTextBlocks(blocks, type)
@@ -1690,6 +1692,7 @@ export class ListFeature extends EditorFeature {
   private unwrapSelectedItems(list: HTMLElement, selected = this.selectedItems().filter(item => item.parentElement === list), wholeList = false) {
     if(!selected.length) return
     const selection = document.getSelection()
+    const collapsed = selection?.isCollapsed
     const anchor = selection?.anchorNode, focus = selection?.focusNode
     const anchorOffset = selection?.anchorOffset ?? 0, focusOffset = selection?.focusOffset ?? 0
     const children = Array.from(list.childNodes)
@@ -1736,7 +1739,8 @@ export class ListFeature extends EditorFeature {
     }
     else {
       const target = unwrapped.find(isElement)
-      if(target) $.selectElement(target)
+      if(collapsed && target instanceof HTMLParagraphElement && this.isEmptyTextBlock(target)) $.move(target)
+      else if(target) $.selectElement(target)
     }
   }
 

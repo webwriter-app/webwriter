@@ -7770,11 +7770,13 @@ describe("unified content transfer", () => {
       expect($.selectedElement).not.toBe(root)
     })
 
-    it.each(["ul", "ol"])("uses the virtual empty-list selection for %s", tag => {
+    it.each(["ul", "ol"])("places the caret in the first item of a dropped %s", tag => {
       const list = drop(tag)
       expect(list.localName).toBe(tag)
-      expect(list.children).toHaveLength(0)
-      expect($.anchor).toBe(list)
+      expect(list.children).toHaveLength(1)
+      expect(list.firstElementChild!.matches("li:empty")).toBe(true)
+      expect($.anchor).toBe(list.firstElementChild)
+      expect($.anchorOffset).toBe(0)
       expect(editor.features.list.getState().type).toBe(tag)
     })
 

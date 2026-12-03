@@ -17,6 +17,35 @@ export async function checkListEditing() {
     assert(view.editor, `list editing fixture did not initialize: ${view.editorError ?? "timed out"}`)
     const editor = view.editor!, doc = frame.contentDocument!, selection = doc.getSelection()!
     const waitForEdit = async () => new Promise<void>(resolve => view.requestAnimationFrame(() => resolve()))
+    for(const tag of ["ul", "ol"] as const) {
+      doc.body.innerHTML = "<p></p><p>After</p>"
+      const after = doc.body.lastElementChild!
+      selection.collapse(doc.body.firstElementChild!, 0)
+      if(tag === "ul") editor.features.manipulation.actions.insertElement({type: "insertElement", tag})
+      else editor.features.list.actions.setListStyle({type: "setListStyle", listType: tag, style: "upper-roman"})
+      const item = doc.querySelector(`${tag} > li`)!
+      assert(item && selection.anchorNode === item && selection.anchorOffset === 0, `${tag}: missing first item or caret`)
+
+      const markerAppearance = () => {
+        const style = view.getComputedStyle(item), marker = view.getComputedStyle(item, "::marker")
+        assert(item.isConnected && style.display === "list-item" && item.getBoundingClientRect().height > 0,
+          `${tag}: the first item has no rendered line`)
+        assert(style.listStyleType === (tag === "ul" ? "disc" : "upper-roman") && marker.visibility === "visible",
+          `${tag}: the first item has no visible native marker`)
+        return marker.color
+      }
+      selection.collapse(after, 0)
+      await waitForEdit()
+      const color = markerAppearance()
+
+      selection.collapse(item, 0)
+      assert(doc.execCommand("insertText", false, "x") && item.textContent === "x", `${tag}: typing did not edit the first item`)
+      doc.dispatchEvent(new view.KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true}))
+      assert(item.textContent === "" && item.contains(selection.anchorNode), `${tag}: Backspace did not empty the first item`)
+      selection.collapse(after, 0)
+      await waitForEdit()
+      assert(markerAppearance() === color, `${tag}: typing and deleting changed the marker color`)
+    }
     for(const mode of ["container", "text", "backward", "after-list", "empty-paragraph"] as const) {
       doc.body.innerHTML = '<ul><li>One</li><li>Two</li><li>Three</li></ul>'
       const list = doc.querySelector("ul")!, items = list.querySelectorAll("li")

@@ -4047,12 +4047,12 @@ describe("processSelection()", () => {
     expect(hasPresentationState(p, "empty-selected")).toBe(true)
   })
   it("repaints an empty list placeholder during a canonical selection refresh", () => {
-    editor.features.list.toggleList("ul")
-    const list = document.querySelector("ul")!
-    const marker = editor.appendix.querySelector(".◆virtual-list-item")!
+    const list = el("ul")
+    $.move(list)
 
     feature.processSelection()
 
+    const marker = editor.appendix.querySelector(".◆virtual-list-item")!
     expect(editor.features.list.isVirtualSelection).toBe(true)
     expect(hasPresentationState(list, "virtual-list-anchor") && hasPresentationState(list, "virtual-list-selected")).toBe(true)
     expect(marker.getAttribute("part")).not.toContain("virtual-list-item-hidden")
