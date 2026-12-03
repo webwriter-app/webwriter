@@ -6168,6 +6168,51 @@ await check("whole formulas receive one blue selection layer", async () => {
   finally { paragraph.remove(); editor.features.selection.processSelection(undefined, {scrollIntoView: false}); editor.features.math.refresh() }
 })
 
+const withFormulaFrame = async (run: (view: Window & typeof globalThis, editor: DOMEditor, paragraph: HTMLParagraphElement) => Promise<void>) => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:640px;height:240px"
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  frame.srcdoc = '<!doctype html><p></p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>'
+  nativeRootEditor.addAppendix(frame)
+  try {
+    await loaded
+    const view = frame.contentWindow as Window & typeof globalThis
+    await waitForFixtureEditor(view)
+    if(!view.editor) throw new Error(`formula fixture did not initialize: ${view.editorError ?? "timed out"}`)
+    view.focus()
+    view.document.body.focus({preventScroll: true})
+    await run(view, view.editor, view.document.querySelector("p")!)
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+}
+
+await check("clicking an empty formula fills its existing row", () =>
+  withFormulaFrame(async (view, editor, paragraph) => {
+    const doc = view.document
+    for(const display of ["inline", "block"]) {
+      paragraph.innerHTML = `before <math display="${display}"><mrow></mrow></math> after`
+      const math = paragraph.querySelector("math")!
+      const row = math.firstElementChild!
+      // Exercise the same re-click that can replace the initial caret in a new formula.
+      doc.getSelection()!.collapse(row, 0)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      editor.features.math.refresh()
+      math.scrollIntoView({block: "center", behavior: "instant"})
+      await layoutFrame()
+      const bounds = math.getBoundingClientRect()
+      const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2
+      const target = doc.elementFromPoint(x, y)
+      assert(target && math.contains(target), "the middle of the formula could not be clicked")
+      target!.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, pointerId: 8, clientX: x, clientY: y}))
+      doc.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true, pointerId: 8}))
+      assert(doc.getSelection()!.focusNode === row, "the click put the caret beside the empty row")
+      doc.body.dispatchEvent(new view.KeyboardEvent("keydown", {key: "x", bubbles: true, cancelable: true}))
+      await layoutFrame()
+      assert(math.children.length === 1 && row.querySelector("mi")?.textContent === "x", "typing left the existing row empty")
+      assert(!presentationStateElements(math, "math-slot").length, "an empty slot lingered after typing")
+    }
+  }))
+
 await check("empty formula carets fit their space and blink across presentation refreshes", async () => {
   const paragraph = document.createElement("p")
   document.body.append(paragraph)
@@ -9214,60 +9259,65 @@ await check("editing frame blocks meta refresh and retains same-document navigat
   finally { frames.forEach(frame => frame.remove()) }
 })
 
-await check("dead-key composition stays outside authored formulas", async () => {
-  const paragraph = document.createElement("p")
-  fixture.append(paragraph)
-  try {
-    for(const data of ["^2", "â", "release", "cancel"]) {
+await check("dead-key composition stays outside authored formulas", () =>
+  withFormulaFrame(async (view, editor, paragraph) => {
+    const doc = view.document
+    const selection = doc.getSelection()!
+    for(const data of ["^2", "â", "ordinary input", "cancel"]) {
       paragraph.innerHTML = "<math><mi>x</mi><mi>a</mi></math>"
       const math = paragraph.querySelector("math")!
-      $.move(math.lastElementChild!.firstChild!, 1)
-      document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Dead", code: "IntlBackslash", keyCode: 229, bubbles: true, cancelable: true}))
-      document.body.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true, cancelable: true, data: ""}))
-      const input = editor.appendix.querySelector<HTMLTextAreaElement>('textarea[aria-label="Formula exponent input"]')!
-      assert(input && editor.appendix.activeElement === input, "native composition did not move to the appendix input")
+      selection.collapse(math.lastElementChild!.firstChild!, 1)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      editor.features.math.refresh()
+      doc.body.dispatchEvent(new view.KeyboardEvent("keydown", {key: "Dead", code: "IntlBackslash", keyCode: 229, bubbles: true, cancelable: true}))
+      assert(math.querySelector("msup"), `the physical dead key did not create an exponent for ${data}`)
+      doc.body.dispatchEvent(new view.CompositionEvent("compositionstart", {bubbles: true, cancelable: true, data: ""}))
+      const input = editor.appendix.activeElement
+      if(!(input instanceof view.HTMLTextAreaElement)) throw new Error(`native composition did not move to the appendix input for ${data}`)
+      input.dispatchEvent(new view.KeyboardEvent("keyup", {key: "Dead", code: "IntlBackslash", isComposing: true, bubbles: true}))
       await layoutFrame()
+      assert(editor.appendix.activeElement === input, "focus left the appendix before the composition was committed")
       assert((presentationStateElements(math, "math-slot")[0] ?? null), "exponent placeholder disappeared during composition")
       if(data === "cancel") {
-        const prose = document.createTextNode("outside")
+        const prose = doc.createTextNode("outside")
         paragraph.append(prose)
-        paragraph.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}))
-        $.move(prose, 2)
+        paragraph.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true}))
+        selection.collapse(prose, 2)
         editor.features.selection.processSelection(undefined, {scrollIntoView: false})
         editor.features.math.refresh()
         await layoutFrame()
         assert(!input.isConnected && !editor.features.math.isComposingPower, "composition input lingered after leaving the formula")
         assert(!editor.appendix.querySelector(".◆math-overlay") && !(presentationStateElements(math, "math-slot")[0] ?? null), "formula presentation lingered after leaving")
-        input.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data: "^2"}))
-        assert(document.getSelection()!.focusNode === prose && math.textContent === "xa", "late composition returned to the old formula")
+        input.dispatchEvent(new view.CompositionEvent("compositionend", {bubbles: true, data: "^2"}))
+        assert(selection.focusNode === prose && math.textContent === "xa", "late composition returned to the old formula")
         continue
       }
-      if(data === "release") {
+      if(data === "ordinary input") {
         input.value = "^"
-        input.dispatchEvent(new KeyboardEvent("keyup", {key: "Dead", code: "IntlBackslash", isComposing: true, bubbles: true}))
+        input.dispatchEvent(new view.InputEvent("input", {bubbles: true, inputType: "insertText", data: "^"}))
+        assert(editor.appendix.activeElement === input, "the bare circumflex ended the sequence before its continuation")
+        input.value = "^2"
+        input.dispatchEvent(new view.InputEvent("input", {bubbles: true, inputType: "insertText", data: "2"}))
         await layoutFrame()
         const slot = math.querySelector("msup > mrow:last-child")!
-        assert(!input.isConnected && document.activeElement === document.body, "formula did not regain focus after releasing the dead key")
-        assert(document.getSelection()!.focusNode === slot && document.getSelection()!.focusOffset === 0, "caret did not return to the exponent start")
-        document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "2", code: "Digit2", bubbles: true, cancelable: true}))
-        assert(slot.textContent === "2", "first exponent character was lost after focus restoration")
+        assert(!input.isConnected && doc.activeElement === doc.body, "formula did not regain focus after the continuation")
+        assert(slot.contains(selection.focusNode), "caret did not return to the exponent")
+        assert(slot.textContent === "2", "first exponent character was lost or duplicated")
         continue
       }
       for(const value of ["^", data]) {
-        input.dispatchEvent(new CompositionEvent("compositionupdate", {bubbles: true, data: value}))
-        input.dispatchEvent(new InputEvent("beforeinput", {bubbles: true, cancelable: false, isComposing: true, inputType: "insertCompositionText", data: value}))
+        input.dispatchEvent(new view.CompositionEvent("compositionupdate", {bubbles: true, data: value}))
+        input.dispatchEvent(new view.InputEvent("beforeinput", {bubbles: true, cancelable: false, isComposing: true, inputType: "insertCompositionText", data: value}))
         input.value = value
-        input.dispatchEvent(new InputEvent("input", {bubbles: true, isComposing: true, inputType: "insertCompositionText", data: value}))
+        input.dispatchEvent(new view.InputEvent("input", {bubbles: true, isComposing: true, inputType: "insertCompositionText", data: value}))
         assert(math.textContent === "xa", "composition changed the formula before commit")
       }
-      input.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data}))
+      input.dispatchEvent(new view.CompositionEvent("compositionend", {bubbles: true, data}))
       assert(!input.isConnected, "composition input was not removed")
       assert(math.querySelector("msup > mrow:last-child")?.textContent === (data === "^2" ? "2" : "a"), "exponent was lost or duplicated")
       assert(math.querySelector("msup > mrow:first-child")?.textContent === "a", "composition corrupted the base")
     }
-  }
-  finally { paragraph.remove(); editor.features.math.refresh() }
-})
+  }))
 
 await check("repeated canvas middle-click selections preserve item placement and camera", async () => {
   for(const tag of ["ul", "p", "canvas-selection-widget"]) {

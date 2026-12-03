@@ -221,6 +221,27 @@ describe("DOM MathML editing", () => {
     }
   })
 
+  it.each([
+    ["inline", "<mrow></mrow>"],
+    ["block", '<mstyle mathcolor="navy"><mrow id="slot"></mrow></mstyle>'],
+  ])("types inside the existing row after clicking an empty %s formula", (display, content) => {
+    const math = load(content)
+    math.setAttribute("display", display)
+    const row = math.querySelector("mrow")!
+    const bounds = vi.spyOn(math, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 10, 120, 40))
+    try {
+      math.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: 70, clientY: 30}))
+      document.dispatchEvent(new PointerEvent("pointerup", {bubbles: true}))
+      expect(document.getSelection()!.focusNode).toBe(row)
+      key("x")
+      expect(math.children).toHaveLength(1)
+      expect(row.firstElementChild?.localName).toBe("mi")
+      expect(row.textContent).toBe("x")
+      expect(hasPresentationState(row, "math-slot")).toBe(false)
+    }
+    finally { bounds.mockRestore() }
+  })
+
   it.each(["", "<mrow></mrow>"])("retains the empty formula caret across refreshes: %s", content => {
     const math = load(content)
     $.move(math.firstElementChild ?? math, 0)
@@ -1568,7 +1589,15 @@ describe("DOM MathML editing", () => {
       const script = math.querySelector("msup")!
       expect(script.firstElementChild!.textContent).toBe("x")
       expect(document.getSelection()!.focusNode).toBe(script.lastElementChild)
-      expect(key(character, {isComposing: true}).defaultPrevented).toBe(true)
+      // Some layouts deliver the continuation as a keydown followed by text,
+      // with the circumflex and digit arriving in separate input events.
+      expect(key(character, {isComposing}).defaultPrevented).toBe(false)
+      expect(script.lastElementChild!.textContent).toBe("")
+      for(const data of character === "2" ? ["^", character] : [character]) {
+        const event = new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data})
+        document.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(true)
+      }
       expect(script.lastElementChild!.textContent).toBe(character === "â" ? "a" : character)
       key("b")
       expect(script.lastElementChild!.textContent).toBe(character === "2" ? "2b" : "ab")
@@ -1611,7 +1640,7 @@ describe("DOM MathML editing", () => {
     expect(script.lastElementChild!.contains(document.getSelection()!.focusNode)).toBe(true)
   })
 
-  it("returns focus and the caret to the exponent start on dead-key release", () => {
+  it("keeps the input focused through dead-key release and commits ordinary input once", () => {
     const math = load("<mi>x</mi>")
     $.move(math.firstElementChild!.firstChild!, 1)
     key("Dead", {code: "IntlBackslash", keyCode: 229})
@@ -1625,11 +1654,36 @@ describe("DOM MathML editing", () => {
     const slot = math.querySelector("msup")!.lastElementChild!
     expect(hasPresentationState(slot, "math-slot")).toBe(true)
     input.dispatchEvent(new KeyboardEvent("keyup", {key: "Dead", code: "IntlBackslash", isComposing: true, bubbles: true}))
+    expect(editor.appendix.activeElement).toBe(input)
+    expect(slot.textContent).toBe("")
+    for(const data of ["^", "2"]) {
+      input.value = data === "^" ? "^" : "^2"
+      input.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText", data}))
+    }
     expect(input.isConnected).toBe(false)
-    expect(document.getSelection()!.focusNode).toBe(slot)
-    expect(document.getSelection()!.focusOffset).toBe(0)
-    key("2")
     expect(slot.textContent).toBe("2")
+    expect(slot.contains(document.getSelection()!.focusNode)).toBe(true)
+    key("2")
+    expect(slot.textContent).toBe("22")
+  })
+
+  it("leaves composition confirmation to the browser and handles ordinary formula navigation", () => {
+    const math = load("<mi>x</mi>")
+    $.move(math.firstElementChild!.firstChild!, 1)
+    key("Dead", {code: "IntlBackslash"})
+    document.body.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true}))
+    const input = editor.appendix.querySelector<HTMLTextAreaElement>("textarea")!
+    for(const extra of [{isComposing: true}, {keyCode: 229}]) {
+      const confirm = new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true, ...extra})
+      input.dispatchEvent(confirm)
+      expect(confirm.defaultPrevented).toBe(false)
+      expect(editor.appendix.activeElement).toBe(input)
+    }
+    const exit = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})
+    input.dispatchEvent(exit)
+    expect(exit.defaultPrevented).toBe(true)
+    expect(input.isConnected).toBe(false)
+    expect(editor.features.math.activeMath).toBeNull()
   })
 
   it("clears the hidden input and caret presentation when clicking away during composition", () => {

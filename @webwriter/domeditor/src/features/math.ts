@@ -30,6 +30,9 @@ const before = (node: Node): Point => [node.parentNode!, indexOf(node)]
 const after = (node: Node): Point => [node.parentNode!, indexOf(node) + 1]
 const fencePairs: Record<string, string> = {")": "(", "]": "[", "}": "{", "⟩": "⟨", "⌋": "⌊", "⌉": "⌈"}
 const closingFences = Object.fromEntries(Object.entries(fencePairs).map(([close, open]) => [open, close]))
+const directions: Record<string, string> = {ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end"}
+const editingKeys = ["Backspace", "Delete", "Tab", "Enter", "Escape"]
+const deadPowerText = (text: string) => text.normalize("NFD").replace(/\u0302/g, "").replace(/^[\^\u02c6]/, "")
 const fenceText = (node: Node | null) => node && plainToken(node) && node.localName === "mo" && node.textContent?.length === 1 ? node.textContent : ""
 const fencedRow = (node: Node): boolean => isMath(node) && node.localName === "mrow"
   && Boolean(fenceText(node.firstChild)) && fencePairs[fenceText(node.lastChild)] === fenceText(node.firstChild)
@@ -432,7 +435,7 @@ export class MathFeature extends EditorFeature {
       event.preventDefault()
       event.stopImmediatePropagation()
       if(deadPower && ["insertText", "insertCompositionText"].includes(event.inputType)) {
-        const text = (event.data ?? "").normalize("NFD").replace(/\u0302/g, "").replace(/^[\^\u02c6]/, "")
+        const text = deadPowerText(event.data ?? "")
         if(text) {
           this.deadPowerPoint = null
           this.typeInput(text)
@@ -1327,7 +1330,11 @@ export class MathFeature extends EditorFeature {
     const deadPower = event.key === "Dead" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
       && ["Backquote", "IntlBackslash"].includes(event.code)
     const continuingDeadPower = this.atDeadPowerPoint()
-    if(!root || event.isComposing && !deadPower && !continuingDeadPower) return
+    if(!root) return
+    if(!deadPower && (event.isComposing || continuingDeadPower && event.keyCode === 229)) {
+      if(continuingDeadPower) event.stopImmediatePropagation()
+      return
+    }
     if(event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey
       && this.editor.features.selection.captureSelectedElement === root) {
       event.preventDefault()
@@ -1364,9 +1371,13 @@ export class MathFeature extends EditorFeature {
       event.stopImmediatePropagation()
       return
     }
-    const key = deadPower ? "^" : continuingDeadPower ? event.key.normalize("NFD").replace(/\u0302/g, "") : event.key
-    const directions: Record<string, string> = {ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Home: "start", End: "end"}
-    const handled = key.length === 1 || key in directions || ["Backspace", "Delete", "Tab", "Enter", "Escape"].includes(key)
+    const key = deadPower ? "^" : event.key
+    if(continuingDeadPower && !deadPower && key.length === 1) {
+      // Some layouts deliver the continuation as both keydown and text input.
+      event.stopImmediatePropagation()
+      return
+    }
+    const handled = key.length === 1 || key in directions || editingKeys.includes(key)
     if(!handled) return
     this.deadPowerPoint = null
     event.preventDefault()
@@ -1420,31 +1431,35 @@ export class MathFeature extends EditorFeature {
     input.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none"
     this.deadPowerInput = input
     this.deadPowerTarget = point
-    const finish = (data: string | null) => {
-      if(this.deadPowerInput !== input) return
+    const finish = (text: string | null) => {
+      if(this.deadPowerInput !== input) return false
       this.deadPowerInput = null
       this.deadPowerTarget = null
       input.remove()
       // A click elsewhere, deletion, or remote replacement must not restore
       // an obsolete selection or insert into content that changed meanwhile.
-      if(data === null || !slot.isConnected || mathRoot(slot) !== root || slot.childNodes.length || offset !== 0) return
+      if(text === null || !slot.isConnected || mathRoot(slot) !== root || slot.childNodes.length || offset !== 0) return false
       document.body.focus({preventScroll: true})
       $.move(slot, offset)
-      const text = data.normalize("NFD").replace(/\u0302/g, "").replace(/^[\^\u02c6]/, "")
       if(text) this.typeInput(text)
       else {
         this.editor.features.selection.processSelection(undefined, {scrollIntoView: false})
         this.refresh()
       }
+      return true
     }
-    input.addEventListener("compositionend", event => finish(event.data))
+    input.addEventListener("compositionend", event => finish(deadPowerText(event.data)))
     input.addEventListener("blur", () => finish(null))
-    input.addEventListener("keyup", event => {
-      if(event.key === "Dead" || ["Backquote", "IntlBackslash"].includes(event.code)) finish("")
+    input.addEventListener("keydown", event => {
+      if(event.isComposing || event.keyCode === 229) return
+      if((event.key in directions || editingKeys.includes(event.key)) && finish("")) this.keydown(event)
     })
-    // Chrome can finish a dead-key sequence with ordinary text input.
+    // Keep focus until the continuation arrives, including when a layout
+    // sends the bare circumflex as a separate input.
     input.addEventListener("input", event => {
-      if(!(event as InputEvent).isComposing) finish(input.value)
+      if((event as InputEvent).isComposing) return
+      const text = deadPowerText(input.value)
+      if(text) finish(text)
     })
     this.editor.addAppendix(input)
     // Chrome ignores cancellation of dead-key composition and its beforeinput
@@ -1543,9 +1558,12 @@ export class MathFeature extends EditorFeature {
 
   private nearestPoint(root: Element, x: number, y: number, geometry?: FormulaGeometry): Point {
     const points = this.stops(root)
+    // The formula's leading boundary can share the empty row's geometry.
+    // A click inside an empty formula should enter its existing row.
+    const candidates = points.length > 1 && emptyMath(root) ? points.slice(1) : points
     let nearest: Point = [root, 0]
     let distance = Infinity
-    points.forEach(point => {
+    candidates.forEach(point => {
       // Once the pointer passes a script's edge, address the containing row,
       // rather than the visually nearby final character inside the script.
       let element = point[0] instanceof Element ? point[0] : point[0].parentElement
