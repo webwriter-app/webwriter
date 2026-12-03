@@ -706,6 +706,88 @@ describe("Board layout", () => {
     expect(columns()).toEqual([one, two, three])
   })
 
+  it("moves a selected group between top-level board items and preserves its contents", async () => {
+    convert("board"); board().addColumn(); board().addColumn(); board().addColumn()
+    const [first, second, loose, last] = columns()
+    expect(board().setGrouping("new", first)).toBe(true)
+    expect(board().setGrouping("left", second)).toBe(true)
+    expect(board().setGrouping("new", last)).toBe(true)
+    const [group, other] = board().groups(), heading = group.querySelector("h2")!
+    heading.textContent = "Research"
+    group.id = "research"
+    group.insertBefore(document.createComment("keep between columns"), second)
+    board().cards(first)[0].append(document.createElement("custom-content"))
+    const children = Array.from(group.childNodes)
+    const snapshot = () => new DOMParser().parseFromString(editor.toHTML(true), "text/html").body
+    const original = snapshot()
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+
+    vi.spyOn(group, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 20, 360, 300))
+    vi.spyOn(loose, "getBoundingClientRect").mockReturnValue(new DOMRect(400, 20, 160, 300))
+    vi.spyOn(other, "getBoundingClientRect").mockReturnValue(new DOMRect(580, 20, 200, 300))
+    heading.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0}))
+    expect($.selectedElement).not.toBe(group)
+    $.move(heading); editor.features.selection.processSelection()
+    const overlay = board().transformOverlay(group)!
+    expect(overlay.getAttribute("part")).not.toContain("transform-overlay-board-selected")
+    group.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0}))
+    expect($.selectedElement).toBe(group)
+    expect(overlay.getRootNode()).toBe(editor.appendix)
+    expect(overlay.getAttribute("part")).toContain("transform-overlay-board-selected")
+    expect(overlay.querySelector('[data-transform-mode="scale"]')).toBeNull()
+    const handle = overlay.querySelector<HTMLButtonElement>('[aria-label="Move group"]')!
+    expect(handle.draggable).toBe(true)
+    expect(group.hasAttribute("draggable")).toBe(false)
+
+    const inPlace = new DataTransfer()
+    handle.dispatchEvent(dragEvent("dragstart", inPlace))
+    group.dispatchEvent(dragEvent("drop", inPlace, 200, 100))
+    expect(snapshot().isEqualNode(original)).toBe(true)
+    const data = new DataTransfer()
+    handle.dispatchEvent(dragEvent("dragstart", data))
+    last.dispatchEvent(dragEvent("dragover", data, 740, 100))
+    expect(editor.appendix.querySelector<HTMLElement>('[part="board-drop-indicator"]')!.hidden).toBe(false)
+    last.dispatchEvent(dragEvent("drop", data, 740, 100))
+    expect(group.parentElement).toBe(document.body)
+    expect(columns()).toEqual([loose, last, first, second])
+    expect(Array.from(group.childNodes)).toEqual(children)
+    expect($.selectedElement).toBe(group)
+    expect(hasPresentationState(group, "board-dragging")).toBe(false)
+    const moved = snapshot()
+    editor.doc.undo(); await settle(); expect(snapshot().isEqualNode(original)).toBe(true)
+    editor.doc.redo(); await settle(); expect(snapshot().isEqualNode(moved)).toBe(true)
+  })
+
+  it("deletes a whole group in one undo step, including the last group on the board", async () => {
+    convert("board")
+    const column = columns()[0]
+    expect(board().setGrouping("new", column)).toBe(true)
+    const [group] = board().groups()
+    group.querySelector("h2")!.textContent = "Research"
+    group.append(document.createComment("keep on undo"))
+    editor.features.selection.selectElement(group)
+    const deleteGroup = board().transformOverlay(group)!.querySelector<HTMLButtonElement>('[aria-label="Delete group"]')!
+    const allowed = editor.allows.bind(editor)
+    const permissions = vi.spyOn(editor, "allows").mockImplementation((permission, target) =>
+      !(permission === "delete" && target === group) && allowed(permission, target))
+    board().refresh()
+    expect(deleteGroup.hidden).toBe(true)
+    deleteGroup.click()
+    expect(group.isConnected).toBe(true)
+    permissions.mockRestore(); board().refresh()
+    editor.doc.syncFromDOM(); editor.doc.stopCapturing()
+    const original = editor.toHTML(true)
+
+    expect(deleteGroup.hidden).toBe(false)
+    deleteGroup.click(); await settle()
+    expect(board().groups()).toHaveLength(0)
+    expect(columns()).toHaveLength(0)
+    expect(board().transformOverlay(group)).toBeNull()
+    expect(editor.appendix.querySelector('[part~="board-add-column"]')).not.toBeNull()
+    editor.doc.undo(); await settle(); expect(editor.toHTML(true)).toBe(original)
+    editor.doc.redo(); await settle(); expect(board().groups()).toHaveLength(0)
+  })
+
   it("keeps a card drag in one undo step and selects the card", async () => {
     convert("board"); const card = cards()[0], text = document.createTextNode("Selected")
     card.querySelector("p")!.append(text)

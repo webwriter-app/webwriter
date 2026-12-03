@@ -187,7 +187,7 @@ export class TransformationFeature extends EditorFeature {
   }
 
   /** Board context controls share document affordances and resize gestures. */
-  createFlowOverlay(prefix: string, role: "card" | "column") {
+  createFlowOverlay(prefix: string, role: "card" | "column" | "group") {
     const overlay = document.createElement("div")
     overlay.id = prefix
     overlay.setAttribute("part", "transform-overlay transform-overlay-board")
@@ -199,12 +199,16 @@ export class TransformationFeature extends EditorFeature {
       setPart(edge, "transform-overlay-edge-move", true)
       return edge
     })
-    const scaler = this.#createScaler(role === "card" ? "down-down" : "right-right", false, prefix)
-    setPart(scaler, `transform-overlay-board-resize-${role}`, true)
-    overlay.append(...edges, scaler,
+    overlay.append(...edges)
+    if(role !== "group") {
+      const scaler = this.#createScaler(role === "card" ? "down-down" : "right-right", false, prefix) as HTMLButtonElement
+      setPart(scaler, `transform-overlay-board-resize-${role}`, true)
+      scaler.type = "button"
+      overlay.append(scaler)
+    }
+    overlay.append(
       this.#createControl("mover", "Move", "move", prefix), this.#createControl("delete", "Delete", undefined, prefix))
     overlay.querySelectorAll("button").forEach(button => setPart(button, "transform-overlay-board-control", true))
-    overlay.querySelector<HTMLButtonElement>("[data-transform-mode=scale]")!.type = "button"
     return overlay
   }
 

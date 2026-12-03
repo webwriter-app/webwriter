@@ -498,6 +498,55 @@ await check("Board group headings span columns in editing and standalone documen
     frame.remove(); saved.remove()
   }
 })
+await check("Board group selection shows move and delete controls without resize handles", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:420px"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-board">
+    <section class="ww-board-group"><h2>Project milestones</h2>
+      <section class="ww-board-column" style="width:160px"><h2>Backlog</h2><article class="ww-board-card"><p>First task</p></article></section>
+      <section class="ww-board-column" style="width:230px"><h2>In progress</h2></section>
+    </section>
+    <section class="ww-board-column" style="width:190px"><h2>Done</h2></section>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  fixture.append(frame)
+  try {
+    const view = frame.contentWindow! as Window & typeof globalThis, doc = frame.contentDocument!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board group fixture did not initialize: ${view.editorError}`)
+    const editor = view.editor!, board = editor.features.board, [group] = board.groups(), loose = board.columns().at(-1)!
+    group.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0}))
+    await layoutFrame()
+    const overlay = board.transformOverlay(group)!
+    assert(overlay?.part.contains("transform-overlay-board-selected"), "group background did not select the group")
+    const bounds = group.getBoundingClientRect(), box = overlay.getBoundingClientRect()
+    assert((["top", "left", "right", "bottom"] as const).every(edge => Math.abs(bounds[edge] - box[edge]) < 1),
+      "group overlay did not match the group bounds")
+    const mover = overlay.querySelector<HTMLButtonElement>('[aria-label="Move group"]')!
+    const deleter = overlay.querySelector<HTMLButtonElement>('[aria-label="Delete group"]')!
+    assert(mover?.draggable && deleter && !overlay.querySelector('[data-transform-mode="scale"]'),
+      "group controls were missing or included a resize handle")
+    for(const button of [mover, deleter]) {
+      const rect = button.getBoundingClientRect()
+      assert(rect.width === 20 && rect.height === 20 && rect.top >= 0 && rect.right <= view.innerWidth,
+        "group control was clipped or did not match the Board button size")
+      assert(view.getComputedStyle(button).borderTopStyle === "dotted", "group control did not match the Board button border")
+    }
+    assert(view.getComputedStyle(overlay).outlineStyle === "dotted", "group overlay did not use the Board outline")
+    const destination = loose.getBoundingClientRect(), dataTransfer = new view.DataTransfer()
+    const drag = (type: string) => new view.DragEvent(type, {bubbles: true, composed: true, cancelable: true, dataTransfer,
+      clientX: destination.right - 5, clientY: destination.top + 40})
+    mover.dispatchEvent(drag("dragstart"))
+    loose.dispatchEvent(drag("dragover"))
+    assert(!editor.appendix.querySelector<HTMLElement>('[part="board-drop-indicator"]')!.hidden, "group drag did not show a drop indicator")
+    loose.dispatchEvent(drag("drop"))
+    await layoutFrame()
+    assert(loose.nextElementSibling === group && group.querySelector("p")?.textContent === "First task", "group drag did not move the whole group after the column")
+    deleter.click()
+    assert(!group.isConnected && loose.isConnected, "group delete did not remove exactly the group")
+    assert(!editor.toHTML(true).includes("board-transform-group"), "group controls leaked into serialized HTML")
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
 await check("Board media shrinks with card height in editing and standalone documents", checkBoardMedia)
 await check("Board controls and transform frames follow CSS anchors through layout changes", checkBoardAnchors)
 await check("Element controls follow native CSS anchors through scrolling and DOM changes", checkElementAnchors)

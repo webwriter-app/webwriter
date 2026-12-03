@@ -2081,8 +2081,8 @@ body::part(transform-overlay-board-selected) {
   outline: 2px dotted var(--ww-transform-color);
   outline-offset: 2px;
 }
-body.ww-board:has(:is(.ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-node),
-body.ww-board:has(:is(.ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-capture) {
+body.ww-board:has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-node),
+body.ww-board:has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-capture) {
   outline-color: transparent;
 }
 body:is(.ww-canvas, .ww-slides):has(:state(ww-transform-target):state(ww-element-selected))::part(selection-caret-node),
@@ -2935,11 +2935,11 @@ svg image:state(ww-media-empty) {
 }
 
 /* Board drags retain their authored position until the drop is committed. */
-body.ww-board > section.ww-board-column:not([is]),
+body.ww-board > section:is(.ww-board-group, .ww-board-column):not([is]),
 body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) {
   cursor: pointer;
 }
-body.ww-board > section.ww-board-column:not([is]) > *,
+body.ww-board > section:is(.ww-board-group, .ww-board-column):not([is]) > *,
 body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) > * {
   cursor: auto;
 }

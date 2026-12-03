@@ -2,7 +2,7 @@ import {clearPresentationState, presentationStateElements, setPresentationState}
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, atomicEditingContainer, clearEditorMarkerClasses, createAnchorPositioner, createStylesheet, isAppendixInteraction, isCaretAtBoundary, isFormControlInteraction, isWidgetShadowInteraction, setPart} from "../utility"
 import {getDocumentRoot} from "../document-template"
-import {boardClass, boardColumns, boardColumnSelector, boardStyles, createLayoutPrimitive, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup} from "../document-layout"
+import {boardClass, boardColumns, boardColumnSelector, boardLayoutRole, boardStyles, createLayoutPrimitive, documentLayoutMode, isBoardCard, isBoardColumn, isBoardGroup} from "../document-layout"
 import {flattenDocumentSections, retainsDocumentSection} from "../document-sections"
 import {attributionSelector} from "../attribution.js"
 import {isAuthoredMutation} from "../editor-artifacts"
@@ -24,7 +24,7 @@ export class BoardFeature extends EditorFeature {
   private anchorsDirty = true
   private conversionStateCache: {exitReason: string | null, canvasCanConvert: boolean} | null = null
   private pressedHandle = false
-  private drag: {source: HTMLElement, parent: HTMLElement, token: string} | null = null
+  private drag: {source: HTMLElement, parent: HTMLElement, role: NonNullable<ReturnType<typeof boardLayoutRole>>, token: string} | null = null
   private dropIndicator: HTMLElement | null = null
   private readonly dragType = "application/x-webwriter-board"
   private transformOverlays = new Map<HTMLElement, HTMLElement>()
@@ -329,6 +329,14 @@ export class BoardFeature extends EditorFeature {
     if(!isBoardColumn(column) || !this.editor.allows("delete", column)) return false
     return this.edit(() => { const parent = column.parentElement; column.remove(); this.removeEmptyGroup(parent); return this.columns()[0]?.firstElementChild as HTMLElement ?? this.columns()[0] ?? document.body })
   }
+  private removeGroup(group: HTMLElement) {
+    if(!isBoardGroup(group) || !this.editor.allows("delete", group)) return false
+    return this.edit(() => {
+      group.remove()
+      const next = this.columns()[0] ?? this.groups()[0]
+      return next?.querySelector<HTMLElement>(":scope > h2:not([is])") ?? next ?? document.body
+    })
+  }
   removeCard(card: HTMLElement) {
     if(!isBoardCard(card) || !document.body.contains(card) || !this.editor.allows("delete", card)) return false
     const column = card.parentElement!
@@ -350,19 +358,20 @@ export class BoardFeature extends EditorFeature {
     })
   }
   private validDrag() {
-    const source = this.drag?.source
-    return Boolean(this.active && !this.editor.isEditingLocked && source?.isConnected
-      && this.editor.allows("move", source) && source.parentElement === this.drag?.parent && (isBoardColumn(source) || isBoardCard(source)))
+    const drag = this.drag
+    return Boolean(drag && this.active && !this.editor.isEditingLocked && drag.source.isConnected
+      && drag.source.parentElement === drag.parent && boardLayoutRole(drag.source) === drag.role && this.editor.allows("move", drag.source))
   }
   private startDrag(event: DragEvent, source: HTMLElement) {
     event.stopPropagation()
+    const role = boardLayoutRole(source)
     if(!this.isEnabled || !this.active || this.editor.isEditingLocked || !event.dataTransfer || event.defaultPrevented
-      || !document.body.contains(source) || !this.editor.allows("move", source) || !isBoardColumn(source) && !isBoardCard(source)) {
+      || !document.body.contains(source) || !role || !this.editor.allows("move", source)) {
       this.endDrag(); event.preventDefault(); return
     }
     this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(source))
     this.endDrag()
-    this.drag = {source, parent: source.parentElement!, token: crypto.randomUUID()}
+    this.drag = {source, parent: source.parentElement!, role, token: crypto.randomUUID()}
     try {
       event.dataTransfer.setData(this.dragType, this.drag.token)
       event.dataTransfer.effectAllowed = "move"
@@ -379,21 +388,29 @@ export class BoardFeature extends EditorFeature {
     if(this.dropIndicator) this.dropIndicator.hidden = true
     this.schedule()
   }
-  /** Resolve insertion against the current DOM, including empty columns. */
+  /** Resolve insertion against the current DOM, including empty groups and columns. */
   private dragDestination(event: DragEvent) {
     if(!this.validDrag()) return null
-    const source = this.drag!.source
-    if(isBoardColumn(source)) {
-      const group = this.groups().find(group => {
+    const {source, role} = this.drag!
+    if(role === "column" || role === "group") {
+      const group = role === "column" ? this.groups().find(group => {
         const rect = group.getBoundingClientRect()
         return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom
-      })
+      }) : null
       const parent = group ?? document.body
       if(!this.editor.allows("insert", parent)) return null
-      const peers = Array.from(parent.children).filter((node): node is HTMLElement => node !== source && (isBoardColumn(node) || isBoardGroup(node)))
-      const before = peers.find(column => event.clientX < column.getBoundingClientRect().left + column.getBoundingClientRect().width / 2) ?? null
-      const edge = before?.getBoundingClientRect() ?? peers.at(-1)?.getBoundingClientRect() ?? parent.getBoundingClientRect()
-      return {parent, before, left: before ? edge.left - 8 : peers.length ? edge.right + 8 : edge.left + 16, top: edge.top, width: 3, height: Math.max(edge.height, 80)}
+      const items = Array.from(parent.children).filter((node): node is HTMLElement => isBoardColumn(node) || isBoardGroup(node))
+      const peers = items.filter(item => item !== source)
+      const before = peers.find(peer => {
+        const rect = peer.getBoundingClientRect()
+        return event.clientX < rect.left + rect.width / 2
+      }) ?? null
+      if(role === "group" && before === (items[items.indexOf(source) + 1] ?? null)) return null
+      const last = peers.at(-1)
+      const edge = (before ?? last ?? parent).getBoundingClientRect()
+      // Keep any trailing non-Board nodes after the last Board item.
+      const reference = before ?? (role === "group" ? last?.nextSibling ?? null : null)
+      return {parent, before: reference, left: before ? edge.left - 8 : last ? edge.right + 8 : edge.left + 16, top: edge.top, width: 3, height: Math.max(edge.height, 80)}
     }
     const column = this.columns().find(column => {
       const rect = column.getBoundingClientRect()
@@ -467,11 +484,12 @@ export class BoardFeature extends EditorFeature {
   }
   captureListeners: DocumentListenerMap = {
     pointerdown: event => {
+      const target = event.target
       if(event.button !== 0 || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-        || this.editor.isEditingLocked || !isBoardColumn(event.target instanceof Node ? event.target : null)) return
-      const column = event.target as HTMLElement
+        || this.editor.isEditingLocked || !(target instanceof HTMLElement) || !(isBoardColumn(target) || isBoardGroup(target))
+        || !this.editor.allows("select", target)) return
       event.preventDefault(); event.stopImmediatePropagation()
-      this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(column))
+      this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(target))
     },
     scroll: () => { if(this.dropIndicator) this.dropIndicator.hidden = true; if(this.measuredTransforms) this.schedule() },
     dragover: event => this.dragOver(event),
@@ -540,14 +558,14 @@ export class BoardFeature extends EditorFeature {
     const selection = document.getSelection()
     const explicit = this.editor.features.selection.captureSelectedElement ?? $.selectedElement
     const owner = explicit ?? selection?.anchorNode ?? null
-    const column = this.active ? this.containingColumn(owner) : null
-    const card = this.active ? this.containingCard(owner) : null
+    const target = this.active ? (isBoardGroup(owner) ? owner
+      : this.containingCard(owner) ?? this.containingColumn(owner) ?? this.editingScope(owner)?.parentElement) : null
     const hovered = this.active ? (presentationStateElements(document, "element-hovered")[0] ?? null) : null
-    const hoverTarget = isBoardColumn(hovered) || isBoardCard(hovered) ? hovered : null
+    const hoverTarget = hovered instanceof HTMLElement && boardLayoutRole(hovered) ? hovered : null
     const targets = (this.active && (this.drag || this.pressedHandle)
-      ? Array.from(this.transformOverlays.keys()).filter(target => target.isConnected && (isBoardColumn(target) || isBoardCard(target)))
-      : [hoverTarget ?? card ?? column].filter((target): target is HTMLElement => Boolean(target)))
-      .filter(target => this.editor.allows("select", target))
+      ? Array.from(this.transformOverlays.keys()) : [hoverTarget ?? target])
+      .filter((target): target is HTMLElement => target instanceof HTMLElement && target.isConnected
+        && Boolean(boardLayoutRole(target)) && this.editor.allows("select", target))
     const matrices = new WeakMap<Element, DOMMatrix>()
     const frames = targets.map(target => ({
       target,
@@ -555,7 +573,7 @@ export class BoardFeature extends EditorFeature {
         ? this.editor.features.transformation.boxGeometry(target, true, matrices).styles : null,
     }))
     for(const [target, overlay] of this.transformOverlays) {
-      if(!targets.includes(target)) {
+      if(!targets.includes(target) || overlay.id !== `◆board-transform-${boardLayoutRole(target)}`) {
         this.anchors.release(overlay)
         overlay.remove()
         this.transformOverlays.delete(target)
@@ -564,17 +582,18 @@ export class BoardFeature extends EditorFeature {
     }
     for(const {target, geometry} of frames) {
       let overlay = this.transformOverlays.get(target)
-      const columns = this.columns(), column = this.containingColumn(target)!
-      const label = isBoardColumn(target) ? `column ${columns.indexOf(column) + 1}`
-        : `card ${this.cards(column).indexOf(target) + 1} in column ${columns.indexOf(column) + 1}`
+      const role = boardLayoutRole(target)!
+      const column = this.containingColumn(target)
+      const columnNumber = column ? this.columns().indexOf(column) + 1 : 0
+      const label = !column ? "group" : role === "column" ? `column ${columnNumber}`
+        : `card ${this.cards(column).indexOf(target) + 1} in column ${columnNumber}`
       if(!overlay) {
         changed = true
-        const role = isBoardColumn(target) ? "column" : "card"
         overlay = this.editor.features.transformation.createFlowOverlay(`◆board-transform-${role}`, role)
         this.transformOverlays.set(target, overlay)
         this.editor.addAppendix(overlay)
         const selectTarget = () => {
-          if(this.active && !this.editor.isEditingLocked && target.isConnected && (isBoardColumn(target) || isBoardCard(target))
+          if(this.active && !this.editor.isEditingLocked && target.isConnected && boardLayoutRole(target)
             && $.selectedElement !== target && this.editor.allows("select", target)) {
             this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(target))
           }
@@ -598,19 +617,20 @@ export class BoardFeature extends EditorFeature {
           handle.addEventListener("dragstart", event => this.startDrag(event, target))
           handle.addEventListener("dragend", () => this.endDrag())
           handle.addEventListener("click", event => {
-            if(target.isConnected && (isBoardColumn(target) || isBoardCard(target)) && !this.editor.isEditingLocked
+            if(target.isConnected && boardLayoutRole(target) && !this.editor.isEditingLocked
               && this.editor.allows("select", target)) this.editor.features.selection.selectElement(target)
             event.stopPropagation()
           })
         }
-        overlay.querySelector<HTMLElement>('[data-transform-mode="scale"]')!.addEventListener("pointerdown", event => {
+        overlay.querySelector<HTMLElement>('[data-transform-mode="scale"]')?.addEventListener("pointerdown", event => {
           if(target.isConnected && (isBoardColumn(target) || isBoardCard(target)) && this.editor.allows("style", target)) this.editor.features.transformation.startFlowScale(event, target)
           event.stopPropagation()
         })
         const deleter = overlay.querySelector<HTMLButtonElement>('[part~="transform-overlay-delete"]')!
         deleter.addEventListener("pointerdown", event => event.preventDefault())
         deleter.addEventListener("click", event => {
-          if(isBoardColumn(target)) this.removeColumn(target)
+          if(role === "column") this.removeColumn(target)
+          else if(role === "group") this.removeGroup(target)
           else this.removeCard(target)
           event.stopPropagation()
         })
