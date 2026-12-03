@@ -621,6 +621,26 @@ describe("media editing", () => {
     expect(editor.toHTML(true)).toBe(cleared)
   })
 
+  it("updates a resized picture's aspect ratio when committing and clearing a crop", () => {
+    document.body.innerHTML = '<picture style="width: 100%; height: auto; aspect-ratio: 360 / 200 !important"><img src="photo.png" style="object-fit: fill"></picture>'
+    const picture = document.querySelector("picture")!, image = picture.querySelector("img")!
+    mockImageGeometry(image, 360, 200, 720, 400)
+    $.selectElement(picture)
+
+    expect(editor.features.media.actions.setMediaCrop({type: "setMediaCrop", crop: "inset(0% 50% 25% 0%)"})).toBe(true)
+    expect(image.style.width).toBe("180px")
+    expect(image.style.height).toBe("150px")
+    expect(picture.style.aspectRatio).toBe("180 / 150")
+    expect(picture.style.getPropertyPriority("aspect-ratio")).toBe("important")
+    expect(picture.style.width).toBe("100%")
+    expect(picture.style.height).toBe("auto")
+
+    expect(editor.features.media.actions.setMediaCrop({type: "setMediaCrop", crop: null})).toBe(true)
+    expect(picture.style.aspectRatio).toBe("360 / 200")
+    expect(image.style.width).toBe("360px")
+    expect(image.style.height).toBe("200px")
+  })
+
   it.each([false, true])("keeps crop frame dimensions inside borders and padding (captioned: %s)", captioned => {
     const pictureHTML = '<picture style="width: 360px; height: 200px; box-sizing: border-box"><source srcset="photo.webp"><!--keep--><img src="photo.png" style="width: 360px; height: 200px"></picture>'
     document.body.innerHTML = captioned

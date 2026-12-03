@@ -4493,6 +4493,68 @@ await check("cropped images fit styled frames in editing and export", async () =
   }
 })
 
+await check("resized pictures fit their selection after an uneven crop", async () => {
+  const src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><rect width="200" height="120" fill="skyblue"/><circle cx="100" cy="60" r="40" fill="navy"/></svg>')}`
+  for(const mode of ["slides", "canvas", "document", "board"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:900px;height:680px"
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style></head><body><p></p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+    nativeRootEditor.addAppendix(frame)
+    try {
+      await loaded
+      const view = frame.contentWindow! as Window & typeof globalThis
+      await waitForFixtureEditor(view)
+      const editor = view.editor!, doc = frame.contentDocument!
+      assert(editor, `${mode}: crop fixture did not initialize: ${view.editorError}`)
+      if(mode !== "document") assert(editor.setDocumentLayout(mode, "document"), `${mode}: layout did not convert`)
+      if(mode === "canvas") editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "actual-size"})
+      if(mode === "board" && !doc.querySelector(".ww-board-card")) editor.features.board.actions.addBoardCard({type: "addBoardCard"})
+
+      const picture = doc.createElement("picture"), image = doc.createElement("img")
+      image.src = src
+      image.style.cssText = "width:200px;height:120px"
+      picture.style.width = "200px"
+      if(mode === "slides" || mode === "canvas") {
+        picture.style.left = "280px"
+        picture.style.top = "80px"
+      }
+      picture.append(image)
+      const parent = mode === "slides" ? doc.querySelector(".ww-slide") : mode === "board" ? doc.querySelector(".ww-board-card") : doc.body
+      assert(parent, `${mode}: missing layout container`)
+      parent!.append(picture)
+      await image.decode()
+      doc.body.focus({preventScroll: true})
+      editor.features.selection.captureElement(picture)
+      await layoutFrame()
+
+      const transform = editor.features.transformation
+      const drag = (selector: string, dx: number, dy: number) => {
+        const handle = transform.overlay.querySelector<HTMLElement>(selector)!
+        assert(handle?.getClientRects().length, `${mode}: handle is missing: ${selector}`)
+        const {left, top, width, height} = handle.getBoundingClientRect()
+        const x = left + width / 2, y = top + height / 2
+        handle.dispatchEvent(new view.MouseEvent("pointerdown", {bubbles: true, composed: true, cancelable: true, buttons: 1, clientX: x, clientY: y}))
+        doc.dispatchEvent(new view.MouseEvent("pointermove", {bubbles: true, buttons: 1, clientX: x + dx, clientY: y + dy}))
+        doc.dispatchEvent(new view.MouseEvent("pointerup", {bubbles: true, clientX: x + dx, clientY: y + dy}))
+      }
+      drag('[data-resize-direction="down-right"][data-transform-mode="scale"]', 40, 40)
+      await layoutFrame()
+      assert(picture.style.aspectRatio, `${mode}: resize did not set a picture aspect ratio`)
+      const before = image.getBoundingClientRect()
+      drag('[data-crop-direction="down-right"]', -80, -20)
+      await layoutFrame()
+      const cropped = image.getBoundingClientRect(), outline = transform.overlay.getBoundingClientRect()
+      assert(image.style.getPropertyValue("object-view-box"), `${mode}: crop did not commit`)
+      assert(Math.abs(cropped.width - before.width + 80) < 1 && Math.abs(cropped.height - before.height + 20) < 1,
+        `${mode}: image did not retain the crop dimensions (${cropped.width} × ${cropped.height})`)
+      assert(Math.abs(outline.right - cropped.right) < 1 && Math.abs(outline.bottom - cropped.bottom) < 1,
+        `${mode}: outline ${outline.width} × ${outline.height} does not match image ${cropped.width} × ${cropped.height}`)
+    }
+    finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+  }
+})
+
 await check("video crop controls remain available after repeated crops", async () => {
   const video = document.createElement("video")
   video.controls = true

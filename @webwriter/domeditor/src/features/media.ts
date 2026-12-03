@@ -2549,7 +2549,17 @@ export class MediaFeature extends EditorFeature {
     changes.set(target, styles)
     // Frame decorations surround the fixed crop dimensions, including styles
     // applied later; border-box limits would subtract them from the image space.
-    if(media !== target) changes.set(media, {...size, "box-sizing": "content-box"})
+    if(media !== target) {
+      const pictureStyles: typeof styles = {...size, "box-sizing": "content-box"}
+      const ratio = media.style.aspectRatio
+      // The ratio left by a resize controls the picture's auto height.
+      // Update it along with the image when applying or clearing a crop.
+      if(ratio && ratio !== "auto") pictureStyles["aspect-ratio"] = {
+        value: `${width} / ${height}`,
+        priority: media.style.getPropertyPriority("aspect-ratio") as "" | "important",
+      }
+      changes.set(media, pictureStyles)
+    }
     if(layout !== media) {
       const frame = this.editor.features.transformation.boxGeometry(layout, false)
       changes.set(layout, {"max-width": `${width}px`, "max-height": `${Math.max(height, frame.height - box.height + height)}px`, "box-sizing": "content-box"})
