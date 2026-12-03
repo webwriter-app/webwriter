@@ -1804,7 +1804,7 @@ export class MediaFeature extends EditorFeature {
     },
   }
 
-  mediaDropTarget(event: DragEvent) {
+  mediaDropTarget(event: DragEvent, authoredHit?: Element | null) {
     if(this.editor.isEditingLocked || isWidgetShadowInteraction(event, this.editor.schema)) return null
     const path = event.composedPath()
     let target = this.mediaPlaceholder && path.includes(this.mediaPlaceholder.element) ? this.mediaPlaceholder.target : null
@@ -1814,7 +1814,7 @@ export class MediaFeature extends EditorFeature {
     for(const [image, placeholder] of this.graphicImagePlaceholders) {
       if(path.includes(placeholder)) target = image
     }
-    if(!target && event.target instanceof Node) target = mediaContainerForNode(event.target)
+    if(!target) target = mediaContainerForNode(authoredHit ?? (event.target instanceof Node ? event.target : null))
     return target && document.body.contains(target) && !sourceEditingBlocked(target, this.editor.schema) ? target : null
   }
 

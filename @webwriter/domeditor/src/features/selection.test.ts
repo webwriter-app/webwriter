@@ -1725,6 +1725,23 @@ describe("captioned element gap selection", () => {
 
 describe.each(["canvas", "slides"] as const)("transformed hover outlines in %s", mode => {
   afterEach(() => { document.body.className = ""; vi.restoreAllMocks() })
+  it("uses the nested image's rotated box while its Details item owns the controls", () => {
+    document.body.innerHTML = '<details open><summary>Heading</summary><picture><img></picture></details>'
+    expect(editor.setDocumentLayout(mode, "document")).toBe(true)
+    const details = document.querySelector("details")!, picture = details.querySelector("picture")!
+    details.style.cssText += ";width:200px;height:160px;rotate:90deg"
+    picture.style.cssText = "width:180px;height:100px"
+    vi.spyOn(details, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 100, 160, 200))
+    vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(new DOMRect(90, 110, 100, 180))
+    feature.captureElement(picture)
+    expect(editor.features.transformation.target).toBe(details)
+    const caret = feature.selectionCaret!
+    expect(caret.style.width).toBe("180px")
+    expect(caret.style.height).toBe("100px")
+    const {a, b} = new DOMMatrix(caret.style.transform)
+    expect(Math.atan2(b, a)).toBeCloseTo(Math.PI / 2)
+  })
+
   it.each(["pointer", "breadcrumb", "style"] as const)("tracks rotated widgets through %s hover and clears geometry", async source => {
     const widget = el("demo-widget", "Content") as HTMLElement
     expect(editor.setDocumentLayout(mode, "document")).toBe(true)

@@ -80,7 +80,7 @@ import {checkShapeRibbonGalleries} from "./shape-gallery"
 import {checkFileActions} from "./file-actions"
 import {checkPreviewEditing} from "./preview-editing"
 import {checkGraphicDragPreviewRotation} from "./graphic-drag-preview-rotation"
-import {checkRibbonSnippetDrop} from "./ribbon-snippet-drop"
+import {checkRibbonSnippetDrop, checkRotatedRibbonImageDrop} from "./ribbon-snippet-drop"
 import {checkResizeAlignment} from "./resize-alignment"
 import {checkNativeFloatDrag} from "./native-float-drag"
 import {checkNativeWidgetFloats} from "./native-widget-floats"
@@ -9889,6 +9889,7 @@ await check("relayed ribbon elements drop onto the selected element beneath edit
 })
 
 await check("ribbon snippets drop at the caret and center in freeform layouts", () => checkRibbonSnippetDrop(nativeRootEditor, assert, layoutFrame))
+await check("ribbon images drop and select within rotated Canvas disclosures", () => checkRotatedRibbonImageDrop(nativeRootEditor, assert, layoutFrame))
 
 await check("typing after moving a text box preserves its text and position", async () => {
   const frame = document.createElement("iframe")

@@ -7607,6 +7607,34 @@ describe("unified content transfer", () => {
     expect(hasPresentationState(document.body, "drop-selection-active")).toBe(false)
   })
 
+  it("uses the rotated disclosure's painted box and local gap for ribbon dragover", () => {
+    document.body.innerHTML = '<details open style="width:200px;height:120px;rotate:90deg">'
+      + '<summary>Title</summary><p style="width:200px;height:20px">Before</p><p style="width:200px;height:20px">After</p></details>'
+    const details = document.querySelector("details")!, [before, after] = details.querySelectorAll("p")
+    document.body.className = "ww-canvas"
+    const rects = [
+      vi.spyOn(details, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 100, 120, 200)),
+      vi.spyOn(details.querySelector("summary")!, "getBoundingClientRect").mockReturnValue(new DOMRect(177, 100, 20, 200)),
+      vi.spyOn(before, "getBoundingClientRect").mockReturnValue(new DOMRect(157, 100, 20, 200)),
+      vi.spyOn(after, "getBoundingClientRect").mockReturnValue(new DOMRect(117, 100, 20, 200)),
+    ]
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(details)
+    const data = ribbonData("picture")
+    try {
+      document.body.dispatchEvent(transferEvent("dragover", data, {clientX: 147, clientY: 165}))
+      const marker = editor.appendix.querySelector<HTMLElement>('[part~="drop-range-gap"]')!
+      expect(marker.style.left).toBe("147px")
+      expect(marker.style.top).toBe("100px")
+      expect(marker.style.getPropertyValue("--drop-range-transform")).toContain("translateY(-50%)")
+
+      hit.mockReturnValue(document.body)
+      vi.spyOn($, "pointFromCoords").mockReturnValue({node: before.firstChild!, offset: 1})
+      document.body.dispatchEvent(transferEvent("dragover", data, {clientX: 147, clientY: 165}))
+      expect(marker.isConnected).toBe(false)
+    }
+    finally { hit.mockRestore(); rects.forEach(rect => rect.mockRestore()) }
+  })
+
   it.each(["document", "canvas", "slides"] as const)("captures ribbon drops on editor overlays in %s", mode => {
     document.body.className = ""
     if(mode !== "document") expect(editor.setDocumentLayout(mode, "document")).toBe(true)

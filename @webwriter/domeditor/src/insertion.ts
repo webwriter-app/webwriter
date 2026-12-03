@@ -128,6 +128,8 @@ export const isRibbonInsertionDragAction = (action: string) => ribbonInsertionAc
 export function startRibbonInsertionDrag(event: DragEvent, action: string, icon: Element | null, html?: string) {
   if(!event.dataTransfer || !isRibbonInsertionDragAction(action)) return
   event.dataTransfer.setData(ribbonInsertionDragType, action)
+  // The tag in the MIME type remains visible during protected dragover.
+  if(action.startsWith("element:")) event.dataTransfer.setData(`${elementDragType}-${action.slice("element:".length)}`, "")
   if(html) event.dataTransfer.setData("text/html", html)
   event.dataTransfer.effectAllowed = "copy"
   if(icon instanceof HTMLElement || icon instanceof SVGElement) event.dataTransfer.setDragImage?.(icon, 12, 12)

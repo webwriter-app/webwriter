@@ -254,7 +254,7 @@ export class ManipulationFeature extends EditorFeature {
       return
     }
     if(!this.editor.features.transformation.boxTransformed(element) && !this.hasActiveNodeDragAnimation(element)) {
-      for(const property of ["left", "top", "width", "height"]) surface.style.removeProperty(property)
+      for(const property of ["left", "top", "width", "height", "transform", "transform-origin"]) surface.style.removeProperty(property)
       this.anchors.bind(surface, element)
       return
     }
@@ -271,11 +271,7 @@ export class ManipulationFeature extends EditorFeature {
         else this.endNodeDrag()
         return
       }
-      const rect = element.getBoundingClientRect()
-      Object.assign(surface.style, {
-        left: `${fixedClientX(rect.left)}px`, top: `${rect.top}px`,
-        width: `${rect.width}px`, height: `${rect.height}px`,
-      })
+      this.positionBoxOverlay(surface, element)
       if(this.hasActiveNodeDragAnimation(element)) this.scheduleNodeDragPosition()
     })
   }
@@ -460,6 +456,12 @@ export class ManipulationFeature extends EditorFeature {
     if((ribbonTag || ribbonInsertion || graphicShape) && (this.editor.features.canvas.active || this.editor.features.slides.active)) {
       event.preventDefault()
       const target = this.ribbonDropTarget(event)
+      const media = target && ribbonTag && isMediaType(ribbonTag) && this.mediaReplacementTarget(event, this.ribbonElement(ribbonTag))
+      if(media) {
+        this.showMediaDropPreview(media)
+        event.dataTransfer!.dropEffect = "copy"
+        return
+      }
       const range = target && this.nestedRibbonDropRange(event, target)
       const allowed = range ? this.editor.allows("insert", getContainer(range.startContainer)) : Boolean(target)
       event.dataTransfer!.dropEffect = allowed ? "copy" : "none"
@@ -483,15 +485,7 @@ export class ManipulationFeature extends EditorFeature {
     }
     const media = source && this.mediaReplacementTarget(event, source, boardTarget)
     if(media) {
-      this.clearFloatDropPreview("transfer")
-      const rect = media.getBoundingClientRect(), overlay = this.dropRangeCaret ?? document.createElement("div")
-      overlay.setAttribute("part", "float-drop-preview media-drop-preview")
-      overlay.setAttribute("aria-hidden", "true")
-      Object.assign(overlay.style, {left: `${fixedClientX(rect.left)}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`})
-      if(!this.dropRangeCaret) this.editor.addAppendix(overlay)
-      this.dropRangeCaret = overlay
-      setPresentationState(document.body, "drop-selection-active")
-      this.markDropCaretHosts()
+      this.showMediaDropPreview(media)
       event.dataTransfer!.dropEffect = this.nodeDrag && !event.ctrlKey && !event.altKey ? "move" : "copy"
       return
     }
@@ -518,6 +512,30 @@ export class ManipulationFeature extends EditorFeature {
     event.dataTransfer!.dropEffect = this.nodeDrag && !event.ctrlKey && !event.altKey ? "move" : "copy"
   }
 
+  private positionBoxOverlay(overlay: HTMLElement, target: Element) {
+    const box = this.editor.features.transformation.orientedBox(target)
+    if(box) {
+      Object.assign(overlay.style, {...box.styles, left: `${fixedClientX(parseFloat(box.styles.left))}px`, transformOrigin: "center"})
+      return
+    }
+    const {left, top, width, height} = target.getBoundingClientRect()
+    Object.assign(overlay.style, {left: `${fixedClientX(left)}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`,
+      transform: "", transformOrigin: ""})
+  }
+
+  private showMediaDropPreview(media: Element) {
+    this.clearFloatDropPreview("transfer")
+    const overlay = this.dropRangeCaret ?? document.createElement("div")
+    overlay.setAttribute("part", "float-drop-preview media-drop-preview")
+    overlay.setAttribute("aria-hidden", "true")
+    overlay.style.removeProperty("--drop-range-transform")
+    this.positionBoxOverlay(overlay, media)
+    if(!this.dropRangeCaret) this.editor.addAppendix(overlay)
+    this.dropRangeCaret = overlay
+    setPresentationState(document.body, "drop-selection-active")
+    this.markDropCaretHosts()
+  }
+
   private dragLeave(event: DragEvent) {
     if(event.relatedTarget instanceof Node && (getDocumentRoot().contains(event.relatedTarget)
       || this.editor.appendix.contains(event.relatedTarget))) return
@@ -534,7 +552,8 @@ export class ManipulationFeature extends EditorFeature {
     const ignorable = (child: Node) => child.nodeType === Node.COMMENT_NODE || child instanceof Text && !child.data.trim() || isOutOfFlow(child)
     while(before && ignorable(before)) before = before.previousSibling
     while(after && ignorable(after)) after = after.nextSibling
-    const block = (child: Node | null) => isElement(child) && !this.editor.schema.isPhrasing(child) && !isOutOfFlow(child)
+    const block = (child: Node | null) => isElement(child) && !isOutOfFlow(child)
+      && (!this.editor.schema.isPhrasing(child) || child.matches(mediaElementSelector) && getComputedStyle(child).display === "block")
     const adjacent = (block(before) || !before) && (block(after) || !after) ? before ?? after : null
     const gap = isElement(adjacent) ? adjacent : null
     const emptyFlow = !before && !after && isElement(node) && !this.editor.schema.isPhrasing(node)
@@ -543,11 +562,13 @@ export class ManipulationFeature extends EditorFeature {
     const copy = event && "dataTransfer" in event && (event.ctrlKey || event.altKey)
     const projected = !copy && empty && node === empty.parent && node.childNodes[offset] === empty.reference
       && this.emptyFlowReference(targets.source) === empty.reference ? empty : null
-    const rect = projected ? this.emptyFlowPreviewRect(targets!)! : gap ? renderedClientRect(gap) : emptyFlow
+    const isGap = Boolean(projected || gap || emptyFlow)
+    const oriented = !projected ? this.orientedDropRange(range, isGap, before, after, gap) : null
+    const rect = oriented?.rect ?? (projected ? this.emptyFlowPreviewRect(targets!)! : gap ? renderedClientRect(gap) : emptyFlow
       ? new DOMRect(column?.left ?? node.getBoundingClientRect().left,
         node.getBoundingClientRect().top + (parseFloat(getComputedStyle(node).paddingTop) || 0),
-        column ? column.right - column.left : node.getBoundingClientRect().width, 0) : caretRect(node, offset)
-    const top = projected ? rect.top : before instanceof Element && after instanceof Element && gap
+        column ? column.right - column.left : node.getBoundingClientRect().width, 0) : caretRect(node, offset))
+    const top = oriented || projected ? rect.top : before instanceof Element && after instanceof Element && gap
       ? (renderedClientRect(before).bottom + renderedClientRect(after).top) / 2
       : gap && gap === before ? rect.bottom + (parseFloat(getComputedStyle(gap).marginBottom) || 0) : rect.top
     const left = `${fixedClientX(rect.left)}px`
@@ -556,10 +577,56 @@ export class ManipulationFeature extends EditorFeature {
       this.dropRangeCaret.setAttribute("aria-hidden", "true")
       this.editor.addAppendix(this.dropRangeCaret)
     }
-    const isGap = Boolean(projected || gap || emptyFlow)
     const part = isGap ? "selection-caret drop-range-gap" : "selection-caret drop-range-caret"
     if(this.dropRangeCaret.getAttribute("part") !== part) this.dropRangeCaret.setAttribute("part", part)
-    Object.assign(this.dropRangeCaret.style, {left, top: `${top}px`, width: isGap ? `${rect.width}px` : "", height: `${isGap ? 24 : rect.height}px`})
+    Object.assign(this.dropRangeCaret.style, {left, top: `${top}px`, width: isGap ? `${rect.width}px` : "", height: `${isGap ? 24 : rect.height}px`,
+      transform: "", transformOrigin: ""})
+    this.dropRangeCaret.style.setProperty("--drop-range-transform",
+      oriented ? `${oriented.transform}${isGap ? " translateY(-50%)" : ""}` : "")
+  }
+
+  private orientedDropRange(range: Range, isGap: boolean, before: ChildNode | null, after: ChildNode | null, gap: Element | null) {
+    const node = range.startContainer, owner = isElement(node) ? node : node.parentElement
+    if(!owner) return null
+    const transformation = this.editor.features.transformation
+    const matrices = new WeakMap<Element, DOMMatrix>()
+    const box = transformation.orientedBox(owner, matrices)
+    if(!box) return null
+    const style = getComputedStyle(owner)
+    const pixels = (value: string) => parseFloat(value) || 0
+    const contentLeft = pixels(style.borderLeftWidth) + pixels(style.paddingLeft)
+    const contentTop = pixels(style.borderTopWidth) + pixels(style.paddingTop)
+    let left = contentLeft, top = contentTop
+    let width = box.width - contentLeft - pixels(style.borderRightWidth) - pixels(style.paddingRight)
+    let height = 0
+    if(isGap && gap) {
+      const bounds = this.localDropBounds(gap, box.toLocal, matrices)
+      left = bounds.left
+      width = bounds.width
+      const next = gap === before && isElement(after) ? this.localDropBounds(after, box.toLocal, matrices) : null
+      top = next ? (bounds.bottom + next.top) / 2 : gap === before ? bounds.bottom + pixels(getComputedStyle(gap).marginBottom) : bounds.top
+    }
+    else if(!isGap) {
+      const rect = range.getBoundingClientRect()
+      const {c, d} = box.matrix
+      height = Math.abs(c) > Math.abs(d) ? rect.width / Math.abs(c) : rect.height / Math.abs(d)
+      if(height > 0) {
+        const center = box.toLocal.transformPoint({x: rect.left + rect.width / 2, y: rect.top + rect.height / 2})
+        left = center.x
+        top = center.y - height / 2
+      }
+      else height = pixels(style.lineHeight) || pixels(style.fontSize)
+    }
+    const point = box.toClient.transformPoint({x: left, y: top})
+    return {rect: new DOMRect(point.x, point.y, Math.max(0, width), height), transform: box.styles.transform}
+  }
+
+  private localDropBounds(element: Element, toLocal: DOMMatrix, matrices?: WeakMap<Element, DOMMatrix>) {
+    const {corners} = this.editor.features.transformation.boxGeometry(element, false, matrices)
+    const points = corners.map(point => toLocal.transformPoint(point))
+    const x = points.map(point => point.x), y = points.map(point => point.y)
+    const left = Math.min(...x), top = Math.min(...y)
+    return new DOMRect(left, top, Math.max(...x) - left, Math.max(...y) - top)
   }
 
   clearDropRangePreview() {
@@ -1318,11 +1385,10 @@ export class ManipulationFeature extends EditorFeature {
       }
       if(this.editor.features.transformation.boxTransformed(target)) {
         this.anchors.release(overlay)
-        const rect = target.getBoundingClientRect()
-        Object.assign(overlay.style, {left: `${fixedClientX(rect.left)}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`})
+        this.positionBoxOverlay(overlay, target)
       }
       else {
-        for(const property of ["left", "top", "width", "height"]) overlay.style.removeProperty(property)
+        for(const property of ["left", "top", "width", "height", "transform", "transform-origin"]) overlay.style.removeProperty(property)
         this.anchors.bind(overlay, target)
       }
     }
@@ -1799,18 +1865,82 @@ export class ManipulationFeature extends EditorFeature {
   }
 
   private nestedRibbonDropRange(event: DragEvent, root: HTMLElement) {
-    const point = this.dropPoint(event)
-    if(!point || !root.contains(point.node)) return null
-    const scope = this.nestedInsertionScope(point.node)
-    if(!scope) return null
-    if(!(event.target instanceof Node && scope.contains(event.target))) {
-      const {left, right, top, bottom} = renderedClientRect(scope)
-      if(event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) return null
-    }
+    const point = this.editor.hitTestBeneathAppendix(() => {
+      const {clientX: x, clientY: y} = event
+      const hit = this.ribbonHit(x, y)
+      const atomic = atomicEditingContainer(hit ?? null, this.editor.schema)
+      const scope = this.nestedInsertionScope(atomic ? atomic.parentElement : hit ?? null)
+      if(hit && scope && root.contains(scope)) {
+        const matrices = new WeakMap<Element, DOMMatrix>()
+        const box = this.editor.features.transformation.orientedBox(scope, matrices)
+        if(box) return this.orientedRibbonDropPoint(scope, hit, atomic, box.toLocal, {x, y}, matrices)
+      }
+      const editRoot = getDocumentRoot()
+      const point = $.pointFromCoords(x, y, event.target, this.editor.schema, editRoot, editRoot)
+      if(!point || !root.contains(point.node)) return null
+      const destination = this.nestedInsertionScope(point.node)
+      if(!destination) return null
+      // The browser tests the painted shape, including rotation and clipping.
+      // A nearest text caret in a different box is not a nested drop target.
+      if(this.editor.features.transformation.orientedBox(destination)) return null
+      if(event.target instanceof Node && destination.contains(event.target)) return point
+      const {left, right, top, bottom} = renderedClientRect(destination)
+      return x >= left && x < right && y >= top && y < bottom ? point : null
+    })
+    if(!point || !root.contains(point.node) || !this.nestedInsertionScope(point.node)) return null
     const range = document.createRange()
     range.setStart(point.node, point.offset)
     range.collapse(true)
     return range
+  }
+
+  private ribbonHit(x: number, y: number) {
+    const hit = document.elementFromPoint?.(x, y)
+    if(hit !== document.body && hit !== document.documentElement) return hit
+    // A hit on an appendix control can be retargeted to BODY even when
+    // the authored box underneath is still present in the hit stack.
+    return document.elementsFromPoint?.(x, y).find(element => element !== document.body
+      && document.body.contains(element)) ?? hit
+  }
+
+  private orientedRibbonDropPoint(scope: Element, hit: Element, atomic: Element | null, toLocal: DOMMatrix,
+    client: {x: number, y: number}, matrices: WeakMap<Element, DOMMatrix>) {
+    const point = toLocal.transformPoint(client)
+    const boundary = (element: Element, after: boolean) => {
+      const parent = element.parentNode!
+      return {node: parent, offset: Array.from(parent.childNodes).indexOf(element) + Number(after)}
+    }
+    if(atomic && scope.contains(atomic) && atomic !== scope) {
+      const bounds = this.localDropBounds(atomic, toLocal, matrices)
+      const style = getComputedStyle(atomic)
+      const after = style.display.startsWith("inline")
+        ? (point.x >= bounds.left + bounds.width / 2) !== (style.direction === "rtl")
+        : point.y >= bounds.top + bounds.height / 2
+      return boundary(atomic, after)
+    }
+
+    // Inside authored text, let the browser resolve glyph and line positions.
+    // Between rendered blocks, compare their edges in the container's axes.
+    const native = document.caretPositionFromPoint?.(client.x, client.y)
+    const fallback = !native ? document.caretRangeFromPoint?.(client.x, client.y) : null
+    const node = native?.offsetNode ?? fallback?.startContainer
+    const offset = native?.offset ?? fallback?.startOffset
+    const hasTextPoint = node && offset !== undefined && hit.contains(node)
+      && !atomicEditingContainer(node, this.editor.schema)
+    if(hasTextPoint && hit !== scope && (this.isTextBlock(hit) || this.editor.schema.isPhrasing(hit))) return {node, offset}
+    const summary = hit instanceof HTMLDetailsElement ? hit.querySelector(":scope > summary") : null
+    const blocks = Array.from(hit.children)
+      .filter(child => !isOutOfFlow(child) && (!this.editor.schema.isPhrasing(child) || child.matches(mediaElementSelector))
+        && (!(hit instanceof HTMLDetailsElement) || hit.open || child === summary))
+      .map(child => ({child, bounds: this.localDropBounds(child, toLocal, matrices)}))
+      .filter(({bounds}) => bounds.width > 0 && bounds.height > 0)
+    if(summary && !hit.matches("[open]")) return boundary(summary, true)
+    if(hasTextPoint && (node!.parentNode === hit && node instanceof Text
+      || blocks.some(({child, bounds}) => child.contains(node!) && point.y >= bounds.top && point.y <= bounds.bottom))) {
+      return {node, offset}
+    }
+    const next = blocks.find(({child, bounds}) => child !== summary && point.y < bounds.top + bounds.height / 2)
+    return next ? boundary(next.child, false) : {node: hit, offset: hit.childNodes.length}
   }
 
   private placeRibbonElements(elements: Element[], target: HTMLElement, point: {x: number, y: number}) {
@@ -2536,12 +2666,21 @@ export class ManipulationFeature extends EditorFeature {
     const content = source.matches(mediaElementSelector) ? source : captionedFigureContent(source)
     if(!content?.matches(mediaElementSelector) || source.hasAttribute("is")
       || source.isConnected && (!getDocumentRoot().contains(source) || atomicEditingContainer(source.parentElement, this.editor.schema))) return null
-    let target = this.editor.features.media.mediaDropTarget(event as DragEvent)
+    const media = this.editor.features.media
+    let target = media.mediaDropTarget(event as DragEvent)
+    if(!target && this.ribbonSurfaceDrag(event as DragEvent)) {
+      const hit = this.editor.hitTestBeneathAppendix(() => this.ribbonHit(event.clientX, event.clientY))
+      target = media.mediaDropTarget(event as DragEvent, hit)
+    }
     if(!target?.matches(mediaElementSelector) || !getDocumentRoot().contains(target) || target.hasAttribute("is")) return null
-    const rect = target.getBoundingClientRect(), edge = Math.min(12, rect.height / 4)
+    const box = this.editor.features.transformation.orientedBox(target)
+    const rect = target.getBoundingClientRect()
+    const {width, height} = box ?? rect
+    const point = box ? box.toLocal.transformPoint({x: event.clientX, y: event.clientY})
+      : {x: event.clientX - rect.left, y: event.clientY - rect.top}
+    const edge = Math.min(12, height / 4)
     // Keep the existing before/after gap targets at the media's block edges.
-    if(rect.width > 0 && rect.height > 0 && (event.clientX < rect.left || event.clientX >= rect.right
-      || event.clientY < rect.top + edge || event.clientY >= rect.bottom - edge)) return null
+    if(width > 0 && height > 0 && (point.x < 0 || point.x >= width || point.y < edge || point.y >= height - edge)) return null
     if(source !== content) {
       const figure = target.closest("figure")
       if(figure && captionedFigureContent(figure) === target) target = figure

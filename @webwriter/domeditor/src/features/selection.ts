@@ -2857,10 +2857,11 @@ export class SelectionFeature extends EditorFeature {
     const captured = this.captureSelectedElement
     const owner = captured ?? this.selectedSectionElement ?? this.editor.features.transformation.stableSingleTransformTarget() ?? $.selectedElement
     const outlineOwner = captured ? figureSelectionTarget(captured) : owner
-    if(owner !== element && outlineOwner !== element || !element.isConnected || !caret
+    if(!outlineOwner?.isConnected || !element.isConnected || !caret
+      || owner !== element && outlineOwner !== element && this.#layoutSelectionItem(outlineOwner, outlineOwner) !== element
       || !caret.matches('[part~="selection-caret-node"]') && !caret.matches('[part~="selection-caret-capture"]')) return
     this.#releaseTransformCaretAnchor(caret)
-    if(outlineOwner !== element && outlineOwner instanceof HTMLElement) {
+    if(outlineOwner !== element) {
       const box = this.editor.features.transformation.boxGeometry(outlineOwner)
       geometry = {...box.styles, left: `${fixedClientX(parseFloat(box.styles.left))}px`}
       floats = this.floatExclusions(outlineOwner, box.rect, geometry)
@@ -2904,13 +2905,13 @@ export class SelectionFeature extends EditorFeature {
     if(!caret) { this.clearTransformCaret(); return }
     const captured = this.captureSelectedElement
     const owner = captured ?? this.selectedSectionElement ?? $.selectedElement
-    const target = captured ? figureSelectionTarget(captured) : element
-    if(!target.isConnected || owner !== element && target !== element
+    const target = captured ? figureSelectionTarget(captured) : owner ?? element
+    if(!target.isConnected || owner !== element && target !== element && this.#layoutSelectionItem(target, target) !== element
       || !caret.matches('[part~="selection-caret-node"]') && !caret.matches('[part~="selection-caret-capture"]')) {
       this.clearTransformCaret()
       return
     }
-    if(getComputedStyle(target).display === "contents" && target instanceof HTMLElement) {
+    if(getComputedStyle(target).display === "contents" || this.editor.features.transformation.boxTransformed(target)) {
       const {styles} = this.editor.features.transformation.boxGeometry(target)
       this.positionTransformCaret(element, {...styles, left: `${fixedClientX(parseFloat(styles.left))}px`}, [])
       return
@@ -3043,21 +3044,18 @@ export class SelectionFeature extends EditorFeature {
    * local axes when a gap lies inside a rotated or skewed container. */
   transformedGapCaretPosition(element: Element, placement: "before" | "after", margin = 0) {
     const parent = this.#gapCaretParent(element)
-    if(!(parent instanceof HTMLElement)
-      || !(element instanceof HTMLElement || element instanceof SVGSVGElement || element instanceof MathMLElement)) return null
+    if(!(parent instanceof HTMLElement)) return null
     const transformation = this.editor.features.transformation
     const matrices = new WeakMap<Element, DOMMatrix>()
-    const {matrix, styles, corners: [origin]} = transformation.boxGeometry(parent, false, matrices)
-    if(!matrix.is2D || Math.abs(matrix.a * matrix.d - matrix.b * matrix.c) < 1e-8
-      || matrix.b === 0 && matrix.c === 0 && matrix.a > 0 && matrix.d > 0) return null
-    const inverse = matrix.inverse()
+    const box = transformation.orientedBox(parent, matrices)
+    if(!box) return null
     const {corners} = transformation.boxGeometry(element, false, matrices)
-    const edges = corners.map(point => inverse.transformPoint({x: point.x - origin.x, y: point.y - origin.y}).y)
+    const edges = corners.map(point => box.toLocal.transformPoint(point).y)
     const style = getComputedStyle(parent)
     const left = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0)
     const top = placement === "before" ? Math.min(...edges) : Math.max(...edges) + margin
-    const point = matrix.transformPoint({x: left, y: top})
-    return {x: origin.x + point.x, y: origin.y + point.y, transform: styles.transform}
+    const {x, y} = box.toClient.transformPoint({x: left, y: top})
+    return {x, y, transform: box.styles.transform}
   }
 
   gapCaretInlinePosition(element: Element) {

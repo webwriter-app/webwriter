@@ -877,7 +877,7 @@ export class TransformationFeature extends EditorFeature {
     return [values[0], values[1] ?? values[0]]
   }
 
-  #size(element: TransformElement, matrices?: WeakMap<Element, DOMMatrix>, rect?: DOMRect) {
+  #size(element: Element, matrices?: WeakMap<Element, DOMMatrix>, rect?: DOMRect) {
     const style = getComputedStyle(element)
     const extra = (properties: string[]) => properties.reduce((sum, property) => sum + (parseFloat(style.getPropertyValue(property)) || 0), 0)
     const paddingWidth = style.boxSizing === "border-box" ? 0 : extra(["padding-left", "padding-right", "border-left-width", "border-right-width"])
@@ -913,7 +913,7 @@ export class TransformationFeature extends EditorFeature {
 
   /** Border-box geometry shared by transform, selection and hover overlays.
    * Matrices may be shared only within one synchronous batch of layout reads. */
-  boxGeometry(element: TransformElement, cropped = true, matrices = new WeakMap<Element, DOMMatrix>(), measuredRect?: DOMRect): BoxGeometry {
+  boxGeometry(element: Element, cropped = true, matrices = new WeakMap<Element, DOMMatrix>(), measuredRect?: DOMRect): BoxGeometry {
     if(this.#gesture?.mode === "rotate" && this.#gesture.target === element && this.editor.features.layout.hasFigureFlow(element)) {
       const content = captionedFigureContent(element)
       if(content && this.#canTransform(content)) return this.boxGeometry(content, cropped, matrices)
@@ -972,6 +972,17 @@ export class TransformationFeature extends EditorFeature {
       transform: `matrix(${matrix.a}, ${matrix.b}, ${matrix.c}, ${matrix.d}, 0, 0)`,
     }
     return {rect, width, height, matrix, styles, corners}
+  }
+
+  /** Map the axes of a rotated border box to and from viewport coordinates. */
+  orientedBox(element: Element, matrices = new WeakMap<Element, DOMMatrix>()) {
+    const {a, b, c, d, is2D} = this.#matrix(element, matrices)
+    if(!is2D || Math.abs(a * d - b * c) < 1e-8 || b === 0 && c === 0 && a > 0 && d > 0) return null
+    if(getComputedStyle(element).display === "contents") return null
+    const box = this.boxGeometry(element, false, matrices)
+    const [origin] = box.corners
+    const toClient = new DOMMatrix([a, b, c, d, origin.x, origin.y])
+    return {...box, toClient, toLocal: toClient.inverse()}
   }
 
   updateInfo(measuredRect?: DOMRect) {

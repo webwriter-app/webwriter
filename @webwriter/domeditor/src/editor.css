@@ -1880,6 +1880,8 @@ body::part(drop-range-caret) {
   position-anchor: auto;
   width: 2px;
   background: var(--sl-color-primary-400, #0078d7);
+  transform: var(--drop-range-transform, none);
+  transform-origin: 0 0;
 }
 
 body::part(drop-range-gap) {
@@ -1891,7 +1893,8 @@ body::part(drop-range-gap) {
   border: 1px dashed currentColor;
   border-radius: 4px;
   background: color-mix(in srgb, currentColor 12%, transparent);
-  transform: translateY(-50%);
+  transform: var(--drop-range-transform, translateY(-50%));
+  transform-origin: 0 0;
   pointer-events: none;
 }
 
