@@ -48,6 +48,32 @@ describe("authored element identities", () => {
     expect(template.content.querySelector("use")?.getAttribute("href")).toBe(`#${copiedShape.id}`)
   })
 
+  it("can rebase every authored ID and encoded local links in a copied root", () => {
+    document.body.innerHTML = '<article id="slide"><div id="ordinary"></div><svg><defs><clipPath id="crop"></clipPath></defs></svg></article><aside id="some id"></aside>'
+    const copy = document.querySelector("article")!.cloneNode(true) as HTMLElement
+    const link = document.createElement("a")
+    link.href = "#ordinary"
+    copy.append(link)
+    const encodedLink = document.createElement("a")
+    encodedLink.setAttribute("href", "#some%20id")
+    copy.append(encodedLink)
+    const target = document.createElement("div")
+    target.id = "some id"
+    copy.append(target)
+    const external = document.createElement("a")
+    external.setAttribute("href", "/other#ordinary")
+    copy.append(external)
+
+    remapPastedAuthoredIds(copy, document, undefined, undefined, {allAuthoredIds: true})
+
+    expect(copy.id).not.toBe("slide")
+    expect(copy.querySelector("div")!.id).not.toBe("ordinary")
+    expect(copy.querySelector("clipPath")!.id).not.toBe("crop")
+    expect(link.getAttribute("href")).toBe(`#${copy.querySelector("div")!.id}`)
+    expect(encodedLink.getAttribute("href")).toBe(`#${encodeURIComponent(target.id)}`)
+    expect(external.getAttribute("href")).toBe("/other#ordinary")
+  })
+
   it("rebases an inline popup's target and CSS anchor together on repeated copies", () => {
     const id = "popup-00000000-0000-4000-8000-000000000001"
     const html = `<button popovertarget="${id}" aria-controls="${id}" style="color: red; anchor-name: --${id};">Open</button>`

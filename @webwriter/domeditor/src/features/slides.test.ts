@@ -934,7 +934,7 @@ describe("CSS-only Slides layout", () => {
     editor.postSelectionPath()
     expect(postMessage.mock.calls.filter(([message]) => message.type === selectionChangeEvent).at(-1)![0].detail.path).toEqual([
       {path: [], name: "Slides", icon: "Presentation"},
-      {path: [0, 0], name: "Slide 1", icon: "Rectangle"},
+      {path: [0, 0], name: "Slide 1", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 1}},
     ])
   })
 
@@ -1290,6 +1290,108 @@ describe("CSS-only Slides layout", () => {
     expect(slides()).toHaveLength(2)
   })
 
+  it("duplicates the clicked slide with fresh IDs, authored content, and navigation in one undo step", async () => {
+    const [one, two] = seed()
+    one.querySelector("h1")!.id = "original-heading"
+    const authored = document.createElement("p")
+    authored.style.left = "30px"
+    authored.innerHTML = `<!--kept--><a href="#original-heading">Local</a> <a href="#${two.id}">Other slide</a>`
+    authored.classList.add("◆editor-marker")
+    one.insertBefore(authored, one.querySelector("nav"))
+    $.move(two.querySelector("p")!)
+    editor.doc.syncFromDOM()
+    await settle()
+
+    const duplicate = button("duplicate")
+    expect(duplicate.getAttribute("aria-label")).toBe("Duplicate slide 1")
+    duplicate.click()
+
+    const [first, copy, last] = slides()
+    const copyHeading = copy.querySelector("h1")!, [local, external] = copy.querySelectorAll<HTMLAnchorElement>("p a")
+    expect(first).toBe(one)
+    expect(last).toBe(two)
+    expect(copy.id).not.toBe(one.id)
+    expect(copy.id).toMatch(/^slide-[0-9a-f-]{36}$/i)
+    expect(copyHeading.id).not.toBe("original-heading")
+    expect(local.hash).toBe(`#${copyHeading.id}`)
+    expect(external.hash).toBe(`#${two.id}`)
+    expect(local.parentElement!.innerHTML).toContain("<!--kept-->")
+    expect(local.parentElement!.style.left).toBe("30px")
+    expect(local.parentElement!.classList.contains("◆editor-marker")).toBe(false)
+    expect(copy.contains(document.getSelection()?.anchorNode ?? null)).toBe(true)
+    expect(links().map(link => link.hash)).toEqual([`#${one.id}`, `#${copy.id}`, `#${two.id}`])
+    expect(copy.querySelector("a.ww-slide-previous")?.getAttribute("href")).toBe(`#${one.id}`)
+    expect(copy.querySelector("a.ww-slide-next")?.getAttribute("href")).toBe(`#${two.id}`)
+    const html = editor.toHTML(true)
+    expect(html).not.toContain('name="duplicate"')
+    expect(html).not.toContain("slide-reorderable")
+    expect(html).not.toContain("slide-drop-marker")
+
+    editor.doc.undo(); await settle()
+    expect(slides().map(slide => slide.id)).toEqual([one.id, two.id])
+    expect(links().map(link => link.hash)).toEqual([`#${one.id}`, `#${two.id}`])
+    editor.doc.redo(); await settle()
+    expect(slides().map(slide => slide.id)).toEqual([one.id, copy.id, two.id])
+  })
+
+  it("rejects a stale duplicate button when the source slide was replaced", async () => {
+    const [one] = seed(); await settle()
+    const duplicate = button("duplicate")
+    one.replaceWith(one.cloneNode(true)); duplicate.click()
+    expect(slides()).toHaveLength(2)
+  })
+
+  it.each(["drop", "Escape", "pointercancel", "outside", "replaced"] as const)("reorders slide tabs on drop and cleans up on %s", async end => {
+    const [one, two] = seed()
+    expect(editor.features.slides.actions.addSlide({type: "addSlide"})).toBe(true)
+    const original = slides(), third = original[1]
+    expect(original).toEqual([one, third, two])
+    editor.doc.syncFromDOM()
+    await settle()
+    const tabs = links(), nav = tabs[0].parentElement!
+    const comment = document.createComment("trailing authored comment")
+    two.after(comment)
+    editor.doc.syncFromDOM()
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 100, 34))
+    for(const [index, tab] of tabs.entries()) {
+      vi.spyOn(tab, "getBoundingClientRect").mockReturnValue(new DOMRect(14 + index * 30, 2, 28, 28))
+    }
+    const pointer = (type: string, target: EventTarget, clientX: number, clientY = 16) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, isPrimary: true, pointerId: 7, button: 0, clientX, clientY,
+    }))
+    pointer("pointerdown", tabs[0], 24)
+    pointer("pointermove", tabs[2], 103)
+    await settle()
+    const preview = editor.appendix.querySelector<HTMLElement>('[part="slide-drag-preview"]')!
+    expect(preview.hidden).toBe(false)
+    expect(preview.textContent).toBe(tabs[0].textContent)
+    expect(preview.children).toHaveLength(0)
+    expect(editor.appendix.contains(preview)).toBe(true)
+    expect(document.body.querySelector('[part="slide-drag-preview"]')).toBeNull()
+    expect(preview.style.translate).toBe("93px 2px")
+    const marker = editor.appendix.querySelector<HTMLElement>('[part="slide-drop-marker"]')!
+    expect(marker.hidden).toBe(false)
+    expect(slides()).toEqual(original)
+    expect(hasPresentationState(tabs[0], "slide-tab-dragging")).toBe(true)
+
+    if(end === "Escape") document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+    if(end === "pointercancel") pointer("pointercancel", document.body, 103)
+    const replacement = one.cloneNode(true) as HTMLElement
+    if(end === "replaced") one.replaceWith(replacement)
+    pointer("pointerup", tabs[2], 103, end === "outside" ? 100 : 16)
+    expect(marker.hidden).toBe(true)
+    expect(editor.appendix.querySelector('[part="slide-drag-preview"]')).toBeNull()
+    expect(hasPresentationState(tabs[0], "slide-tab-dragging")).toBe(false)
+    if(end === "drop") {
+      expect(slides()).toEqual([third, two, one])
+      expect(one.nextSibling).toBe(comment)
+      expect(links().map(link => link.hash)).toEqual([`#${third.id}`, `#${two.id}`, `#${one.id}`])
+      editor.doc.undo(); await settle()
+      expect(slides().map(slide => slide.id)).toEqual(original.map(slide => slide.id))
+    }
+    else expect(slides()).toEqual([end === "replaced" ? replacement : one, third, two])
+  })
+
   it("preserves boundaries for Enter, edge deletion and cross-slide edits", async () => {
     const [one, two] = seed(), text = one.querySelector("p")!.firstChild!
     $.move(text, 2); editor.features.manipulation.insert(undefined, 5)
@@ -1326,18 +1428,24 @@ describe("CSS-only Slides layout", () => {
     expect(links()).toHaveLength(2)
   })
 
-  it("enhances navigation with appendix-only add and remove affordances and cleans up", async () => {
+  it("enhances navigation with appendix-only controls and cleans up", async () => {
     seed(); await settle()
     const nav = document.querySelector("nav.ww-slides-navigation")!
     const actions = editor.appendix.querySelector("[part=slide-navigation-actions]")!
     expect(editor.appendix.querySelector("[part=slide-editing-controls]")).toBeNull()
-    expect(Array.from(actions.querySelectorAll("button"), button => button.getAttribute("aria-label"))).toEqual(["Scroll slide tabs backward", "Scroll slide tabs forward", "Add slide", "Remove slide 1", "Remove slide 2"])
+    expect(Array.from(actions.querySelectorAll("button"), button => button.getAttribute("aria-label"))).toEqual([
+      "Scroll slide tabs backward", "Scroll slide tabs forward", "Add slide",
+      "Remove slide 1", "Duplicate slide 1", "Remove slide 2", "Duplicate slide 2",
+    ])
     expect(document.body.querySelector("[part=slide-navigation-actions]")).toBeNull()
     expect(hasPresentationState(nav, "slide-navigation-editing")).toBe(true)
+    const [first] = links()
+    expect(hasPresentationState(first, "slide-reorderable")).toBe(true)
     button("add").click(); expect(slides()).toHaveLength(3)
     button("remove").click(); expect(slides()).toHaveLength(2)
     expect(convert("document")).toBe(true)
     expect(hasPresentationState(nav, "slide-navigation-editing")).toBe(false)
+    expect(hasPresentationState(first, "slide-reorderable")).toBe(false)
     expect((actions as HTMLElement).hidden).toBe(true)
     expect(convert("slides")).toBe(true)
     editor.features.slides.disable()

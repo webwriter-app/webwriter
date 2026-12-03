@@ -16,6 +16,17 @@ body.ww-slides > nav.ww-slides-navigation > a:state(ww-slide-current) {
   background: #dbeafe;
 }
 
+@media screen {
+  body.ww-slides > nav.ww-slides-navigation > a:state(ww-slide-reorderable) {
+    cursor: grab;
+    touch-action: pan-y;
+  }
+  body.ww-slides > nav.ww-slides-navigation > a:state(ww-slide-tab-dragging) {
+    cursor: grabbing;
+    opacity: .6;
+  }
+}
+
 html {
   color-scheme: only light;
   overflow-y: scroll;

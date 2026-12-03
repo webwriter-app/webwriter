@@ -39,7 +39,8 @@ export const portableControlCopy = {
   ],
   slides: [
     "Slide actions", "Slide zoom", "Scroll slide tabs backward", "Scroll slide tabs forward", "Add slide",
-    "Remove slide {number}", "Zoom out", "Zoom in", "Zoom presets", "Reset zoom to 100%", "Fit slide",
+    "Remove slide {number}", "Duplicate slide {number}", "Slide moved to position {number}",
+    "Zoom out", "Zoom in", "Zoom presets", "Reset zoom to 100%", "Fit slide",
   ],
   board: ["Board actions", "Add card to column {number}", "+ Add card", "Add column", "+ Add column"],
   document: [],

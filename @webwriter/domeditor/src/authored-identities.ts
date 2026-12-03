@@ -88,7 +88,7 @@ function needsAuthoredId(element: Element) {
 /** Rebase IDs that collide with the destination before the incoming nodes and
  * their references lose their shared fragment boundary. */
 export function remapPastedAuthoredIds(fragment: DocumentFragment | Element, destination: Document, replacing?: Element,
-  isWidget?: (element: Element) => boolean) {
+  isWidget?: (element: Element) => boolean, options: {allAuthoredIds?: boolean, rootIdPrefix?: string} = {}) {
   const elements = Array.from(fragment.querySelectorAll("[id]"))
   if((fragment as Node).nodeType === 1 && (fragment as Element).id) elements.unshift(fragment as Element)
   if(!elements.length) return
@@ -116,10 +116,11 @@ export function remapPastedAuthoredIds(fragment: DocumentFragment | Element, des
     if(!existing || counts.get(id) !== 1 || replacing?.contains(existing) || inWidget(element)) continue
     const signalSource = isWidget?.(element) && (effectSources.has(id)
       || existing.localName === element.localName && widgetSignals(existing).size > 0)
-    if(!needsAuthoredId(element) && !signalSource) continue
+    if(!options.allAuthoredIds && !needsAuthoredId(element) && !signalSource) continue
     const builtInPopup = element.hasAttribute("popover") && builtInPopupId.test(id)
+    const prefix = builtInPopup ? "popup" : element === fragment ? options.rootIdPrefix ?? "ww" : "ww"
     let replacement: string
-    do { replacement = `${builtInPopup ? "popup" : "ww"}-${crypto.randomUUID()}` }
+    do { replacement = `${prefix}-${crypto.randomUUID()}` }
     while(destination.getElementById(replacement) || counts.has(replacement))
     if(builtInPopup) {
       referenceElements ??= elementsIn(fragment).filter(element => !inWidget(element))

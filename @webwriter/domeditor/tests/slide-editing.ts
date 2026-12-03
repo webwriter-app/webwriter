@@ -161,6 +161,19 @@ export async function checkSlideEditing(host?: DOMEditor) {
     assert(Math.abs(viewport.scrollLeft - scrollLeft) < 1, "typing near the edge changed slides")
     doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(sheet => sheet !== style)
     await navigate(0, slide)
+    const duplicate = editor.appendix.querySelector<HTMLButtonElement>('[name="duplicate"].shown')!
+    const remove = editor.appendix.querySelector<HTMLButtonElement>('[name="remove"].shown')!
+    const linkRect = navigation[0].getBoundingClientRect(), duplicateRect = duplicate.getBoundingClientRect()
+    const removeRect = remove.getBoundingClientRect()
+    assert(!duplicate.hidden && duplicateRect.width > 0 && duplicateRect.width === removeRect.width
+      && duplicateRect.height === removeRect.height, "duplicate and remove overlays have different sizes")
+    assert(Math.abs(duplicateRect.x + duplicateRect.width / 2 - (linkRect.right - 4)) < 2
+      && Math.abs(duplicateRect.y + duplicateRect.height / 2 - (linkRect.bottom - 4)) < 2, "duplicate overlay is not in the bottom-right corner")
+    duplicate.click()
+    await settle()
+    const copy = slide.nextElementSibling!
+    assert(copy.id !== slide.id && copy.querySelector("h1")?.textContent === slide.querySelector("h1")?.textContent
+      && editor.features.slides.current() === copy, "duplicate overlay did not insert and open the copy")
     assert(!editor.toHTML(true).includes("◆"), "slide editing serialized editor markers")
   }
   finally { view.editor?.destroy(); frame.remove() }
