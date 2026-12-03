@@ -792,6 +792,7 @@ it("offers fixed border colors, Automatic, and the custom picker", async () => {
   const editor = await mount([], state(), "compact")
   const root = editor.shadowRoot!
   const picker = root.querySelector<HTMLDetailsElement>(".border-color-picker")!
+  const trigger = picker.querySelector<HTMLElement>(".palette-trigger")!
   const changes: ElementStyleChangeDetail[] = []
   editor.addEventListener("element-style-change", event => changes.push((event as CustomEvent<ElementStyleChangeDetail>).detail))
   expect(picker.querySelectorAll(".color-swatch")).toHaveLength(70)
@@ -823,8 +824,11 @@ it("offers fixed border colors, Automatic, and the custom picker", async () => {
   document.body.dispatchEvent(new Event("pointerdown", {bubbles: true}))
   expect(picker.open).toBe(false)
   picker.open = true
-  picker.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+  const escape = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})
+  picker.dispatchEvent(escape)
   expect(picker.open).toBe(false)
+  expect(escape.defaultPrevented).toBe(true)
+  expect(root.activeElement).toBe(trigger)
 })
 
 

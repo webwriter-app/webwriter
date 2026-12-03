@@ -117,7 +117,6 @@ export class RibbonCombobox extends LitElement {
 
     .listbox {
       box-sizing: border-box;
-      display: grid;
       position: fixed;
       z-index: 1000;
       max-height: min(18rem, calc(100vh - 1rem));
@@ -128,6 +127,8 @@ export class RibbonCombobox extends LitElement {
       background: #fff;
       box-shadow: 0 0.45rem 1rem rgb(0 0 0 / 18%);
     }
+
+    .listbox:not([popover]) { display: grid; }
 
     .option {
       box-sizing: border-box;
@@ -196,10 +197,9 @@ export class RibbonCombobox extends LitElement {
 
     ${colorPaletteStyles}
     :host([variant="color"]) .listbox {
-      display: block;
       width: 12rem;
       min-width: 0;
-      right: auto;
+      color: inherit;
       font-size: 0.68rem;
     }
     .palette-action { color: inherit; font: inherit; }
@@ -269,6 +269,7 @@ export class RibbonCombobox extends LitElement {
   }
 
   disconnectedCallback() {
+    this.open = false
     this.anchorPositioner.destroy()
     document.removeEventListener("pointerdown", this.handleDocumentPointerDown)
     document.removeEventListener("keydown", this.handleDocumentKeydown)
@@ -278,7 +279,10 @@ export class RibbonCombobox extends LitElement {
   close() {
     this.open = false
     const listbox = this.renderRoot?.querySelector<HTMLElement>(".listbox")
-    if(listbox) this.anchorPositioner.release(listbox)
+    if(listbox) {
+      if(listbox.hidePopover && listbox.matches(":popover-open")) listbox.hidePopover()
+      this.anchorPositioner.release(listbox)
+    }
     this.renderRoot?.querySelector(".combobox")?.removeAttribute("data-connected")
     this.renderRoot?.querySelector("font-combobox")?.close()
     this.renderRoot?.querySelector("font-size-combobox")?.close()
@@ -301,14 +305,18 @@ export class RibbonCombobox extends LitElement {
 
   private async positionListbox() {
     await this.updateComplete
-    if(!this.open) return
+    if(!this.open || !this.isConnected) return
     const trigger = this.renderRoot.querySelector<HTMLElement>(".combobox")
     const listbox = this.renderRoot.querySelector<HTMLElement>(".listbox")
-    if(trigger && listbox) {
+    if(!trigger || !listbox) return
+    const nativePopover = listbox.hasAttribute("popover") && typeof listbox.showPopover === "function"
+    // Keep the browser's centered placement when it can't anchor the popover.
+    if(!nativePopover || CSS.supports("position-area: bottom")) {
       this.anchorPositioner.bind(listbox, trigger,
         `${popupAnchorCSS()} min-width:min(max(anchor-size(width), 144px), calc(100vw - 16px));`)
       this.anchorPositioner.refresh()
     }
+    if(nativePopover) listbox.showPopover()
   }
 
   private selectedValues() {
@@ -473,6 +481,7 @@ export class RibbonCombobox extends LitElement {
         <div
           id=${listboxId}
           class=${this.variant === "color" ? "listbox border-color-palette" : "listbox"}
+          popover=${this.variant === "color" ? "manual" : nothing}
           role=${this.variant === "color" ? "dialog" : "listbox"}
           aria-label=${this.label}
           aria-multiselectable=${this.multiple ? "true" : nothing}

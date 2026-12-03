@@ -1691,6 +1691,134 @@ await check("Document toolbox combines metadata and layouts with primary and det
   finally {toolbox.remove()}
 })
 
+await check("Document Link color palette stays above the next sidebar drawer", async () => {
+  const {DomEditorToolbox} = await import("../src/components/toolbox")
+  const toolbox = new DomEditorToolbox()
+  toolbox.style.cssText = "position:fixed;inset:0 0 0 auto;width:321px"
+  toolbox.activeTool = "Edit"
+  toolbox.documentSelected = true
+  toolbox.elementStyle = {...toolbox.elementStyle, target: {localName: "body", namespaceURI: "http://www.w3.org/1999/xhtml", documentRoot: true}}
+  fixture.append(toolbox)
+  try {
+    await toolbox.updateComplete
+    const root = toolbox.shadowRoot!
+    const theme = root.querySelector<import("../src/components/document-theme-options").DocumentThemeOptions>("document-theme-options")!
+    await theme.updateComplete
+    const combo = theme.shadowRoot!.querySelector("ribbon-combobox")!
+    await combo.updateComplete
+    await layoutFrame()
+    const trigger = combo.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Link color"]')!
+    trigger.click()
+    await combo.updateComplete
+    await layoutFrame()
+    const palette = combo.shadowRoot!.querySelector<HTMLElement>(".border-color-palette")!
+    assert(palette.matches(":popover-open"), "Link color palette is missing from the top layer")
+    const rect = palette.getBoundingClientRect()
+    assert(rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+      `Link color palette overflows the viewport: ${JSON.stringify(rect.toJSON())}`)
+    const metadata = root.querySelector('ribbon-drawer[data-specialized="document"]')!.getBoundingClientRect()
+    for(const selector of [".color-standard .color-swatch:last-child", ".palette-custom button"]) {
+      const target = palette.querySelector<HTMLButtonElement>(selector)!
+      const box = target.getBoundingClientRect()
+      const x = box.left + box.width / 2, y = box.top + box.height / 2
+      assert(y > metadata.top && y < metadata.bottom, `${selector} does not overlap the next section in the fixture`)
+      assert(root.elementFromPoint(x, y) === theme && target.contains(combo.shadowRoot!.elementFromPoint(x, y)),
+        `${selector} is covered by the Document drawer`)
+    }
+    let change: unknown
+    toolbox.addEventListener("element-style-change", event => { change = (event as CustomEvent).detail })
+    palette.querySelector<HTMLButtonElement>('.color-standard [title="#7030a0"]')!.click()
+    await combo.updateComplete
+    assert(JSON.stringify(change) === JSON.stringify({styles: {"--ww-link-color": {value: "#7030a0", priority: ""}}}),
+      "Link color swatch did not update the document theme")
+    assert(!palette.matches(":popover-open"), "Choosing a color left the palette open")
+  }
+  finally {toolbox.remove()}
+})
+
+await check("Compact sidebar color palettes escape clipping and preserve style changes", async () => {
+  const {DomEditorToolbox} = await import("../src/components/toolbox")
+  const toolbox = new DomEditorToolbox()
+  toolbox.style.cssText = "position:fixed;inset:0 0 auto auto;width:321px;height:250px"
+  toolbox.activeTool = "Edit"
+  toolbox.documentSelected = true
+  const namespaceURI = "http://www.w3.org/1999/xhtml"
+  toolbox.elementStyle = {...toolbox.elementStyle, target: {localName: "body", namespaceURI, documentRoot: true}}
+  fixture.append(toolbox)
+  try {
+    await toolbox.updateComplete
+    const root = toolbox.shadowRoot!
+    const scrollport = root.querySelector<HTMLElement>(".toolbox-pane-content")!
+    const openPalette = async (editor: HTMLElement, label: string) => {
+      const shadow = editor.shadowRoot!
+      const trigger = shadow.querySelector<HTMLButtonElement>(`.palette-trigger[aria-label="${label}"]`)!
+      trigger.click()
+      await layoutFrame()
+      const palette = shadow.querySelector<HTMLElement>(".border-color-palette:popover-open")!
+      assert(palette?.id === trigger.getAttribute("popovertarget"), `${label} did not open its own popover`)
+      const bounds = palette.getBoundingClientRect()
+      assert(bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight,
+        `${label} palette overflows the viewport: ${JSON.stringify(bounds.toJSON())}`)
+      const swatch = palette.querySelector<HTMLButtonElement>('.color-standard [title="#7030a0"]')!
+      const custom = palette.querySelector<HTMLButtonElement>(".palette-custom button")!
+      for(const control of [swatch, custom]) {
+        const box = control.getBoundingClientRect()
+        const x = box.left + box.width / 2, y = box.top + box.height / 2
+        const hit = shadow.elementFromPoint(x, y)
+        assert(control.contains(hit), `${label}: ${control.title || control.textContent} is clipped or covered`)
+      }
+      return {trigger, palette, swatch, custom}
+    }
+    const theme = root.querySelector<import("../src/components/document-theme-options").DocumentThemeOptions>("document-theme-options")!
+    await theme.updateComplete
+    const colors = theme.shadowRoot!.querySelector("element-style-editor")!
+    await colors.updateComplete
+    await layoutFrame()
+    let change: unknown
+    toolbox.addEventListener("element-style-change", event => { change = (event as CustomEvent).detail })
+    for(const [label, property] of [["Text color", "--ww-text-color"], ["Background color", "background-color"]]) {
+      const {trigger, palette, custom, swatch} = await openPalette(colors, label)
+      assert(custom.getBoundingClientRect().top > scrollport.getBoundingClientRect().bottom,
+        `${label} did not exercise the sidebar clipping boundary`)
+      swatch.focus()
+      swatch.click()
+      assert(JSON.stringify(change) === JSON.stringify({styles: {[property]: {value: "#7030a0", priority: ""}}}),
+        `${label} did not set its document theme property`)
+      assert(!palette.matches(":popover-open") && colors.shadowRoot!.activeElement === trigger,
+        `${label} did not dismiss and restore keyboard focus`)
+    }
+
+    toolbox.documentSelected = false
+    toolbox.elementStyle = {...toolbox.elementStyle, target: {localName: "p", namespaceURI}}
+    await toolbox.updateComplete
+    const styleDrawer = root.querySelector<import("../src/components/ribbon-drawer").RibbonDrawer>('ribbon-drawer[label="Style"]')!
+    await styleDrawer.updateComplete
+    styleDrawer.openDrawer(true)
+    const style = styleDrawer.querySelector<import("../src/components/element-style-editor").ElementStyleEditor>('element-style-editor[slot="more"]')!
+    await style.updateComplete
+    await layoutFrame()
+    const borderTrigger = style.shadowRoot!.querySelector<HTMLButtonElement>('.palette-trigger[aria-label="Border color"]')!
+    borderTrigger.scrollIntoView({block: "center"})
+    await layoutFrame()
+    const border = await openPalette(style, "Border color")
+    border.swatch.click()
+    assert(JSON.stringify(change) === JSON.stringify({property: "border-color", mutation: {value: "#7030a0", priority: ""}}),
+      "Border swatch did not set the border color")
+    style.shadowRoot!.querySelector<HTMLButtonElement>('[data-property="border-width"] .directional-label')!.click()
+    await style.updateComplete
+    await layoutFrame()
+    const directional = await openPalette(style, "Left border color")
+    directional.swatch.focus()
+    const escape = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, composed: true, cancelable: true})
+    directional.swatch.dispatchEvent(escape)
+    assert(!directional.palette.matches(":popover-open") && style.shadowRoot!.activeElement === directional.trigger,
+      "Escape did not dismiss the directional palette and return focus")
+    assert(escape.defaultPrevented && style.shadowRoot!.querySelector<HTMLDialogElement>(".directional-dialog")!.open,
+      "Dismissing the palette also dismissed the directional dialog")
+  }
+  finally {toolbox.remove()}
+})
+
 await check("Border controls are narrow and dropdown chevrons overlay field values", async () => {
   const {ElementStyleEditor} = await import("../src/components/element-style-editor")
   const {StyleCombobox} = await import("../src/components/style-combobox")

@@ -239,8 +239,8 @@ export class ElementStyleEditor extends LitElement {
     .directional-part > strong {display: block; text-align: left; margin-bottom: .5rem;}
     .directional-actions {display: flex; justify-content: flex-end; margin-top: 1rem;}
     .directional-actions button {padding: .35rem .75rem; border: 1px solid #c5ccd5; border-radius: 4px; background: #f2f2f2; cursor: pointer;}
-    .directional-part:is([data-direction="left"], [data-direction="bottom"]) .border-color-palette {top: auto; bottom: 100%;}
-    .directional-part:is([data-direction="top"], [data-direction="left"]) .border-color-palette {left: 0; right: auto;}
+    .directional-part:is([data-direction="left"], [data-direction="bottom"]) .border-color-palette:not([popover]) {top: auto; bottom: 100%;}
+    .directional-part:is([data-direction="top"], [data-direction="left"]) .border-color-palette:not([popover]) {left: 0; right: auto;}
     .directional-part .field-label {flex-basis: 4.5rem;}
     @media (max-width: 32rem) {
       .directional-part .compact-row {flex-direction: column; align-items: stretch; gap: .2rem;}
@@ -367,23 +367,44 @@ export class ElementStyleEditor extends LitElement {
     .border-options button { background: white; border: 0; cursor: pointer; }
     .background-control { border: 1px solid #c5ccd5; height: 1.7rem; box-sizing: border-box; }
     .background-control:hover { border-color: #8eb6df; }
-    .background-control summary:hover { background: #eef4fb; }
+    .background-control .palette-trigger:hover { background: #eef4fb; }
     .background-control .border-color-picker { width: 100%; border-left: 0; }
-    .background-control .border-color-picker > summary { width: 100%; }
+    .background-control .palette-trigger { width: 100%; }
     .color-fields > [data-property] { display: flex; flex: 1; min-width: 0; }
     .color-fields > [data-property] + [data-property] { border-left: 1px solid #c5ccd5; }
     .border-color-picker { position: static; border-left: 1px solid #c5ccd5; }
     .border-group .border-color-picker {box-sizing: border-box; width: 1rem;}
-    .border-group .border-color-picker > summary {width: 100%;}
-    .border-color-picker > summary {
+    .border-group .palette-trigger {width: 100%;}
+    .palette-trigger {
       display: grid; place-items: center; box-sizing: border-box;
       width: 1rem; height: 100%; padding: 3px; list-style: none; cursor: pointer;
+      border: 0; background: transparent; color: inherit; font: inherit;
     }
-    .border-color-picker > summary::-webkit-details-marker { display: none; }
+    .palette-trigger::-webkit-details-marker { display: none; }
     .border-color-chip { width: 100%; height: 100%; box-shadow: inset 0 0 0 1px #0002; }
     .text-color-preview { font-size: 0.65rem; font-weight: 700; line-height: 1; padding-bottom: 2px; border-bottom: 4px solid; }
     ${colorPaletteStyles}
-    .border-color-palette { position: absolute; z-index: 4; top: 100%; right: 0; }
+    .border-color-palette:not([popover]) { position: absolute; z-index: 4; top: 100%; right: 0; }
+    .border-color-palette[popover] {
+      width: 12rem; max-height: min(18rem, calc(100dvh - 1rem)); overflow: auto; color: inherit;
+    }
+    @supports (position-area: bottom) {
+      .border-color-palette[popover] {
+        inset: auto; margin: 4px 0;
+        position-area: bottom span-right; justify-self: start; align-self: start;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+        position-visibility: anchors-visible;
+      }
+      .directional-part:is([data-direction="right"], [data-direction="bottom"]) .border-color-palette[popover] {
+        position-area: bottom span-left; justify-self: end;
+      }
+      .directional-part[data-direction="left"] .border-color-palette[popover] {
+        position-area: top span-right; align-self: end;
+      }
+      .directional-part[data-direction="bottom"] .border-color-palette[popover] {
+        position-area: top span-left; align-self: end;
+      }
+    }
 
     ${dropdownChevronStyles}
 
@@ -912,9 +933,22 @@ export class ElementStyleEditor extends LitElement {
     this.renderRoot.querySelectorAll<StyleCombobox>("style-combobox").forEach(combobox => {
       if(!path.includes(combobox)) combobox.close()
     })
-    this.renderRoot.querySelectorAll<HTMLDetailsElement>(".border-picker[open], .border-color-picker[open]").forEach(picker => {
-      if(!path.includes(picker)) picker.open = false
+    this.renderRoot.querySelectorAll<HTMLElement>(".border-picker[open], .border-color-picker").forEach(picker => {
+      if(!path.includes(picker)) this.closeCompactPicker(picker)
     })
+  }
+
+  private closeCompactPicker(picker: HTMLElement) {
+    if(picker instanceof HTMLDetailsElement) {
+      if(!picker.open) return false
+      picker.open = false
+    }
+    else {
+      const palette = picker.querySelector<HTMLElement>(".border-color-palette:popover-open")
+      if(!palette) return false
+      palette.hidePopover()
+    }
+    return true
   }
 
   private syncCompactPopupState = () => {
@@ -1370,23 +1404,36 @@ export class ElementStyleEditor extends LitElement {
     const choose = (event: Event, value: string) => {
       const keyboardFocus = this.shadowRoot?.activeElement === event.currentTarget
       this.commitValue(property, value)
-      const picker = (event.currentTarget as HTMLElement).closest("details")!
-      picker.open = false
-      if(keyboardFocus && !(event.currentTarget instanceof HTMLInputElement)) picker.querySelector("summary")!.focus()
+      const picker = (event.currentTarget as HTMLElement).closest<HTMLElement>(".border-color-picker")!
+      this.closeCompactPicker(picker)
+      if(keyboardFocus && !(event.currentTarget instanceof HTMLInputElement)) picker.querySelector<HTMLElement>(".palette-trigger")?.focus()
     }
-    return html`<details class="border-color-picker" @toggle=${this.syncCompactPopupState} @keydown=${(event: KeyboardEvent) => {
+    const handleEscape = (event: KeyboardEvent) => {
       if(event.key !== "Escape") return
+      const picker = event.currentTarget as HTMLElement
+      if(!this.closeCompactPicker(picker)) return
+      event.preventDefault()
       event.stopPropagation()
-      const picker = event.currentTarget as HTMLDetailsElement
-      picker.open = false
-      picker.querySelector("summary")!.focus()
-    }}>
-      <summary aria-label=${label} title=${label}>${property === "color"
-        ? html`<span class="text-color-preview" style=${`border-color:${current || selected}`}>Abc</span>`
-        : html`<span class="border-color-chip" style=${`background:${current || (property === "background-color" ? "transparent" : selected)}`}></span>`}</summary>
-      <div class="border-color-palette" role="group" aria-label=${`${label} palette`}>
-        ${renderColorPalette(label, current, choose, {automaticValue: property === "border-color" ? "currentColor" : "", paletteHost: this})}
-      </div>
+      picker.querySelector<HTMLElement>(".palette-trigger")?.focus()
+    }
+    const preview = property === "color"
+      ? html`<span class="text-color-preview" style=${`border-color:${current || selected}`}>Abc</span>`
+      : html`<span class="border-color-chip" style=${`background:${current || (property === "background-color" ? "transparent" : selected)}`}></span>`
+    const nativePopover = typeof this.showPopover === "function"
+    const id = `compact-palette-${property}`
+    const anchor = `--${id}`
+    const palette = html`<div class="border-color-palette" role="group" aria-label=${`${label} palette`}
+      id=${nativePopover ? id : nothing} popover=${nativePopover ? "auto" : nothing} style=${nativePopover ? `position-anchor:${anchor}` : nothing}>
+      ${renderColorPalette(label, current, choose, {automaticValue: property === "border-color" ? "currentColor" : "", paletteHost: this})}
+    </div>`
+    if(nativePopover) return html`<div class="border-color-picker" @keydown=${handleEscape}>
+      <button class="palette-trigger" type="button" aria-label=${label} title=${label}
+        popovertarget=${id} style=${`anchor-name:${anchor}`}>${preview}</button>
+      ${palette}
+    </div>`
+    return html`<details class="border-color-picker" @toggle=${this.syncCompactPopupState} @keydown=${handleEscape}>
+      <summary class="palette-trigger" aria-label=${label} title=${label}>${preview}</summary>
+      ${palette}
     </details>`
   }
 
