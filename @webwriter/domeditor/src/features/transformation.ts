@@ -48,6 +48,7 @@ type Gesture = {
   mode: Mode
   handle: HTMLElement
   pointerId?: number
+  viewOrigin?: {x: number, y: number}
   x: number
   y: number
   rect: DOMRect
@@ -1436,6 +1437,7 @@ export class TransformationFeature extends EditorFeature {
     const first = members[0]
     this.#gesture = {...first, mode, handle, pointerId: event instanceof PointerEvent ? event.pointerId : undefined,
       x: event.clientX, y: event.clientY, rect, width, height, cssWidth: width, cssHeight: height,
+      viewOrigin: mode === "rotate" ? undefined : this.#layoutView(first.target.parentElement!).origin,
       matrix, parentMatrix: this.#matrix(renderedParentElement(first.target)), rotate: angle,
       moved: false, captured: false, group: {members, center, angle, persistent}, endUndoGroup: this.editor.doc.beginUndoGroup()}
     this.editor.features.canvas.setMinimapRefreshPaused(true)
@@ -1450,7 +1452,8 @@ export class TransformationFeature extends EditorFeature {
 
   #dragGroup(event: MouseEvent) {
     const gesture = this.#gesture!, group = gesture.group!
-    const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y
+    const viewShift = gesture.mode === "scale" ? this.#layoutShift(gesture) : {x: 0, y: 0}
+    const dx = event.clientX - gesture.x - viewShift.x, dy = event.clientY - gesture.y - viewShift.y
     if(!gesture.moved && Math.hypot(dx, dy) < (gesture.mode === "move" ? 8 : 1)) return
     gesture.moved = true
     this.#resetWritten()
@@ -1515,7 +1518,8 @@ export class TransformationFeature extends EditorFeature {
     const offsets = group.members.flatMap(member => {
       const center = transform.transformPoint({x: member.rect.left + member.rect.width / 2, y: member.rect.top + member.rect.height / 2})
       const current = member.target.getBoundingClientRect()
-      const dx = center.x - current.left - current.width / 2, dy = center.y - current.top - current.height / 2
+      const dx = center.x + viewShift.x - current.left - current.width / 2
+      const dy = center.y + viewShift.y - current.top - current.height / 2
       if(Math.abs(dx) < .01 && Math.abs(dy) < .01) return []
       const delta = this.#vector(this.#matrix(renderedParentElement(member.target), matrices).inverse(), dx, dy)
       return [{member, delta, needsPosition: getComputedStyle(member.target).position === "static"}]
@@ -1530,9 +1534,9 @@ export class TransformationFeature extends EditorFeature {
     if(movement) {
       this.#showMovementOverlay(movement)
       this.updateInfo()
-      this.#schedulePan(event)
     }
     else this.#scheduleFrame()
+    if(gesture.mode === "move" || gesture.mode === "scale") this.#schedulePan(event)
   }
 
   #resizeDimension(styles: GestureStyles, property: "width" | "height", size: number, delta: number) {
@@ -1556,15 +1560,36 @@ export class TransformationFeature extends EditorFeature {
   }
 
   #schedulePan(event: MouseEvent) {
+    const {canvas, slides} = this.editor.features
+    const root = this.#gesture?.target.parentElement ?? null
+    if(!canvas.active && !(slides.active && isSlide(root))) return
     this.#panEvent = event
-    if(this.editor.features.canvas.active && this.#panFrame === null) {
-      this.#panFrame = requestAnimationFrame(() => {
-        this.#panFrame = null
-        const pointer = this.#panEvent
-        if(pointer && !this.#pendingPointer && this.#validGesture()
-          && this.editor.features.canvas.panAtEdge({x: pointer.clientX, y: pointer.clientY})) this.handleMoveDrag(pointer)
-      })
-    }
+    if(this.#panFrame !== null) return
+    this.#panFrame = requestAnimationFrame(() => {
+      this.#panFrame = null
+      const pointer = this.#panEvent
+      if(!pointer || this.#pendingPointer || !this.#validGesture()) return
+      const point = {x: pointer.clientX, y: pointer.clientY}
+      const panned = canvas.active ? canvas.panAtEdge(point)
+        : isSlide(root) && canvas.editingRoot === root && slides.panAtEdge(root, point)
+      if(!panned) return
+      this.#movementPeers = null
+      if(this.#gesture?.mode === "scale") this.handleScaleDrag(pointer)
+      else this.handleMoveDrag(pointer)
+    })
+  }
+
+  #layoutView(root: HTMLElement) {
+    const {canvas, slides} = this.editor.features
+    const zoom = canvas.active ? canvas.zoom : slides.zoom
+    const world = canvas.active ? canvas.clientPoint(0, 0) : slides.clientPoint(root, 0, 0)
+    return {zoom, origin: {x: -world.x * zoom, y: -world.y * zoom}}
+  }
+
+  #layoutShift(gesture: Gesture) {
+    if(!gesture.viewOrigin || !this.#isFreeformItem(gesture.target) || !(gesture.parent instanceof HTMLElement)) return {x: 0, y: 0}
+    const {origin} = this.#layoutView(gesture.parent)
+    return {x: origin.x - gesture.viewOrigin.x, y: origin.y - gesture.viewOrigin.y}
   }
 
   #begin(event: MouseEvent, mode: Mode, handle: HTMLElement, singleTarget?: TransformElement) {
@@ -1604,6 +1629,7 @@ export class TransformationFeature extends EditorFeature {
     this.#gesture = {
       target, parent: target.parentElement, mode, handle,
       pointerId: event instanceof PointerEvent ? event.pointerId : undefined,
+      viewOrigin: (mode === "move" || mode === "scale") && this.#isFreeformItem(target) ? this.#layoutView(target.parentElement!).origin : undefined,
       x: event.clientX, y: event.clientY, rect: (rotationTarget ?? target).getBoundingClientRect(), ...this.#size(target),
       matrix, parentMatrix: this.#matrix(renderedParentElement(rotationTarget ?? target)), rotate: this.#angle(getComputedStyle(rotationTarget ?? target).getPropertyValue("rotate")),
       initial, written: new Map(), moved: false,
@@ -1902,10 +1928,7 @@ export class TransformationFeature extends EditorFeature {
   #snapMovement(event: MouseEvent, dx: number, dy: number, current?: DOMRect): MovementPreview {
     const gesture = this.#gesture!, root = gesture.target.parentElement!
     const canvas = this.editor.features.canvas
-    const slides = this.editor.features.slides
-    const zoom = canvas.active ? canvas.zoom : slides.zoom
-    const world = canvas.active ? canvas.clientPoint(0, 0) : slides.clientPoint(root, 0, 0)
-    const origin = {x: -world.x * zoom, y: -world.y * zoom}
+    const {zoom, origin} = this.#layoutView(root)
     const area = canvas.active ? new DOMRect(0, 0, window.innerWidth, window.innerHeight) : root.getBoundingClientRect()
     const selected = new Set(gesture.group?.members.map(member => member.target) ?? [gesture.target])
     // Keep peer geometry for a gesture; authored changes and viewport movement
@@ -1933,7 +1956,10 @@ export class TransformationFeature extends EditorFeature {
     const offset = {x: dx, y: dy}
     const guides: Partial<Record<"x" | "y", {value: number, kind: string}>> = {}
     for(const axis of ["x", "y"] as const) {
-      if(locked === axis) { offset[axis] = 0; continue }
+      if(locked === axis) {
+        offset[axis] = origin[axis] - (gesture.viewOrigin?.[axis] ?? origin[axis])
+        continue
+      }
       if(event.altKey) { offset[axis] = roundByDPR(offset[axis]); continue }
       const start = axis === "x" ? gesture.rect.left : gesture.rect.top
       const size = axis === "x" ? gesture.rect.width : gesture.rect.height
@@ -2019,7 +2045,10 @@ export class TransformationFeature extends EditorFeature {
     const image = !player && Boolean(gesture.image || target instanceof HTMLImageElement && !target.hasAttribute("is"))
     const direction = gesture.handle.dataset.resizeDirection ?? gesture.handle.id.replace("◆transform-overlay-scale-", "")
     if(text && !direction.includes("left") && !direction.includes("right")) return
-    const delta = this.#vector(gesture.matrix.inverse(), event.clientX - gesture.x, event.clientY - gesture.y)
+    // Panning moves the fixed edge in client coordinates while the handle
+    // stays under the pointer. Account for both when resizing.
+    const viewShift = this.#layoutShift(gesture)
+    const delta = this.#vector(gesture.matrix.inverse(), event.clientX - gesture.x - viewShift.x, event.clientY - gesture.y - viewShift.y)
     if(!gesture.moved && (text ? Math.abs(delta.x) : Math.hypot(delta.x, delta.y)) < 1) return
     gesture.moved = true
     const x = !axes.width ? 0 : direction.includes("left") ? -1 : direction.includes("right") ? 1 : 0
@@ -2193,13 +2222,14 @@ export class TransformationFeature extends EditorFeature {
     if(keepAnchor) {
       const shift = this.#vector(gesture.matrix, symmetric ? 0 : x * actualDW / 2, text ? actualDH / 2 : symmetric ? 0 : y * actualDH / 2)
       const box = rect ?? this.targetRect
-      if(this.#offsetBy(gesture.rect.left + gesture.rect.width / 2 + shift.x - (box.left + box.width / 2),
-        gesture.rect.top + gesture.rect.height / 2 + shift.y - (box.top + box.height / 2))) {
+      if(this.#offsetBy(gesture.rect.left + viewShift.x + gesture.rect.width / 2 + shift.x - (box.left + box.width / 2),
+        gesture.rect.top + viewShift.y + gesture.rect.height / 2 + shift.y - (box.top + box.height / 2))) {
         rect = undefined
         this.editor.features.layout.refreshFigureLayout(target)
       }
     }
     this.#scheduleFrame()
+    if(freeform) this.#schedulePan(event)
     return rect
   }
 

@@ -158,7 +158,9 @@ export class SelectionFeature extends EditorFeature {
   #settingDragSelection = false
   #dragScrollFrame: number | null = null
   #dragScrollPointer: PointerEvent | null = null
-  #boxDrag: {root: HTMLElement, x: number, y: number, pointerId?: number, pointerType: string, overlay: HTMLElement, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
+  #boxDrag: {root: HTMLElement, start: {x: number, y: number}, pointer: {x: number, y: number}, frame: number | null,
+    pointerMoved: boolean, viewportChanged: boolean,
+    pointerId?: number, pointerType: string, overlay: HTMLElement, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
   #selectionMarkers = new Set<Element>()
   #atomicOverlays = new Map<Element, HTMLElement>()
   #atomicOverlayFrame: number | null = null
@@ -1348,11 +1350,13 @@ export class SelectionFeature extends EditorFeature {
     this.#dragScrollPointer = null
     this.#touchTap = null
     const wasDragging = this.isInDragSelection
-    const pointerId = this.#boxDrag?.pointerId ?? this.#drag?.pointerId
-    const target = this.#boxDrag ? document.body : this.#drag?.target
-    this.#boxDrag?.overlay.remove()
-    if(this.#boxDrag?.previews.size) {
-      this.#boxDrag.previews.forEach(overlay => { this.#atomicAnchors.release(overlay); overlay.remove() })
+    const boxDrag = this.#boxDrag
+    const pointerId = boxDrag?.pointerId ?? this.#drag?.pointerId
+    const target = boxDrag ? document.body : this.#drag?.target
+    if(boxDrag && boxDrag.frame !== null) cancelAnimationFrame(boxDrag.frame)
+    boxDrag?.overlay.remove()
+    if(boxDrag?.previews.size) {
+      boxDrag.previews.forEach(overlay => { this.#atomicAnchors.release(overlay); overlay.remove() })
       this.#atomicAnchors.refresh()
     }
     this.#boxDrag = null
@@ -1629,9 +1633,12 @@ export class SelectionFeature extends EditorFeature {
 
   /** Canvas and slide backgrounds select whole items rather than nearby text. */
   beginBoxSelection(event: PointerEvent) {
-    const root = this.editor.features.canvas.editingRoot
+    const {canvas, slides} = this.editor.features
+    const root = canvas.editingRoot
     if(event.button !== 0 || this.editor.isEditingLocked || !root) return
     if(this.#deferTouchSelection(event, {box: true})) return
+    const pointer = {x: event.clientX, y: event.clientY}
+    const start = canvas.active ? canvas.clientPoint(pointer.x, pointer.y) : slides.clientPoint(root, pointer.x, pointer.y)
     this.#endDrag()
     this.#releaseCaptureSelection()
     this.clearSelectedSection()
@@ -1650,7 +1657,7 @@ export class SelectionFeature extends EditorFeature {
     // The top layer clears authored stacking contexts (including open dialogs).
     // It remains inside the document iframe, below the surrounding editor UI.
     overlay.showPopover?.()
-    this.#boxDrag = {root, x: event.clientX + window.scrollX, y: event.clientY + window.scrollY,
+    this.#boxDrag = {root, start, pointer, frame: null, pointerMoved: false, viewportChanged: false,
       pointerId: event.pointerId, pointerType: event.pointerType, overlay, elements: [], previews: new Map()}
     this.isInDragSelection = true
     this.editor.features.media.refreshPlaceholder()
@@ -1658,21 +1665,62 @@ export class SelectionFeature extends EditorFeature {
     if(event.pointerId !== undefined) {
       try { document.body.setPointerCapture(event.pointerId) } catch { /* Synthetic pointer. */ }
     }
-    this.#extendBoxSelection(event)
+    this.#extendBoxSelection()
   }
 
-  #extendBoxSelection(event: PointerEvent) {
+  refreshBoxSelection() {
+    if(!this.#boxDrag) return
+    this.#boxDrag.viewportChanged = true
+    this.#scheduleBoxFrame()
+  }
+
+  isBoxSelectingOn(root: HTMLElement) { return this.#boxDrag?.root === root }
+
+  #scheduleBoxFrame() {
     const drag = this.#boxDrag
-    if(!drag || drag.pointerId !== undefined && event.pointerId !== drag.pointerId) return
-    if(!drag.root.isConnected || this.editor.features.canvas.editingRoot !== drag.root || this.editor.isEditingLocked) {
+    if(!drag || drag.frame !== null) return
+    drag.frame = requestAnimationFrame(() => {
+      if(this.#currentBoxDrag() !== drag) return
+      // The canvas camera emits scroll synchronously. Coalesce that event with
+      // this frame's selection update.
+      const {canvas, slides} = this.editor.features
+      const panned = drag.pointerMoved && (canvas.active ? canvas.panAtEdge(drag.pointer) : slides.panAtEdge(drag.root, drag.pointer))
+      drag.frame = null
+      if(panned || drag.viewportChanged) this.#extendBoxSelection()
+      if(panned) this.#scheduleBoxFrame()
+    })
+  }
+
+  #currentBoxDrag() {
+    const drag = this.#boxDrag
+    if(drag && (!drag.root.isConnected || this.editor.features.canvas.editingRoot !== drag.root || this.editor.isEditingLocked)) {
       this.#endDrag()
-      return
+      return null
     }
-    const x = drag.x - window.scrollX, y = drag.y - window.scrollY
-    const left = Math.min(x, event.clientX), top = Math.min(y, event.clientY)
-    const right = Math.max(x, event.clientX), bottom = Math.max(y, event.clientY)
+    return drag
+  }
+
+  #extendBoxSelection(event?: PointerEvent) {
+    const drag = this.#currentBoxDrag()
+    if(!drag || event && drag.pointerId !== undefined && event.pointerId !== drag.pointerId) return
+    const {canvas, slides} = this.editor.features
+    if(event) {
+      const pointer = {x: event.clientX, y: event.clientY}
+      if(event.type === "pointermove" && (drag.pointerMoved || pointer.x !== drag.pointer.x || pointer.y !== drag.pointer.y)) {
+        drag.pointerMoved = true
+        this.#scheduleBoxFrame()
+      }
+      drag.pointer = pointer
+    }
+    drag.viewportChanged = false
+    // Project the starting point through the live camera while the other corner tracks the pointer.
+    const origin = canvas.active ? canvas.clientPoint(0, 0) : slides.clientPoint(drag.root, 0, 0)
+    const zoom = canvas.active ? canvas.zoom : slides.zoom
+    const x = (drag.start.x - origin.x) * zoom, y = (drag.start.y - origin.y) * zoom
+    const left = Math.min(x, drag.pointer.x), top = Math.min(y, drag.pointer.y)
+    const right = Math.max(x, drag.pointer.x), bottom = Math.max(y, drag.pointer.y)
     Object.assign(drag.overlay.style, {left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px`})
-    const hits = this.editor.features.canvas.items(drag.root).filter(element => {
+    const hits = canvas.items(drag.root).filter(element => {
       const geometry = element instanceof HTMLElement || element instanceof SVGSVGElement
         ? this.editor.features.transformation.boxGeometry(element) : null
       const rect = geometry?.rect ?? element.getBoundingClientRect()
@@ -1972,6 +2020,7 @@ export class SelectionFeature extends EditorFeature {
       this.#atomicAnchors.refresh()
     },
     resize: event => {
+      this.refreshBoxSelection()
       // Docking the host keyboard shrinks the iframe after the tap has placed
       // the caret. Reuse input's post-layout reveal against the new viewport.
       if(this.editor.touchKeyboardActive && this.editor.features.manipulation.canTypeWithTextKeyboard) this.#scheduleSelectionReveal(event)
@@ -2243,6 +2292,7 @@ export class SelectionFeature extends EditorFeature {
       if(!isWidgetShadowInteraction(event, this.editor.schema) && !isAppendixInteraction(event)) {
         this.#touchTap = null
         this.#refreshGapCaretInlinePosition()
+        if(this.#boxDrag && event.target instanceof Node && event.target.contains(this.#boxDrag.root)) this.refreshBoxSelection()
       }
     },
   }

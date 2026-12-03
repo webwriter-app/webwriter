@@ -2974,6 +2974,62 @@ describe("transform controls and geometry", () => {
     expect(minimap).toHaveBeenLastCalledWith(false)
   })
 
+  it.each(["canvas", "slides"].flatMap(layout => ["move", "axis-locked move", "resize"].map(operation => ({layout, operation}))))(
+    "continues a $layout $operation while edge panning with the pointer held still", ({layout, operation}) => {
+      const target = targetElement("demo-widget")
+      const {canvas, slides} = editor.features
+      document.body.className = `ww-${layout}`
+      if(layout === "slides") {
+        const viewport = append(document.createElement("div"))
+        viewport.className = "ww-slides-viewport"
+        const slide = viewport.appendChild(document.createElement("section"))
+        slide.className = "ww-slide"
+        slide.append(target)
+        editor.features.slides.ensureContent()
+        flushAnimationFrame()
+        slides.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
+      }
+      target.style.cssText = "position:absolute;left:0px;top:0px;width:100px;height:50px"
+      mockRect(target)
+      const unpannedRect = vi.mocked(target.getBoundingClientRect).getMockImplementation()!
+      const shift = {x: 0, y: 0}
+      vi.mocked(target.getBoundingClientRect).mockImplementation(() => {
+        const rect = unpannedRect()
+        return new DOMRect(rect.left + shift.x, rect.top + shift.y, rect.width, rect.height)
+      })
+      const pan = () => { shift.x -= 8; shift.y -= 4; return true }
+      const panAtEdge = layout === "canvas" ? vi.spyOn(canvas, "panAtEdge").mockImplementation(pan)
+        : vi.spyOn(slides, "panAtEdge").mockImplementation(pan)
+      if(layout === "canvas") vi.spyOn(canvas, "clientPoint").mockImplementation((x, y) => ({x: x - shift.x, y: y - shift.y}))
+      else vi.spyOn(slides, "clientPoint").mockImplementation((_slide, x, y) => ({x: x - shift.x, y: y - shift.y}))
+      selectNode(target)
+
+      const resizing = operation === "resize"
+      const shiftKey = operation === "axis-locked move"
+      const handle = feature.overlay.querySelector<HTMLElement>(resizing ? "#◆transform-overlay-scale-down-right" : ".◆transform-overlay-edge")!
+      const initial = target.getBoundingClientRect()
+      const x = resizing ? initial.right : initial.left, y = resizing ? initial.bottom : initial.top
+      handle.dispatchEvent(pointer("pointerdown", {pointerId: 19, clientX: x, clientY: y, altKey: true}))
+      movePointer(pointer("pointermove", {pointerId: 19, buttons: 1, clientX: x + 30, clientY: y + 20, altKey: true, shiftKey}))
+      flushAnimationFrame()
+      flushAnimationFrame()
+      expect(panAtEdge).toHaveBeenCalledTimes(2)
+      const panned = target.getBoundingClientRect()
+      if(resizing) {
+        expect(panned.left).toBeCloseTo(initial.left + shift.x)
+        expect(panned.top).toBeCloseTo(initial.top + shift.y)
+        expect(panned.right).toBeCloseTo(initial.right + 30)
+        expect(panned.bottom).toBeCloseTo(initial.bottom + 20)
+      }
+      else {
+        expect(panned.left).toBeCloseTo(initial.left + 30)
+        expect(panned.top).toBeCloseTo(initial.top + (shiftKey ? shift.y : 20))
+      }
+      document.dispatchEvent(pointer("pointerup", {pointerId: 19}))
+      flushAnimationFrame()
+      expect(panAtEdge).toHaveBeenCalledTimes(2)
+    })
+
   it.each(["resize", "rotate"] as const)("groups a paused %s gesture into one exact undo item", async mode => {
     if(mode === "rotate") document.body.classList.add("ww-canvas")
     const target = targetElement("demo-widget")

@@ -2635,6 +2635,118 @@ describe("canvas and slide box selection", () => {
     document.body.className = ""
   })
 
+  it.each(["canvas", "slides"] as const)("keeps the %s box anchored during pan and zoom with a stationary pointer", async mode => {
+    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    document.body.className = `ww-${mode}`
+    document.body.innerHTML = mode === "canvas" ? "<p>Content</p>"
+      : '<div class="ww-slides-viewport"><section class="ww-slide"><p>Content</p></section></div>'
+    const item = document.querySelector("p")!, root = item.parentElement!
+    const {canvas, slides} = editor.features
+    await nextFrame()
+    if(mode === "canvas") canvas.refresh()
+    const navigate = (operation: "actual-size" | "zoom-in") => mode === "canvas"
+      ? canvas.actions.navigateCanvas({type: "navigateCanvas", operation})
+      : slides.actions.navigateSlides({type: "navigateSlides", operation})
+    navigate("actual-size")
+    let left = 20, top = 20
+    const zoom = () => mode === "canvas" ? canvas.zoom : slides.zoom
+    const surface = mode === "canvas" ? editor.appendix.querySelector("slot:not([name])")! : root
+    vi.spyOn(surface, "getBoundingClientRect").mockImplementation(() => new DOMRect(left, top, 1280 * zoom(), 720 * zoom()))
+    vi.spyOn(item, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(left + 195 * zoom(), top + 80 * zoom(), 20 * zoom(), 20 * zoom()))
+    const previews = () => editor.appendix.querySelectorAll('[part~="box-selection-preview"]')
+
+    pointer("pointerdown", 40, 40, root)
+    pointer("pointermove", 150, 150, root)
+    const overlay = editor.appendix.querySelector<HTMLElement>('[part="selection-box"]')!
+    expect(overlay.style.left).toBe("40px")
+    expect(previews()).toHaveLength(0)
+
+    left = -100; top = -20
+    const scrollTarget = mode === "canvas" ? document : root.parentElement!
+    scrollTarget.dispatchEvent(new Event("scroll"))
+    await nextFrame()
+    expect(overlay.style.left).toBe("-80px")
+    expect(overlay.style.top).toBe("0px")
+    expect(overlay.style.width).toBe("230px")
+    expect(previews()).toHaveLength(1)
+
+    navigate("zoom-in")
+    await nextFrame()
+    expect(overlay.style.left).toBe("-76px")
+    expect(overlay.style.top).toBe("4px")
+    expect(overlay.style.height).toBe("146px")
+    expect(previews()).toHaveLength(0)
+
+    pointer("pointerup", 170, 150, root)
+    expect($.selectedElements).toEqual([item])
+    expect(overlay.isConnected).toBe(false)
+    expect(previews()).toHaveLength(0)
+  })
+
+  it.each(["pointerup", "pointercancel"])("pans the canvas box faster near the edge until %s", ending => {
+    document.body.className = "ww-canvas"
+    document.body.innerHTML = "<p>Offscreen item</p>"
+    editor.features.canvas.refresh()
+    const root = document.body, item = root.querySelector("p")!
+    const slot = editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
+    const camera = () => new DOMMatrix(slot.style.transform)
+    const initial = camera()
+    const width = window.innerWidth, height = window.innerHeight
+    vi.spyOn(slot, "getBoundingClientRect").mockImplementation(() => new DOMRect(camera().e, camera().f, width, height))
+    vi.spyOn(item, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(width + 10 + camera().e - initial.e, height + 10 + camera().f - initial.f, 12, 12))
+    const previews = () => editor.appendix.querySelectorAll('[part~="box-selection-preview"]')
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(callback => {
+      frames.set(++frameId, callback)
+      return frameId
+    })
+    vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(id => { frames.delete(id) })
+    const tick = () => {
+      for(const [id, callback] of [...frames]) if(frames.delete(id)) callback(0)
+    }
+
+    pointer("pointerdown", width - 31, height - 31, root)
+    tick()
+    expect(camera().e).toBe(initial.e)
+    pointer("pointermove", width / 2, height / 2, root)
+    tick()
+    expect(camera().e).toBe(initial.e)
+
+    pointer("pointermove", width - 31, height - 31, root)
+    tick()
+    const slow = initial.e - camera().e
+    expect(slow).toBeGreaterThan(0)
+    expect(initial.f - camera().f).toBeCloseTo(slow)
+    expect(previews()).toHaveLength(0)
+
+    pointer("pointermove", width - 2, height - 2, root)
+    tick()
+    const fast = initial.e - slow - camera().e
+    expect(fast).toBeGreaterThan(slow)
+    tick()
+    tick()
+    expect(previews()).toHaveLength(1)
+    const box = editor.appendix.querySelector<HTMLElement>('[part="selection-box"]')!
+    expect(parseFloat(box.style.left)).toBeCloseTo(width - 31 + camera().e - initial.e)
+    expect(parseFloat(box.style.left) + parseFloat(box.style.width)).toBeCloseTo(width - 2)
+
+    pointer("pointermove", width / 2, height / 2, root)
+    const centered = slot.style.transform
+    tick()
+    expect(slot.style.transform).toBe(centered)
+    pointer("pointermove", width - 2, height - 2, root)
+    tick()
+    pointer(ending, width - 2, height - 2, root)
+    expect($.selectedElements).toEqual(ending === "pointerup" ? [item] : [])
+    const released = slot.style.transform
+    tick()
+    expect(slot.style.transform).toBe(released)
+    expect(box.isConnected).toBe(false)
+  })
+
   it.each(["pointercancel", "lostpointercapture", "Escape", "blur", "disable"])("discards previews on %s and retains the prior selection", ending => {
     document.body.className = "ww-canvas"
     document.body.innerHTML = "<p>Content</p>"

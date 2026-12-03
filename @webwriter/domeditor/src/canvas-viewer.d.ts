@@ -22,6 +22,7 @@ export type CanvasNavigation = "zoom-in" | "zoom-out" | "actual-size" | "fit-con
 export function canvasStartingView(body?: HTMLElement): HTMLDivElement | null
 export function isCanvasStartingView(element: Element): element is HTMLDivElement
 export function createCanvasPanSurface(): HTMLDivElement
+export function edgePanDelta(position: number, start: number, end: number): number
 /** The JavaScript module is also embedded verbatim in exports. */
 export class CanvasViewer {
   constructor(slot: HTMLSlotElement, background: HTMLElement, controls: HTMLElement, panSurface?: HTMLElement | null, onChange?: () => void, loadSnapdom?: LoadSnapdom, isAuthoredMutation?: (record: MutationRecord) => boolean)

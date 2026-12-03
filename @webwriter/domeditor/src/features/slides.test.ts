@@ -219,6 +219,90 @@ describe("CSS-only Slides layout", () => {
     expect(hasPresentationState(two, "element-selected")).toBe(false)
   })
 
+  it("pans and extends box selection to the edges of a zoomed-in slide", () => {
+    const [slide, nextSlide] = seed(), viewport = slide.parentElement!, item = slide.querySelector("p")!
+    const {slides: feature, selection} = editor.features
+    feature.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
+    feature.actions.navigateSlides({type: "navigateSlides", operation: "zoom-in"})
+    const width = 640, height = 400, top = 52, bottom = top + height
+    const slideWidth = 1280 * feature.zoom, slideHeight = 720 * feature.zoom
+    Object.defineProperties(viewport, {clientWidth: {value: width}, clientHeight: {value: height}})
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, width, height))
+    vi.spyOn(slide, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(-viewport.scrollLeft, top - viewport.scrollTop, slideWidth, slideHeight))
+    vi.spyOn(nextSlide, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(slideWidth - viewport.scrollLeft, top - viewport.scrollTop, slideWidth, slideHeight))
+    const maxLeft = slideWidth - width, maxTop = slideHeight - height
+    const startLeft = maxLeft - 24, startTop = maxTop - 34
+    viewport.scrollLeft = startLeft
+    viewport.scrollTop = startTop
+    vi.spyOn(item, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(width + 3 + startLeft - viewport.scrollLeft, bottom + 3 + startTop - viewport.scrollTop, 10, 10))
+    const scroll = vi.spyOn(viewport, "scrollTo").mockImplementation((options?: ScrollToOptions | number) => {
+      if(typeof options !== "object") return
+      if(options.left !== undefined) viewport.scrollLeft = Math.round(options.left)
+      if(options.top !== undefined) viewport.scrollTop = Math.round(options.top)
+    })
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(callback => {
+      frames.set(++frameId, callback)
+      return frameId
+    })
+    vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(id => { frames.delete(id) })
+    const tick = () => {
+      for(const [id, callback] of [...frames]) if(frames.delete(id)) callback(0)
+    }
+    const pointer = (type: string, x: number, y: number) => slide.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 5, clientX: x, clientY: y,
+    }))
+
+    $.selectRange(document.body, 0)
+    pointer("pointerdown", 100, 110)
+    pointer("pointermove", width - 31, bottom - 31)
+    tick()
+    const slow = viewport.scrollLeft - startLeft
+    expect(slow).toBeGreaterThan(0)
+    expect(viewport.scrollTop - startTop).toBe(slow)
+    const priorAnchor = nextSlide.querySelector("p")!.firstChild!
+    document.getSelection()!.setPosition(priorAnchor, 0)
+    viewport.dispatchEvent(new Event("scrollend"))
+    expect(selection.isInDragSelection).toBe(true)
+    expect(document.getSelection()?.anchorNode === priorAnchor).toBe(true)
+
+    pointer("pointermove", width - 2, bottom - 2)
+    tick()
+    expect(viewport.scrollLeft - startLeft - slow).toBeGreaterThan(slow)
+    for(let i = 0; i < 5; i++) tick()
+    expect(viewport.scrollLeft).toBe(maxLeft)
+    expect(viewport.scrollTop).toBe(maxTop)
+    expect(feature.current()).toBe(slide)
+    const box = editor.appendix.querySelector<HTMLElement>('[part="selection-box"]')!
+    expect(parseFloat(box.style.left)).toBeCloseTo(76)
+    expect(parseFloat(box.style.top)).toBeCloseTo(76)
+    expect(editor.appendix.querySelectorAll('[part~="box-selection-preview"]')).toHaveLength(1)
+    expect($.selectedElements).toEqual([])
+
+    scroll.mockClear()
+    tick()
+    pointer("pointerup", width - 2, bottom - 2)
+    tick()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(box.isConnected).toBe(false)
+    expect($.selectedElements).toEqual([item])
+  })
+
+  it("keeps edge panning within a fitted slide even when another slide is in the carousel", () => {
+    const [slide, nextSlide] = seed(), viewport = slide.parentElement!
+    Object.defineProperties(viewport, {clientWidth: {value: 640}, clientHeight: {value: 400}, scrollWidth: {value: 1280}})
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 52, 640, 400))
+    vi.spyOn(slide, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 72, 640, 360))
+    vi.spyOn(nextSlide, "getBoundingClientRect").mockReturnValue(new DOMRect(640, 72, 640, 360))
+    const scroll = vi.spyOn(viewport, "scrollTo")
+    expect(editor.features.slides.panAtEdge(slide, {x: 639, y: 451})).toBe(false)
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
   it("refreshes formula presentation when the slide zoom changes", () => {
     convert("slides")
     const refresh = vi.spyOn(editor.features.math, "refresh")

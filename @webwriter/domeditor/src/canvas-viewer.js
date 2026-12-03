@@ -56,6 +56,11 @@ export function createCanvasPanSurface() {
   return surface
 }
 
+export function edgePanDelta(position, start, end) {
+  return position < start + 32 ? -Math.min(16, (start + 32 - position) / 3)
+    : position > end - 32 ? Math.min(16, (position - end + 32) / 3) : 0
+}
+
 const minimapMinPadding = 64
 const minimapPaddingRatio = .1
 const minimapRefreshDelay = 120
@@ -932,12 +937,10 @@ export class CanvasViewer {
 
   panAtEdge(point) {
     if(!this.active) return false
-    const delta = (position, end) => position < 32 ? Math.min(16, (32 - position) / 3)
-      : position > end - 32 ? -Math.min(16, (position - end + 32) / 3) : 0
-    const x = delta(point.x, window.innerWidth)
-    const y = delta(point.y, window.innerHeight)
+    const x = edgePanDelta(point.x, 0, window.innerWidth)
+    const y = edgePanDelta(point.y, 0, window.innerHeight)
     if(!x && !y) return false
-    this.camera.x += x; this.camera.y += y
+    this.camera.x -= x; this.camera.y -= y
     this.applyCamera()
     return true
   }

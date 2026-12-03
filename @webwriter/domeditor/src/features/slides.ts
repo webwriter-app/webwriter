@@ -1,6 +1,6 @@
 import {clearPresentationState, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
-import {canvasControlsStyles, canvasIcons, groupCanvasZoomPresets, updateCanvasZoomControls, type CanvasNavigation} from "../canvas-viewer.js"
+import {canvasControlsStyles, canvasIcons, edgePanDelta, groupCanvasZoomPresets, updateCanvasZoomControls, type CanvasNavigation} from "../canvas-viewer.js"
 import {$, clearInlinePlacement, createAnchorPositioner, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, uiMotionDisabled} from "../utility"
 import {getDocumentRoot} from "../document-template"
 import {createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, isSlide, slideLayoutRole, slidesClass, slidesStyles, slideFragmentStyles, slideWidth, slideHeight} from "../document-layout"
@@ -36,6 +36,32 @@ export class SlidesFeature extends EditorFeature {
   clientPoint(slide: HTMLElement, x: number, y: number) {
     const rect = slide.getBoundingClientRect()
     return {x: (x - rect.left) / this.zoom + slide.scrollLeft, y: (y - rect.top) / this.zoom + slide.scrollTop}
+  }
+
+  panAtEdge(slide: HTMLElement, point: Point) {
+    const viewport = this.viewport()
+    if(!this.isEnabled || !this.active || !viewport || slide.parentElement !== viewport) return false
+    const {clientWidth, clientHeight, scrollLeft, scrollTop} = viewport
+    if(!clientWidth || !clientHeight) return false
+    const view = viewport.getBoundingClientRect()
+    const left = view.left + viewport.clientLeft, top = view.top + viewport.clientTop
+    const right = left + clientWidth, bottom = top + clientHeight
+    const dx = edgePanDelta(point.x, left, right), dy = edgePanDelta(point.y, top, bottom)
+    if(!dx && !dy) return false
+    const bounds = slide.getBoundingClientRect()
+    const limit = (speed: number, start: number, end: number, slideStart: number, slideEnd: number) => {
+      if(slideEnd - slideStart <= end - start) return 0
+      // Some browsers round subpixel scroll offsets to the nearest pixel.
+      const step = Math.sign(speed) * Math.max(1, Math.abs(speed))
+      return step < 0 ? Math.max(step, Math.min(0, slideStart - start)) : Math.min(step, Math.max(0, slideEnd - end))
+    }
+    const x = limit(dx, left, right, bounds.left, bounds.right)
+    const y = limit(dy, top, bottom, bounds.top, bounds.bottom)
+    // Use an absolute offset inside this slide so directional snapping cannot
+    // advance to the next slide. Scroll each axis independently.
+    if(x) viewport.scrollTo({left: scrollLeft + x, behavior: "instant"})
+    if(y) viewport.scrollTo({top: scrollTop + y, behavior: "instant"})
+    return viewport.scrollLeft !== scrollLeft || viewport.scrollTop !== scrollTop
   }
 
   private applyZoom(zoom: number, anchor?: SlideZoomAnchor & {viewport: HTMLElement, point: Point}) {
@@ -74,6 +100,7 @@ export class SlidesFeature extends EditorFeature {
     this.editor.features.layout.refresh()
     this.editor.features.graphic.refresh()
     this.editor.features.math.refresh()
+    this.editor.features.selection.refreshBoxSelection()
     this.schedule()
     this.editor.postSelectionPath()
   }
@@ -478,7 +505,8 @@ export class SlidesFeature extends EditorFeature {
     scrollend: event => {
       if(event.target !== this.viewport() || !this.active || this.pinch.active) return
       const slide = this.current()
-      if(slide && $.selectedElement !== slide && this.containingSlide(document.getSelection()?.anchorNode ?? null) !== slide) this.selectStart(slide)
+      if(slide && !this.editor.features.selection.isBoxSelectingOn(slide)
+        && $.selectedElement !== slide && this.containingSlide(document.getSelection()?.anchorNode ?? null) !== slide) this.selectStart(slide)
     },
     // Preserve native link activation; only caret placement belongs to the editor.
     // The same fragment links and CSS work with the editor completely absent.
