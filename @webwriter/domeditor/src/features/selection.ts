@@ -2815,8 +2815,10 @@ export class SelectionFeature extends EditorFeature {
     caret.style.removeProperty("--gap-caret-inline-position")
     caret.style.removeProperty("--gap-caret-block-position")
     caret.style.removeProperty("--gap-caret-transform")
+    caret.style.removeProperty("--math-caret-left")
     caret.style.removeProperty("--math-caret-top")
     caret.style.removeProperty("--math-caret-height")
+    caret.style.removeProperty("--math-caret-transform")
     caret.style.removeProperty("--popup-caret-top")
     caret.style.removeProperty("--popup-caret-height")
     caret.style.removeProperty("color")
@@ -3048,7 +3050,13 @@ export class SelectionFeature extends EditorFeature {
     const transformation = this.editor.features.transformation
     const matrices = new WeakMap<Element, DOMMatrix>()
     const box = transformation.orientedBox(parent, matrices)
-    if(!box) return null
+    if(!box) {
+      const formula = element.getAttribute("display") === "block" && mathRoot(element) === element
+        ? transformation.orientedBox(element, matrices) : null
+      if(!formula) return null
+      const {x, y} = formula.toClient.transformPoint({x: 0, y: placement === "before" ? 0 : formula.height + margin})
+      return {x, y, transform: formula.styles.transform}
+    }
     const {corners} = transformation.boxGeometry(element, false, matrices)
     const edges = corners.map(point => box.toLocal.transformPoint(point).y)
     const style = getComputedStyle(parent)
@@ -3068,6 +3076,38 @@ export class SelectionFeature extends EditorFeature {
       && getComputedStyle(document.body).getPropertyValue("--ww-float-width")
     const maximum = themedColumn ? style.getPropertyValue("--ww-prose-max").trim() || "45rem" : `${right - left}px`
     return `calc(${fixedClientX(left)}px + max(0px, (${right - left}px - ${maximum}) / 2))`
+  }
+
+  #mathCaretBoundary(selection: Selection) {
+    if(!selection.isCollapsed || !selection.focusNode) return null
+    const inline = inlineMathRoot(selection.focusNode)
+    if(inline && selection.focusNode === inline && inline.childNodes.length
+      && (selection.focusOffset === 0 || selection.focusOffset === inline.childNodes.length)) {
+      return {formula: inline, start: selection.focusOffset === 0, inside: true}
+    }
+    const boundary = $.mathBoundary
+    const formula = boundary && inlineMathRoot(boundary.element)
+    return formula ? {formula, start: boundary!.placement === "before", inside: false} : null
+  }
+
+  refreshMathBoundaryCaret() {
+    if(!hasPresentationState(document.body, "math-boundary-caret")) return
+    const selection = document.getSelection(), caret = this.selectionCaret
+    const boundary = selection && this.#mathCaretBoundary(selection)
+    if(caret && boundary) this.#positionMathBoundaryCaret(caret, boundary)
+  }
+
+  #positionMathBoundaryCaret(caret: HTMLElement, {formula, start, inside}: {formula: Element, start: boolean, inside: boolean}) {
+    const left = getComputedStyle(formula).direction === "rtl" ? !start : start
+    const math = this.editor.features.math
+    const rotated = math.rotatedBoundaryCaret(formula, start, inside, left)
+    const rect = rotated ? null : math.structuralTextRect(formula, start ? 0 : formula.childNodes.length, !inside)
+    caret.style.fontSize = getComputedStyle(inside ? formula : formula.parentElement ?? formula).fontSize
+    caret.style.setProperty("--math-caret-left", rotated ? `${rotated.left}px` : "")
+    caret.style.setProperty("--math-caret-top", rotated ? `${rotated.top}px`
+      : rect ? `calc(anchor(top) + ${rect.top - formula.getBoundingClientRect().top}px)` : "")
+    caret.style.setProperty("--math-caret-height", rotated ? `${rotated.height}px` : rect ? `${rect.height}px` : "")
+    caret.style.setProperty("--math-caret-transform", rotated?.transform ?? "")
   }
 
   /** The elements whose caret color the native caret of the current selection
@@ -3608,11 +3648,12 @@ export class SelectionFeature extends EditorFeature {
     const retainedKind = kind === "text" || kind === "empty" ? kind : kind === "capture" ? "capture" : "node"
     const marker = kind === "text" ? "text-selected" : kind === "empty" ? "empty-selected" : "element-selected"
     const hadPopupBoundaryCaret = hasPresentationState(document.body, "popup-boundary-caret")
+    const hadMathBoundaryCaret = hasPresentationState(document.body, "math-boundary-caret")
     const hadTouchCaret = hasPresentationState(document.body, "touch-caret-visible")
     const retained = presentationElement && this.#selectionMarkers.has(presentationElement)
       && presentationElement.isConnected && hasPresentationState(presentationElement, marker) ? presentationElement : null
     this.#clearSelections(retained, retained ? retainedKind : undefined)
-    if(hadPopupBoundaryCaret && (kind !== "text" || !sel?.isCollapsed)) this.#hideSelectionCaret()
+    if((hadPopupBoundaryCaret || hadMathBoundaryCaret) && (kind !== "text" || !sel?.isCollapsed)) this.#hideSelectionCaret()
     if(hadTouchCaret && (!this.#touchSelection || !sel?.isCollapsed)) this.#hideSelectionCaret()
     this.editor.features.widget.syncLegacyOptions(selectedElement ?? (sel?.rangeCount === 1 ? sel.getRangeAt(0).commonAncestorContainer : null))
     if(sel?.rangeCount && !sel.isCollapsed) {
@@ -3738,7 +3779,8 @@ export class SelectionFeature extends EditorFeature {
     }
     if(kind === "text" && sel.isCollapsed) {
       const popup = this.#popupCaretBoundary(sel)
-      if(hadPopupBoundaryCaret && !popup) this.#hideSelectionCaret()
+      const mathBoundary = !popup && this.#mathCaretBoundary(sel)
+      if(hadPopupBoundaryCaret && !popup || hadMathBoundaryCaret && !mathBoundary) this.#hideSelectionCaret()
       if(popup) {
         const left = getComputedStyle(popup.toggle).direction === "rtl" ? !popup.start : popup.start
         this.#markSelection(popup.wrapper, `popup-caret-${popup.inside ? "inside" : "outside"}-${left ? "left" : "right"}`)
@@ -3755,23 +3797,12 @@ export class SelectionFeature extends EditorFeature {
         }
         caret.style.color = getComputedStyle(popup.inside ? popup.toggle : popup.wrapper.parentElement ?? document.body).color
       }
-      const inside = inlineMathRoot(sel.focusNode)
-      const boundary = $.mathBoundary
-      const outside = boundary && inlineMathRoot(boundary.element)
-      const formula = inside ?? outside
-      const atInnerEdge = inside && sel.focusNode === inside && (sel.focusOffset === 0 || sel.focusOffset === inside.childNodes.length)
-      if(!popup && formula && (atInnerEdge && inside!.childNodes.length > 0 || outside)) {
-        const start = inside ? sel.focusOffset === 0 : boundary!.placement === "before"
+      if(mathBoundary) {
+        const {formula, start, inside} = mathBoundary
         const left = getComputedStyle(formula).direction === "rtl" ? !start : start
         this.#markSelection(formula, `math-caret-${inside ? "inside" : "outside"}-${left ? "left" : "right"}`)
         this.#markSelection(document.body, "math-boundary-caret")
-        const caret = this.#showSelectionCaret("text")
-        caret.style.fontSize = getComputedStyle(inside ?? formula.parentElement ?? formula).fontSize
-        const rect = this.editor.features.math.structuralTextRect(formula, start ? 0 : formula.childNodes.length, !inside)
-        if(rect) {
-          caret.style.setProperty("--math-caret-top", `calc(anchor(top) + ${rect.top - formula.getBoundingClientRect().top}px)`)
-          caret.style.setProperty("--math-caret-height", `${rect.height}px`)
-        }
+        this.#positionMathBoundaryCaret(this.#showSelectionCaret("text"), mathBoundary)
       }
     }
     // Native text carets can disappear after prevented touch gestures or

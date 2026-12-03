@@ -2853,20 +2853,22 @@ body:state(ww-math-boundary-caret)::part(selection-caret-text) {
   top: var(--math-caret-top, calc(anchor(center) - 0.5em));
   height: var(--math-caret-height, 1em);
   width: 1px;
+  transform: var(--math-caret-transform, none);
+  transform-origin: 0 0;
   animation: var(--ww-ui-animation, blink 1s step-end infinite);
 }
 
 body:has(:state(ww-math-caret-inside-left))::part(selection-caret-text) {
-  left: calc(anchor(left) + 2px);
+  left: var(--math-caret-left, calc(anchor(left) + 2px));
 }
 body:has(:state(ww-math-caret-inside-right))::part(selection-caret-text) {
-  left: calc(anchor(right) - 3px);
+  left: var(--math-caret-left, calc(anchor(right) - 3px));
 }
 body:has(:state(ww-math-caret-outside-left))::part(selection-caret-text) {
-  left: calc(anchor(left) - 2px);
+  left: var(--math-caret-left, calc(anchor(left) - 2px));
 }
 body:has(:state(ww-math-caret-outside-right))::part(selection-caret-text) {
-  left: calc(anchor(right) + 1px);
+  left: var(--math-caret-left, calc(anchor(right) + 1px));
 }
 
 /* Popup boundaries need a visible caret independent of the button's native caret. */

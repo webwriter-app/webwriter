@@ -7,12 +7,15 @@ import {MATH_NAMESPACE, mathArity, mathBoundaryPoint, mathCommandAliases, mathEl
 import {hasTextStyleMark, styleMarkNames, textStyleMarks, textStyleMarkRules, textStyleMarkValue, type MarkName, type TextStyleMark} from "../marks"
 import {parseInlineStyle} from "../inline-style-declarations"
 import {MathCompletionInput} from "./math-completion"
+import type {TransformationFeature} from "./transformation"
 import {mathKeyboardTabEvent} from "../editor-bridge"
 import formulaIcon from "@tabler/icons/outline/math.svg?raw"
 
 const formulaStyleNames: readonly string[] = [...styleMarkNames, ...new Set(textStyleMarks.map(mark => textStyleMarkRules[mark].property))]
 
 type Point = [Node, number]
+type FormulaBox = NonNullable<ReturnType<TransformationFeature["orientedBox"]>>
+type FormulaGeometry = {box: FormulaBox, matrices: WeakMap<Element, DOMMatrix>}
 const indexOf = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)
 const isMath = (node: Node): node is Element => node instanceof Element && node.namespaceURI === MATH_NAMESPACE
 const emptyMath = (node: Node): boolean => node instanceof Text ? !node.data.trim()
@@ -364,7 +367,7 @@ export class MathFeature extends EditorFeature {
         || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema)
         || !(event.target instanceof Node)) return
       const root = mathRoot(event.target)
-      if(!root || mathBoundaryPoint(root, event.clientX, event.clientY)) return
+      if(!root || mathBoundaryPoint(root, event.clientX, event.clientY, this.formulaGeometry(root)?.box)) return
       event.preventDefault()
       event.stopImmediatePropagation()
       this.drag = null
@@ -463,7 +466,8 @@ export class MathFeature extends EditorFeature {
     cut: event => this.clipboard(event, true),
     scroll: event => {
       const root = this.activeMath
-      if(root && event.target instanceof Node && event.target.contains(root)) this.scheduleRefresh()
+      if(root && event.target instanceof Node && event.target.contains(root)
+        || hasPresentationState(document.body, "math-boundary-caret")) this.scheduleRefresh()
     },
   }
 
@@ -477,14 +481,17 @@ export class MathFeature extends EditorFeature {
       if(!this.drag.root.isConnected || !document.getSelection()?.anchorNode?.isConnected) { this.drag = null; return }
       event.preventDefault()
       const root = this.drag.root
-      const rect = root.getBoundingClientRect()
-      const outside = root.getAttribute("display") !== "block" && (event.clientX < rect.left || event.clientX > rect.right
-        || event.clientY < rect.top || event.clientY > rect.bottom || Boolean(mathBoundaryPoint(root, event.clientX, event.clientY)))
-      if(outside) {
-        const point = $.pointFromCoords(event.clientX, event.clientY, event.target, this.editor.schema, $.flowRoot)
-        if(point) document.getSelection()?.extend(point.node, point.offset)
+      const geometry = this.formulaGeometry(root)
+      const rect = this.formulaRect(root, geometry)
+      const point = geometry?.box.toLocal.transformPoint({x: event.clientX, y: event.clientY}) ?? {x: event.clientX, y: event.clientY}
+      const boundary = mathBoundaryPoint(root, event.clientX, event.clientY, geometry?.box)
+      const overFormula = point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom
+      if(root.getAttribute("display") !== "block" && (!overFormula || boundary)) {
+        const target = (geometry && overFormula ? boundary : null)
+          ?? $.pointFromCoords(event.clientX, event.clientY, event.target, this.editor.schema, $.flowRoot)
+        if(target) document.getSelection()?.extend(target.node, target.offset)
       }
-      else document.getSelection()?.extend(...this.nearestPoint(root, event.clientX, event.clientY))
+      else document.getSelection()?.extend(...this.nearestPoint(root, point.x, point.y, geometry))
       this.refresh()
     },
     selectionchange: () => { this.pendingStyles(); this.scheduleRefresh() },
@@ -1463,11 +1470,12 @@ export class MathFeature extends EditorFeature {
     // Native MathML hit testing can report MATH for all of its arguments.
     // Resolve the deepest rendered child under the pointer from the live DOM.
     if(root && target === root) {
+      const geometry = this.formulaGeometry(root)
+      const {x, y} = geometry?.box.toLocal.transformPoint({x: event.clientX, y: event.clientY}) ?? {x: event.clientX, y: event.clientY}
       target = Array.from(root.querySelectorAll("*")).reverse().find(element => {
         if(!isMath(element) || mathRoot(element) !== root) return false
-        const rect = element.getBoundingClientRect()
-        return rect.width > 0 && rect.height > 0 && event.clientX >= rect.left && event.clientX < rect.right
-          && event.clientY >= rect.top && event.clientY < rect.bottom
+        const rect = this.formulaRect(element, geometry)
+        return rect.width > 0 && rect.height > 0 && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
       }) ?? root
     }
     let position: Element | null = null
@@ -1491,18 +1499,21 @@ export class MathFeature extends EditorFeature {
     if(this.drag?.root.isConnected && this.drag.pointerId !== event.pointerId || event.pointerType === "touch" && event.isPrimary === false) return
     const root = mathRoot(event.target)
     if(!root) return
-    if(mathBoundaryPoint(root, event.clientX, event.clientY)) return
+    const geometry = this.formulaGeometry(root)
+    const boundary = mathBoundaryPoint(root, event.clientX, event.clientY, geometry?.box)
+    if(boundary && !geometry) return
     event.preventDefault()
     event.stopImmediatePropagation()
     this.dismissCommand()
-    const nearest = this.nearestPoint(root, event.clientX, event.clientY)
+    const point = geometry?.box.toLocal.transformPoint({x: event.clientX, y: event.clientY}) ?? {x: event.clientX, y: event.clientY}
+    const nearest: Point = boundary ? [boundary.node, boundary.offset] : this.nearestPoint(root, point.x, point.y, geometry)
     if(event.shiftKey && document.getSelection()?.rangeCount) document.getSelection()?.extend(...nearest)
     else $.move(...nearest)
-    this.drag = {root, pointerId: event.pointerId}
+    if(!boundary) this.drag = {root, pointerId: event.pointerId}
     this.changed()
   }
 
-  private nearestPoint(root: Element, x: number, y: number): Point {
+  private nearestPoint(root: Element, x: number, y: number, geometry?: FormulaGeometry): Point {
     const points = this.stops(root)
     let nearest: Point = [root, 0]
     let distance = Infinity
@@ -1514,13 +1525,13 @@ export class MathFeature extends EditorFeature {
         const parent = element.parentElement
         if(parent && ["msub", "msup", "msubsup"].includes(parent.localName)
           && element !== parent.firstElementChild) {
-          const bounds = element.getBoundingClientRect()
+          const bounds = this.formulaRect(element, geometry)
           const rtl = getComputedStyle(parent).direction === "rtl"
           if(bounds.width && (rtl ? x < bounds.left - 1 : x > bounds.right + 1)) return
         }
         element = parent
       }
-      const rect = this.pointRect(point)
+      const rect = this.pointRect(point, false, geometry)
       const value = Math.abs(x - rect.left) + Math.abs(y - (rect.top + rect.height / 2)) * 2
       if(value < distance) { distance = value; nearest = point }
     })
@@ -1623,13 +1634,41 @@ export class MathFeature extends EditorFeature {
     this.caret = null
   }
 
+  private formulaGeometry(root: Element): FormulaGeometry | undefined {
+    const matrices = new WeakMap<Element, DOMMatrix>()
+    const box = this.editor.features.transformation.orientedBox(root, matrices)
+    if(box) return {box, matrices}
+  }
+
+  private formulaRect(element: Element, geometry?: FormulaGeometry) {
+    if(!geometry) return element.getBoundingClientRect()
+    const {box, matrices} = geometry
+    const {corners} = this.editor.features.transformation.boxGeometry(element, false, matrices)
+    const points = corners.map(point => box.toLocal.transformPoint(point))
+    const left = Math.min(...points.map(point => point.x)), right = Math.max(...points.map(point => point.x))
+    const top = Math.min(...points.map(point => point.y)), bottom = Math.max(...points.map(point => point.y))
+    return new DOMRect(left, top, right - left, bottom - top)
+  }
+
+  /** The shared inline boundary caret uses the same local baseline as the formula caret. */
+  rotatedBoundaryCaret(root: Element, start: boolean, inside: boolean, left: boolean) {
+    const geometry = this.formulaGeometry(root)
+    if(!geometry) return null
+    const {box} = geometry
+    const rect = this.structuralTextRect(root, start ? 0 : root.childNodes.length, !inside, geometry)
+    const height = rect?.height || parseFloat(getComputedStyle(inside ? root : root.parentElement ?? root).fontSize) || 16
+    const x = left ? inside ? 2 : -2 : box.width + (inside ? -3 : 1)
+    const {x: clientX, y: clientY} = box.toClient.transformPoint({x, y: rect?.top ?? (box.height - height) / 2})
+    return {left: fixedClientX(clientX), top: clientY, height, transform: box.styles.transform}
+  }
+
   /** Measure a character at a structural stop without touching authored DOM.
    * A zero-height inline box gives the probe's baseline before and after the
    * insertion, so fractions and radicals cannot inflate the caret height. */
-  structuralTextRect(node: Node, offset: number, outside = false): DOMRect | null {
+  structuralTextRect(node: Node, offset: number, outside = false, geometry?: FormulaGeometry): DOMRect | null {
     const root = mathRoot(node)
     if(!root) return null
-    const actual = root.getBoundingClientRect()
+    const actual = geometry ? new DOMRect(0, 0, geometry.box.width, geometry.box.height) : root.getBoundingClientRect()
     if(!actual.height) return null
     const originals = [root, ...root.querySelectorAll("*")]
     if(originals.some(element => !isMath(element) || element.localName.includes("-") || element.hasAttribute("is"))) return null
@@ -1642,10 +1681,10 @@ export class MathFeature extends EditorFeature {
       copies[index].setAttribute("style", properties.map(key => `${key}:${style.getPropertyValue(key)}`).join(";"))
     })
     clone.setAttribute("style", `${clone.getAttribute("style")};display:inline math`)
-    const zoom = this.zoom
+    const zoom = geometry ? 1 : this.zoom
     const probe = document.createElement("span")
     // The appendix is outside the canvas transform and the slide's CSS zoom.
-    // Keep probe measurements in the same client coordinates as authored math.
+    // Measure in the formula's layout coordinates when it has its own axes.
     probe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;transform-origin:0 0"
     if(this.editor.features.slides.active) probe.style.zoom = String(zoom)
     else probe.style.transform = `scale(${zoom})`
@@ -1694,7 +1733,7 @@ export class MathFeature extends EditorFeature {
       }
       range.collapse(true)
       const start = range.getBoundingClientRect()
-      const bounds = container.getBoundingClientRect()
+      const bounds = container === root ? actual : this.formulaRect(container, geometry)
       const fitPlaceholder = !outside && !element.childNodes.length && !this.isFencedPlaceholder(element)
       const style = getComputedStyle(element)
       const paddingTop = node === root ? (parseFloat(style.paddingTop) || 0) * zoom : 0
@@ -1719,8 +1758,8 @@ export class MathFeature extends EditorFeature {
     finally { probe.remove() }
   }
 
-  private pointRect([node, offset]: Point, measureText = false): DOMRect {
-    const measured = measureText ? this.structuralTextRect(node, offset) : null
+  private pointRect([node, offset]: Point, measureText = false, geometry?: FormulaGeometry): DOMRect {
+    const measured = measureText ? this.structuralTextRect(node, offset, false, geometry) : null
     if(measured) return measured
     if(node instanceof Element) {
       const previous = node.childNodes[offset - 1]
@@ -1728,12 +1767,12 @@ export class MathFeature extends EditorFeature {
       const adjacent = previous instanceof Element && !Boolean(plainToken(previous)) ? previous
         : next instanceof Element && !Boolean(plainToken(next)) ? next : null
       if(adjacent) {
-        const bounds = adjacent.getBoundingClientRect()
+        const bounds = this.formulaRect(adjacent, geometry)
         // A row boundary after a script belongs to the base's baseline and
         // font size. A collapsed native Range can instead resolve into it.
         let baseline = adjacent
         while(["msub", "msup", "msubsup"].includes(baseline.localName) && baseline.firstElementChild) baseline = baseline.firstElementChild
-        const vertical = baseline.getBoundingClientRect()
+        const vertical = this.formulaRect(baseline, geometry)
         const rtl = getComputedStyle(node).direction === "rtl"
         const end = adjacent === previous
         return new DOMRect(end !== rtl ? bounds.right : bounds.left, vertical.top, 0, vertical.height || 20)
@@ -1743,15 +1782,25 @@ export class MathFeature extends EditorFeature {
     range.setStart(node, offset)
     range.collapse(true)
     const rect = range.getBoundingClientRect()
-    if(rect.height) return rect
+    if(geometry && (rect.width || rect.height)) {
+      // The client rect encloses the transformed caret segment. Its center is
+      // invariant, and the length follows the stronger axis of the transform.
+      const {matrix: {c, d}, toLocal} = geometry.box
+      const height = Math.abs(c) > Math.abs(d) ? rect.width / Math.abs(c) : rect.height / Math.abs(d)
+      if(height > 0) {
+        const center = toLocal.transformPoint({x: rect.left + rect.width / 2, y: rect.top + rect.height / 2})
+        return new DOMRect(center.x, center.y - height / 2, 0, height)
+      }
+    }
+    else if(rect.height) return rect
     if(node instanceof Element) {
       const previous = node.childNodes[offset - 1]
       const next = node.childNodes[offset]
       const element = next instanceof Element ? next : previous instanceof Element ? previous : node
-      const bounds = element.getBoundingClientRect()
+      const bounds = this.formulaRect(element, geometry)
       return new DOMRect(next || element === node ? bounds.left : bounds.right, bounds.top, 0, bounds.height || 20)
     }
-    const bounds = node.parentElement!.getBoundingClientRect()
+    const bounds = this.formulaRect(node.parentElement!, geometry)
     return new DOMRect(offset ? bounds.right : bounds.left, bounds.top, 0, bounds.height)
   }
 
@@ -1845,6 +1894,7 @@ export class MathFeature extends EditorFeature {
 
   refresh() {
     this.refreshPlaceholders()
+    this.editor.features.selection.refreshMathBoundaryCaret()
     this.validateCommand()
     if(this.deadPowerInput && (!this.isComposingPower || !this.deadPowerTarget?.[0].isConnected)) this.cancelDeadPowerComposition()
     if(this.hovered && !mathRoot(this.hovered)) this.setHovered(null)
@@ -1906,7 +1956,12 @@ export class MathFeature extends EditorFeature {
       this.overlay.setAttribute("aria-hidden", "true")
       this.editor.addAppendix(this.overlay)
     }
-    this.overlay.style.left = `${fixedClientX(0)}px`
+    const geometry = this.formulaGeometry(root)
+    const box = geometry?.box
+    Object.assign(this.overlay.style, {
+      left: box ? `${fixedClientX(box.toClient.e)}px` : "0px", top: box ? `${box.toClient.f}px` : "0px",
+      transform: box?.styles.transform ?? "", transformOrigin: "0 0",
+    })
     // Keep the caret connected so refreshing guides cannot restart its blink.
     Array.from(this.overlay.children).forEach(child => { if(child !== this.caret) child.remove() })
     const caretPoint: Point | null = this.deadPowerTarget ?? (selection?.isCollapsed && selection.focusNode ? [selection.focusNode, selection.focusOffset] : null)
@@ -1914,7 +1969,7 @@ export class MathFeature extends EditorFeature {
     const caretOffset = caretPoint?.[1] ?? 0
     const caretElement = caretNode instanceof Element ? caretNode : caretNode?.parentElement
     const structuralCaret = Boolean(caretNode && caretElement
-      && (emptyBlock || Boolean(isRow(caretElement)) || caretElement.localName !== "mtext" && plainToken(caretElement))
+      && (emptyBlock || Boolean(isRow(caretElement)) || (geometry || caretElement.localName !== "mtext") && plainToken(caretElement))
       && !(caretNode === root && root.childNodes.length && root.getAttribute("display") !== "block"
         && (caretOffset === 0 || caretOffset === root.childNodes.length)))
     if(!structuralCaret) { this.caret?.remove(); this.caret = null }
@@ -1932,11 +1987,12 @@ export class MathFeature extends EditorFeature {
     }
     markers.forEach((marker, element) => {
       if(marker !== "math-slot" || outerRows.has(element) || emptyBlock) return
-      const rect = element.getBoundingClientRect()
-      const glyph = this.isFencedPlaceholder(element) ? this.structuralTextRect(element, 0) : null
+      const rect = this.formulaRect(element, geometry)
+      const glyph = this.isFencedPlaceholder(element) ? this.structuralTextRect(element, 0, false, geometry) : null
       const style = getComputedStyle(element)
-      const paddingLeft = (parseFloat(style.paddingLeft) || 0) * this.zoom
-      const paddingRight = (parseFloat(style.paddingRight) || 0) * this.zoom
+      const zoom = geometry ? 1 : this.zoom
+      const paddingLeft = (parseFloat(style.paddingLeft) || 0) * zoom
+      const paddingRight = (parseFloat(style.paddingRight) || 0) * zoom
       const guide = document.createElement("span")
       // Fenced slots reserve only ink ascent for delimiter layout, but their
       // visible guide and caret use the full character box. Other slots keep
@@ -1946,13 +2002,20 @@ export class MathFeature extends EditorFeature {
       this.overlay!.append(guide)
     })
     if(selection?.isCollapsed && selection.focusNode) {
-      const rect = this.pointRect(caretPoint ?? [selection.focusNode, selection.focusOffset], structuralCaret)
-      this.input?.refresh(rect)
+      const measure = structuralCaret && (emptyBlock || caretElement?.localName !== "mtext")
+      const rect = this.pointRect(caretPoint ?? [selection.focusNode, selection.focusOffset], measure, geometry)
+      if(box) {
+        const top = box.toClient.transformPoint({x: rect.left, y: rect.top})
+        const bottom = box.toClient.transformPoint({x: rect.left, y: rect.bottom})
+        this.input?.refresh(new DOMRect(Math.min(top.x, bottom.x), Math.min(top.y, bottom.y), Math.abs(bottom.x - top.x), Math.abs(bottom.y - top.y)))
+      }
+      else this.input?.refresh(rect)
       if(structuralCaret) {
-        const inset = !emptyBlock && caretNode instanceof Element && markers.get(caretNode) === "math-slot" && !outerRows.has(caretNode) ? 1 : 0
+        const width = box ? 1 / Math.hypot(box.matrix.a, box.matrix.b) : 1
+        const inset = !emptyBlock && caretNode instanceof Element && markers.get(caretNode) === "math-slot" && !outerRows.has(caretNode) ? width : 0
         const caret = this.caret ??= document.createElement("span")
         caret.setAttribute("part", "math-caret")
-        caret.style.cssText = `position:absolute;background:currentColor;width:1px;left:${rect.left + inset}px;top:${rect.top}px;height:${rect.height}px;animation:var(--ww-ui-animation, blink 1s step-end 0s infinite)`
+        caret.style.cssText = `position:absolute;background:currentColor;width:${width}px;left:${rect.left + inset}px;top:${rect.top}px;height:${rect.height}px;animation:var(--ww-ui-animation, blink 1s step-end 0s infinite)`
         if(caret.parentNode !== this.overlay) this.overlay.append(caret)
       }
     }

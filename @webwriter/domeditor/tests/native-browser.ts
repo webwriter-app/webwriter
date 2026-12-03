@@ -6170,7 +6170,7 @@ await check("whole formulas receive one blue selection layer", async () => {
 
 await check("empty formula carets fit their space and blink across presentation refreshes", async () => {
   const paragraph = document.createElement("p")
-  fixture.append(paragraph)
+  document.body.append(paragraph)
   try {
     for(const display of ["inline", "block"]) for(const direction of ["ltr", "rtl"]) for(const content of ["", "<mrow></mrow>", "<mrow><mrow></mrow></mrow>", "<mstyle><mrow></mrow></mstyle>", "<mtext></mtext>", "<mfrac><mrow></mrow><mi>a</mi></mfrac>"]) {
       if(display === "inline" && content === "<mtext></mtext>") continue // Inline text tokens use the native text caret.
@@ -6293,7 +6293,7 @@ await check("empty roots keep their baseline and one caret across focus and form
 
 await check("structural formula carets match inserted text without duplicate capture carets", async () => {
   const paragraph = document.createElement("p")
-  fixture.append(paragraph)
+  document.body.append(paragraph)
   try {
     for(const display of ["inline", "block"]) for(const direction of ["ltr", "rtl"]) {
       for(const offset of [0, 1]) for(const content of [
@@ -6374,10 +6374,11 @@ await check("formula carets follow canvas and slide zoom", async () => {
     frame.style.cssText = "width:1100px;max-width:none;height:800px"
     const content = `<p style="position:absolute;left:${mode === "slides" ? 500 : 120}px;top:100px;width:400px;font-size:32px"></p>`
     frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style></head><body class="ww-${mode}">${mode === "slides" ? `<div class="ww-slides-viewport"><section class="ww-slide" id="slide">${content}</section></div>` : content}<script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow!
-      await waitForFixtureEditor(view)
+      await loaded
       assert(view.editor, `${mode}: fixture did not initialize`)
       const editor = view.editor!, doc = frame.contentDocument!, paragraph = doc.querySelector("p")!
       await layoutFrame()
@@ -6445,6 +6446,122 @@ await check("formula carets follow canvas and slide zoom", async () => {
       assert(!editor.toHTML(true).includes("math-caret") && !editor.doc.body.toString().includes("◆"), `${mode}: measurement artifacts leaked`)
     }
     finally {frame.contentWindow?.editor?.destroy(); frame.remove()}
+  }
+})
+
+await check("rotated MathML carets stay on formula positions in Canvas and Slides", async () => {
+  for(const mode of ["canvas", "slides"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:1080px;height:780px;max-width:none;border:0"
+    const fixture = '<p>Formula fixture</p>'
+    const body = mode === "slides" ? `<div class="ww-slides-viewport"><section class="ww-slide">${fixture}</section></div>` : fixture
+    frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-${mode}">${body}
+      <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    nativeRootEditor.addAppendix(frame)
+    const view = frame.contentWindow as Window & typeof globalThis
+    try {
+      await loaded
+      const doc = view.document, editor = view.editor!, container = mode === "canvas" ? doc.body : doc.querySelector(".ww-slide")!
+      assert(editor, `${mode}: MathML rotation fixture did not initialize: ${view.editorError}`)
+      const selection = doc.getSelection()!, feature = editor.features.math
+      const activate = (node: Node, offset: number) => {
+        selection.setPosition(node, offset)
+        editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+        feature.refresh()
+      }
+      const center = (rect: DOMRect) => ({x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2})
+      const position = (element: Element) => center(element.getBoundingClientRect())
+      const near = (a: {x: number, y: number}, b: {x: number, y: number}, label: string) => {
+        assert(Math.hypot(a.x - b.x, a.y - b.y) < 2, `${label}: (${a.x}, ${a.y}) vs (${b.x}, ${b.y})`)
+      }
+      const part = (name: string) => editor.appendix.querySelector<HTMLElement>(`[part~="${name}"]`)
+      const angleOf = (caret: HTMLElement) => {
+        const transform = view.getComputedStyle(caret).transform
+        const parentTransform = caret.parentElement ? view.getComputedStyle(caret.parentElement).transform : "none"
+        const own = new view.DOMMatrix(transform === "none" ? undefined : transform)
+        const parent = new view.DOMMatrix(parentTransform === "none" ? undefined : parentTransform)
+        const matrix = parent.multiply(own)
+        return Math.atan2(matrix.b, matrix.a) * 180 / Math.PI
+      }
+      const visibleCaret = () => part("math-caret") ?? part("selection-caret-text")
+      const content = "<mrow><mfrac><mi>abc</mi><mrow></mrow></mfrac><msup><mi>x</mi><mn>2</mn></msup><mtext>note</mtext><mrow><mo>(</mo><mrow></mrow><mo>)</mo></mrow><mi>z</mi></mrow>"
+      for(const display of ["inline", "block"] as const) for(const direction of ["ltr", "rtl"] as const) {
+        const html = `<math display="${display}" dir="${direction}">${content}</math>`
+        container.innerHTML = display === "inline" ? `<p><span>Before</span>${html}<span>After</span></p>` : `<p>${html}</p>`
+        const formula = container.querySelector("math")!, item = container.firstElementChild as HTMLElement
+        item.style.cssText = "left:375px;top:230px;width:340px;font-size:30px"
+        const row = formula.firstElementChild!, token = formula.querySelector("mfrac mi")!.firstChild!
+        const slot = formula.querySelector("mfrac > mrow")!, text = formula.querySelector("mtext")!.firstChild!
+        const fenced = formula.querySelector("mrow > mrow > mrow")!
+        const points: [Node, number, string][] = [
+          [formula, 0, "inner start"], [formula, formula.childNodes.length, "inner end"],
+          [row, 1, "after fraction"], [row, 2, "after script"], [slot, 0, "empty argument"],
+          [token, 0, "token start"], [token, 1, "token middle"], [token, token.textContent!.length, "token end"],
+          [text, 2, "text token middle"], [fenced, 0, "empty fenced argument"],
+        ]
+        if(display === "inline") points.push([item, 1, "outside before"], [item, 2, "outside after"])
+        await layoutFrame()
+        for(const [node, offset, label] of points) {
+          item.style.rotate = "none"
+          activate(node, offset)
+          const reference = doc.createRange()
+          reference.setStart(node, offset)
+          reference.collapse(true)
+          const baseline = visibleCaret()?.getBoundingClientRect() ?? reference.getBoundingClientRect()
+          const origin = position(item), stop = center(baseline)
+          const authored = formula.innerHTML
+          for(const angle of [-35, 45, 90, 150]) {
+            item.style.rotate = `${angle}deg`
+            feature.refresh()
+            const caret = visibleCaret()
+            const context = `${mode}/${display}/${direction}/${label}/${angle}`
+            assert(caret && Math.abs(angleOf(caret) - angle) < 1, `${context}: caret did not rotate`)
+            const actualOrigin = position(item), delta = new view.DOMMatrix().rotate(angle)
+              .transformPoint({x: stop.x - origin.x, y: stop.y - origin.y})
+            near(center(caret!.getBoundingClientRect()), {x: actualOrigin.x + delta.x, y: actualOrigin.y + delta.y}, context)
+            assert((Boolean(part("math-caret")) ? 1 : 0) + (Boolean(part("selection-caret-text")) ? 1 : 0) === 1,
+              `${context}: duplicate caret`)
+            assert(formula.innerHTML === authored, `${context}: measuring changed the formula`)
+          }
+        }
+        if(display === "block") for(const [offset, label] of [[0, "before"], [1, "after"]] as const) {
+          activate(item, offset)
+          const gap = part("gap-caret")!
+          assert(gap && Math.abs(angleOf(gap) - 150) < 1, `${mode}/${label}: block gap did not rotate`)
+        }
+        if(display === "inline") {
+          item.style.rotate = "none"
+          const origin = position(item), bounds = formula.getBoundingClientRect()
+          item.style.rotate = "90deg"
+          const rotated = position(item)
+          for(const [x, offset] of [[bounds.left + .75, direction === "rtl" ? 2 : 1],
+            [bounds.right - .75, direction === "rtl" ? 1 : 2]]) {
+            const point = new view.DOMMatrix().rotate(90).transformPoint({x: x - origin.x, y: center(bounds).y - origin.y})
+            formula.dispatchEvent(new view.PointerEvent("pointerdown", {
+              bubbles: true, cancelable: true, clientX: rotated.x + point.x, clientY: rotated.y + point.y,
+            }))
+            formula.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true}))
+            assert(selection.focusNode === item && selection.focusOffset === offset, `${mode}/${direction}: wrong rotated inline edge`)
+          }
+        }
+      }
+      container.innerHTML = '<p style="left:375px;top:230px;width:340px;font-size:30px;rotate:-35deg"><math display="block"><mrow></mrow></math></p>'
+      const empty = container.querySelector("math")!
+      const {x, y} = position(empty)
+      empty.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: x, clientY: y}))
+      empty.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true}))
+      assert(empty.contains(selection.focusNode) && selection.focusOffset === 0, `${mode}: rotated empty formula was not hit`)
+      const caret = part("math-caret")!
+      assert(caret && Math.abs(angleOf(caret) + 35) < 1, `${mode}: empty-block caret did not rotate`)
+      near(center(caret.getBoundingClientRect()), position(empty), `${mode}: empty-block caret center`)
+      empty.dispatchEvent(new view.WheelEvent("wheel", {bubbles: true, cancelable: true, ctrlKey: true, deltaY: 210, clientX: x, clientY: y}))
+      await layoutFrame()
+      near(center(caret.getBoundingClientRect()), position(empty), `${mode}: rotated empty caret after zoom`)
+      activate(container, 1)
+      assert(!part("math-caret") && !hasPresentationState(doc.body, "math-structural-caret"), `${mode}: leaving the formula retained its caret`)
+    }
+    finally { view.editor?.destroy(); frame.remove() }
   }
 })
 
