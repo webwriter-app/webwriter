@@ -1055,6 +1055,7 @@ const isGraphicSelection = (graphic: UnknownRecord) => graphic.active === true
   && isOptional(graphic.alternativeText, isString)
   && isOptional(graphic.mode, value => value === "select" || value === "draw" || value === "lines" || value === "curves")
   && isOptional(graphic.selectionCount, isNonnegativeInteger)
+  && isOptional(graphic.canDeleteSelection, isBoolean)
   && isOptional(graphic.shape, isGraphicShapeType)
   && isOptional(graphic.canConvertToConnector, isBoolean)
   && isOptional(graphic.parameters, isStringRecord)

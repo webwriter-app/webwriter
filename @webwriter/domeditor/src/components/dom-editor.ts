@@ -6311,6 +6311,10 @@ export class DomEditor extends LitElement {
       else this.focusEditor()
       return
     }
+    if(label === "delete-graphic-shapes") {
+      void this.execute({type: "deleteGraphicShapes"}).finally(() => this.focusEditor())
+      return
+    }
     if(label?.startsWith("toggle-graphic-option:")) {
       const name = label.slice("toggle-graphic-option:".length)
       if(name === "grid" || name === "snap" || name === "guides") {
@@ -10445,6 +10449,7 @@ export class DomEditor extends LitElement {
             @click=${() => { this.shapeKeyboardHidden = false; this.focusEditor() }}>${ribbonIcon("Graphic")}</button>` : nothing}
           <section class="shape-keyboard-area" aria-label=${t("Shape input")} ?hidden=${this.shapeKeyboardHidden}>
             <dom-editor-shape-keyboard .paint=${this.shapePaint} .mode=${this.graphicSelection.mode ?? "select"}
+              .canDeleteSelection=${this.graphicSelection.canDeleteSelection === true && !this.svgText && !this.htmlPending && this.historyState.preview === null}
               .insertionDisabled=${this.svgText}
               @shape-keyboard-command=${this.handleShapeKeyboardCommand}
               @shape-keyboard-preview=${this.handleShapeKeyboardPreview}

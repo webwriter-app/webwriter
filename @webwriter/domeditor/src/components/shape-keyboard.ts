@@ -37,6 +37,7 @@ export class ShapeKeyboard extends LitElement {
     keyRows: {state: true},
     paint: {attribute: false},
     mode: {attribute: false},
+    canDeleteSelection: {attribute: false},
     insertionDisabled: {attribute: false},
     keyboardInputDisabled: {attribute: false},
     customColor: {state: true},
@@ -64,7 +65,7 @@ export class ShapeKeyboard extends LitElement {
     }
     * { box-sizing: border-box; }
     section { display: flex; flex-direction: column; gap: .35rem; height: 100%; min-height: 0; }
-    .header { display: flex; align-items: center; gap: .5rem; }
+    .header { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
     .header { position: sticky; top: 0; z-index: 1; flex-shrink: 0; background: #f2f4f7; }
     .tabs, .drawing-modes { display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; gap: 0; }
     .tabs button, .drawing-modes button { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; white-space: nowrap; border-radius: 0; }
@@ -82,8 +83,13 @@ export class ShapeKeyboard extends LitElement {
     button:hover { background: #e8edf3; }
     button:focus-visible { outline: 2px solid #286bb3; outline-offset: 1px; }
     button[aria-pressed="true"] { color: #fff; border-color: #315f91; background: #315f91; }
-    .close { display: grid; place-items: center; width: 2rem; margin-left: auto; flex: 0 0 auto; border: 0; background: transparent; }
+    .close, .delete-selection { display: grid; place-items: center; width: 2rem; flex: none; }
+    .close { margin-left: auto; border: 0; background: transparent; }
     .close svg { width: 1.15rem; height: 1.15rem; }
+    .delete-selection { padding-inline: 0; }
+    .delete-selection:enabled { color: #a33a45; }
+    .delete-selection:enabled:hover { background: #fcedef; }
+    .delete-selection:disabled { background: #fff; }
     .grid, .drawing-panel { height: calc(4 * 2.2rem + 3 * .25rem); min-height: 0; }
     .grid { display: flex; gap: .75rem; }
     .main-keys { display: grid; flex: 11; min-width: 0; grid-template-rows: repeat(4, minmax(0, 1fr)); gap: .25rem; }
@@ -134,6 +140,9 @@ export class ShapeKeyboard extends LitElement {
       .key { padding-inline: .08rem; }
       .shape-hint { font-size: .55rem; line-height: 1.05; }
     }
+    @container (max-width: 21rem) {
+      .header { gap: .25rem; }
+    }
 
   `
 
@@ -146,6 +155,7 @@ export class ShapeKeyboard extends LitElement {
   private previewViewBoxes = new Map<string, string>()
   paint: Required<GraphicShapePaint> = {...defaultGraphicShapePaint}
   mode: GraphicMode = "select"
+  canDeleteSelection = false
   insertionDisabled = false
   keyboardInputDisabled = false
   customColor = defaultGraphicShapePaint.stroke
@@ -312,6 +322,11 @@ export class ShapeKeyboard extends LitElement {
             <span class="tab-icon" aria-hidden="true">${ribbonIcon(this.modeLabel(mode))}</span><strong class="tab-label">${this.modeLabel(mode)}</strong>
           </button>`)}
         </div>
+        <button class="delete-selection" type="button" aria-label=${t("Delete selected shapes")} title=${t("Delete selected shapes")}
+          ?disabled=${!this.canDeleteSelection} @pointerdown=${this.keepSelection}
+          @click=${() => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
+            detail: {label: "delete-graphic-shapes"}, bubbles: true, composed: true,
+          }))}><span class="tab-icon" aria-hidden="true">${ribbonIcon("Delete")}</span></button>
         <button class="close" type="button" aria-label=${t("Hide shape keyboard")} title=${t("Hide shape keyboard")}
           @pointerdown=${this.keepSelection} @click=${() => { this.closeBrushDialog(); this.dispatchEvent(new CustomEvent("shape-keyboard-close", {bubbles: true, composed: true})) }}>${ribbonIcon("Reject")}</button>
       </div>

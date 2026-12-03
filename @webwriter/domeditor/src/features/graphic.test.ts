@@ -4589,7 +4589,7 @@ describe("graphic editing", () => {
     expect(connector).toHaveAttribute("points", "200,150 350,150 350,350 500,350")
   })
 
-  it("removes connectors attached to a deleted shape", async () => {
+  it.each(["keyboard", "command"])("removes connectors attached to a shape deleted by %s", async method => {
     editor.features.graphic.actions.insertGraphic({type: "insertGraphic"})
     const graphic = document.querySelector("svg")!
     graphic.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0}))
@@ -4603,18 +4603,59 @@ describe("graphic editing", () => {
     rectangle.setAttribute("height", "100")
     connector.setAttribute("points", "200,150 300,150")
     clickShape(rectangle)
+    await mutationsDelivered()
+    expect(editor.features.graphic.getState()?.canDeleteSelection).toBe(true)
 
-    const deletion = new KeyboardEvent("keydown", {bubbles: true, cancelable: true, key: "Delete"})
-    document.dispatchEvent(deletion)
+    if(method === "keyboard") {
+      const deletion = new KeyboardEvent("keydown", {bubbles: true, cancelable: true, key: "Delete"})
+      document.dispatchEvent(deletion)
+      expect(deletion.defaultPrevented).toBe(true)
+    }
+    else {
+      expect(editor.features.graphic.actions.deleteGraphicShapes({type: "deleteGraphicShapes"})).toBe(true)
+    }
     await mutationsDelivered()
 
-    expect(deletion.defaultPrevented).toBe(true)
     expect(graphic.isConnected).toBe(true)
     expect(editor.features.selection.captureSelectedElement).toBe(graphic)
     expect(rectangle.isConnected).toBe(false)
     expect(connector.isConnected).toBe(false)
     expect(document.querySelector("rect")).toBeNull()
     expect(document.querySelector("polyline")).toBeNull()
+    expect(editor.features.graphic.getState()?.canDeleteSelection).toBeUndefined()
+    editor.features.history.actions.undo({type: "undo"})
+    expect(graphic.querySelector("rect")).not.toBeNull()
+    expect(graphic.querySelector("polyline")).not.toBeNull()
+  })
+
+  it("deletes multiple selected shapes through the command and restores them in one undo", async () => {
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    const graphic = document.querySelector("svg")!
+    editor.features.graphic.actions.addGraphicShape({type: "addGraphicShape", shape: "ellipse"})
+    clickShape(graphic.querySelector("rect")!, true)
+    expect(editor.features.graphic.getState()).toMatchObject({selectionCount: 2, canDeleteSelection: true})
+    await mutationsDelivered()
+
+    expect(editor.features.graphic.actions.deleteGraphicShapes({type: "deleteGraphicShapes"})).toBe(true)
+    expect(graphicShapeRoots(graphic)).toHaveLength(0)
+    await mutationsDelivered()
+
+    editor.features.history.actions.undo({type: "undo"})
+    expect(graphicShapeRoots(graphic)).toHaveLength(2)
+    editor.features.history.actions.redo({type: "redo"})
+    expect(graphicShapeRoots(graphic)).toHaveLength(0)
+  })
+
+  it.each(["editing is locked", "the selected shape is replaced"])("rejects the delete command if %s", reason => {
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic", shape: "rectangle"})
+    const graphic = document.querySelector("svg")!
+    const shape = editor.features.graphic.selectedShape!
+    if(reason === "editing is locked") editor.lockEditing(editor, {keepEditingMode: true})
+    else shape.replaceWith(shape.cloneNode(true))
+
+    expect(editor.features.graphic.getState()?.canDeleteSelection).toBeUndefined()
+    expect(editor.features.graphic.actions.deleteGraphicShapes({type: "deleteGraphicShapes"})).toBe(false)
+    expect(graphicShapeRoots(graphic)).toHaveLength(1)
   })
 
   it.each([
