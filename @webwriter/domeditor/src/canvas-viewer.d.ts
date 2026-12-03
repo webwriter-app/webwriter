@@ -30,7 +30,7 @@ export class CanvasViewer {
   constructor(slot: HTMLSlotElement, background: HTMLElement, controls: HTMLElement, panSurface?: HTMLElement | null, onChange?: () => void, loadSnapdom?: LoadSnapdom, isAuthoredMutation?: (record: MutationRecord) => boolean, t?: Translate, bind?: BindCopy)
   readonly zoom: number
   readonly active: boolean
-  items(): (HTMLElement | SVGSVGElement)[]
+  items(): Element[]
   clientPoint(x: number, y: number): Point
   mountMinimap(toolbar: HTMLElement, editStartingView?: StartingViewEditing): void
   updateStartingView(): void

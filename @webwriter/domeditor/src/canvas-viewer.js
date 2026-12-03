@@ -430,7 +430,7 @@ class CanvasMinimap {
     this.origin = {x: origin.left - this.viewer.camera.x, y: origin.top - this.viewer.camera.y}
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
     for(const item of this.viewer.items()) {
-      if(item.matches(minimapExcluded) || getComputedStyle(item).visibility === "hidden") continue
+      if(item.closest(minimapExcluded) || getComputedStyle(item).visibility === "hidden") continue
       const rect = item.getBoundingClientRect()
       if(!rect.width || !rect.height) continue
       left = Math.min(left, rect.left); top = Math.min(top, rect.top)
@@ -500,11 +500,12 @@ class CanvasMinimap {
             afterClone: cancelIfStale,
             beforeRender: async context => {
               cancelIfStale()
-              // SnapDOM flattens the slot into a fragment. Recreate its
-              // containing block in the detached capture for absolute items.
-              // Children with the slot's font inherit it in the live tree.
+              // SnapDOM flattens the slot into a fragment. Recreate the
+              // slot's block layout and inherited font in the detached capture.
+              // SnapDOM's styles can otherwise make the wrapper inline, so
+              // percentage sizes on positioned children resolve incorrectly.
               const wrapper = document.createElement("div")
-              Object.assign(wrapper.style, {position: "relative", width: slot.style.width, height: slot.style.height,
+              Object.assign(wrapper.style, {display: "block", position: "relative", width: slot.style.width, height: slot.style.height,
                 fontFamily: getComputedStyle(slot).fontFamily})
               wrapper.append(context.clone)
               context.clone = wrapper
@@ -758,8 +759,10 @@ export class CanvasViewer {
   get zoom() { return this.camera.zoom }
 
   items() {
-    return Array.from(document.body.children).filter(el =>
-      (el instanceof HTMLElement || el instanceof SVGSVGElement) && !el.matches("style, script, link, meta, template") && !isCanvasStartingView(el))
+    // Layout repair wraps formulas in paragraphs. A positioned formula can
+    // extend beyond the wrapper's box and still needs to fit in the overview.
+    return Array.from(this.body.querySelectorAll(':scope > *, :scope > p:not([is]) > math[display="block"]'))
+      .filter(el => !el.matches("style, script, link, meta, template") && !isCanvasStartingView(el))
   }
 
   destroy() {

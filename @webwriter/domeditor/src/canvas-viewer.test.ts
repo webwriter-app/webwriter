@@ -3,6 +3,7 @@ import {hasPresentationState, setPresentationState} from "./presentation-state.j
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {CanvasViewer, canvasStartingView, mountCanvasReader} from "./canvas-viewer.js"
 import {DOMEditor} from "./domeditor"
+import {MATH_NAMESPACE} from "./math"
 import {parse} from "es-module-lexer"
 
 let reader: ReturnType<typeof mountCanvasReader>
@@ -157,7 +158,10 @@ describe("standalone canvas reader", () => {
       window.dispatchEvent(new Event("resize"))
     }
     resize(1000, 500)
-    document.body.innerHTML = '<p>Near</p><p>Far</p><div class="ww-canvas-starting-view"></div>'
+    document.body.innerHTML = '<p>Near</p><div class="ww-canvas-starting-view"></div>'
+    const formula = document.createElementNS(MATH_NAMESPACE, "math")
+    formula.setAttribute("display", "block")
+    document.body.append(formula)
     const appendix = document.body.shadowRoot ?? document.body.attachShadow({mode: "open"})
     const slot = document.createElement("slot")
     appendix.replaceChildren(slot)
@@ -169,11 +173,11 @@ describe("standalone canvas reader", () => {
       const [x, y, zoom] = camera()
       return rect(x, y, 1280 * zoom, 720 * zoom)
     })
-    for(const [index, item] of [...document.body.children].entries()) {
+    for(const item of document.body.children) {
       vi.spyOn(item, "getBoundingClientRect").mockImplementation(() => {
         const [x, y, zoom] = camera()
-        const position = Math.min(index, 1)
-        return rect(x + (position * 500 - 200) * zoom, y + (position * 200 - 50) * zoom, 100 * zoom, 60 * zoom)
+        const [left, top] = item === formula ? [300, 150] : [-200, -50]
+        return rect(x + left * zoom, y + top * zoom, 100 * zoom, 60 * zoom)
       })
     }
     const snapshot = vi.fn(async () => ({

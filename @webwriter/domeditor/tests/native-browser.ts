@@ -10473,6 +10473,61 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
   finally { frame.remove() }
 })
 
+await check("canvas minimap renders block formulas alongside other element types", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:600px;border:0"
+  frame.srcdoc = `<!doctype html><style>${canvasStyles}</style><body class="ww-canvas">
+    <math display="block" style="position:absolute;left:-640px;top:-180px;color:blue;font-size:72px"><mfrac><mi>x</mi><mn style="color:purple">2</mn></mfrac></math>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow!
+    await waitForFixtureEditor(view)
+    assert(view.editor, view.editorError ?? "minimap fixture did not initialize")
+    const doc = frame.contentDocument!
+    const map = view.editor!.appendix.querySelector<HTMLButtonElement>('[part="canvas-minimap"]')!
+    const thumbnail = map.querySelector("image")!
+    const readThumbnail = async (previous: string | null = null) => {
+      for(let i = 0; thumbnail.getAttribute("href") === previous && i < 150; i++) await new Promise(resolve => setTimeout(resolve, 20))
+      const href = thumbnail.getAttribute("href")
+      assert(href?.startsWith("data:image/png") && href !== previous && !map.disabled, "minimap did not capture the canvas")
+      const bitmap = new Image()
+      bitmap.src = href!
+      await bitmap.decode().catch(() => { throw new Error("minimap PNG could not be decoded") })
+      const canvas = document.createElement("canvas")
+      canvas.width = bitmap.naturalWidth; canvas.height = bitmap.naturalHeight
+      const drawing = canvas.getContext("2d")!
+      drawing.drawImage(bitmap, 0, 0)
+      const pixels = drawing.getImageData(0, 0, canvas.width, canvas.height).data
+      return {href, hasColor: (r: number, g: number, b: number) => pixels.some((value, i) => i % 4 === 3 && value >= 128
+        && Math.abs(pixels[i - 3] - r) < 32 && Math.abs(pixels[i - 2] - g) < 32 && Math.abs(pixels[i - 1] - b) < 32)}
+    }
+    const first = await readThumbnail()
+    assert(first.hasColor(0, 0, 255) && first.hasColor(128, 0, 128), "formula-only minimap omitted part of the fraction")
+
+    const image = document.createElement("canvas")
+    image.width = 100; image.height = 70
+    const drawing = image.getContext("2d")!
+    drawing.fillStyle = "cyan"
+    drawing.fillRect(0, 0, image.width, image.height)
+    doc.body.insertAdjacentHTML("beforeend", `
+      <p style="left:0;top:20px;color:red;font-size:60px">Text</p>
+      <svg width="120" height="80" style="left:220px;top:120px"><rect width="120" height="80" fill="lime"/><circle cx="80" cy="40" r="24" fill="yellow"/></svg>
+      <img width="100" height="70" style="left:420px;top:20px" alt="Image" src="${image.toDataURL()}">
+      <minimap-test-widget style="left:580px;top:120px;display:block"></minimap-test-widget>
+    `)
+    doc.querySelector("minimap-test-widget")!.attachShadow({mode: "open"}).innerHTML = '<div style="width:120px;height:80px;background:orange"></div>'
+    await doc.querySelector("img")!.decode()
+    const mixed = await readThumbnail(first.href)
+    assert(mixed.hasColor(0, 0, 255) && mixed.hasColor(128, 0, 128), "mixed minimap clipped the distant formula")
+    assert(mixed.hasColor(255, 0, 0), "mixed minimap omitted HTML text")
+    assert(mixed.hasColor(0, 255, 0) && mixed.hasColor(255, 255, 0), "mixed minimap clipped the SVG")
+    assert(mixed.hasColor(0, 255, 255), "mixed minimap omitted the image")
+    assert(mixed.hasColor(255, 165, 0), "mixed minimap omitted widget shadow content")
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
 await check("exported canvas runs its standalone viewer without editor dependencies", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width:900px;height:700px;border:0"
