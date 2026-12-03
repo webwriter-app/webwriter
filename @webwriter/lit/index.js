@@ -79,7 +79,7 @@ var widget_options_exports = {};
 __reExport(widget_options_exports, widget_options_star);
 import * as widget_options_star from "@webwriter/widget/widget-options";
 
-// ../widget/widget-data-block.ts
+// ../widget/widget-data-block.js
 var javaScriptMimeTypes = /* @__PURE__ */ new Set([
   "application/ecmascript",
   "application/javascript",

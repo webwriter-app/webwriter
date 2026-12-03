@@ -121,15 +121,48 @@ export declare function widgetOptionAttributeValue(type: WidgetOptionType, value
  */
 export declare function widgetDeclarations(widget: Element, kind: "options" | "actions" | "permissions" | "optionGroups" | "convertFrom" | "convertTo"): Record<string, unknown>;
 export declare function widgetOptionDeclaration(widget: Element, name: string, declaration: unknown): unknown;
-export declare function readWidgetOption(widget: Element, name: string, raw: unknown, locale: string): WidgetOptionState;
-export declare function validWidgetOptionValue(option: WidgetOptionState, value: WidgetOptionValue, widget: Element): boolean;
-/** Project candidates from the current scope without assigning authored IDs. */
-export declare function widgetReferenceOption(widget: Element, option: WidgetOptionState, root: ParentNode, isWidget: (element: Element) => boolean, identityRoot?: ParentNode): WidgetOptionState | {
-    referenceMissing?: boolean;
-    choices: {
+export declare function readWidgetOption(widget: Element, name: string, raw: unknown, locale: string): {
+    hidden?: boolean;
+    disabled?: boolean;
+    readOnly?: boolean;
+    disabledReason?: string;
+    name: string;
+    type: WidgetOptionType;
+    label: string;
+    description?: string;
+    placeholder?: string;
+    /** Reflected attribute, or null when the option is a property only. */
+    attribute: string | null;
+    inverted?: boolean;
+    multiline?: boolean;
+    min?: number;
+    max?: number;
+    step?: number;
+    pattern?: string;
+    minlength?: number;
+    maxlength?: number;
+    swatches?: string[];
+    media?: "image" | "audio" | "video";
+    accept?: string;
+    multiple?: boolean;
+    group?: string;
+    control?: WidgetOptionControl;
+    unit?: string;
+    steps?: number[];
+    choices?: {
         value: string;
         label: string;
+        description?: string;
     }[];
+    tree?: WidgetOptionTreeNode[];
+    selector?: string;
+    excludeSelf?: boolean;
+    referenceMissing?: boolean;
+    value: WidgetOptionValue;
+};
+export declare function validWidgetOptionValue(option: WidgetOptionState, value: WidgetOptionValue, widget: Element): boolean;
+/** Project candidates from the current scope without assigning authored IDs. */
+export declare function widgetReferenceOption(widget: Element, option: WidgetOptionState, root: ParentNode, isWidget: (element: Element) => boolean, identityRoot?: ParentNode): {
     hidden?: boolean;
     disabled?: boolean;
     readOnly?: boolean;
@@ -161,6 +194,11 @@ export declare function widgetReferenceOption(widget: Element, option: WidgetOpt
     tree?: WidgetOptionTreeNode[];
     selector?: string;
     excludeSelf?: boolean;
-};
+    referenceMissing?: boolean;
+    choices: {
+        value: string;
+        label: string;
+    }[];
+} | WidgetOptionState;
 export declare function widgetActionRows(actions: WidgetActionState[]): WidgetActionState[][];
 export declare function widgetConversionMethod(widget: Element, declaration: unknown): Function | undefined;

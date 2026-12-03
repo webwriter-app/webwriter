@@ -111,537 +111,537 @@ declare const lineArrowOptions: readonly [{
     readonly pathFill: "currentColor";
 }];
 export declare const graphicShapeOptions: ({
-    category: string;
-    path: string;
-    pathFill: "currentColor" | undefined;
-    fillRule: string;
-    type: "sort" | "data" | "curve" | "display" | "multiply" | "frame" | "document" | "not-equal" | "summing-junction" | "or" | "straight-arrow" | "double-arrow" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "square-rectangle" | "rounded-rectangle" | "snip-one" | "snip-same-side" | "snip-diagonal" | "snip-round" | "round-one" | "round-same-side" | "round-diagonal" | "text-box" | "right-triangle" | "parallelogram" | "trapezoid" | "pentagon" | "heptagon" | "corner" | "octagon" | "decagon" | "dodecagon" | "pie" | "chord" | "teardrop" | "half-frame" | "diagonal-stripe" | "plus" | "plaque" | "cylinder" | "cube" | "donut" | "prohibited" | "block-arc" | "folded-corner" | "heart" | "lightning-bolt" | "sun" | "moon" | "cloud" | "arc" | "parentheses" | "braces" | "left-bracket" | "right-bracket" | "left-brace" | "right-brace" | "left-arrow" | "up-arrow" | "down-arrow" | "left-right-arrow" | "up-down-arrow" | "quad-arrow" | "left-right-up-arrow" | "bent-arrow" | "u-turn-arrow" | "left-up-arrow" | "bent-up-arrow" | "curved-left-arrow" | "curved-right-arrow" | "curved-up-arrow" | "curved-down-arrow" | "striped-right-arrow" | "notched-right-arrow" | "home-plate" | "chevron" | "right-arrow-callout" | "down-arrow-callout" | "left-arrow-callout" | "up-arrow-callout" | "left-right-arrow-callout" | "quad-arrow-callout" | "circular-arrow" | "equation-plus" | "equation-minus" | "divide" | "equal" | "process" | "alternate-process" | "decision" | "predefined-process" | "internal-storage" | "wave" | "multidocument" | "terminator" | "preparation" | "manual-input" | "manual-operation" | "flowchart-connector" | "offpage-connector" | "card" | "punched-tape" | "collate" | "extract" | "merge" | "stored-data" | "delay" | "sequential-access-storage" | "magnetic-disk" | "direct-access-storage" | "seal-1" | "seal-2" | "star-3" | "star-4" | "star-6" | "star-7" | "star-8" | "star-10" | "star-12" | "star-16" | "star-24" | "star-32" | "ribbon-up" | "ribbon-down" | "curved-ribbon-up" | "curved-ribbon-down" | "vertical-scroll" | "horizontal-scroll" | "double-wave" | "oval-callout" | "rounded-rectangular-callout" | "rectangular-callout" | "cloud-callout" | "line-callout-1" | "line-callout-2";
+    type: "alternate-process" | "arc" | "bent-arrow" | "bent-up-arrow" | "block-arc" | "braces" | "card" | "chevron" | "chord" | "circular-arrow" | "cloud" | "cloud-callout" | "collate" | "corner" | "cube" | "curve" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "curved-down-arrow" | "curved-left-arrow" | "curved-ribbon-down" | "curved-ribbon-up" | "curved-right-arrow" | "curved-up-arrow" | "cylinder" | "data" | "decagon" | "decision" | "delay" | "diagonal-stripe" | "direct-access-storage" | "display" | "divide" | "document" | "dodecagon" | "donut" | "double-arrow" | "double-wave" | "down-arrow" | "down-arrow-callout" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "equal" | "equation-minus" | "equation-plus" | "extract" | "flowchart-connector" | "folded-corner" | "frame" | "half-frame" | "heart" | "heptagon" | "home-plate" | "horizontal-scroll" | "internal-storage" | "left-arrow" | "left-arrow-callout" | "left-brace" | "left-bracket" | "left-right-arrow" | "left-right-arrow-callout" | "left-right-up-arrow" | "left-up-arrow" | "lightning-bolt" | "line-callout-1" | "line-callout-2" | "magnetic-disk" | "manual-input" | "manual-operation" | "merge" | "moon" | "multidocument" | "multiply" | "not-equal" | "notched-right-arrow" | "octagon" | "offpage-connector" | "or" | "oval-callout" | "parallelogram" | "parentheses" | "pentagon" | "pie" | "plaque" | "plus" | "predefined-process" | "preparation" | "process" | "prohibited" | "punched-tape" | "quad-arrow" | "quad-arrow-callout" | "rectangular-callout" | "ribbon-down" | "ribbon-up" | "right-arrow-callout" | "right-brace" | "right-bracket" | "right-triangle" | "round-diagonal" | "round-one" | "round-same-side" | "rounded-rectangle" | "rounded-rectangular-callout" | "seal-1" | "seal-2" | "sequential-access-storage" | "snip-diagonal" | "snip-one" | "snip-round" | "snip-same-side" | "sort" | "square-rectangle" | "star-10" | "star-12" | "star-16" | "star-24" | "star-3" | "star-32" | "star-4" | "star-6" | "star-7" | "star-8" | "stored-data" | "straight-arrow" | "striped-right-arrow" | "summing-junction" | "sun" | "teardrop" | "terminator" | "text-box" | "trapezoid" | "u-turn-arrow" | "up-arrow" | "up-arrow-callout" | "up-down-arrow" | "vertical-scroll" | "wave";
     label: string;
     icon: string;
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "ellipse";
     label: "Ellipse";
     icon: "Ellipse";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "triangle";
     label: "Triangle";
     icon: "Triangle";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "diamond";
     label: "Diamond";
     icon: "Diamond";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "hexagon";
     label: "Hexagon";
     icon: "Hexagon";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "star";
     label: "5-point star";
     icon: "Star";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "arrow";
     label: "Arrow";
     icon: "Arrow";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "line";
     label: "Line";
     icon: "Line";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "image";
     label: "Image";
     icon: "Image";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "connector";
     label: "Connector";
     icon: "Connector";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "line-start-arrow";
     label: "Narrow left arrow";
     icon: "Shape";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "line-end-arrow";
     label: "Narrow right arrow";
     icon: "Shape";
-} | {
     category: string;
     path: string;
     pathFill: "currentColor" | undefined;
     fillRule: string;
+} | {
     type: "line-both-arrows";
     label: "Narrow left-right arrow";
     icon: "Shape";
+    category: string;
+    path: string;
+    pathFill: "currentColor" | undefined;
+    fillRule: string;
 })[];
 export declare const graphicShapeSections: ({
-    label: "Arrows";
+    label: "Basic";
     rows: ({
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "sort" | "data" | "curve" | "display" | "multiply" | "frame" | "document" | "not-equal" | "summing-junction" | "or" | "straight-arrow" | "double-arrow" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "square-rectangle" | "rounded-rectangle" | "snip-one" | "snip-same-side" | "snip-diagonal" | "snip-round" | "round-one" | "round-same-side" | "round-diagonal" | "text-box" | "right-triangle" | "parallelogram" | "trapezoid" | "pentagon" | "heptagon" | "corner" | "octagon" | "decagon" | "dodecagon" | "pie" | "chord" | "teardrop" | "half-frame" | "diagonal-stripe" | "plus" | "plaque" | "cylinder" | "cube" | "donut" | "prohibited" | "block-arc" | "folded-corner" | "heart" | "lightning-bolt" | "sun" | "moon" | "cloud" | "arc" | "parentheses" | "braces" | "left-bracket" | "right-bracket" | "left-brace" | "right-brace" | "left-arrow" | "up-arrow" | "down-arrow" | "left-right-arrow" | "up-down-arrow" | "quad-arrow" | "left-right-up-arrow" | "bent-arrow" | "u-turn-arrow" | "left-up-arrow" | "bent-up-arrow" | "curved-left-arrow" | "curved-right-arrow" | "curved-up-arrow" | "curved-down-arrow" | "striped-right-arrow" | "notched-right-arrow" | "home-plate" | "chevron" | "right-arrow-callout" | "down-arrow-callout" | "left-arrow-callout" | "up-arrow-callout" | "left-right-arrow-callout" | "quad-arrow-callout" | "circular-arrow" | "equation-plus" | "equation-minus" | "divide" | "equal" | "process" | "alternate-process" | "decision" | "predefined-process" | "internal-storage" | "wave" | "multidocument" | "terminator" | "preparation" | "manual-input" | "manual-operation" | "flowchart-connector" | "offpage-connector" | "card" | "punched-tape" | "collate" | "extract" | "merge" | "stored-data" | "delay" | "sequential-access-storage" | "magnetic-disk" | "direct-access-storage" | "seal-1" | "seal-2" | "star-3" | "star-4" | "star-6" | "star-7" | "star-8" | "star-10" | "star-12" | "star-16" | "star-24" | "star-32" | "ribbon-up" | "ribbon-down" | "curved-ribbon-up" | "curved-ribbon-down" | "vertical-scroll" | "horizontal-scroll" | "double-wave" | "oval-callout" | "rounded-rectangular-callout" | "rectangular-callout" | "cloud-callout" | "line-callout-1" | "line-callout-2";
+        type: "alternate-process" | "arc" | "bent-arrow" | "bent-up-arrow" | "block-arc" | "braces" | "card" | "chevron" | "chord" | "circular-arrow" | "cloud" | "cloud-callout" | "collate" | "corner" | "cube" | "curve" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "curved-down-arrow" | "curved-left-arrow" | "curved-ribbon-down" | "curved-ribbon-up" | "curved-right-arrow" | "curved-up-arrow" | "cylinder" | "data" | "decagon" | "decision" | "delay" | "diagonal-stripe" | "direct-access-storage" | "display" | "divide" | "document" | "dodecagon" | "donut" | "double-arrow" | "double-wave" | "down-arrow" | "down-arrow-callout" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "equal" | "equation-minus" | "equation-plus" | "extract" | "flowchart-connector" | "folded-corner" | "frame" | "half-frame" | "heart" | "heptagon" | "home-plate" | "horizontal-scroll" | "internal-storage" | "left-arrow" | "left-arrow-callout" | "left-brace" | "left-bracket" | "left-right-arrow" | "left-right-arrow-callout" | "left-right-up-arrow" | "left-up-arrow" | "lightning-bolt" | "line-callout-1" | "line-callout-2" | "magnetic-disk" | "manual-input" | "manual-operation" | "merge" | "moon" | "multidocument" | "multiply" | "not-equal" | "notched-right-arrow" | "octagon" | "offpage-connector" | "or" | "oval-callout" | "parallelogram" | "parentheses" | "pentagon" | "pie" | "plaque" | "plus" | "predefined-process" | "preparation" | "process" | "prohibited" | "punched-tape" | "quad-arrow" | "quad-arrow-callout" | "rectangular-callout" | "ribbon-down" | "ribbon-up" | "right-arrow-callout" | "right-brace" | "right-bracket" | "right-triangle" | "round-diagonal" | "round-one" | "round-same-side" | "rounded-rectangle" | "rounded-rectangular-callout" | "seal-1" | "seal-2" | "sequential-access-storage" | "snip-diagonal" | "snip-one" | "snip-round" | "snip-same-side" | "sort" | "square-rectangle" | "star-10" | "star-12" | "star-16" | "star-24" | "star-3" | "star-32" | "star-4" | "star-6" | "star-7" | "star-8" | "stored-data" | "straight-arrow" | "striped-right-arrow" | "summing-junction" | "sun" | "teardrop" | "terminator" | "text-box" | "trapezoid" | "u-turn-arrow" | "up-arrow" | "up-arrow-callout" | "up-down-arrow" | "vertical-scroll" | "wave";
         label: string;
         icon: string;
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "ellipse";
         label: "Ellipse";
         icon: "Ellipse";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "triangle";
         label: "Triangle";
         icon: "Triangle";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "diamond";
         label: "Diamond";
         icon: "Diamond";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "hexagon";
         label: "Hexagon";
         icon: "Hexagon";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "star";
         label: "5-point star";
         icon: "Star";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "arrow";
         label: "Arrow";
         icon: "Arrow";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line";
         label: "Line";
         icon: "Line";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "image";
         label: "Image";
         icon: "Image";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "connector";
         label: "Connector";
         icon: "Connector";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-start-arrow";
         label: "Narrow left arrow";
         icon: "Shape";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-end-arrow";
         label: "Narrow right arrow";
         icon: "Shape";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-both-arrows";
         label: "Narrow left-right arrow";
         icon: "Shape";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    })[][];
+} | {
+    label: "Arrows";
+    rows: ({
+        type: "alternate-process" | "arc" | "bent-arrow" | "bent-up-arrow" | "block-arc" | "braces" | "card" | "chevron" | "chord" | "circular-arrow" | "cloud" | "cloud-callout" | "collate" | "corner" | "cube" | "curve" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "curved-down-arrow" | "curved-left-arrow" | "curved-ribbon-down" | "curved-ribbon-up" | "curved-right-arrow" | "curved-up-arrow" | "cylinder" | "data" | "decagon" | "decision" | "delay" | "diagonal-stripe" | "direct-access-storage" | "display" | "divide" | "document" | "dodecagon" | "donut" | "double-arrow" | "double-wave" | "down-arrow" | "down-arrow-callout" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "equal" | "equation-minus" | "equation-plus" | "extract" | "flowchart-connector" | "folded-corner" | "frame" | "half-frame" | "heart" | "heptagon" | "home-plate" | "horizontal-scroll" | "internal-storage" | "left-arrow" | "left-arrow-callout" | "left-brace" | "left-bracket" | "left-right-arrow" | "left-right-arrow-callout" | "left-right-up-arrow" | "left-up-arrow" | "lightning-bolt" | "line-callout-1" | "line-callout-2" | "magnetic-disk" | "manual-input" | "manual-operation" | "merge" | "moon" | "multidocument" | "multiply" | "not-equal" | "notched-right-arrow" | "octagon" | "offpage-connector" | "or" | "oval-callout" | "parallelogram" | "parentheses" | "pentagon" | "pie" | "plaque" | "plus" | "predefined-process" | "preparation" | "process" | "prohibited" | "punched-tape" | "quad-arrow" | "quad-arrow-callout" | "rectangular-callout" | "ribbon-down" | "ribbon-up" | "right-arrow-callout" | "right-brace" | "right-bracket" | "right-triangle" | "round-diagonal" | "round-one" | "round-same-side" | "rounded-rectangle" | "rounded-rectangular-callout" | "seal-1" | "seal-2" | "sequential-access-storage" | "snip-diagonal" | "snip-one" | "snip-round" | "snip-same-side" | "sort" | "square-rectangle" | "star-10" | "star-12" | "star-16" | "star-24" | "star-3" | "star-32" | "star-4" | "star-6" | "star-7" | "star-8" | "stored-data" | "straight-arrow" | "striped-right-arrow" | "summing-junction" | "sun" | "teardrop" | "terminator" | "text-box" | "trapezoid" | "u-turn-arrow" | "up-arrow" | "up-arrow-callout" | "up-down-arrow" | "vertical-scroll" | "wave";
+        label: string;
+        icon: string;
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "ellipse";
+        label: "Ellipse";
+        icon: "Ellipse";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "triangle";
+        label: "Triangle";
+        icon: "Triangle";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "diamond";
+        label: "Diamond";
+        icon: "Diamond";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "hexagon";
+        label: "Hexagon";
+        icon: "Hexagon";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "star";
+        label: "5-point star";
+        icon: "Star";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "arrow";
+        label: "Arrow";
+        icon: "Arrow";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "line";
+        label: "Line";
+        icon: "Line";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "image";
+        label: "Image";
+        icon: "Image";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "connector";
+        label: "Connector";
+        icon: "Connector";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "line-start-arrow";
+        label: "Narrow left arrow";
+        icon: "Shape";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "line-end-arrow";
+        label: "Narrow right arrow";
+        icon: "Shape";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
+    } | {
+        type: "line-both-arrows";
+        label: "Narrow left-right arrow";
+        icon: "Shape";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
     })[][];
 } | {
     label: "Advanced";
     rows: ({
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "sort" | "data" | "curve" | "display" | "multiply" | "frame" | "document" | "not-equal" | "summing-junction" | "or" | "straight-arrow" | "double-arrow" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "square-rectangle" | "rounded-rectangle" | "snip-one" | "snip-same-side" | "snip-diagonal" | "snip-round" | "round-one" | "round-same-side" | "round-diagonal" | "text-box" | "right-triangle" | "parallelogram" | "trapezoid" | "pentagon" | "heptagon" | "corner" | "octagon" | "decagon" | "dodecagon" | "pie" | "chord" | "teardrop" | "half-frame" | "diagonal-stripe" | "plus" | "plaque" | "cylinder" | "cube" | "donut" | "prohibited" | "block-arc" | "folded-corner" | "heart" | "lightning-bolt" | "sun" | "moon" | "cloud" | "arc" | "parentheses" | "braces" | "left-bracket" | "right-bracket" | "left-brace" | "right-brace" | "left-arrow" | "up-arrow" | "down-arrow" | "left-right-arrow" | "up-down-arrow" | "quad-arrow" | "left-right-up-arrow" | "bent-arrow" | "u-turn-arrow" | "left-up-arrow" | "bent-up-arrow" | "curved-left-arrow" | "curved-right-arrow" | "curved-up-arrow" | "curved-down-arrow" | "striped-right-arrow" | "notched-right-arrow" | "home-plate" | "chevron" | "right-arrow-callout" | "down-arrow-callout" | "left-arrow-callout" | "up-arrow-callout" | "left-right-arrow-callout" | "quad-arrow-callout" | "circular-arrow" | "equation-plus" | "equation-minus" | "divide" | "equal" | "process" | "alternate-process" | "decision" | "predefined-process" | "internal-storage" | "wave" | "multidocument" | "terminator" | "preparation" | "manual-input" | "manual-operation" | "flowchart-connector" | "offpage-connector" | "card" | "punched-tape" | "collate" | "extract" | "merge" | "stored-data" | "delay" | "sequential-access-storage" | "magnetic-disk" | "direct-access-storage" | "seal-1" | "seal-2" | "star-3" | "star-4" | "star-6" | "star-7" | "star-8" | "star-10" | "star-12" | "star-16" | "star-24" | "star-32" | "ribbon-up" | "ribbon-down" | "curved-ribbon-up" | "curved-ribbon-down" | "vertical-scroll" | "horizontal-scroll" | "double-wave" | "oval-callout" | "rounded-rectangular-callout" | "rectangular-callout" | "cloud-callout" | "line-callout-1" | "line-callout-2";
+        type: "alternate-process" | "arc" | "bent-arrow" | "bent-up-arrow" | "block-arc" | "braces" | "card" | "chevron" | "chord" | "circular-arrow" | "cloud" | "cloud-callout" | "collate" | "corner" | "cube" | "curve" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "curved-down-arrow" | "curved-left-arrow" | "curved-ribbon-down" | "curved-ribbon-up" | "curved-right-arrow" | "curved-up-arrow" | "cylinder" | "data" | "decagon" | "decision" | "delay" | "diagonal-stripe" | "direct-access-storage" | "display" | "divide" | "document" | "dodecagon" | "donut" | "double-arrow" | "double-wave" | "down-arrow" | "down-arrow-callout" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "equal" | "equation-minus" | "equation-plus" | "extract" | "flowchart-connector" | "folded-corner" | "frame" | "half-frame" | "heart" | "heptagon" | "home-plate" | "horizontal-scroll" | "internal-storage" | "left-arrow" | "left-arrow-callout" | "left-brace" | "left-bracket" | "left-right-arrow" | "left-right-arrow-callout" | "left-right-up-arrow" | "left-up-arrow" | "lightning-bolt" | "line-callout-1" | "line-callout-2" | "magnetic-disk" | "manual-input" | "manual-operation" | "merge" | "moon" | "multidocument" | "multiply" | "not-equal" | "notched-right-arrow" | "octagon" | "offpage-connector" | "or" | "oval-callout" | "parallelogram" | "parentheses" | "pentagon" | "pie" | "plaque" | "plus" | "predefined-process" | "preparation" | "process" | "prohibited" | "punched-tape" | "quad-arrow" | "quad-arrow-callout" | "rectangular-callout" | "ribbon-down" | "ribbon-up" | "right-arrow-callout" | "right-brace" | "right-bracket" | "right-triangle" | "round-diagonal" | "round-one" | "round-same-side" | "rounded-rectangle" | "rounded-rectangular-callout" | "seal-1" | "seal-2" | "sequential-access-storage" | "snip-diagonal" | "snip-one" | "snip-round" | "snip-same-side" | "sort" | "square-rectangle" | "star-10" | "star-12" | "star-16" | "star-24" | "star-3" | "star-32" | "star-4" | "star-6" | "star-7" | "star-8" | "stored-data" | "straight-arrow" | "striped-right-arrow" | "summing-junction" | "sun" | "teardrop" | "terminator" | "text-box" | "trapezoid" | "u-turn-arrow" | "up-arrow" | "up-arrow-callout" | "up-down-arrow" | "vertical-scroll" | "wave";
         label: string;
         icon: string;
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "ellipse";
         label: "Ellipse";
         icon: "Ellipse";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "triangle";
         label: "Triangle";
         icon: "Triangle";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "diamond";
         label: "Diamond";
         icon: "Diamond";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "hexagon";
         label: "Hexagon";
         icon: "Hexagon";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "star";
         label: "5-point star";
         icon: "Star";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "arrow";
         label: "Arrow";
         icon: "Arrow";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line";
         label: "Line";
         icon: "Line";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "image";
         label: "Image";
         icon: "Image";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "connector";
         label: "Connector";
         icon: "Connector";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-start-arrow";
         label: "Narrow left arrow";
         icon: "Shape";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-end-arrow";
         label: "Narrow right arrow";
         icon: "Shape";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-both-arrows";
         label: "Narrow left-right arrow";
         icon: "Shape";
+        category: string;
+        path: string;
+        pathFill: "currentColor" | undefined;
+        fillRule: string;
     })[][];
 } | {
     label: "Flowchart";
     rows: ({
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "sort" | "data" | "curve" | "display" | "multiply" | "frame" | "document" | "not-equal" | "summing-junction" | "or" | "straight-arrow" | "double-arrow" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "square-rectangle" | "rounded-rectangle" | "snip-one" | "snip-same-side" | "snip-diagonal" | "snip-round" | "round-one" | "round-same-side" | "round-diagonal" | "text-box" | "right-triangle" | "parallelogram" | "trapezoid" | "pentagon" | "heptagon" | "corner" | "octagon" | "decagon" | "dodecagon" | "pie" | "chord" | "teardrop" | "half-frame" | "diagonal-stripe" | "plus" | "plaque" | "cylinder" | "cube" | "donut" | "prohibited" | "block-arc" | "folded-corner" | "heart" | "lightning-bolt" | "sun" | "moon" | "cloud" | "arc" | "parentheses" | "braces" | "left-bracket" | "right-bracket" | "left-brace" | "right-brace" | "left-arrow" | "up-arrow" | "down-arrow" | "left-right-arrow" | "up-down-arrow" | "quad-arrow" | "left-right-up-arrow" | "bent-arrow" | "u-turn-arrow" | "left-up-arrow" | "bent-up-arrow" | "curved-left-arrow" | "curved-right-arrow" | "curved-up-arrow" | "curved-down-arrow" | "striped-right-arrow" | "notched-right-arrow" | "home-plate" | "chevron" | "right-arrow-callout" | "down-arrow-callout" | "left-arrow-callout" | "up-arrow-callout" | "left-right-arrow-callout" | "quad-arrow-callout" | "circular-arrow" | "equation-plus" | "equation-minus" | "divide" | "equal" | "process" | "alternate-process" | "decision" | "predefined-process" | "internal-storage" | "wave" | "multidocument" | "terminator" | "preparation" | "manual-input" | "manual-operation" | "flowchart-connector" | "offpage-connector" | "card" | "punched-tape" | "collate" | "extract" | "merge" | "stored-data" | "delay" | "sequential-access-storage" | "magnetic-disk" | "direct-access-storage" | "seal-1" | "seal-2" | "star-3" | "star-4" | "star-6" | "star-7" | "star-8" | "star-10" | "star-12" | "star-16" | "star-24" | "star-32" | "ribbon-up" | "ribbon-down" | "curved-ribbon-up" | "curved-ribbon-down" | "vertical-scroll" | "horizontal-scroll" | "double-wave" | "oval-callout" | "rounded-rectangular-callout" | "rectangular-callout" | "cloud-callout" | "line-callout-1" | "line-callout-2";
+        type: "alternate-process" | "arc" | "bent-arrow" | "bent-up-arrow" | "block-arc" | "braces" | "card" | "chevron" | "chord" | "circular-arrow" | "cloud" | "cloud-callout" | "collate" | "corner" | "cube" | "curve" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "curved-down-arrow" | "curved-left-arrow" | "curved-ribbon-down" | "curved-ribbon-up" | "curved-right-arrow" | "curved-up-arrow" | "cylinder" | "data" | "decagon" | "decision" | "delay" | "diagonal-stripe" | "direct-access-storage" | "display" | "divide" | "document" | "dodecagon" | "donut" | "double-arrow" | "double-wave" | "down-arrow" | "down-arrow-callout" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "equal" | "equation-minus" | "equation-plus" | "extract" | "flowchart-connector" | "folded-corner" | "frame" | "half-frame" | "heart" | "heptagon" | "home-plate" | "horizontal-scroll" | "internal-storage" | "left-arrow" | "left-arrow-callout" | "left-brace" | "left-bracket" | "left-right-arrow" | "left-right-arrow-callout" | "left-right-up-arrow" | "left-up-arrow" | "lightning-bolt" | "line-callout-1" | "line-callout-2" | "magnetic-disk" | "manual-input" | "manual-operation" | "merge" | "moon" | "multidocument" | "multiply" | "not-equal" | "notched-right-arrow" | "octagon" | "offpage-connector" | "or" | "oval-callout" | "parallelogram" | "parentheses" | "pentagon" | "pie" | "plaque" | "plus" | "predefined-process" | "preparation" | "process" | "prohibited" | "punched-tape" | "quad-arrow" | "quad-arrow-callout" | "rectangular-callout" | "ribbon-down" | "ribbon-up" | "right-arrow-callout" | "right-brace" | "right-bracket" | "right-triangle" | "round-diagonal" | "round-one" | "round-same-side" | "rounded-rectangle" | "rounded-rectangular-callout" | "seal-1" | "seal-2" | "sequential-access-storage" | "snip-diagonal" | "snip-one" | "snip-round" | "snip-same-side" | "sort" | "square-rectangle" | "star-10" | "star-12" | "star-16" | "star-24" | "star-3" | "star-32" | "star-4" | "star-6" | "star-7" | "star-8" | "stored-data" | "straight-arrow" | "striped-right-arrow" | "summing-junction" | "sun" | "teardrop" | "terminator" | "text-box" | "trapezoid" | "u-turn-arrow" | "up-arrow" | "up-arrow-callout" | "up-down-arrow" | "vertical-scroll" | "wave";
         label: string;
         icon: string;
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "ellipse";
         label: "Ellipse";
         icon: "Ellipse";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "triangle";
         label: "Triangle";
         icon: "Triangle";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "diamond";
         label: "Diamond";
         icon: "Diamond";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "hexagon";
         label: "Hexagon";
         icon: "Hexagon";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "star";
         label: "5-point star";
         icon: "Star";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "arrow";
         label: "Arrow";
         icon: "Arrow";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line";
         label: "Line";
         icon: "Line";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "image";
         label: "Image";
         icon: "Image";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "connector";
         label: "Connector";
         icon: "Connector";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-start-arrow";
         label: "Narrow left arrow";
         icon: "Shape";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-end-arrow";
         label: "Narrow right arrow";
         icon: "Shape";
-    } | {
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
+    } | {
         type: "line-both-arrows";
         label: "Narrow left-right arrow";
         icon: "Shape";
-    })[][];
-} | {
-    label: "Basic";
-    rows: ({
         category: string;
         path: string;
         pathFill: "currentColor" | undefined;
         fillRule: string;
-        type: "sort" | "data" | "curve" | "display" | "multiply" | "frame" | "document" | "not-equal" | "summing-junction" | "or" | "straight-arrow" | "double-arrow" | "elbow-connector" | "elbow-connector-arrow" | "elbow-connector-double-arrow" | "curved-connector" | "curved-connector-arrow" | "curved-connector-double-arrow" | "square-rectangle" | "rounded-rectangle" | "snip-one" | "snip-same-side" | "snip-diagonal" | "snip-round" | "round-one" | "round-same-side" | "round-diagonal" | "text-box" | "right-triangle" | "parallelogram" | "trapezoid" | "pentagon" | "heptagon" | "corner" | "octagon" | "decagon" | "dodecagon" | "pie" | "chord" | "teardrop" | "half-frame" | "diagonal-stripe" | "plus" | "plaque" | "cylinder" | "cube" | "donut" | "prohibited" | "block-arc" | "folded-corner" | "heart" | "lightning-bolt" | "sun" | "moon" | "cloud" | "arc" | "parentheses" | "braces" | "left-bracket" | "right-bracket" | "left-brace" | "right-brace" | "left-arrow" | "up-arrow" | "down-arrow" | "left-right-arrow" | "up-down-arrow" | "quad-arrow" | "left-right-up-arrow" | "bent-arrow" | "u-turn-arrow" | "left-up-arrow" | "bent-up-arrow" | "curved-left-arrow" | "curved-right-arrow" | "curved-up-arrow" | "curved-down-arrow" | "striped-right-arrow" | "notched-right-arrow" | "home-plate" | "chevron" | "right-arrow-callout" | "down-arrow-callout" | "left-arrow-callout" | "up-arrow-callout" | "left-right-arrow-callout" | "quad-arrow-callout" | "circular-arrow" | "equation-plus" | "equation-minus" | "divide" | "equal" | "process" | "alternate-process" | "decision" | "predefined-process" | "internal-storage" | "wave" | "multidocument" | "terminator" | "preparation" | "manual-input" | "manual-operation" | "flowchart-connector" | "offpage-connector" | "card" | "punched-tape" | "collate" | "extract" | "merge" | "stored-data" | "delay" | "sequential-access-storage" | "magnetic-disk" | "direct-access-storage" | "seal-1" | "seal-2" | "star-3" | "star-4" | "star-6" | "star-7" | "star-8" | "star-10" | "star-12" | "star-16" | "star-24" | "star-32" | "ribbon-up" | "ribbon-down" | "curved-ribbon-up" | "curved-ribbon-down" | "vertical-scroll" | "horizontal-scroll" | "double-wave" | "oval-callout" | "rounded-rectangular-callout" | "rectangular-callout" | "cloud-callout" | "line-callout-1" | "line-callout-2";
-        label: string;
-        icon: string;
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "ellipse";
-        label: "Ellipse";
-        icon: "Ellipse";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "triangle";
-        label: "Triangle";
-        icon: "Triangle";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "diamond";
-        label: "Diamond";
-        icon: "Diamond";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "hexagon";
-        label: "Hexagon";
-        icon: "Hexagon";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "star";
-        label: "5-point star";
-        icon: "Star";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "arrow";
-        label: "Arrow";
-        icon: "Arrow";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "line";
-        label: "Line";
-        icon: "Line";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "image";
-        label: "Image";
-        icon: "Image";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "connector";
-        label: "Connector";
-        icon: "Connector";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "line-start-arrow";
-        label: "Narrow left arrow";
-        icon: "Shape";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "line-end-arrow";
-        label: "Narrow right arrow";
-        icon: "Shape";
-    } | {
-        category: string;
-        path: string;
-        pathFill: "currentColor" | undefined;
-        fillRule: string;
-        type: "line-both-arrows";
-        label: "Narrow left-right arrow";
-        icon: "Shape";
     })[][];
 })[];
 export type GraphicShapeType = typeof basicGraphicShapeOptions[number]["type"] | typeof graphicPresetOptions[number]["type"] | typeof lineArrowOptions[number]["type"] | "freehand" | "polyline" | "bezier";
@@ -736,7 +736,7 @@ export declare function graphicStrokePoints(element: Element): {
 }[] | null;
 /** Editable absolute line/cubic paths. Unsupported SVG commands stay untouched. */
 export declare function graphicPathGeometry(element: Element): {
-    kind: "lines" | "curves";
+    kind: "curves" | "lines";
     closed: boolean;
     points: {
         x: number;

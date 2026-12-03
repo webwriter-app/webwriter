@@ -1,6 +1,6 @@
 {
   "name": "@webwriter/graphic",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared SVG graphic geometry, presets, and lightweight drawing controller for WebWriter",
   "license": "MIT",
   "type": "module",

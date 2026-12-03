@@ -6,9 +6,9 @@
     },
     "@webwriter/angular": {
       "name": "@webwriter/angular",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "dependencies": {
-        "@webwriter/widget": "^1.3.0",
+        "@webwriter/widget": "^1.7.0",
       },
       "peerDependencies": {
         "@angular/core": "^22.2.0",
@@ -50,7 +50,7 @@
         "@jspm/generator": "^2.10.0",
         "@jspm/import-map": "^1.2.2",
         "@tabler/icons": "^3.46.0",
-        "@webwriter/graphic": "^0.1.0",
+        "@webwriter/graphic": "^0.2.0",
         "@webwriter/guidance": "^1.3.0",
         "@y/websocket-server": "0.1.1",
         "@zumer/snapdom": "3.7.1",
@@ -107,7 +107,7 @@
     },
     "@webwriter/graphic": {
       "name": "@webwriter/graphic",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "devDependencies": {
         "esbuild": "^0.25.4",
         "typescript": "^7.0.2",
@@ -122,7 +122,7 @@
     },
     "@webwriter/lit": {
       "name": "@webwriter/lit",
-      "version": "3.4.0",
+      "version": "3.4.1",
       "dependencies": {
         "@lit-labs/signals": "0.3.0",
         "@webwriter/widget": "^1.6.0",
@@ -143,9 +143,9 @@
     },
     "@webwriter/react": {
       "name": "@webwriter/react",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "dependencies": {
-        "@webwriter/widget": "^1.3.0",
+        "@webwriter/widget": "^1.7.0",
       },
       "peerDependencies": {
         "react": "^19.0.0",
@@ -161,7 +161,7 @@
     },
     "@webwriter/svelte": {
       "name": "@webwriter/svelte",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "dependencies": {
         "@webwriter/widget": "^1.3.0",
       },
@@ -171,9 +171,9 @@
     },
     "@webwriter/vue": {
       "name": "@webwriter/vue",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "dependencies": {
-        "@webwriter/widget": "^1.3.0",
+        "@webwriter/widget": "^1.7.0",
       },
       "peerDependencies": {
         "vue": "^3.5.0",
@@ -181,9 +181,9 @@
     },
     "@webwriter/widget": {
       "name": "@webwriter/widget",
-      "version": "1.6.0",
+      "version": "1.7.0",
       "dependencies": {
-        "@webwriter/graphic": "^0.1.0",
+        "@webwriter/graphic": "^0.2.0",
         "signal-polyfill": "^0.2.2",
       },
       "devDependencies": {

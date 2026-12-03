@@ -1,4 +1,4 @@
-// widget-data-block.ts
+// widget-data-block.js
 var javaScriptMimeTypes = /* @__PURE__ */ new Set([
   "application/ecmascript",
   "application/javascript",
