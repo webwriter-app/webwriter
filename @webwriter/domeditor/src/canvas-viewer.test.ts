@@ -962,28 +962,38 @@ describe("standalone canvas reader", () => {
 })
 
 describe("canvas export assets", () => {
-  it("embeds a runnable, import-free runtime in normal and offline HTML only for canvas", async () => {
+  it("links the canvas runtime and lazy snapshot in standard HTML and embeds both for offline use", async () => {
     editor = new DOMEditor()
     const liveScripts = document.head.querySelectorAll("script").length
-    for(const html of [editor.toHTML(), await editor.serializeHTML(), await editor.serializeHTML(true)]) {
+    for(const html of [editor.toHTML(), await editor.serializeHTML()]) {
       const parsed = new DOMParser().parseFromString(html, "text/html")
       const script = parsed.querySelector<HTMLScriptElement>("#webwriter-canvas-viewer")!
-      expect(script?.type).toBe("module")
-      expect(script?.getAttribute("blocking")).toBe("render")
-      expect(script.hasAttribute("src")).toBe(false)
-      const [imports] = await parse(script.textContent!)
-      expect(imports).toHaveLength(0)
-      // Execute the exact serialized source after removing only module export
-      // declarations. It must not depend on Vite or any editor globals.
-      editor.destroy(); editor = undefined
-      document.designMode = "off"
-      new Function(script.textContent!.replace(/^export /gm, ""))()
-      expect(document.body.shadowRoot!.querySelector("[part=canvas-controls]")).not.toBeNull()
-      expect(control("minimap-toggle").getAttribute("aria-expanded")).toBe("true")
-      // A new editor claims and disposes the reader synchronously.
-      editor = new DOMEditor()
-      expect(document.body.shadowRoot!.querySelectorAll("[part=canvas-controls]")).toHaveLength(1)
+      expect(script.type).toBe("module")
+      expect(script.src).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@webwriter\/runtime@\d+\.\d+\.\d+\/dist\/canvas\.js$/)
+      expect(script.integrity).toMatch(/^sha384-/)
+      expect(script.crossOrigin).toBe("anonymous")
+      expect(script.getAttribute("referrerpolicy")).toBe("no-referrer")
+      expect(script.hasAttribute("blocking")).toBe(false)
+      expect(script.textContent).toBe("")
+      expect(script.dataset.webwriterSnapshotSrc).toBe(script.src.replace(/canvas\.js$/, "canvas-snapshot.js"))
+      expect(script.dataset.webwriterSnapshotIntegrity).toMatch(/^sha384-/)
+      expect(parsed.querySelector("#webwriter-canvas-fallback")).not.toBeNull()
     }
+
+    const parsed = new DOMParser().parseFromString(await editor.serializeHTML(true), "text/html")
+    const offline = parsed.querySelector<HTMLScriptElement>("#webwriter-canvas-viewer")!
+    expect(offline.hasAttribute("src")).toBe(false)
+    expect(offline.hasAttribute("data-webwriter-snapshot-src")).toBe(false)
+    expect(parsed.querySelector("#webwriter-canvas-fallback")).toBeNull()
+    expect((await parse(offline.textContent!))[0]).toHaveLength(0)
+    editor.destroy(); editor = undefined
+    document.designMode = "off"
+    new Function(offline.textContent!)()
+    expect(document.body.shadowRoot!.querySelector("[part=canvas-controls]")).not.toBeNull()
+    expect(control("minimap-toggle").getAttribute("aria-expanded")).toBe("true")
+    // A new editor claims and disposes the reader synchronously.
+    editor = new DOMEditor()
+    expect(document.body.shadowRoot!.querySelectorAll("[part=canvas-controls]")).toHaveLength(1)
     expect(document.head.querySelectorAll("script")).toHaveLength(liveScripts)
     expect(editor.toHTML(true)).not.toContain("webwriter-canvas-viewer")
     const clone = new DOMParser().parseFromString(editor.toHTML(), "text/html")
@@ -992,6 +1002,7 @@ describe("canvas export assets", () => {
     clone.body.className = "ww-slides"
     editor.features.dependency.appendSerializedAssets(clone)
     expect(clone.querySelector("#webwriter-canvas-viewer")).toBeNull()
+    expect(clone.querySelector("#webwriter-canvas-fallback")).toBeNull()
     document.body.className = ""
     expect(editor.toHTML()).not.toContain("webwriter-canvas-viewer")
   })

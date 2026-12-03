@@ -71,7 +71,11 @@ export class BoardFeature extends EditorFeature {
     // The breadcrumb selects BODY to expose document options and layouts.
     if($.selectedElement === document.body) return
     const selection = document.getSelection(), scope = this.editingScope(selection?.anchorNode ?? null)
-    if(scope && selection) selection.collapse(selection.anchorNode, selection.anchorOffset)
+    if(scope && selection?.focusNode) {
+      // Native paragraph selection can include the trailing break and end
+      // inside the next heading or card. Keep the range within its origin.
+      selection.extend(scope, $.isBackwards ? 0 : scope.childNodes.length)
+    }
     else {
       const first = this.columns()[0]?.firstElementChild
       if(first) $.move(first)
@@ -507,19 +511,20 @@ export class BoardFeature extends EditorFeature {
     pointercancel: () => { this.pressedHandle = false; this.schedule() },
     dragleave: event => { if(!event.relatedTarget && this.dropIndicator) this.dropIndicator.hidden = true },
     keydown: event => {
-      if(!this.active || event.isComposing || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
+      if(!this.active || event.defaultPrevented || event.isComposing || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
       if(event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) {
         event.preventDefault(); event.stopImmediatePropagation(); this.splitAtSelection(event.shiftKey)
       }
-      else if(event.key === "Backspace" && (event.metaKey || event.ctrlKey) && !event.altKey) {
-        event.preventDefault(); event.stopImmediatePropagation(); this.joinBackward(event.shiftKey)
+      else if(event.key === "Backspace" && (event.metaKey || event.ctrlKey) && !event.altKey
+        && (event.shiftKey || this.atBoundary("backward")) && this.joinBackward(event.shiftKey)) {
+        event.preventDefault(); event.stopImmediatePropagation()
       }
       else if(event.key === "Enter" && this.editingScope(document.getSelection()?.anchorNode ?? null)?.matches("h2")) {
         event.preventDefault(); event.stopImmediatePropagation(); this.enterHeading()
       }
     },
     beforeinput: event => {
-      if(!this.active || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
+      if(!this.active || event.defaultPrevented || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
       if(!this.allowsSelection() || event.inputType.startsWith("delete") && this.atBoundary(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")) {
         event.preventDefault(); event.stopImmediatePropagation()
       }
@@ -528,7 +533,7 @@ export class BoardFeature extends EditorFeature {
       }
       else if(event.inputType.startsWith("delete")) {
         event.preventDefault(); event.stopImmediatePropagation()
-        this.editor.features.manipulation.delete(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")
+        this.editor.features.manipulation.deleteInput(event)
       }
     },
   }

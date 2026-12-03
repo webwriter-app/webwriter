@@ -2,9 +2,13 @@ export const originalURLAttribute = (name: string) => `data-webwriter-original-$
 export const originalPackageEntriesAttribute = "data-webwriter-original-package-entries"
 export const offlinePackageStyleAttribute = "data-webwriter-offline-package-style"
 export const offlineAssetsId = "webwriter-offline-assets"
+export const runtimePackageName = "@webwriter/runtime"
 
 /** The DOM nodes used to assemble a document export, including disconnected copies. */
 export type HTMLDocumentParts = Pick<Document, "documentElement" | "head" | "body" | "baseURI">
+
+/** Embed the layout scripts and stock theme stylesheet from the local build. */
+export type SerializedAssetOptions = {inlineLayoutRuntime?: boolean}
 
 // Full URL attributes may contain spaces and SVG markup. The other branch
 // handles URLs embedded in CSS and comma-separated base64 srcset candidates.

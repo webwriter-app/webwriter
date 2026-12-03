@@ -1,8 +1,8 @@
 import {clearPresentationState, hasPresentationState, setPresentationState, trackPresentationStyles} from "./presentation-state.js"
 import {TouchPinch} from "./touch-pinch.js"
 import {documentLayoutMode} from "./document-template"
-/** Shared DOM canvas camera. Exports embed this source and supply SnapDOM
- * locally, without an editor dependency or a network request. */
+/** Shared DOM canvas camera for the editor and exported readers. */
+export const canvasFallbackId = "webwriter-canvas-fallback"
 export const canvasGridSize = 20
 const wheelPanIdleMs = 150
 const startingViewSelector = "div.ww-canvas-starting-view:not([is])"

@@ -4133,11 +4133,12 @@ describe("delete()", () => {
     }
   })
 
-  it.each(["details", "widget"])("distinguishes visual and hard line deletion beforeinput inside %s", scope => {
+  it.each(["details", "widget", "board", "slides"])("preserves deletion granularity from beforeinput inside %s", scope => {
     editor.schema.extendWidgets([{tagName: "content-widget", editingConfig: {content: "p+"}}])
     document.body.innerHTML = scope === "details"
       ? '<details open><summary>Heading</summary><p>Text</p></details>'
-      : '<content-widget><p>Text</p></content-widget>'
+      : scope === "widget" ? '<content-widget><p>Text</p></content-widget>' : '<p>Text</p>'
+    if(scope === "board" || scope === "slides") expect(editor.setDocumentLayout(scope, "document")).toBe(true)
     editor.features.widget.refresh()
     $.move(document.querySelector("p")!.firstChild!, 2)
     const deletion = vi.spyOn(editor.features.manipulation, "delete").mockImplementation(() => undefined)
@@ -4154,6 +4155,36 @@ describe("delete()", () => {
       expect(event.defaultPrevented).toBe(true)
       expect(deletion).toHaveBeenLastCalledWith(direction, granularity)
     }
+  })
+
+  it.each(["board", "slides"] as const)("keeps native line deletion within the active %s editing region", layout => {
+    document.body.innerHTML = '<p>Keep this</p>'
+    expect(editor.setDocumentLayout(layout, "document")).toBe(true)
+    const previous = document.querySelector("p")!
+    if(layout === "board") expect(editor.features.board.addCard()).toBe(true)
+    else {
+      expect(editor.features.slides.actions.addSlide({type: "addSlide"})).toBe(true)
+      Array.from(document.querySelectorAll(".ww-slides-viewport > .ww-slide")).at(-1)!.prepend(document.createElement("p"))
+    }
+    const paragraph = document.querySelectorAll("p")[1]
+    paragraph.innerHTML = 'Before <b>middle</b> after'
+    const caret = paragraph.querySelector("b")!.firstChild!
+    $.move(caret, 3)
+    const dispatch = (startContainer: Node, startOffset: number) => {
+      const event = new InputEvent("beforeinput", {inputType: "deleteSoftLineBackward", bubbles: true, cancelable: true})
+      Object.defineProperty(event, "getTargetRanges", {value: () => [{startContainer, startOffset, endContainer: caret, endOffset: 3}]})
+      paragraph.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    }
+
+    dispatch(previous.firstChild!, 0)
+    expect(paragraph.innerHTML).toBe('Before <b>middle</b> after')
+    expect($.anchor).toBe(caret)
+    expect($.anchorOffset).toBe(3)
+
+    dispatch(paragraph.firstChild!, 2)
+    expect(paragraph.innerHTML).toBe('Be<b>dle</b> after')
+    expect(previous.textContent).toBe("Keep this")
   })
 
   it.each(["deleteSoftLineBackward", "deleteSoftLineForward", "deleteHardLineBackward", "deleteHardLineForward", "deleteEntireSoftLine"])("uses the native target for %s and supports undo and redo", inputType => {

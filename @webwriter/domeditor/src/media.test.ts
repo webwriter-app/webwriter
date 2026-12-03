@@ -176,7 +176,7 @@ describe("image-map reading mode", () => {
     reader!.dispose()
     const authored = document.body.innerHTML
     const exported = new DOMParser().parseFromString(authored, "text/html")
-    appendSerializedAssets(exported, [])
+    appendSerializedAssets(exported, [], null, {inlineLayoutRuntime: true})
     const code = exported.querySelector("#webwriter-image-map-popovers")!.textContent!
     expect(code).toContain("border-radius:0.6rem")
     expect(code).not.toContain("◆hotspot-popup")

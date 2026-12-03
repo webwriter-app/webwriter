@@ -9,6 +9,7 @@ import {validateDistributionChange} from "./distribution-validation.js"
 import type {DistributionConfig, DistributionPermission} from "./distribution.js"
 import {widgetLookupForTags} from "./editor-artifacts"
 import {language, languageDirection, setReaderLanguage, t} from "./site-language"
+import {canvasFallbackId} from "./canvas-viewer.js"
 
 export const distributionReaderCopy = [
   "Insert elements",
@@ -44,6 +45,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
   if(!configs.size || root.designMode === "on") return null
   const view = root.defaultView
   if(!view || !root.body || root.body.shadowRoot?.querySelector(".◆distribution-reader")) return null
+  const canvasFallback = root.head?.querySelector<HTMLStyleElement>(`style#${canvasFallbackId}`)?.sheet
   setReaderLanguage(root.documentElement.lang, translations)
   const locale = language()
   const translate = (source: string) => t(source, {}, locale)
@@ -156,6 +158,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       destroyed = true; observer.disconnect()
       cleanup.splice(0).forEach(close => close())
       editor?.destroy(); editor = null
+      if(canvasFallback) canvasFallback.disabled = false
       baseMirror?.destroy()
       mirrors.forEach(({mirror, close}) => { mirror.destroy(); close() }); mirrors.clear()
       dock.remove(); style.remove()
@@ -237,15 +240,23 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     ready = true
     // DOMEditor itself is shared with authoring; only its capability provider differs.
     // No host ribbon, toolbox, bridge initialization or settings enter this path.
-    if(root === document) editor = new DOMEditor({...options, reader: {allows: (permission, element) => permission === "select"
-      ? ["edit", "move", "delete"].some(action => context.allows(action as DistributionPermission, element))
-      // Generic authoring add controls do not carry an approved insertion recipe.
-      // Reader insertion continues through the exact items in its palette.
-      : permission !== "insert" && context.allows(permission, element)}})
+    if(root === document) {
+      // Keep the readable canvas until its editor can measure the authored positions.
+      if(canvasFallback) canvasFallback.disabled = true
+      editor = new DOMEditor({...options, reader: {allows: (permission, element) => permission === "select"
+        ? ["edit", "move", "delete"].some(action => context.allows(action as DistributionPermission, element))
+        // Generic authoring add controls do not carry an approved insertion recipe.
+        // Reader insertion continues through the exact items in its palette.
+        : permission !== "insert" && context.allows(permission, element)}})
+    }
     accepted = snapshot(root.documentElement)!
     observer.takeRecords(); position()
     view.dispatchEvent(new Event("webwriter-distribution-ready"))
   }
-  void initialize().catch(error => { ready = false; context.message(error instanceof Error ? error.message : String(error)) })
+  void initialize().catch(error => {
+    ready = false
+    if(canvasFallback && !editor) canvasFallback.disabled = false
+    context.message(error instanceof Error ? error.message : String(error))
+  })
   return context
 }

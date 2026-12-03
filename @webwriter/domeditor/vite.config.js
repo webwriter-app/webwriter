@@ -5,7 +5,6 @@ import {build} from 'esbuild'
 import { defineConfig, loadEnv, normalizePath } from 'vite'
 import {configDefaults} from 'vitest/config'
 import {componentLicensesPlugin} from './scripts/component-licenses.mjs'
-import {referenceFormatterPlugin} from './scripts/reference-formatter-plugin.mjs'
 import {distributionReaderPlugin} from './scripts/distribution-reader-plugin.mjs'
 import {documentationPlugin} from './scripts/documentation-plugin.mjs'
 import {liveExampleRuntimes} from './scripts/live-example-runtimes.mjs'
@@ -138,7 +137,6 @@ export default defineConfig(({mode}) => {
   const privatePaths = [...new Set(privateDirectories)].map(path => `${normalizePath(path).replace(/[?*\[\]{}()!+@]/g, "\\$&")}/**`)
   return {
     plugins: [appVersionPlugin(), runtimeConfigPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
-      referenceFormatterPlugin(fileURLToPath(new URL('./src/reference-format.ts', import.meta.url))),
       distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), documentThemeStylesheetsPlugin(), embedModulePlugin(), minifiedReaderSourcePlugin()],
     appType: "mpa",
     experimental: {

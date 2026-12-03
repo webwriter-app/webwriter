@@ -3886,12 +3886,17 @@ export class SelectionFeature extends EditorFeature {
       }
       this.#releaseCaptureSelection()
       this.clearSelectedSection()
-      if(ev.key.toLowerCase() === "a" && modifierKeyDown(ev)) {
+      if(ev.key.toLowerCase() === "a" && modifierKeyDown(ev) && !ev.defaultPrevented
+        && !ev.altKey && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault()
-        const flow = editingFlowRoot($.selectedElement ?? $.anchor)
+        const owner = $.selectedElement ?? $.anchor
+        const flow = editingFlowRoot(owner)
         const isolated = this.#isolatingSelectionRoot($.anchor)
+        const {board, canvas} = this.editor.features
         const root = isolated && (popupElementRole(flow) !== "content" || flow.contains(isolated)) ? isolated
-          : popupElementRole(flow) === "content" ? flow : this.editor.features.canvas.editingRoot ?? getDocumentRoot()
+          : popupElementRole(flow) === "content" ? flow
+          : board.active ? board.editingScope(owner) : canvas.editingRoot ?? getDocumentRoot()
+        if(!root) return
         $.selectRange(root, 0, root, root.childNodes.length)
         this.processSelection()
       }

@@ -528,10 +528,10 @@ describe("Board layout", () => {
     const between = document.createComment("between")
     column.append(between); board().addCard(column)
     const current = board().cards(column)[1]
-    current.innerHTML = '<!--keep--><custom-join-widget data-authored="yes"></custom-join-widget><blockquote data-authored="yes"><p>After</p></blockquote>'
+    current.innerHTML = '<!--keep--><blockquote data-authored="yes"><p>After</p></blockquote><custom-join-widget data-authored="yes"></custom-join-widget>'
     const content = Array.from(current.childNodes)
     const offset = previous.childNodes.length
-    $.move(current.querySelector("p")!.firstChild!, 2)
+    $.move(current.querySelector("p")!.firstChild!, 0)
     const event = new KeyboardEvent("keydown", {key: "Backspace", [modifier]: true, bubbles: true, cancelable: true})
     current.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
@@ -541,6 +541,30 @@ describe("Board layout", () => {
     expect(previous.textContent).toBe("BeforeAfter")
     expect($.anchor).toBe(previous); expect(document.getSelection()!.anchorOffset).toBe(offset)
     expect(editor.toHTML(true)).not.toContain("◆")
+  })
+
+  it.each([
+    ["Win32", "ctrlKey", "word"], ["MacIntel", "altKey", "word"], ["MacIntel", "metaKey", "lineboundary"],
+  ] as const)("uses %s %s+Backspace inside board text without joining cards", (platform, modifier, granularity) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform)
+    convert("board")
+    const column = columns()[0], heading = column.querySelector("h2")!
+    board().addCard(column)
+    const originalCards = cards(), paragraph = originalCards[1].querySelector("p")!
+    const deleteText = vi.spyOn(editor.features.manipulation, "delete").mockImplementation(() => undefined)
+    for(const element of [paragraph, heading]) {
+      for(const select of [false, true]) {
+        element.textContent = "one two"
+        const text = element.firstChild!
+        $.selectRange(text, select ? 4 : 7, text, 7)
+        const key = new KeyboardEvent("keydown", {key: "Backspace", [modifier]: true, bubbles: true, cancelable: true})
+        element.dispatchEvent(key)
+        expect(key.defaultPrevented).toBe(true)
+        expect(deleteText).toHaveBeenLastCalledWith("backward", granularity)
+        expect(cards()).toEqual(originalCards)
+        deleteText.mockClear()
+      }
+    }
   })
 
   it.each(["ctrlKey", "metaKey"] as const)("joins backwards across columns with Shift+%s+Backspace without merging their cards", modifier => {
@@ -1338,6 +1362,36 @@ describe("Board layout", () => {
     second.dispatchEvent(event); expect(event.defaultPrevented).toBe(true)
   })
 
+  it.each(["ctrlKey", "metaKey"] as const)("scopes %s+A to the active card, column heading, or group heading", modifier => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(modifier === "metaKey" ? "MacIntel" : "Win32")
+    convert("board")
+    const column = columns()[0], card = cards()[0], heading = column.querySelector("h2")!
+    board().setGrouping("new", column)
+    const groupHeading = board().groups()[0].querySelector("h2")!
+    card.innerHTML = "<div><p>First</p></div><!--keep--><p>Second</p>"
+    heading.innerHTML = "Column <b>heading</b>"
+    groupHeading.textContent = "Group heading"
+    const key = (target: Element, extra: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", {key: "a", [modifier]: true, bubbles: true, cancelable: true, ...extra})
+      target.dispatchEvent(event)
+      return event
+    }
+    for(const [scope, target] of [[card, card.querySelector("p")!], [heading, heading.querySelector("b")!], [groupHeading, groupHeading]]) {
+      const text = target.firstChild!
+      $.move(text, 1)
+      expect(key(target, {altKey: true}).defaultPrevented).toBe(false)
+      expect($.anchor).toBe(text)
+      expect(key(target).defaultPrevented).toBe(true)
+      expect(board().allowsSelection()).toBe(true)
+      expect($.range.toString()).toBe(scope.textContent)
+      expect(scope.contains($.anchor)).toBe(true)
+      expect(scope.contains($.focus)).toBe(true)
+    }
+    const input = document.createElement("input")
+    card.append(input)
+    expect(key(input).defaultPrevented).toBe(false)
+  })
+
   it("Enter on a column heading adds a card without splitting the column", () => {
     convert("board"); const heading = columns()[0].querySelector("h2")!
     heading.textContent = "Ideas"; $.move(heading.firstChild!, 5)
@@ -1418,7 +1472,7 @@ describe("Board layout", () => {
     expect(sharedDOMBody(remote).toString()).toContain(card.innerHTML)
     const saved = new DOMParser().parseFromString(await editor.serializeHTML(), "text/html")
     expect(saved.querySelector(".ww-board-card")?.innerHTML).toBe(card.innerHTML)
-    expect(saved.head.textContent).toContain(boardStyles)
+    expect(saved.head.querySelector('link[data-webwriter-layout-stylesheet="board"]')?.getAttribute("href")).toContain("/dist/board.css")
     remote.destroy()
   })
 })

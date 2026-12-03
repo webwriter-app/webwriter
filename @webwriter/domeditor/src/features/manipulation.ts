@@ -17,7 +17,7 @@ import {boardLayoutRole, documentLayoutMode, isBoardCard, isDocumentFlowChild, i
 import { DocumentListenerMap, EditorFeature } from "."
 import { $, caretRect, fixedClientX, renderedClientRect, widgetHostForShadowInteraction, authoredClassValue, figureSelectionTarget, isCaretAtBoundary, isAppendixInteraction, isWidgetShadowInteraction, isFormControlInteraction, isAtomicEditingElement, atomicEditingContainer, isOutOfFlow, flowSibling, clearEditorMarkerClasses, pathFromNode, nodeAtPath, cloneRangeContents, cloneRangeIn, cloneWithoutEditorMarkers, captureRangeIdentity, getInertDocument, focusedWidgetHost, modifierKeyDown, getContainer, getIndexBefore, getSelectionAnchorBlock, getSelectionFocusBlock, getSidesOfPoint, isContentfulWidget, isElement, isOnApple, textOffsetIn, textPointAtOffset } from "../utility"
 import {areEquivalentMarkElements, isMarkElement, isStyleMarkSpan} from "../marks"
-import {isEmptyParagraph, isParagraphContent, isPointAtBoundary, plainTextFromDOM} from "../utility"
+import {editingFlowRoot, isEmptyParagraph, isParagraphContent, isPointAtBoundary, plainTextFromDOM} from "../utility"
 import {childNodesInRange, createAnchorPositioner, cssZoomFactor} from "../utility"
 import {
   isBlockFormatTag,
@@ -5111,16 +5111,20 @@ export class ManipulationFeature extends EditorFeature {
 
   /** Native target ranges preserve the distinction between visual wraps and
    * hard breaks, including on browsers without paragraphboundary movement. */
-  private deleteInput(event: InputEvent) {
+  deleteInput(event: InputEvent) {
     const direction = event.inputType.toLowerCase().includes("backward") ? "backward" : "forward"
     const granularity = event.inputType.includes("Word") ? "word"
       : event.inputType.includes("SoftLine") ? "lineboundary"
       : event.inputType.includes("HardLine") ? "paragraphboundary" : "character"
     if($.isEmpty && event.inputType.includes("Line")) {
+      const {board, slides} = this.editor.features
+      const layout = board.active ? board.editingScope($.anchor) : slides.active ? slides.containingSlide($.anchor) : null
+      const flow = $.flowRoot
+      const scope = this.widgetEditingScope($.anchor) ?? (layout?.contains(flow) ? flow : layout)
       const [target] = event.getTargetRanges?.() ?? []
       if(target) {
-        const scope = this.widgetEditingScope($.anchor) ?? $.flowRoot
-        if(!scope.contains(target.startContainer) || !scope.contains(target.endContainer)) return
+        const root = scope ?? flow
+        if(!root.contains(target.startContainer) || !root.contains(target.endContainer)) return
         const range = document.createRange()
         try {
           range.setStart(target.startContainer, target.startOffset)
@@ -5132,7 +5136,6 @@ export class ManipulationFeature extends EditorFeature {
         $.selectRange(range.startContainer, range.startOffset, range.endContainer, range.endOffset)
       }
       else if(event.inputType === "deleteEntireSoftLine") {
-        const scope = this.widgetEditingScope($.anchor)
         $.moveBy("lineboundary", "backward")
         if(scope && !scope.contains($.anchor)) $.move(scope)
         $.extendBy("lineboundary", "forward")
@@ -5633,6 +5636,9 @@ export class ManipulationFeature extends EditorFeature {
       const container = $.anchorContainer
       const previousElement = $.elementBefore
       const nextElement = $.elementAfter
+      if(direction === "backward" && granularity === "character" && $.isEmpty && previousElement && container
+        && ($.isGapSelection || isCaretAtBoundary(container, "start"))
+        && this.joinParagraphAfterList(previousElement, $.isGapSelection ? nextElement : container)) return
       if(direction === "backward" && container?.textContent && isCaretAtBoundary(container, "start") && previousElement && !previousElement.textContent) {
         previousElement.remove()
         return
@@ -5693,6 +5699,7 @@ export class ManipulationFeature extends EditorFeature {
         && (!$.elementBefore?.contains(rangeStart) || !$.elementAfter?.contains(rangeEnd))) return
       if($.isGapSelection && $.elementBefore && $.elementAfter && direction === "backward") {
         const {elementBefore, elementAfter} = $
+        if(this.joinParagraphAfterList(elementBefore, elementAfter)) return
         if(elementBefore.matches("summary") || elementAfter.matches("summary") || !this.canJoinDeletionBlocks(elementBefore, elementAfter, "backward")) return
         if(!elementBefore.textContent) {
           elementBefore.remove()
@@ -5724,6 +5731,29 @@ export class ManipulationFeature extends EditorFeature {
     })
     if(outsidePopup) this.editor.features.selection.selectOutsidePopupBoundary(outsidePopup.wrapper, outsidePopup.start)
     return result
+  }
+
+  /** A paragraph after a list joins the final item's text, never the list shell. */
+  private joinParagraphAfterList(list: Element, paragraph: Element | null | undefined) {
+    const target = this.editor.features.list.trailingParagraphJoinTarget(list)
+    if(target === undefined) return false
+    if(!target || !(paragraph instanceof HTMLParagraphElement) || paragraph.attributes.length
+      || target.closest('[contenteditable="false" i], [inert], [hidden]')
+      || editingFlowRoot(target) !== editingFlowRoot(paragraph)
+      || !this.editor.allows("delete", paragraph) || !this.editor.allows("edit", target)
+      || !this.canJoinDeletionBlocks(target, paragraph, "backward")) return true
+    let previous = paragraph.previousSibling
+    while(previous?.nodeType === Node.COMMENT_NODE || previous instanceof Text && !previous.data.trim()) previous = previous.previousSibling
+    if(previous !== list) return true
+    const children = Array.from(paragraph.childNodes).filter(node => !isDistributionPI(node))
+    if(!this.editor.schema.isContentValid(target, [...target.childNodes, ...children])) return true
+    const joinTarget = children.find(node => node instanceof Text && node.length || isElement(node))
+    const seam = target.childNodes.length
+    target.append(...children)
+    paragraph.remove()
+    if(joinTarget && !atomicEditingContainer(joinTarget, this.editor.schema)) this.moveToStart(joinTarget)
+    else $.move(target, seam)
+    return true
   }
 
   /** Backspace at the first Details paragraph joins its children into Summary,

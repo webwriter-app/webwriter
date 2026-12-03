@@ -15,7 +15,7 @@ export const documentThemeOptions = [
   {name: "--ww-block-spacing", label: "Block spacing", property: "width", placeholder: "Default"},
 ] as const
 
-/** Color tokens that every bundled theme defines (see document-themes.ts). The menu has no controls for them, but a saved theme keeps them. */
+/** Color tokens defined by every bundled theme and preserved in saved themes. */
 export const documentThemeTokens = ["--ww-surface", "--ww-border-color", "--ww-focus-color", "--ww-success", "--ww-danger", "--ww-warning"] as const
 
 export const documentThemeProperties = ["background-color", ...documentThemeOptions.map(option => option.name), ...themeAccentProperties, ...documentThemeTokens]

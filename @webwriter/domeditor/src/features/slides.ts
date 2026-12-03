@@ -740,7 +740,7 @@ export class SlidesFeature extends EditorFeature {
       if(!this.active || event.defaultPrevented || this.navigationEvent(event) || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
       if(event.inputType.startsWith("delete")) {
         event.preventDefault(); event.stopImmediatePropagation()
-        this.editor.features.manipulation.delete(event.inputType.toLowerCase().includes("backward") ? "backward" : "forward")
+        this.editor.features.manipulation.deleteInput(event)
       }
     },
     paste: event => this.boundaryInput(event),

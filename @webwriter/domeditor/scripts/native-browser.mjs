@@ -81,6 +81,16 @@ const resultPlugin = {
         })
         return
       }
+      if(request.url === "/__native-scoped-registry.js") {
+        void import("../../runtime/build.mjs").then(({buildRuntime}) => buildRuntime()).then(({assets}) => {
+          // Give the widget module time to arrive before the deferred registry.
+          setTimeout(() => {
+            response.setHeader("Content-Type", "text/javascript; charset=utf-8")
+            response.end(assets["scoped-registry"].source)
+          }, 200)
+        }).catch(next)
+        return
+      }
       if(request.url?.startsWith("/__webwriter/local-packages/live-fixture/")) {
         const name = request.url.slice("/__webwriter/local-packages/live-fixture/".length).split("?")[0]
         if(!["widget.js", "label.js", "widget.css", "icon.svg"].includes(name)) return next()

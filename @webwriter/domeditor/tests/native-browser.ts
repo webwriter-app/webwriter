@@ -529,6 +529,32 @@ await check("Board group headings span columns in editing and standalone documen
     frame.remove(); saved.remove()
   }
 })
+await check("Board column headings align across their full width", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:420px"
+  frame.srcdoc = `<!doctype html><style>${boardStyles}</style><body class="ww-board">
+    <section class="ww-board-column" style="width:220px"><h2 style="text-align:center">Centered</h2></section>
+    <section class="ww-board-group">
+      <section class="ww-board-column" style="width:280px"><h2 style="text-align:right">Right aligned</h2></section>
+    </section>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  fixture.append(frame)
+  try {
+    const view = frame.contentWindow!, doc = frame.contentDocument!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board alignment fixture did not initialize: ${view.editorError}`)
+    for(const heading of doc.querySelectorAll(".ww-board-column > h2")) {
+      const bounds = heading.getBoundingClientRect()
+      const range = doc.createRange()
+      range.selectNodeContents(heading)
+      const text = range.getBoundingClientRect()
+      const centered = view.getComputedStyle(heading).textAlign === "center"
+      const inset = centered ? text.left + text.width / 2 - bounds.left - bounds.width / 2 : text.right - bounds.right
+      assert(text.width > 0 && Math.abs(inset) < 1, `${heading.textContent}: text is offset by ${inset}px`)
+    }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
 await check("Board group selection shows move and delete controls without resize handles", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width:900px;height:420px"
@@ -1438,26 +1464,49 @@ await check("legacy and native scoped registries coexist without replacing brows
     assert(customElements.get("registry-test-child") === GlobalChild, "legacy scope leaked into the global registry")
     // A saved document must bootstrap compatibility before evaluating an old bundle.
     const {appendSerializedAssets} = await import("../src/serialization")
-    const saved = document.implementation.createHTMLDocument()
-    saved.body.innerHTML = "<registry-export-widget><p>Saved content</p></registry-export-widget>"
+    const probeURL = URL.createObjectURL(new Blob([`
+      if(!ShadowRoot.prototype[Symbol.for("webwriter.scoped-registry-adapter")]) throw new Error("Widget dependency ran before registry");
+      export const installed = true;
+    `], {type: "text/javascript"}))
     const moduleURL = URL.createObjectURL(new Blob([`
+      import {installed} from "registry-probe";
       import {LitElementWw} from ${JSON.stringify(legacyURL)};
+      if(!installed) throw new Error("Registry probe did not run");
       class SavedWidget extends LitElementWw { render() { return "Legacy saved widget" } }
       customElements.define("registry-export-widget", SavedWidget);
     `], {type: "text/javascript"}))
     const savedFrame = document.createElement("iframe")
     try {
-      appendSerializedAssets(saved, [{scripts: [moduleURL], styles: [], members: [{kind: "widget", tagName: "registry-export-widget"}]} as unknown as import("../src/packages").WebWriterPackage])
-      const loaded = new Promise<void>(resolve => savedFrame.addEventListener("load", () => resolve(), {once: true}))
-      savedFrame.srcdoc = "<!doctype html>" + saved.documentElement.outerHTML
-      fixture.append(savedFrame)
-      await loaded
-      const widget = savedFrame.contentDocument!.querySelector("registry-export-widget")!
-      assert(widget.shadowRoot?.textContent?.includes("Legacy saved widget"), "saved export did not initialize an old Lit widget")
-      assert(widget.innerHTML === "<p>Saved content</p>", "saved export changed authored widget children")
-      assert(!savedFrame.contentDocument!.querySelector('script[src*="scoped-custom-element-registry"]'), "saved export loaded the full legacy polyfill")
+      for(const inlineLayoutRuntime of [false, true]) {
+        const saved = document.implementation.createHTMLDocument()
+        saved.body.innerHTML = "<registry-export-widget><p>Saved content</p></registry-export-widget>"
+        if(!inlineLayoutRuntime) {
+          const existingModule = saved.createElement("script")
+          existingModule.type = "module"
+          existingModule.src = moduleURL
+          existingModule.setAttribute("async", "")
+          saved.head.append(existingModule)
+        }
+        appendSerializedAssets(saved, [{scripts: [moduleURL], styles: [], members: [{kind: "widget", tagName: "registry-export-widget"}]} as unknown as import("../src/packages").WebWriterPackage],
+          {imports: {"registry-probe": probeURL}}, {inlineLayoutRuntime})
+        const registry = saved.querySelector<HTMLScriptElement>("#webwriter-scoped-registry")!
+        if(!inlineLayoutRuntime) {
+          assert(registry.src.includes("/dist/scoped-registry.js") && registry.defer && registry.integrity, "online registry is not a signed deferred script")
+          registry.src = new URL("/__native-scoped-registry.js", location.href).href
+          saved.getElementById("webwriter-document-viewer")?.remove()
+          saved.getElementById("webwriter-widget-effects")?.remove()
+        }
+        const loaded = new Promise<void>(resolve => savedFrame.addEventListener("load", () => resolve(), {once: true}))
+        savedFrame.srcdoc = "<!doctype html>" + saved.documentElement.outerHTML
+        if(!savedFrame.isConnected) fixture.append(savedFrame)
+        await loaded
+        const widget = savedFrame.contentDocument!.querySelector("registry-export-widget")!
+        assert(widget.shadowRoot?.textContent?.includes("Legacy saved widget"), "saved export did not initialize an old Lit widget after the registry")
+        assert(widget.innerHTML === "<p>Saved content</p>", "saved export changed authored widget children")
+        assert(!savedFrame.contentDocument!.querySelector('script[src*="scoped-custom-element-registry"]'), "saved export loaded the full legacy polyfill")
+      }
     }
-    finally { savedFrame.remove(); URL.revokeObjectURL(moduleURL) }
+    finally { savedFrame.remove(); URL.revokeObjectURL(moduleURL); URL.revokeObjectURL(probeURL) }
 
   }
   finally { legacy.remove(); native.remove(); script.remove(); again.remove() }
@@ -5627,6 +5676,38 @@ await check("triple clicks preserve native paragraph selections in Document and 
         assert(!hasPresentationState(picture, "atomic-range-selected") && !editor.features.selection.captureSelectedElement,
           `${mode}: paragraph selection highlighted or captured the following image`)
       }
+    }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
+await check("Board keeps native paragraph selections inside headings and cards", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:900px;height:600px"
+  frame.srcdoc = `<!doctype html><body class="ww-board"><section class="ww-board-group">
+    <h2 id="group">Project <b>milestones</b></h2>
+    <section class="ww-board-column" style="width:185px">
+      <h2 id="column">An <em>intentionally long</em> column heading</h2>
+      <article class="ww-board-card"><p>First</p><p id="last">The <b>last</b> paragraph</p></article>
+      <article class="ww-board-card"><p>Another card</p></article>
+    </section>
+  </section><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board paragraph-selection fixture did not initialize: ${view.editorError ?? "timed out"}`)
+    const doc = frame.contentDocument!, selection = doc.getSelection()!
+    for(const id of ["group", "column", "last"]) {
+      const element = doc.getElementById(id)!, text = element.firstChild!
+      selection.collapse(text, 1)
+      selection.modify("move", "backward", "paragraphboundary")
+      selection.modify("extend", "forward", "paragraph")
+      assert(!element.contains(selection.focusNode), `${id}: native paragraph selection did not include its trailing break`)
+      await layoutFrame()
+      assert(selection.toString() === element.textContent && view.editor!.features.board.allowsSelection(),
+        `${id}: the full paragraph selection did not stay inside its Board scope`)
+      assert(element.contains(selection.anchorNode), `${id}: Board moved the selection anchor`)
     }
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
@@ -10713,7 +10794,7 @@ await check("image hotspots scale and open popovers in preview and standalone re
       let html: string
       if(preview) html = previewFrameHTML(source, {bridgeNonce:"hotspot-check", hostOrigin:location.origin, frameOrigin:location.origin,
         entryURL:new URL("../src/preview-entry.ts", import.meta.url).href, packages:[], importMap:null, executeScripts:true})
-      else { appendSerializedAssets(source, []); html = source.documentElement.outerHTML }
+      else { appendSerializedAssets(source, [], null, {inlineLayoutRuntime: true}); html = source.documentElement.outerHTML }
       const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once:true}))
       frame.srcdoc = html
       await loaded
@@ -10790,7 +10871,7 @@ await check("canvas hotspot clicks preserve the camera in preview and standalone
       let html: string
       if(preview) html = previewFrameHTML(source, {bridgeNonce:"canvas-hotspot-check", hostOrigin:location.origin, frameOrigin:location.origin,
         entryURL:new URL("../src/preview-entry.ts", import.meta.url).href, packages:[], importMap:null, executeScripts:true})
-      else { appendSerializedAssets(source, []); html = source.documentElement.outerHTML }
+      else { appendSerializedAssets(source, [], null, {inlineLayoutRuntime: true}); html = source.documentElement.outerHTML }
       const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once:true}))
       frame.srcdoc = html
       await loaded
@@ -10895,7 +10976,7 @@ await check("exported canvas runs its standalone viewer without editor dependenc
   frame.style.cssText = "width:900px;height:700px;border:0"
   if(!savedCanvasHTML) {
     const source = new DOMParser().parseFromString(`<style>${canvasStyles}</style><body class="ww-canvas"><p style="left:-400px;top:-300px;width:200px">Exported canvas</p></body>`, "text/html")
-    appendSerializedAssets(source, [])
+    appendSerializedAssets(source, [], null, {inlineLayoutRuntime: true})
     savedCanvasHTML = `<!doctype html>${source.documentElement.outerHTML}`
   }
   frame.srcdoc = savedCanvasHTML
@@ -11006,6 +11087,32 @@ async function checkFreeformParagraphGrowth(mode: "canvas" | "slides") {
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 }
+
+await check("exported canvas remains readable with its CDN runtime blocked", async () => {
+  const {writeDistributionConfig} = await import("../src/distribution-dom")
+  const {emptyDistributionConfig} = await import("../src/distribution.js")
+  for(const permissions of [false, true]) {
+    const source = new DOMParser().parseFromString(`<head><meta http-equiv="Content-Security-Policy" content="script-src 'none'; style-src 'unsafe-inline'">
+      <style>${canvasStyles}</style></head><body class="ww-canvas">
+      <p style="position:absolute;left:-400px;top:-300px">Canvas content at negative coordinates</p></body>`, "text/html")
+    if(permissions) writeDistributionConfig(source.body, {...emptyDistributionConfig(), permissions: ["edit"]})
+    appendSerializedAssets(source, [])
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:900px;height:700px;border:0"
+    frame.srcdoc = `<!doctype html>${source.documentElement.outerHTML}`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    nativeRootEditor.addAppendix(frame)
+    try {
+      await loaded
+      const doc = frame.contentDocument!, item = doc.body.querySelector("p")!
+      const rect = item.getBoundingClientRect()
+      assert(!doc.body.shadowRoot, "the CSP-blocked viewer mounted")
+      assert(frame.contentWindow!.getComputedStyle(item).position === "static", "canvas fallback left content positioned")
+      assert(rect.left >= 0 && rect.top >= 0 && rect.bottom < 700, "canvas fallback put content outside the viewport")
+    }
+    finally { frame.remove() }
+  }
+})
 
 await check("paragraphs grow with content and retain explicit sizes in canvas", () => checkFreeformParagraphGrowth("canvas"))
 await check("paragraphs grow with content and retain explicit sizes in slides", () => checkFreeformParagraphGrowth("slides"))
@@ -15146,7 +15253,7 @@ await check("rotated figure captions flow upright and their transformation frame
         editor.doc.syncFromDOM()
         const html = editor.toHTML()
         assert(!new DOMParser().parseFromString(html, "text/html").body.innerHTML.includes("◆"), "layout markers leaked into saved content")
-        assert(new DOMParser().parseFromString(html, "text/html").querySelector("script#webwriter-figure-layout")?.textContent,
+        assert(new DOMParser().parseFromString(html, "text/html").querySelector("script#webwriter-figure-layout")?.getAttribute("src"),
           "standalone save lost caption layout")
         assert(!html.includes('src="./figure-rotation.ts"'), "test fixture script leaked into the standalone save")
         editor.destroy()

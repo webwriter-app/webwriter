@@ -1067,6 +1067,55 @@ describe("semantic list editing", () => {
     expect($.anchorOffset).toBe(0)
   })
 
+  it.each([
+    ["<ul><li>First</li><li id='last'>Last</li><!--keep--></ul>", "li"],
+    ["<ol start='5'><li value='8'><p id='last'>Last</p></li></ol>", "p"],
+    ["<ul><li>Outer<ul><li id='last'>Last</li></ul></li></ul>", "li"],
+    ["<dl><div><dt>Term</dt><dd id='last'>Last</dd></div></dl>", "dd"],
+  ])("joins a following paragraph into the last %s text block", (markup, tag) => {
+    document.body.innerHTML = markup + "<!--between--><p><em>More</em><!--inside--></p>"
+    const list = document.body.firstElementChild!, last = document.querySelector<HTMLElement>("#last")!
+    const paragraph = document.body.lastElementChild!, mark = paragraph.firstElementChild!
+    $.move(mark.firstChild!, 0)
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = cleanHTML()
+
+    expect(keydown("Backspace").defaultPrevented).toBe(true)
+    expect(document.body.firstElementChild).toBe(list)
+    expect(paragraph.isConnected).toBe(false)
+    expect(last.localName).toBe(tag)
+    expect(last.innerHTML).toBe("Last<em>More</em><!--inside-->")
+    expect(last.firstElementChild).toBe(mark)
+    const caret = $.range.cloneRange()
+    caret.setStart(last, 0)
+    expect($.range.collapsed && caret.toString()).toBe("Last")
+    expect(document.body.lastChild!.nodeValue).toBe("between")
+
+    editor.doc.syncFromDOM()
+    const after = cleanHTML()
+    editor.doc.undo()
+    expect(cleanHTML()).toBe(before)
+    editor.doc.redo()
+    expect(cleanHTML()).toBe(after)
+  })
+
+  it.each([
+    "<ul><li>Last</li></ul><p id='authored'>More</p>",
+    "<ul><li><figure><figcaption>Authored</figcaption></figure></li></ul><p>More</p>",
+    "<ul><li contenteditable='false'>Last</li></ul><p>More</p>",
+    "<ul><li>Last</li></ul>Unwrapped text<p>More</p>",
+  ])("preserves authored content when a paragraph cannot join the final list item", html => {
+    document.body.innerHTML = html
+    const paragraph = document.body.lastElementChild!
+    $.move(paragraph.firstChild!, 0)
+    const before = cleanHTML()
+
+    expect(keydown("Backspace").defaultPrevented).toBe(true)
+    expect(cleanHTML()).toBe(before)
+    expect(paragraph.contains($.anchor)).toBe(true)
+  })
+
   it("outdents a newly nested empty item on the first Backspace", async () => {
     document.body.innerHTML = "<ul><li>A</li></ul>"
     $.move(document.querySelector("li")!.firstChild!, 1)

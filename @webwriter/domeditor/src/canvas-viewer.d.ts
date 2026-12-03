@@ -16,6 +16,7 @@ type StartingViewEditing = {
   move(frame: HTMLDivElement, offset: Point): void
   resize(frame: HTMLDivElement, bounds: CanvasStartingViewBounds): void
 }
+export const canvasFallbackId: string
 export const canvasGridSize: number
 export const canvasIcons: {hand: string, fit: string, reset: string, zoomIn: string, zoomOut: string}
 export function groupCanvasZoomPresets(reset: HTMLButtonElement, fit: HTMLButtonElement, t?: Translate, bind?: BindCopy): HTMLElement

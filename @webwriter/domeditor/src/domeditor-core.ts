@@ -68,7 +68,7 @@ import type {DocumentBlobAsset, EditorStateSnapshot} from "./editor-state"
 import editorStyleString from "./editor.css?raw"
 import listMarkerStyleString from "./document-list-markers.css?raw"
 import * as Y from "yjs"
-import {offlineAssetsId, offlinePackageStyleAttribute, originalPackageEntriesAttribute, serializeDoctype, type HTMLDocumentParts} from "./serialization-primitives"
+import {offlineAssetsId, offlinePackageStyleAttribute, originalPackageEntriesAttribute, serializeDoctype, type HTMLDocumentParts, type SerializedAssetOptions} from "./serialization-primitives"
 import type {DocumentHeadState} from "./document-head"
 import {upgradeBundledDocumentThemes} from "./document-themes"
 import {getSectionOption, isSectionElement} from "./sections"
@@ -224,7 +224,8 @@ export type DOMEditorOptions = {
   }
   bundleOfflineModules?: typeof import("./offline-module-bundler").bundleOfflineModules
   loadCanvasSnapdom?: LoadSnapdom
-  appendSerializedAssets?: (root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[], importMap?: import("@jspm/import-map").IImportMap | null) => void
+  appendSerializedAssets?: (root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[],
+    importMap?: import("@jspm/import-map").IImportMap | null, options?: SerializedAssetOptions) => void
   widgetData?: import("./widget-data").WidgetDataOptions
   syncUrl?: string
   initialState?: EditorStateSnapshot
@@ -719,8 +720,9 @@ export class DOMEditor {
   }
 
   /** Assets are supplied by the authoring host; saved readers do not import it. */
-  appendSerializedAssets(root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[], importMap?: import("@jspm/import-map").IImportMap | null) {
-    this.options.appendSerializedAssets?.(root, packages, importMap)
+  appendSerializedAssets(root: HTMLDocumentParts, packages: import("./packages").WebWriterPackage[],
+    importMap?: import("@jspm/import-map").IImportMap | null, options?: SerializedAssetOptions) {
+    this.options.appendSerializedAssets?.(root, packages, importMap, options)
   }
 
   allows(permission: import("./distribution.js").DistributionPermission | "select", element: Element | null | undefined) {
@@ -1843,7 +1845,7 @@ export class DOMEditor {
     const root = this.cleanDocumentClone(data)
     ensurePortableLayoutStyles(root)
     upgradeBundledDocumentThemes(root)
-    this.features.dependency.appendSerializedAssets(root)
+    this.features.dependency.appendSerializedAssets(root, {inlineLayoutRuntime: offline})
     const {documentElement} = root
     await this.inlineBlobSources(documentElement)
     if(offline) {

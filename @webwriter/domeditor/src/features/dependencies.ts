@@ -122,8 +122,9 @@ ${styleUrl ? `<link rel="stylesheet" nonce="${nonce}" href="${escapeHTMLAttribut
   }
 
   /** Adds runtime resources required by the detached authored document. */
-  appendSerializedAssets(root: import("../serialization-primitives").HTMLDocumentParts) {
-    this.editor.appendSerializedAssets(root, this.widgetPackages, this.dependencyPlan?.map)
+  appendSerializedAssets(root: import("../serialization-primitives").HTMLDocumentParts,
+    options?: import("../serialization-primitives").SerializedAssetOptions) {
+    this.editor.appendSerializedAssets(root, this.widgetPackages, this.dependencyPlan?.map, options)
   }
 
   get packageDependencyPlan() { return this.dependencyPlan }

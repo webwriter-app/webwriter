@@ -3,10 +3,12 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import {bundleLocalPreviewPackages, editorFrameHTML, previewFrameHTML, type EditorFrameOptions, type PreviewFrameOptions} from "./frame-document"
 import * as offlineBundler from "./offline-module-bundler"
 import {defaultDocumentTheme, documentTheme} from "./document-themes"
-import {boardStyles, canvasStyles, slidesStyles} from "./document-layout"
+import {boardColumnSelector, boardStyles, canvasStyles, slidesStyles} from "./document-layout"
 import {LOCAL_PACKAGE_ROUTE_PREFIX} from "./local-package-worker"
 import {packageImportMapId, packageImportMapScript} from "./package-dependencies"
 import {appendSerializedAssets, originalURLAttribute} from "./serialization"
+import {writeDistributionConfig} from "./distribution-dom"
+import {emptyDistributionConfig} from "./distribution.js"
 import type {WebWriterPackage} from "./packages"
 import legacyLayoutExample from "../examples/layouts/document.html?raw"
 import legacyBoardExample from "../examples/subjects/machine-learning.html?raw"
@@ -23,6 +25,47 @@ const previewOptions = (changes: Partial<PreviewFrameOptions> = {}): PreviewFram
   entryURL: "https://editor.example/assets/preview-entry.js", executeScripts: true, ...changes,
 })
 const parse = (source: string) => new DOMParser().parseFromString(source, "text/html")
+
+it("restores linked layout CSS in the editor and uses local styles and scripts in preview", () => {
+  const source = parse(`<body class="ww-slides"><div class="ww-slides-viewport"><section class="ww-slide">
+    <figure data-ww-attribution-name="Ada"><figcaption>Caption</figcaption></figure>
+    <ul style="--ww-list-marker-image: url(data:image/png;base64,AQID)"><li>Item</li></ul>
+  </section></div></body>`)
+  appendSerializedAssets(source, [])
+  expect(source.head.querySelector('link[data-webwriter-layout-stylesheet="slides"]')).not.toBeNull()
+  const html = source.documentElement.outerHTML
+  const editing = parse(editorFrameHTML(html, editorOptions()))
+  const preview = parse(previewFrameHTML(parse(html), previewOptions()))
+  for(const frame of [editing, preview]) {
+    expect(Array.from(frame.head.querySelectorAll("style"), style => style.textContent)).toContain(slidesStyles)
+    expect(frame.head.querySelector('link[href*="@webwriter/runtime"]')).toBeNull()
+  }
+  expect(preview.head.querySelector("style#webwriter-slide-fragment-styles")?.textContent).toContain(":target")
+  expect(preview.head.querySelector("style#webwriter-list-marker-styles")?.textContent).toContain("--ww-list-marker-image")
+  for(const id of ["webwriter-figure-layout", "webwriter-attribution-reader"]) {
+    const script = preview.getElementById(id)!
+    expect(script.hasAttribute("src")).toBe(false)
+    expect(script.textContent?.length).toBeGreaterThan(0)
+    expect(script.getAttribute("nonce")).toBeTruthy()
+  }
+})
+
+it("rebuilds the CDN permission reader locally under the preview nonce", () => {
+  const source = parse('<body class="ww-canvas"><p style="left:-100px;top:-40px">Canvas</p></body>')
+  writeDistributionConfig(source.body, {...emptyDistributionConfig(), permissions: ["edit", "insert"]})
+  appendSerializedAssets(source, [])
+  expect(source.querySelector("#webwriter-distribution-reader")?.hasAttribute("src")).toBe(true)
+  const preview = parse(previewFrameHTML(parse(source.documentElement.outerHTML), previewOptions()))
+  const reader = preview.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
+  const policy = preview.head.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content") ?? ""
+  expect(reader.hasAttribute("src")).toBe(false)
+  expect(reader.hasAttribute("data-webwriter-snapshot-src")).toBe(false)
+  expect(reader.hasAttribute("data-webwriter-insert-src")).toBe(false)
+  expect(reader.getAttribute("nonce")).toBe(/'nonce-([^']+)'/.exec(policy)?.[1])
+  expect(reader.textContent?.includes("function loadCanvasSnapdom()")).toBe(true)
+  expect(reader.textContent?.includes("var distributionAction=")).toBe(true)
+  expect(preview.getElementById("webwriter-canvas-fallback")).toBeNull()
+})
 
 it.each([
   ["board", '<section class="ww-board-column"><h2>First</h2><article class="ww-board-card"><p>Card</p></article></section>', boardStyles],
@@ -78,6 +121,25 @@ it("upgrades bundled board group rules in editing and preview", () => {
     expect(layout.textContent).not.toContain("grid-auto-columns: max-content")
     expect(layout.nextElementSibling?.textContent).toBe(authoredCSS)
     expect(root.querySelector(".ww-board-group > h2")?.textContent).toBe("Group")
+  }
+})
+
+it.each(["grouped", "ungrouped"])("removes generated right padding in %s board styles for editing and preview", variant => {
+  const generated = Array.from(parse(legacyBoardExample).head.querySelectorAll("style"), style => style.textContent!)
+    .find(source => source.includes("padding: 0 3.5rem 0 0"))!
+  const selector = boardColumnSelector(" > h2:not([is])")
+  const legacyCSS = variant === "grouped" ? generated : generated.replace(selector, selector.split(", ")[0])
+  const authoredCSS = ".ww-board-column > h2 { padding-right: 3.5rem; }"
+  const html = `<!doctype html><head><style id="layout">${legacyCSS}</style><style id="authored">${authoredCSS}</style></head>
+    <body class="ww-board"><section class="ww-board-column"><h2 style="text-align: right">Column</h2></section></body>`
+  const editing = parse(editorFrameHTML(html, editorOptions({executeScripts: false})))
+  const preview = parse(previewFrameHTML(parse(html), previewOptions({executeScripts: false})))
+
+  for(const root of [editing, preview]) {
+    expect(root.querySelector("#layout")?.textContent).not.toContain("padding: 0 3.5rem 0 0")
+    expect(root.querySelector("#layout")?.textContent).toContain("padding: 0;")
+    expect(root.querySelector("#authored")?.textContent).toBe(authoredCSS)
+    expect(root.querySelector("h2")?.getAttribute("style")).toBe("text-align: right")
   }
 })
 
@@ -153,6 +215,20 @@ describe("local live preview bundles", () => {
     expect(root.getElementById("customized")!.hasAttribute("nonce")).toBe(false)
     expect(root.head.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content"))
       .toContain("style-src-elem 'nonce-host-bridge-nonce' https://fonts.bunny.net data:;")
+  })
+
+  it("reopens a pinned theme from the local build in editing and learner preview", () => {
+    const source = '<head><link id="saved-theme" rel="stylesheet" data-ww-theme="water" media="screen" href="https://cdn.jsdelivr.net/npm/@webwriter/runtime@0.0.9/dist/document-themes/water.css" crossorigin="anonymous"></head><body><p>Text</p></body>'
+    const editing = parse(editorFrameHTML(source, editorOptions()))
+    const preview = parse(previewFrameHTML(parse(source), previewOptions()))
+    for(const root of [editing, preview]) {
+      const restored = root.head.querySelector("style#saved-theme")!
+      expect(restored.textContent).toBe(documentTheme("water")!.source)
+      expect(restored.getAttribute("media")).toBe("screen")
+      expect(root.head.querySelector("link[data-ww-theme]")).toBeNull()
+      expect(root.head.querySelector('style[data-ww-theme="base"]')).toBeNull()
+    }
+    expect(editing.getElementById("saved-theme")?.getAttribute("nonce")).toBe(editorOptions().bridgeNonce)
   })
 
   afterEach(() => vi.restoreAllMocks())
@@ -325,6 +401,7 @@ describe("isolated frame documents", () => {
     }] : []
     const editing = parse(editorFrameHTML(source.documentElement.outerHTML, editorOptions({packages: installedPackages})))
     expect(editing.getElementById(readerId)).toBeNull()
+    expect(editing.getElementById("webwriter-canvas-fallback")).toBeNull()
     expect(editing.querySelector("#authored-data")?.textContent).toBe('{"answer":42}')
     expect(editing.querySelector("x-lesson")?.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
     expect(editing.head.querySelector('script[src*="editor-entry"]')?.getAttribute("nonce")).toBe("host-bridge-nonce")

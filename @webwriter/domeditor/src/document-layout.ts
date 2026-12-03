@@ -1,6 +1,8 @@
 import {descendantElements, hasClass, type ReadableElement, type ReadableNode} from "./dom-readers"
 import {boardClass, canvasClass, documentLayoutMode, isViewportDocument, slidesClass, type DocumentLayoutMode} from "./document-template"
 import {boardPrintContentStyles} from "./document-layout-print.js"
+import {JSDELIVR_NPM_ENDPOINT, canonicalNpmUrl} from "./npm-files"
+import {runtimePackageName} from "./serialization-primitives"
 
 export {boardClass, canvasClass, documentLayoutMode, slidesClass, type DocumentLayoutMode} from "./document-template"
 export type DocumentLayoutState = {
@@ -64,6 +66,12 @@ body.ww-board > section.ww-board-group:not([is]):where(:has(> section.ww-board-c
   /* The columns size the group. Cancel the inline gap counted for the heading on its own line. */
   contain: inline-size; margin-inline-end: calc(-1 * var(--ww-board-group-column-gap));
 }`
+const boardHeadingSelector = boardColumnSelector(" > h2:not([is])")
+const boardHeadingRule = `{
+  margin: 0; padding: 0; min-height: 1.5rem; font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere;
+}`
+const legacyBoardHeadingRule = boardHeadingRule.replace("padding: 0;", "padding: 0 3.5rem 0 0;")
+
 export const boardStyles = `
 html:has(> body.ww-board) { height: 100%; overflow: auto; background: #eaf0f6; }
 body.ww-board {
@@ -76,9 +84,7 @@ ${boardColumnSelector()} {
   display: flex; flex-direction: column; align-self: flex-start; gap: .75rem; min-height: 10rem;
   margin: 0; padding: 1rem 1rem 3.5rem; border: 1px solid #d4deea; border-radius: .75rem; background: #f4f7fa;
 }
-${boardColumnSelector(" > h2:not([is])")} {
-  margin: 0; padding: 0 3.5rem 0 0; min-height: 1.5rem; font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere;
-}
+${boardHeadingSelector} ${boardHeadingRule}
 ${boardColumnSelector(" > article.ww-board-card:not([is])")} {
   box-sizing: border-box; flex: 0 0 auto; min-width: 0; width: 100%; margin: 0; padding: .75rem;
   border: 1px solid #dbe3ec; border-radius: .5rem; background: white; box-shadow: 0 2px 4px #26374a0a; overflow-wrap: anywhere; overflow: auto;
@@ -127,12 +133,18 @@ body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {
 }
 body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) { grid-row: 2; }`
 
-/** Update the generated group rules in a detached board, preserving the stylesheet's place in the cascade. */
+/** Update generated layout rules in place in the detached board's cascade. */
 export function upgradeBundledBoardStyles(root: Pick<Document, "head" | "body">) {
   if(documentLayoutMode(root.body) !== "board") return
   for(const style of root.head.querySelectorAll("style")) {
     const source = style.textContent
-    if(source?.includes(legacyBoardGroupStyles)) style.textContent = source.replaceAll(legacyBoardGroupStyles, boardGroupStyles)
+    if(!source) continue
+    let updated = source.replaceAll(legacyBoardGroupStyles, boardGroupStyles)
+    // Older standalone boards also shipped without the grouped selector.
+    for(const selector of [boardHeadingSelector, boardHeadingSelector.split(", ")[0]]) {
+      updated = updated.replaceAll(`${selector} ${legacyBoardHeadingRule}`, `${selector} ${boardHeadingRule}`)
+    }
+    if(updated !== source) style.textContent = updated
   }
 }
 
@@ -468,11 +480,37 @@ const canvasStylesWithoutDisclosureBackground = canvasStyles.replace(canvasDiscl
 const legacyCanvasStyles = canvasStylesWithoutDisclosureBackground.replace(canvasDisclosureOrigin, "")
 const legacySlidesStyles = slidesStyles.replace(slidesDisclosureOrigin, "")
 
+export const portableLayoutCSS = {board: boardStyles, canvas: canvasStyles, slides: slidesStyles}
+export const portableLayoutStylesheetAttribute = "data-webwriter-layout-stylesheet"
+
+/** Rehydrate generated layout links in detached documents before editing or saving. */
+export function restorePortableLayoutStyles(root: Pick<Document, "head">) {
+  const head = root.head
+  const prefix = `${JSDELIVR_NPM_ENDPOINT}/${runtimePackageName}@`
+  for(const link of head?.querySelectorAll(`link[rel="stylesheet"][${portableLayoutStylesheetAttribute}][href]`) ?? []) {
+    const layout = link.getAttribute(portableLayoutStylesheetAttribute) ?? ""
+    if(!Object.hasOwn(portableLayoutCSS, layout) || link.namespaceURI !== "http://www.w3.org/1999/xhtml") continue
+    const href = canonicalNpmUrl(link.getAttribute("href")!)
+    const path = `/dist/${layout}.css`
+    if(!href.startsWith(prefix) || !href.endsWith(path)) continue
+    if(!/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:%2b[\da-z.-]+)?$/i.test(href.slice(prefix.length, -path.length))) continue
+    const style = link.ownerDocument.createElement("style")
+    for(const attribute of link.attributes) {
+      if(attribute.namespaceURI || ![portableLayoutStylesheetAttribute, "href", "rel", "integrity", "crossorigin", "referrerpolicy"].includes(attribute.localName)) {
+        style.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value)
+      }
+    }
+    style.textContent = portableLayoutCSS[layout as keyof typeof portableLayoutCSS]
+    link.replaceWith(style)
+  }
+}
+
 /** Restore or update the portable CSS for the authored layout. */
 export function ensurePortableLayoutStyles(root: Pick<Document, "head" | "body">) {
+  restorePortableLayoutStyles(root)
   const mode = documentLayoutMode(root.body)
-  const css = {board: boardStyles, canvas: canvasStyles, slides: slidesStyles, document: null}[mode]
-  if(!css) return
+  if(mode === "document") return
+  const css = portableLayoutCSS[mode]
   const styles = Array.from(root.head.querySelectorAll("style"))
   if(styles.some(style => style.textContent === css)) return
   const previous = mode === "canvas" ? [legacyCanvasStyles, canvasStylesWithoutDisclosureBackground]

@@ -514,6 +514,24 @@ export class ListFeature extends EditorFeature {
     return Array.from(list.children).filter(element => element.matches(listItemSelector)) as HTMLElement[]
   }
 
+  /** Resolve the last text block of a native list without entering widget content.
+   * Undefined leaves an ordinary block join to the caller. */
+  trailingParagraphJoinTarget(list: Element): HTMLElement | null | undefined {
+    if(!list.matches(listSelector)) return undefined
+    if(!(list instanceof HTMLElement) || list.hasAttribute("is") || atomicEditingContainer(list, this.editor.schema)) return null
+    const items = list.matches("dl")
+      ? Array.from(list.querySelectorAll<HTMLElement>(":scope > :is(dt, dd), :scope > div:not([is]) > :is(dt, dd)"))
+      : this.directItems(list).filter(item => item.matches("li"))
+    const item = items.at(-1)
+    if(!item || atomicEditingContainer(item, this.editor.schema)) return null
+    let tail = item.lastChild
+    while(tail && !isElement(tail) && !(isText(tail) && tail.data.trim())) tail = tail.previousSibling
+    if(!isElement(tail)) return item
+    if(tail.matches(listSelector)) return this.trailingParagraphJoinTarget(tail) ?? null
+    if(tail instanceof HTMLParagraphElement && !atomicEditingContainer(tail, this.editor.schema)) return tail
+    return this.editor.schema.isPhrasing(tail) ? item : null
+  }
+
   private itemsBefore({list, offset}: ListPoint) {
     return Array.from(list.childNodes)
       .slice(0, offset)

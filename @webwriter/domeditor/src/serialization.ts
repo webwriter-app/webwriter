@@ -1,25 +1,20 @@
-import appIconSource from "../static-assets/assets/app-icon-transparent.svg?raw"
-import canvasSnapdomSource from "virtual:canvas-snapdom-source"
 import {attributionReaderCopy, attributionSelector} from "./attribution.js"
-import listMarkerStyleSource from "./document-list-markers.css?raw"
-import referenceFormatterSource from "virtual:reference-formatter-source"
-import {collectReferences} from "./document-viewer.js"
-import {documentLayoutMode, slideFragmentStyles} from "./document-layout"
+import {collectReferences, documentReaderCopy} from "./document-viewer.js"
+import {documentLayoutMode, ensurePortableLayoutStyles, portableLayoutStylesheetAttribute} from "./document-layout"
 import {getDocumentRoot} from "./document-template"
-import {creativeCommonsLicenses} from "./document-head"
-import {canvasReaderCopy} from "./canvas-viewer.js"
+import {canvasFallbackId, canvasReaderCopy} from "./canvas-viewer.js"
 import {translationsFor} from "./site-translations"
 import {distributionReaderCopy} from "./distribution-reader"
 import {mathCompletionCopy} from "./math-input"
-import distributionReaderSources from "virtual:distribution-reader-sources"
-import readerRuntimeSources from "virtual:reader-runtime-sources"
+import layoutRuntime from "virtual:layout-runtime-bundles"
 import {readDistributionConfigs, visitSerializableElements} from "./distribution-dom"
-import {packageWidgetSchemaDefinitions, type WebWriterPackage} from "./packages"
+import {packageCdnUrl, packageWidgetSchemaDefinitions, type WebWriterPackage} from "./packages"
 import type {IImportMap} from "@jspm/import-map"
 import {hasImportMapEntries, packageImportMapId, packageImportMapScript, packageModuleEntries} from "./package-dependencies"
-import {originalURLAttribute, originalPackageEntriesAttribute, offlineAssetsId, offlinePackageStyleAttribute, type HTMLDocumentParts} from "./serialization-primitives"
-import {documentWidgetStyleSource} from "./document-themes"
+import {originalURLAttribute, originalPackageEntriesAttribute, offlineAssetsId, offlinePackageStyleAttribute, type HTMLDocumentParts, type SerializedAssetOptions} from "./serialization-primitives"
+import {documentTheme, documentThemeRuntimePath, documentWidgetStyleSource, themeStylesheetAttributes, upgradeBundledDocumentThemes} from "./document-themes"
 import {restoreWebsiteFrames} from "./website-sandbox"
+import type {WidgetSchemaDefinition} from "./schema"
 export {originalURLAttribute, originalPackageEntriesAttribute, offlinePackageStyleAttribute, escapeHTMLAttribute, serializeDoctype} from "./serialization-primitives"
 import {scopedCustomElementRegistryScript} from "./scoped-custom-element-registry-script"
 export {scopedCustomElementRegistryScript} from "./scoped-custom-element-registry-script"
@@ -56,7 +51,8 @@ const serializedReaderScriptIds = [
 export function removeSerializedReaderAssets(root: ParentNode) {
   root.querySelectorAll(serializedReaderScriptIds.map(id => `script[id="${id}"]`).join(", "))
     .forEach(script => script.remove())
-  root.querySelectorAll('style[id="webwriter-slide-fragment-styles"]').forEach(style => style.remove())
+  root.querySelectorAll(`:is(style, link):is(#webwriter-slide-fragment-styles, #webwriter-list-marker-styles, #${canvasFallbackId})`)
+    .forEach(style => style.remove())
 }
 
 export const restorableResourceAttributes = ["src", "srcset", "poster", "data", "href", "xlink:href", "style", "integrity"] as const
@@ -102,8 +98,100 @@ export function restoreOriginalResourceURLs(root: ParentNode) {
   root.querySelectorAll<HTMLTemplateElement>("template").forEach(template => restoreOriginalResourceURLs(template.content))
 }
 
+const runtimeAssetURL = (path: string) => packageCdnUrl(layoutRuntime.name, layoutRuntime.version, path)
+
+function runtimeStylesheetLink(owner: Document, path: string, integrity: string) {
+  const link = owner.createElement("link")
+  link.rel = "stylesheet"
+  link.href = runtimeAssetURL(path)
+  link.setAttribute("integrity", integrity)
+  link.setAttribute("crossorigin", "anonymous")
+  link.setAttribute("referrerpolicy", "no-referrer")
+  return link
+}
+
+function replaceWithRuntimeStylesheet(style: Element, path: string, integrity: string) {
+  const type = style.getAttribute("type")?.trim().toLowerCase()
+  if(type && type !== "text/css" || themeStylesheetAttributes.some(name => style.hasAttributeNS(null, name))) return
+  const link = runtimeStylesheetLink(style.ownerDocument, path, integrity)
+  for(const attribute of style.attributes) link.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value)
+  style.replaceWith(link)
+  return link
+}
+
+function linkBundledDocumentThemes(head: HTMLHeadElement) {
+  for(const style of head.querySelectorAll("style[data-ww-theme]")) {
+    const theme = documentTheme(style.getAttribute("data-ww-theme") ?? "")
+    if(!theme || style.namespaceURI !== "http://www.w3.org/1999/xhtml" || style.textContent !== theme.source) continue
+    replaceWithRuntimeStylesheet(style, documentThemeRuntimePath(theme.value), layoutRuntime.themeIntegrity[theme.value])
+  }
+}
+
+function appendRuntimeStylesheet(head: HTMLHeadElement, id: string, entry: keyof typeof layoutRuntime.stylesheets, inline: boolean) {
+  const {source, integrity} = layoutRuntime.stylesheets[entry]
+  const style = inline ? head.ownerDocument.createElement("style")
+    : runtimeStylesheetLink(head.ownerDocument, `dist/${entry}.css`, integrity)
+  style.id = id
+  if(inline) style.textContent = source
+  head.append(style)
+}
+
+function appendRuntimeScript(head: HTMLHeadElement, id: string, entry: keyof typeof layoutRuntime.assets, inline: boolean,
+  {canvas = false, insert = false, translations, keys = [], widgets}: {
+    canvas?: boolean, insert?: boolean, translations?: Record<string, string>, keys?: readonly string[], widgets?: WidgetSchemaDefinition[],
+  } = {}) {
+  const script = head.ownerDocument.createElement("script")
+  script.id = id
+  script.type = "module"
+  const {source, integrity} = layoutRuntime.assets[entry]
+  if(translations) {
+    const copy = Object.fromEntries(keys.filter(key => Object.hasOwn(translations, key)).map(key => [key, translations[key]]))
+    if(Object.keys(copy).length) script.dataset.webwriterTranslations = JSON.stringify(copy)
+  }
+  if(widgets?.length) script.dataset.webwriterWidgets = JSON.stringify(widgets)
+  if(inline) {
+    if(entry === "canvas") script.setAttribute("blocking", "render")
+    const extras = [canvas ? layoutRuntime.snapshotLoader : "", insert ? layoutRuntime.distributionInsertSource : ""].filter(Boolean)
+    const code = extras.length ? `{\n${extras.join("\n")}\n${source}\n}` : source
+    script.textContent = code.replace(/<\/script/gi, "<\\/script")
+  }
+  else {
+    script.src = runtimeAssetURL(`dist/${entry}.js`)
+    script.integrity = integrity
+    script.crossOrigin = "anonymous"
+    script.referrerPolicy = "no-referrer"
+    if(canvas) {
+      script.dataset.webwriterSnapshotSrc = runtimeAssetURL("dist/canvas-snapshot.js")
+      script.dataset.webwriterSnapshotIntegrity = layoutRuntime.snapshotIntegrity
+    }
+    if(insert) {
+      script.dataset.webwriterInsertSrc = runtimeAssetURL("dist/distribution-insert.js")
+      script.dataset.webwriterInsertIntegrity = layoutRuntime.distributionInsertIntegrity
+    }
+  }
+  head.append(script)
+}
+
+function appendCanvasFallback(head: HTMLHeadElement) {
+  // Show authored content in normal flow until the online canvas starts.
+  // Coordinates can be negative, so they cannot be the network fallback.
+  const style = head.ownerDocument.createElement("style")
+  style.id = canvasFallbackId
+  style.textContent = `@media screen {
+    body.ww-canvas { display: flow-root; }
+    body.ww-canvas > div.ww-canvas-starting-view:not([is]) { display: none; }
+    body.ww-canvas > :not(style, script, link, meta, template, div.ww-canvas-starting-view:not([is]), dialog) {
+      position: static !important;
+      transform: none !important;
+      translate: none !important;
+    }
+  }`
+  head.append(style)
+}
+
 /** Adds the widget and template resources required by a detached document. */
-export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWriterPackage[], importMap?: IImportMap | null) {
+export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWriterPackage[], importMap?: IImportMap | null,
+  {inlineLayoutRuntime = false}: SerializedAssetOptions = {}) {
   const {documentElement, body, baseURI} = root
   const owner = documentElement.ownerDocument
   const distribution = [...readDistributionConfigs(root).values()]
@@ -114,86 +202,54 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     catch { return url }
   }
   const head = root.head ?? documentElement.insertBefore(owner.createElement("head"), body)
+  ensurePortableLayoutStyles({head, body})
+  upgradeBundledDocumentThemes({head})
+  if(!inlineLayoutRuntime) linkBundledDocumentThemes(head)
   if(body.querySelector("figure > figcaption")) {
-    const script = owner.createElement("script")
-    script.id = "webwriter-figure-layout"
-    script.type = "module"
-    script.textContent = readerRuntimeSources.figure.replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+    appendRuntimeScript(head, "webwriter-figure-layout", "figure-layout", inlineLayoutRuntime)
   }
   if(body.querySelector(attributionSelector)) {
-    const script = owner.createElement("script")
-    script.id = "webwriter-attribution-reader"
-    script.type = "module"
-    const translations = translationsFor(documentElement.lang)
-    const attributionCopy = Object.fromEntries(attributionReaderCopy.flatMap(key => translations && Object.hasOwn(translations, key) ? [[key, translations[key]]] : []))
-    script.textContent = `${readerRuntimeSources.attribution}attributionReader.mount(${JSON.stringify(creativeCommonsLicenses)},${JSON.stringify(attributionCopy)});`
-      .replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+    appendRuntimeScript(head, "webwriter-attribution-reader", "attribution-reader", inlineLayoutRuntime,
+      {translations: translationsFor(documentElement.lang), keys: attributionReaderCopy})
   }
-  documentElement.querySelectorAll('style[id="webwriter-list-marker-styles"]').forEach(style => style.remove())
   if(body.querySelector(':is(ul, ol, menu)[style*="--ww-list-marker-image:"]')) {
-    const style = owner.createElement("style")
-    style.id = "webwriter-list-marker-styles"
-    style.textContent = listMarkerStyleSource
-    head.append(style)
+    appendRuntimeStylesheet(head, "webwriter-list-marker-styles", "list-markers", inlineLayoutRuntime)
   }
   if(documentElement.querySelector("img[usemap]") && documentElement.querySelector("map area")) {
-    const script = owner.createElement("script")
-    script.id = "webwriter-image-map-popovers"
-    script.type = "module"
-    script.textContent = readerRuntimeSources.imageMap.replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+    appendRuntimeScript(head, "webwriter-image-map-popovers", "image-map-popovers", inlineLayoutRuntime)
   }
   documentElement.querySelectorAll(`script#${packageImportMapId}`).forEach(script => script.remove())
   documentElement.querySelectorAll('script[id="webwriter-scoped-registry"]').forEach(script => script.remove())
   // Replace an earlier export's runtime, including after a template change.
   const layout = documentLayoutMode(body)
-  if(layout === "slides") {
-    const style = owner.createElement("style")
-    style.id = "webwriter-slide-fragment-styles"
-    style.textContent = slideFragmentStyles
-    head.append(style)
+  const canvas = layout === "canvas"
+  if(layout !== "document" && !inlineLayoutRuntime) {
+    const {source, integrity} = layoutRuntime.stylesheets[layout]
+    for(const style of head.querySelectorAll("style")) {
+      if(style.namespaceURI !== "http://www.w3.org/1999/xhtml" || style.textContent !== source) continue
+      replaceWithRuntimeStylesheet(style, `dist/${layout}.css`, integrity)?.setAttribute(portableLayoutStylesheetAttribute, layout)
+    }
   }
-  if(layout === "board") {
-    const script = owner.createElement("script")
-    script.id = "webwriter-layout-print"
-    script.type = "module"
-    script.textContent = readerRuntimeSources.print.replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+  if(layout === "slides") {
+    appendRuntimeStylesheet(head, "webwriter-slide-fragment-styles", "slide-fragments", inlineLayoutRuntime)
+  }
+  if(canvas && !inlineLayoutRuntime) appendCanvasFallback(head)
+  if(layout === "board" || canvas && permissions.size) {
+    appendRuntimeScript(head, "webwriter-layout-print", "print", inlineLayoutRuntime)
   }
   if(getDocumentRoot(body) === body && layout === "document") {
-    const script = owner.createElement("script")
-    script.id = "webwriter-document-viewer"
-    script.type = "module"
-    const hasReferences = collectReferences(body).length > 0
-    const translations = translationsFor(documentElement.lang) ?? {}
-    script.textContent = `${hasReferences ? referenceFormatterSource : ""}${readerRuntimeSources.document}documentReader.mount(${JSON.stringify(creativeCommonsLicenses)},${JSON.stringify(`data:image/svg+xml,${encodeURIComponent(appIconSource)}`)},${hasReferences ? "referenceFormatter.formatReferences" : "null"},${JSON.stringify(translations)});`
-      .replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+    const entry = collectReferences(body).length ? "document-references" : "document"
+    appendRuntimeScript(head, "webwriter-document-viewer", entry, inlineLayoutRuntime,
+      {translations: translationsFor(documentElement.lang), keys: documentReaderCopy})
   }
-  const canvas = layout === "canvas"
-  if(canvas) {
-    const script = owner.createElement("script")
-    script.id = permissions.size ? "webwriter-layout-print" : "webwriter-canvas-viewer"
-    script.type = "module"
-    // Evaluate the initial camera before the browser paints authored content.
-    script.setAttribute("blocking", "render")
-    const translations = translationsFor(documentElement.lang)
-    const canvasCopy = Object.fromEntries(canvasReaderCopy.flatMap(key => translations && Object.hasOwn(translations, key) ? [[key, translations[key]]] : []))
-    script.textContent = `${permissions.size ? "" : `${readerRuntimeSources.canvas}${canvasSnapdomSource}canvasReader.mount(loadCanvasSnapdom,${JSON.stringify(canvasCopy)});`}${readerRuntimeSources.print}`
-      .replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+  if(canvas && !permissions.size) {
+    appendRuntimeScript(head, "webwriter-canvas-viewer", "canvas", inlineLayoutRuntime,
+      {canvas, translations: translationsFor(documentElement.lang), keys: canvasReaderCopy})
   }
   const tags = new Set<string>()
   visitSerializableElements(documentElement, distribution, element => tags.add(element.localName))
   if([...tags].some(tag => tag.includes("-")) || permissions.has("insert")) {
-    const script = owner.createElement("script")
-    script.id = "webwriter-widget-effects"
-    script.type = "module"
-    script.textContent = `${readerRuntimeSources.widgetEffects}widgetEffectsRuntime.mount(document.body);`
-      .replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+    appendRuntimeScript(head, "webwriter-widget-effects", "widget-effects", inlineLayoutRuntime)
   }
   documentElement.querySelectorAll('style[id="webwriter-widget-sizing"]').forEach(style => style.remove())
   const widgetSizing = documentWidgetStyleSource(packageWidgetSchemaDefinitions(packages))
@@ -204,19 +260,11 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     head.append(style)
   }
   if(permissions.size) {
-    const script = owner.createElement("script")
-    script.id = "webwriter-distribution-reader"
-    script.type = "module"
     const widgets = packageWidgetSchemaDefinitions(packages).filter(widget => tags.has(widget.tagName))
-    const insert = permissions.has("insert")
-      ? `if(distributionContext){${distributionReaderSources.insert}distributionAction.install(distributionContext);}`
-      : ""
-    const translations = translationsFor(documentElement.lang)
-    const keys = [...portableControlCopy.common, ...portableControlCopy[layout]]
-    const readerCopy = Object.fromEntries(keys.flatMap(key => translations && Object.hasOwn(translations, key) ? [[key, translations[key]]] : []))
-    script.textContent = `${distributionReaderSources.core}${canvas ? canvasSnapdomSource : ""}const distributionContext=distributionReader.mountDistributionReader(document,{widgets:${JSON.stringify(widgets)}${canvas ? ",loadCanvasSnapdom" : ""}},${JSON.stringify(readerCopy)});${insert}`
-      .replace(/<\/script/gi, "<\\/script")
-    head.append(script)
+    appendRuntimeScript(head, "webwriter-distribution-reader", "distribution-reader", inlineLayoutRuntime, {
+      canvas, widgets, insert: permissions.has("insert"), translations: translationsFor(documentElement.lang),
+      keys: [...portableControlCopy.common, ...portableControlCopy[layout]],
+    })
   }
   const known = new Set<string>()
   const required = new Set<string>()
@@ -246,10 +294,17 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     const key = resourceKey(element.getAttribute(element.localName === "script" ? "src" : "href")!)
     if(known.has(key) && !required.has(key)
       || key === legacyScopedRegistryPolyfillURL) element.remove()
-    else existing.add(key)
+    else {
+      // Reusing a managed module must preserve registry initialization order in the export.
+      if(!inlineLayoutRuntime && required.has(key) && element.matches('script[type="module" i]')) element.removeAttribute("async")
+      existing.add(key)
+    }
   })
-  // Keep early metadata (especially charset) ahead of the inline runtime.
-  if(needsScopedRegistry) head.insertBefore(scopedCustomElementRegistryScript(owner), head.querySelector(":scope > script"))
+  // Keep early metadata ahead of the registry and the import map ahead of module scripts.
+  if(needsScopedRegistry) {
+    const registry = scopedCustomElementRegistryScript(owner, false, inlineLayoutRuntime ? undefined : runtimeAssetURL("dist/scoped-registry.js"))
+    head.insertBefore(registry, head.querySelector(":scope > script"))
+  }
   for(const {url, isScript} of assets) {
     const key = resourceKey(url)
     if(!key || existing.has(key)) continue

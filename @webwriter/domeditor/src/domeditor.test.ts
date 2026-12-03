@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, it, expect, vi } from "vitest"
 import '@testing-library/jest-dom/vitest'
 
 import { DOMEditor } from "./domeditor"
+import {documentTheme} from "./document-themes"
 import {editorFrameControlMessage, executeCompleteEvent, isSelectionChangeMessage, selectionChangeEvent, shapeKeyboardInputEvent, type SelectionChangeDetail} from "./editor-bridge"
 import editorStyleString from "./editor.css?raw"
 import {$, cloneInert, getInertDocument} from "./utility"
@@ -782,6 +783,28 @@ describe("DOMEditor stylesheets", () => {
 })
 
 describe("DOMEditor serialization", () => {
+  it("uses a CDN stock theme only for standard HTML exports", async () => {
+    const theme = documentTheme("water")!
+    const style = document.createElement("style")
+    style.setAttribute("data-ww-theme", theme.value)
+    style.textContent = theme.source
+    document.head.append(style)
+    const editor = new DOMEditor()
+    try {
+      for(const html of [editor.toHTML(), await editor.serializeHTML()]) {
+        const parsed = new DOMParser().parseFromString(html, "text/html")
+        expect(parsed.head.querySelector('link[data-ww-theme="water"]')?.getAttribute("href")).toContain("/dist/document-themes/water.css")
+        expect(parsed.head.querySelector('style[data-ww-theme="water"]')).toBeNull()
+      }
+      const offline = new DOMParser().parseFromString(await editor.serializeHTML(true), "text/html")
+      expect(offline.head.querySelector('style[data-ww-theme="water"]')?.textContent).toBe(theme.source)
+      expect(offline.head.querySelector('link[data-ww-theme="water"]')).toBeNull()
+      expect(style.isConnected).toBe(true)
+      expect(style.textContent).toBe(theme.source)
+    }
+    finally { editor.destroy(); style.remove() }
+  })
+
   it("updates the legacy table picture rule when saving a bundled theme", async () => {
     const previousSource = `@layer webwriter-theme {
   /* Pictures in cells need the same sizing box in editing and reading mode. */

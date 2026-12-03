@@ -73,6 +73,16 @@ export async function checkListDeletion() {
     assert(!doc.querySelector("ul ul") && doc.querySelector("ul")!.lastElementChild === nested
       && selection.anchorNode === nested && !editor.features.list.isVirtualSelection,
     "Backspace did not immediately outdent the live sub-item")
+
+    doc.body.innerHTML = "<ul><li>One</li><li><p>Two</p></li></ul><!--keep--><p><em>Three</em></p>"
+    const tail = doc.querySelector("li:last-child p")!, mark = doc.querySelector("em")!
+    selection.collapse(mark.firstChild!, 0)
+    await key("Backspace")
+    assert(tail.innerHTML === "Two<em>Three</em>" && tail.firstElementChild === mark,
+      "Backspace did not join the paragraph into the existing list item text")
+    const caret = selection.getRangeAt(0).cloneRange()
+    caret.setStart(tail, 0)
+    assert(selection.isCollapsed && caret.toString() === "Two", "Backspace did not leave the caret at the list join")
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 }

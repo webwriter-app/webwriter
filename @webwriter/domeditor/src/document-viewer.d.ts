@@ -1,5 +1,7 @@
 import type {AnchorPositioner} from "./anchor-positioning.js"
 
+export const documentReaderCopy: readonly string[]
+
 export interface DocumentReader {
   destroy(): void
 }

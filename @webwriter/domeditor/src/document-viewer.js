@@ -1,5 +1,61 @@
 import {documentLayoutMode, getDocumentRoot} from "./document-template"
 
+export const documentReaderCopy = [
+  "Document information and actions",
+  "WebWriter on edumix.eu",
+  "How to reuse this document",
+  "Reuse this document",
+  "Close reuse information",
+  "Document actions",
+  "HTML document",
+  "Couldn’t save document",
+  "Save document",
+  "Print document",
+  "References",
+  "Close references",
+  "Formatted bibliography",
+  "Citation style",
+  "Conflicting metadata for this reference. Resolve it in the editor before copying.",
+  "Go to citation",
+  "Couldn’t format this reference.",
+  "Submit",
+  "Submit your answers?",
+  "Cancel",
+  "Copied references",
+  "Couldn’t copy references",
+  "Copy references",
+  "Copy BibTeX",
+  "License",
+  "You may copy, edit and share this document, including commercially, without requesting permission. Credit is appreciated.",
+  "You may copy and share this document{commercial}. {editing}",
+  " for noncommercial purposes",
+  ", including commercially",
+  "You may edit it privately, but cannot distribute modified versions.",
+  "You may also edit and adapt it.",
+  "Credit {creator}, retain supplied notices, link to the document and license, and indicate changes. Do not imply endorsement.",
+  "the creator",
+  "Share adaptations under the same or a compatible license.",
+  "Do not add legal or technical restrictions that prevent others from exercising the license permissions.",
+  "This is a summary. Check the full terms and any separately credited material before reuse.",
+  "Review the linked license for permission and conditions before copying, editing or sharing this document.",
+  "No reuse license is specified. Ask {holder} for permission unless your use is otherwise permitted.",
+  "the copyright holder",
+  "Read license terms",
+  "{kind} controls",
+  "Copy link to this section",
+  "Link copied!",
+  "Couldn’t copy link",
+  "View fullscreen",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "figure",
+  "table",
+]
+
 /** Disposable reading controls for ordinary authored documents. */
 const blocked = body => {
   if(!body || document.designMode === "on" || getDocumentRoot(body) !== body) return true
@@ -109,7 +165,7 @@ export function mountDocumentReader(licenses = [], appIcon = "", formatReference
   catch { return null }
   let slot = Array.from(appendix.children).find(element => element.matches("slot:not([name])"))
   if(!slot) { slot = document.createElement("slot"); appendix.prepend(slot) }
-  // This runtime is embedded in saved HTML without editor-module imports.
+  // The standalone reader has no editor-module imports.
   // Fixed insets exclude the root's symmetric scrollbar gutters; client
   // rectangles include them. Measure once per update for all reader controls.
   const fixedGutterOffset = () => {

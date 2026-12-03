@@ -152,6 +152,13 @@
         "react-dom": "^19.0.0",
       },
     },
+    "@webwriter/runtime": {
+      "name": "@webwriter/runtime",
+      "version": "1.0.0",
+      "devDependencies": {
+        "esbuild": "^0.25.12",
+      },
+    },
     "@webwriter/svelte": {
       "name": "@webwriter/svelte",
       "version": "1.2.0",
@@ -676,6 +683,8 @@
     "@webwriter/lit": ["@webwriter/lit@workspace:@webwriter/lit"],
 
     "@webwriter/react": ["@webwriter/react@workspace:@webwriter/react"],
+
+    "@webwriter/runtime": ["@webwriter/runtime@workspace:@webwriter/runtime"],
 
     "@webwriter/svelte": ["@webwriter/svelte@workspace:@webwriter/svelte"],
 
