@@ -7768,20 +7768,32 @@ await check("font list previews load sprite chunks without loading web fonts", a
     input.click()
     await layoutFrame()
     const images = [...root.querySelectorAll<HTMLImageElement>(".font-preview img")]
-    assert(images.length > 1900, "catalog previews are missing before activation")
-    const first = images[0], last = images.at(-1)!
+    assert(images.length > 0 && images.length < 150, "opening mounts more than the nearby font previews")
+    assert(!root.querySelector(`[title="${metadata.families.at(-1)}"]`), "opening mounts the last font option")
+    const first = images[0]
+    const firstTitle = first.closest("button")?.title
     for(let count = 0; count < 120 && !first.hasAttribute("data-loaded"); count++) await nextFrame()
     assert(first.naturalWidth === metadata.width / 2 && first.hasAttribute("data-loaded"), "first sprite did not load at twice the display density")
-    assert(!last.complete, "opening eagerly loads distant sprite chunks")
     const loadedChunks = new Set(images.filter(image => image.complete && image.naturalWidth).map(image => image.currentSrc))
     assert(loadedChunks.size < 5, `opening loaded too many chunks: ${loadedChunks.size}`)
     const fallback = first.nextElementSibling!
     assert(getComputedStyle(fallback).opacity === "0", "loaded image overlaps its fallback label")
     const custom = root.querySelector<HTMLElement>('[aria-label="Custom fonts"]')!
+    const rowCount = field.options.filter(option => option.group === "Custom fonts").length
     custom.scrollTop = custom.scrollHeight
     await layoutFrame()
+    const lastOption = root.querySelector<HTMLButtonElement>(`[title="${metadata.families.at(-1)}"]`)!
+    const last = lastOption?.querySelector("img")!
+    assert(last && Number(lastOption.getAttribute("aria-setsize")) === rowCount
+      && Number(lastOption.getAttribute("aria-posinset")) === rowCount, "scrolling reaches the last option with its complete list position")
     for(let count = 0; count < 120 && !last.hasAttribute("data-loaded"); count++) await nextFrame()
     assert(last.naturalWidth > 0, "scrolling did not load the last sprite chunk")
+    custom.scrollTop = 0
+    await layoutFrame()
+    input.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowUp"}))
+    await layoutFrame()
+    assert(root.getElementById(input.getAttribute("aria-activedescendant")!)?.title === lastOption.title
+      && custom.scrollTop > 0, "keyboard navigation cannot move directly to a distant option")
     const label = last.closest("button")!.title
     const coordinates = fontPreview(label)!
     input.value = label
@@ -7792,6 +7804,23 @@ await check("font list previews load sprite chunks without loading web fonts", a
     const optionBox = result.closest("button")!.getBoundingClientRect(), imageBox = result.getBoundingClientRect()
     assert(imageBox.top >= optionBox.top && imageBox.bottom <= optionBox.bottom, "sprite overflows its option row")
     assert(imageBox.width <= custom.clientWidth, "sprite overflows the custom font column")
+    input.value = "Playwrite FR Trad"
+    input.dispatchEvent(new InputEvent("input", {bubbles: true}))
+    await layoutFrame()
+    const tallPreview = fontPreview(input.value)!
+    const bitmap = await createImageBitmap(await (await fetch(tallPreview.url)).blob())
+    const canvas = document.createElement("canvas")
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext("2d")!
+    context.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    const y = tallPreview.offset * 2, height = metadata.rowHeight
+    const hasInk = (y: number, height: number) => context.getImageData(0, y, canvas.width, height).data
+      .some((value, index) => index % 4 === 3 && value > 0)
+    assert(root.querySelector('[data-active]')?.getAttribute("title") === "Playwrite FR Trad", "search cannot find the tall font")
+    assert(hasInk(y + 1, height - 2) && !hasInk(y - 1, 2) && !hasInk(y + height - 1, 2),
+      "Playwrite FR Trad has missing or overlapping ink at sprite row boundaries")
     Object.assign(field, {devicePermissionGranted: true})
     input.value = "Noto"
     input.dispatchEvent(new InputEvent("input", {bubbles: true}))
@@ -7802,13 +7831,17 @@ await check("font list previews load sprite chunks without loading web fonts", a
       const row = image.closest("button")!.getBoundingClientRect(), box = image.getBoundingClientRect()
       assert(box.top >= row.top && box.bottom <= row.bottom && row.height === 28, "sprite overflows a split-search row")
     }
-    result.closest("button")!.dispatchEvent(new PointerEvent("pointerenter"))
+    root.querySelector(".search-section img")?.closest("button")?.dispatchEvent(new PointerEvent("pointerenter"))
     input.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown"}))
     await field.updateComplete
     assert(requests === 0 && [...document.fonts].every(face => faces.includes(face)), "browsing loads web font files")
     field.close()
     await field.updateComplete
     assert(!root.querySelector(".font-preview"), "closing retains font preview elements")
+    input.click()
+    await layoutFrame()
+    assert(root.querySelectorAll(".font-preview img").length < 150 && root.querySelector(".font-preview img")?.closest("button")?.title === firstTitle,
+      "reopening does not start with the first nearby previews")
   }
   finally { field.remove(); window.fetch = originalFetch }
 })
@@ -7948,6 +7981,14 @@ await check("custom fonts load and survive selection changes with the document t
       selection.addRange(range)
     }
     doc.body.focus()
+    selection.collapse(paragraph.firstChild, 1)
+    assert(setFont(font.value, font.stylesheet), "custom font was not selected at the caret")
+    let preloaded = false
+    for(let count = 0; count < 120 && !preloaded; count++) {
+      await nextFrame()
+      preloaded = [...doc.fonts].some(face => face.family.replaceAll('"', '') === font.family && face.status === "loaded")
+    }
+    assert(preloaded && !paragraph.querySelector("span"), "caret font did not load before typing")
     selectHeading()
     assert(setFont(font.value, font.stylesheet), "custom font was not applied to the selected heading")
     const [link] = fontLinks()

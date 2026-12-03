@@ -40,12 +40,25 @@ async function render() {
             if(!faces.length) throw new Error(`No font faces for ${name}`)
             faces.forEach(face => document.fonts.add(face))
             await document.fonts.load(`28px "${family}"`, name)
-            context.font = `28px "${family}"`
-            const size = Math.min(28, 28 * (width - 8) / Math.max(1, context.measureText(name).width))
-            context.font = `${size}px "${family}"`
-            const metrics = context.measureText(name)
+            const padding = 2, top = row * rowHeight
+            let size = 28, metrics, left
+            for(;;) {
+              context.font = `${size}px "${family}"`
+              metrics = context.measureText(name)
+              left = Math.max(0, metrics.actualBoundingBoxLeft)
+              const inkWidth = left + Math.max(metrics.width, metrics.actualBoundingBoxRight)
+              const inkHeight = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent
+              const scale = Math.min((width - 2 * padding) / inkWidth, (rowHeight - 2 * padding) / inkHeight)
+              if(scale >= 1 || size <= 1) break
+              size = Math.max(1, Math.min(size - 1, Math.floor(size * scale)))
+            }
+            context.save()
+            context.beginPath()
+            context.rect(0, top, width, rowHeight)
+            context.clip()
             context.fillStyle = "#2f3742"
-            context.fillText(name, 2, row * rowHeight + (rowHeight + metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2)
+            context.fillText(name, padding + left, top + (rowHeight + metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2)
+            context.restore()
             break
           }
           catch(error) {

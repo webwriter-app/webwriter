@@ -1,4 +1,6 @@
 import {css, html, nothing} from "lit"
+import {keyed} from "lit/directives/keyed.js"
+import {repeat} from "lit/directives/repeat.js"
 import {StyleCombobox} from "./style-combobox"
 import type {ComboboxOption} from "./editor-combobox"
 import {fontFamilyOptions} from "../marks"
@@ -9,11 +11,13 @@ import {readFontFiles, saveFontFile, type FontFileHandle, type StoredFontFile} f
 import {cssFontString, embedFontFiles, type DeviceFont, type EmbeddedFont, type FontAccessWindow} from "../local-fonts"
 import {ribbonIcon} from "../ribbon-icons"
 import {embeddedMathFont, mathFontOptions} from "../math-fonts"
-import {fontPreview} from "../font-previews"
+import {fontPreview, preloadFirstFontPreview} from "../font-previews"
 import {t} from "../site-language"
 
 type LocalFontOption = ComboboxOption & {source: "installed" | "imported", devices?: DeviceFont[], record?: StoredFontFile}
+type FontEntry = {option: ComboboxOption, index: number}
 const isLocalOption = (option: ComboboxOption): option is LocalFontOption => "source" in option
+const webFontPageSize = 32
 
 const standardFontOptions: readonly ComboboxOption[] = fontFamilyOptions.map(option => ({...option, group: "Standard fonts"}))
 const standardFamilies = new Set(fontFamilyOptions.flatMap(option => fontFamilies(option.value).slice(0, 1)))
@@ -44,6 +48,10 @@ export class FontCombobox extends StyleCombobox {
     .import-font {width: 1.25rem; height: 1.25rem; padding: 0; font-size: 1rem; line-height: 1;}
     .import-font:hover, .browse-fonts:hover {background: #e8eef5;}
     .font-section {display: flex; flex: none; flex-direction: column; min-width: 0;}
+    .web-font-rows {position: relative; --web-font-row-height: max(1.75rem, calc(24px + .25rem));}
+    .web-font-page {position: absolute; inset-inline: 0; display: grid; grid-auto-rows: var(--web-font-row-height);}
+    .web-font-page .option {min-height: 0;}
+    .web-font-page .option-code:not(.font-preview) {white-space: nowrap;}
     .section-label {flex: none; padding: .35rem; font-size: .6rem; font-weight: 700; color: #6b7787; background: #fff;}
     .font-section .section-label {position: sticky; top: 2.25rem; z-index: 1;}
     .browse-fonts {display: flex; align-items: center; gap: .35rem; padding: .35rem; font-size: .68rem; font-style: italic; text-align: start;}
@@ -88,6 +96,7 @@ export class FontCombobox extends StyleCombobox {
   private selecting = false
   private dropdownReady = false
   private searchLimits = [0, 0]
+  private webFontPage = 0
   private selectionRequest = 0
   private mathPreviewFaces: FontFace[] = []
   private readonly fontAccess = window as FontAccessWindow
@@ -103,11 +112,11 @@ export class FontCombobox extends StyleCombobox {
     const preview = option.group === "Custom fonts" && !isLocalOption(option) ? fontPreview(option.label) : undefined
     if(!preview) return super.renderOptionLabel(option)
     // A src fallback would become a 1x candidate and double the sprite scale on 1x screens.
-    return html`<strong class="option-code font-preview"><img srcset=${`${preview.url} 2x`} alt="" aria-hidden="true"
-        loading="lazy" decoding="async" width=${preview.width} height=${preview.height}
+    return html`<strong class="option-code font-preview">${keyed(preview.url, html`<img srcset=${`${preview.url} 2x`} alt="" aria-hidden="true"
+        loading=${preview.firstChunk ? "eager" : "lazy"} decoding="async" width=${preview.width} height=${preview.height}
         style=${`object-position: left -${preview.offset}px`}
         @load=${(event: Event) => (event.currentTarget as HTMLImageElement).toggleAttribute("data-loaded", true)}
-        @error=${(event: Event) => (event.currentTarget as HTMLImageElement).removeAttribute("data-loaded")}><span class="font-preview-fallback">${option.label}</span></strong>`
+        @error=${(event: Event) => (event.currentTarget as HTMLImageElement).removeAttribute("data-loaded")}>`)}<span class="font-preview-fallback">${option.label}</span></strong>`
   }
 
   protected activateOption(_option: ComboboxOption, index: number) {
@@ -157,7 +166,7 @@ export class FontCombobox extends StyleCombobox {
   private splitSearch() { return !this.builtInOnly && !this.mathOnly && Boolean(this.query && this.dropdownReady && this.devicePermissionGranted) }
   private searchSection(option: ComboboxOption) { return isLocalOption(option) && option.source === "installed" ? 0 : 1 }
 
-  protected renderGroupOptions(group: string, entries: {option: ComboboxOption, index: number}[]): unknown {
+  protected renderGroupOptions(group: string, entries: FontEntry[]): unknown {
     if(group !== "Custom fonts") return super.renderGroupOptions(group, entries)
     if(!this.splitSearch()) {
       const sections = [
@@ -167,14 +176,21 @@ export class FontCombobox extends StyleCombobox {
       ].map(section => ({...section, entries: entries.filter(({option}) => (isLocalOption(option) ? option.source : "online") === section.source)}))
         .filter(section => section.entries.length || section.source === "online" || section.source === "installed" && this.devicePermissionGranted)
       return html`${this.renderBeforeOptions(group)}
-        ${sections.map((section, index) => html`
-          ${index || this.fontAccess.queryLocalFonts && !this.devicePermissionGranted ? html`<hr class="divider" role="separator">` : nothing}
-          <div class="font-section">
-            <div class="section-label">${section.heading}</div>
-            ${section.entries.length ? this.renderOptionEntries(section.entries, false) : section.source === "installed"
+        ${sections.map((section, index) => {
+          const options = section.entries.length
+            ? section.source === "online"
+              ? this.renderWebFonts(section.entries, entries.length)
+              : this.renderOptionEntries(section.entries, false, {start: section.entries[0].index - entries[0].index, size: entries.length})
+            : section.source === "installed"
               ? html`<span class="option-name" role="status">${this.deviceLoading ? t("Loading installed fonts…") : t("No matching installed fonts")}</span>`
-              : this.renderEmptyOptions(group)}
-          </div>`)}
+              : this.renderEmptyOptions(group)
+          return html`
+            ${index || this.fontAccess.queryLocalFonts && !this.devicePermissionGranted ? html`<hr class="divider" role="separator">` : nothing}
+            <div class="font-section">
+              <div class="section-label">${section.heading}</div>
+              ${options}
+            </div>`
+        })}
       `
     }
     return html`
@@ -192,6 +208,37 @@ export class FontCombobox extends StyleCombobox {
           </div>`
         })}
       </div>`
+  }
+
+  private renderWebFonts(entries: FontEntry[], size: number) {
+    const active = this.activeIndex - entries[0].index
+    const activePage = active >= 0 && active < entries.length ? Math.floor(active / webFontPageSize) : -1
+    const lastPage = Math.ceil(entries.length / webFontPageSize) - 1
+    const page = Math.min(this.webFontPage, lastPage)
+    const pages = [...new Set([page - 1, page, page + 1, activePage])]
+      .filter(page => page >= 0 && page <= lastPage).sort((a, b) => a - b)
+    // Keep the full scroll range and mount the nearby pages plus the active option's page for keyboard navigation.
+    return html`<div class="web-font-rows" data-count=${entries.length} style=${`height: calc(${entries.length} * var(--web-font-row-height))`}>
+      ${repeat(pages, page => page, page => {
+        const start = page * webFontPageSize
+        return html`<div class="web-font-page" style=${`top: calc(${start} * var(--web-font-row-height))`}>
+          ${this.renderOptionEntries(entries.slice(start, start + webFontPageSize), false, {start: size - entries.length + start, size})}
+        </div>`
+      })}
+    </div>`
+  }
+
+  private readonly updateWebFontPage = (event: Event) => {
+    if(!(event.target instanceof HTMLElement)) return
+    const rows = event.target.querySelector<HTMLElement>(".web-font-rows")
+    if(!rows) return
+    const bounds = rows.getBoundingClientRect()
+    if(!bounds.height) return
+    const rowHeight = bounds.height / Number(rows.dataset.count)
+    const page = Math.max(0, Math.floor((event.target.getBoundingClientRect().top - bounds.top) / (rowHeight * webFontPageSize)))
+    if(page === this.webFontPage) return
+    this.webFontPage = page
+    this.requestUpdate()
   }
 
   private measureSearchResults() {
@@ -343,6 +390,9 @@ export class FontCombobox extends StyleCombobox {
     this.retainDropdownSize()
     this.hasInput = true
     this.query = (event.currentTarget as HTMLInputElement).value.trim().toLocaleLowerCase("en")
+    const scroller = this.renderRoot.querySelector(".web-font-rows")?.closest<HTMLElement>(".option-group")
+    if(scroller) scroller.scrollTop = 0
+    this.webFontPage = 0
     super.handleInput(event)
     this.highlightBestMatch()
   }
@@ -389,6 +439,7 @@ export class FontCombobox extends StyleCombobox {
     this.query = ""
     this.hasInput = false
     this.searchLimits = [0, 0]
+    this.webFontPage = 0
     super.close(reset)
     this.options = standardFontOptions
     this.renderRoot?.querySelector(".control")?.removeAttribute("data-connected")
@@ -485,6 +536,7 @@ export class FontCombobox extends StyleCombobox {
     if(changed.has("mathOnly")) this.selectionRequest++
     if(changed.has("disabled") && this.disabled) { this.selectionRequest++; this.selecting = false }
     super.updated(changed)
+    if(!this.builtInOnly && !this.mathOnly) preloadFirstFontPreview(this.ownerDocument)
     this.connectDropdown()
     this.measureSearchResults()
   }
@@ -492,7 +544,10 @@ export class FontCombobox extends StyleCombobox {
   private connectDropdown() {
     const control = this.renderRoot.querySelector<HTMLElement>(".control")
     const popup = this.renderRoot.querySelector<HTMLElement>(".listbox")
-    if(this.open && control && popup) connectPopup(control, popup)
+    if(this.open && control && popup) {
+      connectPopup(control, popup)
+      popup.addEventListener("scroll", this.updateWebFontPage, {capture: true, passive: true})
+    }
   }
 
   private populateOptions() {

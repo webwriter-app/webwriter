@@ -2266,19 +2266,20 @@ export class MarkFeature extends EditorFeature {
         const stylesheet = mergeEmbeddedFonts(this.fontResources.get(family), fontStylesheet!)
         this.fontResources.set(family, stylesheet)
         for(const link of document.head.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"][href]')) {
-          if(fontStylesheetFamily(link.href) === family) link.href = stylesheet
+          if(link.href !== stylesheet && fontStylesheetFamily(link.href) === family) link.href = stylesheet
         }
+        this.syncFonts(normalizedValue)
       }
-      this.syncFonts()
+      else this.syncFonts()
     }
     return changed
   }
 
-  private syncFonts() {
+  private syncFonts(selectedFont?: string) {
     this.clearStoredMarksIfSelectionChanged()
     const pending = this.storedSelection?.anchorNode.isConnected && this.storedSelection.focusNode.isConnected
       ? this.storedStyles?.["font-family"] : ""
-    syncFontResources(document, this.fontResources, pending)
+    syncFontResources(document, this.fontResources, pending, selectedFont)
   }
 
   private applyStyleMark(property: StyleMarkName, value: string): boolean {

@@ -705,7 +705,8 @@ export class EditorCombobox extends LitElement {
       ${this.renderOptionEntries(entries)}`
   }
 
-  protected renderOptionEntries(entries: {option: ComboboxOption, index: number}[], sections = true): unknown {
+  protected renderOptionEntries(entries: {option: ComboboxOption, index: number}[], sections = true,
+    collection?: {start: number, size: number}): unknown {
     const selected = this.selectedOption()
     return html`${entries.map(({option, index}, groupIndex) => html`
       ${sections ? this.renderBeforeOption(option, entries[groupIndex - 1]?.option) : nothing}
@@ -721,6 +722,8 @@ export class EditorCombobox extends LitElement {
         style=${this.optionStyle(option, index)}
         aria-selected=${this.multiple ? this.values.includes(option.value)
           : option !== showAllOption && selected?.value === option.value}
+        aria-posinset=${collection ? collection.start + groupIndex + 1 : nothing}
+        aria-setsize=${collection?.size ?? nothing}
         data-active=${this.activeIndex === index ? "" : nothing}
         @mousedown=${(event: MouseEvent) => event.preventDefault()}
         @pointerenter=${() => this.activateOption(option, index)}
