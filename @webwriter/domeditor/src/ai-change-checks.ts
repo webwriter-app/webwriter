@@ -1,3 +1,5 @@
+import {documentLayoutMode, layoutPrimitive} from "./document-layout"
+
 /**
  * Findings about a change that an AI proposes, read from the current document
  * and the operations before anything is applied: what the change removes
@@ -168,4 +170,41 @@ export function aiChangeFindings(body: HTMLElement, changes: AIChangeForCheck[],
     ...selection && !selection.collapsed ? outsideSelection(body, changes, selection) : [],
   ]
   return [...new Set(findings)].slice(0, maximumFindings)
+}
+
+/** Counts native authored structure, independent of the current viewport or selection. */
+export function aiDocumentReviewFacts(body: HTMLElement) {
+  const mode = documentLayoutMode(body)
+  const children = Array.from(body.children)
+  if(mode === "board") {
+    const groups = children.filter(node => layoutPrimitive(node) === "group")
+    const columns = children.flatMap(node => layoutPrimitive(node) === "group" ? Array.from(node.children) : [node])
+      .filter(node => layoutPrimitive(node) === "column")
+    return {
+      boardGroupTitles: groups.map(group => normalize(group.querySelector(":scope > h2")?.textContent)),
+      boardColumns: columns.map(column => ({
+        title: normalize(column.querySelector(":scope > h2")?.textContent),
+        cards: Array.from(column.children).filter(node => layoutPrimitive(node) === "card").length,
+      })),
+    }
+  }
+  if(mode === "slides") {
+    const textBlocks = "p,h1,h2,h3,h4,h5,h6,blockquote,pre,ul,ol,dl"
+    const lineCount = (node: Element): number => {
+      const nested = Array.from(node.children).filter(child => child.matches(`${textBlocks},li,dt,dd`))
+      const text = node.textContent?.trim() ?? ""
+      if(nested.length) return nested.reduce((count, child) => count + lineCount(child), 0)
+      return text ? (node.matches("pre") ? text.split(/\r?\n/).length : 1 + node.querySelectorAll("br").length) : 0
+    }
+    return {slides: children.filter(node => layoutPrimitive(node) === "viewport")
+      .flatMap(viewport => Array.from(viewport.children).filter(node => layoutPrimitive(node) === "slide"))
+      .map(slide => {
+        const nodes = Array.from(slide.children)
+        const heading = nodes.find(node => node.matches("h1,h2,h3,h4,h5,h6"))
+        const bodyLines = nodes.filter(node => node !== heading && node.matches(textBlocks))
+          .reduce((count, node) => count + lineCount(node), 0)
+        return {title: normalize(heading?.textContent), authoredBodyLines: bodyLines}
+      })}
+  }
+  return {}
 }

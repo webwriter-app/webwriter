@@ -16,13 +16,16 @@ import {version} from "../../package.json"
 import {
   requestsReadOnlyAI,
   completeAIConversation,
+  planAIConversation,
+  reviewAIConversation,
   type AIAttachment,
   type AIConversationMessage,
   type AIDocumentToolCall,
   type AIDocumentToolHandler,
   type AIEffort,
+  type AICompletionOptions,
 } from "../ai-client"
-import {AIProviderStore, DEFAULT_AI_EFFORT, aiModelEffort, type AIProviderConfig} from "../ai-provider"
+import {AIProviderStore, DEFAULT_AI_EFFORT, aiModelEffort, isAIChatModel, sortAIChatModels, type AIProviderConfig} from "../ai-provider"
 import {isAIEditTool} from "../ai-tools"
 import {persistAppSettings, type AppSettings} from "../app-settings"
 import type {BackendClient} from "../backend-client"
@@ -90,7 +93,16 @@ type AIChatMessage = {
   attachments?: AIAttachment[]
   edit?: AIEditProtocol
   queueState?: "queued" | "cancelled"
+  todos?: AITodo[]
 }
+
+type AITodo = {
+  title: string
+  state: "pending" | "working" | "review" | "done" | "rejected" | "failed" | "stopped" | "skipped"
+  findings?: string[]
+}
+type AIPlanLocation = {chatId: string, messageId: string}
+type AIStepDecision = "accepted" | "rejected" | "cancelled"
 
 type QueuedAIPrompt = {prompt: string, chatId: string, messageId: string, attachments: AIAttachment[]}
 
@@ -122,6 +134,7 @@ type PendingAIEdit = {
   deciding: boolean
   queuedDecision?: "accept" | "reject"
   resolve: (value: unknown) => void
+  onDecision?: (decision: AIStepDecision) => void
 }
 
 type AIEditProtocol = {
@@ -1407,6 +1420,8 @@ export class AppRibbon extends EditingControls {
   private aiChats: AIChat[] = [{id: "chat-1", messages: []}]
 
   private activeAIChatId = "chat-1"
+  private aiDocumentId: string | null = null
+  private readonly aiDocumentChats = new Map<string, {chats: AIChat[], activeId: string}>()
 
   private aiProviders: AIProviderConfig[] = this.aiProviderStore.providers
 
@@ -1423,6 +1438,7 @@ export class AppRibbon extends EditingControls {
   private aiRequestChatId = "chat-1"
   private queuedAIPrompts: QueuedAIPrompt[] = []
   private aiProgress = "AI is working…"
+  private aiRunningPlan: AIPlanLocation | null = null
 
 
   private pendingAIEdit: PendingAIEdit | null = null
@@ -1496,8 +1512,11 @@ export class AppRibbon extends EditingControls {
       return
     }
     const previousModel = this.aiModel
-    if(!provider.models.includes(this.aiModel)) {
-      this.aiModel = provider.defaultModel || provider.models[0] || ""
+    if(!provider.models.includes(this.aiModel) || !isAIChatModel(this.aiModel)) {
+      const compatibleModels = sortAIChatModels(provider.models)
+      this.aiModel = isAIChatModel(provider.defaultModel) && provider.models.includes(provider.defaultModel)
+        ? provider.defaultModel
+        : compatibleModels[0] || ""
     }
     const defaultEffort = aiModelEffort(provider, this.aiModel)
     // Follow the model's default effort unless the bar holds a different choice for the same model.
@@ -1858,6 +1877,7 @@ export class AppRibbon extends EditingControls {
     chatId = this.activeAIChatId,
     attachments: AIAttachment[] = [],
     queueState?: AIChatMessage["queueState"],
+    todos?: AITodo[],
   ) {
     const message: AIChatMessage = {
       id: `message-${++this.aiMessageSequence}`,
@@ -1865,6 +1885,7 @@ export class AppRibbon extends EditingControls {
       content,
       ...(attachments.length ? {attachments: attachments.map(attachment => ({...attachment}))} : {}),
       ...(queueState ? {queueState} : {}),
+      ...(todos ? {todos} : {}),
     }
     this.aiChats = this.aiChats.map(chat => chat.id === chatId ? {
       ...chat,
@@ -2002,12 +2023,64 @@ export class AppRibbon extends EditingControls {
   private startNewAIChat = () => {
     const activeChat = this.activeAIChat
     if(activeChat && !activeChat.title && activeChat.messages.length === 0 && !this.aiPrompt && !this.aiAttachments.length && !this.aiError) return
-    const id = `chat-${++this.aiChatSequence}`
-    this.aiChats = [{id, messages: []}, ...this.aiChats]
-    this.activeAIChatId = id
+    const chat = this.blankAIChat()
+    this.aiChats = [chat, ...this.aiChats]
+    this.activeAIChatId = chat.id
+    this.focusAIComposer()
+  }
+
+  private blankAIChat(): AIChat {
+    return {id: `chat-${++this.aiChatSequence}`, messages: []}
+  }
+
+  private focusAIComposer() {
     void this.updateComplete.then(() => {
       (this.aiToolboxTarget ?? this.renderRoot).querySelector<HTMLTextAreaElement>(".ai-prompt-input")?.focus()
     })
+  }
+
+  private get canClearAIChat() {
+    const chat = this.activeAIChat
+    return Boolean(chat && (chat.messages.length || chat.prompt || chat.attachments?.length || chat.error)
+      && !(this.aiBusy && this.aiRequestChatId === chat.id) && this.pendingAIEdit?.chatId !== chat.id)
+  }
+
+  private resetAIChat = () => {
+    if(!this.canClearAIChat) return
+    const chat = this.blankAIChat()
+    this.clearQueuedAIPrompts(this.activeAIChatId)
+    this.aiChats = this.aiChats.map(current => current.id === this.activeAIChatId ? chat : current)
+    this.activeAIChatId = chat.id
+    this.focusAIComposer()
+  }
+
+  private deleteAIChat = () => {
+    if(!this.canClearAIChat) return
+    this.clearQueuedAIPrompts(this.activeAIChatId)
+    this.aiChats = this.aiChats.filter(chat => chat.id !== this.activeAIChatId)
+    if(!this.aiChats.length) this.aiChats = [this.blankAIChat()]
+    this.activeAIChatId = this.aiChats[0].id
+    this.focusAIComposer()
+  }
+
+  /** File switches isolate chats. Frame reloads for packages or recovery keep the current chats. */
+  switchAIDocument(id: string | null) {
+    if(this.aiDocumentId !== null) this.aiDocumentChats.set(this.aiDocumentId, {
+      activeId: this.activeAIChatId,
+      // Edit targets only exist in the frame that made the edit.
+      chats: this.aiChats.map(chat => ({...chat, messages: chat.messages.map(message =>
+        message.edit ? {...message, edit: undefined} : message)})),
+    })
+    this.aiDocumentId = id
+    const saved = id === null ? undefined : this.aiDocumentChats.get(id)
+    this.aiChats = saved?.chats ?? [this.blankAIChat()]
+    this.activeAIChatId = saved?.activeId ?? this.aiChats[0].id
+    this.aiStockPromptsOpen = false
+  }
+
+  identifyAIDocument(id: string | null) {
+    if(this.aiDocumentId !== null && this.aiDocumentId !== id) this.aiDocumentChats.delete(this.aiDocumentId)
+    this.aiDocumentId = id
   }
 
   private switchAIChat(event: Event) {
@@ -2020,7 +2093,7 @@ export class AppRibbon extends EditingControls {
     try {
       const [providerId, model, effort] = JSON.parse((event.currentTarget as HTMLSelectElement).value) as unknown[]
       if(typeof providerId !== "string" || typeof model !== "string"
-        || !this.aiProviders.some(provider => provider.id === providerId && provider.models.includes(model))
+        || !this.aiProviders.some(provider => provider.id === providerId && provider.models.includes(model) && isAIChatModel(model))
         || !aiEfforts.some(option => option.value === effort)) return
       try { this.aiProviderStore.setActive(providerId) }
       catch(error) {
@@ -2127,7 +2200,7 @@ export class AppRibbon extends EditingControls {
   private conversationFor(chatId: string): AIConversationMessage[] {
     const chat = this.aiChats.find(candidate => candidate.id === chatId)
     return chat?.messages
-      .filter(message => !message.queueState)
+      .filter(message => !message.queueState && !message.todos)
       .map(message => ({
       role: message.role === "event" ? "assistant" as const : message.role,
       content: message.edit ? `Document change ${message.edit.editId}: ${message.edit.decision}. ${message.edit.summary}` : message.content,
@@ -2137,7 +2210,20 @@ export class AppRibbon extends EditingControls {
       })) ?? []
   }
 
-  private handleAIDocumentTool(call: AIDocumentToolCall, chatId: string, signal = this.aiAbortController?.signal, progress?: (message: string) => void): Promise<unknown> {
+  private updateAITodos(plan: AIPlanLocation, update: (todo: AITodo, index: number) => AITodo) {
+    const chat = this.aiChats.find(chat => chat.id === plan.chatId)
+    if(!chat) return
+    this.updateAIChat(plan.chatId, {messages: chat.messages.map(message =>
+      message.id === plan.messageId && message.todos ? {...message, todos: message.todos.map(update)} : message)})
+  }
+
+  private finishAITodos(plan: AIPlanLocation, state: "failed" | "stopped" | "rejected") {
+    this.updateAITodos(plan, todo => todo.state === "working" || todo.state === "review" ? {...todo, state}
+      : todo.state === "pending" ? {...todo, state: "skipped"} : todo)
+  }
+
+  private handleAIDocumentTool(call: AIDocumentToolCall, chatId: string, signal = this.aiAbortController?.signal, progress?: (message: string) => void,
+    onDecision?: PendingAIEdit["onDecision"]): Promise<unknown> {
     signal?.throwIfAborted()
     if(!isAIEditTool(call.name)) {
       if(!this.aiDocumentToolHandler) return Promise.resolve({status: "unavailable", message: "The document editor is not connected"})
@@ -2160,7 +2246,7 @@ export class AppRibbon extends EditingControls {
         : Promise.resolve({status: "error", message: "Another document change is awaiting review"})
     }
     this.pendingAIQueue = new Promise(resolve => {
-      this.pendingAIEdit = {call, chatId, summary, previewing: true, deciding: false, resolve}
+      this.pendingAIEdit = {call, chatId, summary, previewing: true, deciding: false, resolve, onDecision}
       this.appendAIEditProtocol(this.pendingAIEdit, "queued")
       const cancel = () => {
         if(this.pendingAIEdit?.call.id === call.id) {
@@ -2210,8 +2296,10 @@ export class AppRibbon extends EditingControls {
         ? await this.aiEditReviewHandler("accept", pending.call)
         : {status: "unavailable", message: "The document editor is not connected"}
       if((result as {status?: string})?.status !== "applied") throw new Error("The document change could not be accepted")
+      if(this.pendingAIEdit?.call.id !== pending.call.id) return
       this.appendAIEditProtocol(pending, "accepted")
-      if(this.pendingAIEdit?.call.id === pending.call.id) this.pendingAIEdit = null
+      this.pendingAIEdit = null
+      pending.onDecision?.("accepted")
       this.runNextQueuedAIPrompt()
     }
     catch(error) {
@@ -2228,8 +2316,10 @@ export class AppRibbon extends EditingControls {
     try {
       const result = await this.aiEditReviewHandler?.("reject", pending.call)
       if((result as {status?: string})?.status !== "rejected") throw new Error("The document change could not be rejected")
+      if(this.pendingAIEdit?.call.id !== pending.call.id) return
       this.appendAIEditProtocol(pending, "rejected")
       this.pendingAIEdit = null
+      pending.onDecision?.("rejected")
       this.runNextQueuedAIPrompt()
     }
     catch(error) {
@@ -2325,17 +2415,101 @@ export class AppRibbon extends EditingControls {
 
   /** Called before an iframe is replaced, and when the ribbon is destroyed. */
   async cancelAIWork() {
+    const hadRequest = this.aiAbortController !== null
     this.clearQueuedAIPrompts()
     this.aiAbortController?.abort()
     this.aiAbortController = null
     this.aiBusy = false
+    if(this.aiRunningPlan) this.finishAITodos(this.aiRunningPlan, "stopped")
+    this.aiRunningPlan = null
     const pending = this.pendingAIEdit
     this.pendingAIEdit = null
     this.pendingAIQueue = null
     pending?.resolve({status: "error", message: "The document change was cancelled"})
+    pending?.onDecision?.("cancelled")
     if(pending) this.removePendingAIEditMessage(pending.call.id, pending.chatId)
     if(pending && !pending.previewing) {
       await this.aiEditReviewHandler?.("reject", pending.call).catch(() => {})
+    }
+    if(hadRequest && !pending) this.aiTurnEndHandler?.()
+  }
+
+  private async runAIPlannedChange(chatId: string, options: AICompletionOptions, onPreview: () => void) {
+    let resolveDecision!: (value: AIStepDecision) => void
+    const decisionReady = new Promise<AIStepDecision>(resolve => { resolveDecision = resolve })
+    let queued = false
+    try {
+      await completeAIConversation({
+        ...options,
+        toolHandler: async (call, toolOptions) => {
+          const result = await this.handleAIDocumentTool(call, chatId, toolOptions?.signal, toolOptions?.progress, resolveDecision)
+          if((result as {status?: string})?.status === "queued") {
+            queued = true
+            onPreview()
+          }
+          return result
+        },
+      })
+    }
+    finally {
+      if(!queued && !options.signal?.aborted) this.aiTurnEndHandler?.()
+    }
+    if(!queued) throw new Error(t("The assistant did not propose a change for this todo."))
+    return decisionReady
+  }
+
+  private async runAIEditPlan(chatId: string, options: AICompletionOptions) {
+    this.aiProgress = t("Planning document changes…")
+    const planTitles = await planAIConversation({...options, onProgress: undefined})
+    options.signal?.throwIfAborted()
+    const titles = planTitles.length ? planTitles : [t("Apply the requested document changes")]
+    const messageId = this.appendAIMessage("event", "", chatId, [], undefined,
+      [...titles, t("Check the finished document against the original request")].map(title => ({title, state: "pending"})))
+    const plan = {chatId, messageId}
+    this.aiRunningPlan = plan
+
+    for(const [index, title] of titles.entries()) {
+      options.signal?.throwIfAborted()
+      const update = (state: AITodo["state"]) => this.updateAITodos(plan, (todo, i) => i === index ? {...todo, state} : todo)
+      update("working")
+      const decision = await this.runAIPlannedChange(chatId, {
+        ...options,
+        todo: planTitles.length ? {title, index: index + 1, total: titles.length, completed: titles.slice(0, index)} : undefined,
+        review: titles.length === 1,
+      }, () => update("review"))
+      if(decision !== "accepted") {
+        this.finishAITodos(plan, decision === "rejected" ? "rejected" : "stopped")
+        return
+      }
+      update("done")
+    }
+
+    // Review the accepted DOM after all planned edits. Any repair is still a proposal
+    // the author can decline. An accepted repair is checked again on a new snapshot.
+    const updateReview = (state: AITodo["state"], findings?: string[]) => this.updateAITodos(plan, (todo, i) =>
+      i === titles.length ? {...todo, state, findings} : todo)
+    let findings: string[] | undefined
+    const maximumRepairs = 2
+    for(let repair = 0; repair <= maximumRepairs; repair++) {
+      options.signal?.throwIfAborted()
+      updateReview("working", findings)
+      findings = await reviewAIConversation(options)
+      if(!findings.length) {
+        updateReview("done")
+        return
+      }
+      if(repair === maximumRepairs) {
+        updateReview("failed", findings)
+        this.updateAIChat(chatId, {error: t("Some parts of the original request still need changes.")})
+        return
+      }
+      updateReview("working", findings)
+      const decision = await this.runAIPlannedChange(chatId, {...options, finalCorrections: findings},
+        () => updateReview("review", findings))
+      if(decision !== "accepted") {
+        this.finishAITodos(plan, decision === "rejected" ? "rejected" : "stopped")
+        return
+      }
     }
   }
 
@@ -2393,40 +2567,42 @@ export class AppRibbon extends EditingControls {
     this.aiProgress = "Reading editor capabilities…"
     const controller = new AbortController()
     this.aiAbortController = controller
-    let queuedChange = false
     try {
-      const response = await completeAIConversation({
+      const readOnly = requestsReadOnlyAI(prompt)
+      const messages = this.conversationFor(chatId)
+      const options: AICompletionOptions = {
         provider,
         apiKey,
         fetch: this.aiProviderStore.fetchFor(provider),
         model: this.aiModel,
         effort: this.aiEffort,
-        messages: this.conversationFor(chatId),
-        readOnly: requestsReadOnlyAI(prompt),
-        // The model checks each change once against the request before it is queued (more correct changes for about a third more tokens).
-        review: true,
-        toolHandler: async (call, options) => {
-          const result = await this.handleAIDocumentTool(call, chatId, options?.signal, options?.progress)
-          if((result as {status?: string})?.status === "queued") queuedChange = true
-          return result
-        },
+        // Earlier document edits are observed through fresh tool reads. Keep recent chat
+        // instructions, plus the complete current prompt, without replaying the entire history.
+        messages: readOnly ? messages : messages.slice(-9),
+        readOnly,
+        toolHandler: (call, toolOptions) => this.handleAIDocumentTool(call, chatId, toolOptions?.signal, toolOptions?.progress),
         onProgress: message => {
           if(this.aiAbortController === controller) this.aiProgress = message
         },
         signal: controller.signal,
-      })
-      if(this.aiAbortController === controller && !queuedChange) this.appendAIResponse(response, chatId)
+      }
+      if(readOnly) {
+        const response = await completeAIConversation(options)
+        if(this.aiAbortController === controller) this.appendAIResponse(response, chatId)
+      }
+      else await this.runAIEditPlan(chatId, options)
     }
     catch(error) {
       if(this.aiAbortController !== controller) return
+      if(this.aiRunningPlan) this.finishAITodos(this.aiRunningPlan, controller.signal.aborted ? "stopped" : "failed")
       this.updateAIChat(chatId, {error: error instanceof DOMException && error.name === "AbortError"
         ? "Request stopped."
         : error instanceof Error ? error.message : String(error)})
     }
     finally {
-      // Packages installed for a turn that produced nothing to review are removed again.
-      if(!queuedChange) this.aiTurnEndHandler?.()
       if(this.aiAbortController === controller) {
+        if(controller.signal.aborted) this.aiTurnEndHandler?.()
+        this.aiRunningPlan = null
         this.aiAbortController = null
         this.aiBusy = false
         this.runNextQueuedAIPrompt()
@@ -3862,7 +4038,32 @@ export class AppRibbon extends EditingControls {
   private get aiChatRenderDependencies() {
     return [siteLanguageRevision(), this.settings.disableAI, this.commandShortcut("focus-ai-bar"), this.previewActive, this.historyState.preview,
       this.aiChats, this.activeAIChatId, this.aiChatOpen, this.aiBusy, this.aiRequestChatId,
-      this.aiProviders, this.activeAIProvider, this.aiModel, this.aiEffort, this.aiProgress, this.aiInstallProgress, this.pendingAIEdit]
+      this.aiProviders, this.activeAIProvider, this.aiModel, this.aiEffort, this.aiProgress, this.aiInstallProgress, this.pendingAIEdit,
+      this.aiStockPromptsOpen]
+  }
+
+  private renderAITodos(todos: AITodo[]) {
+    const labels = {
+      pending: t("To do"),
+      working: t("In progress"),
+      review: t("Awaiting review"),
+      done: t("Done"),
+      rejected: t("Rejected"),
+      failed: t("Failed"),
+      stopped: t("Stopped"),
+      skipped: t("Skipped"),
+    }
+    const done = todos.filter(todo => todo.state === "done").length
+    return html`
+      <progress class="ai-plan-progress" aria-label=${t("Document plan progress")} max=${todos.length} value=${done}></progress>
+      <ol class="ai-plan-todos">
+        ${todos.map(todo => html`
+          <li data-state=${todo.state} aria-current=${todo.state === "working" || todo.state === "review" ? "step" : nothing}>
+            ${todo.title} <small>${labels[todo.state]}</small>
+            ${todo.findings?.length ? html`<ul>${todo.findings.map(finding => html`<li>${finding}</li>`)}</ul>` : nothing}
+          </li>`)}
+      </ol>
+    `
   }
 
   private renderAIChat(expanded: boolean) {
@@ -3879,7 +4080,8 @@ export class AppRibbon extends EditingControls {
     const selectedModelLabel = this.aiModel
       ? `${this.aiModel} · ${t(aiEfforts.find(option => option.value === this.aiEffort)?.label ?? this.aiEffort)}`
       : t("Set up AI…")
-    const modelCount = this.aiProviders.reduce((count, provider) => count + provider.models.length, 0)
+    const modelGroups = this.aiProviders.map(provider => ({provider, models: sortAIChatModels(provider.models)}))
+      .filter(group => group.models.length)
     const historyPreviewPending = this.historyState.preview !== null
     return html`
         <section
@@ -3921,6 +4123,14 @@ export class AppRibbon extends EditingControls {
               <span class="ai-chat-new-icon" aria-hidden="true">${ribbonIcon("Plus")}</span>
               <span class="ai-chat-header-button-label">${t("New chat")}</span>
             </button>
+            <button class="ai-chat-header-button" type="button" aria-label=${t("Reset chat")}
+              title=${t("Reset chat")} ?disabled=${!this.canClearAIChat} @click=${this.resetAIChat}>
+              <span class="ai-chat-new-icon" aria-hidden="true">${ribbonIcon("Restore")}</span>
+            </button>
+            <button class="ai-chat-header-button" type="button" aria-label=${t("Delete chat")}
+              title=${t("Delete chat")} ?disabled=${!this.canClearAIChat} @click=${this.deleteAIChat}>
+              <span class="ai-chat-new-icon" aria-hidden="true">${ribbonIcon("Delete")}</span>
+            </button>
             <button
               class="ai-chat-header-button ai-chat-settings-button"
               type="button"
@@ -3940,8 +4150,8 @@ export class AppRibbon extends EditingControls {
           >
             ${this.activeAIChat?.messages.length ? this.activeAIChat.messages.map(message => html`
               <article class="ai-chat-message" data-role=${message.role} data-edit-phase=${message.edit?.decision ?? nothing}>
-                <span class="ai-chat-message-role">${message.role === "user" ? message.queueState === "queued" ? t("You · Queued") : message.queueState === "cancelled" ? t("You · Cancelled") : t("You") : message.role === "assistant" ? "AI" : t("Document change")}</span>
-                <div class="ai-chat-message-content">${message.content}</div>
+                <span class="ai-chat-message-role">${message.todos ? t("Document plan") : message.role === "user" ? message.queueState === "queued" ? t("You · Queued") : message.queueState === "cancelled" ? t("You · Cancelled") : t("You") : message.role === "assistant" ? "AI" : t("Document change")}</span>
+                ${message.todos ? this.renderAITodos(message.todos) : html`<div class="ai-chat-message-content">${message.content}</div>`}
                 ${message.attachments?.length ? html`
                   <div class="ai-message-attachments" aria-label=${t("Attachments")}>
                     ${message.attachments.map(attachment => html`
@@ -3961,7 +4171,7 @@ export class AppRibbon extends EditingControls {
                         class="ai-edit-action"
                         data-kind="undo"
                         type="button"
-                        ?disabled=${message.edit.busy || Boolean(this.pendingAIEdit)}
+                        ?disabled=${message.edit.busy || waiting}
                         @click=${() => this.undoProtocolAIEdit(message.id, message.edit!)}
                       >${ribbonIcon("Undo")}<span>${message.edit.busy ? t("Undoing…") : t("Undo change")}</span></button>
                   </div>
@@ -3969,7 +4179,7 @@ export class AppRibbon extends EditingControls {
                 ${message.edit?.decision === "undone" && message.edit.unusedPackages?.length ? html`
                   <div class="ai-edit-actions" aria-label=${t("Unused widget packages")}>
                     <span class="ai-edit-note">${t("No longer used:")} ${message.edit.unusedPackages.map(item => item.label).join(", ")}</span>
-                    <button class="ai-edit-action" type="button" ?disabled=${message.edit.busy}
+                    <button class="ai-edit-action" type="button" ?disabled=${message.edit.busy || waiting}
                       @click=${() => this.removeUnusedAIPackages(message.id, message.edit!)}
                     >${ribbonIcon("Delete")}<span>${message.edit.busy ? t("Removing…") : t("Remove")}</span></button>
                   </div>
@@ -3988,7 +4198,7 @@ export class AppRibbon extends EditingControls {
                   <span>${this.aiInstallProgress}</span>
                   <button class="ai-edit-action" type="button" @click=${this.stopAIRequest}>${t("Cancel")}</button>
                 </div>`
-              : html`<div class="ai-chat-working" role="status"><span title=${this.aiProgress}>${t("Thinking...")}</span></div>` : ""}
+              : html`<div class="ai-chat-working" role="status"><span title=${this.aiProgress}>${this.aiRunningPlan ? t("Working on the current todo…") : this.aiProgress === t("Planning document changes…") ? this.aiProgress : t("Thinking...")}</span></div>` : ""}
             ${this.aiError ? html`<div class="ai-chat-error" role="alert">${this.aiError}</div>` : ""}
           </div>
           `)}
@@ -4063,7 +4273,7 @@ export class AppRibbon extends EditingControls {
                 <div class="ai-composer-selects">
                   <div
                     class="ai-composer-model-control"
-                    ?data-disabled=${this.aiBusy || modelCount === 0}
+                    ?data-disabled=${this.aiBusy || !modelGroups.length}
                   >
                     <select
                       class="ai-composer-select"
@@ -4071,19 +4281,19 @@ export class AppRibbon extends EditingControls {
                       title=${selectedModelLabel}
                       data-ribbon-input-persistent
                       .value=${selectedModelValue}
-                      ?disabled=${this.aiBusy || modelCount === 0}
+                      ?disabled=${this.aiBusy || !modelGroups.length}
                       @change=${this.updateAIModelAndEffort}
                     >
-                      ${modelCount === 0 ? html`<option value="">${t("Set up AI…")}</option>` : ""}
-                      ${this.aiProviders.flatMap(provider => provider.models.map(model => html`
-                        <optgroup label=${`${model} (${provider.name})`}>
-                          ${aiEfforts.map(effort => html`
-                            <option value=${JSON.stringify([provider.id, model, effort.value])}
-                              ?selected=${activeProvider?.id === provider.id && this.aiModel === model && this.aiEffort === effort.value}
-                            >${model} · ${t(effort.label)}</option>
-                          `)}
-                        </optgroup>
-                      `))}
+                      ${!modelGroups.length ? html`<option value="">${t("Set up AI…")}</option>` : ""}
+                      ${modelGroups.map(({provider, models}) => html`
+                          <optgroup label=${provider.name}>
+                            ${models.map(model => aiEfforts.map(effort => html`
+                              <option value=${JSON.stringify([provider.id, model, effort.value])}
+                                ?selected=${activeProvider?.id === provider.id && this.aiModel === model && this.aiEffort === effort.value}
+                              >${model} · ${t(effort.label)}</option>
+                            `))}
+                          </optgroup>
+                        `)}
                     </select>
                     <span class="ai-composer-model-label" aria-hidden="true">${selectedModelLabel}</span>
                   </div>

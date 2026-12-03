@@ -12,8 +12,10 @@ import {
   type AIProviderBackend,
   aiModelEffort,
   aiProviderRequestHeaders,
+  isAIChatModel,
   createAIProvider,
   recommendAIModel,
+  sortAIChatModels,
 } from "./ai-provider"
 
 afterEach(() => localStorage.clear())
@@ -266,6 +268,15 @@ describe("recommendAIModel", () => {
   it("falls back to the first model when every model is specialised, and to nothing for an empty list", () => {
     expect(recommendAIModel(["text-embedding-3-small", "whisper-1"])).toBe("text-embedding-3-small")
     expect(recommendAIModel([])).toBe("")
+  })
+})
+
+describe("AI chat model picker candidates", () => {
+  it("keeps conversational editing models, omits specialised models, and sorts by recency", () => {
+    const models = ["whisper-1", "gpt-4o", "gpt-5.2", "gpt-5.1-preview", "text-embedding-3-small"]
+    expect(isAIChatModel("gpt-5.2")).toBe(true)
+    expect(isAIChatModel("whisper-1")).toBe(false)
+    expect(sortAIChatModels(models)).toEqual(["gpt-5.2", "gpt-4o", "gpt-5.1-preview"])
   })
 })
 

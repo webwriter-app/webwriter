@@ -1,10 +1,34 @@
 // @vitest-environment happy-dom
 import {afterEach, describe, expect, it} from "vitest"
-import {aiChangeFindings} from "./ai-change-checks"
+import {aiChangeFindings, aiDocumentReviewFacts} from "./ai-change-checks"
 
 const $ = (selector: string) => document.body.querySelector(selector)!
 
-afterEach(() => { document.body.innerHTML = "" })
+afterEach(() => { document.body.innerHTML = ""; document.body.removeAttribute("class") })
+
+describe("AI final review facts", () => {
+  it("counts the cards in each native Board column, including grouped columns", () => {
+    document.body.className = "ww-board"
+    document.body.innerHTML = `<section class="ww-board-column"><h2>Observe</h2><article class="ww-board-card">First</article></section>
+      <section class="ww-board-group"><h2>Rain garden</h2><section class="ww-board-column"><h2>Compare</h2>
+        <article class="ww-board-card">Second</article><article class="ww-board-card">Third</article>
+      </section></section>`
+    expect(aiDocumentReviewFacts(document.body)).toEqual({
+      boardGroupTitles: ["Rain garden"], boardColumns: [{title: "Observe", cards: 1}, {title: "Compare", cards: 2}],
+    })
+  })
+
+  it("counts authored slide lines without treating headings, SVG labels or navigation as body text", () => {
+    document.body.className = "ww-slides"
+    document.body.innerHTML = `<div class="ww-slides-viewport"><section class="ww-slide"><h2>Geometry</h2>
+      <p>One</p><p>Two<br>Three</p><ul><li>Four</li></ul>
+      <svg><text>Label</text></svg><nav class="ww-slide-directions">Next</nav>
+    </section><section class="ww-slide"><h2>Check</h2><p></p></section></div>`
+    expect(aiDocumentReviewFacts(document.body)).toEqual({
+      slides: [{title: "Geometry", authoredBodyLines: 4}, {title: "Check", authoredBodyLines: 0}],
+    })
+  })
+})
 
 describe("AI change findings", () => {
   it("reports headings, addresses and widgets that a replacement drops", () => {

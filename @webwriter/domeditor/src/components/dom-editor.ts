@@ -4100,7 +4100,7 @@ export class DomEditor extends LitElement {
       // Packages installed earlier in this turn belong to this proposal from now on.
       const turnInstalls = this.aiTurnInstalls.get(editId.split("/")[0]) ?? []
       const labels = turnInstalls.map(name => this.installedPackages.find(pkg => pkg.name === name)?.label || name)
-      const result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets,
+      const result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets, rejectGenericSections: true,
         summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}) as {status?: unknown}
       if(result?.status !== "previewing" || !turnInstalls.length) return result
       this.aiTurnInstalls.delete(editId.split("/")[0])
@@ -4870,6 +4870,7 @@ export class DomEditor extends LitElement {
 
   private saveDocumentSettingsAs(id: string | null) {
     this.documentSettingsId = id
+    this.renderRoot.querySelector<AppRibbon>("app-ribbon")?.identifyAIDocument(id)
     persistDocumentSettings(id, this.documentSettings)
   }
 
@@ -4917,6 +4918,7 @@ export class DomEditor extends LitElement {
     }
     this.documentHead = emptyDocumentHeadState()
     this.documentSettingsId = settingsId
+    ribbon?.switchAIDocument(settingsId)
     if(isNewDocument) this.accessibilityReviewEnabled = false
     else if(accessibilityReviewEnabled !== undefined) this.accessibilityReviewEnabled = accessibilityReviewEnabled
     else if(settingsId) this.accessibilityReviewEnabled = true

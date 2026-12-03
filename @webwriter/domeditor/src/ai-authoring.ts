@@ -10,7 +10,7 @@ import {markOptions} from "./marks"
 import {elementStylePropertyNameSet} from "./element-styles"
 import {documentThemeOptions} from "./document-theme-options"
 import {formElementTypes} from "./form"
-import {boardClass, canvasClass, slideClass, slideHeight, slidesClass, slideWidth} from "./document-layout"
+import {boardClass, canvasClass, layoutPrimitive, slideClass, slideHeight, slidesClass, slideWidth, type DocumentLayoutMode} from "./document-layout"
 
 /** How to use each element the ribbon inserts, by tag. */
 export const aiElementBriefs: Record<string, string> = {
@@ -63,29 +63,57 @@ export function aiAuthoringGuide() {
       const group = tags.filter(other => (sharedBriefs[other] ?? other) === tag)
       return `${group.map(other => `<${other}>`).join(" ")}: ${aiElementBriefs[tag]}`
     }),
+    widgets: "Use a widget when its documented interaction serves a learning task. Read its package reference first and use verified tags, attributes, slots, signals and answer formats. Prefer a simple task with a clear prompt, meaningful feedback and a complete configuration. Add branching or cross-widget wiring only when the package documents it and the author requests it or the activity requires it.",
     media: "Find openly licensed images, audio and video with search_media. Insert a result's url and set its credit attributes on the inserted element, or on the figure around it, so that WebWriter credits the creator.",
     marks: `Inline marks: ${markOptions.map(option => `<${option.name}> ${option.label}`).join(", ")}. abbr takes title, time takes datetime, data takes value. Use span only to style a phrase.`,
     links: Object.entries(aiLinkBriefs).map(([kind, brief]) => `${kind}: ${brief}`),
     layout: [
-      "Document flow is the default. The theme sets the column width. Keep content as direct body children and use headings to organize it. Flatten general section tags (section, div, article, aside, header, footer, main, nav, search and address). Use the layout primitives below and preserve functional markup such as popovers.",
-      "Keep existing full-page content marked role=\"document\" as a direct body child.",
-      `Canvas uses the body class ${canvasClass}. Each item is an HTML element or root SVG placed directly in the body with left and top in px. Put standalone text in paragraphs and place items without overlap. The optional <div class=\"ww-canvas-starting-view\"> records the reader's starting view. The editor manages it.`,
-      `Slides uses the body class ${slidesClass}. One <div class=\"ww-slides-viewport\"> directly under body holds one or more <section class=\"${slideClass}\"> slides, each ${slideWidth} × ${slideHeight} px. Put content inside slides and position items absolutely with pixel coordinates. The editor manages <nav class=\"ww-slides-navigation\"> under body and <nav class=\"ww-slide-directions\"> inside each slide.`,
-      `Board uses the body class ${boardClass}. <section class=\"ww-board-column\"> columns are direct body children, or children of a direct-body <section class=\"ww-board-group\">. Each group starts with an h2 followed by columns. Each column starts with an h2 followed by <article class=\"ww-board-card\"> cards. Put content in cards and use an h3 for a card title when useful. Move cards by moving their element unchanged.`,
-      `For placement, use the classes ${placementClasses}.`,
-      "Center a block with margin-inline:auto and a width or max-width.",
+      "In Document flow, organize direct content siblings with headings. Generic wrappers (section, div, article, aside, header, footer, main, nav, search and address) are rejected and stripped. This applies to custom grid and flex groupings too. Keep existing full-page content marked role=\"document\" as a direct body child and preserve functional markup such as popovers.",
+      "To author a requested native layout for a blank document or an explicit rewrite, queue replace_document with rewrite: true and layout: \"board\", \"canvas\", or \"slides\". Return the body contents only, in the exact structure below. The editor sets the body class and includes the native layout styles in learner preview and export. Read the current layout from read_current_document before editing an existing document.",
+      `Canvas (${canvasClass}): place each item directly in body, using left and top in pixels, a sensible width and room for the item to grow. For example, <h1 style="left:40px;top:40px;width:640px">Topic</h1><p style="left:40px;top:120px;width:480px">Explanation</p>. Start near the top-left at positive coordinates. Spread items out to avoid overlap. The editor owns the ww-canvas-starting-view rectangle.`,
+      `Slides (${slidesClass}): use one <div class="ww-slides-viewport"> under body, with one <section class="${slideClass}"> per slide. Each slide is ${slideWidth} × ${slideHeight} px. For example, <div class="ww-slides-viewport"><section class="${slideClass}"><h2 style="left:64px;top:64px;width:1152px">Topic</h2><p style="left:64px;top:150px;width:700px">Explanation</p></section></div>. Give every slide item its own left and top in pixels and a sensible width. Leave room for wrapping and for slide navigation. Split dense material across slides. The editor builds navigation.`,
+      `Board (${boardClass}): use <section class="ww-board-column"><h2>Topic</h2><article class="ww-board-card"><p>Explanation</p></article></section>. Repeat the whole section for each column. Every column has exactly one direct h2 followed by cards; paragraphs, widgets and other content go inside cards. Set a new Board's document title with set_document_title. To add a visible Board title or group columns, use a direct-body <section class="ww-board-group"> with its own h2 followed by columns. Use the Board's defaults for spacing and appearance. Move cards by moving the card unchanged.`,
+      `In Document, use ${placementClasses} for eligible media, figures and widgets. For a side-by-side pair of short paragraphs, use <p class="ww-float-left">First</p><p>Second</p>. On narrow screens the theme may stack them. Use the same pattern for a float beside ordinary text; placing both elements in floats can make them share one lane. For side-by-side groups in a new Board, use separate native Board columns. Center an individual block with margin-inline:auto and a width or max-width.`,
     ],
     accessibility: "Describe every image in alt (alt=\"\" only for decoration). Headings form the outline: one h1, no skipped levels, never for emphasis or for text that is not a section title. Tables have header cells (th) and a caption. Link text says where the link leads. Text keeps a contrast of at least 4.5:1 to its background. Give widgets the titles or labels their packages offer.",
     styles: [
       "Inline style may use only the properties of the Style drawer (read_editor_capabilities topic styles), with values those controls accept. Their shorthands are fine when every part is offered, such as border or background.",
       `Document-wide font, colors and widths belong on the BODY target with set_styles: background-color, ${documentThemeOptions.map(option => option.name).join(", ")} and the accent colors --ww-theme-accent-1 to 7. Prefer these over styling every element.`,
-      "Keep styling sparse: the theme already styles headings, text, tables and widgets. Style a single element only where the request asks for it, such as a highlighted note.",
+      "Start from the theme, headings and native layout spacing. Apply requested colors, typography or emphasis to the relevant existing elements. Use details for optional hints or solutions and keep related instructions close to the interaction. Avoid repeated framed callouts, decorative labels and arbitrary badges.",
     ],
     avoid: [
       `Elements the ribbon does not offer: ${deliberatelyUnsupportedInsertionTags.filter(tag => !(formElementTypes as readonly string[]).includes(tag)).join(", ")}, forms and their controls (a button only as a popup's toggle), script, style, link, object, embed, font, center.`,
       "Class names the controls do not set, <style> rules, custom properties other than --ww-…, presentational attributes (align, bgcolor, border, cellpadding, color, valign, width or height on text elements), event handlers.",
       "Tables, empty paragraphs, <br>, spaces or headings used for layout or spacing; bold paragraphs instead of headings; numbers typed into list items or captions.",
     ],
+  }
+}
+
+const pixelLength = (value: string) => value === "0" || /^-?(?:\d+|\d*\.\d+)px$/.test(value) ? parseFloat(value) : NaN
+
+/** Check what the authored coordinates prove without measuring disconnected widgets. */
+export function generatedLayoutProblem(fragment: DocumentFragment, mode: DocumentLayoutMode) {
+  if(mode === "board" && !fragment.querySelector("section.ww-board-column > article.ww-board-card")) {
+    return "A generated Board needs at least one native Board column with a card."
+  }
+  if(mode !== "slides" && mode !== "canvas") return
+  const containers = mode === "canvas" ? [fragment] : Array.from(fragment.children).filter(node => layoutPrimitive(node) === "viewport")
+    .flatMap(viewport => Array.from(viewport.children).filter(node => layoutPrimitive(node) === "slide"))
+  for(const container of containers) {
+    const positions: {x: number, y: number, width: number, height: number}[] = []
+    for(const node of Array.from(container.children)) {
+      if(layoutPrimitive(node)) continue
+      const style = (node as HTMLElement | SVGSVGElement).style
+      const x = pixelLength(style.left), y = pixelLength(style.top)
+      const width = pixelLength(style.width), height = pixelLength(style.height)
+      const outside = mode === "slides" && (x >= slideWidth || y >= slideHeight || x + width > slideWidth || y + height > slideHeight)
+      if(!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || outside || style.position && style.position !== "absolute") {
+        return "Give each Canvas or Slide item its own non-negative left and top in pixels, and keep Slide items within the slide."
+      }
+      if(positions.some(item => item.x === x && item.y === y || x < item.x + item.width && x + width > item.x
+        && y < item.y + item.height && y + height > item.y)) return "Canvas or Slide items overlap. Give them distinct positions and enough space for their content."
+      positions.push({x, y, width, height})
+    }
   }
 }
 

@@ -1674,6 +1674,18 @@ await check("AI messages use normal padding without template whitespace", async 
       + parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth)
     assert(Math.abs(message.getBoundingClientRect().height - expectedHeight) < 1,
       "AI reply has spacing beyond its text, label and normal padding")
+    const composer = ribbon.aiToolboxTarget.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
+    const toolbar = ribbon.aiToolboxTarget.querySelector<HTMLElement>(".ai-composer-toolbar")!
+    const send = ribbon.aiToolboxTarget.querySelector<HTMLButtonElement>(".ai-prompt-submit")!
+    composer.value = Array.from({length: 12}, (_, i) => `Line ${i + 1} of a long prompt`).join("\n")
+    composer.focus()
+    composer.setSelectionRange(composer.value.length, composer.value.length)
+    composer.scrollTop = composer.scrollHeight
+    await layoutFrame()
+    const inputBox = composer.getBoundingClientRect(), toolbarBox = toolbar.getBoundingClientRect(), sendBox = send.getBoundingClientRect()
+    assert(composer.scrollTop > 0 && composer.selectionEnd === composer.value.length, "the long prompt did not scroll to its last line")
+    assert(inputBox.bottom <= toolbarBox.top + 0.5 && sendBox.top >= inputBox.bottom - 0.5,
+      "AI composer controls overlap the textarea scrollport")
     const host = ribbon as unknown as {handleAIDocumentTool: (call: unknown, chatId: string) => Promise<unknown>}
     let finishPreview!: (result: {status: string}) => void
     ribbon.aiEditReviewHandler = async action => action === "preview"
@@ -8045,6 +8057,49 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
     paragraph.remove()
     table.remove()
   }
+})
+
+await check("AI Board columns stay side by side in preview and exported HTML", async () => {
+  const editorFrame = document.createElement("iframe")
+  editorFrame.style.cssText = "width:1020px;height:370px"
+  const columns = ["Evaporation", "Condensation"].map(title =>
+    `<section class="ww-board-column"><h2>${title}</h2><article class="ww-board-card"><p>Describe this part of the water cycle.</p></article></section>`).join("")
+  const load = (frame: HTMLIFrameElement, html: string) => new Promise<void>(resolve => {
+    frame.addEventListener("load", () => resolve(), {once: true})
+    frame.srcdoc = html
+    if(!frame.isConnected) nativeRootEditor.addAppendix(frame)
+  })
+  const output = document.createElement("iframe")
+  output.style.width = "1020px"
+  const checkColumns = (frame: HTMLIFrameElement) => {
+    const doc = frame.contentDocument!
+    const [left, right] = Array.from(doc.querySelectorAll("body.ww-board > .ww-board-column"), column => column.getBoundingClientRect())
+    assert(left && right && left.width > 0 && right.left >= left.right && Math.abs(left.top - right.top) < 1,
+      "AI Board columns did not render side by side")
+  }
+  try {
+    await load(editorFrame, '<!doctype html><p></p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>')
+    await waitForFixtureEditor(editorFrame.contentWindow!)
+    const child = editorFrame.contentWindow!.editor!
+    assert(child, "AI Board test editor did not initialize")
+    const state = child.features.state.actions
+    const {target} = state.readAIDocument({type: "readAIDocument"})
+    state.previewAIOperations({type: "previewAIOperations", editId: "native-board", summary: "Make the Board.", operations: [
+      {type: "replace_document", target, layout: "board", html: columns},
+    ]})
+    await layoutFrame()
+    checkColumns(editorFrame)
+    state.acceptAIEdit({type: "acceptAIEdit", editId: "native-board"})
+    await load(output, child.toHTML(false, false))
+    checkColumns(output)
+    const bodyOnly = new DOMParser().parseFromString(`<!doctype html><body class="ww-board">${columns}</body>`, "text/html")
+    await load(output, previewFrameHTML(bodyOnly, {
+      bridgeNonce: "", hostOrigin: location.origin, frameOrigin: location.origin, importMap: null,
+      packages: [], entryURL: "", executeScripts: false, standalone: true,
+    }))
+    checkColumns(output)
+  }
+  finally {editorFrame.contentWindow?.editor?.destroy(); editorFrame.remove(); output.remove()}
 })
 
 await check("shape labels retain capture while typing and selecting text", async () => {

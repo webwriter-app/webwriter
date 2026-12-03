@@ -1,3 +1,4 @@
+import type {DocumentLayoutMode} from "./document-template"
 import type {ElementStyleMutation} from "./editor-bridge"
 
 const string = {type: "string"} as const
@@ -11,10 +12,13 @@ const attributes = {type: "object", additionalProperties: {type: ["string", "nul
 const styleDeclarations = {type: "object", additionalProperties: {anyOf: [
   {type: ["string", "null"]}, object({value: string, priority: {enum: ["", "important"]}}, ["value", "priority"]),
 ]}}
+const documentLayouts = ["document", "board", "canvas", "slides"] as const satisfies readonly DocumentLayoutMode[]
+
 const operationFields = {
   insert_html: ["target", "position", "html"],
   replace_html: ["target", "html"],
   replace_document: ["target", "html"],
+  set_document_title: ["target", "text"],
   replace_selection: ["selectionId", "html"],
   set_text: ["target", "text"],
   remove: ["target"],
@@ -34,11 +38,12 @@ const operations = {type: "array", minItems: 1, maxItems: 50, items: object({
   target: {...string, description: "Copy the exact target ID returned by a complete read or element inspection in THIS turn. Every read creates a NEW target ID; use that returned ID, not the read's input ID, a selector, or an ID from earlier turns. A document read without arguments returns the BODY target."},
   position,
   html: {...string, description: "HTML markup for insert_html, replace_html, replace_document, or replace_selection; optional documented light DOM for insert_widget. The field is named html, not content."},
-  text: {...string, description: "Replacement plain text for set_text."},
+  text: {...string, description: "Replacement plain text for set_text or a nonblank document title of up to 300 characters for set_document_title."},
   selectionId: {...string, description: "Saved selection ID from read_current_selection; required by replace_selection."},
   destination: {...string, description: "Previously read destination target ID for move."},
   attributes: {...attributes, description: "Authored attribute names mapped to strings, or null to remove. Required by set_attributes; optional for insert_widget."},
   styles: {...styleDeclarations, description: "CSS property names mapped to authored values, null to remove, or {value, priority}. Required by set_styles."},
+  layout: {type: "string", enum: documentLayouts, description: "Optional on replace_document. Set the requested native layout and supply its exact body contents. Omit to keep the current layout."},
   rewrite: {type: "boolean", description: "replace_document only: true confirms that the request asks to rewrite or replace the whole document. Without it, replace_document is refused."},
   memberId: {...string, description: "Exact available member ID from the widget overview or list_widgets; read its package reference before insert_widget. Snippets insert their stored example unchanged."},
 }, ["type"])}
@@ -62,6 +67,8 @@ export function validateAIChangeOperations(value: unknown): asserts value is AIC
         : typeof fieldValue === "string"
       if(!valid) throw new TypeError(`${operation.type} requires ${required.join(", ")}. Provide ${field} as ${field === "attributes" || field === "styles" ? "an object" : "a string"}.`)
     }
+    if("layout" in operation && (operation.type !== "replace_document" || !documentLayouts.includes(operation.layout))) throw new TypeError("layout is allowed only on replace_document and must be document, board, canvas or slides")
+    if(operation.type === "set_document_title" && (operation.text.length > 300 || !operation.text.trim())) throw new TypeError("Provide a nonblank document title of up to 300 characters")
     if("position" in operation && !position.enum.includes(operation.position)) throw new TypeError("position must be before, after, prepend, or append")
     if(typeof operation.html === "string" && placeholderHTML.test(operation.html)) throw new TypeError("The html is only a placeholder. Write the actual content that the summary describes.")
   }
@@ -107,7 +114,7 @@ export const aiToolDefinitions = {
     parameters: object({packageName: string, version: string, localRevision: {type: "integer", minimum: 0}, startLine: {type: "integer", minimum: 1}, lineCount: {type: "integer", minimum: 1, maximum: 200}}, ["packageName", "version"]),
   },
   queue_document_change: {
-    kind: "edit", description: `Queue one atomic batch of effective changes for review. Each operation is an object with type and the required fields listed here: ${operationSignatures}. Use these exact names; HTML goes in html, not content. Example: {"summary":"Add a heading and introduction.","operations":[{"type":"insert_html","target":"COPY_THE_READ_TARGET_ID","position":"append","html":"<h2>Topic</h2><p>Introduction</p>"}]}. Use target/selection IDs from current complete reads; re-read stale targets. Prefer focused operations. replace_html replaces one node, never BODY. replace_document replaces BODY contents and requires a complete BODY read and an explicit whole-document rewrite or empty document. set_text only changes a text node or an element without child elements. Widgets require their package reference (read_widget_reference) or README; write configured widgets with insert_html from the reference examples. Never pass arbitrary editor actions or scripts.`,
+    kind: "edit", description: `Queue one atomic batch of effective changes for review. Each operation is an object with type and the required fields listed here: ${operationSignatures}. Use these exact names; HTML goes in html, not content. Example: {"summary":"Add a heading and introduction.","operations":[{"type":"insert_html","target":"COPY_THE_READ_TARGET_ID","position":"append","html":"<h2>Topic</h2><p>Introduction</p>"}]}. Use target/selection IDs from current complete reads; re-read stale targets. Prefer focused operations. replace_html replaces one node, never BODY. replace_document replaces BODY contents and requires a complete BODY read and an explicit whole-document rewrite or empty document. For a requested native Board, Canvas, or Slides on a new document or whole-document rewrite, use replace_document with rewrite: true, layout set to board, canvas, or slides, and the matching layout markup from read_editor_capabilities. set_document_title uses the complete BODY target and sets the plain-text title in the document head. It can share a batch with replace_document. set_text only changes a text node or an element without child elements. Widgets require their package reference (read_widget_reference) or README; write configured widgets with insert_html from the reference examples. Never pass arbitrary editor actions or scripts.`,
     parameters: object({summary: string, operations, nextPrompt: {...string, description: "Optional: one short request the author might send next to continue this work, written as the author's own instruction in their language, such as \"Add a quiz on these terms\". Leave it out when nothing useful follows."}}, ["summary", "operations"]),
   },
   // The client's own check of a proposed change before it is queued (see ai-client.ts); never offered to the model.
@@ -151,7 +158,9 @@ export type AIInspectOptions = {selector?: string, targets?: string[], propertie
 export type AIInsertPosition = "before" | "after" | "prepend" | "append"
 export type AIChangeOperation =
   | {type: "insert_html", target: string, position: AIInsertPosition, html: string}
-  | {type: "replace_html" | "replace_document", target: string, html: string}
+  | {type: "replace_html", target: string, html: string}
+  | {type: "replace_document", target: string, html: string, layout?: DocumentLayoutMode}
+  | {type: "set_document_title", target: string, text: string}
   | {type: "replace_selection", selectionId: string, html: string}
   | {type: "set_text", target: string, text: string}
   | {type: "remove", target: string}
