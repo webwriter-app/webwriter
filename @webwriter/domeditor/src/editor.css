@@ -9,6 +9,21 @@ body {
   body.ww-slides:not(:state(ww-editing-locked)) > .ww-slides-viewport > section.ww-slide:not([is]) {
     overflow: visible;
   }
+
+  /* The editable slide and its margins are selection surfaces. Slide items
+   * still get the browser's contextual cursor, or their own authored one. */
+  :where(body.ww-slides:not(:state(ww-editing-locked))) {
+    cursor: default;
+  }
+  :where(body.ww-slides:not(:state(ww-editing-locked)) > .ww-slides-viewport > section.ww-slide:not([is]) > *) {
+    cursor: auto;
+  }
+
+  body.ww-slides:state(ww-box-selecting),
+  body.ww-slides:state(ww-box-selecting) > .ww-slides-viewport,
+  body.ww-slides:state(ww-box-selecting) > .ww-slides-viewport * {
+    cursor: crosshair !important;
+  }
 }
 
 /* Local scroll state also highlights the current bubble without native scroll-target support. */

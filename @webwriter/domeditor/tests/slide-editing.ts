@@ -20,6 +20,9 @@ export async function checkSlideEditing(host?: DOMEditor) {
     await settle()
     const slide = doc.querySelector<HTMLElement>("section.ww-slide")!, paragraphs = slide.querySelectorAll("p")
     const selection = doc.getSelection()!
+    const cursor = (element: Element) => view.getComputedStyle(element).cursor
+    assert(cursor(slide) === "default", "blank slide did not show the default cursor")
+    assert(cursor(paragraphs[0]) === "auto", "slide background cursor overrode native text editing")
     const clearOnBackground = async (grey = false) => {
       const rect = slide.getBoundingClientRect(), clientX = rect.right - 50, clientY = grey ? rect.top / 2 : rect.bottom - 50
       const background = grey ? doc.elementFromPoint(clientX, clientY)! : slide
@@ -94,11 +97,16 @@ export async function checkSlideEditing(host?: DOMEditor) {
       assert(rect.top > 5, "box-selection fixture lacks a grey margin")
       const origin = doc.elementFromPoint(start.clientX, start.clientY)!
       assert(origin && origin !== slide && !slide.contains(origin), "box selection did not start in the grey margin")
+      assert(cursor(origin) === "default", "grey margin did not show the default cursor")
       origin.dispatchEvent(new view.PointerEvent("pointerdown", {bubbles: true, cancelable: true, pointerId: 4, button: 0, buttons: 1, ...start}))
       doc.body.dispatchEvent(new view.PointerEvent("pointermove", {bubbles: true, cancelable: true, pointerId: 4, button: 0, buttons: 1, ...end}))
+      assert([doc.body, origin, slide, paragraphs[0]].every(element => cursor(element) === "crosshair"),
+        "box selection did not keep its cursor over the slide and text boxes")
       assert(editor.appendix.querySelectorAll('[part~="box-selection-preview"]').length === 2, "grey-to-slide drag did not preview the enclosed items")
       doc.body.dispatchEvent(new view.PointerEvent("pointerup", {bubbles: true, cancelable: true, pointerId: 4, button: 0, ...end}))
       await settle()
+      assert(cursor(origin) === "default" && cursor(slide) === "default" && cursor(paragraphs[0]) === "auto",
+        "box selection cursor survived release")
       assert(Array.from(paragraphs).every(paragraph => hasPresentationState(paragraph, "element-selected"))
         && presentationStateElements(doc, "element-selected").length === 2, "grey-to-slide drag did not select exactly the enclosed items")
       assert(!hasPresentationState(slide, "element-selected"), "marquee selected the slide itself")

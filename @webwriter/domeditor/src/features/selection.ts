@@ -1354,6 +1354,7 @@ export class SelectionFeature extends EditorFeature {
     const pointerId = boxDrag?.pointerId ?? this.#drag?.pointerId
     const target = boxDrag ? document.body : this.#drag?.target
     if(boxDrag && boxDrag.frame !== null) cancelAnimationFrame(boxDrag.frame)
+    if(boxDrag) clearPresentationState(document.body, "box-selecting")
     boxDrag?.overlay.remove()
     if(boxDrag?.previews.size) {
       boxDrag.previews.forEach(overlay => { this.#atomicAnchors.release(overlay); overlay.remove() })
@@ -1659,6 +1660,7 @@ export class SelectionFeature extends EditorFeature {
     overlay.showPopover?.()
     this.#boxDrag = {root, start, pointer, frame: null, pointerMoved: false, viewportChanged: false,
       pointerId: event.pointerId, pointerType: event.pointerType, overlay, elements: [], previews: new Map()}
+    setPresentationState(document.body, "box-selecting")
     this.isInDragSelection = true
     this.editor.features.media.refreshPlaceholder()
     this.editor.postSelectionPath()
