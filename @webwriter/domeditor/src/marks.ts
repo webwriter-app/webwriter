@@ -447,6 +447,12 @@ export function normalizeEditingContent(root: Element) {
   let current: ChildNode | null = root.firstChild
   while(current) {
     const next: ChildNode | null = current.nextSibling
+    // Range deletion can leave an empty separator between adjacent marks.
+    // Remove it before testing the surviving siblings for equivalence.
+    if(next instanceof Text && !next.length) {
+      next.remove()
+      continue
+    }
     if(current instanceof Text) {
       if(next instanceof Text) {
         current.appendData(next.data)

@@ -5259,6 +5259,36 @@ await check("empty caption numbering is visible as a grey editing placeholder", 
 await check("cut paragraphs retain a visible native caret position", () => checkParagraphCut(nativeRootEditor))
 await check("list markers survive native cut and paste", () => checkListClipboard(nativeRootEditor))
 
+await check("deleting an inline mark separator merges equivalent marks immediately", () => {
+  const paragraph = document.createElement("p")
+  const selection = document.getSelection()!
+  const history = nativeRootEditor.doc
+  const original = "<code>aaa</code> <code>bbb</code>"
+  const merged = "<code>aaabbb</code>"
+  document.body.append(paragraph)
+  try {
+    for(const key of ["Backspace", "Delete"]) {
+      paragraph.innerHTML = original
+      const first = paragraph.firstElementChild!, last = paragraph.lastElementChild!
+      selection.collapse((key === "Backspace" ? last : first).firstChild!, key === "Backspace" ? 0 : 3)
+      history.syncFromDOM()
+      history.stopCapturing()
+      paragraph.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}))
+      assert(paragraph.innerHTML === merged && paragraph.firstElementChild === first,
+        `${key}: equivalent wrappers remained after deleting the separator`)
+      assert(selection.anchorNode === first.firstChild && selection.anchorOffset === 3 && selection.isCollapsed,
+        `${key}: the caret moved away from the join`)
+      history.syncFromDOM()
+      history.undo()
+      assert(paragraph.innerHTML === original, `${key}: undo did not restore the separator and both wrappers`)
+      history.redo()
+      assert(paragraph.innerHTML === merged, `${key}: redo did not merge both wrappers`)
+      history.stopCapturing()
+    }
+  }
+  finally { paragraph.remove() }
+})
+
 await check("paragraph boundary deletion reverses Enter in Document and Board", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width:900px;height:600px"

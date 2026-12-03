@@ -382,6 +382,29 @@ describe("MarkFeature DOM state", () => {
     expect(paragraph.querySelectorAll(":scope > .ww-popup")).toHaveLength(2)
     expect(Array.from(paragraph.querySelectorAll("button"), button => button.getAttribute("popovertarget"))).toEqual(["a", "b"])
   })
+
+  it.each([
+    ["<code>aaa</code> x<code>bbb</code>", 2, "<code>aaabbb</code>"],
+    ["<code>aaa</code> x<code>bbb</code>", 1, "<code>aaa</code> <code>bbb</code>"],
+    ['<code data-language="js">aaa</code>x<code data-language="css">bbb</code>', 1,
+      '<code data-language="js">aaa</code><code data-language="css">bbb</code>'],
+    ["<code>aaa</code>x<!-- keep --><code>bbb</code>", 1, "<code>aaa</code><!-- keep --><code>bbb</code>"],
+  ])("normalizes marks after deleting text from %s", (html, length, expected) => {
+    const paragraph = setContent(`<p>${html}</p>`)
+    const first = paragraph.firstElementChild!
+    const separator = first.nextSibling as Text
+    const range = document.createRange()
+    range.setStart(separator, separator.length - length)
+    range.setEnd(separator, separator.length)
+    range.deleteContents()
+
+    normalizeEditingContent(paragraph)
+
+    expect(paragraph.innerHTML).toBe(expected)
+    expect(paragraph.firstElementChild).toBe(first)
+    expect(separator.isConnected).toBe(separator.length > 0)
+  })
+
   it("ignores selection presentation mutations while refreshing authored formatting", async () => {
     const paragraph = setContent("<p>Text</p>")
     selectText(paragraph.firstChild as Text)
