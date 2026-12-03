@@ -5,7 +5,7 @@ import {getDocumentRoot, isDocumentRoot} from "../document-template"
 import {SVG_NAMESPACE, standaloneGraphicShape} from "../graphic"
 import {boardLayoutRole, documentLayoutMode, isSlide, slideLayoutRole} from "../document-layout"
 import {alignmentFromStyles, floatSideFromStyles, type FloatSide} from "../element-styles"
-import {isWebsiteType, mediaCropInsets} from "../media"
+import {isEmptyMedia, isWebsiteType, mediaContainerForNode, mediaCropInsets} from "../media"
 import {captionIconSource} from "../caption-icon"
 import {mathRoot} from "../math"
 import {captionedFigureContent} from "../figure-layout.js"
@@ -541,6 +541,17 @@ export class TransformationFeature extends EditorFeature {
   #isFreeformItem(target: Element) {
     return this.editor.features.canvas.active && target.parentElement === document.body
       || this.editor.features.slides.active && isSlide(target.parentElement)
+  }
+
+  #freeformImageTarget(origin: EventTarget | undefined) {
+    if(!(origin instanceof HTMLImageElement)) return null
+    const root = this.editor.features.canvas.editingRoot
+    if(!root) return null
+    const media = mediaContainerForNode(origin)
+    if(!media || isEmptyMedia(media)) return null
+    const target = this.#resizeTarget(media)
+    return target.parentElement === root && this.#canTransform(target)
+      && this.editor.features.media.transformMediaFor(target) === origin ? target : null
   }
 
   #isGroupItem(element: Element) {
@@ -1552,11 +1563,12 @@ export class TransformationFeature extends EditorFeature {
     }
   }
 
-  #begin(event: MouseEvent, mode: Mode, handle: HTMLElement) {
-    const target = this.target
-    if(!(this.#group.length ? this.#group : target ? [target] : []).every(element => this.editor.allows(mode === "move" ? "move" : "style", element))) return false
+  #begin(event: MouseEvent, mode: Mode, handle: HTMLElement, singleTarget?: TransformElement) {
+    const target = singleTarget ?? this.target
+    const group = !singleTarget && this.#group.length
+    if(!(group ? this.#group : target ? [target] : []).every(element => this.editor.allows(mode === "move" ? "move" : "style", element))) return false
     if(!target || this.#gesture || this.editor.isEditingLocked || event.button !== 0 || mode === "scale" && handle.hidden) return false
-    if(this.#group.length) return this.#beginGroup(event, mode, handle)
+    if(group) return this.#beginGroup(event, mode, handle)
     if(mode === "crop" && !cropDirections.some(direction => direction === handle.dataset.cropDirection)) return false
     if(mode === "rotate" && (!this.#isFreeformItem(target) || getComputedStyle(target).position !== "absolute" || isCanvasStartingView(target))) return false
     const matrix = this.#matrix(target)
@@ -2407,8 +2419,14 @@ export class TransformationFeature extends EditorFeature {
       && $.selectedElement === target && !this.editor.features.selection.captureSelectedElement
     if(valid) {
       const clicked = gesture.group?.clickedMember
+      const clickedImage = !cancel && !gesture.moved && this.#freeformImageTarget(gesture.handle) === target
+        ? mediaContainerForNode(gesture.handle) : null
       if(!cancel && !gesture.moved && clicked) {
         this.editor.features.selection.withoutSelectionScroll(() => this.editor.features.selection.selectElement(clicked))
+        this.editor.postSelectionPath()
+      }
+      else if(clickedImage) {
+        this.editor.features.selection.captureElement(clickedImage)
         this.editor.postSelectionPath()
       }
       else if(settling && gesture.mode === "scale" && boardLayoutRole(target)) {
@@ -2582,9 +2600,20 @@ export class TransformationFeature extends EditorFeature {
       this.#groupPress = null
       if(!(origin instanceof Node) || !getDocumentRoot().contains(origin) || isWidgetShadowInteraction(event, this.editor.schema)) return
       if(this.handleGroupedPointer(event, origin)) return
-      if(!this.#group.length || event.defaultPrevented || event.button !== 0 || event.detail >= 2
-        || modifierKeyDown(event) || event.shiftKey || !this.#group.some(element => element.contains(origin))) return
-      if(this.#begin(event, "move", this.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-right")!)) event.stopImmediatePropagation()
+      if(event.defaultPrevented || event.button !== 0 || event.detail >= 2 || modifierKeyDown(event) || event.shiftKey) return
+      if(this.#group.some(element => element.contains(origin))) {
+        if(this.#begin(event, "move", this.overlay.querySelector<HTMLElement>("#◆transform-overlay-scale-right")!)) event.stopImmediatePropagation()
+        return
+      }
+      if(event.pointerType === "touch" || !(origin instanceof HTMLImageElement)) return
+      const target = this.#freeformImageTarget(origin)
+      if(target && this.editor.features.selection.withoutSelectionScroll(() => this.#begin(event, "move", origin, target))) {
+        event.stopImmediatePropagation()
+      }
+    },
+    dragstart: event => {
+      // Native image data would be imported as a new item on drop.
+      if(this.#freeformImageTarget(event.composedPath()[0])) event.preventDefault()
     },
     mousedown: event => {
       if(this.#groupPress && event.composedPath().includes(this.#groupPress)) event.preventDefault()

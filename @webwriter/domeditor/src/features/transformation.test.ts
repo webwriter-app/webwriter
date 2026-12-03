@@ -1993,6 +1993,52 @@ describe("selection-owned transformation", () => {
   })
 
   describe.each(["canvas", "slides"] as const)("selections inside %s items", mode => {
+    it.each([
+      '<img src="photo.png" draggable="true">',
+      '<picture><source srcset="photo.webp"><img src="photo.png"></picture>',
+      '<figure><figcaption>Keep caption</figcaption><!--keep--><picture><img src="photo.png"></picture></figure>',
+    ])("moves the original image item from its interior (%s)", markup => {
+      document.body.innerHTML = markup
+      const target = document.body.firstElementChild as HTMLElement
+      const image = document.querySelector("img")!
+      expect(editor.setDocumentLayout(mode, "document")).toBe(true)
+      if(mode === "slides") editor.features.slides.actions.navigateSlides({type: "navigateSlides", operation: "actual-size"})
+      Object.assign(target.style, {position: "absolute", left: "0px", top: "0px", width: "100px", height: "50px"})
+      mockRect(target)
+      const parent = target.parentElement!, children = Array.from(target.childNodes)
+      const draggable = image.getAttribute("draggable")
+      const start = pointer("pointerdown", {cancelable: true, pointerId: 3, clientX: 150, clientY: 125})
+      image.dispatchEvent(start)
+      expect(start.defaultPrevented).toBe(true)
+      const nativeDrag = new DragEvent("dragstart", {bubbles: true, composed: true, cancelable: true})
+      image.dispatchEvent(nativeDrag)
+      expect(nativeDrag.defaultPrevented).toBe(true)
+      movePointer(pointer("pointermove", {pointerId: 3, buttons: 1, altKey: true, clientX: 170, clientY: 155}))
+      document.dispatchEvent(pointer("pointerup", {pointerId: 3}))
+      expect(target.parentElement).toBe(parent)
+      expect(target.style.left).toBe("20px")
+      expect(target.style.top).toBe("30px")
+      expect(Array.from(target.childNodes)).toEqual(children)
+      expect(Array.from(document.querySelectorAll("img"))).toEqual([image])
+      expect(image.getAttribute("draggable")).toBe(draggable)
+      expect($.selectedElement).toBe(target)
+      expect(hasPresentationState(document.body, "transform-moving")).toBe(false)
+    })
+
+    it("keeps a press without movement available for media editing", () => {
+      document.body.innerHTML = '<picture><img src="photo.png"></picture>'
+      expect(editor.setDocumentLayout(mode, "document")).toBe(true)
+      const image = document.querySelector("img")!
+      const picture = image.parentElement!
+      mockRect(picture)
+      const before = picture.style.cssText
+      image.dispatchEvent(pointer("pointerdown", {cancelable: true, pointerId: 3, clientX: 150, clientY: 125}))
+      image.dispatchEvent(pointer("pointerup", {pointerId: 3, clientX: 150, clientY: 125}))
+      image.dispatchEvent(new MouseEvent("click", {bubbles: true, composed: true, button: 0}))
+      expect(editor.features.selection.captureSelectedElement).toBe(picture)
+      expect(picture.style.cssText).toBe(before)
+    })
+
     it.each(["p", "demo-widget", "svg"])("exposes Delete for a %s item and supports undo/redo", async tag => {
       const target = tag === "svg" ? append(document.createElementNS("http://www.w3.org/2000/svg", "svg")) : targetElement(tag)
       target.innerHTML = tag === "svg" ? '<g><circle r="5"/></g><!--keep-->' : 'before<!--keep--><unfamiliar-node>keep</unfamiliar-node>'
