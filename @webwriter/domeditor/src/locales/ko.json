@@ -574,5 +574,7 @@
   "Empty set": "빈 세트",
   "Greek letter Mu": "그리스 문자 Μ",
   "Hyperbolic cotangent": "쌍극성 cotangent",
-  "Real numbers": "실제 숫자"
+  "Real numbers": "실제 숫자",
+  "Duplicate slide {number}": "슬라이드 {number} 복제",
+  "Slide moved to position {number}": "슬라이드를 {number}번 위치로 이동했습니다"
 }

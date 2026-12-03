@@ -574,5 +574,7 @@
   "Empty set": "Eidel Meng",
   "Greek letter Mu": "Griichesche Buschtaf Μ",
   "Hyperbolic cotangent": "Hyperbolesche Kotangens",
-  "Real numbers": "Reell Zuelen"
+  "Real numbers": "Reell Zuelen",
+  "Duplicate slide {number}": "Folie {number} duplizéieren",
+  "Slide moved to position {number}": "Folie op Positioun {number} geréckelt"
 }

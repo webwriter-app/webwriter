@@ -574,5 +574,7 @@
   "Empty set": "Pusty zestaw",
   "Greek letter Mu": "Grecka litera Μ",
   "Hyperbolic cotangent": "Substancja krzepka",
-  "Real numbers": "Prawdziwe liczby"
+  "Real numbers": "Prawdziwe liczby",
+  "Duplicate slide {number}": "Duplikuj slajd {number}",
+  "Slide moved to position {number}": "Slajd przeniesiono na pozycję {number}"
 }

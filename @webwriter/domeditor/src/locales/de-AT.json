@@ -240,5 +240,7 @@
   "You may copy and share this document{commercial}. {editing}": "Dieses Dokument darf{commercial} kopiert und geteilt werden. {editing}",
   "You may copy, edit and share this document, including commercially, without requesting permission. Credit is appreciated.": "Dieses Dokument darf ohne zusätzliche Erlaubnis kopiert, bearbeitet und geteilt werden, auch kommerziell. Eine Namensnennung ist willkommen.",
   "You may edit it privately, but cannot distribute modified versions.": "Bearbeitungen zum privaten Gebrauch sind erlaubt. Geänderte Fassungen dürfen nicht verbreitet werden.",
-  "Ask AI": "KI fragen"
+  "Ask AI": "KI fragen",
+  "Duplicate slide {number}": "Folie {number} duplizieren",
+  "Slide moved to position {number}": "Folie an Position {number} verschoben"
 }

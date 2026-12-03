@@ -574,5 +574,7 @@
   "Empty set": "مجموعة فارغة",
   "Greek letter Mu": "الحرف اليوناني Μ",
   "Hyperbolic cotangent": "تضخم مفرط",
-  "Real numbers": "أرقام حقيقية"
+  "Real numbers": "أرقام حقيقية",
+  "Duplicate slide {number}": "تكرار الشريحة {number}",
+  "Slide moved to position {number}": "تم نقل الشريحة إلى الموضع {number}"
 }

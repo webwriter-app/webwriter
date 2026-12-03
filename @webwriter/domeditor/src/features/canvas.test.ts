@@ -455,8 +455,8 @@ describe("canvas document layout", () => {
     expect(getComputedStyle(document.body).backgroundImage).toContain("radial-gradient")
     expect(getComputedStyle(document.body).backgroundSize).toBe("20px 20px")
     expect(getComputedStyle(document.body).backgroundRepeat).toBe("repeat")
-    expect(editor.toHTML()).toContain("radial-gradient")
-
+    const saved = new DOMParser().parseFromString(editor.toHTML(), "text/html")
+    expect(saved.head.querySelector('link[data-webwriter-layout-stylesheet="canvas"]')?.getAttribute("href")).toContain("/dist/canvas.css")
   })
 
   it("keeps the canvas grid over a themed background in the editor and exported layout", () => {
@@ -470,8 +470,9 @@ describe("canvas document layout", () => {
       expect(getComputedStyle(document.body).isolation).toBe("isolate")
       editor.features.canvas.disable()
       expect(getComputedStyle(document.body).backgroundImage).toContain("radial-gradient")
-      expect(editor.toHTML()).toContain("radial-gradient")
-      expect(document.body.style.backgroundColor).toBe("#f8faf4")
+      const saved = new DOMParser().parseFromString(editor.toHTML(), "text/html")
+      expect(saved.head.querySelector('link[data-webwriter-layout-stylesheet="canvas"]')?.getAttribute("href")).toContain("/dist/canvas.css")
+      expect(saved.body.style.backgroundColor).toBe("#f8faf4")
     }
     finally {
       if(originalRootStyle === null) document.documentElement.removeAttribute("style")

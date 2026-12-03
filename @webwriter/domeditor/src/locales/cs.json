@@ -574,5 +574,7 @@
   "Empty set": "Prázdná sada",
   "Greek letter Mu": "Řecké písmeno Μ",
   "Hyperbolic cotangent": "Hyperbolický kotangent",
-  "Real numbers": "Skutečná čísla"
+  "Real numbers": "Skutečná čísla",
+  "Duplicate slide {number}": "Duplikovat snímek {number}",
+  "Slide moved to position {number}": "Snímek přesunut na pozici {number}"
 }

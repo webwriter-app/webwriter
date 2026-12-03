@@ -574,5 +574,7 @@
   "Empty set": "Set kosong",
   "Greek letter Mu": "Huruf Yunani Μ",
   "Hyperbolic cotangent": "Kotangen hiperbola",
-  "Real numbers": "Nombor sebenar"
+  "Real numbers": "Nombor sebenar",
+  "Duplicate slide {number}": "Gandakan slaid {number}",
+  "Slide moved to position {number}": "Slaid dialihkan ke kedudukan {number}"
 }

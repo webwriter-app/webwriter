@@ -574,5 +574,7 @@
   "Empty set": "খালি সেট",
   "Greek letter Mu": "গ্রিক বর্ণ Μ",
   "Hyperbolic cotangent": "হাইপারবোলিক কোটেনজেন্ট",
-  "Real numbers": "বাস্তব সংখ্যা"
+  "Real numbers": "বাস্তব সংখ্যা",
+  "Duplicate slide {number}": "স্লাইড {number} নকল করুন",
+  "Slide moved to position {number}": "স্লাইডটি {number} নম্বর অবস্থানে সরানো হয়েছে"
 }

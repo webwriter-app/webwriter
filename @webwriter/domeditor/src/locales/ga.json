@@ -574,5 +574,7 @@
   "Empty set": "Tacar folamh",
   "Greek letter Mu": "Litir Ghréagach Μ",
   "Hyperbolic cotangent": "Comhthadhlaí hipearbóileach",
-  "Real numbers": "Réaduimhreacha"
+  "Real numbers": "Réaduimhreacha",
+  "Duplicate slide {number}": "Dúblaigh an sleamhnán {number}",
+  "Slide moved to position {number}": "Bogadh an sleamhnán go dtí suíomh {number}"
 }

@@ -574,5 +574,7 @@
   "Empty set": "Conjunt buit",
   "Greek letter Mu": "Lletra grega Μ",
   "Hyperbolic cotangent": "Hiperbòlica cotangent",
-  "Real numbers": "Nombres reals"
+  "Real numbers": "Nombres reals",
+  "Duplicate slide {number}": "Duplica la diapositiva {number}",
+  "Slide moved to position {number}": "La diapositiva s’ha mogut a la posició {number}"
 }

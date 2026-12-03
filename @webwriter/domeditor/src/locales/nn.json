@@ -574,5 +574,7 @@
   "Empty set": "Tom mengd",
   "Greek letter Mu": "Gresk bokstav Μ",
   "Hyperbolic cotangent": "Hyperbolsk kotangens",
-  "Real numbers": "Reelle tal"
+  "Real numbers": "Reelle tal",
+  "Duplicate slide {number}": "Dupliser lysbilete {number}",
+  "Slide moved to position {number}": "Lysbiletet er flytta til posisjon {number}"
 }

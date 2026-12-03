@@ -574,5 +574,7 @@
   "Empty set": "ఖాళీ సెట్",
   "Greek letter Mu": "గ్రీకు అక్షరం Μ",
   "Hyperbolic cotangent": "హైపర్బోలిక్ కాటాంజెంట్",
-  "Real numbers": "రియల్ సంఖ్యలు"
+  "Real numbers": "రియల్ సంఖ్యలు",
+  "Duplicate slide {number}": "స్లైడ్ {number} నకలు చేయండి",
+  "Slide moved to position {number}": "స్లైడ్ {number}వ స్థానానికి తరలించబడింది"
 }

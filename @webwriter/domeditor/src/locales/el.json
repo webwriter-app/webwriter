@@ -574,5 +574,7 @@
   "Empty set": "Άδειο σύνολο",
   "Greek letter Mu": "Ελληνικό γράμμα Μ",
   "Hyperbolic cotangent": "Υπερβολικό εξοχικό",
-  "Real numbers": "Πραγματικοί αριθμοί"
+  "Real numbers": "Πραγματικοί αριθμοί",
+  "Duplicate slide {number}": "Αντιγραφή διαφάνειας {number}",
+  "Slide moved to position {number}": "Η διαφάνεια μετακινήθηκε στη θέση {number}"
 }

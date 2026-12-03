@@ -574,5 +574,7 @@
   "Empty set": "Tomt sett",
   "Greek letter Mu": "Gresk bokstav Μ",
   "Hyperbolic cotangent": "Hyperbolsk kotangent",
-  "Real numbers": "Virkelige tall"
+  "Real numbers": "Virkelige tall",
+  "Duplicate slide {number}": "Dupliser lysbilde {number}",
+  "Slide moved to position {number}": "Lysbildet er flyttet til posisjon {number}"
 }

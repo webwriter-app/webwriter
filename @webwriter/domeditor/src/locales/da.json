@@ -574,5 +574,7 @@
   "Empty set": "Tomme sæt",
   "Greek letter Mu": "Græsk bogstav Μ",
   "Hyperbolic cotangent": "Hyperbolsk cotangent",
-  "Real numbers": "Rigtige tal"
+  "Real numbers": "Rigtige tal",
+  "Duplicate slide {number}": "Dupliker dias {number}",
+  "Slide moved to position {number}": "Dias flyttet til position {number}"
 }

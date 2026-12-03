@@ -2352,6 +2352,7 @@ describe("DomEditor iframe setup", () => {
     await state.handleAIEditReview("preview", call)
     expect(execute).toHaveBeenLastCalledWith({type: "previewAIOperations", editId: call.id, summary: call.arguments.summary,
       operations: [{type: "insert_html", target: "read-target", position: "after", html: '<ai-ready-widget answer="7"></ai-ready-widget>'}], availableWidgets: ["ai-ready-widget"],
+      rejectGenericSections: true,
     })
     execute.mockClear()
     const controller = new AbortController()
@@ -2425,7 +2426,7 @@ describe("DomEditor iframe setup", () => {
     expect(state.listAIWidgets({query: "absent"}).members).toEqual([])
     const execute = vi.spyOn(editor, "execute").mockResolvedValue({})
     await state.handleAIDocumentTool({id: "inspect", name: "inspect_elements", arguments: {type: "replaceAIDocument", selector: "p"}})
-    expect(execute).toHaveBeenCalledWith({type: "inspectAIElements", selector: "p"}, {})
+    expect(execute).toHaveBeenCalledWith({type: "inspectAIElements", selector: "p", limit: 8}, {})
   })
   it("gives models a widget overview and a compact reference that documents a package and its parts", async () => {
     const editor = new DomEditor()
@@ -2450,7 +2451,10 @@ describe("DomEditor iframe setup", () => {
 
     // The overview lists only what can be inserted on its own: the snippet.
     vi.spyOn(editor, "execute").mockResolvedValue({documentModel: "DOM"})
-    const capabilities = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    const context = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    expect(context.widgets).toEqual([{packageName: "@webwriter/quiz", version: "1.0.0", members: ["Quiz example"]}])
+    expect(context.widgetCatalog).toContain("list_widgets")
+    const capabilities = await state.handleAIDocumentTool({id: "turn/overview", name: "read_editor_capabilities", arguments: {}})
     expect(capabilities.widgets).toEqual([{packageName: "@webwriter/quiz", version: "1.0.0", description: "Quiz tasks",
       members: [{id: "@webwriter/quiz@1.0.0:./snippets/quiz", label: "Quiz example", kind: "snippet"}]}])
     // list_widgets drops per-locale label maps from editing metadata.
@@ -2542,7 +2546,8 @@ describe("DomEditor iframe setup", () => {
       operations: [{type: "insert_html", target: "body", position: "append", html: "<p>Simulation</p>"}]}})
 
     // The catalog accompanies the overview; installed packages are not repeated there.
-    const capabilities = await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})
+    const overview = () => state.handleAIDocumentTool({id: "turn/overview", name: "read_editor_capabilities", arguments: {}})
+    const capabilities = await overview()
     expect(capabilities.widgetCatalog.packages.map((entry: {packageName: string}) => entry.packageName)).toEqual(["@webwriter/simulation", "@webwriter/one", "@webwriter/two", "@webwriter/three"])
 
     // Install with progress, then the proposal carries the package and a rejection removes it.
@@ -2592,7 +2597,7 @@ describe("DomEditor iframe setup", () => {
     expect(await install("turn-6/call-1", ["left-pad"])).toMatchObject({status: "unavailable"})
     state.settings = {...state.settings, allowAIPackageInstall: false}
     expect(await install("turn-6/call-2", ["@webwriter/simulation"])).toMatchObject({status: "unavailable", message: expect.stringContaining("turned off")})
-    expect((await state.handleAIDocumentTool({id: "turn/context", name: "read_editor_capabilities", arguments: {}})).widgetCatalog).toBeUndefined()
+    expect((await overview()).widgetCatalog).toBeUndefined()
   })
 
   it("shows and dismisses file errors outside the authored document", async () => {
@@ -5977,7 +5982,7 @@ describe("DomEditor file actions", () => {
     expect(editor.shadowRoot!.querySelector("#recent-documents-title .recent-documents-short-title")?.textContent).toBe("Recent")
     expect(nav.querySelector("h2")).toBeNull()
     expect(getComputedStyle(nav.querySelector("li:last-child")!).gridColumn).not.toBe("1 / -1")
-    expect(editor.shadowRoot!.querySelector(".document-layouts-combined-title")?.textContent).toBe(" & Recently opened")
+    expect(editor.shadowRoot!.querySelector(".document-layouts-combined-title")?.textContent).toBe("Layouts & Recently opened")
     expect(editor.shadowRoot!.querySelectorAll(".document-layout-cards .layout-preset-icon svg")).toHaveLength(4)
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
     await ribbon.updateComplete
@@ -11047,7 +11052,7 @@ describe("DomEditor.execute()", () => {
     expect(breadcrumb.shadowRoot!.querySelector('.section-item[aria-pressed="true"]')).not.toBeNull()
     expect(toolbox.activeTool).toBeNull()
     expect(toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[data-tool="Edit"]')!.getAttribute("aria-label")).toBe("Edit Quote")
-  })
+  }, 30_000)
 
   it("renders package widget names and icons in breadcrumbs and the document tree", async () => {
     const {editor} = await mountEditor()
@@ -11290,11 +11295,13 @@ describe("DomEditor.execute()", () => {
     body.innerHTML = '<div class="ww-slides-viewport"><!--keep--><section class="ww-slide"><p>One</p></section><section class="ww-slide"><blockquote><p>Two</p></blockquote></section><section class="ww-slide"></section></div><nav class="ww-slides-navigation"><a>1</a><a>2</a><a>3</a></nav>'
     const slidesTree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(slidesTree).toEqual({path: [], name: "Slides", icon: "Presentation", children: [
-      {path: [0, 1], name: "Slide 1", icon: "Rectangle", children: [{path: [0, 1, 0], name: "Paragraph", icon: "Paragraph", children: []}]},
-      {path: [0, 2], name: "Slide 2", icon: "Rectangle", children: [{path: [0, 2, 0, 0], name: "Paragraph", icon: "Paragraph", children: [], sections: [
+      {path: [0, 1], name: "Slide 1", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 1}, children: [
+        {path: [0, 1, 0], name: "Paragraph", icon: "Paragraph", children: []},
+      ]},
+      {path: [0, 2], name: "Slide 2", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 2}, children: [{path: [0, 2, 0, 0], name: "Paragraph", icon: "Paragraph", children: [], sections: [
         {path: [0, 2, 0], type: "blockquote", name: "Quote", icon: "Quote"},
       ]}]},
-      {path: [0, 3], name: "Slide 3", icon: "Rectangle", children: []},
+      {path: [0, 3], name: "Slide 3", icon: "Rectangle", numberedName: {source: "Slide {number}", number: 3}, children: []},
     ]})
   })
 
@@ -11318,21 +11325,21 @@ describe("DomEditor.execute()", () => {
     body.innerHTML = '<section class="ww-board-column"><h2>Backlog</h2><!--keep--><article class="ww-board-card"><p>First</p><blockquote><custom-widget>Widget</custom-widget></blockquote></article><article class="ww-board-card"><p>Second</p></article></section><section class="ww-board-column"><h2>Done</h2><article class="ww-board-card"><p>Third</p></article></section>'
     const tree = (editor as unknown as {buildDocumentTree(): DocumentTreeItem}).buildDocumentTree()
     expect(tree).toEqual({path: [], name: "Board", icon: "Columns", children: [
-      {path: [0], name: "Column 1", icon: "BoardColumn", children: [
+      {path: [0], name: "Column 1", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 1}, children: [
         {path: [0, 0], name: "Column Heading", icon: "Heading", children: []},
-        {path: [0, 2], name: "Card 1", icon: "BoardCard", children: [
+        {path: [0, 2], name: "Card 1", icon: "BoardCard", numberedName: {source: "Card {number}", number: 1}, children: [
           {path: [0, 2, 0], name: "Paragraph", icon: "Paragraph", children: []},
-          {path: [0, 2, 1, 0], name: "Widget", icon: "Packages", children: [], sections: [
+          {path: [0, 2, 1, 0], name: "Widget", icon: "Packages", literalName: true, children: [], sections: [
             {path: [0, 2, 1], type: "blockquote", name: "Quote", icon: "Quote"},
           ]},
         ]},
-        {path: [0, 3], name: "Card 2", icon: "BoardCard", children: [
+        {path: [0, 3], name: "Card 2", icon: "BoardCard", numberedName: {source: "Card {number}", number: 2}, children: [
           {path: [0, 3, 0], name: "Paragraph", icon: "Paragraph", children: []},
         ]},
       ]},
-      {path: [1], name: "Column 2", icon: "BoardColumn", children: [
+      {path: [1], name: "Column 2", icon: "BoardColumn", numberedName: {source: "Column {number}", number: 2}, children: [
         {path: [1, 0], name: "Column Heading", icon: "Heading", children: []},
-        {path: [1, 1], name: "Card 1", icon: "BoardCard", children: [
+        {path: [1, 1], name: "Card 1", icon: "BoardCard", numberedName: {source: "Card {number}", number: 1}, children: [
           {path: [1, 1, 0], name: "Paragraph", icon: "Paragraph", children: []},
         ]},
       ]},

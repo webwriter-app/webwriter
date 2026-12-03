@@ -3,6 +3,7 @@ import {afterEach, expect, it, vi} from "vitest"
 vi.mock("./example-document", () => ({}))
 import {ExampleGallery} from "./example-gallery"
 import {exampleDocuments} from "../example-documents"
+import {t} from "../site-language"
 
 const initialURL = location.href
 afterEach(() => {document.body.replaceChildren(); history.replaceState(null, "", initialURL)})
@@ -30,7 +31,7 @@ it("lists every example, keeps a shareable example URL, and closes its learner v
   root.querySelector<HTMLAnchorElement>(`a[href="?example=${second.id}"]`)!.click()
   await vi.waitFor(() => expect(dialogRoot.querySelector("dialog")?.open).toBe(true))
   expect(dialogRoot.querySelector("example-document")?.getAttribute("example-id")).toBe(second.id)
-  expect(dialogRoot.querySelector("dialog")?.getAttribute("aria-label")).toBe(second.title)
+  expect(dialogRoot.querySelector("dialog")?.getAttribute("aria-label")).toBe(t(second.title))
   expect(new URL(location.href).searchParams.get("example")).toBe(second.id)
   dialogRoot.querySelector("example-document")!.dispatchEvent(new CustomEvent("close-example"))
   await gallery.updateComplete

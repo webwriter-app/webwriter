@@ -574,5 +574,7 @@
   "Empty set": "Bộ trống rỗng",
   "Greek letter Mu": "Chữ cái Hy Lạp Μ",
   "Hyperbolic cotangent": "Hyperbolic cotangent",
-  "Real numbers": "Số thực"
+  "Real numbers": "Số thực",
+  "Duplicate slide {number}": "Nhân bản trang chiếu {number}",
+  "Slide moved to position {number}": "Đã chuyển trang chiếu đến vị trí {number}"
 }

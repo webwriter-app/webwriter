@@ -11,7 +11,7 @@ import * as Y from "yjs"
 import {completeAIConversation} from "../ai-client"
 import {createAIProvider} from "../ai-provider"
 import type {AIChangeOperation} from "../ai-tools"
-import {boardStyles, canvasStyles, documentLayoutMode, slidesStyles} from "../document-layout"
+import {documentLayoutMode} from "../document-layout"
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -1847,10 +1847,10 @@ describe("AI document operations preserve authored layout DOM", () => {
     })
   })
   it.each([
-    {layout: "board", css: boardStyles, selector: "section.ww-board-column > article.ww-board-card", html: '<section class="ww-board-column"><h2>One</h2><article class="ww-board-card"><p>First</p></article></section><section class="ww-board-column"><h2>Two</h2><article class="ww-board-card"><p>Second</p></article></section>'},
-    {layout: "canvas", css: canvasStyles, selector: "body > p", html: '<p style="left:40px;top:40px;width:200px">First</p><p style="left:300px;top:40px;width:200px">Second</p>'},
-    {layout: "slides", css: slidesStyles, selector: ".ww-slides-viewport > .ww-slide", html: '<div class="ww-slides-viewport"><section class="ww-slide"><p style="left:40px;top:40px;width:200px">First</p></section><section class="ww-slide"><p style="left:40px;top:40px;width:200px">Second</p></section></div>'},
-  ] as const)("previews and exports a new native $layout atomically", async ({layout, css, selector, html}) => {
+    {layout: "board", selector: "section.ww-board-column > article.ww-board-card", html: '<section class="ww-board-column"><h2>One</h2><article class="ww-board-card"><p>First</p></article></section><section class="ww-board-column"><h2>Two</h2><article class="ww-board-card"><p>Second</p></article></section>'},
+    {layout: "canvas", selector: "body > p", html: '<p style="left:40px;top:40px;width:200px">First</p><p style="left:300px;top:40px;width:200px">Second</p>'},
+    {layout: "slides", selector: ".ww-slides-viewport > .ww-slide", html: '<div class="ww-slides-viewport"><section class="ww-slide"><p style="left:40px;top:40px;width:200px">First</p></section><section class="ww-slide"><p style="left:40px;top:40px;width:200px">Second</p></section></div>'},
+  ] as const)("previews and exports a new native $layout atomically", async ({layout, selector, html}) => {
     await withAIEditor("<p></p>", async editor => {
       document.body.classList.add("authored-class")
       const state = editor.features.state.actions
@@ -1873,7 +1873,7 @@ describe("AI document operations preserve authored layout DOM", () => {
       expect(documentLayoutMode(saved.body)).toBe(layout)
       expect(saved.body.classList.contains("authored-class")).toBe(true)
       expect(saved.querySelectorAll(selector)).toHaveLength(2)
-      expect(Array.from(saved.head.querySelectorAll("style"), style => style.textContent)).toContain(css)
+      expect(saved.head.querySelector(`link[data-webwriter-layout-stylesheet="${layout}"]`)?.getAttribute("href")).toContain(`/dist/${layout}.css`)
       expect(state.undoAIEdit({type: "undoAIEdit", editId: "keep"})).toMatchObject({status: "undone"})
       expect(documentLayoutMode()).toBe("document")
       expect(document.body.classList.contains("authored-class")).toBe(true)

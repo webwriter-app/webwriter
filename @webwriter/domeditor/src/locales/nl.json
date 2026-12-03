@@ -307,5 +307,7 @@
   "Empty set": "Lege set",
   "Greek letter Mu": "Griekse letter Μ",
   "Hyperbolic cotangent": "Hyperbolische cotangent",
-  "Real numbers": "Echte cijfers"
+  "Real numbers": "Echte cijfers",
+  "Duplicate slide {number}": "Dia {number} dupliceren",
+  "Slide moved to position {number}": "Dia verplaatst naar positie {number}"
 }

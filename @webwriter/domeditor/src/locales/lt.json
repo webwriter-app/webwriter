@@ -574,5 +574,7 @@
   "Empty set": "Tuščias rinkinys",
   "Greek letter Mu": "Graikų raidė Μ",
   "Hyperbolic cotangent": "Hiperbolinis kotengentas",
-  "Real numbers": "Realūs skaičiai"
+  "Real numbers": "Realūs skaičiai",
+  "Duplicate slide {number}": "Dubliuoti skaidrę {number}",
+  "Slide moved to position {number}": "Skaidrė perkelta į vietą {number}"
 }

@@ -574,5 +574,7 @@
   "Empty set": "Пустой набор",
   "Greek letter Mu": "Греческая буква Μ",
   "Hyperbolic cotangent": "Гиперболическое содействие",
-  "Real numbers": "Реальные цифры"
+  "Real numbers": "Реальные цифры",
+  "Duplicate slide {number}": "Дублировать слайд {number}",
+  "Slide moved to position {number}": "Слайд перемещён на позицию {number}"
 }

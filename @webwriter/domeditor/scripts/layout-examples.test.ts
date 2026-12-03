@@ -1,11 +1,9 @@
 // @vitest-environment node
 import {expect, it} from "vitest"
-import {documentLayoutModes} from "../src/document-template"
-import {siteLanguages} from "../src/site-language"
 import {syncLayoutExamples} from "./layout-examples.mjs"
 
-it("reproduces the checked-in standalone HTML for every layout and site language", async () => {
-  const expected = Object.keys(siteLanguages).flatMap(locale => documentLayoutModes.map(layout =>
-    `${locale === "en" ? "" : `${locale}/`}${layout}.html`))
+it("reproduces the checked-in standalone HTML for every layout recording", async () => {
+  const recordings = Object.keys(import.meta.glob("../src/assets/layouts/**/*.mp4"))
+  const expected = recordings.map(path => path.slice("../src/assets/layouts/".length).replace(/\.mp4$/, ".html"))
   expect((await syncLayoutExamples({check: true})).toSorted()).toEqual(expected.toSorted())
 })

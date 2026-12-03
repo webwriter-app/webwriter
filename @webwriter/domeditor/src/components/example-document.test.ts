@@ -57,7 +57,7 @@ it("uses an authenticated isolated learner frame and produces an editable standa
   expect(html).toContain("<webwriter-chemlab")
   expect(html).toContain("Can water ease heartburn?")
   expect(html).not.toContain("src/editor-entry")
-  expect(view.shadowRoot?.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("/editor/?example=heartburn&lang=en")
+  expect(view.shadowRoot?.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("/editor/?example=heartburn&lang=en-US")
   expect(view.shadowRoot?.textContent).toContain("Edit in WebWriter")
   expect(view.shadowRoot?.textContent).not.toMatch(/Reset example|Learner view/)
   expect(view.shadowRoot?.querySelector("a[download]")?.getAttribute("download")).toBe("heartburn.html")
@@ -106,7 +106,7 @@ it("rebuilds the isolated example and editable download in the selected language
   const source = post.mock.calls[0][0].html as string
   expect(source).toMatch(/<html lang="de(-DE)?"/)
   expect(new DOMParser().parseFromString(source, "text/html").title).toBe("Wasser – natürliches Mittel gegen Sodbrennen?")
-  expect(view.shadowRoot!.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("/editor/?example=heartburn&lang=de")
+  expect(view.shadowRoot!.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("/editor/?example=heartburn&lang=de-DE")
   expect(view.shadowRoot!.querySelector("h2")?.textContent).toBe("Wasser – natürliches Mittel gegen Sodbrennen?")
 })
 
@@ -131,7 +131,7 @@ it("keeps the authored layout and shared media in the learner view, download, an
   message(frame, url.origin, new URLSearchParams(url.hash.slice(1)).get("nonce")!)
   expect(post.mock.calls[0][0].html).toContain('class="ww-canvas"')
   const root = view.shadowRoot!
-  expect(root.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("/editor/?example=food-chains&lang=en")
+  expect(root.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("/editor/?example=food-chains&lang=en-US")
   expect(root.querySelector("a[download]")?.getAttribute("download")).toBe("food-chains.html")
   const blob = vi.mocked(URL.createObjectURL).mock.calls.at(-1)![0] as Blob
   const saved = new DOMParser().parseFromString(await blob.text(), "text/html")

@@ -574,5 +574,7 @@
   "Empty set": "खाली सेट",
   "Greek letter Mu": "यूनानी अक्षर Μ",
   "Hyperbolic cotangent": "हाइपरबोलिक कॉटेंगेंट",
-  "Real numbers": "वास्तविक संख्या"
+  "Real numbers": "वास्तविक संख्या",
+  "Duplicate slide {number}": "स्लाइड {number} की प्रतिलिपि बनाएँ",
+  "Slide moved to position {number}": "स्लाइड को स्थान {number} पर ले जाया गया"
 }

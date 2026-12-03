@@ -307,5 +307,7 @@
   "Empty set": "Set vacío",
   "Greek letter Mu": "Letra griega Μ",
   "Hyperbolic cotangent": "Cotangente hiperbólico",
-  "Real numbers": "Números reales"
+  "Real numbers": "Números reales",
+  "Duplicate slide {number}": "Duplicar diapositiva {number}",
+  "Slide moved to position {number}": "Diapositiva movida a la posición {number}"
 }

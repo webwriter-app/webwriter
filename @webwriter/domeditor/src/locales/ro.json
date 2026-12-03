@@ -574,5 +574,7 @@
   "Empty set": "Set gol",
   "Greek letter Mu": "Literă grecească Μ",
   "Hyperbolic cotangent": "Cotangent hiperbolic",
-  "Real numbers": "Numere reale"
+  "Real numbers": "Numere reale",
+  "Duplicate slide {number}": "Duplică diapozitivul {number}",
+  "Slide moved to position {number}": "Diapozitiv mutat pe poziția {number}"
 }

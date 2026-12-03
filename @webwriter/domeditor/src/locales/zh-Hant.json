@@ -574,5 +574,7 @@
   "Empty set": "空的集合",
   "Greek letter Mu": "希臘字母 Μ",
   "Hyperbolic cotangent": "超代謝性成分",
-  "Real numbers": "真實數字"
+  "Real numbers": "真實數字",
+  "Duplicate slide {number}": "複製第 {number} 張投影片",
+  "Slide moved to position {number}": "投影片已移至第 {number} 個位置"
 }

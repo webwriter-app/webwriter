@@ -574,5 +574,7 @@
   "Empty set": "Tukšs komplekts",
   "Greek letter Mu": "Grieķu burts Μ",
   "Hyperbolic cotangent": "Hiperboliskā kotanžence",
-  "Real numbers": "Reāli skaitļi"
+  "Real numbers": "Reāli skaitļi",
+  "Duplicate slide {number}": "Dublēt slaidu {number}",
+  "Slide moved to position {number}": "Slaids pārvietots uz pozīciju {number}"
 }

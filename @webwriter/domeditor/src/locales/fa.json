@@ -574,5 +574,7 @@
   "Empty set": "مجموعه خالی",
   "Greek letter Mu": "حرف یونانی Μ",
   "Hyperbolic cotangent": "کوتانتانیکپرویک",
-  "Real numbers": "اعداد حقیقی"
+  "Real numbers": "اعداد حقیقی",
+  "Duplicate slide {number}": "تکثیر اسلاید {number}",
+  "Slide moved to position {number}": "اسلاید به موقعیت {number} منتقل شد"
 }

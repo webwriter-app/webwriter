@@ -574,5 +574,7 @@
   "Empty set": "Boş set",
   "Greek letter Mu": "Yunan harfi Μ",
   "Hyperbolic cotangent": "Hiperbolik kontenjan",
-  "Real numbers": "Gerçek rakamlar"
+  "Real numbers": "Gerçek rakamlar",
+  "Duplicate slide {number}": "Slaytı çoğalt: {number}",
+  "Slide moved to position {number}": "Slayt {number}. konuma taşındı"
 }

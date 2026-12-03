@@ -198,7 +198,7 @@ describe("custom endpoint models", () => {
     settings.open = true
     document.body.append(settings)
     await settings.updateComplete
-    ;[...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")].find(button => button.textContent?.trim() === "Custom")!.click()
+    ;[...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")].find(button => button.textContent?.trim() === "Custom provider")!.click()
     await settings.updateComplete
     const root = settings.shadowRoot!
     expect(root.querySelector(".model-empty")!.textContent).toContain("add model IDs")

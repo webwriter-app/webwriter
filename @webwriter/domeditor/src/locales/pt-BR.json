@@ -311,5 +311,7 @@
   "Empty set": "Conjunto vazio",
   "Greek letter Mu": "Letra grega Μ",
   "Hyperbolic cotangent": "Cotangente hiperbólico",
-  "Real numbers": "Números reais"
+  "Real numbers": "Números reais",
+  "Duplicate slide {number}": "Duplicar slide {number}",
+  "Slide moved to position {number}": "Slide movido para a posição {number}"
 }

@@ -574,5 +574,7 @@
   "Empty set": "Üres készlet",
   "Greek letter Mu": "Görög betű Μ",
   "Hyperbolic cotangent": "Hiperbolikus kotangens",
-  "Real numbers": "Valódi számok"
+  "Real numbers": "Valódi számok",
+  "Duplicate slide {number}": "{number}. dia duplikálása",
+  "Slide moved to position {number}": "Dia áthelyezve a(z) {number}. pozícióra"
 }

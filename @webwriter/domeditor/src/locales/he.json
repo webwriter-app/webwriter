@@ -574,5 +574,7 @@
   "Empty set": "סט ריק",
   "Greek letter Mu": "האות היוונית Μ",
   "Hyperbolic cotangent": "קוטנטנגנט היפרבולי",
-  "Real numbers": "מספרים אמיתיים"
+  "Real numbers": "מספרים אמיתיים",
+  "Duplicate slide {number}": "שכפול שקופית {number}",
+  "Slide moved to position {number}": "השקופית הועברה למיקום {number}"
 }

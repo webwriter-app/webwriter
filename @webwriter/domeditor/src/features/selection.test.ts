@@ -5415,7 +5415,7 @@ describe("document listeners", () => {
           slides: "A custom document template owns this document's layout.",
           board: "A custom document template owns this document's layout.",
         }},
-        path: [{path: [0], name: "Widget", icon: "Packages", fillViewport: true}],
+        path: [{path: [0], name: "Widget", literalName: true, icon: "Packages", fillViewport: true}],
         nodeSelected: true,
         element: {
           path: [0],

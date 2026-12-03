@@ -574,5 +574,7 @@
   "Empty set": "Tomma uppsättningar",
   "Greek letter Mu": "Grekisk bokstav Μ",
   "Hyperbolic cotangent": "Hyperbolisk cotangent",
-  "Real numbers": "Verkliga siffror"
+  "Real numbers": "Verkliga siffror",
+  "Duplicate slide {number}": "Duplicera bild {number}",
+  "Slide moved to position {number}": "Bilden flyttades till position {number}"
 }
