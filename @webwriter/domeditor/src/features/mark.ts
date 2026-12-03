@@ -10,6 +10,7 @@ import {
   isMarkElement,
   isMarkAttributeName,
   isStyleMarkName,
+  isStyleMarkSpan,
   isWidgetMarkName,
   markAttributeNames,
   markAttributeOptionsFor,
@@ -2319,7 +2320,7 @@ export class MarkFeature extends EditorFeature {
     const liftUnderline = property === "color" && !!normalizedValue
     while(true) {
       let target = boundary.parentElement
-      while(target && target !== context.block && !this.isStyleMarkSpan(target)
+      while(target && target !== context.block && !isStyleMarkSpan(target)
         && !(liftUnderline && target instanceof HTMLElement && target.localName === "u" && !target.style.color)) {
         target = target.parentElement
       }
@@ -2803,7 +2804,7 @@ export class MarkFeature extends EditorFeature {
   private applyStyleToBoundary(boundary: Element, property: StyleMarkName, value: string) {
     let wrapper: HTMLSpanElement | null = null
     for(const node of Array.from(boundary.childNodes)) {
-      if(node instanceof HTMLElement && this.isStyleMarkSpan(node)) {
+      if(node instanceof HTMLElement && isStyleMarkSpan(node)) {
         node.style.setProperty(property, value)
         wrapper = null
         continue
@@ -2892,24 +2893,11 @@ export class MarkFeature extends EditorFeature {
     }).sort(([a], [b]) => a.localeCompare(b))
   }
 
-  private isStyleMarkSpan(element: Element) {
-    return element instanceof HTMLElement
-      && element.localName === "span"
-      && element.hasAttribute("style")
-      && element.style.length > 0
-      && Array.from({length: element.style.length}, (_, index) => element.style.item(index))
-        .every(isStyleMarkName)
-      && Array.from(element.attributes).every(attribute => attribute.name === "style" || (
-        attribute.name === "class"
-        && attribute.value.split(/\s+/).every(name => !name || name.startsWith("◆"))
-      ))
-  }
-
   /** Style-only spans belong to the dedicated style controls, not the semantic Span group. */
   private semanticMarkName(element: Element) {
     if(popupElementRole(element)) return null
     const mark = canonicalMarkName(element.localName)
-    return mark === "span" && this.isStyleMarkSpan(element) ? null : mark
+    return mark === "span" && isStyleMarkSpan(element) ? null : mark
   }
 
   private elementIsGroupMember(element: Element, members: readonly MarkName[]) {
@@ -3118,7 +3106,7 @@ export class MarkFeature extends EditorFeature {
     let element = node instanceof Element? node: node.parentElement
     while(element && element !== block.parentElement) {
       if(element === block && !includeBlock) break
-      if(this.isStyleMarkSpan(element)) {
+      if(isStyleMarkSpan(element)) {
         for(const property of styleMarkNames) {
           if(styles[property] !== undefined) continue
           const value = (element as HTMLElement).style.getPropertyValue(property).trim()
@@ -3282,7 +3270,7 @@ export class MarkFeature extends EditorFeature {
   private styleSpatialRun(run: SpatialMarkRun, property: StyleMarkName, value: string) {
     if(value && !this.spatialMarkAllowed(run, "span")) return false
     if(run.text.every(node => (this.stylesAt(node, run.container, false)[property] ?? "") === value)) return false
-    const spans = this.spatialRunElements(run).filter((element): element is HTMLElement => this.isStyleMarkSpan(element))
+    const spans = this.spatialRunElements(run).filter((element): element is HTMLElement => isStyleMarkSpan(element))
     const wrapper = document.createElement("span")
     if(value) {
       wrapper.style.setProperty(property, value)

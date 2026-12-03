@@ -409,6 +409,20 @@ export function isMarkElement(node: unknown) {
     && canonicalMarkName(element.localName) !== null
 }
 
+/** A span carrying only the declarations managed by the inline style controls. */
+export function isStyleMarkSpan(element: Element) {
+  return element instanceof HTMLElement
+    && element.localName === "span"
+    && element.hasAttribute("style")
+    && element.style.length > 0
+    && Array.from({length: element.style.length}, (_, index) => element.style.item(index))
+      .every(isStyleMarkName)
+    && Array.from(element.attributes).every(attribute => attribute.name === "style" || (
+      attribute.name === "class"
+      && attribute.value.split(/\s+/).every(name => !name || name.startsWith("◆"))
+    ))
+}
+
 function normalizedMarkAttributes(element: Element) {
   return Array.from(element.attributes).flatMap(attribute => {
     if(attribute.name !== "class") return [[attribute.name, attribute.value] as const]

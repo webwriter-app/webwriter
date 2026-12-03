@@ -273,6 +273,37 @@ await check("virtual text keys preserve rendered spaces and delete complete grap
 
 await check("converted list items support repeated Backspace without clicking", checkListDeletion)
 await check("Command deletion stops at visual and hard line boundaries", checkLineDeletion)
+await check("deleting large text restores the default line height", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:700px;height:500px"
+  frame.srcdoc = '<!doctype html><head><style>body{font:16px/1.5 sans-serif}p{margin:0}</style></head>'
+    + '<body><p></p><p>Default size</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  document.body.append(frame)
+  try {
+    const view = frame.contentWindow as Window & typeof globalThis
+    for(let attempt = 0; !view.editor && !view.editorError && attempt < 400; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert(view.editor, `font size fixture did not initialize: ${view.editorError}`)
+    const editor = view.editor!, doc = frame.contentDocument!, selection = doc.getSelection()!
+    const [paragraph, reference] = doc.querySelectorAll("p")
+    doc.body.focus()
+    selection.collapse(paragraph, 0)
+    assert(editor.features.mark.setStyleMark("font-size", "48px"), "could not set the caret font size")
+    const beforeinput = new view.InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data: "test"})
+    assert(!paragraph.dispatchEvent(beforeinput) && paragraph.textContent === "test", "could not type at the larger size")
+    const normalHeight = reference.getBoundingClientRect().height
+    assert(paragraph.getBoundingClientRect().height > normalHeight, "large text did not enlarge the line")
+    for(let i = 0; i < 4; i++) {
+      const event = new view.KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true})
+      assert(!paragraph.dispatchEvent(event), "editor did not handle Backspace")
+    }
+    assert(!paragraph.textContent, "Backspace did not empty the paragraph")
+    const deletedHTML = paragraph.innerHTML
+    assert(doc.execCommand("insertText", false, "test"), "typing after deletion failed")
+    assert(paragraph.textContent === "test" && paragraph.getBoundingClientRect().height === normalHeight,
+      `new text did not return to the default line height: ${deletedHTML} → ${paragraph.innerHTML}`)
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
 await check("interrupted live sessions recover committed data locally", checkLiveSessionRecovery)
 await check("document recovery checkpoints cache inline media", checkDocumentRecovery)
 await check("heading clipboard preserves gap headings and joins existing text", checkHeadingClipboard)

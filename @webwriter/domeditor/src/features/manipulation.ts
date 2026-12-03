@@ -16,7 +16,7 @@ import {SVG_NAMESPACE, graphicShapeDragType, readGraphicShapeDrag, isGraphicShap
 import {boardLayoutRole, documentLayoutMode, isBoardCard, isDocumentFlowChild, isSlide, layoutContainerOf, preservesLayoutClasses, slideLayoutRole} from "../document-layout"
 import { DocumentListenerMap, EditorFeature } from "."
 import { $, caretRect, fixedClientX, renderedClientRect, widgetHostForShadowInteraction, authoredClassValue, figureSelectionTarget, isCaretAtBoundary, isAppendixInteraction, isWidgetShadowInteraction, isFormControlInteraction, isAtomicEditingElement, atomicEditingContainer, isOutOfFlow, flowSibling, clearEditorMarkerClasses, pathFromNode, nodeAtPath, cloneRangeContents, cloneRangeIn, cloneWithoutEditorMarkers, captureRangeIdentity, getInertDocument, focusedWidgetHost, modifierKeyDown, getContainer, getIndexBefore, getSelectionAnchorBlock, getSelectionFocusBlock, getSidesOfPoint, isContentfulWidget, isElement, isOnApple, textOffsetIn, textPointAtOffset } from "../utility"
-import {areEquivalentMarkElements, isMarkElement} from "../marks"
+import {areEquivalentMarkElements, isMarkElement, isStyleMarkSpan} from "../marks"
 import {isEmptyParagraph, isParagraphContent, isPointAtBoundary} from "../utility"
 import {childNodesInRange, createAnchorPositioner, cssZoomFactor} from "../utility"
 import {
@@ -5111,7 +5111,7 @@ export class ManipulationFeature extends EditorFeature {
       writeClipboardTransfer(ev.clipboardData, html, text)
       const listRange = $.listItemRange
       if(listRange) $.selectRange(listRange.startContainer, listRange.startOffset, listRange.endContainer, listRange.endOffset)
-      $.delete()
+      this.deleteSelectedContent()
       this.editor.features.dialog.ensurePopupContent()
     },
     "keydown": ev => {
@@ -5433,23 +5433,20 @@ export class ManipulationFeature extends EditorFeature {
         }
         return
       }
-      else if($.isEmpty && !$.isGapSelection) {
-        const before = $.range.cloneRange()
-        granularity === "block"? $.extend($.anchorContainer!, 0): $.extendBy(granularity, direction)
-        if(scope && $.focus && !scope.contains($.focus)) {
-          document.getSelection()?.extend(scope, direction === "backward" ? 0 : scope.childNodes.length)
-        }
-        if(!this.editor.features.slides.allowsSelection() || !this.editor.features.board.allowsSelection()) {
-          document.getSelection()?.setBaseAndExtent(before.startContainer, before.startOffset, before.endContainer, before.endOffset)
-          return
-        }
-        const deletedContent = !$.isEmpty
-        $.delete()
-        if(deletedContent) this.preserveTrailingDeletionSpace()
-      }
       else {
+        if($.isEmpty && !$.isGapSelection) {
+          const before = $.range.cloneRange()
+          granularity === "block"? $.extend($.anchorContainer!, 0): $.extendBy(granularity, direction)
+          if(scope && $.focus && !scope.contains($.focus)) {
+            document.getSelection()?.extend(scope, direction === "backward" ? 0 : scope.childNodes.length)
+          }
+          if(!this.editor.features.slides.allowsSelection() || !this.editor.features.board.allowsSelection()) {
+            document.getSelection()?.setBaseAndExtent(before.startContainer, before.startOffset, before.endContainer, before.endOffset)
+            return
+          }
+        }
         const deletedContent = !$.isEmpty
-        $.delete()
+        this.deleteSelectedContent()
         if(deletedContent) this.preserveTrailingDeletionSpace()
       }
       // A range around a whole child does not select either surviving
@@ -5511,6 +5508,32 @@ export class ManipulationFeature extends EditorFeature {
       $.move(summary, seam)
     })
     return true
+  }
+
+  /** Remove style-only wrappers that lost their last text to this deletion. */
+  private deleteSelectedContent() {
+    const range = $.range
+    const marksAtBoundary = (node: Node) => {
+      const marks: Element[] = []
+      if(atomicEditingContainer(node, this.editor.schema)) return marks
+      for(let element = isElement(node) ? node : node.parentElement; element && isMarkElement(element); element = element.parentElement) {
+        if(isStyleMarkSpan(element) && element.textContent) marks.push(element)
+      }
+      return marks
+    }
+    const boundaries = range.collapsed ? [] : [marksAtBoundary(range.startContainer), marksAtBoundary(range.endContainer)]
+    $.delete()
+    for(const marks of boundaries) {
+      // Work from the innermost wrapper up so nesting can empty its parent.
+      for(const mark of marks) {
+        if(!mark.isConnected || Array.from(mark.childNodes).some(node => !(node instanceof Text) || node.length)
+          || !isStyleMarkSpan(mark)) continue
+        const parent = mark.parentNode!
+        const offset = mark.contains($.anchor) ? Array.from(parent.childNodes).indexOf(mark) : -1
+        mark.remove()
+        if(offset >= 0) $.move(parent, offset)
+      }
+    }
   }
 
   /** Range deletion leaves trailing ASCII spaces collapsed by native editing.
@@ -5648,7 +5671,7 @@ export class ManipulationFeature extends EditorFeature {
     return this.withNormalization(() => {
       const listRange = $.listItemRange
       if(listRange) $.selectRange(listRange.startContainer, listRange.startOffset, listRange.endContainer, listRange.endOffset)
-      $.delete()
+      this.deleteSelectedContent()
       this.editor.features.dialog.ensurePopupContent()
       return true
     })

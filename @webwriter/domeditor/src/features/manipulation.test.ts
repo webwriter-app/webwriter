@@ -4115,6 +4115,48 @@ describe("delete()", () => {
     editor.features.manipulation.delete()
     expectBodyToBe("<p>world</p>")
   })
+
+  it("removes inline style spans emptied by deletion and restores them on undo", () => {
+    document.body.innerHTML = '<p style="font-size: 20px"><span style="font-size: 48px"><span style="color: red">test</span></span></p>'
+    const paragraph = document.querySelector("p")!
+    const text = paragraph.querySelector("span span")!.firstChild!
+    $.selectRange(text, 0, text, 4)
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+
+    editor.features.manipulation.delete("backward")
+
+    expect(paragraph.childNodes).toHaveLength(0)
+    expect($.anchor).toBe(paragraph)
+    expect($.anchorOffset).toBe(0)
+    expect(paragraph.style.fontSize).toBe("20px")
+    editor.doc.syncFromDOM()
+    const after = editor.toHTML(true)
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    editor.doc.redo()
+    expect(editor.toHTML(true)).toBe(after)
+  })
+
+  it("preserves surviving text and authored markup around the deletion", () => {
+    document.body.innerHTML = '<p><span style="font-size: 48px"></span><span id="keep" style="font-size: 48px">ab</span>'
+      + '<span style="font-size: 48px"><!--note-->cd<br></span><span style="font-size: 48px; color: red">ef</span></p>'
+    const paragraph = document.querySelector("p")!
+    const [existingEmpty, identified, withBreak, partial] = [...paragraph.children]
+    const comment = withBreak.firstChild!, br = withBreak.lastChild!
+    for(const text of [identified.firstChild!, comment.nextSibling!, partial.firstChild!]) {
+      $.selectRange(text, 0, text, text.parentElement === partial ? 1 : 2)
+      editor.features.manipulation.delete("forward")
+    }
+
+    expect([...paragraph.children]).toEqual([existingEmpty, identified, withBreak, partial])
+    expect(identified.id).toBe("keep")
+    expect(identified.textContent).toBe("")
+    expect([...withBreak.childNodes]).toEqual([comment, br])
+    expect(partial.textContent).toBe("f")
+  })
+
   it("deletes a selected element", () => {
     document.body.innerHTML = "<p>hello</p>"
     $.selectElement(document.body.firstElementChild!)
@@ -4586,6 +4628,17 @@ describe("cut()", () => {
     const item = (await navigator.clipboard.read()).find(item => item.types.includes("text/plain"))
     const text = await (await item?.getType("text/plain"))?.text()
     expect(text).toBe("hello")
+  })
+  it("keeps the formatting on the clipboard and removes the emptied span", async () => {
+    document.body.innerHTML = '<p><span style="font-size: 48px">test</span></p>'
+    const text = document.querySelector("span")!.firstChild!
+    $.selectRange(text, 0, text, 4)
+
+    expect(await editor.features.manipulation.cut()).toBe(true)
+
+    const [item] = await navigator.clipboard.read()
+    expect(await (await item.getType("text/html")).text()).toContain('<span style="font-size: 48px">test</span>')
+    expectBodyToBe("<p></p>")
   })
   it("does not delete content when the clipboard write fails", async () => {
     document.body.innerHTML = "<p>keep me</p>"
