@@ -16,7 +16,7 @@ import {sandboxScriptHash} from "../../widget/sandbox.js"
 import {prepareWebsiteFrames} from "./website-sandbox"
 import {flattenDocumentSections} from "./document-sections"
 import {repairLayout} from "./layout-schema"
-import {upgradeBundledBoardStyles} from "./document-layout"
+import {ensurePortableLayoutStyles, upgradeBundledBoardStyles} from "./document-layout"
 
 type FrameDocumentOptions = {
   bridgeNonce: string
@@ -232,6 +232,7 @@ export function previewFrameHTML(source: Document, options: PreviewFrameOptions)
   // and preview bridge scripts in the isolated frame.
   stripActiveContent(source, {allowStyles: true, allowIframes: true, allowLocalIframes: true,
     protectedIframeOrigins: [options.hostOrigin, options.frameOrigin]})
+  ensurePortableLayoutStyles(source)
   upgradeBundledBoardStyles(source)
   upgradeBundledDocumentThemes(source)
   ensureAuthoredElementIds(source.body)

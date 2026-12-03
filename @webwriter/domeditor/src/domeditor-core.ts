@@ -15,7 +15,7 @@ import {CanvasFeature} from "./features/canvas"
 import {isCanvasStartingView, type LoadSnapdom} from "./canvas-viewer.js"
 import {SlidesFeature} from "./features/slides"
 import {BoardFeature} from "./features/board"
-import {boardLayoutRole, documentLayoutMode, layoutContainerOf, normalizePristineDocumentLayout, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "./document-layout"
+import {boardLayoutRole, documentLayoutMode, ensurePortableLayoutStyles, layoutContainerOf, normalizePristineDocumentLayout, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "./document-layout"
 import {flattenDocumentSections} from "./document-sections"
 import {repairLayout} from "./layout-schema"
 import { MediaFeature } from "./features/media"
@@ -1828,6 +1828,7 @@ export class DOMEditor {
   toHTML(innerBody=false, runtimeAssets=true, data: "defaults" | "current" = "defaults") {
     const root = this.cleanDocumentClone(data)
     if(!innerBody) {
+      ensurePortableLayoutStyles(root)
       upgradeBundledDocumentThemes(root)
       if(runtimeAssets) this.features.dependency.appendSerializedAssets(root)
     }
@@ -1840,6 +1841,7 @@ export class DOMEditor {
    * and fails explicitly when dependencies cannot be made self-contained. */
   async serializeHTML(offline=false, data: "defaults" | "current" = "defaults") {
     const root = this.cleanDocumentClone(data)
+    ensurePortableLayoutStyles(root)
     upgradeBundledDocumentThemes(root)
     this.features.dependency.appendSerializedAssets(root)
     const {documentElement} = root

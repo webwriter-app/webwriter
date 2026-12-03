@@ -3,6 +3,7 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import {bundleLocalPreviewPackages, editorFrameHTML, previewFrameHTML, type EditorFrameOptions, type PreviewFrameOptions} from "./frame-document"
 import * as offlineBundler from "./offline-module-bundler"
 import {defaultDocumentTheme, documentTheme} from "./document-themes"
+import {boardStyles, canvasStyles, slidesStyles} from "./document-layout"
 import {LOCAL_PACKAGE_ROUTE_PREFIX} from "./local-package-worker"
 import {packageImportMapId, packageImportMapScript} from "./package-dependencies"
 import {appendSerializedAssets, originalURLAttribute} from "./serialization"
@@ -22,6 +23,18 @@ const previewOptions = (changes: Partial<PreviewFrameOptions> = {}): PreviewFram
   entryURL: "https://editor.example/assets/preview-entry.js", executeScripts: true, ...changes,
 })
 const parse = (source: string) => new DOMParser().parseFromString(source, "text/html")
+
+it.each([
+  ["board", '<section class="ww-board-column"><h2>First</h2><article class="ww-board-card"><p>Card</p></article></section>', boardStyles],
+  ["canvas", '<p style="left:40px;top:40px">First</p>', canvasStyles],
+  ["slides", '<div class="ww-slides-viewport"><section class="ww-slide"><p style="left:40px;top:40px">First</p></section></div>', slidesStyles],
+])("includes native %s styles when learner preview starts from markup without layout assets", (mode, html, css) => {
+  const authored = parse(`<body class="ww-${mode}">${html}</body>`)
+  const preview = parse(previewFrameHTML(authored, previewOptions({executeScripts: false})))
+  expect(preview.body.className).toBe(`ww-${mode}`)
+  expect(preview.body.textContent).toContain("First")
+  expect(Array.from(preview.head.querySelectorAll("style"), style => style.textContent)).toContain(css)
+})
 
 it("repairs an imported board while preserving authored card and widget content", () => {
   const source = '<body class="ww-board"><p>Loose note</p><!--keep--><section class="ww-board-column">'

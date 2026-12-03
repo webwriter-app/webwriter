@@ -436,6 +436,18 @@ export function isPristineDocumentLayout(body: ReadableElement, owner: Document 
   return Array.from(body.childNodes).every(node => visit(node, mode === "document" ? null : mode))
 }
 
+/** Restore the portable CSS when the author supplied native layout markup
+ * without using the layout conversion control. */
+export function ensurePortableLayoutStyles(root: Pick<Document, "head" | "body">) {
+  const mode = documentLayoutMode(root.body)
+  const css = {board: boardStyles, canvas: canvasStyles, slides: slidesStyles, document: null}[mode]
+  if(!css || Array.from(root.head.querySelectorAll("style")).some(style => style.textContent === css)) return
+  const style = root.head.ownerDocument.createElement("style")
+  style.textContent = css
+  // The native layout supplies defaults before the document's own style rules.
+  root.head.insertBefore(style, root.head.querySelector(":scope > style, :scope > link[rel~='stylesheet']"))
+}
+
 /** Reduces generated blank layouts to the same placeholder on a detached document. */
 export function normalizePristineDocumentLayout(doc: Pick<Document, "head" | "body">) {
   const {head, body} = doc
