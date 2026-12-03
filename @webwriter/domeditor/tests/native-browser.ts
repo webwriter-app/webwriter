@@ -6565,6 +6565,48 @@ await check("rotated MathML carets stay on formula positions in Canvas and Slide
   }
 })
 
+await check("rotated MathML block and inline conversion keeps the layout item aligned", async () => {
+  for(const mode of ["canvas", "slides"] as const) {
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "width:1020px;height:750px;max-width:none"
+    const formula = '<p style="position:absolute;left:300px;top:210px;width:230px"><math display="block" style="rotate:32deg;transform-origin:20px 10px;font-size:30px"><mrow><mi>x</mi><!--keep--></mrow></math></p>'
+    frame.srcdoc = `<!doctype html><body class="ww-${mode}">${mode === "slides" ? `<div class="ww-slides-viewport"><section class="ww-slide">${formula}</section></div>` : formula}
+      <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts?proofreading-disabled"></script></body>`
+    const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+    nativeRootEditor.addAppendix(frame)
+    const view = frame.contentWindow!
+    try {
+      await loaded
+      const editor = view.editor!, doc = frame.contentDocument!
+      assert(editor, `${mode}: formula conversion fixture did not initialize: ${view.editorError}`)
+      const math = doc.querySelector("math")!, item = math.parentElement!, parent = item.parentElement!, token = math.querySelector("mi")!.firstChild!
+      const feature = editor.features.math, transform = editor.features.transformation
+      const selection = doc.getSelection()!
+      selection.setPosition(token, 1)
+      editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+      assert(feature.execute("display:inline"), `${mode}: inline conversion failed`)
+      await layoutFrame()
+      const paragraph = math.parentElement!
+      assert(paragraph === item && paragraph.localName === "p" && paragraph.parentElement === parent && transform.target === paragraph,
+        `${mode}: the paragraph did not remain the selectable layout item`)
+      const matrix = transform.boxGeometry(paragraph).matrix
+      assert(Math.abs(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI - 32) < 1, `${mode}: inline layout frame lost rotation`)
+      assert(paragraph.style.left === "300px" && paragraph.style.top === "210px" && paragraph.style.width === "230px",
+        `${mode}: inline layout item lost its placement (${paragraph.style.cssText}, ${math.style.cssText})`)
+      assert(math.style.rotate === "" && math.style.fontSize === "30px" && selection.anchorNode === token && selection.anchorOffset === 1,
+        `${mode}: conversion changed formula formatting, applied double rotation or lost the selection`)
+      assert(feature.execute("display:block"), `${mode}: block conversion failed`)
+      await layoutFrame()
+      assert(math.parentElement === paragraph && paragraph.parentElement === parent && transform.target === paragraph
+        && paragraph.style.rotate === "32deg" && paragraph.style.left === "300px"
+        && paragraph.style.transformOrigin === "20px 10px", `${mode}: block conversion lost the original layout`)
+      assert(math.innerHTML.includes("<!--keep-->") && selection.anchorNode === token && selection.anchorOffset === 1,
+        `${mode}: roundtrip changed the authored formula or its selection`)
+    }
+    finally { view.editor?.destroy(); frame.remove() }
+  }
+})
+
 await check("formula clicks distinguish script endings and select whole formulas", async () => {
   const paragraph = document.createElement("p")
   fixture.append(paragraph)

@@ -8,6 +8,7 @@ import {hasTextStyleMark, styleMarkNames, textStyleMarks, textStyleMarkRules, te
 import {parseInlineStyle} from "../inline-style-declarations"
 import {MathCompletionInput} from "./math-completion"
 import type {TransformationFeature} from "./transformation"
+import {isSlide} from "../document-layout"
 import {mathKeyboardTabEvent} from "../editor-bridge"
 import formulaIcon from "@tabler/icons/outline/math.svg?raw"
 
@@ -16,6 +17,7 @@ const formulaStyleNames: readonly string[] = [...styleMarkNames, ...new Set(text
 type Point = [Node, number]
 type FormulaBox = NonNullable<ReturnType<TransformationFeature["orientedBox"]>>
 type FormulaGeometry = {box: FormulaBox, matrices: WeakMap<Element, DOMMatrix>}
+const formulaPlacementProperty = /^(?:position|top|right|bottom|left|inset(?:-.+)?|(?:min-|max-)?(?:width|height|inline-size|block-size)|margin(?:-.+)?|box-sizing|aspect-ratio|z-index|translate|rotate|scale|transform(?:-origin|-box)?)$/
 const indexOf = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)
 const isMath = (node: Node): node is Element => node instanceof Element && node.namespaceURI === MATH_NAMESPACE
 const emptyMath = (node: Node): boolean => node instanceof Text ? !node.data.trim()
@@ -541,6 +543,25 @@ export class MathFeature extends EditorFeature {
     math.setAttribute("display", this.textBlockAt(container) ? "inline" : "block")
   }
 
+  private isSpatialItem(element: Element) {
+    const {canvas, slides} = this.editor.features
+    return canvas.active && element.parentElement === document.body || slides.active && isSlide(element.parentElement)
+  }
+
+  /** The top-level layout item owns its placement and rotation in either mode. */
+  private transferSpatialPlacement(from: Element, to: Element) {
+    const source = parseInlineStyle(from), target = parseInlineStyle(to)
+    const properties = Array.from(source).filter(property => formulaPlacementProperty.test(property) && !target.getPropertyValue(property))
+    if(!properties.length) return
+    for(const property of properties) {
+      target.setProperty(property, source.getPropertyValue(property), source.getPropertyPriority(property))
+      source.removeProperty(property)
+    }
+    if(source.length) from.setAttribute("style", source.cssText)
+    else from.removeAttribute("style")
+    if(target.length) to.setAttribute("style", target.cssText)
+  }
+
   private setDisplay(math: Element, display: "inline" | "block") {
     if(display === "block" && math.parentElement?.closest("caption, figcaption")) return false
     const block = this.textBlockAt(math.parentNode)
@@ -548,7 +569,13 @@ export class MathFeature extends EditorFeature {
     const selected = this.selectedMath === math
     const anchor = selection.anchorNode, focus = selection.focusNode
     const anchorOffset = selection.anchorOffset, focusOffset = selection.focusOffset
-    if(display === "block" && block) {
+    // Canvas and Slides keep MathML in an HTML layout item. Keep the same
+    // item when toggling a formula that occupies the whole paragraph.
+    const layoutParagraph = block?.localName === "p" && math.parentNode === block && this.isSpatialItem(block)
+      && Array.from(block.childNodes).every(node => node === math || node.nodeType === Node.COMMENT_NODE
+        || node instanceof Text && !node.data.trim()) ? block : null
+    if(layoutParagraph) this.transferSpatialPlacement(math, layoutParagraph)
+    else if(display === "block" && block) {
       // Split only the ancestor path around the formula, moving authored nodes
       // so comments, custom elements, and their identity survive conversion.
       const parent = block.parentElement
@@ -568,6 +595,7 @@ export class MathFeature extends EditorFeature {
     else if(display === "inline" && !block) {
       const paragraph = document.createElement("p")
       if(!math.parentElement || !this.editor.schema.canInsert(math.parentElement, paragraph, indexOf(math))) return false
+      if(this.isSpatialItem(math)) this.transferSpatialPlacement(math, paragraph)
       math.before(paragraph)
       paragraph.append(math)
     }

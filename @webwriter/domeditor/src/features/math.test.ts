@@ -571,6 +571,48 @@ describe("DOM MathML editing", () => {
     expect(clean()).toBe('<p><math display="inline"><mi>x</mi></math></p>')
   })
 
+  it.each(["canvas", "slides"])("keeps a standalone formula's placement through display conversion in %s", mode => {
+    const math = load("<mrow><mi>x</mi><!--keep--></mrow>")
+    const paragraph = math.parentElement as HTMLElement
+    paragraph.remove()
+    const slide = document.createElement("section")
+    slide.className = "ww-slide"
+    const container = mode === "canvas" ? document.body : slide
+    if(mode === "slides") {
+      const viewport = document.createElement("div")
+      viewport.className = "ww-slides-viewport"
+      document.body.append(viewport)
+      viewport.append(slide)
+    }
+    document.body.classList.add(`ww-${mode}`)
+    paragraph.replaceChildren(math)
+    container.append(paragraph)
+    math.setAttribute("display", "block")
+    math.setAttribute("style", "left: 80px; width: 240px; transform: rotate(36deg) !important; color: red")
+    const token = math.querySelector("mi")!.firstChild!
+    $.move(token, 1)
+    try {
+      expect(command("display:inline")).toBe(true)
+      expect(math.parentElement).toBe(paragraph)
+      expect(paragraph.localName).toBe("p")
+      expect(paragraph.parentElement).toBe(container)
+      expect(paragraph.style.transform).toBe("rotate(36deg)")
+      expect(paragraph.style.getPropertyPriority("transform")).toBe("important")
+      expect(paragraph.style.left).toBe("80px")
+      expect(paragraph.style.width).toBe("240px")
+      expect(math.getAttribute("style")).toBe("color: red;")
+      expect($.anchor).toBe(token)
+      expect(command("display:block")).toBe(true)
+      expect(math.parentElement).toBe(paragraph)
+      expect(paragraph.parentElement).toBe(container)
+      expect(paragraph.style.transform).toBe("rotate(36deg)")
+      expect(math.innerHTML).toBe("<mrow><mi>x</mi><!--keep--></mrow>")
+      expect($.anchor).toBe(token)
+      expect($.anchorOffset).toBe(1)
+    }
+    finally { document.body.classList.remove(`ww-${mode}`) }
+  })
+
   it.each(["inline", "block"])("double click selects the whole %s formula", display => {
     const math = load("<msub><mi>x</mi><mi>ij</mi></msub><mo>+</mo><mi>y</mi>")
     math.setAttribute("display", display)
