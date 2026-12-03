@@ -50,21 +50,27 @@ export function resetEmptyLayoutContent(body: HTMLElement = document.body) {
 /** Board structure and styles are authored content, usable without an editor. */
 export const boardColumnSelector = (suffix = "") => ["body.ww-board > section.ww-board-column:not([is])",
   "body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is])"].map(selector => selector + suffix).join(", ")
+const boardGroupStyles = `body.ww-board > section.ww-board-group:not([is]) {
+  --ww-board-group-column-gap: 1rem;
+  box-sizing: border-box; display: flex; flex-wrap: wrap; gap: .75rem var(--ww-board-group-column-gap);
+  flex: 0 0 auto; width: max-content; inline-size: max-content; min-width: 0; max-width: none;
+  align-self: flex-start; margin: 0; padding: 1rem; border: 1px solid #c5d3e3; border-radius: 1rem; background: #e0e9f3;
+}
+body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {
+  box-sizing: border-box; flex: 0 0 100%; order: -1;
+  min-height: 1.5rem; margin: 0; font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+body.ww-board > section.ww-board-group:not([is]):where(:has(> section.ww-board-column:not([is]))) > h2:not([is]) {
+  /* The columns size the group. Cancel the inline gap counted for the heading on its own line. */
+  contain: inline-size; margin-inline-end: calc(-1 * var(--ww-board-group-column-gap));
+}`
 export const boardStyles = `
 html:has(> body.ww-board) { height: 100%; overflow: auto; background: #eaf0f6; }
 body.ww-board {
   box-sizing: border-box; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; gap: 1rem;
   width: max-content; min-width: 100%; max-width: none; min-height: 100%; margin: 0; padding: 1.25rem 9rem 1.25rem 1.25rem;
 }
-body.ww-board > section.ww-board-group:not([is]) {
-  box-sizing: border-box; display: grid; grid-template-rows: auto 1fr; grid-auto-columns: max-content; gap: .75rem 1rem;
-  flex: 0 0 auto; width: max-content; inline-size: max-content; min-width: 0; max-width: none;
-  align-self: flex-start; margin: 0; padding: 1rem; border: 1px solid #c5d3e3; border-radius: 1rem; background: #e0e9f3;
-}
-body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {
-  grid-column: 1 / -1; min-height: 1.5rem; margin: 0; font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere;
-}
-body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) { grid-row: 2; }
+${boardGroupStyles}
 ${boardColumnSelector()} {
   box-sizing: border-box; flex: 0 0 auto; width: min(450px, calc(100vw - 2.5rem)); min-width: 0;
   display: flex; flex-direction: column; align-self: flex-start; gap: .75rem; min-height: 10rem;
@@ -110,6 +116,25 @@ ${boardColumnSelector(" > article.ww-board-card:not([is]) > :last-child")} { mar
   ${boardPrintContentStyles}
 }
 `
+
+const legacyBoardGroupStyles = `body.ww-board > section.ww-board-group:not([is]) {
+  box-sizing: border-box; display: grid; grid-template-rows: auto 1fr; grid-auto-columns: max-content; gap: .75rem 1rem;
+  flex: 0 0 auto; width: max-content; inline-size: max-content; min-width: 0; max-width: none;
+  align-self: flex-start; margin: 0; padding: 1rem; border: 1px solid #c5d3e3; border-radius: 1rem; background: #e0e9f3;
+}
+body.ww-board > section.ww-board-group:not([is]) > h2:not([is]) {
+  grid-column: 1 / -1; min-height: 1.5rem; margin: 0; font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) { grid-row: 2; }`
+
+/** Update the generated group rules in a detached board, preserving the stylesheet's place in the cascade. */
+export function upgradeBundledBoardStyles(root: Pick<Document, "head" | "body">) {
+  if(documentLayoutMode(root.body) !== "board") return
+  for(const style of root.head.querySelectorAll("style")) {
+    const source = style.textContent
+    if(source?.includes(legacyBoardGroupStyles)) style.textContent = source.replaceAll(legacyBoardGroupStyles, boardGroupStyles)
+  }
+}
 
 const nativeLayoutElement = (element: ReadableElement, name: string, className: string) => {
   if(element.nodeType !== 1 || element.localName !== name || element.namespaceURI !== "http://www.w3.org/1999/xhtml") return false

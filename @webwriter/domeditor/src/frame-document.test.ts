@@ -8,6 +8,7 @@ import {packageImportMapId, packageImportMapScript} from "./package-dependencies
 import {appendSerializedAssets, originalURLAttribute} from "./serialization"
 import type {WebWriterPackage} from "./packages"
 import legacyLayoutExample from "../examples/layouts/document.html?raw"
+import legacyBoardExample from "../examples/subjects/machine-learning.html?raw"
 import {sandboxScriptHash} from "../../widget/sandbox.js"
 
 const hostOrigin = "https://app.example"
@@ -32,6 +33,25 @@ it("repairs an imported board while preserving authored card and widget content"
   expect(recovered.querySelector("h2 + article.ww-board-card > p")?.textContent).toBe("Loose note")
   expect(recovered.nextSibling?.nodeType).toBe(Node.COMMENT_NODE)
   expect(original.querySelector("h2 + article.ww-board-card#saved > test-widget[value='7'] > div")?.textContent).toBe("Private")
+})
+
+it("upgrades bundled board group rules in editing and preview", () => {
+  const legacyCSS = Array.from(parse(legacyBoardExample).head.querySelectorAll("style"), style => style.textContent!)
+    .find(source => source.includes("grid-auto-columns: max-content"))!
+  const authoredCSS = ".ww-board-group { background: lavender; }"
+  const html = `<!doctype html><head><style id="layout">${legacyCSS}</style><style id="authored">${authoredCSS}</style></head>
+    <body class="ww-board"><section class="ww-board-group"><h2>Group</h2>
+    <section class="ww-board-column"><h2>Column</h2></section></section></body>`
+  const editing = parse(editorFrameHTML(html, editorOptions({executeScripts: false})))
+  const preview = parse(previewFrameHTML(parse(html), previewOptions({executeScripts: false})))
+
+  for(const root of [editing, preview]) {
+    const layout = root.querySelector("#layout")!
+    expect(layout.textContent).toContain("flex: 0 0 100%; order: -1")
+    expect(layout.textContent).not.toContain("grid-auto-columns: max-content")
+    expect(layout.nextElementSibling?.textContent).toBe(authoredCSS)
+    expect(root.querySelector(".ww-board-group > h2")?.textContent).toBe("Group")
+  }
 })
 
 it.each([null, '<script id="webwriter-package-importmap" type="importmap">{"imports":{"saved":"./saved.js"}}</script><p>Content</p>'])

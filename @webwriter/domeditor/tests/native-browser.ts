@@ -447,6 +447,57 @@ await check("video subtitles load during playback from a cross-origin link or a 
   }
 })
 await check("saved document issue checker loads without reloading the editor", checkSavedDocumentChecker)
+await check("Board group headings span columns in editing and standalone documents", async () => {
+  const frame = document.createElement("iframe"), saved = document.createElement("iframe")
+  frame.style.cssText = saved.style.cssText = "width:900px;height:420px"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body class="ww-board">
+    <section class="ww-board-group">
+      <h2>Project milestones</h2>
+      <section class="ww-board-column" style="width:160px"><h2>Backlog</h2></section>
+      <!-- Keep authored nodes between columns. -->
+      <section class="ww-board-column" style="width:240px"><h2>In progress</h2></section>
+    </section>
+    <script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>`
+  fixture.append(frame)
+  try {
+    const view = frame.contentWindow!
+    await waitForFixtureEditor(view)
+    assert(view.editor, `board group fixture did not initialize: ${view.editorError}`)
+    const group = frame.contentDocument!.querySelector<HTMLElement>(".ww-board-group")!
+    const heading = group.querySelector("h2")!
+    const [first, second] = view.editor!.features.board.columns()
+    const checkSpan = (group: HTMLElement, widths: number[]) => {
+      const title = group.querySelector(":scope > h2")!.getBoundingClientRect()
+      const columns = Array.from(group.querySelectorAll(":scope > .ww-board-column"), column => column.getBoundingClientRect())
+      assert(columns.length === widths.length && columns.every((column, i) => Math.abs(column.width - widths[i]) < 1),
+        "group heading changed the column widths")
+      assert(Math.abs(title.left - columns[0].left) < 1 && Math.abs(title.right - columns.at(-1)!.right) < 1,
+        "group heading does not span from the first to the last column")
+      assert(columns.every(column => Math.abs(column.top - columns[0].top) < 1 && column.top > title.bottom),
+        "group columns do not share a row below the heading")
+      return title.height
+    }
+    const shortHeight = checkSpan(group, [160, 240])
+    heading.textContent = "Project milestones and upcoming work across the research, design, development, and review teams"
+    assert(checkSpan(group, [160, 240]) > shortHeight, "long heading did not wrap")
+    second.remove()
+    checkSpan(group, [160])
+    first.style.width = "190px"
+    group.append(second)
+    checkSpan(group, [190, 240])
+
+    saved.setAttribute("sandbox", "allow-same-origin")
+    saved.srcdoc = await view.editor!.serializeHTML()
+    const loaded = new Promise<void>(resolve => saved.addEventListener("load", () => resolve(), {once: true}))
+    fixture.append(saved)
+    await loaded
+    checkSpan(saved.contentDocument!.querySelector<HTMLElement>(".ww-board-group")!, [190, 240])
+  }
+  finally {
+    frame.contentWindow?.editor?.destroy()
+    frame.remove(); saved.remove()
+  }
+})
 await check("Board media shrinks with card height in editing and standalone documents", checkBoardMedia)
 await check("Board controls and transform frames follow CSS anchors through layout changes", checkBoardAnchors)
 await check("Element controls follow native CSS anchors through scrolling and DOM changes", checkElementAnchors)
