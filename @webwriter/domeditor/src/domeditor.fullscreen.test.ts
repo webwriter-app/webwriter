@@ -92,6 +92,30 @@ describe("fullscreen appendix", () => {
     expect(Array.from(editor.appendix.childNodes).indexOf(direct)).toBeLessThan(Array.from(editor.appendix.childNodes).indexOf(comment))
   })
 
+  it("keeps the authored slot outside the fullscreen appendix until printing finishes", async () => {
+    const appendix = editor.appendix
+    const slot = appendix.querySelector("slot:not([name])")!
+    const authored = Array.from(slot.assignedNodes())
+    fullscreen(document.querySelector("#fullscreen"))
+    const layer = scope()!
+    window.dispatchEvent(new Event("beforeprint"))
+    const control = document.createElement("button")
+    appendix.append(control)
+    await settle()
+    expect(slot.parentNode).toBe(appendix)
+    expect(slot.assignedNodes()).toEqual(authored)
+    expect(control.parentNode).toBe(layer)
+    expect(modal.has(layer)).toBe(true)
+    window.dispatchEvent(new Event("afterprint"))
+    expect(slot.parentNode).toBe(layer)
+
+    window.dispatchEvent(new Event("beforeprint"))
+    fullscreen(null)
+    window.dispatchEvent(new Event("afterprint"))
+    expect(slot.parentNode).toBe(appendix)
+    expect(scope()).toBeNull()
+  })
+
   it("uses atomic moves only for native fullscreen controls, with ordinary slot and exit moves", () => {
     const appendix = editor.appendix
     const slot = appendix.querySelector("slot:not([name])")!

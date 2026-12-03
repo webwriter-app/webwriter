@@ -206,6 +206,16 @@ describe("DOMEditor stylesheets", () => {
     expect(hasExactSelector(stylesheet!, "#◆transform-overlay")).toBe(false)
   })
 
+  it("installs a print rule for all appendix children except the authored content slot", () => {
+    const printRules = editor.appendix.adoptedStyleSheets.flatMap(sheet => Array.from(sheet.cssRules))
+      .filter((rule): rule is CSSMediaRule => rule instanceof CSSMediaRule && rule.conditionText === "print")
+      .flatMap(rule => Array.from(rule.cssRules))
+    const hide = printRules.find((rule): rule is CSSStyleRule =>
+      rule instanceof CSSStyleRule && rule.selectorText === ":host > :not(slot:not([name]))")
+    expect(hide?.style.getPropertyValue("display")).toBe("none")
+    expect(hide?.style.getPropertyPriority("display")).toBe("important")
+  })
+
   it.each([
     ['<details open><summary></summary><p></p></details>', 1],
     ['<details open><summary>Heading</summary>\n<!-- keep --><p><br></p></details>', 1],

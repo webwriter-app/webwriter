@@ -147,6 +147,8 @@ describe("layout printing", () => {
 
   it("keeps live print styles out of serialization, collaboration and undo", () => {
     editor = new DOMEditor()
+    const appendix = editor.appendix
+    const appendixSheets = [...appendix.adoptedStyleSheets]
     const content = editor.toHTML(true)
     editor.doc.syncFromDOM(); editor.doc.stopCapturing()
     const history = {undo: editor.doc.canUndo, redo: editor.doc.canRedo}
@@ -161,7 +163,7 @@ describe("layout printing", () => {
     }
     finally { remote.destroy() }
     editor.features.layout.disable()
-    expect(rules(document.body.shadowRoot!.adoptedStyleSheets)).not.toContain("slot:not([name])")
+    expect(appendix.adoptedStyleSheets).toEqual(appendixSheets)
     afterPrint()
   })
 

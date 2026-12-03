@@ -82,6 +82,12 @@ import {blobDataURL, fetchOfflineResource, hasOfflineModuleImports, OfflineResou
 const editorStylesheet = createStylesheet(editorStyleString + "\n" + listMarkerStyleString)
 trackPresentationStyles(document, editorStylesheet)
 const appendixStylesheet = createStylesheet(`
+  @media print {
+    /* The default slot projects the authored document. Hide the entire
+       subtree of every other appendix child, including native top layers. */
+    :host > :not(slot:not([name])) { display: none !important; }
+  }
+
   :where(:host > :not(slot):not(.◆fullscreen-appendix), .◆fullscreen-appendix > :not(slot)) {
     user-select: none;
     -webkit-user-select: none;
@@ -286,6 +292,7 @@ export class DOMEditor {
   #fullscreenAppendix: HTMLDialogElement | null = null
   #fullscreenAppendixTarget: Element | null = null
   #fullscreenAppendixObserver: MutationObserver | null = null
+  #printing = false
   #documentSession: DocumentEditorSession | null = null
   #bodySchemaObserver: MutationObserver | null = null
   #destroyed = false
@@ -683,6 +690,8 @@ export class DOMEditor {
       if(!options.reader) document.designMode = "on"
       // Run before feature listeners, including events retargeted from widgets.
       window.addEventListener("fullscreenchange", this.#syncFullscreenAppendix, true)
+      window.addEventListener("beforeprint", this.#prepareAppendixForPrint, true)
+      window.addEventListener("afterprint", this.#restoreAppendixAfterPrint)
       Object.entries(this.features)
         .filter(([name]) => !options.reader || !["dependency", "state", "head", "template", "distribution", "history", "placeholder", "comment", "attribution", "proofreading", "collaboration", "migration"].includes(name))
         .forEach(([, feat]) => feat.enable())
@@ -966,6 +975,8 @@ export class DOMEditor {
     window.removeEventListener("message", this.handleMessage)
     window.removeEventListener("resize", this.handleLayoutResize)
     window.removeEventListener("fullscreenchange", this.#syncFullscreenAppendix, true)
+    window.removeEventListener("beforeprint", this.#prepareAppendixForPrint, true)
+    window.removeEventListener("afterprint", this.#restoreAppendixAfterPrint)
     attempt(() => this.#clearFullscreenAppendix())
     this.#bodySchemaObserver?.disconnect()
     this.#bodySchemaObserver = null
@@ -1506,7 +1517,7 @@ export class DOMEditor {
     // The same slot may be moving into or out of the fullscreen scope while
     // focus callbacks revisit the appendix. Never create a competing slot.
     if(this.#defaultAppendixSlotNode?.getRootNode() === shadowRoot) return this.#defaultAppendixSlotNode
-    const parent = this.#fullscreenAppendix ?? shadowRoot
+    const parent = this.#printing ? shadowRoot : this.#fullscreenAppendix ?? shadowRoot
     const slot = Array.from(parent.children).find(element => (
       element.localName === "slot" && !element.hasAttribute("name")
     )) as HTMLSlotElement | undefined
@@ -1523,6 +1534,22 @@ export class DOMEditor {
 
   private get defaultAppendixSlot() {
     return this.ensureDefaultAppendixSlot(this.appendix)
+  }
+
+  #prepareAppendixForPrint = () => {
+    this.#printing = true
+    const scope = this.#fullscreenAppendix
+    const slot = this.#defaultAppendixSlotNode
+    // The fullscreen modal owns the slot on screen. Move the slot out so
+    // the modal can be hidden for print while authored content stays in flow.
+    if(scope && slot?.parentNode === scope) scope.before(slot)
+  }
+
+  #restoreAppendixAfterPrint = () => {
+    this.#printing = false
+    const scope = this.#fullscreenAppendix
+    const slot = this.#defaultAppendixSlotNode
+    if(scope && slot?.parentNode === scope.parentNode) scope.append(slot)
   }
 
   /** Preserve open native UI when an appendix subtree changes parents. */
@@ -1614,7 +1641,7 @@ export class DOMEditor {
         if(this.#fullscreenAppendix !== scope) return
         const layers: {element: HTMLElement, modal: boolean}[] = []
         for(const node of Array.from(appendix.childNodes)) {
-          if(node === scope) continue
+          if(node === scope || this.#printing && node === this.#defaultAppendixSlotNode) continue
           if(node instanceof Element) layers.push(...this.#appendixLayers(node))
           this.#moveAppendixNode(scope!, node)
         }
@@ -1623,7 +1650,8 @@ export class DOMEditor {
       this.#fullscreenAppendixObserver.observe(appendix, {childList: true})
     }
     for(const node of Array.from(appendix.childNodes)) {
-      if(node !== scope) this.#moveAppendixNode(scope, node)
+      if(node === scope || this.#printing && node === this.#defaultAppendixSlotNode) continue
+      this.#moveAppendixNode(scope, node)
     }
     scope.classList.toggle("◆fullscreen-document", fullscreen === document.body || fullscreen === document.documentElement)
     if(scope.open) scope.close()
