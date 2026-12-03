@@ -142,6 +142,7 @@ const mediaPlaceholderStylesheet = createStylesheet(`
     font: 14px/1.35 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     pointer-events: none;
     user-select: none;
+    container-name: media-placeholder;
     container-type: size;
   }
   :host([data-open]) { display: grid; }
@@ -228,16 +229,17 @@ const mediaPlaceholderStylesheet = createStylesheet(`
   .apply:active { color: #1e4f87; background: rgba(196, 220, 244, 0.5); }
   input:focus { outline: none; }
   button:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
-  @container (width < 30rem) or (height < 6rem) {
+  @container media-placeholder (width < 30rem) or (height < 6rem) {
     .content { flex-direction: row; gap: .35rem; }
-    .file-options .label { display: none; }
-    .file-options button { width: var(--control-height); padding: 0; }
+    .content:not([popover]) .file-options .label { display: none; }
+    .content:not([popover]) .file-options button { width: var(--control-height); padding: 0; }
     .url-row { flex: 1 1 0; }
   }
   :host([data-compact]) .expand { display: grid; }
   :host([data-compact]) .content { display: none; }
   :host([data-compact][data-popup-open]) .content {
     --control-height: 2rem;
+    container: media-popup / inline-size;
     position: fixed;
     inset: auto;
     margin: 0;
@@ -271,9 +273,10 @@ const mediaPlaceholderStylesheet = createStylesheet(`
     bottom: -5px;
     transform: rotate(225deg);
   }
-  :host([data-compact]) .file-options { max-width: 100%; flex-wrap: wrap; }
-  :host([data-compact]) .file-options .label { display: inline; }
-  :host([data-compact]) .file-options button { width: auto; padding: 0 .65rem; }
+  @container media-popup (inline-size < 30rem) {
+    .file-options:has(.search:not([hidden])) .label { display: none; }
+    .file-options:has(.search:not([hidden])) button { width: var(--control-height); padding: 0; }
+  }
   :host([data-compact]) .url-row { flex: 0 0 auto; }
 `)
 
@@ -469,7 +472,7 @@ class MediaPlaceholder {
     const rect = this.element.getBoundingClientRect()
     const content = this.root.querySelector<HTMLElement>(".content")!
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth
-    const width = Math.min(480, viewportWidth - 16)
+    const width = Math.min(512, viewportWidth - 16)
     const left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, viewportWidth - width - 8))
     content.style.width = `${width}px`
     const height = content.getBoundingClientRect().height

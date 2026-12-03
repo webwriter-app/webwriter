@@ -4919,6 +4919,57 @@ await check("tiny images open media inputs in a speech bubble", async () => {
   finally { placeholder.hide(); picture.remove() }
 })
 
+await check("compact media popups keep source buttons in one row", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:700px;height:340px;border:0"
+  frame.srcdoc = '<!doctype html><body><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  const loaded = new Promise<void>(resolve => frame.addEventListener("load", () => resolve(), {once: true}))
+  editor.addAppendix(frame)
+  const view = frame.contentWindow!
+  try {
+    await loaded
+    const frameEditor = view.editor
+    if(!frameEditor) throw new Error(view.editorError ?? "media popup fixture did not initialize")
+    const doc = frame.contentDocument!, placeholder = frameEditor.features.media.placeholder
+    const content = placeholder.root.querySelector<HTMLElement>(".content")!
+    const group = content.querySelector<HTMLElement>(".file-options")!
+    for(const [width, showLabels] of [[700, true], [320, false]] as const) {
+      frame.style.width = `${width}px`
+      for(const type of ["picture", "audio", "video", "iframe"]) {
+        const media = doc.createElement(type)
+        media.style.cssText = "display:block;width:120px;height:32px;min-width:0;min-height:0"
+        if(type === "picture") media.append(doc.createElement("img"))
+        if(type === "audio" || type === "video") media.setAttribute("controls", "")
+        doc.body.append(media)
+        try {
+          placeholder.showFor(media)
+          placeholder.focusUrl()
+          const context = `${type} popup at ${width}px`
+          assert(content.matches(":popover-open"), `${context} did not open for a ${media.offsetWidth}×${media.offsetHeight}px placeholder`)
+          const popup = content.getBoundingClientRect(), row = group.getBoundingClientRect()
+          const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>("button:not([hidden])"))
+          assert(buttons.length === (type === "iframe" ? 1 : 4), `${context} showed the wrong source options`)
+          assert(popup.left >= 0 && popup.right <= doc.documentElement.clientWidth, `${context} exceeded the viewport`)
+          assert(row.left >= popup.left && row.right <= popup.right, `${context} clipped the button group`)
+          for(const [index, button] of buttons.entries()) {
+            const box = button.getBoundingClientRect()
+            const label = button.querySelector<HTMLElement>(".label")!
+            assert(box.width >= 24 && box.height >= 24 && box.left >= row.left && box.right <= row.right,
+              `${context} clipped ${button.getAttribute("aria-label")}`)
+            assert(box.top === buttons[0].getBoundingClientRect().top, `${context} wrapped ${button.getAttribute("aria-label")}`)
+            assert((view.getComputedStyle(label).display !== "none") === (showLabels || type === "iframe"),
+              `${context} showed the wrong label layout`)
+            assert(button.getAttribute("aria-label") === label.textContent, `${context} lost a button name`)
+            if(index) assert(view.getComputedStyle(button).borderInlineStartWidth === "1px", `${context} lost a divider`)
+          }
+        }
+        finally { placeholder.hide(); media.remove() }
+      }
+    }
+  }
+  finally { view.editor?.destroy(); frame.remove() }
+})
+
 await check("empty caption numbering is visible as a grey editing placeholder", async () => {
   const previousLanguage = document.documentElement.getAttribute("lang")
   const previousStyle = document.head.querySelector("style[data-ww-caption-enumeration]")?.textContent

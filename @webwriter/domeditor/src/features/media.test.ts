@@ -1102,18 +1102,20 @@ describe("media editing", () => {
     }
   })
 
-  it("fits the full source popup beside a viewport scrollbar", () => {
+  it.each([[320, 304, 8], [800, 512, 50]])("fits the source popup inside a %ipx viewport", (viewportWidth, popupWidth, popupLeft) => {
     document.body.innerHTML = "<picture><img></picture>"
     const image = document.querySelector("picture")!
-    vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(290, 10, 32, 32))
-    const viewport = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(320)
+    const bounds = new DOMRect(290, 10, 32, 32)
+    const placeholder = editor.features.media.placeholder
+    vi.spyOn(image, "getBoundingClientRect").mockReturnValue(bounds)
+    vi.spyOn(placeholder.element, "getBoundingClientRect").mockReturnValue(bounds)
+    const viewport = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(viewportWidth)
     try {
-      const placeholder = editor.features.media.placeholder
       placeholder.showFor(image)
       placeholder.focusUrl()
       const content = placeholder.root.querySelector<HTMLElement>(".content")!
-      expect(content.style.width).toBe("304px")
-      expect(content.style.left).toBe("8px")
+      expect(content.style.width).toBe(`${popupWidth}px`)
+      expect(content.style.left).toBe(`${popupLeft}px`)
     }
     finally { viewport.mockRestore() }
   })
