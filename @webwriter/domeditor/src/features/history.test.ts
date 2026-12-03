@@ -51,6 +51,7 @@ beforeEach(() => {
   document.body.innerHTML = "<p>Hello</p>"
   document.documentElement.removeAttribute("lang")
   editor = new DOMEditor()
+  editor.options.loadCanvasSnapdom = undefined
 })
 
 afterEach(() => {
@@ -443,6 +444,31 @@ describe("collaborative version history", () => {
       expect(state.currentUserId).not.toBe(state.checkpoints[0].user.clientId)
     }
     finally { peer.destroy() }
+  })
+
+  it("captures the saved snapshot in the shadow appendix and keeps the existing card metadata", async () => {
+    document.title = "Original title"
+    document.querySelector("p")!.textContent = "Saved text"
+    const thumbnail = "data:image/webp;base64,AAAA"
+    const capture = vi.fn(async (element: HTMLElement) => {
+      expect(element.textContent).toContain("Saved text")
+      expect(element.textContent).not.toContain("New edit")
+      const captureRoot = element.getRootNode() as ShadowRoot
+      expect(captureRoot.host.getRootNode()).toBe(editor.appendix)
+      return {toWebp: async () => ({src: thumbnail})}
+    })
+    editor.options.loadCanvasSnapdom = () => capture as never
+    const saving = editor.features.history.actions.prepareVersionSave({type: "prepareVersionSave"})
+    document.querySelector("p")!.textContent = "New edit"
+
+    const {source} = await saving
+    const saved = new DOMParser().parseFromString(source, "text/html")
+    expect(capture).toHaveBeenCalledOnce()
+    expect(saved.head.querySelector('meta[property="og:title"]')?.getAttribute("content")).toBe("Original title")
+    expect(saved.head.querySelector('meta[property="schema:thumbnailUrl"]')?.getAttribute("content")).toBe(thumbnail)
+    expect(saved.body.textContent).toContain("Saved text")
+    expect(capture.mock.calls[0][0].isConnected).toBe(false)
+    expect(document.querySelector("p")?.textContent).toBe("New edit")
   })
 
   it("groups changes under distinct saves and keeps later edits in the unsaved version", async () => {

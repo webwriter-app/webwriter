@@ -157,6 +157,7 @@ const layoutBasic = [
 ] as const
 
 const layoutAdvanced = [
+  toggle("--ww-miniature", "Miniature", "Miniature", "", "important"),
   length("row-gap", "Row gap", "Spacing"),
   length("column-gap", "Column gap", "Spacing"),
   text("flex-flow", "Flex flow", "Flex container"),

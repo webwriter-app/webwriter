@@ -126,9 +126,14 @@ export class HistoryFeature extends EditorFeature {
       this.#preparedSaves.set(checkpoint.id, checkpoint)
       // serializeHTML clones synchronously before bundling offline assets.
       // Capture both snapshots in this action, before another edit can arrive.
-      const source = this.editor.serializeHTML(offline)
-      // Every saved document carries its card first in its head (document-card.ts).
-      return {checkpointId: checkpoint.id, source: await withDocumentCard(await source, document)}
+      const baseURL = document.baseURI
+      const source = await this.editor.serializeHTML(offline)
+      const snapshot = this.editor.parser.parseFromString(source, "text/html")
+      const loadSnapdom = this.editor.options.loadCanvasSnapdom
+      return {checkpointId: checkpoint.id, source: await withDocumentCard(source, snapshot, loadSnapdom && (async signal => {
+        const {captureDocumentMiniature} = await import("../document-miniature-capture")
+        return captureDocumentMiniature(snapshot, baseURL, loadSnapdom, element => this.editor.addAppendix(element), signal)
+      }))}
     },
     recordVersionSave: ({checkpointId}: {type: "recordVersionSave", checkpointId: string}) =>
       this.#recordVersion(checkpointId),

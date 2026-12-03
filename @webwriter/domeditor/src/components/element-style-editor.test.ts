@@ -238,6 +238,25 @@ it("omits overflow wrap, word break, and white space controls", () => {
   }
 })
 
+it("marks an element as important in the advanced layout styles", async () => {
+  const layout = elementStyleCategories.find(category => category.id === "layout")!
+  const miniature = layout.advanced.find(definition => definition.name === "--ww-miniature")!
+  const editor = await mount([miniature], state(), "advanced")
+  const changes: ElementStyleChangeDetail[] = []
+  editor.addEventListener("element-style-change", event => changes.push((event as CustomEvent<ElementStyleChangeDetail>).detail))
+  const control = editor.shadowRoot!.querySelector<HTMLElement>('[data-property="--ww-miniature"] .toggle-control')!
+  expect(control.textContent?.trim()).toBe("normal")
+  const checkbox = control.querySelector<HTMLInputElement>("input")!
+  checkbox.checked = true
+  checkbox.dispatchEvent(new Event("change"))
+  checkbox.checked = false
+  checkbox.dispatchEvent(new Event("change"))
+  expect(changes).toEqual([
+    {property: "--ww-miniature", mutation: {value: "important", priority: ""}},
+    {property: "--ww-miniature", mutation: null},
+  ])
+})
+
 async function mount(
   definitions = elementStyleCategories[0].basic,
   elementState = state(),

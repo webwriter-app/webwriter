@@ -1255,7 +1255,7 @@ export class ElementStyleEditor extends LitElement {
             declaration,
           )}
         />
-        <span>${t(checked ? on : off)}</span>
+        <span>${t(checked ? on : off || "normal")}</span>
       </label>
     `
   }

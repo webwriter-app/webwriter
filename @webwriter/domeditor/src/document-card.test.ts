@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import {describe, expect, it} from "vitest"
+import {describe, expect, it, vi} from "vitest"
 import {documentCardSource, documentMiniature, documentPictures, openGraphLocale, readDocumentCard, svgDataURL, withDocumentCard, writeDocumentCard} from "./document-card"
 
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html")
@@ -131,5 +131,38 @@ describe("document card", () => {
     expect(card.heroes).toEqual([{src: "https://example.org/leaf.jpg", alt: "A leaf"}])
     expect(card.miniature).toMatch(/^data:image\/svg\+xml,/)
     expect(await withDocumentCard("not a document", doc)).toBe("not a document")
+  })
+
+  it("uses the raster capture for the Schema.org thumbnail and preserves the Open Graph heroes", async () => {
+    const doc = parse(saved.replace("</body>", '<img src="https://example.org/leaf.jpg" alt="A leaf"></body>'))
+    const thumbnail = "data:image/webp;base64,AAAA"
+    const output = await withDocumentCard(saved, doc, async () => thumbnail)
+    expect(readDocumentCard(output)).toMatchObject({
+      heroes: [{src: "https://example.org/leaf.jpg", alt: "A leaf"}],
+      miniature: thumbnail,
+    })
+    expect(output.match(/property="schema:thumbnailUrl"/g)).toHaveLength(1)
+  })
+
+  it("falls back to the SVG when capture rejects or returns an invalid image", async () => {
+    const doc = parse(saved)
+    for(const capture of [async () => { throw new Error("capture failed") }, async () => "data:,"]) {
+      expect(readDocumentCard(await withDocumentCard(saved, doc, capture)).miniature).toBe(svgDataURL(documentMiniature(doc)))
+    }
+  })
+
+  it("cancels a stalled capture and falls back to the SVG", async () => {
+    vi.useFakeTimers()
+    let active: AbortSignal | undefined
+    try {
+      const output = withDocumentCard(saved, parse(saved), signal => {
+        active = signal
+        return new Promise(() => {})
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(active?.aborted).toBe(true)
+      expect(readDocumentCard(await output).miniature).toMatch(/^data:image\/svg\+xml,/)
+    }
+    finally { vi.useRealTimers() }
   })
 })
