@@ -57,6 +57,8 @@ export class RibbonButton extends LitElement {
     submenuGroups: {attribute: false},
     dropdown: {attribute: false},
     dropdownOnClick: {type: Boolean, attribute: "dropdown-on-click"},
+    dropdownIncludesAction: {attribute: false},
+    touchMenu: {state: true},
     lazyDropdown: {type: Boolean, attribute: "lazy-dropdown"},
     dropdownNoScroll: {type: Boolean, attribute: "dropdown-no-scroll"},
     dropdownCompact: {type: Boolean, attribute: "dropdown-compact"},
@@ -1194,6 +1196,7 @@ export class RibbonButton extends LitElement {
   submenuGroups: RibbonMenuGroup[] | undefined
   dropdown: TemplateResult | null = null
   dropdownOnClick = false
+  dropdownIncludesAction = false
   lazyDropdown = false
   dropdownNoScroll = false
   dropdownCompact = false
@@ -1211,6 +1214,8 @@ export class RibbonButton extends LitElement {
   variant = "default"
   notification = ""
   private submenuOpen = false
+  private touchMenu = false
+  private touchPointer?: MediaQueryList
   private notificationVisible = false
   private notificationTimer: ReturnType<typeof setTimeout> | undefined
   private detailsOpen = false
@@ -1276,13 +1281,27 @@ export class RibbonButton extends LitElement {
     }
   }
 
+  private readonly updateTouchMenu = () => {
+    this.touchMenu = this.touchPointer?.matches === true
+  }
+
   connectedCallback() {
     super.connectedCallback()
+    const root = this.getRootNode()
+    if(root instanceof ShadowRoot && root.host.localName === "app-ribbon"
+      && this.closest(".ribbon-content, .file-quick-actions") && !this.parentElement?.closest("ribbon-menu, ribbon-button")) {
+      this.touchPointer = this.ownerDocument.defaultView?.matchMedia("(pointer: coarse)")
+      this.touchPointer?.addEventListener("change", this.updateTouchMenu)
+      this.updateTouchMenu()
+    }
     document.addEventListener("pointerdown", this.handleDocumentPointerDown)
     document.addEventListener("keydown", this.handleDocumentKeydown)
   }
 
   disconnectedCallback() {
+    this.touchPointer?.removeEventListener("change", this.updateTouchMenu)
+    this.touchPointer = undefined
+    this.touchMenu = false
     this.insertionHover.clear(this)
     document.removeEventListener("pointerdown", this.handleDocumentPointerDown)
     document.removeEventListener("keydown", this.handleDocumentKeydown)
@@ -1380,7 +1399,7 @@ export class RibbonButton extends LitElement {
       if(this.disabledTooltip) this.showDetails()
       return
     }
-    if(this.dropdownOnClick && this.hasDropdown) {
+    if(this.touchMenu || this.dropdownOnClick && this.hasDropdown) {
       this.toggleSubmenu(event)
       return
     }
@@ -1418,8 +1437,12 @@ export class RibbonButton extends LitElement {
         // Border joins describe the native placement; they do not position it.
         const join = popupJoinGeometry(row.getBoundingClientRect(), submenu.getBoundingClientRect(), {edgeTolerance: 0})
         submenu.focusEditingLabel()
-        if(this.variant === "element-conversion") {
-          submenu.renderRoot.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll: true})
+        if(this.touchMenu || this.variant === "element-conversion") {
+          const commands = this.dropdown === null ? submenu : submenu.querySelector<RibbonMenu>("ribbon-menu")
+          if(commands) {
+            await commands.updateComplete
+            if(this.submenuOpen) commands.renderRoot.querySelector<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')?.focus({preventScroll: true})
+          }
         }
         if(join) {
           row.setAttribute("data-connected", join.placement)
@@ -1605,18 +1628,43 @@ export class RibbonButton extends LitElement {
     return this.submenu.length > 0 || Boolean(this.submenuGroups?.length) || this.dropdown !== null
   }
 
+  private touchMenuActions(groups: RibbonMenuGroup[]): RibbonMenuButton[] {
+    const actions = (buttons: RibbonMenuButton[]): string[] => buttons.flatMap(button => {
+      if(typeof button === "string") return [button]
+      return [...(button.menuOnly ? [] : [button.action ?? button.label]),
+        ...actions(button.submenu ?? []), ...(button.submenuGroups ?? []).flatMap(group => actions(group.buttons))]
+    })
+    const existing = new Set(groups.flatMap(group => actions(group.buttons)))
+    const items: RibbonMenuButton[] = []
+    const add = (action: string, label: string, icon: string, details: Partial<Exclude<RibbonMenuButton, string>> = {}) => {
+      if(!action || existing.has(action)) return
+      existing.add(action)
+      items.push({action, label, icon, keepDrawerOpen: this.keepDrawerOpen, ...details})
+    }
+    if(!(this.dropdownOnClick && this.hasDropdown) && !this.dropdownIncludesAction) {
+      add(this.action || this.label, this.label, this.icon || this.label, {
+        literalLabel: this.literalLabel, shortcut: this.shortcut, checked: this.toggle ? this.active : undefined, iconUrl: this.iconUrl,
+      })
+    }
+    add(this.iconAction, this.iconActionLabel || this.iconAction, this.hoverIcon || this.icon)
+    if(this.corner) add(this.cornerAction || this.action, this.cornerLabel || this.label, "Reject")
+    if(this.packageUpdate) add(this.packageUpdate.action, this.packageUpdate.label, "Refresh", {literalLabel: true, disabled: this.loading})
+    return items
+  }
+
   private get disabledTooltip() {
     return this.disabled ? this.disabledTitle ? "" : this.disabledReason
       : this.insertionDisabled ? "Unavailable at the current selection" : ""
   }
 
-  protected willUpdate() {
+  protected willUpdate(changed: Map<PropertyKey, unknown>) {
+    if(changed.has("touchMenu") && this.submenuOpen) this.closeSubmenuPopover()
     if((this.detailsOpen || this.detailsShowTimer !== undefined) && !(this.disabledTooltip || this.details)) this.hideDetails()
   }
 
   render() {
-    const hasDropdown = this.hasDropdown
-    const showSubmenuTrigger = (hasDropdown || this.openDrawer) && (!this.dropdownOnClick || Boolean(this.iconAction))
+    const hasDropdown = this.touchMenu || this.hasDropdown
+    const showSubmenuTrigger = !this.touchMenu && (hasDropdown || this.openDrawer) && (!this.dropdownOnClick || Boolean(this.iconAction))
     const action = this.action || this.label
     const conversion = isWidgetConversionAction(action)
     const rawLabel = this.literalLabel || ["package", "widget-action", "element-conversion"].includes(this.variant) || conversion
@@ -1626,6 +1674,13 @@ export class RibbonButton extends LitElement {
     const dragTag = !conversion && (this.variant === "insertion" || dragAction === "Formula") ? ribbonElementTag(this.label, dragAction) : null
     const dragPackageInsertion = this.variant === "package" && ribbonInsertionAction(dragAction) ? dragAction : null
     const shapeGallery = this.submenu.some(item => typeof item !== "string" && item.category)
+    const menuLabel = t("{label} options", {label})
+    const optionGroups = this.submenuGroups ?? [{label: menuLabel, buttons: this.submenu}]
+    const primaryActions = this.touchMenu ? this.touchMenuActions(optionGroups) : []
+    const actionGroups = primaryActions.length ? [{label: menuLabel, buttons: primaryActions}] : []
+    const visibleGroups = this.touchMenu ? [...actionGroups, ...optionGroups.filter(group => group.buttons.length || group.content)] : optionGroups
+    const menuGroups = this.dropdown === null && (!shapeGallery || this.submenuOpen)
+      ? visibleGroups : []
     const disabledTooltip = this.disabledTooltip
     const disabledTitle = this.disabled ? this.disabledTitle : ""
     const showDetailsPreview = this.detailsOpen && (this.detailsPreviewLoading || this.detailsPreview)
@@ -1633,9 +1688,9 @@ export class RibbonButton extends LitElement {
       : action.startsWith("widget-conversion:") ? t("Convert to {label}", {label})
       : `${label}${this.selectionCount > 0 ? ` +${this.selectionCount}`: ""}${this.shortcut ? ` (${this.shortcut})`: ""}`
     return html`
-      <div class=${`button-row${hasDropdown || this.openDrawer ? " has-submenu" : ""}${this.corner ? " has-corner" : ""}${this.iconAction ? " has-icon-action" : ""}`}
+      <div class=${`button-row${!this.touchMenu && (hasDropdown || this.openDrawer) ? " has-submenu" : ""}${!this.touchMenu && this.corner ? " has-corner" : ""}${!this.touchMenu && this.iconAction ? " has-icon-action" : ""}`}
         @mouseenter=${this.scheduleDetailsShow} @mouseleave=${this.leaveDetails}>
-        ${this.iconAction ? html`
+        ${this.iconAction && !this.touchMenu ? html`
           <button
             class="icon-action-trigger"
             type="button"
@@ -1660,9 +1715,9 @@ export class RibbonButton extends LitElement {
           aria-description=${disabledTitle || nothing}
           ?data-disabled-title=${disabledTitle}
           aria-busy=${this.loading ? "true" : nothing}
-          aria-pressed=${this.toggle? String(this.active): nothing}
-          aria-haspopup=${this.dropdownOnClick && hasDropdown ? this.dropdown !== null ? "dialog" : "menu" : nothing}
-          aria-expanded=${this.dropdownOnClick && hasDropdown ? String(this.submenuOpen) : nothing}
+          aria-pressed=${this.toggle && !this.touchMenu ? String(this.active) : nothing}
+          aria-haspopup=${(this.touchMenu || this.dropdownOnClick) && hasDropdown ? this.dropdown !== null ? "dialog" : "menu" : nothing}
+          aria-expanded=${(this.touchMenu || this.dropdownOnClick) && hasDropdown ? String(this.submenuOpen) : nothing}
           title=${disabledTitle || (disabledTooltip ? "" : title)}
           ?disabled=${this.disabled && !disabledTooltip && !disabledTitle}
           @mouseenter=${() => this.dispatchInsertionHover(true, "pointer")}
@@ -1677,21 +1732,21 @@ export class RibbonButton extends LitElement {
             startInsertionDrag(event, dragTag, dragPackageInsertion, icon, this.dragHTML)
           }}
         >
-          ${this.iconAction ? nothing : this.renderIcon()}
+          ${this.iconAction && !this.touchMenu ? nothing : this.renderIcon()}
           <span class="button-label">
             <span class="button-label-text" dir="auto">${label}</span>
             ${this.selectionCount > 0 ? html`<small class="selection-count">+${this.selectionCount}</small>`: ""}
           </span>
           ${this.variant === "element-conversion" ? html`<span class="submenu-chevron" aria-hidden="true"></span>` : nothing}
         </button>
-        ${this.packageUpdate ? html`
+        ${this.packageUpdate && !this.touchMenu ? html`
           <button class="package-update" type="button" aria-label=${this.packageUpdate.label} title=${this.packageUpdate.label}
             ?disabled=${this.loading || this.disabled} @click=${() => this.dispatchClick(this.packageUpdate!.action)}>
             ${ribbonIcon("Refresh")}
           </button>
         ` : nothing}
         <slot name="trailing"></slot>
-        ${this.corner === "close" ? html`
+        ${this.corner === "close" && !this.touchMenu ? html`
           <button
             class="submenu-toggle corner-trigger"
             type="button"
@@ -1731,16 +1786,17 @@ export class RibbonButton extends LitElement {
         <ribbon-menu
           variant="button"
           popover="manual"
-          .groups=${this.dropdown === null && (!shapeGallery || this.submenuOpen) ? this.submenuGroups ?? [{label: t("{label} options", {label}), buttons: this.submenu}] : []}
+          .groups=${menuGroups}
           .customContent=${this.dropdown !== null}
           .hoverSubmenus=${hoverSubmenus}
-          .label=${t("{label} options", {label})}
+          .label=${menuLabel}
           ?no-scroll=${this.dropdownNoScroll}
           ?compact-content=${this.dropdownCompact}
           ?hidden=${!this.submenuOpen}
           @ribbon-button-click=${this.handleSubmenuClick}
         >
           ${this.dropdown !== null && (!this.lazyDropdown || this.submenuOpen) ? html`
+            ${actionGroups.length ? html`<ribbon-menu variant="nested" .label=${menuLabel} .groups=${actionGroups}></ribbon-menu>` : nothing}
             <div class="button-dropdown-content">${this.dropdown}</div>
           ` : ""}
         </ribbon-menu>
