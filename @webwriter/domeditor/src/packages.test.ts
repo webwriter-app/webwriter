@@ -21,6 +21,7 @@ import {
   packageMemberAction,
   packageSnippetDependencies,
   packageWidgetSchemaDefinitions,
+  packageDocumentationExcerpt,
   refreshPackageLabels,
   sanitizePackageSnippet,
   webWriterPackageExportName,
@@ -205,6 +206,62 @@ describe("WebWriterPackageRegistry", () => {
     if(result.status === "available") expect(result.markdown.split("\n")).toHaveLength(PACKAGE_DOCUMENTATION_MAX_LINES)
   })
 
+  it("keeps excerpts within the character ceiling and resumes losslessly inside one long line", () => {
+    const text = `first\n${"x".repeat(PACKAGE_DOCUMENTATION_MAX_CHARS + 17)}\nlast`
+    const first = packageDocumentationExcerpt(text, {startLine: 2, lineCount: 2, maxCharacters: 3200})
+    expect(first.markdown).toHaveLength(3200)
+    expect(first).toMatchObject({next: {startLine: 2, lineOffset: 3200, lineCount: 2}})
+    let result = first
+    let rebuilt = result.markdown
+    while(result.next) {
+      result = packageDocumentationExcerpt(text, {...result.next, maxCharacters: 3200})
+      expect(result.markdown.length).toBeLessThanOrEqual(3200)
+      rebuilt += result.markdown
+    }
+    expect(rebuilt).toBe(`${"x".repeat(PACKAGE_DOCUMENTATION_MAX_CHARS + 17)}\nlast`)
+  })
+
+  it("caps multi-line pages at the requested character budget and returns a next cursor", () => {
+    const markdown = "one\ntwo\nthree\nfour"
+    const result = packageDocumentationExcerpt(markdown, {lineCount: 4, maxCharacters: 7})
+    expect(result.markdown).toBe("one\ntwo")
+    expect(result.next).toEqual({startLine: 2, lineOffset: 3, lineCount: 4})
+    let page = result
+    let stitched = page.markdown
+    while(page.next) {
+      page = packageDocumentationExcerpt(markdown, {...page.next, maxCharacters: 7})
+      stitched += page.markdown
+    }
+    expect(stitched).toBe(markdown)
+  })
+
+  it("advances through empty lines and a one-character budget", () => {
+    const markdown = "\n📦\n"
+    let page = packageDocumentationExcerpt(markdown, {lineCount: 1, maxCharacters: 1})
+    let stitched = page.markdown
+    for(let i = 0; page.next && i < markdown.length; i++) {
+      page = packageDocumentationExcerpt(markdown, {...page.next, maxCharacters: 1})
+      stitched += page.markdown
+    }
+    expect(page.next).toBeUndefined()
+    expect(stitched).toBe(markdown)
+  })
+
+  it("keeps surrogate pairs together when a page boundary would split one", () => {
+    const markdown = "ab😀cd"
+    const first = packageDocumentationExcerpt(markdown, {maxCharacters: 3})
+    expect(first.markdown).toBe("ab")
+    expect(first.next).toMatchObject({startLine: 1, lineOffset: 2})
+    let second = packageDocumentationExcerpt(markdown, {...first.next!, maxCharacters: 3})
+    expect(second.markdown).toBe("😀c")
+    let stitched = first.markdown + second.markdown
+    while(second.next) {
+      second = packageDocumentationExcerpt(markdown, {...second.next, maxCharacters: 3})
+      stitched += second.markdown
+    }
+    expect(stitched).toBe(markdown)
+  })
+
   it("rejects oversized documentation with an explicit result", async () => {
     const fetcher = vi.fn(async () => Response.json({readme: "x".repeat(PACKAGE_DOCUMENTATION_MAX_BYTES)}))
     await expect(new WebWriterPackageRegistry(fetcher as typeof fetch)
@@ -236,11 +293,15 @@ describe("WebWriterPackageRegistry", () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
-  it("rejects an excerpt containing one excessively long line", async () => {
+  it("pages through an excerpt containing one excessively long line", async () => {
     const fetcher = vi.fn(async () => Response.json({readme: "x".repeat(PACKAGE_DOCUMENTATION_MAX_CHARS + 1)}))
-    await expect(new WebWriterPackageRegistry(fetcher as typeof fetch)
-      .readPackageReadme({name: "@webwriter/long-line", version: "1.0.0"}))
-      .resolves.toMatchObject({status: "unavailable", reason: "too-large", message: expect.stringContaining("character")})
+    const registry = new WebWriterPackageRegistry(fetcher as typeof fetch)
+    const first = await registry.readPackageReadme({name: "@webwriter/long-line", version: "1.0.0"})
+    expect(first).toMatchObject({status: "available", next: {startLine: 1, lineOffset: PACKAGE_DOCUMENTATION_MAX_CHARS}})
+    if(first.status === "available" && first.next) {
+      await expect(registry.readPackageReadme({name: "@webwriter/long-line", version: "1.0.0"}, first.next))
+        .resolves.toMatchObject({status: "available", markdown: "x"})
+    }
   })
 
   it("validates pagination values", async () => {

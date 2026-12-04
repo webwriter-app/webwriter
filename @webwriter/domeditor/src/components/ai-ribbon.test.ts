@@ -3,6 +3,8 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import {AppRibbon, type AIEditReviewHandler} from "./ribbon"
 import {DomEditorToolbox} from "./toolbox"
 import {AI_KEYS_STORAGE_KEY, AI_PROVIDERS_STORAGE_KEY, createAIProvider, type AIProviderStore} from "../ai-provider"
+import {AIIncompleteTodoError} from "../ai-client"
+import {AIOutputLimitError} from "../ai-context"
 import {BackendClient, type BackendSession} from "../backend-client"
 import {loadInterfaceTranslations, setLanguage} from "../site-language"
 
@@ -237,6 +239,51 @@ describe("AI prompt ribbon", () => {
       expect(JSON.parse(fetch.mock.calls[5][1]!.body as string).messages.at(-1).content).toContain("Add the missing example.")
     }
     expect(toolbox.querySelector<HTMLProgressElement>(".ai-plan-progress")!.value).toBe(decision === "accept" ? 3 : 1)
+  })
+
+  it("keeps a blocked todo visible and carries on with the next planned edit", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    const edit = vi.spyOn(host, "runAIPlannedChange")
+      .mockRejectedValueOnce(new AIIncompleteTodoError("The quiz widget is unavailable."))
+      .mockResolvedValueOnce("accepted")
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Add a quiz", "Add a source list"))
+      .mockResolvedValueOnce(finalReviewResponse())
+    await host.runAIPrompt("Add a quiz and a source list.")
+    await ribbon.updateComplete
+    const items = [...ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-plan-todos > li")]
+    expect(items.map(item => item.dataset.state)).toEqual(["failed", "done", "done"])
+    expect(items[0].textContent).toContain("The quiz widget is unavailable.")
+    expect(edit.mock.calls[1][1]).toMatchObject({todo: {title: "Add a source list", completed: []}})
+  })
+
+  it("replans just the todo that reached the output limit", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    const edit = vi.spyOn(host, "runAIPlannedChange")
+      .mockRejectedValueOnce(new AIOutputLimitError())
+      .mockResolvedValue("accepted")
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Build six tabs", "Add sources"))
+      .mockResolvedValueOnce(planResponse("Build tabs a to c", "Add tabs d to f"))
+      .mockResolvedValueOnce(finalReviewResponse())
+    await host.runAIPrompt("Make six tabs, then add sources.")
+    await ribbon.updateComplete
+    const items = [...ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-plan-todos > li")]
+    expect(items.map(item => item.dataset.state)).toEqual(["done", "done", "done", "done"])
+    expect(edit.mock.calls.map(([, options]) => (options as {todo: {title: string}}).todo.title))
+      .toEqual(["Build six tabs", "Build tabs a to c", "Add tabs d to f", "Add sources"])
+    expect(edit.mock.calls[3][1]).toMatchObject({todo: {completed: ["Build tabs a to c", "Add tabs d to f"]}})
+    const replan = JSON.parse(String(fetch.mock.calls[1][1]?.body))
+    expect(replan.messages[0].content).toContain('Unfinished todo: "Build six tabs"')
+    expect(replan.messages).toContainEqual({role: "user", content: "Make six tabs, then add sources."})
   })
 
   it("memoizes chat templates on unrelated updates and refreshes replies and preview locks", async () => {

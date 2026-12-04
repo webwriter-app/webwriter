@@ -327,10 +327,16 @@ describe("readLocalPackageReadme", () => {
     expect(read).toBe(false)
   })
 
-  it("rejects an excessively long local README excerpt", async () => {
-    await expect(readLocalPackageReadme(directory({files: {"README.md": "x".repeat(PACKAGE_DOCUMENTATION_MAX_CHARS + 1)}}), {
+  it("pages through an excessively long local README line", async () => {
+    const root = directory({files: {"README.md": "x".repeat(PACKAGE_DOCUMENTATION_MAX_CHARS + 1)}})
+    const first = await readLocalPackageReadme(root, {
       packageName: "@local/demo", version: "0.1.0",
-    })).resolves.toMatchObject({status: "unavailable", reason: "too-large"})
+    })
+    expect(first).toMatchObject({status: "available", next: {startLine: 1, lineOffset: PACKAGE_DOCUMENTATION_MAX_CHARS}})
+    if(first.status === "available" && first.next) {
+      await expect(readLocalPackageReadme(root, {packageName: "@local/demo", version: "0.1.0", ...first.next}))
+        .resolves.toMatchObject({status: "available", markdown: "x"})
+    }
   })
 
   it("validates split editing-config options without throwing or warning on block, self, and line", () => {

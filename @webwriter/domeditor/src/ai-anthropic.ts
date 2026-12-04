@@ -10,6 +10,16 @@ const string = (value: unknown) => typeof value === "string" ? value : ""
 const tokens = (value: unknown) => typeof value === "number" ? value : 0
 const isThinking = (type: unknown) => type === "thinking" || type === "redacted_thinking"
 
+/** A trimmed or rewritten conversation invalidates earlier thinking signatures. Keep the
+ * original non-thinking blocks in order, particularly tool-use IDs and their arguments. */
+export function withoutAnthropicThinking(message: RecordValue): RecordValue {
+  const items = records(message.reasoning_items)
+  if(!items.some(item => item.type === "anthropic_message")) return message
+  return {...message, reasoning_items: items.map(item => item.type === "anthropic_message"
+    ? {...item, content: records(item.content).filter(block => !isThinking(block.type))}
+    : item)}
+}
+
 function messageParts(content: unknown): RecordValue[] {
   if(typeof content === "string") return content.length ? [{type: "text", text: content}] : []
   return records(content).flatMap((part): RecordValue[] => {
