@@ -1228,6 +1228,20 @@ body::part(graphic-port):hover {
   box-shadow: 0 0 0 2px rgb(147 197 253 / 80%);
 }
 
+@media (pointer: coarse) {
+  body::part(graphic-handle)::before,
+  body::part(graphic-port)::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 36px;
+    height: 36px;
+    transform: translate(-50%, -50%);
+    clip-path: circle(50%);
+  }
+}
+
 body::part(graphic-resize-nw) { cursor: nwse-resize; }
 body::part(graphic-resize-n) { cursor: ns-resize; }
 body::part(graphic-resize-ne) { cursor: nesw-resize; }

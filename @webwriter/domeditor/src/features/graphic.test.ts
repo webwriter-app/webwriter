@@ -1646,6 +1646,36 @@ describe("graphic editing", () => {
     if(outcome === "remote") expect(graphic.querySelector("marker")).toHaveAttribute("markerWidth", "8")
   })
 
+  it.each([true, false])("resolves overlapping graphics controls by nearest center only on coarse pointers (%s)", async coarse => {
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic"})
+    const graphic = document.querySelector("svg")!
+    Object.defineProperty(graphic, "getScreenCTM", {value: () => ({a: 1, b: 0, c: 0, d: 1, e: 0, f: 0})})
+    editor.features.graphic.actions.addGraphicShape({type: "addGraphicShape", shape: "line-end-arrow"})
+    const connector = graphic.querySelector("polyline")!
+    connector.setAttribute("points", "100,100 300,100")
+    clickShape(connector)
+    const arrow = editor.appendix.querySelector<HTMLButtonElement>('[data-graphic-handle="arrowhead-end"]')!
+    const endpoint = editor.appendix.querySelector<HTMLButtonElement>('[data-graphic-handle="connector-end"]')!
+    for(const button of [arrow, endpoint]) {
+      vi.spyOn(button, "getBoundingClientRect").mockImplementation(() =>
+        new DOMRect(parseFloat(button.style.left) - 4.5, parseFloat(button.style.top) - 4.5, 9, 9))
+    }
+    vi.stubGlobal("matchMedia", (query: string) => ({matches: coarse && query === "(pointer: coarse)"}))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+
+    // Both enlarged targets cover this point, which is closer to the green
+    // endpoint. Dispatch to the orange button to simulate its higher layer.
+    const pointer = {bubbles: true, composed: true, pointerId: 55, button: 0, pointerType: coarse ? "touch" : "mouse", isPrimary: true}
+    arrow.dispatchEvent(new PointerEvent("pointerdown", {...pointer, clientX: 292, clientY: 94}))
+    document.dispatchEvent(new PointerEvent("pointermove", {...pointer, buttons: 1, clientX: 272, clientY: 74}))
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    document.dispatchEvent(new PointerEvent("pointerup", pointer))
+    expect(connector.getAttribute("points")?.trim()).toBe(coarse ? "100,100 280,80" : "100,100 300,100")
+    const size = Number(graphic.querySelector("marker")?.getAttribute("markerWidth"))
+    if(coarse) expect(size).toBe(6)
+    else expect(size).toBeGreaterThan(6)
+  })
+
   it.each([false, true])("selects a connector through its arrowhead and includes both heads in its outline (rotated: %s)", rotated => {
     editor.features.graphic.actions.insertGraphic({type: "insertGraphic"})
     const graphic = document.querySelector("svg")!
