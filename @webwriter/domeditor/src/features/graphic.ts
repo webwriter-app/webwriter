@@ -108,6 +108,7 @@ type Interaction = {
   adjustmentAngle?: number
   handleOffset?: Point
   arrowhead?: {endpoint: ConnectorEndpoint, size: number, step: Point}
+  previewArrowheads?: {endpoint: ConnectorEndpoint, path: SVGPathElement}[]
   attachedConnectors: AttachedConnector[]
   portTarget?: PortTarget | null
 }
@@ -3482,7 +3483,50 @@ export class GraphicFeature extends EditorFeature {
     })
     this.editor.addAppendix(previewRoot)
     interaction.previewRoot = previewRoot
+    const item = interaction.items[0]
+    if(item.preview && (interaction.kind === "arrowhead" || interaction.kind === "connector-start" || interaction.kind === "connector-end")) {
+      const source = shapeGeometry(item.source), geometry = shapeGeometry(item.preview)
+      const stroke = getComputedStyle(source).stroke || source.getAttribute("stroke") || "none"
+      const color = getComputedStyle(source).color
+      interaction.previewArrowheads = arrowheads(item.source).flatMap(({endpoint, marker, type}) => {
+        const definition = marker.querySelector("path")!
+        const fill = getComputedStyle(definition).fill
+        const contextPaint = fill === "context-stroke"
+          || definition.getAttribute("fill") === "context-stroke" && (!fill || !CSS.supports("fill", "context-stroke"))
+        if(!contextPaint) return []
+        // Paint ordinary paths during this drag. Native markers using context
+        // paint can render black fragments in WebKit's filtered shadow SVG.
+        geometry.style.setProperty(`marker-${endpoint}`, "none", "important")
+        const path = document.createElementNS(SVG_NAMESPACE, "path")
+        path.setAttribute("class", "◆graphic-preview-arrowhead")
+        path.setAttribute("d", graphicConnectorEndings[type].path)
+        path.setAttribute("fill", stroke.toLowerCase() === "currentcolor" ? color : stroke)
+        path.setAttribute("stroke", "none")
+        geometry.after(path)
+        return [{endpoint, path}]
+      })
+      this.#positionPreviewArrowheads(interaction, item.preview)
+    }
     setPresentationState(document.body, "graphic-manipulating")
+  }
+
+  #positionPreviewArrowheads(interaction: Interaction, preview: SVGGraphicsElement) {
+    const geometry = shapeGeometry(preview)
+    for(const {endpoint, path} of interaction.previewArrowheads ?? []) {
+      const head = connectorEnding(geometry, endpoint)
+      const position = connectorEndpointDirection(preview, endpoint)
+      if(!head || !position) {
+        path.setAttribute("display", "none")
+        continue
+      }
+      path.removeAttribute("display")
+      const {tip, direction} = position
+      const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI
+      const scale = Math.min(head.size, head.height) * connectorMarkerScale(shapeGeometry(interaction.items[0].source), head.units) / 10
+      const refX = attributeNumber(head.marker, "refX"), refY = attributeNumber(head.marker, "refY")
+      const transform = geometry.getAttribute("transform") ?? ""
+      path.setAttribute("transform", `${transform} translate(${tip.x} ${tip.y}) rotate(${angle}) scale(${scale}) translate(${-refX} ${-refY})`.trim())
+    }
   }
 
   #scheduleInteractionFrame() {
@@ -3500,6 +3544,7 @@ export class GraphicFeature extends EditorFeature {
       interaction.matrix = this.#screenMatrix(graphic)
       if(interaction.previewRoot) this.#positionPreviewRoot(interaction.previewRoot, graphic, interaction.matrix)
       const guides = this.#applyInteractionSet(previews, interaction)
+      if(interaction.previewArrowheads?.length) this.#positionPreviewArrowheads(interaction, previews[0])
       const previewMap = new Map<Element, Element>(interaction.items.flatMap(item => item.preview ? [[item.source, item.preview] as const] : []))
       interaction.attachedConnectors.forEach(item => {
         if(item.preview) previewMap.set(item.source, item.preview)
