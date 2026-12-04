@@ -3984,6 +3984,44 @@ describe("delete()", () => {
     expect(editor.toHTML(true)).toBe('<details open=""><summary>Head<inline-widget data-authored="keep"></inline-widget>Body</summary><p></p></details>')
   })
 
+  it.each([["keydown", 5], ["keydown", 6], ["beforeinput", 5], ["beforeinput", 6]] as const)(
+    "rejoins a split paragraph at its exact text boundary via %s at offset %s", (type, offset) => {
+      document.body.innerHTML = "<p>Hello World</p>"
+      const text = document.querySelector("p")!.firstChild!
+      $.move(text, offset)
+      const input = (key: string, inputType: string) => {
+        const init = {bubbles: true, cancelable: true}
+        const event = type === "keydown" ? new KeyboardEvent(type, {...init, key})
+          : new InputEvent(type, {...init, inputType})
+        document.body.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(true)
+      }
+
+      input("Enter", "insertParagraph")
+      expect(Array.from(document.querySelectorAll("p"), p => p.textContent)).toEqual(["Hello World".slice(0, offset), "Hello World".slice(offset)])
+      input("Backspace", "deleteContentBackward")
+
+      const paragraph = document.querySelector("p")!
+      expect(document.querySelectorAll("p")).toHaveLength(1)
+      expect(paragraph.textContent).toBe("Hello World")
+      expect(document.getSelection()!.anchorNode).toBe(paragraph.firstChild)
+      expect(document.getSelection()!.anchorOffset).toBe(offset)
+    })
+
+  it("joins across authored comments and retains marked text and the join caret", () => {
+    document.body.innerHTML = "<p><strong>Hello </strong></p><!--between--><p><!--inside--><strong>World</strong></p>"
+    const text = document.querySelector("p:last-child strong")!.firstChild!
+    $.move(text, 0)
+    editor.features.manipulation.delete("backward")
+
+    expect(document.querySelectorAll("p")).toHaveLength(1)
+    expect(document.querySelector("p")!.innerHTML).toBe("<strong>Hello </strong><!--inside--><strong>World</strong>")
+    expect(document.body.innerHTML).toContain("<!--between-->")
+    const range = document.getSelection()!.getRangeAt(0).cloneRange()
+    range.setStart(document.querySelector("p")!, 0)
+    expect(range.toString()).toBe("Hello ")
+  })
+
   it.each(["hello w", "hello <b>w</b>", "hello <!--keep--><b data-authored='keep'><i>w</i></b>"])("preserves the trailing space when deleting the last letter in %s", html => {
     document.body.innerHTML = `<p>${html}</p>`
     const paragraph = document.querySelector("p")!
