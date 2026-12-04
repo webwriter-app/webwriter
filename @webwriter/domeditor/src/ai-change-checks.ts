@@ -3,8 +3,8 @@ import {documentLayoutMode, layoutPrimitive} from "./document-layout"
 /**
  * Findings about a change that an AI proposes, read from the current document
  * and the operations before anything is applied: what the change removes
- * besides what it adds, the addresses and IDs it changes, and what it changes
- * outside a selection the request is about. The model weighs them against the
+ * besides what it adds, the addresses and IDs it changes, IDs it repeats inside
+ * a widget, and what it changes outside a selection the request is about. The model weighs them against the
  * request in its check round (see ai-client.ts); they are not errors.
  */
 
@@ -131,6 +131,28 @@ function changedAttributes(changes: AIChangeForCheck[]): string[] {
   return findings
 }
 
+/** IDs repeated among the parts of one widget. The editor renames repeated IDs
+ * of authored elements but leaves widget content alone, since only the widget
+ * knows which part its own references, such as a solution, mean. */
+function repeatedWidgetIds(body: HTMLElement, changes: AIChangeForCheck[]): string[] {
+  const findings: string[] = []
+  for(const change of changes) {
+    if(typeof change.html !== "string") continue
+    const counts = new Map<Element, Map<string, number>>()
+    for(const element of fragment(body, change.html).querySelectorAll("[id]")) {
+      let widget = element.parentElement
+      while(widget && !isWidget(widget)) widget = widget.parentElement
+      if(!widget || !element.id) continue
+      const ids = counts.get(widget) ?? new Map<string, number>()
+      counts.set(widget, ids.set(element.id, (ids.get(element.id) ?? 0) + 1))
+    }
+    for(const [widget, ids] of counts) for(const [id, number] of ids) if(number > 1) {
+      findings.push(`Gives ${number} parts of a <${widget.localName}> the ID “${clip(id, 100)}”. A widget tells its parts apart by ID, so give each its own and check what refers to them, such as a solution.`)
+    }
+  }
+  return findings
+}
+
 /** Changes beyond the selected text, when the request is about a selection. */
 function outsideSelection(body: HTMLElement, changes: AIChangeForCheck[], selection: Range): string[] {
   const findings: string[] = []
@@ -167,6 +189,7 @@ export function aiChangeFindings(body: HTMLElement, changes: AIChangeForCheck[],
   const findings = [
     ...removedItems(body, changes),
     ...changedAttributes(changes),
+    ...repeatedWidgetIds(body, changes),
     ...selection && !selection.collapsed ? outsideSelection(body, changes, selection) : [],
   ]
   return [...new Set(findings)].slice(0, maximumFindings)

@@ -1,7 +1,7 @@
 import {t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, presentationStateElements, setPresentationState, setPresentationStates} from "../presentation-state.js"
 import {EditorFeature} from "."
-import {aiEditReviewEvent, type AIEditReviewAction} from "../editor-bridge"
+import {aiEditReviewEvent, type AIEditReviewAction, type ElementStyleMutation} from "../editor-bridge"
 import type {DOMChangePreview} from "../domdoc"
 import {stripActiveContent} from "../active-content"
 import {isMarkElement} from "../marks"
@@ -14,6 +14,8 @@ import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettabl
 import {boardClass, canvasClass, documentLayoutMode, slidesClass} from "../document-layout"
 import {getDocumentRoot, type DocumentLayoutMode} from "../document-template"
 import {aiChangeFindings, aiDocumentReviewFacts} from "../ai-change-checks"
+import {documentThemeProperties} from "../document-theme-options"
+import {remapProposedAuthoredIds} from "../authored-identities"
 
 const nativeLayoutClasses = {board: boardClass, canvas: canvasClass, slides: slidesClass}
 
@@ -51,6 +53,30 @@ const serializeFragment = (fragment: DocumentFragment) => {
 
 /** Realm-independent state transfer used when package changes reload the
  * iframe and, with it, the custom-element registry. */
+/** Target words models use for the whole document instead of a read target ID. */
+/** Operations on an element's own attributes or styles, which leave its content alone. */
+const changesOwnProperties = (operation: AIChangeOperation) => operation.type === "set_styles" || operation.type === "set_attributes"
+/** Plain declarations that mean a document theme option on BODY, which keeps only its background and the theme. */
+const bodyThemeAliases: Partial<Record<string, string>> = {"font-family": "--ww-font-family", "font-size": "--ww-font-size", color: "--ww-text-color"}
+/** BODY styles in the theme's terms; a declaration BODY would silently drop is refused, so a summary never claims it. */
+const aiBodyStyles = (styles: Record<string, ElementStyleMutation>) => {
+  const mapped: Record<string, ElementStyleMutation> = {}
+  for(const [name, value] of Object.entries(styles)) {
+    const alias = bodyThemeAliases[name.trim().toLowerCase()]
+    if(alias && alias in styles) continue
+    mapped[alias ?? name] = value
+  }
+  const refused = Object.keys(mapped).filter(name => name !== "background" && !name.startsWith("background-") && !documentThemeProperties.includes(name))
+  if(refused.length) throw authoringError([`BODY styles take only background-color and the document theme (${documentThemeProperties.filter(name => name !== "background-color").join(", ")}), not ${refused.map(name => JSON.stringify(name)).join(", ")}. Style elements inside the body for anything else.`])
+  return mapped
+}
+/** The document theme as set on BODY; theme accents are kept on the root element, where set_styles on BODY puts them. */
+const aiDocumentTheme = () => Object.fromEntries(documentThemeProperties.flatMap(name => {
+  const value = document.body.style.getPropertyValue(name).trim() || document.documentElement.style.getPropertyValue(name).trim()
+  return value ? [[name, value]] : []
+}))
+const wholeDocumentTarget = /^\s*(?:body|head|html|document)?\s*$/i
+
 export class StateFeature extends EditorFeature {
   private readonly aiReadPrefix = crypto.randomUUID()
   private aiReadSequence = 0
@@ -89,15 +115,20 @@ export class StateFeature extends EditorFeature {
     return id
   }
 
-  private resolveAITarget(id: string, verify = false, allowTitleOnly = false, bodyBoundaryPosition?: "append" | "prepend") {
+  /**
+   * `ownProperties` is for changes to the element's own attributes or styles, which do not depend on its content: any
+   * read of the element identifies it, also one whose HTML was cut off or has changed since, and any BODY target.
+   */
+  private resolveAITarget(id: string, verify = false, allowTitleOnly = false, bodyBoundaryPosition?: "append" | "prepend", ownProperties = false) {
     const target = this.aiTargets.get(id)
     if(!target) throw new Error(`Unknown target ${JSON.stringify(id)}: copy a target ID that a read or inspection returned in this turn, or omit target to read the whole BODY`)
-    if(target.titleOnly && !allowTitleOnly) throw new Error("This title-only target can be used only with set_document_title")
-    if(target.bodyBoundary && !bodyBoundaryPosition) throw new Error("This BODY boundary target supports only insert_html with append or prepend")
+    const ownBody = ownProperties && target.node === document.body
+    if(target.titleOnly && !allowTitleOnly && !ownBody) throw new Error("This title-only target can be used only with set_document_title")
+    if(target.bodyBoundary && !bodyBoundaryPosition && !ownBody) throw new Error("This BODY boundary target supports only insert_html with append or prepend")
     if(!document.body.contains(target.node) || target.node.parentNode !== target.parent
-      || verify && (!target.complete && !(bodyBoundaryPosition && target.bodyBoundary) || documentLayoutMode() !== target.layout
+      || verify && (!target.complete && !ownProperties && !(bodyBoundaryPosition && target.bodyBoundary) || documentLayoutMode() !== target.layout
         || target.bodyBoundary && target.node === document.body && (bodyBoundaryPosition === "append" && target.lastChild !== document.body.lastChild || bodyBoundaryPosition === "prepend" && target.firstChild !== document.body.firstChild)
-        || !target.titleOnly && !target.bodyBoundary && this.aiHTML(target.node) !== target.html)) {
+        || !target.titleOnly && !target.bodyBoundary && !ownProperties && this.aiHTML(target.node) !== target.html)) {
       throw new Error("The target changed or the read was incomplete; read the current target again")
     }
     const atomic = atomicEditingContainer(target.node, this.editor.schema)
@@ -146,20 +177,21 @@ export class StateFeature extends EditorFeature {
   private readAIDocument(options: AIReadDocumentOptions) {
     if(options.mode !== undefined && !["html", "outline", "head", "boundary"].includes(options.mode)) throw new TypeError("Unknown document read mode")
     if(options.includeHead !== undefined && typeof options.includeHead !== "boolean") throw new TypeError("includeHead must be boolean")
-    // Models that fill every parameter send an empty target, or the word BODY, for the whole body.
-    const node = options.target === undefined || /^\s*(body)?\s*$/i.test(options.target) ? document.body : this.resolveAITarget(options.target)
+    // Models that fill every parameter send an empty target, or a word such as BODY, HEAD or document, for the whole body.
+    // Head and boundary reads concern the whole document, so a target sent along with them is ignored.
+    const node = options.target === undefined || wholeDocumentTarget.test(options.target) || options.mode === "head" || options.mode === "boundary"
+      ? document.body : this.resolveAITarget(options.target)
     const outline = options.mode === "outline"
     const headOnly = options.mode === "head"
     const {offset, limit} = aiPage(options, outline ? 50 : 200000)
-    if(headOnly && options.target !== undefined && !/^\s*(body)?\s*$/i.test(options.target)) throw new TypeError("Head mode reads BODY metadata only")
     if(headOnly) {
       const target = this.aiTarget(document.body, true, {titleOnly: true, saveHTML: false})
       const head = this.editor.features.head.state()
       const language = document.documentElement.getAttribute("lang")?.trim()
-      return {target, mode: "head", layout: documentLayoutMode(), head: {title: head.title, description: head.description, keywords: head.keywords, author: head.author, language: head.language}, headWritable: ["title"], ...(language ? {language} : {})}
+      const theme = aiDocumentTheme()
+      return {target, mode: "head", layout: documentLayoutMode(), head: {title: head.title, description: head.description, keywords: head.keywords, author: head.author, language: head.language}, headWritable: ["title"], ...(language ? {language} : {}), ...(Object.keys(theme).length ? {theme} : {})}
     }
     if(options.mode === "boundary") {
-      if(options.target !== undefined && !/^\s*(body)?\s*$/i.test(options.target)) throw new TypeError("Boundary mode reads BODY insertion boundaries only")
       return {
         target: this.aiTarget(document.body, false, {bodyBoundary: true, saveHTML: false}),
         mode: "boundary", nodeType: Node.ELEMENT_NODE, tagName: "body", htmlScope: "contents",
@@ -184,6 +216,7 @@ export class StateFeature extends EditorFeature {
       offset, total, nextOffset, truncated: offset > 0 || nextOffset !== undefined,
       ...(options.includeHead && node === document.body ? {review: aiDocumentReviewFacts(document.body)} : {}),
       ...(options.includeHead ? {head: (() => { const {title, description, keywords, author, language} = this.editor.features.head.state(); return {title, description, keywords, author, language} })(), headWritable: ["title"]} : {}),
+      ...(options.includeHead && node === document.body && Object.keys(aiDocumentTheme()).length ? {theme: aiDocumentTheme()} : {}),
     }
   }
 
@@ -196,7 +229,9 @@ export class StateFeature extends EditorFeature {
     if(!Array.isArray(properties) || properties.length > 50 || properties.some(name => typeof name !== "string" || name.length > 100)) throw new TypeError("Provide up to 50 CSS property names")
     if(!options.targets && !options.selector && !options.text) throw new TypeError("Provide target IDs, a CSS selector, or text to find")
     const searchable = "h1,h2,h3,h4,h5,h6,p,blockquote,pre,li,dt,dd,summary,th,td,caption,figcaption"
-    const nodes = options.targets ? options.targets.map(id => this.resolveAITarget(id)) : Array.from(document.body.querySelectorAll(options.selector ?? searchable))
+    // A selector can also name the body itself, whose styles set the whole document's look.
+    const nodes = options.targets ? options.targets.map(id => this.resolveAITarget(id))
+      : [...options.selector && document.body.matches(options.selector) ? [document.body] : [], ...document.body.querySelectorAll(options.selector ?? searchable)]
     const normalizeText = (text: string) => text.replace(/\s+/gu, " ").trim().toLowerCase()
     const text = options.text ? normalizeText(options.text) : ""
     const elements = nodes.filter((node): node is Element => node instanceof Element
@@ -225,7 +260,8 @@ export class StateFeature extends EditorFeature {
       range.collapse(position === "before")
     }
     else if(position === "prepend" || position === "append") {
-      if(!(target instanceof Element) || atomicEditingContainer(target, this.editor.schema) === target) throw new Error("Insert beside an atomic element, not inside it")
+      if(!(target instanceof Element)) throw new Error("Insert beside a text node, not inside it")
+      if(atomicEditingContainer(target, this.editor.schema) === target) throw new Error(`<${target.localName}> is edited as one unit: insert before or after it, or, to change what it contains, replace the whole element with replace_html${target.localName.includes("-") ? " using its package's documented markup" : ""}`)
       range.selectNodeContents(target)
       range.collapse(position === "prepend")
     }
@@ -309,8 +345,8 @@ export class StateFeature extends EditorFeature {
     if(!Array.isArray(availableWidgets) || availableWidgets.some(tag => typeof tag !== "string")) throw new TypeError("Invalid widget capabilities")
     const invalidated = new Set<Node>()
     const targets = new Set<Node>()
-    const resolve = (id: string, boundaryPosition?: "append" | "prepend") => {
-      const node = this.resolveAITarget(id, true, false, boundaryPosition)
+    const resolve = (id: string, boundaryPosition?: "append" | "prepend", ownProperties = false) => {
+      const node = this.resolveAITarget(id, true, false, boundaryPosition, ownProperties)
       if([...invalidated].some(previous => previous === node || previous.contains(node))) {
         throw new Error(`Operations overlap: one targets <${node.nodeName.toLowerCase()}>, which an earlier operation of this batch replaces, removes or moves (or it lies inside that element). Make one operation that writes that element's final HTML instead`)
       }
@@ -339,6 +375,7 @@ export class StateFeature extends EditorFeature {
           const nodes = Array.from(fragment.childNodes)
           this.assertLayoutReplacement(range, nodes)
           range.deleteContents()
+          remapProposedAuthoredIds(fragment, document, this.editor.features.widget.isWidget)
           range.insertNode(fragment)
           nodes.forEach(node => targets.add(node))
         }
@@ -349,7 +386,8 @@ export class StateFeature extends EditorFeature {
         if(this.aiTargets.get(operation.target)?.title !== head.title) throw new Error("The document title changed; read the current document again")
         return () => head.writeTitle(operation.text.trim())
       }
-      const target = resolve(operation.target, operation.type === "insert_html" ? operation.position === "append" || operation.position === "prepend" ? operation.position : undefined : undefined)
+      const target = resolve(operation.target, operation.type === "insert_html" ? operation.position === "append" || operation.position === "prepend" ? operation.position : undefined : undefined,
+        changesOwnProperties(operation))
       if(operation.type === "set_text") {
         if(typeof operation.text !== "string" || operation.text.length > maximumAIHTMLLength) throw new TypeError("Provide bounded replacement text")
         if(target === document.body || target instanceof Element && (target.children.length || atomicEditingContainer(target, this.editor.schema))) throw new Error("set_text needs a text node or a text-only native element")
@@ -372,9 +410,9 @@ export class StateFeature extends EditorFeature {
         return () => Object.entries(operation.attributes).forEach(([name, value]) => this.editor.features.manipulation.setAuthoredElementAttribute(target, name, value))
       }
       if(operation.type === "set_styles") {
+        // A widget host's own box can be styled like any element; configuring the widget is what needs its reference.
         if(!(target instanceof Element)) throw new TypeError("Styles need an element target")
-        if(target.localName.includes("-") && !availableWidgets.includes(target.localName)) throw new Error("Read this widget's package with read_widget_reference before configuring it")
-        const styles = operation.styles
+        const styles = target === document.body ? aiBodyStyles(operation.styles) : operation.styles
         const entries = this.editor.features.manipulation.validateElementStyles(styles)
         const used = authoredVocabulary(document.body).properties
         const unsettable = entries.filter(entry => entry.value !== null && !authorSettableStyleProperty(entry.name) && !used.has(entry.name))
@@ -451,6 +489,7 @@ export class StateFeature extends EditorFeature {
         }
         else this.assertLayoutReplacement(current, nodes)
         current.deleteContents()
+        remapProposedAuthoredIds(fragment, document, this.editor.features.widget.isWidget)
         current.insertNode(fragment)
         if(operation.type === "replace_document" && documentLayoutMode() === "slides") this.editor.features.slides.ensureContent()
         nodes.forEach(node => targets.add(node))
@@ -832,7 +871,7 @@ export class StateFeature extends EditorFeature {
         .filter((range): range is Range => Boolean(range && !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected)).at(-1)
       const changes = operations.filter(operation => operation.type !== "set_document_title")
         .map(operation => ({...operation, target: "target" in operation
-          ? this.resolveAITarget(operation.target, true, false, operation.type === "insert_html" && (operation.position === "append" || operation.position === "prepend") ? operation.position : undefined)
+          ? this.resolveAITarget(operation.target, true, false, operation.type === "insert_html" && (operation.position === "append" || operation.position === "prepend") ? operation.position : undefined, changesOwnProperties(operation))
           : undefined}))
       return {status: "checked", findings: aiChangeFindings(document.body, changes, selection)}
     },

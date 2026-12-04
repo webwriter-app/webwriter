@@ -1,6 +1,6 @@
 {
   "package": "builtin",
-  "folder": "quiz",
+  "folder": "tasks",
   "document": "<h1>Photosynthesis</h1><p>Plants make their own food. In the leaves, chlorophyll captures the energy of sunlight. Carbon dioxide enters the leaf through tiny openings called stomata, and water comes up from the roots.</p><h2>What plants produce</h2><p>Using the light energy, the plant turns carbon dioxide and water into glucose. Oxygen is released into the air as a by-product.</p><figure id=\"leaf-figure\"><img src=\"images/leaf-cross-section.png\" alt=\"Cross-section of a leaf with its cell layers\"><figcaption>Cross-section of a leaf</figcaption></figure><h2>Why it matters</h2><p>Almost all life on Earth depends on photosynthesis, directly or indirectly, because it provides food and oxygen.</p>",
   "requests": [
     {

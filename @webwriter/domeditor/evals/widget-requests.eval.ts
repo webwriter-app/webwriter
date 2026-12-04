@@ -44,7 +44,7 @@ test("widget requests", async () => {
           packages: installed, catalog,
           request: request.request, turns: request.turns, attachments, turnAttachments,
           startDocument: request.document, body: request.body, head: request.head, selection: request.selection, locale,
-          checks: {expect: request.expect, preserve: request.preserve, preserveComments: request.preserveComments, addresses: request.addresses,
+          checks: {expect: request.expect, preserve: request.preserve, preserveComments: request.preserveComments, restyle: request.restyle, addresses: request.addresses,
             forbid: request.forbid, accessibility: request.accessibility},
           provider, apiKey, model, effort, review, fetch: nodeFetch,
         })

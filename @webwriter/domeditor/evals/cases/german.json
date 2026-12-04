@@ -1,6 +1,6 @@
 {
   "package": "german",
-  "folder": "quiz",
+  "folder": "tasks",
   "locale": "de",
   "requests": [
     {

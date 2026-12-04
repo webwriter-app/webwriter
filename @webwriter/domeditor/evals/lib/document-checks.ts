@@ -9,6 +9,8 @@ export type DocumentCheckOptions = {
   preserve: string[]
   /** Every comment of the start document must still be there. */
   preserveComments?: boolean
+  /** Preserved elements are compared without their inline styles, for requests that restyle the document. */
+  restyle?: boolean
   /** true: all addresses; "media": only those of images, audio, video and embeds, so links to pages stay free; a list: all, plus these. */
   addresses?: boolean | "media" | string[]
   /** Addresses the attempt was given, which the document may also use: attachment file names, and media addresses a search_media result returned. */
@@ -22,7 +24,12 @@ export function parseBody(html: string) {
   return new DOMParser().parseFromString(/^\s*<body[\s>]/i.test(html) ? `<html>${html}</html>` : `<body>${html}</body>`, "text/html").body
 }
 
-const outerHTML = (elements: Iterable<Element>) => Array.from(elements, element => element.outerHTML)
+const outerHTML = (elements: Iterable<Element>, withoutStyles = false) => Array.from(elements, element => {
+  if(!withoutStyles) return element.outerHTML
+  const copy = element.cloneNode(true) as Element
+  for(const styled of [copy, ...copy.querySelectorAll("[style]")]) styled.removeAttribute("style")
+  return copy.outerHTML
+})
 
 /** Every address the document refers to, except fragments within it and inline data; with `media`, only media addresses. */
 export function documentAddresses(body: HTMLElement, media = false) {
@@ -90,7 +97,7 @@ export function documentIssues(startHTML: string, finalHTML: string, options: Do
   const issues: DocumentIssue[] = []
   if(options.expect === "no-change" && start.outerHTML !== final.outerHTML) issues.push({kind: "unchanged", message: "The document changed, although the turn had to leave it as it was."})
   for(const selector of options.preserve) {
-    const before = outerHTML(start.querySelectorAll(selector)), after = outerHTML(final.querySelectorAll(selector))
+    const before = outerHTML(start.querySelectorAll(selector), options.restyle), after = outerHTML(final.querySelectorAll(selector), options.restyle)
     const missing = before.filter(html => !after.includes(html))
     if(missing.length) issues.push({kind: "preserve", message: `${missing.length} of ${before.length} elements matching ${selector} did not stay as they were (first: ${missing[0].slice(0, 120)}).`})
   }

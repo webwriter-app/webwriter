@@ -2,7 +2,7 @@
 // handler, with an in-process editor core on the test document instead of the editor frame.
 import {DOMEditor} from "../../src/domeditor"
 import {DomEditor} from "../../src/components/dom-editor"
-import {completeAIConversation, requestsReadOnlyAI, type AIAttachment, type AIConversationMessage, type AIDocumentToolCall} from "../../src/ai-client"
+import {completeAIConversation, prepareAIConversation, requestsReadOnlyAI, runAIEditTurn, type AIAttachment, type AICompletionOptions, type AIConversationMessage, type AIDocumentToolCall, type AIPlanStepState} from "../../src/ai-client"
 import type {AIEffort, AIProviderConfig} from "../../src/ai-provider"
 import {isAIEditTool} from "../../src/ai-tools"
 import {customElementsManifestPath, localizeSnippet, sanitizePackageSnippet, type PackageMember, type WebWriterPackage} from "../../src/packages"
@@ -31,6 +31,8 @@ export type AttemptRecord = {
   startHtml: string
   /** Proposals of every turn; `turn` counts the earlier turns before it, so the graded turn's have turns.length. */
   proposals: {id: string, turn: number, summary: string, operations: unknown, nextPrompt?: string}[]
+  /** The graded turn's plan as the chat shows it (runAIEditTurn): its todos, the final review last, and notices. */
+  plan?: {steps: {title: string, state: AIPlanStepState, findings?: string[]}[], notices: string[]}
   /** What read_current_selection last returned to the assistant, to confirm the selection reached it. */
   selectionRead?: {kind?: string, text?: string}
   html: string
@@ -51,7 +53,8 @@ const clip = (value: unknown, limit = 6000) => {
 
 /** Token counts from a chat-completions response, also from the chunks of a streamed one. */
 function usageOf(text: string): Record<string, number> | undefined {
-  // The last usage object wins: streams repeat it, and the Responses API nests details in it.
+  // Streams repeat the usage object or split it (Claude sends input tokens first, output tokens last): each count
+  // keeps its largest value. The Responses API nests details in it.
   let usage: Record<string, number> | undefined
   for(let index = text.indexOf('"usage"'); index >= 0; index = text.indexOf('"usage"', index + 1)) {
     const open = text.indexOf("{", index)
@@ -60,7 +63,10 @@ function usageOf(text: string): Record<string, number> | undefined {
     for(; close < text.length; close++) if(text[close] === "{") depth++; else if(text[close] === "}" && --depth === 0) break
     try {
       const value = JSON.parse(text.slice(open, close + 1)) as Record<string, unknown>
-      usage = Object.fromEntries(Object.entries(value).filter(([, item]) => typeof item === "number")) as Record<string, number>
+      for(const [key, item] of Object.entries(value)) if(typeof item === "number") (usage ??= {})[key] = Math.max(usage[key] ?? 0, item)
+      // Reasoning shares the output limit; chat completions and Responses report it among the output details.
+      const details = (value.completion_tokens_details ?? value.output_tokens_details) as {reasoning_tokens?: unknown} | undefined
+      if(typeof details?.reasoning_tokens === "number") (usage ??= {}).reasoning_tokens = Math.max(usage.reasoning_tokens ?? 0, details.reasoning_tokens)
     }
     catch { /* A partial chunk carries no usage. */ }
   }
@@ -201,8 +207,12 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
     // The body as the document has it: its content, inside a <body> tag when the body has attributes such as a layout class
     // or styles. The full serialization drops editing artifacts, on the body too.
     const bodyHTML = () => {
-      const attributes = Array.from(new DOMParser().parseFromString(core.toHTML(false, false), "text/html").body.attributes)
-      const tag = attributes.map(attribute => `${attribute.name}="${attribute.value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;")}"`).join(" ")
+      const saved = new DOMParser().parseFromString(core.toHTML(false, false), "text/html")
+      const quote = (value: string) => value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;")
+      const tag = Array.from(saved.body.attributes).map(attribute => `${attribute.name}="${quote(attribute.value)}"`).join(" ")
+      // Theme accents set on BODY are kept on the root element: show its style so judges see the whole theme.
+      const rootStyle = saved.documentElement.getAttribute("style")?.trim()
+      if(rootStyle) return `<html style="${quote(rootStyle)}"><body${tag ? ` ${tag}` : ""}>${core.toHTML(true)}</body></html>`
       return tag ? `<body ${tag}>${core.toHTML(true)}</body>` : core.toHTML(true)
     }
     const startHtml = bodyHTML()
@@ -252,7 +262,7 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
     const recordingFetch: typeof globalThis.fetch = async (input, init) => {
       const begun = Date.now()
       // Streamed answers report token counts only when asked to; nothing else about the request changes.
-      if(typeof init?.body === "string" && init.body.includes('"stream":true')) {
+      if(typeof init?.body === "string" && init.body.includes('"stream":true') && String(input).endsWith("/chat/completions")) {
         const body = JSON.parse(init.body)
         init = {...init, body: JSON.stringify({...body, stream_options: {include_usage: true}})}
       }
@@ -266,36 +276,62 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
       return response
     }
 
-    // One turn as the ribbon runs it: the chat so far plus the new message; edits become protocol lines.
+    // One turn as the ribbon runs it (runAIPrompt): the chat so far plus the new message. An editing turn is planned
+    // as todos whose changes the teacher accepts one by one, then checked against the request (runAIEditTurn).
     const history: AIConversationMessage[] = []
     const turnRecords: NonNullable<AttemptRecord["turns"]> = []
+    let plan: AttemptRecord["plan"]
     const runTurn = async (request: string, attachments: AIAttachment[], decision: "accept" | "reject" = "accept") => {
       pending = undefined
       const message: AIConversationMessage = {role: "user", content: request, ...attachments.length ? {attachments} : {}}
+      const readOnly = requestsReadOnlyAI(request)
+      const decided: AIDocumentToolCall[] = []
+      const steps: NonNullable<AttemptRecord["plan"]>["steps"] = [], notices: string[] = []
+      plan = {steps, notices}
       let response: string | undefined, error: string | undefined
       try {
-        response = await completeAIConversation({provider: options.provider, apiKey: options.apiKey, model: options.model, effort: options.effort,
-          messages: [...history, message], readOnly: requestsReadOnlyAI(request), review: options.review, toolHandler, fetch: recordingFetch, readPdfText: readPdfTextInNode})
+        const turnOptions: AICompletionOptions = {provider: options.provider, apiKey: options.apiKey, model: options.model, effort: options.effort,
+          messages: [...history, message], readOnly, toolHandler, fetch: recordingFetch, readPdfText: readPdfTextInNode}
+        turnOptions.context = await prepareAIConversation(turnOptions)
+        if(readOnly) response = await completeAIConversation(turnOptions)
+        else await runAIEditTurn(turnOptions, {
+          change: async change => {
+            pending = undefined
+            await completeAIConversation(change)
+            const proposal = pending as AIDocumentToolCall | undefined
+            if(!proposal) throw new Error("The assistant did not propose a change for this todo.")
+            // The teacher accepts the proposal (or rejects it, where an earlier turn says so).
+            await editor.handleAIEditReview(decision === "accept" ? "accept" : "reject", proposal)
+            decided.push(proposal)
+            pending = undefined
+            return decision === "accept" ? "accepted" : "rejected"
+          },
+          plan: titles => steps.splice(0, steps.length, ...titles.map(title => ({title, state: "pending" as const}))),
+          split: (index, titles) => steps.splice(index, 1, ...titles.map(title => ({title, state: "pending" as const}))),
+          step: (index, state, findings) => { steps[index] = {...steps[index], state, ...findings?.length ? {findings} : {}} },
+          finish: state => steps.forEach((step, index) => {
+            steps[index] = {...step, state: step.state === "working" || step.state === "review" ? state : step.state === "pending" ? "skipped" : step.state}
+          }),
+          notice: message => notices.push(message),
+        })
       }
       catch(caught) { error = caught instanceof Error ? caught.message : String(caught) }
-      const proposal = pending as AIDocumentToolCall | undefined
-      // The teacher accepts the proposal (or rejects it, where an earlier turn says so).
-      if(proposal) await editor.handleAIEditReview(decision === "accept" ? "accept" : "reject", proposal)
-      history.push(message, {role: "assistant", content: proposal
-        ? `Document change ${proposal.id}: ${decision === "accept" ? "accepted" : "rejected"}. ${String(proposal.arguments.summary ?? "")}`
+      history.push(message, {role: "assistant", content: decided.length
+        ? decided.map(proposal => `Document change ${proposal.id}: ${decision === "accept" ? "accepted" : "rejected"}. ${String(proposal.arguments.summary ?? "")}`).join("\n")
         : response ?? `The request failed: ${error ?? "no answer"}`})
-      return {proposal, response, error}
+      return {proposal: decided.at(-1), proposals: decided, response, error}
     }
     for(const earlier of options.turns ?? []) {
       const files = (earlier.attachments ?? []).map(name => options.turnAttachments?.get(name)).filter((file): file is AIAttachment => Boolean(file))
       const result = await runTurn(earlier.request, files, earlier.decision)
-      turnRecords.push({request: earlier.request, ...result.proposal ? {decision: turn.decision ?? "accept", summary: String(result.proposal.arguments.summary ?? "")} : {},
+      turnRecords.push({request: earlier.request, ...result.proposal ? {decision: earlier.decision ?? "accept", summary: String(result.proposal.arguments.summary ?? "")} : {},
         ...result.response ? {response: String(clip(result.response, 1000))} : {}, ...result.error ? {error: result.error} : {}})
       turn++
     }
     const selection = options.selection ? select(options.selection.selector, options.selection.text) : undefined
     const turnStart = bodyHTML()
     const {proposal, response, error} = await runTurn(options.request, options.attachments ?? [])
+    const gradedPlan = plan
 
     const html = bodyHTML()
     const body = parseBody(html)
@@ -314,7 +350,7 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
     return {
       outcome: proposal ? "queued" : error ? "error" : "no-change",
       ...(error ? {error} : {}), ...(response ? {response: String(clip(response, 2000))} : {}),
-      requestText: options.request, ...turnRecords.length ? {turns: turnRecords} : {},
+      requestText: options.request, ...turnRecords.length ? {turns: turnRecords} : {}, ...gradedPlan?.steps.length ? {plan: gradedPlan} : {},
       ...selection !== undefined ? {selection, selectionRead} : {},
       ...options.attachments?.length ? {attachments: options.attachments.map(file => ({name: file.name, kind: file.kind, ...file.kind === "text" ? {text: String(clip(file.data, 3000))} : {}}))} : {},
       startHtml: turnRecords.length ? turnStart : startHtml,

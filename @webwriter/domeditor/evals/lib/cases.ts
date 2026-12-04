@@ -19,6 +19,8 @@ type Setup = {
   /** Selectors whose elements must come out exactly as they went in, checked against the document before the graded turn; and whether its comments must stay. */
   preserve?: string[]
   preserveComments?: boolean
+  /** The request restyles the document, such as a design suggestion: preserved elements may change their inline style. */
+  restyle?: boolean
   /** true: every address (src, href, url()) must come from the start document, an attachment or a media search; "media": only image, audio, video and embed addresses; a list adds allowed addresses. */
   addresses?: boolean | "media" | string[]
   /** Selectors that must not match more elements afterwards than before. */

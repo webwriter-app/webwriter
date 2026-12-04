@@ -49,6 +49,8 @@ WebWriter was first developed as a research project for the [dissertation](https
 
 Help improve WebWriter by [reporting bugs or suggesting features](https://github.com/webwriter-app/webwriter/issues), improving documentation, building widgets, or contributing code. For bug reports, include reproduction steps, your browser and operating system, and screenshots or recordings when useful.
 
+All contributions are subject to the [WebWriter Contributor Agreement](@webwriter/domeditor/CONTRIBUTOR-AGREEMENT.md).
+
 ### Run WebWriter locally
 
 Use an up-to-date **Node.js 22** release and **Bun**. Install dependencies from the repository root, then start the editor from its package directory:

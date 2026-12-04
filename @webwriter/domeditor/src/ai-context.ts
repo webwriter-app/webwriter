@@ -7,8 +7,10 @@ export const AI_TOOL_TOKENS = 5_000
 export const AI_HTML_CHARACTERS = 12_000
 
 export class AIOutputLimitError extends Error {
-  constructor() {
-    super("The model reached its output limit before finishing. Try a smaller edit or lower effort.")
+  /** `unanswered`: the model spent the limit reasoning and wrote nothing, so a smaller edit would not help. */
+  constructor(readonly unanswered = false) {
+    super(unanswered ? "The model used its whole output limit for reasoning before answering. Try a lower effort."
+      : "The model reached its output limit before finishing. Try a smaller edit or lower effort.")
   }
 }
 

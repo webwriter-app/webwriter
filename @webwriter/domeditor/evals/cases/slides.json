@@ -1,5 +1,6 @@
 {
   "package": "slides",
+  "folder": "pages",
   "requests": [
     {
       "id": "r1",

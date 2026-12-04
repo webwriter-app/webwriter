@@ -59,10 +59,10 @@ export function responsesRequest(body: Record<string, unknown>) {
 /** A Responses answer as a chat-completions answer with one assistant message. */
 export function chatCompletionFromResponse(value: unknown) {
   const response = value && typeof value === "object" ? value as {output?: unknown, usage?: Record<string, unknown>, error?: unknown, incomplete_details?: {reason?: string}} : {}
-  if(response.incomplete_details?.reason === "max_output_tokens") {
-    throw new AIOutputLimitError()
-  }
   const output = Array.isArray(response.output) ? response.output as {type?: unknown, content?: unknown, call_id?: unknown, name?: unknown, arguments?: unknown}[] : []
+  if(response.incomplete_details?.reason === "max_output_tokens") {
+    throw new AIOutputLimitError(!output.some(item => item.type === "message" || item.type === "function_call"))
+  }
   const text = output.filter(item => item.type === "message").flatMap(item => Array.isArray(item.content) ? item.content as {type?: unknown, text?: unknown}[] : [])
     .filter(part => part.type === "output_text" && typeof part.text === "string").map(part => part.text as string).join("")
   const toolCalls = output.filter(item => item.type === "function_call").map(item => ({

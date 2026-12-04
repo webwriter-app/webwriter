@@ -211,6 +211,25 @@ describe("AI context budget and compaction", () => {
     expect(first.tools.map((tool: {function: {name: string}}) => tool.function.name)).toEqual(["read_current_document", "inspect_elements"])
     expect(toolHandler.mock.calls[1][0].arguments).toEqual({selector: "#last"})
   })
+
+  it("gives the review the document theme and skips requirements for elements the document lacks", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(answer('{"checks":[{"requirement":"Teal accents","observed":"Accent 1 is #2e7d6b","met":true,"verified":true}]}'))
+    const toolHandler = vi.fn().mockResolvedValue({html: "<h1>Energy</h1>", layout: "document", total: 15, theme: {"--ww-theme-accent-1": "#2e7d6b"}})
+    await expect(reviewAIConversation({...config, fetch, toolHandler, messages: [{role: "user", content: "Suggest a design."}]})).resolves.toEqual({findings: [], unverified: []})
+    const body = fetch.mock.calls[0][1].body
+    expect(body).toContain('\\"--ww-theme-accent-1\\":\\"#2e7d6b\\"')
+    expect(body).toContain("does not apply: leave it out")
+  })
+
+  it("tells the review what kind of widget each tag in the document is", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(answer('{"checks":[{"requirement":"Six tabs","observed":"Pages widget with six tabs","met":true,"verified":true}]}'))
+    const toolHandler = vi.fn().mockImplementation(async (call: {name: string, arguments: {query?: string}}) => call.name === "list_widgets"
+      ? {members: [{tagName: "webwriter-page", packageName: "@webwriter/pages", description: "One page"}, {tagName: "webwriter-pages", packageName: "@webwriter/pages", description: "Present content as slides or tabs."}]}
+      : {html: "<webwriter-pages><webwriter-page>A</webwriter-page></webwriter-pages>", layout: "document", total: 60})
+    await expect(reviewAIConversation({...config, fetch, toolHandler, messages: [{role: "user", content: "Use six tabs."}]})).resolves.toEqual({findings: [], unverified: []})
+    expect(toolHandler.mock.calls.filter(([call]) => call.name === "list_widgets").map(([call]) => call.arguments.query)).toEqual(["webwriter-pages", "webwriter-page"])
+    expect(fetch.mock.calls[0][1].body).toContain("@webwriter/pages: Present content as slides or tabs.")
+  })
 })
 
 describe("OpenAI-compatible AI client", () => {
@@ -249,13 +268,15 @@ describe("OpenAI-compatible AI client", () => {
   it("bounds the entire turn even when individual provider requests keep completing", async () => {
     vi.useFakeTimers()
     try {
-      const fetch = vi.fn().mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(response({choices: [{message: {content: "Still planning"}}]})), 100_000)))
+      // Distinct replies, so the repeated-attempt guard does not end the turn first.
+      let reply = 0
+      const fetch = vi.fn().mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(response({choices: [{message: {content: `Still planning ${++reply}`}}]})), 110_000)))
       const request = completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch,
         toolHandler: vi.fn().mockResolvedValue({})})
-      const failure = expect(request).rejects.toThrow("exceeded five minutes")
-      await vi.advanceTimersByTimeAsync(300_000)
+      const failure = expect(request).rejects.toThrow("exceeded twenty minutes")
+      await vi.advanceTimersByTimeAsync(1_200_000)
       await failure
-      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(fetch).toHaveBeenCalledTimes(11)
     }
     finally { vi.useRealTimers() }
   })
@@ -333,31 +354,137 @@ describe("OpenAI-compatible AI client", () => {
     expect(onProgress.mock.calls.flat().join(" ")).not.toContain("Private reasoning")
   })
 
-  it.each(["error", "truncated", "length"])("rejects a %s stream before executing partial tools", async failure => {
+  it.each(["error", "length"])("rejects a %s stream before executing partial tools", async failure => {
     const event = failure === "error" ? {error: {message: "Provider unavailable"}}
       : {choices: [{index: 0, delta: {tool_calls: [{index: 0, id: "edit", function: {name: "queue_document_change", arguments: '{"summary":'}}]}, ...(failure === "length" ? {finish_reason: "length"} : {})}]}
-    const fetch = vi.fn().mockResolvedValue(new Response('data: ' + JSON.stringify(event) + '\n\n', {headers: {"Content-Type": "text/event-stream"}}))
+    const fetch = vi.fn().mockImplementation(async () => new Response('data: ' + JSON.stringify(event) + '\n\n', {headers: {"Content-Type": "text/event-stream"}}))
     const toolHandler = vi.fn().mockResolvedValue({})
     await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler})).rejects.toThrow(
-      failure === "error" ? "Provider unavailable" : failure === "length" ? "output limit" : "ended before completion")
+      failure === "error" ? "Provider unavailable" : "output limit")
     expect(toolHandler).toHaveBeenCalledOnce()
+    // An answer cut off at the output limit is asked for once more, with twice the room.
+    if(failure === "length") expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).max_completion_tokens)).toEqual([8_192, 16_384])
   })
 
-  it("times out keep-alive-only streams and releases the reader", async () => {
+  it("asks again with low effort when reasoning uses the whole output limit, and keeps that effort", async () => {
+    const thinking = {choices: [{index: 0, delta: {reasoning_content: "Checking the grid again…"}, finish_reason: "length"}]}
+    const read = {choices: [{message: {content: null, tool_calls: [{id: "read-1", type: "function", function: {name: "read_current_document", arguments: '{"mode":"html"}'}}]}}]}
+    const fetch = vi.fn().mockResolvedValueOnce(new Response('data: ' + JSON.stringify(thinking) + '\n\n', {headers: {"Content-Type": "text/event-stream"}}))
+      .mockResolvedValueOnce(response(read))
+      .mockResolvedValueOnce(response({choices: [{message: {content: "Read complete"}}]}))
+    const onProgress = vi.fn()
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "high", messages: [], readOnly: true,
+      fetch, onProgress, toolHandler: vi.fn().mockResolvedValue({status: "ok", html: "<p>Hello</p>", target: "body"})})).resolves.toBe("Read complete")
+    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).reasoning_effort)).toEqual(["high", "low", "low"])
+    expect(onProgress.mock.calls.flat().join(" ")).toContain("less reasoning")
+  })
+
+  it("says when a model used the whole output limit for reasoning without answering", async () => {
+    const thinking = {choices: [{index: 0, delta: {reasoning_content: "Checking the grid again…"}, finish_reason: "length"}]}
+    const fetch = vi.fn().mockImplementation(async () => new Response('data: ' + JSON.stringify(thinking) + '\n\n', {headers: {"Content-Type": "text/event-stream"}}))
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], readOnly: true,
+      fetch, toolHandler: vi.fn().mockResolvedValue({})})).rejects.toMatchObject({unanswered: true, message: expect.stringContaining("for reasoning")})
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it("sends a truncated stream again, and rejects it before executing partial tools when it stays truncated", async () => {
+    vi.useFakeTimers()
+    try {
+      const event = {choices: [{index: 0, delta: {tool_calls: [{index: 0, id: "edit", function: {name: "queue_document_change", arguments: '{"summary":'}}]}}]}
+      const fetch = vi.fn().mockImplementation(async () => new Response('data: ' + JSON.stringify(event) + '\n\n', {headers: {"Content-Type": "text/event-stream"}}))
+      const toolHandler = vi.fn().mockResolvedValue({})
+      const onProgress = vi.fn()
+      const failure = expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler, onProgress}))
+        .rejects.toThrow("ended before completion")
+      await vi.advanceTimersByTimeAsync(60_000)
+      await failure
+      // Three more attempts, 2, 6 and 18 seconds apart; only the capability prefetch reached the editor.
+      expect(fetch).toHaveBeenCalledTimes(4)
+      expect(toolHandler).toHaveBeenCalledOnce()
+      expect(onProgress.mock.calls.flat()).toContain("Ollama did not answer (The provider response stream ended before completion). Trying again in 2 s…")
+    }
+    finally { vi.useRealTimers() }
+  })
+
+  it("continues after a provider recovers from an overload", async () => {
+    vi.useFakeTimers()
+    try {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({error: {message: "Overloaded"}}), {status: 529, headers: {"retry-after": "5"}}))
+        .mockResolvedValueOnce(response({choices: [{message: {content: "Done"}}]}))
+      const request = completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], readOnly: true,
+        fetch, toolHandler: vi.fn().mockResolvedValue({})})
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(fetch).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(request).resolves.toBe("Done")
+      expect(fetch).toHaveBeenCalledTimes(2)
+    }
+    finally { vi.useRealTimers() }
+  })
+
+  it("does not retry credential errors", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({error: {message: "Invalid API key"}}, 401))
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], readOnly: true,
+      fetch, toolHandler: vi.fn().mockResolvedValue({})})).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it("uses the nearest reasoning effort a model lists, and reads typed content parts", async () => {
+    const thinking = {choices: [{index: 0, delta: {content: [{type: "thinking", thinking: [{type: "text", text: "Private"}]}]}}]}
+    const text = {choices: [{index: 0, delta: {content: [{type: "text", text: "Done"}]}, finish_reason: "stop"}]}
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({message: "reasoning_effort 'medium' is not supported for this model; supported values: ['none', 'low', 'high', 'xhigh', 'max']"}, 400))
+      .mockResolvedValueOnce(new Response(`data: ${JSON.stringify(thinking)}\n\ndata: ${JSON.stringify(text)}\n\ndata: [DONE]\n\n`, {headers: {"Content-Type": "text/event-stream"}}))
+    const onProgress = vi.fn()
+    const providerQuirks = {}
+    const options = {provider: createAIProvider("mistral"), apiKey: "test-key", model: "test", messages: [], readOnly: true,
+      fetch, toolHandler: vi.fn().mockResolvedValue({}), providerQuirks}
+    await expect(completeAIConversation({...options, effort: "medium", onProgress})).resolves.toBe("Done")
+    expect(JSON.parse(fetch.mock.calls[1][1].body).reasoning_effort).toBe("high")
+    expect(onProgress.mock.calls.flat()).toContain("test: thinking…")
+    expect(onProgress.mock.calls.flat().join(" ")).not.toContain("Private")
+    // Later conversations of the same request start with the effort the model offers, for the effort it was offered for.
+    fetch.mockImplementation(async () => response({choices: [{message: {content: "Again"}}]}))
+    await expect(completeAIConversation({...options, effort: "medium"})).resolves.toBe("Again")
+    await expect(completeAIConversation({...options, effort: "low"})).resolves.toBe("Again")
+    expect(fetch.mock.calls.slice(2).map(call => JSON.parse(call[1].body).reasoning_effort)).toEqual(["high", "low"])
+  })
+
+  it("stops replaying reasoning text that a provider refuses", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({choices: [{message: {reasoning_content: "Read first", tool_calls: [{id: "read", function: {name: "read_current_document", arguments: "{}"}}]}}]}))
+      .mockResolvedValueOnce(response({detail: [{type: "extra_forbidden", loc: ["body", "messages", 2, "assistant", "reasoning_content"], msg: "Extra inputs are not permitted"}]}, 422))
+      .mockResolvedValueOnce(response({choices: [{message: {content: "Done"}}]}))
+    await expect(completeAIConversation({provider: createAIProvider("mistral"), apiKey: "test-key", model: "test", effort: "low", messages: [], readOnly: true,
+      fetch, toolHandler: vi.fn().mockResolvedValue({status: "ok", html: "<p>Hi</p>", target: "body"})})).resolves.toBe("Done")
+    expect(fetch.mock.calls[1][1].body).toContain("reasoning_content")
+    expect(fetch.mock.calls[2][1].body).not.toContain("reasoning_content")
+  })
+
+  it.each([
+    ["keep-alive-only", [": keep-alive\n\n"], "did not start responding within five minutes", 300_000],
+    ["stalled", ["data: " + JSON.stringify({choices: [{index: 0, delta: {reasoning_content: "Thinking"}}]}) + "\n\n"], "did not respond within two minutes", 120_000],
+  ] as const)("times out %s streams once more, then releases the reader", async (_kind, events, message, wait) => {
     vi.useFakeTimers()
     try {
       const cancel = vi.fn()
-      const body = new ReadableStream({start(controller) {controller.enqueue(new TextEncoder().encode(': keep-alive\n\n'))}, cancel})
+      const bodies: ReadableStream[] = []
+      const fetch = vi.fn().mockImplementation(async () => {
+        const body = new ReadableStream({start(controller) { for(const event of events) controller.enqueue(new TextEncoder().encode(event)) }, cancel})
+        bodies.push(body)
+        return new Response(body, {headers: {"Content-Type": "text/event-stream"}})
+      })
       const onProgress = vi.fn()
       const request = completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [],
-        fetch: vi.fn().mockResolvedValue(new Response(body, {headers: {"Content-Type": "text/event-stream"}})),
-        toolHandler: vi.fn().mockResolvedValue({}), onProgress})
-      const failure = expect(request).rejects.toThrow("did not respond within two minutes")
-      await vi.advanceTimersByTimeAsync(120_000)
+        fetch, toolHandler: vi.fn().mockResolvedValue({}), onProgress})
+      const failure = expect(request).rejects.toThrow(message)
+      await vi.advanceTimersByTimeAsync(2 * wait + 2_000)
       await failure
-      expect(cancel).toHaveBeenCalledOnce()
-      expect(body.locked).toBe(false)
-      expect(onProgress.mock.calls.flat()).toContain("test: request accepted, waiting for output (119s; timeout in 1s)…")
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(cancel).toHaveBeenCalledTimes(2)
+      expect(bodies.every(body => !body.locked)).toBe(true)
+      expect(onProgress.mock.calls.flat()).toContain(`test: ${events[0].startsWith(":") ? "request accepted, waiting for output" : "thinking"} (${wait / 1000 - 1}s)…`)
       expect(vi.getTimerCount()).toBe(0)
     }
     finally { vi.useRealTimers() }
@@ -641,6 +768,24 @@ describe("OpenAI-compatible AI client", () => {
     const editor = (findings: string[]) => vi.fn(async (call: {name: string}) => call.name === "check_document_change" ? {status: "checked", findings}
       : call.name === "queue_document_change" ? {status: "queued"} : {target: "slide", tagName: "section", html: "<section><h2>Tides</h2></section>", truncated: false})
 
+    it("gives checking and queuing a change up to 90 seconds, for slower computers", async () => {
+      vi.useFakeTimers()
+      try {
+        const fetch = vi.fn()
+          .mockResolvedValueOnce(tool("read_current_document", {target: "slide"}))
+          .mockResolvedValueOnce(tool("queue_document_change", change))
+        const fast = editor([])
+        const later = (ms: number, value: unknown) => new Promise(resolve => setTimeout(() => resolve(value), ms))
+        const toolHandler = vi.fn((call: {name: string}) => call.name === "check_document_change" ? later(60_000, {status: "checked", findings: []})
+          : call.name === "queue_document_change" ? later(80_000, {status: "queued"}) : fast(call))
+        const result = completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler})
+        await vi.advanceTimersByTimeAsync(60_000)
+        await vi.advanceTimersByTimeAsync(80_000)
+        await expect(result).resolves.toBe("Queued: Rename the slide.")
+      }
+      finally { vi.useRealTimers() }
+    })
+
     it("returns the findings once, then queues the change sent again", async () => {
       let check: any
       const fetch = vi.fn()
@@ -852,6 +997,39 @@ describe("OpenAI-compatible AI client", () => {
     expect(normalizeAIToolArguments("queue_document_change", {summary: "Add it.", operations: `${text} trailing`}).operations).toBe(`${text} trailing`)
     expect(normalizeAIToolArguments("queue_document_change", {summary: "[not an array]", operations: "[{broken"}).summary).toBe("[not an array]")
     expect(normalizeAIToolArguments("inspect_elements", {targets: "[\"a\",\"b\"]"}).targets).toEqual(["a", "b"])
+  })
+
+  it("leaves out optional fields a model filled with empty values, but keeps required ones", () => {
+    expect(normalizeAIToolArguments("read_widget_reference", {packageName: "@webwriter/tasks", version: "3.2.0", tagName: "", snippet: "Pairing"}))
+      .toEqual({packageName: "@webwriter/tasks", version: "3.2.0", snippet: "Pairing"})
+    expect(normalizeAIToolArguments("inspect_elements", {selector: "p", text: "", targets: ["t/7", ""], properties: [], offset: 0, limit: 10}))
+      .toEqual({selector: "p", targets: ["t/7"], offset: 0, limit: 10})
+    expect(normalizeAIToolArguments("queue_document_change", {summary: "Edit it.", nextPrompt: "", operations: [
+      {type: "set_text", target: "t/1", text: "", position: "", html: "", selectionId: null, attributes: {}, styles: {}, layout: ""},
+      {type: "insert_widget", target: "t/2", position: "after", memberId: "m", html: "", attributes: {}},
+    ]})).toEqual({summary: "Edit it.", operations: [
+      {type: "set_text", target: "t/1", text: ""},
+      {type: "insert_widget", target: "t/2", position: "after", memberId: "m"},
+    ]})
+    expect(normalizeAIToolArguments("install_widget_packages", {packages: [{packageName: "@webwriter/pages", version: ""}]}))
+      .toEqual({packages: [{packageName: "@webwriter/pages"}]})
+  })
+
+  it("closes lookups in the last steps of an edit and says how many steps are left", async () => {
+    const call = (id: string, name: string, args: Record<string, unknown>) => response({choices: [{message: {content: null,
+      tool_calls: [{id, type: "function", function: {name, arguments: JSON.stringify(args)}}]}}]})
+    // Different queries each round, so the repeated-attempt guard stays out of it.
+    const fetch = vi.fn().mockImplementation(async () => call(`c${fetch.mock.calls.length}`, "list_widgets", {query: `widget ${fetch.mock.calls.length}`}))
+    const toolHandler = vi.fn().mockResolvedValue({members: []})
+    await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", fetch, toolHandler,
+      messages: [{role: "user", content: "Add a quiz."}]})).rejects.toThrow("within the tool-call limit")
+    expect(fetch).toHaveBeenCalledTimes(16)
+    // Fourteen lookups ran; the last two were refused.
+    expect(toolHandler.mock.calls.filter(([call]) => call.name === "list_widgets")).toHaveLength(14)
+    const last = JSON.parse(fetch.mock.calls[15][1].body).messages.at(-1)
+    expect(last.content).toContain("No steps are left for lookups in this todo")
+    expect(last.content).toContain("This is the last step for this todo")
+    expect(JSON.parse(fetch.mock.calls[13][1].body).messages.at(-1).content).toContain("3 steps are left for this todo")
   })
 
   it("ties package installs to the turn and requires fresh reads after the editor reloads", async () => {

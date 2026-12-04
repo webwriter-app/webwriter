@@ -62,7 +62,9 @@ const attempts = []
 const recorded = (await readdir(runDir, {withFileTypes: true})).filter(entry => entry.isDirectory()).map(entry => entry.name)
 for(const name of recorded) for(const file of (await readdir(join(runDir, name)).catch(() => [])).filter(file => /^r\d+-\d+\.json$/.test(file))) {
   const record = JSON.parse(await readFile(join(runDir, name, file), "utf8"))
-  const tokens = record.rounds.reduce((sum, round) => sum + (round.usage?.total_tokens ?? (round.usage?.prompt_tokens ?? 0) + (round.usage?.completion_tokens ?? 0)), 0)
+  // Chat completions count prompt and completion tokens, Claude's messages input (plus cache) and output tokens.
+  const tokens = record.rounds.reduce((sum, round) => sum + (round.usage?.total_tokens ?? (round.usage?.prompt_tokens ?? 0) + (round.usage?.completion_tokens ?? 0)
+    + (round.usage?.input_tokens ?? 0) + (round.usage?.cache_read_input_tokens ?? 0) + (round.usage?.cache_creation_input_tokens ?? 0) + (round.usage?.output_tokens ?? 0)), 0)
   attempts.push({package: name, request: record.request, split: record.split, repeat: record.repeat, outcome: record.outcome,
     checks: record.checks.length, rounds: record.rounds.length, tools: record.tools.length, seconds: Math.round(record.ms / 1000), tokens})
 }

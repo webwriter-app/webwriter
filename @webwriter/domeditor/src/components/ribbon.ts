@@ -14,12 +14,10 @@ import type {ReplayLrsProgress} from "../live-session-replay-lrs"
 import type {RecoveredSession} from "../live-session-recovery"
 import {version} from "../../package.json"
 import {
-  AIIncompleteTodoError,
   requestsReadOnlyAI,
   completeAIConversation,
-  planAIConversation,
   prepareAIConversation,
-  reviewAIConversation,
+  runAIEditTurn,
   type AIAttachment,
   type AIConversationMessage,
   type AIConversationMemory,
@@ -27,8 +25,8 @@ import {
   type AIDocumentToolHandler,
   type AIEffort,
   type AICompletionOptions,
+  type AIChangeDecision,
 } from "../ai-client"
-import {AIOutputLimitError} from "../ai-context"
 import {AIProviderStore, DEFAULT_AI_EFFORT, aiModelEffort, isAIChatModel, sortAIChatModels, type AIProviderConfig} from "../ai-provider"
 import {isAIEditTool} from "../ai-tools"
 import {persistAppSettings, type AppSettings} from "../app-settings"
@@ -106,7 +104,7 @@ type AITodo = {
   findings?: string[]
 }
 type AIPlanLocation = {chatId: string, messageId: string}
-type AIStepDecision = "accepted" | "rejected" | "cancelled"
+type AIStepDecision = AIChangeDecision
 
 type QueuedAIPrompt = {prompt: string, chatId: string, messageId: string, attachments: AIAttachment[]}
 
@@ -2464,94 +2462,31 @@ export class AppRibbon extends EditingControls {
     return decisionReady
   }
 
+  /** An editing turn (runAIEditTurn) shown as the chat's todo list. */
   private async runAIEditPlan(chatId: string, options: AICompletionOptions) {
-    this.aiProgress = t("Planning document changes…")
-    const planTitles = await planAIConversation({...options, onProgress: undefined})
-    options.signal?.throwIfAborted()
-    const steps = (planTitles.length ? planTitles : [t("Apply the requested document changes")])
-      .map(title => ({title, splittable: true}))
-    const messageId = this.appendAIMessage("event", "", chatId, [], undefined,
-      [...steps.map(step => step.title), t("Check the finished document against the original request")].map(title => ({title, state: "pending"})))
-    const plan = {chatId, messageId}
-    this.aiRunningPlan = plan
-
-    const completed: string[] = []
-    let index = 0
-    while(index < steps.length) {
-      options.signal?.throwIfAborted()
-      const {title, splittable} = steps[index]
-      const update = (state: AITodo["state"], findings?: string[]) =>
-        this.updateAITodos(plan, (todo, i) => i === index ? {...todo, state, findings} : todo)
-      update("working")
-      let decision: AIStepDecision
-      try {
-        decision = await this.runAIPlannedChange(chatId, {
-          ...options,
-          todo: planTitles.length || steps.length > 1 ? {title, index: index + 1, total: steps.length, completed: [...completed]} : undefined,
-          review: steps.length === 1,
-        }, () => update("review"))
-      }
-      catch(error) {
-        options.signal?.throwIfAborted()
-        if(error instanceof AIOutputLimitError && splittable) {
-          this.aiProgress = t("Splitting a large document change…")
-          const smaller = await planAIConversation({...options, onProgress: undefined}, title)
-          options.signal?.throwIfAborted()
-          if(smaller.length) {
-            steps.splice(index, 1, ...smaller.map(title => ({title, splittable: false})))
-            const chat = this.aiChats.find(chat => chat.id === plan.chatId)
-            if(chat) this.updateAIChat(chatId, {messages: chat.messages.map(message =>
-              message.id !== plan.messageId || !message.todos ? message : {...message,
-                todos: [...message.todos.slice(0, index), ...smaller.map(title => ({title, state: "pending" as const})), ...message.todos.slice(index + 1)]})})
-            continue
-          }
-        }
-        if(steps.length === 1 || !(error instanceof AIIncompleteTodoError || error instanceof AIOutputLimitError)) throw error
-        update("failed", [error.message])
-        index++
-        continue
-      }
-      if(decision !== "accepted") {
-        this.finishAITodos(plan, decision === "rejected" ? "rejected" : "stopped")
-        return
-      }
-      completed.push(title)
-      update("done")
-      index++
-    }
-
-    // Review the accepted DOM after all planned edits. Any repair is still a proposal
-    // the author can decline. An accepted repair is checked again on a new snapshot.
-    const updateReview = (state: AITodo["state"], findings?: string[]) => this.updateAITodos(plan, (todo, i) =>
-      i === steps.length ? {...todo, state, findings} : todo)
-    let findings: string[] | undefined
-    const maximumRepairs = 2
-    for(let repair = 0; repair <= maximumRepairs; repair++) {
-      options.signal?.throwIfAborted()
-      updateReview("working", findings)
-      const review = await reviewAIConversation(options)
-      findings = review.findings
-      if(!findings.length) {
-        if(review.unverified.length) {
-          updateReview("failed", review.unverified)
-          this.updateAIChat(chatId, {error: t("Some requirements could not be verified against the finished document.")})
-        }
-        else updateReview("done")
-        return
-      }
-      if(repair === maximumRepairs) {
-        updateReview("failed", findings)
-        this.updateAIChat(chatId, {error: t("Some parts of the original request still need changes.")})
-        return
-      }
-      updateReview("working", findings)
-      const decision = await this.runAIPlannedChange(chatId, {...options, finalCorrections: findings},
-        () => updateReview("review", findings))
-      if(decision !== "accepted") {
-        this.finishAITodos(plan, decision === "rejected" ? "rejected" : "stopped")
-        return
-      }
-    }
+    let plan: AIPlanLocation | undefined
+    await runAIEditTurn(options, {
+      change: (change, onPreview) => this.runAIPlannedChange(chatId, change, onPreview),
+      plan: titles => {
+        plan = {chatId, messageId: this.appendAIMessage("event", "", chatId, [], undefined, titles.map(title => ({title, state: "pending"})))}
+        this.aiRunningPlan = plan
+      },
+      split: (index, titles) => {
+        const chat = this.aiChats.find(chat => chat.id === chatId)
+        if(chat && plan) this.updateAIChat(chatId, {messages: chat.messages.map(message =>
+          message.id !== plan!.messageId || !message.todos ? message : {...message,
+            todos: [...message.todos.slice(0, index), ...titles.map(title => ({title, state: "pending" as const})), ...message.todos.slice(index + 1)]})})
+      },
+      step: (index, state, findings) => {
+        if(plan) this.updateAITodos(plan, (todo, i) => i === index ? {...todo, state, findings} : todo)
+      },
+      finish: state => {
+        if(plan) this.finishAITodos(plan, state)
+      },
+      notice: message => this.updateAIChat(chatId, {error: message}),
+      progress: message => { this.aiProgress = message },
+      translate: t,
+    })
   }
 
   private async runAIPrompt(prompt: string, queued?: QueuedAIPrompt) {

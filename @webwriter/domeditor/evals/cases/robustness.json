@@ -1,6 +1,6 @@
 {
   "package": "robustness",
-  "folder": "quiz",
+  "folder": "tasks",
   "requests": [
     {
       "id": "r1",

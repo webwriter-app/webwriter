@@ -83,6 +83,7 @@ import {
   type PackageEditingConfig,
   type PackageMember,
   packageInsertionItems,
+  packageDisplayText,
   type PackageExportTarget,
   type PackageTestResult,
   type PackageDocumentationReadOptions,
@@ -219,7 +220,7 @@ import {LocalPackageManager} from "../local-package-manager"
 import {defaultDocumentTheme} from "../document-themes"
 import type {AIDocumentToolCall, AIDocumentToolHandler} from "../ai-client"
 import {AI_HTML_CHARACTERS, estimateAITextTokens} from "../ai-context"
-import {aiPage, type AIChangeOperation} from "../ai-tools"
+import {aiPage, similarAINames, type AIChangeOperation} from "../ai-tools"
 import {readmeAuthorNotes, shareAttributes, widgetReferenceExamples, widgetReferenceFromManifest, widgetReferenceFromReadme, type AIWidgetElementReference} from "../ai-widget-reference"
 import {aiWidgetMarkupProblems} from "../ai-widget-checks"
 import type {TableSelectionState} from "../table"
@@ -3677,7 +3678,15 @@ export class DomEditor extends LitElement {
           editingConfig: compactEditingConfig(member.editingConfig), documentation: "Read read_widget_reference (or the README) before configuring the widget",
         }
       })
-    }).map(member => ({member, score: score(`${member.packageName} ${member.label} ${member.description ?? ""} ${member.tagName ?? ""}`.toLowerCase())}))
+    }).map(member => {
+      // The model often searches in English while the catalog speaks the document's language: the English label and
+      // description and the package's topic keywords also match.
+      const pkg = packages.get(`${member.packageName}@${member.version}`)!
+      const packageMember = pkg.members.find(item => item.id === member.id)
+      const english = [packageDisplayText(pkg, "label", "en", packageMember), packageDisplayText(pkg, "description", "en", packageMember),
+        packageDisplayText(pkg, "description", "en"), ...(pkg.keywords ?? []).filter(keyword => !/^(?:widget-|isced)/.test(keyword))]
+      return {member, score: score([member.packageName, member.label, member.description, member.tagName, ...english].filter(Boolean).join(" ").toLowerCase())}
+    })
       .filter(({score}) => !words.length || score > 0)
       // Usable members first, each group by how many words they match; uninsertable parts and disabled packages follow.
       .sort((left, right) => Number(right.member.available) - Number(left.member.available) || right.score - left.score)
@@ -3852,15 +3861,20 @@ export class DomEditor extends LitElement {
    * the package. */
   private async readAIWidgetReference(args: Record<string, unknown>, options: {signal?: AbortSignal}) {
     if(typeof args.packageName !== "string" || typeof args.version !== "string") throw new TypeError("Choose a package name and exact version from the widget overview or list_widgets")
-    const {tagName, snippet} = args
-    for(const filter of [tagName, snippet]) {
-      if(filter !== undefined && (typeof filter !== "string" || !filter.trim() || filter.length > 200)) throw new TypeError("Use an exact widget tag or snippet label from the package reference")
+    for(const filter of [args.tagName, args.snippet]) {
+      if(filter !== undefined && (typeof filter !== "string" || filter.length > 200)) throw new TypeError("Use an exact widget tag or snippet label from the package reference")
     }
+    // A guessed version still means the package: the installed or catalog version is the one the model can use.
+    const catalog = this.aiCatalogPackages()
     let pkg = this.installedPackages.find(pkg => pkg.name === args.packageName && pkg.version === args.version)
+      ?? this.installedPackages.find(pkg => pkg.name === args.packageName)
     const installed = Boolean(pkg)
     if(!pkg) {
-      const candidate = this.aiCatalogPackages().find(pkg => pkg.name === args.packageName && pkg.version === args.version)
-      if(!candidate) return {status: "unavailable", message: "This package version is neither installed nor installable from the catalog; use a package from the widget overview"}
+      const candidate = catalog.find(pkg => pkg.name === args.packageName && pkg.version === args.version) ?? catalog.find(pkg => pkg.name === args.packageName)
+      if(!candidate) {
+        const similar = similarAINames(args.packageName, [...this.installedPackages, ...catalog], pkg => pkg.name)
+        return {status: "unavailable", message: `No installed or catalog package is named ${JSON.stringify(args.packageName.slice(0, 100))}.${similar.length ? ` Similar packages: ${similar.map(pkg => `${pkg.name}@${pkg.version}`).join(", ")}.` : ""} Use a package from the widget overview or list_widgets, or write the content with native HTML and say so in the change summary.`}
+      }
       try { pkg = await this.packageRegistry.getPackage(candidate) }
       catch(error) { return {status: "unavailable", message: `The package could not be loaded: ${error instanceof Error ? error.message : String(error)}`} }
     }
@@ -3913,7 +3927,7 @@ export class DomEditor extends LitElement {
     const information = {
       status: elements.length || examples.length ? "available" : "unavailable",
       packageName: pkg.name, version: pkg.version, description: pkg.description, installed,
-      ...(installed ? {} : {install: "Not installed yet: call install_widget_packages with this package before proposing changes that use it."}),
+      ...(installed ? {} : {install: "Not installed yet, but available: call install_widget_packages with this package, then propose changes that use it. Do not replace it with native HTML."}),
       guidance: [
         examples.length ? "Examples are valid markup in the document language; … marks a data URL shortened to its media type. Copy their structure, attribute encoding and IDs pattern, and replace the content." : "",
         `Elements with insertedAlone false are parts that only appear inside their parent widget${examples.length ? ", as the examples show" : ""}. Attributes listed in an element's sharedAttributes are described once, in sharedAttributes.`,
@@ -3924,23 +3938,44 @@ export class DomEditor extends LitElement {
       ].filter(Boolean).join(" "),
       ...(readmeStatus === "available" ? {} : {readme: readmeStatus}),
     }
+    // Models swap the two filters, change a label's case or shorten a name, such as "choice" for
+    // webwriter-choice: match either against what the package has, a partial name only when one entry fits.
+    const wanted = (value: unknown) => typeof value === "string" ? value.trim().replace(/^<|>$/g, "").toLowerCase() : ""
+    const findTag = (value: unknown) => {
+      const name = wanted(value)
+      if(!name) return undefined
+      const partial = elements.filter(element => element.tag.endsWith(`-${name}`))
+      return (elements.find(element => element.tag === name) ?? (partial.length === 1 ? partial[0] : undefined))?.tag
+    }
+    const findLabel = (value: unknown) => {
+      const name = wanted(value)
+      if(!name) return undefined
+      const labels = [...new Set(examples.map(example => example.snippet))]
+      const partial = labels.filter(label => label.toLowerCase().includes(name) || name.includes(label.toLowerCase()))
+      return labels.find(label => label.toLowerCase() === name) ?? (partial.length === 1 ? partial[0] : undefined)
+    }
+    const tagName = findTag(args.tagName) ?? findTag(args.snippet), snippet = findLabel(args.snippet) ?? findLabel(args.tagName)
+    const unmatched = [args.tagName, args.snippet].some(value => typeof value === "string" && value.trim()) && !tagName && !snippet
     const selectedElements = tagName ? elements.filter(element => element.tag === tagName) : elements
-    const selectedExamples = examples.filter(example => (!snippet || example.snippet === snippet)
-      && (!tagName || example.html.includes(`<${tagName}>`) || example.html.includes(`<${tagName} `)))
+    const ofTag = (example: typeof examples[number]) => !tagName || example.html.includes(`<${tagName}>`) || example.html.includes(`<${tagName} `)
+    const labelled = examples.filter(example => !snippet || example.snippet === snippet)
+    const selectedExamples = labelled.some(ofTag) ? labelled.filter(ofTag) : snippet ? labelled : []
     const shared = tagName ? sharedAttributes.filter(attribute => selectedElements.some(element => element.sharedAttributes?.includes(attribute.name))) : sharedAttributes
     const reference = {...information, ...(notes ? {notes} : {}), elements: selectedElements,
       ...(shared.length ? {sharedAttributes: shared} : {}), examples: selectedExamples}
     // Measure the encoded reply as it will appear inside a tool message. Return complete
     // examples and entries only, so a budget cut cannot turn valid markup into a bad sample.
     const fits = (value: unknown) => estimateAITextTokens(JSON.stringify(JSON.stringify(value))) <= 3_600
-    const missing = (tagName && !selectedElements.length && !selectedExamples.length) || (snippet && !selectedExamples.length)
+    const missing = unmatched || (tagName && !selectedElements.length && !selectedExamples.length) || (snippet && !selectedExamples.length)
     if(!missing && fits(reference)) return reference
+    // The package stays usable when a name does not match: an "unavailable" status made models give up on it.
+    const requested = [args.tagName, args.snippet].filter(value => typeof value === "string" && value.trim()).map(value => JSON.stringify(String(value).trim().slice(0, 60)))
     const index = {
       ...information,
-      ...(missing ? {status: "unavailable"} : {}),
+      ...(missing ? {notFound: `This package has no tag or example named ${requested.join(" or ")}; the package itself can be used.`} : {}),
       tags: elements.slice(0, 40).map(({tag, insertedAlone}) => ({tag, insertedAlone})),
       snippets: [...new Set(examples.map(example => example.snippet))].slice(0, 30),
-      next: missing ? "That exact tag or example was not found. Choose from the tags or snippets listed here."
+      next: missing ? "Choose from the tags or snippets listed here and read one of them."
         : "This is a compact reference. Read a particular tagName or snippet label for its details. Use read_widget_documentation for additional package notes.",
     }
     const matchingElements: typeof selectedElements = []
@@ -3990,7 +4025,9 @@ export class DomEditor extends LitElement {
     const pkg = [...this.installedPackages, ...this.localPackages, ...this.packages].find(pkg => pkg.name === args.packageName && pkg.version === args.version)
     if(!pkg) return {status: "unavailable", message: "This package/version is not in the current widget inventory; read list_widgets again"}
     const local = [...this.localPackageManager.records.values()].find(record => record.package.name === pkg.name && record.package.version === pkg.version)
-    if(args.localRevision !== undefined && args.localRevision !== local?.revision) return {status: "unavailable", message: "The local package revision changed; read list_widgets again"}
+    // A revision matters only while paging: a changed package would splice two READMEs together.
+    const continuing = typeof args.startLine === "number" && args.startLine > 1 || typeof args.lineOffset === "number" && args.lineOffset > 0
+    if(local && continuing && args.localRevision !== undefined && args.localRevision !== local.revision) return {status: "unavailable", message: "The local package changed since the previous page; read its documentation again from startLine 1"}
     for(const field of ["startLine", "lineCount", "lineOffset"] as const) {
       const value = args[field]
       const minimum = field === "lineOffset" ? 0 : 1
@@ -4092,7 +4129,7 @@ export class DomEditor extends LitElement {
     if(call.name === "check_document_change") {
       const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
       return await this.execute({type: "checkAIOperations", operations: resolved, availableWidgets,
-        selectionIds: Array.isArray(call.arguments.selectionIds) ? call.arguments.selectionIds : []}, options)
+        selectionIds: Array.isArray(call.arguments.selectionIds) ? call.arguments.selectionIds : []}, options).catch(this.withAIWidgetHint)
     }
     const html = call.arguments.html
     if(typeof html !== "string") throw new TypeError("The document tool did not provide HTML")
@@ -4103,6 +4140,26 @@ export class DomEditor extends LitElement {
       return await this.execute({type: "replaceAISelection", html})
     }
     throw new TypeError(`Unsupported document tool: ${String(call.name)}`)
+  }
+
+  /** Real widgets whose tag or label resembles a name the model used, as a sentence, or "". */
+  private aiSimilarWidgets(name: string) {
+    const widgets = [...this.installedPackages, ...this.aiCatalogPackages()].flatMap(pkg => pkg.members
+      .flatMap(member => member.kind === "widget" && member.insertable && member.tagName ? [{pkg, member, tagName: member.tagName}] : []))
+    const similar = similarAINames(name, widgets, ({tagName, member}) => `${tagName} ${member.label}`)
+    return similar.length ? `Similar widgets: ${similar.map(({pkg, member, tagName}) => `<${tagName}> (${member.label}, ${pkg.name}@${pkg.version})`).join(", ")}. ` : ""
+  }
+
+  /** The frame knows only the widgets documented this turn; name the package that defines an unknown tag, or real alternatives. */
+  private readonly withAIWidgetHint = (error: unknown): never => {
+    const tag = error instanceof Error ? /^Widget ([a-z][\w.]*-[\w.-]*) is unavailable or undocumented/.exec(error.message)?.[1] : undefined
+    if(!tag) throw error
+    const owner = (packages: WebWriterPackage[]) => packages.find(pkg => pkg.members.some(member => member.tagName === tag))
+    const installed = owner(this.installedPackages), catalog = installed ? undefined : owner(this.aiCatalogPackages())
+    const hint = installed ? `It belongs to the installed package ${installed.name}@${installed.version}: read its reference with read_widget_reference, then write the documented markup.`
+      : catalog ? `It belongs to the catalog package ${catalog.name}@${catalog.version}: read its reference and install it with install_widget_packages, then write the documented markup.`
+      : `No installed or catalog package defines <${tag}>. ${this.aiSimilarWidgets(tag)}Use one of those after reading its reference, or write the content with native HTML and say so in the change summary.`
+    throw new Error(`Widget <${tag}> is unavailable or undocumented in this turn. ${hint}`)
   }
 
   /** A proposal's operations ready for the editor frame: widgets resolved to HTML, checked against their packages. */
@@ -4123,7 +4180,7 @@ export class DomEditor extends LitElement {
         const requested = JSON.stringify(operation.memberId.slice(0, 200))
         const hint = catalog
           ? `Read the reference for ${catalog.name}@${catalog.version}, install it, then use its exact documented tag or available member ID.`
-          : "Use an available member ID from list_widgets, or use insert_html with a documented, installed widget. Continue the supported parts of this edit if the requested widget cannot be used."
+          : `${this.aiSimilarWidgets(operation.memberId)}Use an available member ID from list_widgets, or use insert_html with a documented, installed widget. Continue the supported parts of this edit if the requested widget cannot be used.`
         throw new Error(`The requested widget/snippet ${requested} is unavailable. ${hint}`)
       }
       const {pkg, member} = selection
@@ -4207,7 +4264,7 @@ export class DomEditor extends LitElement {
       const turnInstalls = this.aiTurnInstalls.get(editId.split("/")[0]) ?? []
       const labels = turnInstalls.map(name => this.installedPackages.find(pkg => pkg.name === name)?.label || name)
       const result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets, rejectGenericSections: true,
-        summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}) as {status?: unknown}
+        summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}).catch(this.withAIWidgetHint) as {status?: unknown}
       if(result?.status !== "previewing" || !turnInstalls.length) return result
       this.aiTurnInstalls.delete(editId.split("/")[0])
       this.aiEditInstalls.set(editId, {names: turnInstalls, accepted: false})
