@@ -82,6 +82,9 @@ export class TableFeature extends EditorFeature {
   private splitPreview = false
   private hoverTable: HTMLTableElement | null = null
   private gapControls: Array<{button: HTMLButtonElement, axis: "row" | "column", index: number, map: TableMap}> = []
+  private touchResizeControls: Array<{button: HTMLButtonElement, edge: TableResizeEdge}> = []
+  private touchPointerSeen = false
+  private touchResizeGrip: HTMLButtonElement | null = null
   private anchorCell: HTMLTableCellElement | null = null
   private focusCell: HTMLTableCellElement | null = null
   private pasteLifecycle = 0
@@ -215,6 +218,8 @@ export class TableFeature extends EditorFeature {
     this.gapOverlay?.remove()
     this.gapOverlay = null
     this.gapControls = []
+    this.touchResizeControls = []
+    this.touchPointerSeen = false
     this.gapTable = null
     this.gapNeedsScrollRefresh = false
     this.hoverTable = null
@@ -278,6 +283,11 @@ export class TableFeature extends EditorFeature {
       .◆table-gaps button[data-split-preview] span { display: block; left: ${12 + tableGapOffset}px;
         width: calc(var(--gap-length) - ${tableGapOffset}px); outline: 1px solid currentColor;
         box-shadow: 0 0 0 2px white; }
+      .◆table-gaps button[data-column-resize] { width: 28px; height: 36px; touch-action: none; cursor: col-resize; }
+      .◆table-gaps button[data-column-resize]::before { width: 12px; height: 22px; border-radius: 6px;
+        background: repeating-linear-gradient(90deg, transparent 0 2px, white 2px 3px, transparent 3px 4px)
+          center / 8px 8px no-repeat, currentColor; box-shadow: 0 0 0 1px white; }
+      .◆table-gaps button[data-column-resize]::after { display: none; }
     `)
     this.editor.appendix.adoptedStyleSheets = [...this.editor.appendix.adoptedStyleSheets, this.gapStylesheet]
     this.gapOverlay = document.createElement("div")
@@ -299,6 +309,8 @@ export class TableFeature extends EditorFeature {
   }
 
   private renderGaps() {
+    // Keep the captured grip mounted and hit-testable for the full drag.
+    if(this.touchResizeGrip) return
     const selected = this.selectedTable
     const table = this.pointerSelecting || this.resize ? null
       : this.splitPreview ? selected : this.editableTable(this.hoverTable) ? this.hoverTable : selected
@@ -423,6 +435,33 @@ export class TableFeature extends EditorFeature {
       }
     }
     this.gapControls.splice(controlIndex).forEach(control => control.button.remove())
+    let gripIndex = 0
+    if(!this.splitPreview && table === selected && !map.limited
+      && (this.touchPointerSeen || window.matchMedia("(any-pointer: coarse)").matches)) {
+      for(let index = 1; index <= map.width; index++) {
+        const x = columnPositions[index]
+        if(x === undefined) continue
+        let control = this.touchResizeControls[gripIndex++]
+        if(!control) {
+          const button = document.createElement("button")
+          button.type = "button"
+          button.dataset.columnResize = ""
+          button.tabIndex = -1
+          button.setAttribute("part", "table-column-resize")
+          overlay.append(button)
+          control = {button, edge: {table, column: index - 1}}
+          this.touchResizeControls.push(control)
+        }
+        control.edge = {table, column: index - 1}
+        const {button} = control
+        localizeControl(button, () => button.setAttribute("aria-label", t("Resize column {number}", {number: index})))
+        const y = top + 28
+        button.style.left = `${left + matrix.a * x + matrix.c * y}px`
+        button.style.top = `${topOffset + matrix.b * x + matrix.d * y}px`
+        button.style.transform = `translate(-50%, -50%) ${geometry.styles.transform}`
+      }
+    }
+    this.touchResizeControls.splice(gripIndex).forEach(control => control.button.remove())
   }
 
   private gapControl(event: Event) {
@@ -1490,11 +1529,18 @@ export class TableFeature extends EditorFeature {
   }
 
   private clearPointerDrag() {
+    const grip = this.touchResizeGrip
+    const pointerId = this.dragPointerId
+    this.touchResizeGrip = null
     this.dragPointerId = null
     this.pendingCell = null
     this.pointerSelecting = false
     this.textDragAnchor = null
     this.pendingResize = null
+    if(grip && pointerId !== null) {
+      if(grip.hasPointerCapture?.(pointerId)) grip.releasePointerCapture(pointerId)
+      if(this.gapOverlay) this.scheduleGaps()
+    }
   }
 
   private endPointerDrag() {
@@ -1722,6 +1768,24 @@ export class TableFeature extends EditorFeature {
         if(this.dragPointerId !== event.pointerId) return
         this.endPointerDrag()
       }
+      if(event.pointerType === "touch") {
+        this.touchPointerSeen = true
+        this.hoverTable = null
+        this.scheduleGaps()
+      }
+      const path = event.composedPath()
+      const grip = this.touchResizeControls.find(control => path.includes(control.button))
+      if(grip) {
+        if(!this.gapOverlay?.hidden && this.selectedTable === grip.edge.table && this.editableTable(grip.edge.table)) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          this.touchResizeGrip = grip.button
+          this.dragPointerId = event.pointerId
+          this.pendingResize = {edge: grip.edge, startX: event.clientX, startY: event.clientY}
+          try { grip.button.setPointerCapture?.(event.pointerId) } catch { /* The pointer has already ended. */ }
+        }
+        return
+      }
       if(popupContentAncestor(event.target instanceof Node ? event.target : null)) {
         this.setResizeHover(null)
         this.clearCellSelection(false)
@@ -1739,7 +1803,7 @@ export class TableFeature extends EditorFeature {
         this.clearCellSelection()
         return
       }
-      const edge = this.resizeEdge(event, cell)
+      const edge = event.pointerType === "touch" ? null : this.resizeEdge(event, cell)
       const resizeArmed = hasPresentationState(document.body, "table-column-edge")
         && this.sameResizeEdge(edge, this.resizeHover)
       if(event.shiftKey && this.hasCellSelection && tableForNode(this.anchorCell) === tableForNode(cell)) {
@@ -1761,7 +1825,14 @@ export class TableFeature extends EditorFeature {
       }
     },
     pointermove: (event: PointerEvent) => {
-      if(isAppendixInteraction(event) || this.dragPointerId !== null && this.dragPointerId !== event.pointerId) return
+      if(this.dragPointerId !== null && this.dragPointerId !== event.pointerId) return
+      if(this.touchResizeGrip) {
+        this.updateResize(event) || this.updatePendingResize(event)
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      if(isAppendixInteraction(event)) return
       if(this.updateResize(event)) {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -1769,8 +1840,8 @@ export class TableFeature extends EditorFeature {
       }
       const hovered = tableForNode(event.target instanceof Node ? event.target : null)
       const box = this.hoverTable?.getBoundingClientRect()
-      if(hovered || !box || event.clientX < box.left - 32 || event.clientX > box.right + 16
-        || event.clientY < box.top - 32 || event.clientY > box.bottom + 16) this.hoverTable = hovered
+      if(event.pointerType !== "touch" && (hovered || !box || event.clientX < box.left - 32 || event.clientX > box.right + 16
+        || event.clientY < box.top - 32 || event.clientY > box.bottom + 16)) this.hoverTable = hovered
       this.scheduleGaps()
       this.captureTextDragAnchor()
       if(this.updatePendingResize(event)) {
@@ -1815,7 +1886,7 @@ export class TableFeature extends EditorFeature {
         return
       }
       const cell = cellForNode(event.target instanceof Node ? event.target : null)
-      const edge = cell ? this.resizeEdge(event, cell) : null
+      const edge = cell && event.pointerType !== "touch" ? this.resizeEdge(event, cell) : null
       this.setResizeHover(edge)
     },
     keydown: (event: KeyboardEvent) => {

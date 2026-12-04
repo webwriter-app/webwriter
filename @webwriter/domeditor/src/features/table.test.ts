@@ -1744,6 +1744,43 @@ describe("table gap controls", () => {
     expect(editor.doc.body.toString()).not.toContain("table-gaps")
   })
 
+  it("resizes from a visible touch grip without arming a cell edge", async () => {
+    document.body.innerHTML = "<p>Elsewhere</p><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>"
+    const table = document.querySelector("table")!
+    const [first, second] = cells()
+    mockTableGeometry(table, Array.from(table.rows), [[first, second]])
+    const matchMedia = vi.spyOn(window, "matchMedia").mockImplementation(() => ({matches: true}) as MediaQueryList)
+    try {
+      $.move(first.firstChild!, 1)
+      document.dispatchEvent(new Event("selectionchange"))
+      const grip = await vi.waitFor(() => {
+        const button = editor.appendix.querySelector<HTMLButtonElement>('[part="table-column-resize"]')
+        expect(button).not.toBeNull()
+        return button!
+      })
+      expect(grip).toHaveAttribute("aria-label", "Resize column 1")
+      expect(document.body.querySelector("[data-column-resize]")).toBeNull()
+      const pointer = (type: string, x: number, buttons: number) => {
+        const event = new PointerEvent(type, {bubbles: true, composed: true, cancelable: true,
+          pointerType: "touch", isPrimary: true, pointerId: 33, buttons, clientX: x, clientY: 48})
+        grip.dispatchEvent(event)
+        return event
+      }
+      expect(pointer("pointerdown", 110, 1).defaultPrevented).toBe(true)
+      expect(pointer("pointermove", 145, 1).defaultPrevented).toBe(true)
+      expect(pointer("pointerup", 145, 0).defaultPrevented).toBe(true)
+      expect(first.style.width).toBe("135px")
+      expect(second.style.width).toBe("")
+      expect($.anchor).toBe(first.firstChild)
+      expect($.anchorOffset).toBe(1)
+
+      $.move(document.querySelector("p")!.firstChild!, 0)
+      document.dispatchEvent(new Event("selectionchange"))
+      await vi.waitFor(() => expect(grip.closest<HTMLElement>(".◆table-gaps")?.hidden).toBe(true))
+    }
+    finally { matchMedia.mockRestore() }
+  })
+
   it("keeps ordinary gap controls anchored without measuring on scroll and releases the anchor when hidden", async () => {
     document.body.innerHTML = "<blockquote><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table></blockquote>"
     const table = document.querySelector("table")!
