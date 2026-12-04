@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import {beforeEach, describe, expect, it} from "vitest"
-import {ensureAuthoredElementIds, remapPastedAuthoredIds} from "./authored-identities"
+import {ensureAuthoredElementIds, remapPastedAuthoredIds, remapProposedAuthoredIds} from "./authored-identities"
 
 describe("authored element identities", () => {
   beforeEach(() => { document.body.innerHTML = "" })
@@ -111,6 +111,23 @@ describe("authored element identities", () => {
     expect(replacement.querySelector("path")?.id).toBe("shape")
     expect(replacement.querySelector("use")?.getAttribute("href")).toBe("#shape")
     expect(document.querySelectorAll("#graphic")).toHaveLength(1)
+  })
+
+  it("settles repeated authored IDs of an AI proposal and leaves widget parts alone", () => {
+    document.body.innerHTML = '<h2 id="intro">Intro</h2><h3 id="step-2">Earlier</h3><x-quiz><x-item id="a"></x-item></x-quiz>'
+    const template = document.createElement("template")
+    template.innerHTML = '<h2 id="intro">Again</h2><a href="#intro">Back</a><h3 id="step">One</h3><h3 id="step">Two</h3><a href="#step">First</a>'
+      + '<x-quiz><x-item id="a"></x-item><x-item id="a"></x-item></x-quiz><x-quiz><x-item id="a"></x-item></x-quiz>'
+
+    remapProposedAuthoredIds(template.content, document)
+
+    const [heading, ...steps] = Array.from(template.content.querySelectorAll("h2, h3"))
+    const [back, first] = Array.from(template.content.querySelectorAll("a"))
+    expect(heading.id).not.toBe("intro")
+    expect(back.getAttribute("href")).toBe(`#${heading.id}`)
+    expect(steps.map(step => step.id)).toEqual(["step", "step-3"])
+    expect(first.getAttribute("href")).toBe("#step")
+    expect(Array.from(template.content.querySelectorAll("x-item"), item => item.id)).toEqual(["a", "a", "a"])
   })
 
   it("rewrites references inside a target when its ID collides with an outside ID", () => {

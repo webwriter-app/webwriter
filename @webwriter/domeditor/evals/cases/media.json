@@ -1,7 +1,7 @@
 {
   "package": "media",
   "folders": [
-    "quiz"
+    "tasks"
   ],
   "addresses": "media",
   "accessibility": true,
@@ -91,7 +91,7 @@
       "split": "holdout",
       "folders": [
         "interactive-video",
-        "quiz"
+        "tasks"
       ],
       "document": "<h1>The life cycle of a butterfly</h1><p id=\"b-stages\">A butterfly goes through four stages: egg, caterpillar (larva), chrysalis (pupa) and adult butterfly.</p><p id=\"b-pupa\">Inside the chrysalis, the caterpillar's body is completely rebuilt. When the adult butterfly is ready, the chrysalis splits open.</p>",
       "preserve": [

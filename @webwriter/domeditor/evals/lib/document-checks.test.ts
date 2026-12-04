@@ -20,6 +20,14 @@ describe("document checks", () => {
     ])
   })
 
+  it("lets a restyling request change the inline styles of preserved elements, but not their content", () => {
+    const table = '<table id="t"><tr><td>Sun</td></tr></table>'
+    const styled = '<table id="t" style="border: 1px solid teal"><tr><td style="color: teal">Sun</td></tr></table>'
+    expect(documentIssues(table, styled, {...base, preserve: ["table"]}).map(issue => issue.kind)).toEqual(["preserve"])
+    expect(documentIssues(table, styled, {...base, preserve: ["table"], restyle: true})).toEqual([])
+    expect(documentIssues(table, styled.replace("Sun", "Wind"), {...base, preserve: ["table"], restyle: true}).map(issue => issue.kind)).toEqual(["preserve"])
+  })
+
   it("reports addresses that neither the document nor an attachment gave", () => {
     expect([...documentAddresses(parseBody(`<a href="#intro">x</a><img src="data:image/png;base64,AA"><div style="background: url('bg.png')"></div><a href="https://a.example">a</a>`))])
       .toEqual(["bg.png", "https://a.example"])

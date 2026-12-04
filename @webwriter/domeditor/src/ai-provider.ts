@@ -84,7 +84,8 @@ export const AI_PROVIDER_PRESETS: Record<AIProviderPreset, AIProviderPresetDefin
 }
 
 /** Presets offered in settings, in display order. */
-export const AI_PROVIDER_PRESET_CHOICES = ["openai", "claude", "gemini", "mistral", "deepseek", "xai", "openrouter", "ollama", "custom"] as const satisfies readonly AIProviderPreset[]
+/** DeepSeek comes first: it is the model WebWriter is tuned and benchmarked for. */
+export const AI_PROVIDER_PRESET_CHOICES = ["deepseek", "openai", "claude", "gemini", "mistral", "xai", "openrouter", "ollama", "custom"] as const satisfies readonly AIProviderPreset[]
 
 const isAIProviderPreset = (value: unknown): value is AIProviderPreset =>
   typeof value === "string" && Object.hasOwn(AI_PROVIDER_PRESETS, value)
@@ -248,12 +249,16 @@ export function sortAIChatModels(models: readonly string[]) {
   })
 }
 
-/** Pick a sensible everyday model from a provider's list: its main chat family,
- * a stable release in the balanced tier (Sonnet, Flash, Medium) rather than the
+/** DeepSeek V4 and later, WebWriter's flagship, under any provider's naming (deepseek-v4-flash, deepseek/deepseek-v4.1-flash). */
+const flagshipModel = (model: string) => Number(/deepseek[\w./-]*?\bv(\d+)/i.exec(model)?.[1] ?? 0) >= 4
+
+/** Pick a sensible everyday model from a provider's list: WebWriter's flagship DeepSeek where the provider offers it,
+ * otherwise its main chat family; a stable release in the balanced tier (Sonnet, Flash, Medium) rather than the
  * premium or smallest tier, a "-latest" alias where offered, then the newest version. */
 export function recommendAIModel(models: readonly string[]) {
-  if(models.includes("openrouter/auto")) return "openrouter/auto"
-  const candidates = models.filter(isAIChatModel)
+  const flagship = models.filter(model => isAIChatModel(model) && flagshipModel(model))
+  if(!flagship.length && models.includes("openrouter/auto")) return "openrouter/auto"
+  const candidates = flagship.length ? flagship : models.filter(isAIChatModel)
   if(!candidates.length) return models[0] ?? ""
   const families = new Map<string, number>()
   for(const model of candidates) families.set(modelFamily(model.toLowerCase()), (families.get(modelFamily(model.toLowerCase())) ?? 0) + 1)

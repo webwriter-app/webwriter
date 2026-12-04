@@ -723,7 +723,7 @@ export class AISettingsDialog extends LitElement {
     this.resetAutoFetch()
     const active = this.providerId ? this.store?.provider(this.providerId) : this.embedded ? undefined : this.store?.activeProvider
     this.storedProvider = active
-    this.draft = active ? cloneProvider(active) : createAIProvider("openai")
+    this.draft = active ? cloneProvider(active) : createAIProvider(AI_PROVIDER_PRESET_CHOICES[0])
     this.apiKey = ""
     this.passphrase = ""
     this.keyVisible = false
@@ -1137,7 +1137,7 @@ export class AISettingsDialog extends LitElement {
     try {
       this.store.remove(this.draft.id)
       const next = this.store.activeProvider
-      this.draft = next ? cloneProvider(next) : createAIProvider("openai")
+      this.draft = next ? cloneProvider(next) : createAIProvider(AI_PROVIDER_PRESET_CHOICES[0])
       this.pendingDelete = false
       this.apiKey = ""
       this.passphrase = ""

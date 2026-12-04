@@ -56,6 +56,13 @@ describe("AI change findings", () => {
       .toEqual(["Removes 1 of 2 <x-chart> widgets."])
   })
 
+  it("names IDs repeated among the parts of one widget, but not across widgets or outside them", () => {
+    document.body.innerHTML = "<p>Keep</p>"
+    expect(aiChangeFindings(document.body, [{type: "insert_html", target: $("p"), html: '<h3 id="s">One</h3><h3 id="s">Two</h3>'
+      + '<x-quiz><x-item id="a"></x-item><x-item id="a"></x-item><x-item id="b"></x-item></x-quiz><x-quiz><x-item id="b"></x-item></x-quiz>'}]))
+      .toEqual(["Gives 2 parts of a <x-quiz> the ID “a”. A widget tells its parts apart by ID, so give each its own and check what refers to them, such as a solution."])
+  })
+
   it("names renamed headings and changed addresses and IDs", () => {
     document.body.innerHTML = '<h1>Lesson</h1><h2>Old <em>title</em></h2><img id="photo" src="images/wind-farm.jpg" alt="Wind farm">'
     expect(aiChangeFindings(document.body, [

@@ -247,8 +247,10 @@ describe("AI prompt ribbon", () => {
     const host = ribbon as any
     ribbon.aiChatOpen = true
     ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    // The blocked todo gets one more attempt that knows why the first failed, then the plan carries on.
     const edit = vi.spyOn(host, "runAIPlannedChange")
       .mockRejectedValueOnce(new AIIncompleteTodoError("The quiz widget is unavailable."))
+      .mockRejectedValueOnce(new Error("The quiz widget is still unavailable."))
       .mockResolvedValueOnce("accepted")
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(planResponse("Add a quiz", "Add a source list"))
@@ -257,8 +259,86 @@ describe("AI prompt ribbon", () => {
     await ribbon.updateComplete
     const items = [...ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-plan-todos > li")]
     expect(items.map(item => item.dataset.state)).toEqual(["failed", "done", "done"])
-    expect(items[0].textContent).toContain("The quiz widget is unavailable.")
-    expect(edit.mock.calls[1][1]).toMatchObject({todo: {title: "Add a source list", completed: []}})
+    expect(items[0].textContent).toContain("The quiz widget is still unavailable.")
+    expect(edit.mock.calls[1][1]).toMatchObject({todo: {title: "Add a quiz", previousError: "The quiz widget is unavailable."}})
+    expect(edit.mock.calls[2][1]).toMatchObject({todo: {title: "Add a source list", completed: []}})
+    expect(ribbon.aiToolboxTarget!.textContent).toContain("Some steps could not be completed. The other changes were made.")
+  })
+
+  it("reports a final review it cannot read instead of failing the finished changes", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    vi.spyOn(host, "runAIPlannedChange").mockResolvedValue("accepted")
+    // The plan comes with a sentence around it; the review twice without usable checks.
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(assistantResponse(`Here is the plan:\n${JSON.stringify({todos: [{title: "Add a quiz"}, {title: "Add a source list"}]})}`))
+      .mockResolvedValueOnce(assistantResponse("The document looks fine."))
+      .mockResolvedValueOnce(assistantResponse(JSON.stringify({checks: [{requirement: "", met: true}]})))
+    await host.runAIPrompt("Add a quiz and a source list.")
+    await ribbon.updateComplete
+    const items = [...ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-plan-todos > li")]
+    expect(items.map(item => item.dataset.state)).toEqual(["done", "done", "failed"])
+    expect(items[2].textContent).toContain("The finished document could not be checked automatically.")
+    expect(ribbon.aiToolboxTarget!.textContent).toContain("Compare it with your request.")
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it("keeps detailed todos that name elements and joins neighbours in a plan with too many todos", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    const change = vi.spyOn(host, "runAIPlannedChange").mockResolvedValue("accepted")
+    const detailed = `Add chapter 2 with four free-text tasks in a task group, a <webwriter-quiz-results> after them and three <details> blocks${", each with a short explanation".repeat(5)}.`
+    const todos = [detailed, ...Array.from({length: 9}, (_, index) => `Add part ${index + 2}`)]
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(planResponse(...todos)).mockResolvedValueOnce(finalReviewResponse())
+    await host.runAIPrompt("Build the lesson.")
+    await ribbon.updateComplete
+    const titles = [...ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-plan-todos > li")].map(item => item.textContent!.replace(/\s+/g, " "))
+    expect(titles).toHaveLength(9)
+    expect(titles[0]).toContain(detailed)
+    expect(titles[3]).toContain("Add part 4; Add part 5")
+    expect(titles[7]).toContain("Add part 9; Add part 10")
+    expect(change).toHaveBeenCalledTimes(8)
+  })
+
+  it("checks the finished document again with more room when the review reaches its output limit", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    vi.spyOn(host, "runAIPlannedChange").mockResolvedValue("accepted")
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Add a quiz", "Add a source list"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({choices: [{message: {content: ""}, finish_reason: "length"}]}), {headers: {"content-type": "application/json"}}))
+      .mockResolvedValueOnce(finalReviewResponse())
+    await host.runAIPrompt("Add a quiz and a source list.")
+    await ribbon.updateComplete
+    const items = [...ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-plan-todos > li")]
+    expect(items.map(item => item.dataset.state)).toEqual(["done", "done", "done"])
+    const limit = (call: number) => JSON.parse(String(fetch.mock.calls[call][1]!.body)).max_completion_tokens
+    expect(limit(2)).toBe(limit(1) * 2)
+  })
+
+  it("ends with the error only when no planned step could be made", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    const edit = vi.spyOn(host, "runAIPlannedChange").mockRejectedValue(new Error("The assistant could not queue a document change within the tool-call limit."))
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(planResponse("Add a quiz", "Add a source list"))
+    await host.runAIPrompt("Add a quiz and a source list.")
+    await ribbon.updateComplete
+    // Each step had a second attempt; there is nothing to review.
+    expect(edit).toHaveBeenCalledTimes(4)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(ribbon.aiToolboxTarget!.textContent).toContain("within the tool-call limit")
   })
 
   it("replans just the todo that reached the output limit", async () => {
@@ -284,6 +364,27 @@ describe("AI prompt ribbon", () => {
     const replan = JSON.parse(String(fetch.mock.calls[1][1]?.body))
     expect(replan.messages[0].content).toContain('Unfinished todo: "Build six tabs"')
     expect(replan.messages).toContainEqual({role: "user", content: "Make six tabs, then add sources."})
+  })
+
+  it("does not split a todo whose model reasoned through the output limit without answering", async () => {
+    const ribbon = await mountRibbon()
+    await configureProvider(ribbon)
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.aiDocumentToolHandler = async () => ({html: "<p>Example</p>"})
+    const edit = vi.spyOn(host, "runAIPlannedChange")
+      .mockRejectedValueOnce(new AIOutputLimitError(true))
+      .mockResolvedValue("accepted")
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(planResponse("Add a crossword", "Add sources"))
+      .mockResolvedValueOnce(finalReviewResponse())
+    await host.runAIPrompt("Add a crossword, then sources.")
+    await ribbon.updateComplete
+    const items = [...ribbon.aiToolboxTarget!.querySelectorAll<HTMLElement>(".ai-plan-todos > li")]
+    expect(items.map(item => item.dataset.state)).toEqual(["failed", "done", "done"])
+    expect(items[0].textContent).toContain("whole output limit for reasoning")
+    expect(edit).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it("memoizes chat templates on unrelated updates and refreshes replies and preview locks", async () => {
@@ -873,8 +974,8 @@ describe("AI prompt ribbon", () => {
     expect(getComputedStyle(providers).flexGrow).toBe("0")
     expect(getComputedStyle(providers).overflow).toBe("visible")
     const presetLabels = Array.from(settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button"), button => button.textContent?.trim())
-    expect(presetLabels).toEqual(["OpenAI", "Claude", "Gemini", "Mistral", "DeepSeek", "xAI", "OpenRouter", "Ollama", "Custom provider"])
-    expect(settings.shadowRoot!.querySelector<HTMLInputElement>('input[inputmode="url"]')!.value).toBe("https://api.openai.com/v1")
+    expect(presetLabels).toEqual(["DeepSeek", "OpenAI", "Claude", "Gemini", "Mistral", "xAI", "OpenRouter", "Ollama", "Custom provider"])
+    expect(settings.shadowRoot!.querySelector<HTMLInputElement>('input[inputmode="url"]')!.value).toBe("https://api.deepseek.com")
     expect(settings.shadowRoot!.textContent).not.toContain("Temperature")
     expect(settings.shadowRoot!.textContent).not.toContain("Max output tokens")
 
@@ -948,7 +1049,7 @@ describe("AI prompt ribbon", () => {
       "model-a",
       "model-b",
     ])
-    expect(fetch).toHaveBeenCalledWith("https://api.openai.com/v1/models", expect.objectContaining({
+    expect(fetch).toHaveBeenCalledWith("https://api.deepseek.com/models", expect.objectContaining({
       headers: expect.objectContaining({Authorization: "Bearer test-key"}),
     }))
     expect(settings.shadowRoot!.querySelector(".icon-tabler-refresh")).not.toBeNull()

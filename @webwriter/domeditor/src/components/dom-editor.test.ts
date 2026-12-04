@@ -2417,6 +2417,35 @@ describe("DomEditor iframe setup", () => {
     expect(await state.handleAIDocumentTool({id: "path", name: "read_widget_documentation", arguments: {packageName: "file:///secret", version: "1.0.0"}})).toMatchObject({status: "unavailable"})
     expect(read).toHaveBeenCalledOnce()
   })
+  it("points a model from invented packages and widget tags to real ones", async () => {
+    const editor = new DomEditor()
+    const state = editor as any
+    state.settings = {...defaultAppSettings(), allowAIPackageInstall: true}
+    const puzzle: WebWriterPackage = {...demoPackage, name: "@webwriter/word-puzzle", label: "Word puzzle", description: "Crosswords",
+      members: [{...demoPackage.members[0], id: "@webwriter/word-puzzle@2.0.0:./widgets/webwriter-word-puzzle", tagName: "webwriter-word-puzzle", label: "Word puzzle"}]}
+    state.installedPackages = [demoPackage]
+    state.packages = [demoPackage, puzzle]
+    vi.spyOn(state.packageRegistry, "readPackageReadme").mockResolvedValue({status: "available", source: "published", packageName: demoPackage.name,
+      version: "1.0.0", path: "README.md", markdown: "# Demo", startLine: 1, endLine: 1, totalLines: 1})
+    // A revision a model made up for a published package does not block its README.
+    expect(await state.handleAIDocumentTool({id: "docs", name: "read_widget_documentation", arguments: {packageName: demoPackage.name, version: "1.0.0", localRevision: 0}}))
+      .toMatchObject({markdown: "# Demo"})
+    const unknown = await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/puzzles", version: "latest"}})
+    expect(unknown).toMatchObject({status: "unavailable", message: expect.stringContaining("Similar packages: @webwriter/word-puzzle@1.0.0.")})
+    const queue = (html: string) => state.handleAIEditReview("preview", {id: "turn/edit", name: "queue_document_change", arguments: {summary: "Add a puzzle.",
+      operations: [{type: "insert_html", target: "body", position: "append", html}]}})
+    // The frame knows only this turn's documented widgets; the host names the package or real alternatives.
+    vi.spyOn(editor, "execute").mockImplementation(async (action: any) => {
+      const tag = /<([a-z]+-[a-z-]+)/.exec(action.operations[0].html)![1]
+      throw new Error(`Widget ${tag} is unavailable or undocumented in this turn; read its package with read_widget_reference first (list_widgets finds the package), or use native HTML`)
+    })
+    await expect(queue("<webwriter-crossword-puzzle></webwriter-crossword-puzzle>")).rejects.toThrow(
+      "Widget <webwriter-crossword-puzzle> is unavailable or undocumented in this turn. No installed or catalog package defines <webwriter-crossword-puzzle>. Similar widgets: <webwriter-word-puzzle> (Word puzzle, @webwriter/word-puzzle@1.0.0).")
+    await expect(queue("<webwriter-word-puzzle></webwriter-word-puzzle>")).rejects.toThrow(
+      "It belongs to the catalog package @webwriter/word-puzzle@1.0.0: read its reference and install it with install_widget_packages")
+    await expect(queue("<webwriter-demo></webwriter-demo>")).rejects.toThrow("It belongs to the installed package @webwriter/demo@1.0.0")
+  })
+
   it("reports dynamic AI widget readiness and keeps read tools on their fixed bridge actions", async () => {
     const editor = new DomEditor()
     const state = editor as any
@@ -2439,6 +2468,20 @@ describe("DomEditor iframe setup", () => {
     const execute = vi.spyOn(editor, "execute").mockResolvedValue({})
     await state.handleAIDocumentTool({id: "inspect", name: "inspect_elements", arguments: {type: "replaceAIDocument", selector: "p"}})
     expect(execute).toHaveBeenCalledWith({type: "inspectAIElements", selector: "p", limit: 8}, {})
+  })
+
+  it("finds widgets by their English description and topic keywords in a localized catalog", async () => {
+    const editor = new DomEditor()
+    const state = editor as any
+    state.packages = [{...demoPackage, name: "@webwriter/pages", description: "Zeige Inhalte als Folien und Registerkarten.",
+      keywords: ["webwriter-widget", "widget-allows-touch-input", "pagination"],
+      editingConfig: {".": {description: {_: "Present content as slides and tabs.", de: "Zeige Inhalte als Folien und Registerkarten."}}},
+      members: demoPackage.members.map(member => ({...member, label: "Seiten"}))}]
+    expect(state.listAIWidgets({query: "tabs"}).total).toBeGreaterThan(0)
+    expect(state.listAIWidgets({query: "pagination"}).total).toBeGreaterThan(0)
+    expect(state.listAIWidgets({query: "Registerkarten"}).total).toBeGreaterThan(0)
+    // Keywords that describe how a widget works are not topics.
+    expect(state.listAIWidgets({query: "touch"}).total).toBe(0)
   })
 
   it("pages detailed editor capabilities and narrows a style lookup to the requested properties", async () => {
@@ -2503,8 +2546,22 @@ describe("DomEditor iframe setup", () => {
         attributes: [{name: "solution", type: "string[]", description: "IDs of the correct options.", default: "[]"}]},
       {tag: "ai-quiz-option", insertedAlone: false},
     ], examples: [{snippet: "Quiz example", html: expect.stringContaining('<ai-quiz-option id="b">4</ai-quiz-option>')}]})
+    // A guessed version of an installed package reads the installed one.
     expect(await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "9.9.9"}}))
-      .toMatchObject({status: "unavailable"})
+      .toMatchObject({status: "available", version: "1.0.0"})
+    // Filters are matched either way round and without case: a label in tagName, a tag in snippet, blanks ignored.
+    expect(await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0", tagName: "quiz EXAMPLE", snippet: " "}}))
+      .toMatchObject({status: "available", examples: [{snippet: "Quiz example"}]})
+    expect(await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0", snippet: "ai-quiz-option"}}))
+      .toMatchObject({status: "available", elements: [{tag: "ai-quiz-option"}]})
+    // A shortened name matches when one entry fits it; an ambiguous or unknown one leaves the package usable.
+    expect(await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0", tagName: "<option>"}}))
+      .toMatchObject({status: "available", elements: [{tag: "ai-quiz-option"}]})
+    expect(await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0", tagName: "ai-quiz", snippet: "Quiz"}}))
+      .toMatchObject({status: "available", examples: [{snippet: "Quiz example"}]})
+    const unknown = await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0", tagName: "ai-survey"}})
+    expect(unknown).toMatchObject({status: "available", notFound: expect.stringContaining('"ai-survey"'), snippets: ["Quiz example"],
+      next: expect.stringContaining("Choose from the tags or snippets listed here")})
 
     // A custom elements manifest takes precedence over the README's sections;
     // the README still contributes the author's notes.

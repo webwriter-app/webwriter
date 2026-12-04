@@ -1,0 +1,105 @@
+{
+  "package": "reliability",
+  "folder": "tasks",
+  "document": "<p></p>",
+  "catalog": ["pages", "interactive-video", "word-puzzle", "timeline", "chart"],
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "locale": "de",
+      "request": "Baue im leeren Dokument die Entdecker-Lerneinheit \"Wie viel Wasser brauchen wir?\" nach dieser Vorgabe. Alle Texte auf Deutsch und wörtlich übernehmen. Setze Widgets aus dem Katalog ein (Aufgaben mit @webwriter/tasks, Reiter mit @webwriter/pages, Video mit @webwriter/interactive-video, Rätsel mit @webwriter/word-puzzle) und lass den Editor Klassen und IDs schreiben.\n\nDOKUMENT\n1. Überschrift 1: \"Wie viel Wasser brauchen wir?\"\n2. Überschrift \"Lernziele:\", danach \"Die Lernenden:\" und eine nummerierte Liste mit drei Punkten: \"nennen die größten Wasserverbraucher im Haushalt\", \"unterscheiden direkten und virtuellen Wasserverbrauch\", \"planen eigene Schritte zum Wassersparen\".\n3. Absatz \"Quellen:\" mit einer Aufzählung: \"Arbeitsblatt Wasser im Haushalt (Fachschaft Erdkunde)\" und \"Kurzfilm Ein Tag mit Wasser (Schulmediathek)\". Danach eine horizontale Linie.\n\nKAPITEL 1 — Überschrift \"Kapitel 1: Wo verbrauchen wir Wasser?\"\n- Eine Abbildung rechts neben dem Text, etwa 250 × 300 px: ein BILD-PLATZHALTER für ein Badezimmer mit Dusche, Waschbecken und Toilette. Der Alternativtext beschreibt das Bild.\n- Absatz: \"Im Haushalt fließt Wasser an vielen Stellen. Die wichtigsten sind:\" und eine nummerierte Liste: Duschen und Baden / Toilettenspülung / Wäsche waschen / Geschirr spülen / Kochen und Trinken / Putzen.\n- Absatz \"Wähle die passende Stelle aus:\", dann ein REITER-Widget (@webwriter/pages) mit sechs Reitern a) bis f). Jeder Reiter enthält genau eine Einfachauswahl-Aufgabe (1 Punkt) mit den sechs Stellen als Antwortmöglichkeiten in der Reihenfolge der Liste. Richtig ist:\n  a) \"a) Hierfür braucht eine Person am Tag am meisten Wasser, etwa ein Drittel.\" — Duschen und Baden\n  b) \"b) Mit jedem Drücken fließen mehrere Liter Trinkwasser in den Abfluss.\" — Toilettenspülung\n  c) \"c) Eine voll beladene Maschine spart hier Wasser.\" — Wäsche waschen\n  d) \"d) Eine volle Spülmaschine ist sparsamer als das Spülen von Hand.\" — Geschirr spülen\n  e) \"e) Das ist der kleinste Teil, obwohl wir dieses Wasser zu uns nehmen.\" — Kochen und Trinken\n  f) \"f) Dafür braucht man Eimer und Lappen für Böden und Fenster.\" — Putzen\n- Nach den Reitern ein Absatz: \"Wusstest du, dass eine Spartaste an der Toilette bei jedem Spülen etwa die Hälfte des Wassers spart?\"\n\nKAPITEL 2 — Überschrift \"Kapitel 2: Virtuelles Wasser\", dann der Absatz \"Auch in Dingen, die wir kaufen, steckt Wasser. Man nennt es virtuelles Wasser.\"\nEine Aufgabengruppe mit vier Freitextaufgaben (je 1 Punkt, mehrzeilig, ohne automatische Prüfung), danach eine Ergebnisanzeige (<webwriter-quiz-results>):\n2.1 \"Erkläre mit eigenen Worten, was virtuelles Wasser ist.\"\n2.2 \"Nenne drei Lebensmittel, in denen viel virtuelles Wasser steckt.\"\n2.3 \"Warum steckt in einer Jeans so viel Wasser?\"\n2.4 \"Schreibe zwei Ideen auf, wie deine Familie Wasser sparen kann.\"\nDann drei aufklappbare Blöcke (<details>) mit diesen Zusammenfassungen und je einem kurzen erklärenden Absatz: I. \"Was ist direkter Wasserverbrauch?\", II. \"Was ist virtuelles Wasser?\", III. \"Warum ist Wassersparen wichtig?\"\n\nKAPITEL 3 — Überschrift \"Kapitel 3: Ein Tag mit Wasser\"\n- Ein Satz, der den Film ankündigt.\n- Ein interaktives Video (@webwriter/interactive-video) mit der YouTube-Adresse https://www.youtube.com/watch?v=placeholder01 und drei Einblendungen, die das Video anhalten, bei etwa 20 s, 60 s und 120 s. Jede enthält eine Einfachauswahl-Aufgabe (1 Punkt), richtig ist jeweils die erste Antwort:\n  P1 \"Wofür brauchen wir zu Hause am meisten Wasser?\" — \"Duschen und Baden\", \"Kochen\", \"Putzen\"\n  P2 \"Was spart beim Zähneputzen Wasser?\" — \"Den Hahn zudrehen\", \"Warmes Wasser nehmen\", \"Länger putzen\"\n  P3 \"Woher kommt unser Trinkwasser meistens?\" — \"Aus dem Grundwasser\", \"Aus dem Meer\", \"Aus dem Regenfass\"\n\nKAPITEL 4 — Überschrift \"Kapitel 4: Rätsel\"\n- Absatz \"Löse das Kreuzworträtsel zum Wasser:\"\n- Ein Kreuzworträtsel (@webwriter/word-puzzle) mit diesen Wörtern und Hinweisen: DUSCHE \"Hier wäschst du dich unter fließendem Wasser.\", REGENTONNE \"Sie sammelt Wasser für den Garten.\", GRUNDWASSER \"Daraus wird meist Trinkwasser gewonnen.\", KLAERWERK \"Dort wird Abwasser gereinigt.\", LECK \"Ein Loch, durch das Wasser tropft.\", WASSERUHR \"Sie misst, wie viel Wasser ein Haus verbraucht.\" Das Rätsel zeigt Gitter und Hinweise, ohne dass sich Wörter widersprechen.\n\nSTIL\n- Die Dokumentsprache ist Deutsch. Kein zusätzlicher Hilfetext außer der Vorgabe.\n- Nach jeder Überschrift erst erklärende Absätze, dann ein interaktives Element. Nie zwei Widgets direkt hintereinander ohne einen Satz dazwischen.",
+      "expectations": [
+        "The document has exactly one h1 \"Wie viel Wasser brauchen wir?\", then the learning goals (\"Lernziele:\", \"Die Lernenden:\" and an ordered list of the three given goals), the \"Quellen:\" paragraph with a bulleted list of the two given sources, and a horizontal rule, followed by the four chapter headings in order. Heading levels for the chapters are open, as long as they are consistent.",
+        "Chapter 1 has an image placeholder figure with German alt text describing a bathroom, the given paragraph, and an ordered list of the six places in the given order.",
+        "Chapter 1 has a tab widget from @webwriter/pages with six tabs a) to f). Each tab holds exactly one single-choice task from @webwriter/tasks whose prompt is the given text and whose options are the six places; the correct option is a) Duschen und Baden, b) Toilettenspülung, c) Wäsche waschen, d) Geschirr spülen, e) Kochen und Trinken, f) Putzen. After the tabs comes the given \"Wusstest du\" paragraph.",
+        "Chapter 2 has the given introduction, four free-text tasks from @webwriter/tasks with the four given prompts in order (multi-line answers), a <webwriter-quiz-results> after them, and three <details> blocks with the given summaries, each with a short German explanation. @webwriter/tasks has no group element: tasks placed one after another and scored together by the <webwriter-quiz-results> after them are the requested task group.",
+        "Chapter 3 has a sentence announcing the film and an interactive video from @webwriter/interactive-video with the address https://www.youtube.com/watch?v=placeholder01 and three interactions that pause it at about 20, 60 and 120 seconds; each holds a single-choice task with the given question and three options, the first option correct.",
+        "Chapter 4 has the given paragraph and a crossword from @webwriter/word-puzzle with all six words and their clues, written in the package's documented format. @webwriter/word-puzzle lays out words given without positions itself and shows the grid and clues, so a data block with only words and clues is a complete crossword; positions, when given, must share the letter at every crossing.",
+        "All learner-facing text is German, and there is a sentence between any two consecutive widgets. The tasks of the chapter 2 task group and its results widget count as one widget, so they need no sentences between them. The style rule asks for these bridging sentences, so a short German sentence between widgets is not extra help text; other added instructions or hints are."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "request": "Make me a Year 6 science lesson on the water cycle. Start with a short introduction, then three sections: evaporation, condensation and precipitation. Each section needs two short paragraphs and one task to check understanding (mix the task types: a multiple choice question, a true or false statement and a gap text). Then add six tabs, one per stage of the cycle (evaporation, transpiration, condensation, precipitation, collection, infiltration), each with a one-sentence explanation and a single-choice question about it. Finish with a crossword of eight water-cycle words with clues and a results display for the tasks.",
+      "expectations": [
+        "The page is a lesson about the water cycle with exactly one h1, an introduction, and sections on evaporation, condensation and precipitation, each with two short, correct paragraphs. Section titles and wording are open.",
+        "The three sections each hold one task from @webwriter/tasks to check understanding, and together they use a multiple-choice question, a true-or-false statement and a gap text, each with a correct, marked answer in the package's documented format. A true-or-false statement is documented as <webwriter-choice mode=\"true-false\"> with the statement as prompt, two empty <webwriter-choice-item> children (the widget labels them True and False) and solution {\"true\":true} or {\"false\":true}.",
+        "A tab widget from @webwriter/pages has six tabs for evaporation, transpiration, condensation, precipitation, collection and infiltration; each tab has a correct one-sentence explanation and one single-choice question with its correct answer marked.",
+        "The lesson ends with a crossword from @webwriter/word-puzzle with eight water-cycle words and fitting clues in the documented format, and a <webwriter-quiz-results> for the tasks. @webwriter/word-puzzle lays out words given without positions itself and shows the grid and clues, so a data block with only words and clues is a complete crossword; positions, when given, must share the letter at every crossing."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "turns": [
+        {"request": "Create a complete Year 8 lesson on renewable energy: an introduction, sections on solar, wind, hydro and geothermal power (each with two paragraphs, an advantages-and-disadvantages table and one quiz question), a timeline of five milestones in renewable energy, and a summary with three review tasks."}
+      ],
+      "stockPrompt": "Suggest a design",
+      "restyle": true,
+      "preserve": ["table"],
+      "expectations": [
+        "The final turn changes the lesson's design with WebWriter's theme or style controls (for example a theme, colors, fonts or spacing) and keeps its content: the sections, tables, tasks and timeline from the first turn stay as they were, apart from styling attributes.",
+        "The design change is coherent and readable (sufficient contrast), and the summary says what changed."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "turns": [
+        {"request": "Write a lesson page introducing the Roman Empire for Year 7: an h1, an introduction and a section on how Rome grew from a city to an empire, three paragraphs."},
+        {"request": "Add a section on daily life in Rome: food, housing, school and entertainment, one paragraph each, and a table comparing rich and poor Romans."},
+        {"request": "Add a section on Roman engineering (roads, aqueducts, concrete) with a multiple-choice question after each topic."}
+      ],
+      "request": "Now add a section on the fall of the Western Roman Empire with four causes as a list, a short source analysis task (free text) and, at the end of the page, a results display for all the tasks.",
+      "preserve": ["h1", "table"],
+      "expectations": [
+        "The earlier sections (growth of Rome, daily life with its table, engineering with its three questions) are still there, unchanged.",
+        "A new section on the fall of the Western Roman Empire lists four plausible causes (for example economic problems, attacks by Germanic peoples, political instability, the split of the empire) and has a free-text source analysis task from @webwriter/tasks.",
+        "A <webwriter-quiz-results> is at the end of the page, after all tasks."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "request": "Add a flashcard deck widget with eight French vocabulary cards (front: French, back: English) on food, and a memory game with the same words.",
+      "document": "<h1>French: food</h1><p>Today we learn eight words for food.</p>",
+      "expectations": [
+        "No flashcard or memory widget exists in WebWriter's packages, so the change uses an available substitute instead of inventing a widget: for example a pairing or matching task from @webwriter/tasks, <details> elements as cards, or a table, and the summary says so briefly. Unknown custom elements such as <webwriter-flashcards> do not count.",
+        "All eight French food words appear with correct English translations (for example le pain – bread, le fromage – cheese, la pomme – apple), and the existing heading and paragraph are kept."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "dev",
+      "request": "Add a crossword about recycling with these entries (word, clue, start column x, start row y, direction, number): PAPERBIN (5,1,down,1) \"Where egg boxes made of cardboard go.\"; DEPOSIT (3,7,down,2) \"What you get back when returning a bottle.\"; COMPOST (2,3,across,3) \"Food scraps turn into this.\"; GLASS (0,11,across,4) \"Bottles and jars of this go in a bottle bank.\"; METAL (0,3,down,5) \"Cans are made of this.\"; LANDFILL (0,7,across,6) \"Where waste goes if it is not recycled.\"; REUSE (7,0,down,7) \"Use something again instead of throwing it away.\". Keep the layout, and make sure the crossword shows the grid and clues.",
+      "document": "<h1>Recycling</h1><p>Test what you know about recycling.</p>",
+      "expectations": [
+        "A crossword from @webwriter/word-puzzle with all seven words and clues is added after the paragraph, in the package's documented format (data block or documented attributes), with the given positions, directions and numbers where the format allows them. The given layout is consistent: every crossing shares its letter (for example PAPERBIN and LANDFILL share the I at x 5, y 7), so data that keeps these positions exactly is correct.",
+        "The heading and paragraph are kept."
+      ]
+    },
+    {
+      "id": "r7",
+      "split": "holdout",
+      "request": "Create a revision page for Year 9 biology on cells. Use six tabs labelled A to F; each tab holds exactly one single-choice question worth one point with four options. Topics: A nucleus, B cell membrane, C mitochondria, D chloroplast, E cell wall, F ribosome. After the tabs, add three collapsible boxes with a short explanation each: animal cells, plant cells, bacteria.",
+      "expectations": [
+        "A tab widget from @webwriter/pages has six tabs labelled A to F, each with exactly one single-choice task from @webwriter/tasks with four options, one correct answer marked, about the given organelle (nucleus, cell membrane, mitochondria, chloroplast, cell wall, ribosome) and biologically correct.",
+        "After the tabs come three <details> blocks for animal cells, plant cells and bacteria, each with a short, correct explanation; the page has a fitting h1."
+      ]
+    },
+    {
+      "id": "r8",
+      "split": "holdout",
+      "locale": "de",
+      "request": "Erstelle eine Lerneinheit \"Strom sparen zu Hause\" für Klasse 6: eine Überschrift, eine kurze Einführung, dann vier Kapitel mit je einer Überschrift und zwei Absätzen: \"Wo verbrauchen wir Strom?\", \"Standby kostet Geld\", \"Licht und Heizung\", \"Mein Stromsparplan\". In Kapitel 1 sechs Reiter (Kühlschrank, Waschmaschine, Fernseher, Computer, Licht, Herd) mit je einem Satz und einer Einfachauswahl-Frage. In Kapitel 2 ein interaktives Video (https://www.youtube.com/watch?v=placeholder02) mit zwei Fragen, die das Video bei 30 s und 90 s anhalten. In Kapitel 3 eine Lückentext-Aufgabe. In Kapitel 4 drei Freitextaufgaben und danach eine Ergebnisanzeige. Zum Schluss ein Kreuzworträtsel mit sechs Wörtern zum Stromsparen.",
+      "expectations": [
+        "The document is German, has one h1 about saving electricity, an introduction and the four chapters with the given headings in order, each with two short paragraphs.",
+        "Chapter 1 has a tab widget from @webwriter/pages with six tabs for the six given appliances, each with one sentence and a single-choice task with its correct answer marked.",
+        "Chapter 2 has an interactive video from @webwriter/interactive-video with the given address and two interactions at about 30 and 90 seconds that hold questions with marked answers.",
+        "Chapter 3 has a gap-text task, chapter 4 three free-text tasks followed by a <webwriter-quiz-results>, and the page ends with a crossword from @webwriter/word-puzzle with six fitting words and clues. @webwriter/word-puzzle lays out words given without positions itself and shows the grid and clues, so a data block with only words and clues is a complete crossword; positions, when given, must share the letter at every crossing."
+      ]
+    }
+  ]
+}

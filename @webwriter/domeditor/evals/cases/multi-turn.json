@@ -1,7 +1,7 @@
 {
   "package": "multi-turn",
   "folders": [
-    "quiz"
+    "tasks"
   ],
   "accessibility": true,
   "forbid": [
@@ -17,7 +17,7 @@
       "split": "dev",
       "document": "<h1>The water cycle</h1><p>The water on Earth is always moving. The Sun heats the water in oceans, lakes and rivers, and some of it turns into water vapour. This is called evaporation. Plants also release water vapour through their leaves, which is called transpiration.</p><p>High in the sky the air is colder. There the water vapour cools down and turns back into tiny droplets, which form clouds. This is called condensation.</p><p>When the droplets in a cloud join together and become too heavy, they fall as rain, snow, sleet or hail. This is called precipitation. The water flows over the ground and through the soil back into rivers, lakes and the sea, a step called collection, and the cycle starts again.</p>",
       "folders": [
-        "quiz"
+        "tasks"
       ],
       "turns": [
         {
@@ -64,7 +64,7 @@
       "split": "dev",
       "document": "<h1>The space race</h1><p>After the Second World War, the United States and the Soviet Union competed to be first in space. The race showed off each side's technology and was part of the Cold War.</p><h2>Milestones</h2><p>The Soviet Union launched Sputnik 1, the first artificial satellite, on 4 October 1957. On 12 April 1961, Yuri Gagarin became the first human in space. Valentina Tereshkova became the first woman in space on 16 June 1963. On 20 July 1969, the American astronauts Neil Armstrong and Buzz Aldrin landed on the Moon with Apollo 11.</p>",
       "folders": [
-        "quiz",
+        "tasks",
         "timeline"
       ],
       "turns": [
@@ -160,7 +160,7 @@
       "document": "<h1>Das Präteritum</h1><p>Im Präteritum erzählen wir vor allem schriftlich von Vergangenem. Regelmäßige Verben bilden es mit -te-: ich spielte, du spieltest, sie spielte. Unregelmäßige Verben ändern meist ihren Stammvokal und haben in der ersten und dritten Person Singular keine Endung: ich ging, er sah, sie las.</p>",
       "locale": "de",
       "folders": [
-        "quiz"
+        "tasks"
       ],
       "turns": [
         {
@@ -185,7 +185,7 @@
       "split": "holdout",
       "document": "<h1>The human heart</h1><h2>Structure</h2><p>The heart is a muscle about the size of a fist. It has four chambers: two atria at the top and two ventricles at the bottom. Valves between the chambers make sure that blood flows in only one direction.</p><h2>Two circuits</h2><p>The right side of the heart pumps blood to the lungs, where it picks up oxygen and gets rid of carbon dioxide. The left side pumps the oxygen-rich blood around the body. Because it has to push blood through the whole body, the left ventricle has the thickest wall.</p><h2>Heartbeat</h2><p>At rest, an adult's heart beats about 60 to 100 times a minute. During exercise it beats faster, so that the muscles get more oxygen.</p>",
       "folders": [
-        "quiz"
+        "tasks"
       ],
       "turns": [
         {
@@ -211,7 +211,7 @@
       "split": "holdout",
       "document": "<h1>Mitosis</h1><p>In mitosis, one cell divides into two daughter cells with identical sets of chromosomes. First the chromosomes condense and become visible (prophase). Then they line up across the middle of the cell (metaphase). Next the sister chromatids are pulled apart to opposite ends of the cell (anaphase). Finally, new nuclear envelopes form around the two sets of chromosomes (telophase), and the cell splits in two.</p>",
       "folders": [
-        "quiz"
+        "tasks"
       ],
       "turns": [
         {
@@ -236,7 +236,7 @@
       "split": "dev",
       "document": "<h1>The First World War</h1><p>The First World War began in the summer of 1914. Historians often group its long-term causes under the abbreviation MAIN: militarism, alliances, imperialism and nationalism.</p><h2>Long-term causes</h2>",
       "folders": [
-        "quiz"
+        "tasks"
       ],
       "turns": [
         {

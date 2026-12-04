@@ -243,7 +243,8 @@ describe("provider preset buttons", () => {
     document.body.append(settings)
     await settings.updateComplete
     const pressed = () => [...settings.shadowRoot!.querySelectorAll<HTMLButtonElement>('.preset-button[aria-pressed="true"]')].map(button => button.textContent?.trim())
-    expect(pressed()).toEqual(["OpenAI"])
+    // A new provider starts from the flagship DeepSeek preset.
+    expect(pressed()).toEqual(["DeepSeek"])
     // Every preset shows a decorative logo that follows the text colour.
     for(const button of settings.shadowRoot!.querySelectorAll<HTMLButtonElement>(".preset-button")) {
       const icon = button.querySelector(".provider-icon")!

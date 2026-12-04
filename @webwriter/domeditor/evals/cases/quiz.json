@@ -1,5 +1,6 @@
 {
   "package": "quiz",
+  "folder": "tasks",
   "requests": [
     {
       "id": "r1",

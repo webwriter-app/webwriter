@@ -90,6 +90,39 @@ describe("checking AI operations before they are queued", () => {
     }, "ww-slides")
   })
 
+  it("changes body and outline-child styles and attributes from any read, but keeps content edits to complete reads", async () => {
+    await withAIEditor("<h2>Heart</h2><p>The heart has four chambers.</p>", editor => {
+      const state = editor.features.state.actions
+      const outline = state.readAIDocument({type: "readAIDocument", mode: "outline"}) as {target: string, nodes: {target: string}[]}
+      const targets = [
+        outline.target,
+        state.readAIDocument({type: "readAIDocument", mode: "boundary"}).target,
+        state.readAIDocument({type: "readAIDocument", mode: "head"}).target,
+        state.readAIDocument({type: "readAIDocument"}).target,
+      ]
+      // Content edited since the read does not stop a style change on the element itself.
+      document.querySelector("p")!.append(" Valves keep blood flowing one way.")
+      for(const target of targets) {
+        expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "set_styles", target, styles: {"background-color": "ivory"}}]}))
+          .toEqual({status: "checked", findings: []})
+      }
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "set_styles", target: outline.nodes[0].target, styles: {color: "navy"}}]}))
+        .toEqual({status: "checked", findings: []})
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "set_attributes", target: targets[1], attributes: {title: "Heart"}}]}))
+        .toEqual({status: "checked", findings: []})
+      expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [{type: "replace_html", target: outline.target, html: "<p>Gone</p>"}]})).toThrow("target changed")
+      const before = editor.toHTML(true)
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "theme", summary: "Suggest a design", operations: [
+        {type: "set_styles", target: targets[0], styles: {"background-color": "ivory"}},
+        {type: "set_styles", target: outline.nodes[0].target, styles: {color: "navy"}},
+      ]})).toMatchObject({status: "previewing"})
+      expect(document.body.style.backgroundColor).toBe("ivory")
+      expect(document.querySelector("h2")!.style.color).toBe("navy")
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "theme"})
+      expect(editor.toHTML(true)).toBe(before)
+    })
+  })
+
   it("reports changes outside the selected text that the turn read", async () => {
     await withAIEditor("<h2>Heart</h2><p>The heart has four chambers. Special cells start each beat.</p>", editor => {
       const state = editor.features.state.actions
@@ -210,6 +243,56 @@ describe("document state operation boundaries", () => {
         total: 1, elements: [{attributes: {id: "marker"}, html: '<p id="marker">Appendix <em>MARKER</em>: Final.</p>', truncated: false}],
       })
       expect(state.inspectAIElements({type: "inspectAIElements", selector: "h2", text: "marker"})).toMatchObject({total: 0})
+    })
+  })
+
+  it("writes plain font and text color declarations on BODY as theme options and refuses ones BODY would drop", async () => {
+    await withAIEditor("<p>Hello</p>", editor => {
+      const state = editor.features.state.actions
+      const target = state.readAIDocument({type: "readAIDocument"}).target
+      expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [{type: "set_styles", target, styles: {"background-color": "#f5f8f4", "accent-color": "#4c806b"}}]}))
+        .toThrow(/BODY styles take only background-color and the document theme .*not "accent-color"/)
+      state.previewAIOperations({type: "previewAIOperations", editId: "theme", summary: "Theme", operations: [
+        {type: "set_styles", target, styles: {"font-family": "system-ui", color: "#263b35", "--ww-text-color": "#111111", "background-color": "#f5f8f4"}},
+      ]})
+      try {
+        const style = document.body.style
+        expect([style.getPropertyValue("--ww-font-family"), style.getPropertyValue("--ww-text-color"), style.backgroundColor, style.fontFamily, style.color])
+          .toEqual(["system-ui", "#111111", "#f5f8f4", "", ""])
+      }
+      finally { state.rejectAIEdit({type: "rejectAIEdit", editId: "theme"}) }
+    })
+  })
+
+  it("reports the document theme, including accents kept on the root element, with the head", async () => {
+    await withAIEditor("<p>Hello</p>", editor => {
+      const state = editor.features.state.actions
+      expect(state.readAIDocument({type: "readAIDocument", mode: "head"})).not.toHaveProperty("theme")
+      const target = state.readAIDocument({type: "readAIDocument"}).target
+      state.previewAIOperations({type: "previewAIOperations", editId: "theme", summary: "Theme", operations: [
+        {type: "set_styles", target, styles: {"--ww-text-color": "#2b3137", "--ww-theme-accent-1": "#2e7d6b"}},
+      ]})
+      try {
+        // The accent goes to the root element, outside the BODY html a model reads.
+        expect(document.documentElement.style.getPropertyValue("--ww-theme-accent-1")).toBe("#2e7d6b")
+        const theme = {"--ww-text-color": "#2b3137", "--ww-theme-accent-1": "#2e7d6b"}
+        expect(state.readAIDocument({type: "readAIDocument", mode: "head"})).toMatchObject({theme})
+        expect(state.readAIDocument({type: "readAIDocument", includeHead: true})).toMatchObject({theme})
+        expect(state.readAIDocument({type: "readAIDocument"})).not.toHaveProperty("theme")
+      }
+      finally { state.rejectAIEdit({type: "rejectAIEdit", editId: "theme"}) }
+      expect(document.documentElement.style.getPropertyValue("--ww-theme-accent-1")).toBe("")
+    })
+  })
+
+  it("inspects the body itself when a selector names it", async () => {
+    await withAIEditor("<p>Hello</p>", editor => {
+      const state = editor.features.state.actions
+      document.body.style.color = "navy"
+      expect(state.inspectAIElements({type: "inspectAIElements", selector: "body", properties: ["color"]})).toMatchObject({
+        total: 1, elements: [{tagName: "body", attributes: {style: expect.stringContaining("navy")}}],
+      })
+      expect(state.inspectAIElements({type: "inspectAIElements", selector: "body, p"}).elements.map(element => element.tagName)).toEqual(["body", "p"])
     })
   })
 
@@ -406,6 +489,23 @@ describe("document state operation boundaries", () => {
       expect(template.content.querySelector("input")?.type).toBe("text")
       state.rejectAIEdit({type: "rejectAIEdit", editId: "template-widget"})
       expect(editor.toHTML(true)).toBe("<p>Keep</p>")
+    })
+  })
+
+  it("renames repeated authored IDs when it applies a proposal and leaves widget parts to the check", async () => {
+    customElements.define("state-id-quiz", class extends HTMLElement {})
+    customElements.define("state-id-item", class extends HTMLElement {})
+    await withAIEditor('<h2 id="intro">Intro</h2><p>Keep</p>', editor => {
+      const state = editor.features.state.actions
+      const availableWidgets = ["state-id-quiz", "state-id-item"]
+      const operations: AIChangeOperation[] = [{type: "insert_html", target: aiElementTarget(editor, "p"), position: "after", html: '<h2 id="intro">Again</h2><h3 id="step">One</h3><h3 id="step">Two</h3>'
+        + '<state-id-quiz><state-id-item id="a"></state-id-item><state-id-item id="a"></state-id-item></state-id-quiz><state-id-quiz><state-id-item id="a"></state-id-item></state-id-quiz>'}]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations, availableWidgets}))
+        .toEqual({status: "checked", findings: [expect.stringContaining("Gives 2 parts of a <state-id-quiz> the ID “a”.")]})
+      state.previewAIOperations({type: "previewAIOperations", editId: "ids", summary: "Add steps", availableWidgets, operations})
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "ids"})
+      expect(Array.from(document.querySelectorAll("h2, h3"), heading => heading.id)).toEqual(["intro", expect.stringMatching(/^ww-/), "step", "step-2"])
+      expect(Array.from(document.querySelectorAll("state-id-item"), item => item.id)).toEqual(["a", "a", "a"])
     })
   })
 
@@ -874,7 +974,19 @@ describe("StateFeature", () => {
     })
   })
 
-  it.each(["attributes", "styles", "prepend", "text"] as const)("protects atomic widget internals from %s operations", async kind => {
+  it("styles a widget host like any element and leaves its internals alone", async () => {
+    await withAIEditor('<guard-widget><p>Private</p></guard-widget><p>Keep</p>', editor => {
+      const state = editor.features.state.actions
+      const widget = aiElementTarget(editor, "guard-widget")
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "widget-style", summary: "Frame the widget.",
+        operations: [{type: "set_styles", target: widget, styles: {"margin-top": "1em"}}]})).toMatchObject({status: "previewing"})
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "widget-style"})
+      expect(document.querySelector<HTMLElement>("guard-widget")!.style.marginTop).toBe("1em")
+      expect(document.querySelector("guard-widget")!.innerHTML).toBe("<p>Private</p>")
+    })
+  })
+
+  it.each(["attributes", "prepend", "text"] as const)("protects atomic widget internals from %s operations", async kind => {
     await withAIEditor('<guard-widget><p>Private</p></guard-widget><p>Keep</p>', editor => {
       const widget = aiElementTarget(editor, "guard-widget")
       const operations: AIChangeOperation[] = kind === "attributes"
@@ -883,7 +995,7 @@ describe("StateFeature", () => {
         : kind === "text" ? [{type: "set_text", target: widget, text: "New"}]
         : [{type: "insert_html", target: widget, position: "prepend", html: "<p>New</p>"}]
       const before = editor.toHTML(true)
-      expect(() => editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "widget-guard", summary: "Invalid", operations})).toThrow(kind === "prepend" ? "atomic" : kind === "text" ? "text-only" : "read_widget_reference")
+      expect(() => editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "widget-guard", summary: "Invalid", operations})).toThrow(kind === "prepend" ? "is edited as one unit: insert before or after it, or, to change what it contains, replace the whole element with replace_html" : kind === "text" ? "text-only" : "read_widget_reference")
       expect(editor.toHTML(true)).toBe(before)
       expect(editor.isEditingLocked).toBe(false)
     })
@@ -1063,7 +1175,9 @@ describe("StateFeature", () => {
     const outline = read({type: "readAIDocument", mode: "outline", limit: 1}) as any
     expect(outline.nodes[0].tagName).toBe("hgroup")
     expect(read({type: "readAIDocument", target: outline.nodes[0].target})).toMatchObject({html: '<hgroup><h1 id="title">Title</h1></hgroup>', truncated: false, tagName: "hgroup", htmlScope: "node"})
-    expect(() => read({type: "readAIDocument", offset: -1})).toThrow()
+    // Out-of-range pages are clamped; a page that is not a number is still refused.
+    expect(read({type: "readAIDocument", offset: -1})).toMatchObject({offset: 0})
+    expect(() => read({type: "readAIDocument", offset: "first"})).toThrow("nonnegative integer offset")
     document.documentElement.removeAttribute("lang")
     expect(read({type: "readAIDocument"})).not.toHaveProperty("language")
     editor.destroy()
@@ -1138,7 +1252,6 @@ describe("StateFeature", () => {
 
   it.each([
     {type: "set_text", args: {text: "Changed"}},
-    {type: "set_attributes", args: {attributes: {title: "Changed"}}},
     {type: "remove", args: {}},
     {type: "replace_html", args: {html: "<p>Replaced</p>"}},
     {type: "replace_document", args: {html: "<p>Replaced</p>"}},

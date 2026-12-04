@@ -140,6 +140,29 @@ export function remapPastedAuthoredIds(fragment: DocumentFragment | Element, des
   }
 }
 
+/** Settles the IDs of an AI proposal's authored elements before it joins
+ * `destination`. An ID the document already uses moves to a new one, as on
+ * paste, and a repeat inside the proposal is renamed after its first use, which
+ * keeps the references the browser already resolves to that first element.
+ * Widget content stays as it is: separate widgets may share item IDs, and only
+ * the widget knows which of its parts its own references mean. */
+export function remapProposedAuthoredIds(fragment: DocumentFragment, destination: Document, isWidget?: (element: Element) => boolean) {
+  remapPastedAuthoredIds(fragment, destination, undefined, isWidget, {allAuthoredIds: true})
+  const seen = new Set<string>()
+  for(const element of fragment.querySelectorAll("[id]")) {
+    const id = element.id
+    if(!id || inWidget(element)) continue
+    if(!seen.has(id) && !destination.getElementById(id)) {
+      seen.add(id)
+      continue
+    }
+    let suffix = 2
+    while(seen.has(`${id}-${suffix}`) || destination.getElementById(`${id}-${suffix}`) || fragment.getElementById(`${id}-${suffix}`)) suffix++
+    element.id = `${id}-${suffix}`
+    seen.add(element.id)
+  }
+}
+
 function stableId(element: Element, occupied: Set<string>) {
   const path: number[] = []
   for(let node: Node | null = element; node && node.parentNode; node = node.parentNode) {

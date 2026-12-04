@@ -102,7 +102,8 @@ describe("AIProviderStore", () => {
   })
 
   it("offers direct browser presets for hosted providers and Ollama", () => {
-    expect(AI_PROVIDER_PRESET_CHOICES).toEqual(["openai", "claude", "gemini", "mistral", "deepseek", "xai", "openrouter", "ollama", "custom"])
+    // DeepSeek, the flagship, comes first.
+    expect(AI_PROVIDER_PRESET_CHOICES).toEqual(["deepseek", "openai", "claude", "gemini", "mistral", "xai", "openrouter", "ollama", "custom"])
     expect(createAIProvider("ollama")).toEqual(expect.objectContaining({name: "Ollama", baseUrl: "http://localhost:11434/v1", auth: "none", models: []}))
     const expected = {
       openai: ["OpenAI", "https://api.openai.com/v1", "bearer"],
@@ -255,6 +256,9 @@ describe("recommendAIModel", () => {
       "gemini-flash-latest", "gemini-2.5-flash-image", "gemma-3-27b-it", "imagen-4.0-generate-001"], "gemini-flash-latest"],
     ["Mistral", ["codestral-latest", "magistral-medium-latest", "mistral-embed", "mistral-large-latest", "mistral-medium-2508",
       "mistral-medium-latest", "mistral-ocr-latest", "mistral-small-latest", "open-mistral-nemo"], "mistral-medium-latest"],
+    // WebWriter's flagship DeepSeek wins wherever a provider hosts it.
+    ["Mistral with DeepSeek", ["deepseek-v4-1-flash-1017", "magistral-medium-latest", "mistral-large-4", "mistral-medium-3-5", "mistral-medium-latest"], "deepseek-v4-1-flash-1017"],
+    ["OpenRouter with DeepSeek", ["anthropic/claude-opus-5-5", "deepseek/deepseek-chat", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-pro", "openrouter/auto"], "deepseek/deepseek-v4.1-flash"],
     ["DeepSeek", ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash", "deepseek-v4-pro"], "deepseek-v4-flash"],
     ["xAI", ["grok-3", "grok-4", "grok-4-fast-non-reasoning", "grok-4-fast-reasoning", "grok-code-fast-1", "grok-2-image"], "grok-4-fast-reasoning"],
     ["OpenRouter", ["anthropic/claude-opus-5-5", "openai/gpt-5.6", "openrouter/auto"], "openrouter/auto"],
