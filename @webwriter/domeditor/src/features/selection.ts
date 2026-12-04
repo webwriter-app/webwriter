@@ -13,7 +13,7 @@ import {isAuthoredMutation, isInsideEditorOnlyNode} from "../editor-artifacts"
 import {frameLinkTarget, retargetFrameLink} from "../frame-links"
 import {isTextFieldInteraction} from "../utility"
 import {createAnchorPositioner} from "../utility"
-import {childNodesInRange, getInertDocument, nodeAtPath} from "../utility"
+import {adjacentElement, childNodesInRange, getInertDocument, nodeAtPath} from "../utility"
 import {isParagraphContent, renderedClientRect, renderedParentElement, widgetSlotContentFromCoords} from "../utility"
 import {textKeyboardRequestEvent, type ElementSelectionType} from "../editor-bridge"
 import {elementAttributeTargetId} from "../element-attributes"
@@ -150,6 +150,7 @@ export class SelectionFeature extends EditorFeature {
   #middlePress: {x: number, y: number, moved: boolean} | null = null
   #touchSelection = false
   #touchTap: {pointerId: number, x: number, y: number, target: Node, fromCanvasSlot?: boolean, box?: boolean} | null = null
+  #touchGap: {range: Range, expires: AbortSignal} | null = null
   #selectedSection: Element | null = null
   #atomicExtension: {range: Range, backwards: boolean} | null = null
   #drag: {anchor: Range, focus: Range, lastFocus: Range, scope: Element | null, x: number, y: number, nativeClick: boolean, moved: boolean, target: Element, pointerId?: number, pointerType: string,
@@ -179,6 +180,7 @@ export class SelectionFeature extends EditorFeature {
 
   readonly #handlePresentationChanges = (records: MutationRecord[]) => {
     if(records.some(isAuthoredMutation)) {
+      this.#touchGap = null
       flushPresentationStyles(document)
       // Text edits cannot change which elements float.
       if(records.some(record => record.type !== "characterData" && isAuthoredMutation(record))) this.#invalidateFloatCandidates()
@@ -1246,6 +1248,7 @@ export class SelectionFeature extends EditorFeature {
 
   disable() {
     this.#captureClick = null
+    this.#touchGap = null
     if(!this.isEnabled) return
     this.editor.features.widget.syncLegacyOptions(null)
     this.#floatObserver?.disconnect()
@@ -1291,6 +1294,7 @@ export class SelectionFeature extends EditorFeature {
 
   readonly #handleWindowBlur = () => {
     this.#middlePress = null
+    this.#touchGap = null
     this.#endDrag()
   }
 
@@ -1455,6 +1459,9 @@ export class SelectionFeature extends EditorFeature {
     else if(event.type === "pointerup") this.#lastContentPointerClick = null
     this.#endDrag()
     if(dragging) this.processSelection(undefined, {scrollIntoView: false})
+    if(tap && !tap.box && $.isGapSelection) {
+      this.#touchGap = {range: $.range.cloneRange(), expires: AbortSignal.timeout(250)}
+    }
     if(event.type === "pointerup" && drag && !drag.moved
       && this.editor.options.touchKeyboard && this.editor.features.manipulation.canTypeWithTextKeyboard) {
       this.editor.postHostMessage({type: textKeyboardRequestEvent, pointerType: drag.pointerType})
@@ -1615,6 +1622,7 @@ export class SelectionFeature extends EditorFeature {
 
   cancelTouchDrag() {
     this.#touchTap = null
+    this.#touchGap = null
     if(this.#drag?.pointerType === "touch" || this.#boxDrag?.pointerType === "touch") this.#endDrag()
   }
 
@@ -2017,6 +2025,28 @@ export class SelectionFeature extends EditorFeature {
   }
 
   captureListeners: DocumentListenerMap = {
+    selectionchange: () => {
+      const gap = this.#touchGap
+      if(!gap) return
+      const selection = document.getSelection()
+      const {startContainer, startOffset} = gap.range
+      if(gap.expires.aborted || !selection?.isCollapsed || !isElement(startContainer) || !startContainer.isConnected
+        || !$.gapAnchorAt(startContainer, startOffset)) {
+        this.#touchGap = null
+        return
+      }
+      if(selection.anchorNode === startContainer && selection.anchorOffset === startOffset) return
+      this.#touchGap = null
+      // Safari can move the native caret during touchend, after pointerup has
+      // placed it in the gap. Restore it before selection observers see it.
+      const atomic = atomicEditingContainer(selection.anchorNode, this.editor.schema)
+      if(!atomic) return
+      const target = figureSelectionTarget(atomic)
+      const siblings = startContainer.childNodes
+      if(adjacentElement(siblings, startOffset, "before") === target || adjacentElement(siblings, startOffset, "after") === target) {
+        selection.collapse(startContainer, startOffset)
+      }
+    },
     fullscreenchange: () => {
       this.#refreshGapCaretPosition()
       this.#atomicAnchors.refresh()
@@ -2051,6 +2081,7 @@ export class SelectionFeature extends EditorFeature {
       })
     },
     contextmenu: event => {
+      this.#touchGap = null
       if(this.#touchTap || this.#drag || this.#boxDrag) this.#endDrag()
       if(isAppendixInteraction(event) && !isTextFieldInteraction(event)) event.preventDefault()
     },
@@ -2059,6 +2090,7 @@ export class SelectionFeature extends EditorFeature {
       if(event.touches.length > 1) this.cancelTouchDrag()
     },
     pointerdown: event => {
+      this.#touchGap = null
       if(event.pointerType === "touch" && event.isPrimary === false) {
         if(this.#captureClick) this.#captureClick.cancelled = true
         this.cancelTouchDrag(); return
@@ -2259,6 +2291,7 @@ export class SelectionFeature extends EditorFeature {
       })
     },
     keydown: event => {
+      this.#touchGap = null
       if(this.#captureClick && (event.key === "Tab" || this.#captureClick.released && !this.editor.features.manipulation.hasNodeDrag)) this.#captureClick = null
       if(event.key === "Escape" && this.#touchTap) this.#endDrag()
       if(!isAppendixInteraction(event) && !isWidgetShadowInteraction(event, this.editor.schema)
@@ -2277,6 +2310,7 @@ export class SelectionFeature extends EditorFeature {
       this.#handleWidgetShadowInteraction(event)
     },
     beforeinput: event => {
+      this.#touchGap = null
       if(!isAppendixInteraction(event) && !isWidgetShadowInteraction(event, this.editor.schema)
         && event.inputType.startsWith("insert")
         && ["toggle", "content"].includes(popupElementRole($.selectedElement ?? document.body) ?? "")) event.preventDefault()
@@ -2293,6 +2327,7 @@ export class SelectionFeature extends EditorFeature {
       this.#handleWidgetScroll(event)
       if(!isWidgetShadowInteraction(event, this.editor.schema) && !isAppendixInteraction(event)) {
         this.#touchTap = null
+        this.#touchGap = null
         this.#refreshGapCaretPosition()
         if(this.#boxDrag && event.target instanceof Node && event.target.contains(this.#boxDrag.root)) this.refreshBoxSelection()
       }

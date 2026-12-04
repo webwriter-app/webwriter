@@ -216,7 +216,7 @@ export function flowSibling(node: Node, direction: "previous" | "next"): ChildNo
   return sibling
 }
 
-function adjacentElement(nodes: NodeListOf<ChildNode>, offset: number, direction: "before" | "after") {
+export function adjacentElement(nodes: NodeListOf<ChildNode>, offset: number, direction: "before" | "after") {
   const step = direction === "before" ? -1 : 1
   for(let index = direction === "before" ? offset - 1 : offset; 0 <= index && index < nodes.length; index += step) {
     const node = nodes.item(index)

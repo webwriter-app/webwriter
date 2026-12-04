@@ -7210,6 +7210,8 @@ describe("selection invariants", () => {
         // Touch targeting can retain the nearby media even in its margin.
         touch(origin, "pointerdown", 50, y)
         touch(origin, "pointerup", 50, y)
+        // Safari's touchend default runs after pointerup has placed the gap.
+        document.getSelection()!.collapse(media, 0)
         document.dispatchEvent(new Event("selectionchange"))
         origin.dispatchEvent(new MouseEvent("click", {bubbles: true, composed: true, clientX: 50, clientY: y}))
         expect($.anchor).toBe(section)
@@ -7225,6 +7227,25 @@ describe("selection invariants", () => {
       touch(origin, "pointerup", 50, 150)
       origin.dispatchEvent(new MouseEvent("click", {bubbles: true, composed: true, clientX: 50, clientY: 150}))
       expect(feature.captureSelectedElement).toBe(media)
+    })
+
+    it("accepts a later gesture's selection after a tap between atomic blocks", () => {
+      document.body.innerHTML = "<picture><img></picture><video controls></video><p>After</p>"
+      editor.doc.syncFromDOM()
+      const picture = document.querySelector("picture")!, video = document.querySelector("video")!
+      const img = picture.querySelector("img")!
+      vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 100, 200, 100))
+      vi.spyOn(video, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 220, 200, 100))
+      vi.spyOn(document, "caretPositionFromPoint").mockReturnValue({offsetNode: picture, offset: 0} as unknown as CaretPosition)
+
+      touch(img, "pointerdown", 50, 210)
+      touch(img, "pointerup", 50, 210)
+      expect($.isGapSelection).toBe(true)
+      document.dispatchEvent(new KeyboardEvent("keydown", {key: "Shift", bubbles: true}))
+      document.getSelection()!.collapse(picture, 0)
+      document.dispatchEvent(new Event("selectionchange"))
+
+      expect($.selectedElement).toBe(picture)
     })
 
     it("routes iframe-targeted taps through caret selection and leaves swipes alone", () => {
