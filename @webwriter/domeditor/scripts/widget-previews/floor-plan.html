@@ -1,0 +1,35 @@
+<!-- The "Furnished studio" snippet of @webwriter/floor-plan without its bath, which the edit take draws. The widget edits only plans in its own canonical source, so this is studioPlan() minus the bath, encoded with the package's src/model.js. -->
+<webwriter-floor-plan><script type="text/x-archlang">plan "Floor Plan" {
+  units mm
+  grid 1
+  theme rendered
+  dims auto overall
+  wall id=wall_1 exterior thickness 160 { (0,0) (4800,0) }
+  wall id=wall_2 exterior thickness 160 { (4800,0) (8000,0) }
+  wall id=wall_3 exterior thickness 160 { (0,5300) (4800,5300) }
+  wall id=wall_4 exterior thickness 160 { (0,0) (0,5300) }
+  wall id=wall_5 partition thickness 100 { (4800,0) (4800,3100) }
+  wall id=wall_6 exterior thickness 160 { (4800,3100) (4800,5300) }
+  wall id=wall_7 exterior thickness 160 { (4800,3100) (8000,3100) }
+  wall id=wall_8 exterior thickness 160 { (8000,0) (8000,3100) }
+  room id=room_1 at (0,0) size 4800x5300 label "Living / Kitchen" floor timber
+  room id=room_2 at (4800,0) size 3200x3100 label "Bedroom" floor carpeting
+  door id=gap_1 hinged on wall_3 at 3880 width 900 swing into room_1 # room_1.bottom
+  door id=gap_2 hinged on wall_5 at 2395 width 850 swing into room_2 # room_2.left
+  window id=gap_4 casement on wall_1 at 1950 width 2100 # room_1.top
+  window id=gap_5 fixed on wall_4 at 1100 width 1300 # room_1.left
+  window id=gap_6 casement on wall_8 at 1340 width 1600 # room_2.right
+  furniture id=item_1 rug at (850,1120) size 2200x1600 rotate 0
+  furniture id=item_2 sofa at (900,310) size 2100x900 rotate 0
+  furniture id=item_3 coffee_table at (1450,1400) size 1000x500 rotate 0
+  furniture id=item_4 armchair at (350,1900) size 850x850 rotate 0
+  furniture id=item_5 table at (1700,3950) size 1400x800 rotate 0
+  furniture id=item_6 chair at (1900,3450) size 450x450 rotate 0
+  furniture id=item_7 chair at (2720,3450) size 450x450 rotate 0
+  furniture id=item_8 counter at (145,4540) size 650x540 rotate 270
+  furniture id=item_9 kitchen_sink at (145,3690) size 650x800 rotate 270
+  furniture id=item_10 stove at (145,3000) size 650x650 rotate 270
+  furniture id=item_11 bed at (6350,300) size 1500x2000 rotate 0
+  furniture id=item_12 wardrobe at (4990,250) size 1250x600 rotate 0
+}
+</script></webwriter-floor-plan>

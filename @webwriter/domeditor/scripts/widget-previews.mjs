@@ -8,6 +8,8 @@
 // --retries repeats a failed recording; later widgets still record when one fails.
 // --slots caps how many recorders run at once across processes (default 3), so parallel runs keep their takes smooth.
 // --debug writes <name>-sheet.png (two frames per second) and failure screenshots for review.
+// --local=<directory>[,<directory>] serves unpublished packages from their folders in place of npm and its CDNs:
+// the files `npm pack` would publish, under the name and version in each package.json.
 import {execFileSync} from "node:child_process"
 import {mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
@@ -23,7 +25,47 @@ const slots = Math.max(1, Number(option("slots") ?? 3))
 const scenarioDirectory = new URL("./widget-previews/", import.meta.url)
 const output = option("out") ? new URL(`file://${resolve(option("out"))}/`) : new URL(`../src/assets/widgets/${lang === "en" ? "" : `${lang}/`}`, import.meta.url)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-const ease = t => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2
+
+/** Unpublished packages by `name@version`, with the files npm would publish. */
+const localPackages = new Map()
+for(const directory of (option("local") ?? "").split(",").filter(Boolean).map(path => resolve(path))) {
+  const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8"))
+  const [{files}] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}))
+  localPackages.set(`${manifest.name}@${manifest.version}`, {directory, manifest, files: new Map(files.map(file => [file.path, file.size]))})
+}
+const npmFileHosts = ["https://cdn.jsdelivr.net/npm/", "https://gcore.jsdelivr.net/npm/", "https://fastly.jsdelivr.net/npm/", "https://unpkg.com/", "https://raw.esm.sh/"]
+const contentTypes = {js: "text/javascript", mjs: "text/javascript", json: "application/json", html: "text/html", css: "text/css", svg: "image/svg+xml", png: "image/png", webp: "image/webp", mp4: "video/mp4", md: "text/markdown", txt: "text/plain"}
+
+/** A local package's answer to an npm CDN, registry or file listing request, or undefined for other URLs. */
+async function localResource(url) {
+  const json = value => ({status: 200, type: "application/json", body: Buffer.from(JSON.stringify(value))})
+  const {origin, pathname} = new URL(url)
+  for(const [id, {directory, manifest, files}] of localPackages) {
+    const host = npmFileHosts.find(prefix => url.startsWith(`${prefix}${id}/`))
+    if(host) {
+      const path = decodeURIComponent(pathname.slice(new URL(`${host}${id}/`).pathname.length))
+      if(!files.has(path)) return {status: 404, type: "text/plain", body: Buffer.from("Not found")}
+      return {status: 200, type: contentTypes[path.split(".").pop()] ?? "application/octet-stream", body: await readFile(join(directory, path))}
+    }
+    if(origin === "https://registry.npmjs.org") {
+      const [name, version] = (path => path.startsWith("@") ? [path.split("/").slice(0, 2).join("/"), path.split("/")[2]] : path.split("/"))(decodeURIComponent(pathname.slice(1)))
+      if(name !== manifest.name) continue
+      const readme = files.has("README.md") ? await readFile(join(directory, "README.md"), "utf8") : undefined
+      const published = {...manifest, readme, readmeFilename: readme && "README.md"}
+      if(!version) return json({name, "dist-tags": {latest: manifest.version}, versions: {[manifest.version]: published}})
+      return [manifest.version, "latest"].includes(version) ? json(published) : {status: 404, type: "application/json", body: Buffer.from("{}")}
+    }
+    if(url.startsWith(`https://data.jsdelivr.com/v1/package/npm/${id}`)) return json({files: [...files].map(([name, size]) => ({name: `/${name}`, size}))})
+  }
+}
+
+/** fetch() that answers from local packages first. */
+async function packageFetch(url) {
+  const resource = await localResource(url)
+  return resource ? new Response(resource.body, {status: resource.status, headers: {"content-type": resource.type}}) : fetch(url)
+}
+
+const ease =t => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2
 
 /** Two takes of 5.25 s joined by a 0.5 s wipe make ten seconds. */
 const fps = 30, segment = 5.25, transition = .5
@@ -64,7 +106,14 @@ async function connect(child, profile, width, height) {
   const {call: send} = socket
   const frames = new Map(), listeners = new Set()
   socket.onMessage(message => {
-    if(message.method === "Target.attachedToTarget") {
+    if(message.method === "Fetch.requestPaused") {
+      const {requestId, request} = message.params
+      void localResource(request.url).then(resource => resource
+        ? send("Fetch.fulfillRequest", {requestId, responseCode: resource.status, body: resource.body.toString("base64"), responseHeaders: [
+          {name: "Content-Type", value: resource.type}, {name: "Access-Control-Allow-Origin", value: "*"}, {name: "Cache-Control", value: "no-store"}]}, message.sessionId)
+        : send("Fetch.continueRequest", {requestId}, message.sessionId)).catch(() => {})
+    }
+    else if(message.method === "Target.attachedToTarget") {
       frames.set(message.params.targetInfo.targetId, message.params.sessionId)
       void send("Target.setAutoAttach", {autoAttach: true, flatten: true, waitForDebuggerOnStart: false}, message.params.sessionId).catch(() => {})
     }
@@ -72,6 +121,10 @@ async function connect(child, profile, width, height) {
   })
   let sessionId
   try {
+    // Browser-wide interception also covers the editor's out-of-process frames and their service worker.
+    if(localPackages.size) await send("Fetch.enable", {patterns: [...localPackages.keys()].flatMap(id => [
+      ...npmFileHosts.map(host => `${host}${id}/*`), `https://data.jsdelivr.com/v1/package/npm/${id}*`,
+    ]).concat("https://registry.npmjs.org/*").map(urlPattern => ({urlPattern}))})
     const {targetInfos} = await send("Target.getTargets")
     ;({sessionId} = await send("Target.attachToTarget", {targetId: targetInfos.find(target => target.type === "page").targetId, flatten: true}))
     await send("Target.setAutoAttach", {autoAttach: true, flatten: true, waitForDebuggerOnStart: false}, sessionId)
@@ -173,7 +226,7 @@ const keyCodes = {Enter: 13, Tab: 9, Backspace: 8, Escape: 27, Delete: 46, Arrow
 /** The published snippet, or an excerpt of an existing lesson for packages without snippets. */
 async function sourceMarkup(browser, scenario, base) {
   if(scenario.snippet) {
-    const response = await fetch(`${base}/${scenario.snippet}`)
+    const response = await packageFetch(`${base}/${scenario.snippet}`)
     if(!response.ok) throw new Error(`Cannot fetch ${scenario.snippet}`)
     return response.text()
   }
@@ -189,9 +242,9 @@ const decode = text => text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name) => ent
 async function widgetTranslations(base) {
   const translations = new Map()
   if(lang === "en") return translations
-  const config = await fetch(`${base}/lit-localize.json`).then(response => response.ok ? response.json() : {}, () => ({}))
+  const config = await packageFetch(`${base}/lit-localize.json`).then(response => response.ok ? response.json() : {}, () => ({}))
   const directory = (config.interchange?.xliffDir ?? "localization").replace(/^\.\//, "").replace(/\/$/, "")
-  const response = await fetch(`${base}/${directory}/${lang}.xlf`).catch(() => undefined)
+  const response = await packageFetch(`${base}/${directory}/${lang}.xlf`).catch(() => undefined)
   if(!response?.ok) return translations
   // Units with placeholders are left out: their text is assembled at runtime.
   for(const [, source, target] of (await response.text()).matchAll(/<source>([^<]*)<\/source>\s*<target[^>]*>([^<]*)<\/target>/g)) {
@@ -215,7 +268,7 @@ function mergeLocalizations(html) {
 /** The editor installs a whole package from any one of its widget scripts. */
 async function packageScript(scenario, base) {
   if(scenario.script) return `${base}/${scenario.script}`
-  const manifest = await (await fetch(`${base}/package.json`)).json()
+  const manifest = await (await packageFetch(`${base}/package.json`)).json()
   const entry = Object.entries(manifest.exports ?? {}).find(([key, value]) => key.startsWith("./widgets/") && typeof value?.default === "string")
   if(!entry) throw new Error(`${scenario.package} exports no widget script`)
   return `${base}/${entry[1].default.replace(/^\.\//, "").replace(/\*$/, "js")}`
