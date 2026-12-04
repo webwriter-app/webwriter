@@ -214,6 +214,8 @@ it("edits seven palette accents and clears their overrides together", async () =
   const fields = control.shadowRoot!.querySelectorAll<HTMLInputElement>('.palette-fields input[type="color"]')
   expect(control.shadowRoot!.firstElementChild?.textContent).toContain("Palette")
   expect(fields).toHaveLength(7)
+  expect(getComputedStyle(fields[0]).appearance).toBe("none")
+  expect(DocumentThemeOptions.styles.cssText).toContain(".palette-fields input::-webkit-color-swatch { border: 0; border-radius: 0;")
   expect(fields[0].value).toBe("#123456")
   const changes = vi.fn()
   control.addEventListener("element-style-change", changes)
