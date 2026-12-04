@@ -17,6 +17,122 @@ describe("AI context budget and compaction", () => {
     response({choices: [{message: {tool_calls: [{id, function: {name, arguments: JSON.stringify(args)}}]}}]})
   const answer = (content: string) => response({choices: [{message: {content}}]})
 
+  it("uses a boundary read for a focused append and still requires complete HTML for replacement", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("edge-read", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("bad-write", "queue_document_change", {summary: "Replace the lesson.", operations: [
+        {type: "replace_document", target: "edge", rewrite: true, html: "<h2>Next chapter</h2>"},
+      ]}))
+      .mockResolvedValueOnce(toolReply("append", "queue_document_change", {summary: "Add the next chapter.", operations: [
+        {type: "insert_html", target: "edge", position: "append", html: "<h2>Next chapter</h2>"},
+      ]}))
+    const toolHandler = vi.fn(async (call: {name: string}) => call.name === "read_current_document"
+      ? {mode: "boundary", target: "edge", lastChild: {tagName: "webwriter-pages"}}
+      : call.name === "queue_document_change" ? {status: "queued"} : {})
+    await expect(completeAIConversation({...config, fetch, toolHandler,
+      messages: [{role: "user", content: "Append the second chapter."}]})).resolves.toContain("Add the next chapter")
+    expect(fetch.mock.calls[2][1].body).toContain("Read the complete current target")
+    expect(toolHandler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
+  })
+
+  it("recovers a planned edit when a model repeats an unavailable widget proposal", async () => {
+    const original = "Add a packaging exercise with the quiz widget and a short introduction."
+    const args = {summary: "Add the packaging quiz.", operations: [
+      {type: "insert_widget", memberId: "missing-widget", target: "body", position: "append"},
+    ]}
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("read", "read_current_document", {}))
+      .mockResolvedValueOnce(toolReply("try-1", "queue_document_change", args))
+      .mockResolvedValueOnce(toolReply("try-2", "queue_document_change", args))
+      .mockResolvedValueOnce(toolReply("try-3", "queue_document_change", args))
+      .mockResolvedValueOnce(toolReply("fallback", "queue_document_change", {
+        summary: "Add the introduction and a native exercise because the quiz widget is unavailable.",
+        operations: [{type: "insert_html", target: "body", position: "append", html: "<h2>Packaging</h2><p>What appears on the label?</p>"}],
+      }))
+    const toolHandler = vi.fn(async (call: {name: string, arguments: Record<string, unknown>}) => {
+      if(call.name === "read_current_document") return {target: "body", html: "<p></p>"}
+      if(call.name === "check_document_change") {
+        if(JSON.stringify(call.arguments.operations).includes("missing-widget")) throw new Error('The requested widget "missing-widget" is unavailable.')
+        return {status: "checked", findings: []}
+      }
+      if(call.name === "queue_document_change") return {status: "queued"}
+      return {}
+    })
+    await expect(completeAIConversation({...config, fetch, toolHandler, messages: [{role: "user", content: original}],
+      todo: {title: "Add the first exercise", index: 2, total: 4, completed: ["Add the heading"]}}))
+      .resolves.toContain("Add the introduction and a native exercise")
+    const recoveryRequest = JSON.parse(fetch.mock.calls[4][1].body)
+    expect(recoveryRequest.messages.some((message: {content?: string}) => message.content?.includes("Finish the current todo with the supported work"))).toBe(true)
+    expect(recoveryRequest.messages).toContainEqual({role: "user", content: original})
+    expect(toolHandler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
+  })
+
+  it("allows a widget proposal to correct a validation error on the last tool round", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(toolReply("edge", "read_current_document", {mode: "boundary"}))
+    for(let startLine = 1; startLine <= 14; startLine++) {
+      fetch.mockResolvedValueOnce(toolReply(`docs-${startLine}`, "read_widget_documentation", {startLine, packageName: "@webwriter/tasks", version: "3.2.0"}))
+    }
+    const proposal = (html: string) => ({summary: "Add the written exercise.", operations: [
+      {type: "insert_html", target: "edge", position: "append", html},
+    ]})
+    fetch.mockResolvedValueOnce(toolReply("invalid", "queue_document_change", proposal("<webwriter-text ungraded></webwriter-text>")))
+      .mockResolvedValueOnce(toolReply("corrected", "queue_document_change", proposal("<webwriter-text></webwriter-text>")))
+    const toolHandler = vi.fn(async (call: {name: string, arguments: Record<string, unknown>}) => {
+      if(call.name === "read_current_document") return {target: "edge"}
+      if(call.name === "check_document_change" && JSON.stringify(call.arguments.operations).includes("ungraded")) {
+        throw new Error("The widget has no attribute ungraded.")
+      }
+      return call.name === "queue_document_change" ? {status: "queued"} : {}
+    })
+    await expect(completeAIConversation({...config, fetch, toolHandler,
+      messages: [{role: "user", content: "Append a free-text exercise."}]})).resolves.toContain("Add the written exercise")
+    expect(fetch).toHaveBeenCalledTimes(17)
+    expect(fetch.mock.calls[16][1].body).toContain("The widget has no attribute ungraded.")
+  })
+
+  it("retries a Claude thinking-prefix rejection with intact tools and results", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({stop_reason: "tool_use", content: [
+        {type: "thinking", thinking: "Read the body.", signature: "signed"},
+        {type: "tool_use", id: "toolu_read", name: "read_current_document", input: {mode: "outline"}},
+      ]}))
+      .mockResolvedValueOnce(response({error: {type: "invalid_request_error",
+        message: "Invalid signature in thinking block. The block is bound to a different conversation."}}, 400))
+      .mockResolvedValueOnce(response({stop_reason: "end_turn", content: [{type: "text", text: "The document is empty."}]}))
+    const toolHandler = vi.fn(async () => ({nodes: []}))
+    await expect(completeAIConversation({provider: createAIProvider("claude"), model: "claude-haiku-5-5", effort: "low",
+      apiKey: "test-key", readOnly: true, messages: [{role: "user", content: "Explain the document."}], fetch, toolHandler}))
+      .resolves.toBe("The document is empty.")
+    expect(fetch.mock.calls[1][1].body).toContain('"signature":"signed"')
+    const retry = JSON.parse(fetch.mock.calls[2][1].body)
+    expect(retry.messages.slice(-2)).toEqual([
+      {role: "assistant", content: [{type: "tool_use", id: "toolu_read", name: "read_current_document", input: {mode: "outline"}}]},
+      {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_read", content: '{"nodes":[]}'}]},
+    ])
+    expect(toolHandler.mock.calls).toHaveLength(2)
+  })
+
+  it("drops signed Claude thinking before submitting a trimmed tool history", async () => {
+    const fetch = vi.fn()
+    for(let i = 1; i <= 8; i++) {
+      fetch.mockResolvedValueOnce(response({stop_reason: "tool_use", content: [
+        {type: "thinking", thinking: "Inspect the next block.", signature: `signed-${i}`},
+        {type: "tool_use", id: `read-${i}`, name: "inspect_elements", input: {selector: `#block-${i}`}},
+      ]}))
+    }
+    fetch.mockResolvedValueOnce(response({stop_reason: "end_turn", content: [{type: "text", text: "Read the blocks."}]}))
+    const toolHandler = vi.fn(async (call: {name: string}) => call.name === "inspect_elements"
+      ? {elements: [{html: "<p>" + "some author text ".repeat(600) + "</p>"}]}
+      : {})
+    await expect(completeAIConversation({provider: createAIProvider("claude"), model: "claude-haiku-5-5", effort: "low",
+      apiKey: "test-key", readOnly: true, messages: [{role: "user", content: "Explain the document."}], fetch, toolHandler}))
+      .resolves.toBe("Read the blocks.")
+    const request = fetch.mock.calls.find(([, init]) => init.body.includes("Earlier context was omitted"))
+    expect(fetch.mock.calls[1][1].body).toContain('"signature":"signed-1"')
+    expect(request?.[1].body).not.toContain('"signature"')
+    expect(request?.[1].body).toContain('"type":"tool_result"')
+  })
+
   it("only sends historical media when the latest request refers to it", async () => {
     const fetch = vi.fn().mockImplementation(() => answer("Done"))
     const toolHandler = vi.fn().mockResolvedValue({})

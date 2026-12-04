@@ -2354,6 +2354,14 @@ describe("DomEditor iframe setup", () => {
       operations: [{type: "insert_html", target: "read-target", position: "after", html: '<ai-ready-widget answer="7"></ai-ready-widget>'}], availableWidgets: ["ai-ready-widget"],
       rejectGenericSections: true,
     })
+    const operation = call.arguments.operations[0]
+    const useMemberId = (memberId: string) => ({...call, arguments: {...call.arguments, operations: [{...operation, memberId}]}})
+    await state.handleAIEditReview("preview", useMemberId("ai-ready-widget"))
+    expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({
+      operations: [{type: "insert_html", html: '<ai-ready-widget answer="7"></ai-ready-widget>'}],
+    })
+    await expect(state.handleAIEditReview("preview", useMemberId("ai-missing-widget")))
+      .rejects.toThrow('The requested widget/snippet "ai-missing-widget" is unavailable.')
     execute.mockClear()
     const controller = new AbortController()
     controller.abort()
@@ -2399,11 +2407,12 @@ describe("DomEditor iframe setup", () => {
     state.installedPackages = [demoPackage]
     const read = vi.spyOn(state.packageRegistry, "readPackageReadme").mockResolvedValue({
       status: "available", source: "published", packageName: demoPackage.name, version: "1.0.0", path: "README.md", markdown: "# Demo",
+      startLine: 1, endLine: 1, totalLines: 1,
     })
     const signal = new AbortController().signal
     const result = await state.handleAIDocumentTool({id: "docs", name: "read_widget_documentation", arguments: {packageName: demoPackage.name, version: "1.0.0", startLine: 1}}, {signal})
     expect(result).toMatchObject({markdown: "# Demo", members: expect.arrayContaining([expect.objectContaining({id: demoPackage.members[0].id})])})
-    expect(read).toHaveBeenCalledWith(demoPackage, {signal, startLine: 1, lineCount: undefined})
+    expect(read).toHaveBeenCalledWith(demoPackage, {signal, startLine: 1, lineCount: undefined, lineOffset: undefined, maxCharacters: 3_200})
     expect(await state.handleAIDocumentTool({id: "unknown", name: "read_widget_documentation", arguments: {packageName: demoPackage.name, version: "latest"}})).toMatchObject({status: "unavailable"})
     expect(await state.handleAIDocumentTool({id: "path", name: "read_widget_documentation", arguments: {packageName: "file:///secret", version: "1.0.0"}})).toMatchObject({status: "unavailable"})
     expect(read).toHaveBeenCalledOnce()
@@ -2424,10 +2433,34 @@ describe("DomEditor iframe setup", () => {
     state.installedPackages = []
     expect(widget({query: "demo"}).available).toBe(false)
     expect(state.listAIWidgets({query: "absent"}).members).toEqual([])
+    state.packages = [demoPackage, {...demoPackage, name: "@webwriter/other", description: demoPackage.name}]
+    expect(state.listAIWidgets({query: demoPackage.name}).members.map((member: {packageName: string}) => member.packageName))
+      .toEqual(demoPackage.members.map(() => demoPackage.name))
     const execute = vi.spyOn(editor, "execute").mockResolvedValue({})
     await state.handleAIDocumentTool({id: "inspect", name: "inspect_elements", arguments: {type: "replaceAIDocument", selector: "p"}})
     expect(execute).toHaveBeenCalledWith({type: "inspectAIElements", selector: "p", limit: 8}, {})
   })
+
+  it("pages detailed editor capabilities and narrows a style lookup to the requested properties", async () => {
+    const editor = new DomEditor()
+    const state = editor as any
+    const elements = Object.fromEntries(Array.from({length: 16}, (_, index) =>
+      [`test-${index}`, {description: "Capability detail. ".repeat(200)}]))
+    const styles = [{id: "test", label: "Test", basic: [{name: "color"}, {name: "height"}], advanced: [{name: "background-color"}]}]
+    vi.spyOn(editor, "execute").mockImplementation(async action =>
+      "topic" in action && action.topic === "styles" ? {categories: styles} : {elements})
+    const read = (arguments_: Record<string, unknown>) => state.handleAIDocumentTool({id: "capabilities", name: "read_editor_capabilities", arguments: arguments_})
+    const first = await read({topic: "elements", limit: 16})
+    expect(first.nextOffset).toBeGreaterThan(0)
+    expect(first.nextOffset).toBeLessThan(16)
+    expect(Object.keys(first.elements)).toHaveLength(first.nextOffset)
+    const next = await read({topic: "elements", offset: first.nextOffset})
+    expect(Object.keys(next.elements)[0]).toBe(`test-${first.nextOffset}`)
+    expect((await read({topic: "styles", query: "color"})).categories).toEqual([
+      {...styles[0], basic: [{name: "color"}]},
+    ])
+  })
+
   it("gives models a widget overview and a compact reference that documents a package and its parts", async () => {
     const editor = new DomEditor()
     const state = editor as any
@@ -2491,7 +2524,7 @@ describe("DomEditor iframe setup", () => {
     manifestRead.mockRejectedValueOnce(new Error("offline"))
     expect((await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0"}})).elements)
       .toEqual([expect.objectContaining({tag: "ai-quiz-task", description: "A task from the README."})])
-    // A line longer than an excerpt may be, such as a whole example, is skipped; the notes after it still arrive.
+    // A long literal example spans multiple pages; notes after it still arrive.
     const longReadme = ["## `AiQuizTask` (`<ai-quiz-task>`)", "A task from the README.", ...Array.from({length: 30}, (_, index) => `Line ${index}`),
       `<ai-quiz-task>${"x".repeat(25_000)}</ai-quiz-task>`, "<!-- webwriter:manual:start -->", "Notes after a long example.", "<!-- webwriter:manual:end -->"].join("\n")
     vi.mocked(state.packageRegistry.readPackageReadme).mockImplementation(async (_summary: unknown, readOptions: {startLine?: number, lineCount?: number}) => {
@@ -2506,6 +2539,18 @@ describe("DomEditor iframe setup", () => {
     const afterLongLine = await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: "@webwriter/quiz", version: "1.0.0"}})
     expect(afterLongLine.notes).toBe("Notes after a long example.")
     expect(afterLongLine.readme).toBeUndefined()
+    const readme = await state.handleAIDocumentTool({id: "docs", name: "read_widget_documentation", arguments: {packageName: quizPackage.name, version: quizPackage.version}})
+    expect(readme.markdown.length).toBeLessThanOrEqual(3_200)
+    expect(readme.nextArgs).toMatchObject({packageName: quizPackage.name, version: quizPackage.version, startLine: 33})
+    const nextPage = await state.handleAIDocumentTool({id: "page", name: "read_widget_documentation", arguments: readme.nextArgs})
+    expect(nextPage.markdown.length).toBeLessThanOrEqual(3_200)
+    expect(nextPage.nextArgs.lineOffset).toBeGreaterThan(readme.nextArgs.lineOffset)
+
+    vi.mocked(state.packageRegistry.fetchSnippet).mockResolvedValueOnce(`<ai-quiz-task><p>${"word ".repeat(4_000)}</p></ai-quiz-task>`)
+    const compact = await state.handleAIDocumentTool({id: "ref", name: "read_widget_reference", arguments: {packageName: quizPackage.name, version: quizPackage.version}})
+    expect(compact).toMatchObject({status: "available", tags: expect.arrayContaining([expect.objectContaining({tag: "ai-quiz-task"})]),
+      snippets: ["Quiz example"]})
+    expect(compact.examples).toEqual([])
 
     // After the reference, the package's parts may appear in proposed markup.
     const execute = vi.spyOn(editor, "execute").mockResolvedValue({status: "previewing"})

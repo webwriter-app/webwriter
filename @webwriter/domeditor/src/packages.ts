@@ -273,8 +273,12 @@ export class PackageDocumentationTooLargeError extends RangeError {
 export type PackageDocumentationReadOptions = {
   /** One-based line number at which the returned excerpt starts. */
   startLine?: number
+  /** Character offset within startLine (0-based), for continuing a long line. */
+  lineOffset?: number
   /** Number of lines to return, capped by PACKAGE_DOCUMENTATION_MAX_LINES. */
   lineCount?: number
+  /** Internal lower character ceiling for model-facing reads. */
+  maxCharacters?: number
   signal?: AbortSignal
 }
 
@@ -296,6 +300,7 @@ export type PackageDocumentationResult = {
   endLine: number
   totalLines: number
   nextStartLine?: number
+  next?: {startLine: number, lineOffset: number, lineCount: number}
 } | {
   source: "published" | "local"
   packageName: string
@@ -307,28 +312,63 @@ export type PackageDocumentationResult = {
   path?: string
 }
 
-/** Validates pagination and returns a bounded, one-based line excerpt. */
+/** Validates pagination and returns a character and line bounded excerpt. */
 export function packageDocumentationExcerpt(markdown: string, options: PackageDocumentationReadOptions = {}) {
   const lines = markdown.split(/\r\n?|\n/)
   const startLine = options.startLine === undefined ? 1 : options.startLine
+  const lineOffset = options.lineOffset === undefined ? 0 : options.lineOffset
   const lineCount = options.lineCount === undefined ? PACKAGE_DOCUMENTATION_MAX_LINES : options.lineCount
+  const maxCharacters = options.maxCharacters === undefined ? PACKAGE_DOCUMENTATION_MAX_CHARS : options.maxCharacters
   if(!Number.isSafeInteger(startLine) || startLine < 1) throw new TypeError("Documentation startLine must be a positive integer")
+  if(!Number.isSafeInteger(lineOffset) || lineOffset < 0) throw new TypeError("Documentation lineOffset must be a nonnegative integer")
   if(!Number.isSafeInteger(lineCount) || lineCount < 1) throw new TypeError("Documentation lineCount must be a positive integer")
+  if(!Number.isSafeInteger(maxCharacters) || maxCharacters < 1 || maxCharacters > PACKAGE_DOCUMENTATION_MAX_CHARS) throw new TypeError(`Documentation maxCharacters must be from 1 to ${PACKAGE_DOCUMENTATION_MAX_CHARS}`)
   if(startLine > lines.length) throw new RangeError(`Documentation startLine must be at most ${lines.length}`)
+  if(lineOffset > lines[startLine - 1].length) throw new RangeError(`Documentation lineOffset must be at most ${lines[startLine - 1].length}`)
   const boundedLineCount = Math.min(lineCount, PACKAGE_DOCUMENTATION_MAX_LINES)
-  const endLine = Math.min(lines.length, startLine + boundedLineCount - 1)
-  const excerpt = lines.slice(startLine - 1, endLine).join("\n")
-  if(excerpt.length > PACKAGE_DOCUMENTATION_MAX_CHARS) {
-    throw new PackageDocumentationTooLargeError(
-      `The requested documentation excerpt exceeds the ${PACKAGE_DOCUMENTATION_MAX_CHARS}-character limit. Request a smaller line range.`,
-    )
-  }
+  const normalized = lines.join("\n")
+  const lineStarts: number[] = []
+  let cursor = 0
+  for(const line of lines) { lineStarts.push(cursor); cursor += line.length + 1 }
+  const absoluteStart = lineStarts[startLine - 1] + lineOffset
+  const lastRequestedLine = Math.min(lines.length, startLine + boundedLineCount - 1)
+  const emptyLinePage = lastRequestedLine === startLine && lines[startLine - 1].length === 0
+  const rangeEnd = lastRequestedLine < lines.length
+    ? lineStarts[lastRequestedLine - 1] + lines[lastRequestedLine - 1].length + (lineOffset > 0 || emptyLinePage ? 1 : 0)
+    : normalized.length
+  if(absoluteStart > rangeEnd) throw new RangeError("Documentation cursor is outside the requested line range")
+  let absoluteEnd = Math.min(rangeEnd, absoluteStart + maxCharacters)
+  // Avoid returning a lone UTF-16 surrogate when the budget allows a shorter
+  // valid page. (With a one-code-unit budget, splitting is unavoidable.)
+  if(absoluteEnd > absoluteStart + 1 && absoluteEnd < rangeEnd
+    && absoluteEnd < normalized.length
+    && normalized.charCodeAt(absoluteEnd - 1) >= 0xD800 && normalized.charCodeAt(absoluteEnd - 1) <= 0xDBFF
+    && normalized.charCodeAt(absoluteEnd) >= 0xDC00 && normalized.charCodeAt(absoluteEnd) <= 0xDFFF) absoluteEnd--
+  const excerpt = normalized.slice(absoluteStart, absoluteEnd)
+  let cursorLineIndex = startLine - 1
+  while(cursorLineIndex + 1 < lineStarts.length && lineStarts[cursorLineIndex + 1] <= absoluteEnd) cursorLineIndex++
+  const nextStartLine = cursorLineIndex + 1
+  const nextLineOffset = absoluteEnd - lineStarts[cursorLineIndex]
+  const lineRangeContinues = lastRequestedLine < lines.length && absoluteEnd === rangeEnd
+  const hasNext = absoluteEnd < normalized.length
+  // Keep the separator between ordinary pages in the next page, so concatenating
+  // all markdown pages reproduces the normalized README exactly. nextStartLine
+  // remains as a compatibility hint; `next` is the authoritative cursor.
+  const atLinePageBoundary = lineRangeContinues && absoluteEnd < lineStarts[lastRequestedLine]
+  const next = atLinePageBoundary
+    ? {startLine: lastRequestedLine, lineOffset: lines[lastRequestedLine - 1].length, lineCount: boundedLineCount}
+    : lineRangeContinues
+      ? {startLine: lastRequestedLine + 1, lineOffset: 0, lineCount: boundedLineCount}
+      : hasNext ? {startLine: nextStartLine, lineOffset: nextLineOffset, lineCount: boundedLineCount} : undefined
   return {
     markdown: excerpt,
     startLine,
-    endLine,
+    endLine: Math.min(lastRequestedLine, Math.max(startLine, cursorLineIndex + 1)),
     totalLines: lines.length,
-    ...(endLine < lines.length ? {nextStartLine: endLine + 1} : {}),
+    ...(next ? {
+      ...(atLinePageBoundary ? {nextStartLine: lastRequestedLine + 1} : next.lineOffset === 0 ? {nextStartLine: next.startLine} : {}),
+      next,
+    } : {}),
   }
 }
 

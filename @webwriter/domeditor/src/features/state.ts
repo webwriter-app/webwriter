@@ -54,7 +54,7 @@ const serializeFragment = (fragment: DocumentFragment) => {
 export class StateFeature extends EditorFeature {
   private readonly aiReadPrefix = crypto.randomUUID()
   private aiReadSequence = 0
-  private readonly aiTargets = new Map<string, {node: Node, parent: Node | null, html: string, complete: boolean, layout: DocumentLayoutMode, title?: string, titleOnly?: boolean}>()
+  private readonly aiTargets = new Map<string, {node: Node, parent: Node | null, html: string, complete: boolean, layout: DocumentLayoutMode, title?: string, titleOnly?: boolean, bodyBoundary?: boolean, firstChild?: Node | null, lastChild?: Node | null}>()
   private readonly aiRanges = new Map<string, {range: Range, html: string, identity: Set<Node>}>()
   private activeAIEditId: string | null = null
   private aiEditSequence = 0
@@ -77,22 +77,27 @@ export class StateFeature extends EditorFeature {
     return this.serializeHTMLRange(range)
   }
 
-  private aiTarget(node: Node, complete = true, options: {titleOnly?: boolean, saveHTML?: boolean} = {}) {
+  private aiTarget(node: Node, complete = true, options: {titleOnly?: boolean, bodyBoundary?: boolean, saveHTML?: boolean} = {}) {
     const id = `${this.aiReadPrefix}/${++this.aiReadSequence}`
     this.aiTargets.set(id, {
       node, parent: node.parentNode, html: options.saveHTML === false ? "" : this.aiHTML(node), complete, layout: documentLayoutMode(), titleOnly: options.titleOnly,
+      bodyBoundary: options.bodyBoundary,
+      ...(options.bodyBoundary ? {firstChild: document.body.firstChild, lastChild: document.body.lastChild} : {}),
       ...(node === document.body ? {title: this.editor.features.head.title} : {}),
     })
     if(this.aiTargets.size > 1000) this.aiTargets.delete(this.aiTargets.keys().next().value!)
     return id
   }
 
-  private resolveAITarget(id: string, verify = false, allowTitleOnly = false) {
+  private resolveAITarget(id: string, verify = false, allowTitleOnly = false, bodyBoundaryPosition?: "append" | "prepend") {
     const target = this.aiTargets.get(id)
     if(!target) throw new Error(`Unknown target ${JSON.stringify(id)}: copy a target ID that a read or inspection returned in this turn, or omit target to read the whole BODY`)
     if(target.titleOnly && !allowTitleOnly) throw new Error("This title-only target can be used only with set_document_title")
+    if(target.bodyBoundary && !bodyBoundaryPosition) throw new Error("This BODY boundary target supports only insert_html with append or prepend")
     if(!document.body.contains(target.node) || target.node.parentNode !== target.parent
-      || verify && (!target.complete || documentLayoutMode() !== target.layout || !target.titleOnly && this.aiHTML(target.node) !== target.html)) {
+      || verify && (!target.complete && !(bodyBoundaryPosition && target.bodyBoundary) || documentLayoutMode() !== target.layout
+        || target.bodyBoundary && target.node === document.body && (bodyBoundaryPosition === "append" && target.lastChild !== document.body.lastChild || bodyBoundaryPosition === "prepend" && target.firstChild !== document.body.firstChild)
+        || !target.titleOnly && !target.bodyBoundary && this.aiHTML(target.node) !== target.html)) {
       throw new Error("The target changed or the read was incomplete; read the current target again")
     }
     const atomic = atomicEditingContainer(target.node, this.editor.schema)
@@ -113,6 +118,18 @@ export class StateFeature extends EditorFeature {
     }
   }
 
+  private aiBoundaryInfo(node: Node | null) {
+    if(!node) return null
+    const element = node instanceof Element ? node : null
+    return {
+      nodeType: node.nodeType,
+      tagName: element?.localName ?? null,
+      text: (node.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
+      childCount: node.childNodes.length,
+      atomic: Boolean(element && atomicEditingContainer(element, this.editor.schema) === element),
+    }
+  }
+
   /** Selected text the author left in the document, so that a request about "this" is read as being about it. */
   private aiSelectionOverview() {
     const selection = document.getSelection()
@@ -127,7 +144,7 @@ export class StateFeature extends EditorFeature {
   }
 
   private readAIDocument(options: AIReadDocumentOptions) {
-    if(options.mode !== undefined && !["html", "outline", "head"].includes(options.mode)) throw new TypeError("Unknown document read mode")
+    if(options.mode !== undefined && !["html", "outline", "head", "boundary"].includes(options.mode)) throw new TypeError("Unknown document read mode")
     if(options.includeHead !== undefined && typeof options.includeHead !== "boolean") throw new TypeError("includeHead must be boolean")
     // Models that fill every parameter send an empty target, or the word BODY, for the whole body.
     const node = options.target === undefined || /^\s*(body)?\s*$/i.test(options.target) ? document.body : this.resolveAITarget(options.target)
@@ -140,6 +157,15 @@ export class StateFeature extends EditorFeature {
       const head = this.editor.features.head.state()
       const language = document.documentElement.getAttribute("lang")?.trim()
       return {target, mode: "head", layout: documentLayoutMode(), head: {title: head.title, description: head.description, keywords: head.keywords, author: head.author, language: head.language}, headWritable: ["title"], ...(language ? {language} : {})}
+    }
+    if(options.mode === "boundary") {
+      if(options.target !== undefined && !/^\s*(body)?\s*$/i.test(options.target)) throw new TypeError("Boundary mode reads BODY insertion boundaries only")
+      return {
+        target: this.aiTarget(document.body, false, {bodyBoundary: true, saveHTML: false}),
+        mode: "boundary", nodeType: Node.ELEMENT_NODE, tagName: "body", htmlScope: "contents",
+        layout: documentLayoutMode(), childCount: document.body.childNodes.length,
+        firstChild: this.aiBoundaryInfo(document.body.firstChild), lastChild: this.aiBoundaryInfo(document.body.lastChild),
+      }
     }
     const html = outline ? "" : this.aiHTML(node)
     const children = outline && !(node instanceof Element && atomicEditingContainer(node, this.editor.schema) === node) ? Array.from(node.childNodes) : []
@@ -283,8 +309,8 @@ export class StateFeature extends EditorFeature {
     if(!Array.isArray(availableWidgets) || availableWidgets.some(tag => typeof tag !== "string")) throw new TypeError("Invalid widget capabilities")
     const invalidated = new Set<Node>()
     const targets = new Set<Node>()
-    const resolve = (id: string) => {
-      const node = this.resolveAITarget(id, true)
+    const resolve = (id: string, boundaryPosition?: "append" | "prepend") => {
+      const node = this.resolveAITarget(id, true, false, boundaryPosition)
       if([...invalidated].some(previous => previous === node || previous.contains(node))) {
         throw new Error(`Operations overlap: one targets <${node.nodeName.toLowerCase()}>, which an earlier operation of this batch replaces, removes or moves (or it lies inside that element). Make one operation that writes that element's final HTML instead`)
       }
@@ -323,7 +349,7 @@ export class StateFeature extends EditorFeature {
         if(this.aiTargets.get(operation.target)?.title !== head.title) throw new Error("The document title changed; read the current document again")
         return () => head.writeTitle(operation.text.trim())
       }
-      const target = resolve(operation.target)
+      const target = resolve(operation.target, operation.type === "insert_html" ? operation.position === "append" || operation.position === "prepend" ? operation.position : undefined : undefined)
       if(operation.type === "set_text") {
         if(typeof operation.text !== "string" || operation.text.length > maximumAIHTMLLength) throw new TypeError("Provide bounded replacement text")
         if(target === document.body || target instanceof Element && (target.children.length || atomicEditingContainer(target, this.editor.schema))) throw new Error("set_text needs a text node or a text-only native element")
@@ -805,7 +831,9 @@ export class StateFeature extends EditorFeature {
       const selection = (Array.isArray(selectionIds) ? selectionIds : []).map(id => this.aiRanges.get(id)?.range)
         .filter((range): range is Range => Boolean(range && !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected)).at(-1)
       const changes = operations.filter(operation => operation.type !== "set_document_title")
-        .map(operation => ({...operation, target: "target" in operation ? this.resolveAITarget(operation.target) : undefined}))
+        .map(operation => ({...operation, target: "target" in operation
+          ? this.resolveAITarget(operation.target, true, false, operation.type === "insert_html" && (operation.position === "append" || operation.position === "prepend") ? operation.position : undefined)
+          : undefined}))
       return {status: "checked", findings: aiChangeFindings(document.body, changes, selection)}
     },
     snapshotState: async ({}: {type: "snapshotState"}) => {

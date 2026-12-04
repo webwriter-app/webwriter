@@ -6,6 +6,12 @@ export const AI_HISTORY_TOKENS = 8_000
 export const AI_TOOL_TOKENS = 5_000
 export const AI_HTML_CHARACTERS = 12_000
 
+export class AIOutputLimitError extends Error {
+  constructor() {
+    super("The model reached its output limit before finishing. Try a smaller edit or lower effort.")
+  }
+}
+
 const utf8 = new TextEncoder()
 export const estimateAITextTokens = (text: string) => Math.ceil(utf8.encode(text).length / 3)
 

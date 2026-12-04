@@ -1088,6 +1088,72 @@ describe("StateFeature", () => {
     })
   })
 
+  it("reads a lightweight BODY boundary and inserts around a large opaque widget", async () => {
+    customElements.define("state-boundary-widget", class extends HTMLElement {})
+    await withAIEditor(`${"x".repeat(12_879)}<state-boundary-widget><p>Opaque</p></state-boundary-widget>`, editor => {
+      const state = editor.features.state.actions
+      const widget = document.querySelector("state-boundary-widget")!
+      const boundary = state.readAIDocument({type: "readAIDocument", mode: "boundary"})
+      expect(boundary).toMatchObject({mode: "boundary", tagName: "body", childCount: 2, lastChild: {tagName: "state-boundary-widget", atomic: true}})
+      expect(boundary).not.toHaveProperty("html")
+      const append: AIChangeOperation[] = [{type: "insert_html", target: boundary.target, position: "append", html: "<p>After widget</p>"}]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: append})).toMatchObject({status: "checked"})
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "boundary-append", summary: "Append after widget", operations: append}))
+        .toMatchObject({status: "previewing"})
+      expect(document.querySelector("state-boundary-widget")).toBe(widget)
+      expect(document.body.lastElementChild?.localName).toBe("p")
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "boundary-append"})
+
+      const fresh = state.readAIDocument({type: "readAIDocument", mode: "boundary"})
+      state.previewAIOperations({type: "previewAIOperations", editId: "boundary-batch", summary: "Append two paragraphs", operations: [
+        {type: "insert_html", target: fresh.target, position: "append", html: "<p>First appended</p>"},
+        {type: "insert_html", target: fresh.target, position: "append", html: "<p>Second appended</p>"},
+      ]})
+      expect(Array.from(document.body.children).slice(-2).map(node => node.textContent)).toEqual(["First appended", "Second appended"])
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "boundary-batch"})
+
+      const current = state.readAIDocument({type: "readAIDocument", mode: "boundary"})
+      state.previewAIOperations({type: "previewAIOperations", editId: "boundary-prepend", summary: "Prepend before widget", operations: [
+        {type: "insert_html", target: current.target, position: "prepend", html: "<p>Before widget</p>"},
+      ]})
+      expect(document.querySelector("state-boundary-widget")).toBe(widget)
+      expect(document.body.firstElementChild?.localName).toBe("p")
+      state.rejectAIEdit({type: "rejectAIEdit", editId: "boundary-prepend"})
+    })
+  })
+
+  it.each(["append", "prepend"] as const)("rejects a stale %s BODY boundary", async position => {
+    await withAIEditor("<p>First</p><p>Last</p>", editor => {
+      const state = editor.features.state.actions
+      const boundary = state.readAIDocument({type: "readAIDocument", mode: "boundary"})
+      const concurrent = document.createElement("p")
+      concurrent.textContent = "Concurrent"
+      if(position === "append") document.body.append(concurrent)
+      else document.body.prepend(concurrent)
+      const operations: AIChangeOperation[] = [{type: "insert_html", target: boundary.target, position, html: "<p>Proposed</p>"}]
+      expect(() => state.checkAIOperations({type: "checkAIOperations", operations})).toThrow("target changed")
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: `stale-${position}`, summary: "Insert", operations})).toThrow("target changed")
+    })
+  })
+
+  it.each([
+    {type: "set_text", args: {text: "Changed"}},
+    {type: "set_attributes", args: {attributes: {title: "Changed"}}},
+    {type: "remove", args: {}},
+    {type: "replace_html", args: {html: "<p>Replaced</p>"}},
+    {type: "replace_document", args: {html: "<p>Replaced</p>"}},
+    {type: "insert_html", args: {position: "before", html: "<p>Before</p>"}},
+  ] as const)("allows boundary targets only for append/prepend insertions (%s)", async operation => {
+    await withAIEditor("<p>Keep</p>", editor => {
+      const state = editor.features.state.actions
+      const boundary = state.readAIDocument({type: "readAIDocument", mode: "boundary"})
+      const proposed = {type: operation.type, ...operation.args, target: boundary.target} as AIChangeOperation
+      expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [proposed]})).toThrow("BODY boundary target")
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: `forbidden-${operation.type}`, summary: "Invalid", operations: [proposed]})).toThrow("BODY boundary target")
+      expect(document.body.innerHTML).toBe("<p>Keep</p>")
+    })
+  })
+
   it("inspects exact targets independently of the selection and excludes widget internals", () => {
     document.body.innerHTML = '<p style="text-align: right">Selected</p><blockquote class="authored ◆hover" style="text-align: left">Target</blockquote><read-probe><p>Private</p></read-probe>'
     const editor = new DOMEditor()

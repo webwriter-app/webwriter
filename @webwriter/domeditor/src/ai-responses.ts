@@ -1,3 +1,5 @@
+import {AIOutputLimitError} from "./ai-context"
+
 /**
  * OpenAI's Responses API in the shape of chat completions. OpenAI's current
  * reasoning models accept function tools with reasoning only there, so the
@@ -58,7 +60,7 @@ export function responsesRequest(body: Record<string, unknown>) {
 export function chatCompletionFromResponse(value: unknown) {
   const response = value && typeof value === "object" ? value as {output?: unknown, usage?: Record<string, unknown>, error?: unknown, incomplete_details?: {reason?: string}} : {}
   if(response.incomplete_details?.reason === "max_output_tokens") {
-    throw new Error("The model reached its output limit before finishing. Try a smaller edit or lower effort.")
+    throw new AIOutputLimitError()
   }
   const output = Array.isArray(response.output) ? response.output as {type?: unknown, content?: unknown, call_id?: unknown, name?: unknown, arguments?: unknown}[] : []
   const text = output.filter(item => item.type === "message").flatMap(item => Array.isArray(item.content) ? item.content as {type?: unknown, text?: unknown}[] : [])
