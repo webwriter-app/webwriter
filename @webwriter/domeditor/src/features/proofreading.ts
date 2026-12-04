@@ -188,7 +188,8 @@ export class ProofreadingFeature extends EditorFeature {
   private popupStylesheet: CSSStyleSheet | null = null
   private popupIssueId: string | null = null
   private popupSuggestions = ""
-  private readonly handleBlur = () => { this.closePopup(); this.setHoveredIssue(null) }
+  private touchTap: {pointerId: number, x: number, y: number, time: number} | null = null
+  private readonly handleBlur = () => { this.touchTap = null; this.closePopup(); this.setHoveredIssue(null) }
 
   actions = {
     checkProofreading: ({}: {type: "checkProofreading", kind?: "spelling" | "grammar" | "all"}) => this.checkManually(),
@@ -216,13 +217,39 @@ export class ProofreadingFeature extends EditorFeature {
   }
 
   captureListeners: DocumentListenerMap = {
-    contextmenu: event => this.contextMenu(event),
-    pointermove: event => this.setHoveredIssue(event.buttons ? null : this.isPopupEvent(event)
-      ? this.popupIssueId : this.issueAtPoint(event)?.id ?? null),
+    contextmenu: event => {
+      this.touchTap = null
+      this.contextMenu(event)
+    },
+    pointermove: event => {
+      if(event.pointerType === "touch") {
+        if(this.touchTap?.pointerId === event.pointerId && this.touchTapMoved(event)) this.touchTap = null
+        return
+      }
+      this.setHoveredIssue(event.buttons ? null : this.isPopupEvent(event)
+        ? this.popupIssueId : this.issueAtPoint(event)?.id ?? null)
+    },
     pointerout: event => { if(!event.relatedTarget) this.setHoveredIssue(this.popupIssueId) },
     pointerdown: event => {
       if(event.button === 0 && !this.isPopupEvent(event)) this.closePopup()
+      this.touchTap = event.pointerType === "touch" && event.isPrimary && event.button === 0
+        && !this.isPopupEvent(event) && !isAppendixInteraction(event)
+        ? {pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp} : null
     },
+    pointerup: event => {
+      const tap = this.touchTap
+      this.touchTap = null
+      // The selection feature can prevent the native action while positioning
+      // its caret for this same touch tap.
+      if(!tap || event.pointerId !== tap.pointerId || this.touchTapMoved(event, tap)
+        || event.timeStamp - tap.time > 500) return
+      const issue = this.issueAtPoint(event)
+      if(!issue) return
+      this.openPopup(issue, event.clientX, event.clientY)
+      event.preventDefault()
+    },
+    pointercancel: () => { this.touchTap = null },
+    lostpointercapture: () => { this.touchTap = null },
     keydown: event => {
       if(!this.popup) return
       if(event.key === "Escape") {
@@ -241,7 +268,10 @@ export class ProofreadingFeature extends EditorFeature {
       }
       else if(!this.isPopupEvent(event)) this.closePopup()
     },
-    scroll: event => { if(!this.isPopupEvent(event)) { this.closePopup(); this.setHoveredIssue(null) } },
+    scroll: event => {
+      this.touchTap = null
+      if(!this.isPopupEvent(event)) { this.closePopup(); this.setHoveredIssue(null) }
+    },
   }
 
   enable() {
@@ -275,6 +305,7 @@ export class ProofreadingFeature extends EditorFeature {
     this.observer?.disconnect()
     this.observer = null
     window.removeEventListener("blur", this.handleBlur)
+    this.touchTap = null
     this.clearDiagnostics()
     this.anchors.destroy()
     this.checkedRuns = new WeakMap()
@@ -507,6 +538,10 @@ export class ProofreadingFeature extends EditorFeature {
 
   private isPopupEvent(event: Event) {
     return Boolean(this.popup && event.composedPath().includes(this.popup))
+  }
+
+  private touchTapMoved(event: PointerEvent, tap = this.touchTap) {
+    return Boolean(tap && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8)
   }
 
   private issueAtPoint(event: MouseEvent) {

@@ -817,6 +817,27 @@ describe("proofreading feature", () => {
     expect(editor.toHTML(true)).toBe(before)
   })
 
+  it.each(["tap", "drag", "cancel", "scroll", "mouse", "outside", "long press"])("opens a diagnostic on a primary touch tap only (%s)", async gesture => {
+    await start()
+    issueRects()
+    const paragraph = document.querySelector("p")!
+    const pointer = (type: string, x = 25) => {
+      const event = new PointerEvent(type, {
+        bubbles: true, composed: true, cancelable: true, pointerType: gesture === "mouse" ? "mouse" : "touch",
+        isPrimary: true, pointerId: 7, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: 35,
+      })
+      Object.defineProperty(event, "timeStamp", {value: type === "pointerup" ? gesture === "long press" ? 600 : 100 : 0})
+      paragraph.dispatchEvent(event)
+    }
+    const x = gesture === "outside" ? 75 : 25
+    pointer("pointerdown", x)
+    if(gesture === "drag") pointer("pointermove", x + 20)
+    if(gesture === "cancel") pointer("pointercancel")
+    if(gesture === "scroll") paragraph.dispatchEvent(new Event("scroll"))
+    pointer("pointerup", x)
+    expect(Boolean(editor.appendix.querySelector(".◆proofreading-popup"))).toBe(gesture === "tap")
+  })
+
   it("allows the native menu after ignoring a popup issue and keeps it ignored on recheck", async () => {
     await start()
     issueRects()
