@@ -214,6 +214,18 @@ describe("toolbox", () => {
     expect(toolButton(toolbox, "Feedback")).toBeNull()
   })
 
+  it("uses a filled single-path close icon while keeping the close button accessible", async () => {
+    const toolbox = await mountToolbox()
+    toolbox.selectTool("Review")
+    await toolbox.updateComplete
+    const close = toolbox.shadowRoot!.querySelector<HTMLButtonElement>('.toolbox-tab[data-active] .toolbox-tab-close')!
+    expect(close.getAttribute("aria-label")).toBe("Close Review")
+    const icon = close.querySelector("svg")!
+    expect(icon.getAttribute("viewBox")).toBe("0 0 24 24")
+    expect(icon.querySelectorAll("path")).toHaveLength(1)
+    expect(icon.querySelector("path")!.getAttribute("d")).toContain("z")
+  })
+
   it("sends feedback to a selected connected participant and preserves drafts after rejected delivery", async () => {
     const toolbox = await mountToolbox()
     toolbox.preview = true

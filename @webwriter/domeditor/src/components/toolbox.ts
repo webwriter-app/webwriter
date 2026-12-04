@@ -2061,7 +2061,7 @@ export class DomEditorToolbox extends EditingControls {
                     tabindex=${active ? 0 : -1}
                     ?disabled=${!active || this.htmlPending}
                     @click=${() => this.selectTool(null)}
-                  >${ribbonIcon("Reject")}</button>`}
+                  ><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6.2 4.8 12 10.6l5.8-5.8 1.4 1.4-5.8 5.8 5.8 5.8-1.4 1.4-5.8-5.8-5.8 5.8-1.4-1.4 5.8-5.8-5.8-5.8z"/></svg></button>`}
                 </div>
               `
             })}
