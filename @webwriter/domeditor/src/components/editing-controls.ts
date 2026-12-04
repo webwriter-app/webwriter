@@ -541,6 +541,7 @@ export abstract class EditingControls extends LitElement {
         shortcut=${this.commandShortcut("mark:a")}
         ?dropdown-on-click=${!this.widgetMarks && this.allowedMarks?.includes("a") === false && this.activeLinkKind !== "popup"}
         .dropdown=${this.widgetMarks ? null : this.renderLinkDropdown()}
+        .dropdownIncludesAction=${!this.widgetMarks}
         ?active=${this.activeLinkKind === "link"}
         ?disabled=${this.widgetMarks ? this.markDisabled("a") : !this.canMark || this.math?.active}
       ></ribbon-button>

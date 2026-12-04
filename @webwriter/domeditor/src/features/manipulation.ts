@@ -5273,12 +5273,26 @@ export class ManipulationFeature extends EditorFeature {
       }
       const container = $.anchorContainer
       const summary = container?.closest("summary")
+      if(ev.inputType === "deleteContentBackward" && ev.cancelable && !ev.isComposing
+        && this.adjacentParagraphsAtCaret()) {
+        ev.preventDefault()
+        this.delete("backward")
+        return
+      }
+      const anchor = $.anchor
+      // Keep the separator on its original side of the split. Native
+      // paragraph insertion can rewrite whitespace at the new block edges.
+      const paragraphSplit = ev.inputType === "insertParagraph" && ev.cancelable && !ev.isComposing
+        && container?.matches("p:not([is])") && $.isEmpty && anchor instanceof Text
+        && /[ \u00a0]/.test(anchor.data.slice(Math.max(0, $.anchorOffset - 1), $.anchorOffset + 1))
+        && !atomicEditingContainer(anchor, this.editor.schema)
       if(ev.inputType.startsWith("delete") && ($.anchorContainer?.closest("details") || this.widgetEditingScope($.anchor))) {
         ev.preventDefault()
         this.deleteInput(ev)
         return
       }
       if(ev.inputType === "insertParagraph" && (summary?.parentElement?.matches("details")
+        || paragraphSplit
         || !ev.isComposing && container && this.startsStyledParagraph($.range, container)
         || $.anchorContainer?.closest("caption, figcaption")
         || this.widgetEditingScope($.anchor)
@@ -5636,6 +5650,11 @@ export class ManipulationFeature extends EditorFeature {
       const container = $.anchorContainer
       const previousElement = $.elementBefore
       const nextElement = $.elementAfter
+      const paragraphs = direction === "backward" && granularity === "character" ? this.adjacentParagraphsAtCaret() : null
+      if(paragraphs) {
+        this.joinBackwardDeletionBlocks(...paragraphs)
+        return
+      }
       if(direction === "backward" && granularity === "character" && $.isEmpty && previousElement && container
         && ($.isGapSelection || isCaretAtBoundary(container, "start"))
         && this.joinParagraphAfterList(previousElement, $.isGapSelection ? nextElement : container)) return
@@ -5706,11 +5725,7 @@ export class ManipulationFeature extends EditorFeature {
           $.selectGap(elementAfter, "before")
         }
         else {
-          const joinTarget = elementAfter.firstChild
-          elementBefore.append(...Array.from(elementAfter.childNodes).filter(node => !isOutOfFlow(node) && !isDistributionPI(node)))
-          if(joinTarget) this.moveToStart(joinTarget)
-          elementBefore.normalize()
-          if(Array.from(elementAfter.childNodes).every(isDistributionPI)) elementAfter.remove()
+          this.joinBackwardDeletionBlocks(elementBefore, elementAfter)
         }
       }
       else if($.isGapSelection && $.elementBefore && $.elementAfter && direction === "forward") {
@@ -5731,6 +5746,30 @@ export class ManipulationFeature extends EditorFeature {
     })
     if(outsidePopup) this.editor.features.selection.selectOutsidePopupBoundary(outsidePopup.wrapper, outsidePopup.start)
     return result
+  }
+
+  private adjacentParagraphsAtCaret(): [Element, Element] | null {
+    if(!$.isEmpty || $.isGapSelection) return null
+    const right = $.anchorContainer
+    let left = right && flowSibling(right, "previous")
+    while(left?.nodeType === Node.COMMENT_NODE || left instanceof Text && !left.data.trim()) left = flowSibling(left, "previous")
+    if(!right?.matches("p:not([is])") || !isElement(left) || !left.matches("p:not([is])")
+      || !left.textContent || !right.textContent || isOutOfFlow(left) || isOutOfFlow(right)
+      || right.closest('[contenteditable="false"]') || left.closest('[contenteditable="false"]')
+      || atomicEditingContainer($.anchor, this.editor.schema) || atomicEditingContainer(left, this.editor.schema)
+      || !isCaretAtBoundary(right, "start") || !this.canJoinDeletionBlocks(left, right, "backward")) return null
+    return [left, right]
+  }
+
+  private joinBackwardDeletionBlocks(left: Element, right: Element) {
+    const moved = Array.from(right.childNodes).filter(node => !isOutOfFlow(node) && !isDistributionPI(node))
+    const seam = left.childNodes.length
+    left.append(...moved)
+    const joinTarget = moved.find(node => node instanceof Text && node.length || isElement(node))
+    // Let withNormalization save the text point before combining adjacent text.
+    if(joinTarget && !atomicEditingContainer(joinTarget, this.editor.schema)) this.moveToStart(joinTarget)
+    else $.move(left, seam)
+    if(Array.from(right.childNodes).every(isDistributionPI)) right.remove()
   }
 
   /** A paragraph after a list joins the final item's text, never the list shell. */

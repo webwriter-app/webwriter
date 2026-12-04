@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {RibbonButton} from "./ribbon-button"
+import {AppRibbon} from "./ribbon"
+import {html} from "lit"
 import type {RibbonMenu} from "./ribbon-menu"
 import {hasAnchorTarget} from "../anchor-positioning.test-utils"
 import {setLanguage} from "../site-language"
@@ -53,6 +55,52 @@ it("shows a disabled reason on focus and clears the tooltip when the action beco
   expect(button.hasAttribute("details-open")).toBe(false)
   expect(button.shadowRoot!.querySelector('[role="tooltip"]')).toBeNull()
   expect(main.hasAttribute("aria-describedby")).toBe(false)
+})
+
+it("uses the full button as a menu trigger only in the touch ribbon", async () => {
+  const coarsePointer = Object.assign(new EventTarget(), {matches: true})
+  const matchMedia = window.matchMedia.bind(window)
+  vi.spyOn(window, "matchMedia").mockImplementation(query => query === "(pointer: coarse)"
+    ? coarsePointer as unknown as MediaQueryList : matchMedia(query))
+  const ribbon = new AppRibbon()
+  document.body.append(ribbon)
+  await ribbon.updateComplete
+  const content = ribbon.shadowRoot!.querySelector(".ribbon-content")!
+  const commands: string[] = []
+  ribbon.addEventListener("ribbon-button-click", event => commands.push((event as CustomEvent<{label: string}>).detail.label))
+  const cases = [
+    {label: "Paragraph", action: "element:p", options: undefined},
+    {label: "List", action: "List", options: [{label: "Bullet list", action: "List"}, "Enumeration"]},
+    {label: "Table", action: "element:table", dropdown: html`<div>Choose a size</div>`},
+  ]
+  const buttons = cases.map(({options, ...data}) => Object.assign(new RibbonButton(), data, {submenu: options ?? []}))
+  content.append(...buttons)
+  for(const [index, button] of buttons.entries()) {
+    await button.updateComplete
+    const main = button.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!
+    expect(main.getAttribute("aria-haspopup")).toBe(index === 2 ? "dialog" : "menu")
+    expect(button.shadowRoot!.querySelector(".submenu-trigger")).toBeNull()
+    main.click()
+    await button.updateComplete
+    const menu = button.shadowRoot!.querySelector<RibbonMenu>("ribbon-menu")!
+    await menu.updateComplete
+    expect(main.getAttribute("aria-expanded")).toBe("true")
+    expect(commands).toEqual(cases.slice(0, index).map(item => item.action))
+    const actions = (menu.querySelector<RibbonMenu>("ribbon-menu") ?? menu)
+    await actions.updateComplete
+    const primary = actions.renderRoot.querySelectorAll<HTMLButtonElement>(`[data-action="${cases[index].action}"]`)
+    expect(primary).toHaveLength(1)
+    primary[0].click()
+    expect(commands.at(-1)).toBe(cases[index].action)
+  }
+
+  coarsePointer.matches = false
+  coarsePointer.dispatchEvent(new Event("change"))
+  await buttons[0].updateComplete
+  const primary = buttons[0].shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!
+  expect(primary.hasAttribute("aria-haspopup")).toBe(false)
+  primary.click()
+  expect(commands).toEqual([...cases.map(item => item.action), "element:p"])
 })
 
 describe("ribbon button dropdown positioning", () => {

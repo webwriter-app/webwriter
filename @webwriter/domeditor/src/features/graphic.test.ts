@@ -1589,6 +1589,20 @@ describe("graphic editing", () => {
     editor.features.graphic.actions.addGraphicShape({type: "addGraphicShape", shape: "line-both-arrows"})
     const connector = graphic.querySelector("polyline")!
     connector.setAttribute("points", "100,100 300,100")
+    connector.style.stroke = "rgb(24, 76, 128)"
+    if(outcome === "commit") {
+      // iPad Safari substitutes the inherited fill because it cannot parse
+      // context-stroke. The preview still needs the connector's paint.
+      graphic.querySelector("marker path")!.style.fill = "rgb(55, 60, 68)"
+      const supports = CSS.supports.bind(CSS)
+      vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {
+        supports(property: string, value?: string) {
+          if(property === "fill" && value === "context-stroke") return false
+          return value === undefined ? supports(property) : supports(property, value)
+        },
+      }))
+      onTestFinished(() => { vi.unstubAllGlobals() })
+    }
     clickShape(connector)
     await mutationsDelivered()
     editor.doc.stopCapturing()
@@ -1600,7 +1614,17 @@ describe("graphic editing", () => {
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     expect(graphic.querySelectorAll("marker")).toHaveLength(1)
     expect(graphic.querySelector("marker")).toHaveAttribute("markerWidth", "6")
-    expect(editor.appendix.querySelector('.◆graphic-preview marker[markerWidth="12"]')).not.toBeNull()
+    const preview = editor.appendix.querySelector(".◆graphic-preview")!
+    expect(preview.querySelector('marker[markerWidth="12"]')).not.toBeNull()
+    expect(preview.querySelector("polyline")!.style.getPropertyValue("marker-end")).toBe("none")
+    const heads = [...preview.querySelectorAll(".◆graphic-preview-arrowhead")]
+    expect(heads).toHaveLength(2)
+    expect(heads.every(head => head.getAttribute("fill") === "rgb(24, 76, 128)")).toBe(true)
+    expect(heads.map(head => head.getAttribute("transform"))).toEqual(expect.arrayContaining([
+      expect.stringContaining("translate(100 100) rotate(180) scale(3.6)"),
+      expect.stringContaining("translate(300 100) rotate(0) scale(7.2)"),
+    ]))
+    expect(graphic.querySelector("marker path")).toHaveAttribute("fill", "context-stroke")
     if(outcome === "cancel") document.dispatchEvent(new KeyboardEvent("keydown", {bubbles: true, key: "Escape"}))
     if(outcome === "replace") connector.replaceWith(connector.cloneNode(true))
     if(outcome === "remote") graphic.querySelector("marker")!.setAttribute("markerWidth", "8")
@@ -1620,6 +1644,36 @@ describe("graphic editing", () => {
       expect(graphic.querySelectorAll("marker")).toHaveLength(2)
     }
     if(outcome === "remote") expect(graphic.querySelector("marker")).toHaveAttribute("markerWidth", "8")
+  })
+
+  it.each([true, false])("resolves overlapping graphics controls by nearest center only on coarse pointers (%s)", async coarse => {
+    editor.features.graphic.actions.insertGraphic({type: "insertGraphic"})
+    const graphic = document.querySelector("svg")!
+    Object.defineProperty(graphic, "getScreenCTM", {value: () => ({a: 1, b: 0, c: 0, d: 1, e: 0, f: 0})})
+    editor.features.graphic.actions.addGraphicShape({type: "addGraphicShape", shape: "line-end-arrow"})
+    const connector = graphic.querySelector("polyline")!
+    connector.setAttribute("points", "100,100 300,100")
+    clickShape(connector)
+    const arrow = editor.appendix.querySelector<HTMLButtonElement>('[data-graphic-handle="arrowhead-end"]')!
+    const endpoint = editor.appendix.querySelector<HTMLButtonElement>('[data-graphic-handle="connector-end"]')!
+    for(const button of [arrow, endpoint]) {
+      vi.spyOn(button, "getBoundingClientRect").mockImplementation(() =>
+        new DOMRect(parseFloat(button.style.left) - 4.5, parseFloat(button.style.top) - 4.5, 9, 9))
+    }
+    vi.stubGlobal("matchMedia", (query: string) => ({matches: coarse && query === "(pointer: coarse)"}))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+
+    // Both enlarged targets cover this point, which is closer to the green
+    // endpoint. Dispatch to the orange button to simulate its higher layer.
+    const pointer = {bubbles: true, composed: true, pointerId: 55, button: 0, pointerType: coarse ? "touch" : "mouse", isPrimary: true}
+    arrow.dispatchEvent(new PointerEvent("pointerdown", {...pointer, clientX: 292, clientY: 94}))
+    document.dispatchEvent(new PointerEvent("pointermove", {...pointer, buttons: 1, clientX: 272, clientY: 74}))
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    document.dispatchEvent(new PointerEvent("pointerup", pointer))
+    expect(connector.getAttribute("points")?.trim()).toBe(coarse ? "100,100 280,80" : "100,100 300,100")
+    const size = Number(graphic.querySelector("marker")?.getAttribute("markerWidth"))
+    if(coarse) expect(size).toBe(6)
+    else expect(size).toBeGreaterThan(6)
   })
 
   it.each([false, true])("selects a connector through its arrowhead and includes both heads in its outline (rotated: %s)", rotated => {
@@ -4735,19 +4789,26 @@ describe("graphic editing", () => {
     expect(feature.getState()).toMatchObject({shape: "connector", parameters: {routing: "curved", fill: "none"}})
     connector.setAttribute("d", "M 200 150 C 300 150 400 350 470 350")
     clickShape(connector)
-    const drag = (handle: string, from: [number, number], to: [number, number], altKey = false) => {
+    const move = (handle: string, from: [number, number], to: [number, number], altKey = false) => {
       const button = editor.appendix.querySelector(`[data-graphic-handle="${handle}"]`)!
       button.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, composed: true, button: 0, clientX: from[0], clientY: from[1]}))
       document.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, buttons: 1, clientX: to[0], clientY: to[1], altKey}))
-      document.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, button: 0}))
     }
-    drag("path-point-1", [300, 150], [320, 180], true)
+    const release = () => document.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, button: 0}))
+    move("path-point-1", [300, 150], [320, 180], true)
+    release()
     expect(connector).toHaveAttribute("d", "M 200 150 C 320 180 400 350 470 350")
-    drag("connector-end", [470, 350], [496, 351])
-    expect(connector).toHaveAttribute("d", "M 200 150 C 320 180 430 350 500 350")
     feature.actions.setGraphicParameter({type: "setGraphicParameter", name: "end-arrow", value: "true"})
     const marker = connector.getAttribute("marker-end")
     expect(marker).toMatch(/^url\(#graphic-arrow-\d+\)$/)
+    move("connector-end", [470, 350], [496, 351])
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    const preview = editor.appendix.querySelector(".◆graphic-preview")!
+    expect(preview.querySelector(".◆graphic-preview-arrowhead")?.getAttribute("transform")).toContain("translate(500 350) rotate(0)")
+    expect(connector).toHaveAttribute("d", "M 200 150 C 320 180 400 350 470 350")
+    release()
+    expect(connector).toHaveAttribute("d", "M 200 150 C 320 180 430 350 500 350")
+    expect(connector).toHaveAttribute("marker-end", marker)
     await mutationsDelivered()
 
     clickShape(target)

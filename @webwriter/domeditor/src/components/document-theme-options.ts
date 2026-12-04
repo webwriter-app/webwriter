@@ -20,9 +20,9 @@ export class DocumentThemeOptions extends LitElement {
     .option { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); align-items: center; gap: .35rem; }
     .option > span { white-space: nowrap; }
     .palette-fields { display: flex; min-width: 0; height: 1.7rem; padding-inline: 2px; border: 1px solid #c5ccd5; border-radius: 4px; overflow: hidden; }
-    .palette-fields input { flex: 1 1 0; width: 0; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+    .palette-fields input { appearance: none; flex: 1 1 0; width: 0; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
     .palette-fields input::-webkit-color-swatch-wrapper { padding: 3px 1px; }
-    .palette-fields input::-webkit-color-swatch { border: 0; }
+    .palette-fields input::-webkit-color-swatch { border: 0; border-radius: 0; }
     .palette-fields input::-moz-color-swatch { border: 0; }
     .option-label { display: flex; align-items: center; justify-content: space-between; min-width: 0; }
     .option-clear { flex: none; border: 0; border-radius: 3px; background: transparent; color: inherit; cursor: pointer; font: inherit; }

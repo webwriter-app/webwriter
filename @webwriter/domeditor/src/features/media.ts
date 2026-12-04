@@ -324,6 +324,7 @@ class MediaPlaceholder {
   private focusWithin = false
   private pickerOpen = false
   private interactionActive = false
+  private readonly anchors = createAnchorPositioner()
 
   get isInteracting() {
     return this.element.isConnected && this.interactionActive
@@ -486,6 +487,7 @@ class MediaPlaceholder {
 
   dispose() {
     this.closePopup()
+    this.anchors.destroy()
     this.target = null
     this.onSource = null
     this.onCapture = null
@@ -562,16 +564,32 @@ class MediaPlaceholder {
     const box = this.mediaBox(target, measured)
     const matrix = box?.matrix
     const rotated = matrix?.is2D && (Math.abs(matrix.b) > 1e-6 || Math.abs(matrix.c) > 1e-6 || matrix.a < 0 || matrix.d < 0)
+    const anchored = isWebsiteType(type) && !rotated && measured.width > 0 && measured.height > 0
+      && CSS.supports("position-anchor", "--ww-media")
     const rotatedBox = rotated ? box : undefined
     const backdropWidth = rotatedBox?.width ?? measured.width
     const backdropHeight = rotatedBox?.height ?? measured.height
-    Object.assign(this.backdrop.style, {
-      left: `${fixedClientX(measured.left + (measured.width - backdropWidth) / 2)}px`,
-      top: `${measured.top + (measured.height - backdropHeight) / 2}px`,
-      width: `${backdropWidth}px`,
-      height: `${backdropHeight}px`,
-      transform: rotated && matrix ? `matrix(${matrix.a}, ${matrix.b}, ${matrix.c}, ${matrix.d}, 0, 0)` : "",
-    })
+    if(anchored) {
+      // The fixed controls and the scrolling website must follow the same
+      // scroll offset, even while Safari is bouncing at a document edge.
+      this.anchors.bind(this.backdrop, target)
+      this.anchors.bind(this.element, target, "left:max(0px,anchor(left)) !important;top:max(0px,anchor(top));right:max(0px,anchor(right));bottom:max(0px,anchor(bottom));position-visibility:anchors-visible;")
+      for(const control of [this.backdrop, this.element]) {
+        for(const property of ["left", "top", "width", "height", "transform"]) control.style.removeProperty(property)
+      }
+      this.anchors.refresh()
+    }
+    else {
+      this.anchors.release(this.backdrop)
+      this.anchors.release(this.element)
+      Object.assign(this.backdrop.style, {
+        left: `${fixedClientX(measured.left + (measured.width - backdropWidth) / 2)}px`,
+        top: `${measured.top + (measured.height - backdropHeight) / 2}px`,
+        width: `${backdropWidth}px`,
+        height: `${backdropHeight}px`,
+        transform: rotated && matrix ? `matrix(${matrix.a}, ${matrix.b}, ${matrix.c}, ${matrix.d}, 0, 0)` : "",
+      })
+    }
     this.backdrop.hidden = measured.width <= 0 || measured.height <= 0
     const rect = rotatedBox ? uprightPickerBounds(measured, rotatedBox) : measured
     let left = Math.max(0, rect.left)
@@ -599,7 +617,7 @@ class MediaPlaceholder {
       content.removeAttribute("style")
     }
     this.root.querySelector(".expand")!.setAttribute("aria-label", `Add ${noun}`)
-    Object.assign(this.element.style, {
+    if(!anchored) Object.assign(this.element.style, {
       left: `${fixedClientX(left)}px`,
       top: `${top}px`,
       width: `${width}px`,
@@ -615,6 +633,8 @@ class MediaPlaceholder {
   hide() {
     this.root.querySelector<MediaSourceInfo>("media-source-info")?.hide?.()
     this.closePopup()
+    this.anchors.release(this.backdrop)
+    this.anchors.release(this.element)
     this.target = null
     this.backdrop.hidden = true
     this.element.removeAttribute("data-open")

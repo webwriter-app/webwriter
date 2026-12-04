@@ -107,7 +107,9 @@ type Interaction = {
   vertex?: number
   adjustmentAngle?: number
   handleOffset?: Point
+  pointerOffset?: Point
   arrowhead?: {endpoint: ConnectorEndpoint, size: number, step: Point}
+  previewArrowheads?: {endpoint: ConnectorEndpoint, path: SVGPathElement}[]
   attachedConnectors: AttachedConnector[]
   portTarget?: PortTarget | null
 }
@@ -2550,7 +2552,12 @@ export class GraphicFeature extends EditorFeature {
       event.stopImmediatePropagation()
       return
     }
-    const draftHandle = event.composedPath().find(target => target instanceof HTMLElement && target.hasAttribute("data-path-node")) as HTMLElement | undefined
+    const path = event.composedPath()
+    const targetButton = path.find(target => target instanceof HTMLButtonElement)
+    const coarse = targetButton && window.matchMedia?.("(pointer: coarse)").matches
+    const draftHandle = targetButton?.hasAttribute("data-path-node")
+      ? coarse ? this.#nearestGraphicButton(this.#path?.controls, "[data-path-node]", event) : targetButton
+      : undefined
     if(this.#path?.drag) { event.preventDefault(); event.stopImmediatePropagation(); return }
     if(this.#path && draftHandle && event.button === 0) {
       event.preventDefault()
@@ -2625,24 +2632,31 @@ export class GraphicFeature extends EditorFeature {
     }
     if(event.button !== 0) return
     if(this.#interaction || this.#connector || this.#marquee || this.#pan) this.#cancelPointer()
-    const port = event.composedPath().find(target => target instanceof HTMLElement && target.hasAttribute("data-graphic-port")) as HTMLElement | undefined
+    const coarseButton = coarse && targetButton && this.#overlay?.contains(targetButton)
+      ? this.#nearestGraphicButton(this.#overlay, "button[data-graphic-handle], button[data-graphic-port]", event)
+      : undefined
+    const button = coarseButton ?? targetButton
+    const port = button?.hasAttribute("data-graphic-port") ? button : undefined
     if(port && this.selectedShape && graphicShapeType(this.selectedShape) !== "line" && graphicShapeType(this.selectedShape) !== "connector") {
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.#startConnector(this.selectedShape, port.dataset.graphicPort as PortDirection, event)
+      this.#startConnector(this.selectedShape, port.dataset.graphicPort as PortDirection, event, port)
       return
     }
-    const handle = event.composedPath().find(target => target instanceof Element && target.hasAttribute("data-graphic-handle")) as Element | undefined
-    if(handle && this.selectedShapes.length) {
+    const handle = coarseButton ?? path.find((target): target is Element => target instanceof Element && target.hasAttribute("data-graphic-handle"))
+    const name = handle?.getAttribute("data-graphic-handle")
+    if(handle && name && this.selectedShapes.length) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.#startInteraction(handle.getAttribute("data-graphic-handle")!, event)
+      const box = coarseButton?.getBoundingClientRect()
+      const offset = box ? {x: event.clientX - box.left - box.width / 2, y: event.clientY - box.top - box.height / 2} : undefined
+      this.#startInteraction(name, event, handle, offset)
       return
     }
 
     const graphic = pointerGraphic
     if(!graphic) {
-      if(event.composedPath().includes(this.editor.appendix)) return
+      if(path.includes(this.editor.appendix)) return
       this.#clearShapeSelection()
       return
     }
@@ -2663,13 +2677,32 @@ export class GraphicFeature extends EditorFeature {
     this.editor.postSelectionPath()
   }
 
-  #startInteraction(handle: string, event: PointerEvent) {
+  #nearestGraphicButton(container: HTMLElement | undefined, selector: string, event: PointerEvent) {
+    if(!container || container.hidden) return
+    // The invisible touch areas can overlap. Use the visible marks' centers
+    // instead of letting the later button in paint order take the whole overlap.
+    let nearest: HTMLButtonElement | undefined
+    let distance = 18
+    for(const button of container.querySelectorAll<HTMLButtonElement>(selector)) {
+      if(button.hidden) continue
+      const {left, top, width, height} = button.getBoundingClientRect()
+      if(!width || !height) continue
+      const current = Math.hypot(event.clientX - left - width / 2, event.clientY - top - height / 2)
+      if(current > distance || current === distance && nearest) continue
+      nearest = button
+      distance = current
+    }
+    return nearest
+  }
+
+  #startInteraction(handle: string, event: PointerEvent, captureTarget = event.composedPath().find(target => target instanceof Element),
+    pointerOffset?: Point) {
     const shapes = this.selectedShapes
     const shape = this.selectedShape ?? shapes[0]
     const graphic = this.#activeGraphic()
     if(!shape || !graphic || !shapes.length) return
-    const point = this.#clientPoint(graphic, event.clientX, event.clientY)
-    const captureTarget = event.composedPath().find(target => target instanceof Element) as Element | undefined
+    const latest = this.#pointerSnapshot(graphic, event, pointerOffset)
+    const point = latest.point
     const kind = handle.startsWith("arrowhead-") ? "arrowhead" : handle.startsWith("adjust-") ? "adjust"
       : handle.startsWith("resize-") ? "resize"
       : handle.startsWith("path-point-") ? "path-point"
@@ -2696,13 +2729,13 @@ export class GraphicFeature extends EditorFeature {
     const head = kind === "arrowhead" ? arrowhead(shape, endpoint) : null
     if(kind === "arrowhead" && !head) return
     const offset = captureTarget && this.#handleOffsets.get(captureTarget)
-    const offsetPoint = offset && this.#clientPoint(graphic, event.clientX - offset.x, event.clientY - offset.y)
+    const offsetPoint = offset && this.#clientPoint(graphic, latest.client.x - offset.x, latest.client.y - offset.y)
     this.#interaction = {
       kind,
       handle,
       start: point,
       startClient: {x: event.clientX, y: event.clientY},
-      latest: this.#pointerSnapshot(graphic, event),
+      latest,
       bounds: multi ? unionBounds(items.map(item => item.visualBounds)) : items[0].bounds,
       points: items[0].points,
       rotation: multi ? 0 : items[0].rotation,
@@ -2713,6 +2746,7 @@ export class GraphicFeature extends EditorFeature {
       candidates: this.#snapCandidates(graphic, new Set(shapes)),
       items,
       attachedConnectors: this.#captureAttachedConnectors(graphic, shapes),
+      pointerOffset,
       ...(offsetPoint ? {handleOffset: {x: point.x - offsetPoint.x, y: point.y - offsetPoint.y}} : {}),
       ...(kind === "path-point" ? {vertex: Number(handle.slice("path-point-".length))} : {}),
       ...(kind === "vertex" ? {vertex: Number.parseInt(handle.slice("vertex-".length))} : {}),
@@ -2725,10 +2759,9 @@ export class GraphicFeature extends EditorFeature {
     this.#capturePointer(captureTarget, event.pointerId)
   }
 
-  #startConnector(shape: SVGGraphicsElement, port: PortDirection, event: PointerEvent) {
+  #startConnector(shape: SVGGraphicsElement, port: PortDirection, event: PointerEvent, captureTarget: Element) {
     const graphic = this.#capturedGraphic()
     if(!graphic || !(["n", "e", "s", "w"] as string[]).includes(port)) return
-    const captureTarget = event.composedPath().find(target => target instanceof Element) as Element | undefined
     const start = shapePorts(shape)[port]
     this.#connector = {
       graphic,
@@ -2852,7 +2885,7 @@ export class GraphicFeature extends EditorFeature {
     if(!interaction || !graphic || event.pointerId !== interaction.pointerId) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    interaction.latest = this.#pointerSnapshot(graphic, event)
+    interaction.latest = this.#pointerSnapshot(graphic, event, interaction.pointerOffset)
     // Keep every angular sample even when preview frames coalesce a fast drag.
     if(interaction.kind === "adjust") {
       const source = interaction.items[0].source, preset = readGraphicPreset(shapeGeometry(source))
@@ -3482,7 +3515,50 @@ export class GraphicFeature extends EditorFeature {
     })
     this.editor.addAppendix(previewRoot)
     interaction.previewRoot = previewRoot
+    const item = interaction.items[0]
+    if(item.preview && (interaction.kind === "arrowhead" || interaction.kind === "connector-start" || interaction.kind === "connector-end")) {
+      const source = shapeGeometry(item.source), geometry = shapeGeometry(item.preview)
+      const stroke = getComputedStyle(source).stroke || source.getAttribute("stroke") || "none"
+      const color = getComputedStyle(source).color
+      interaction.previewArrowheads = arrowheads(item.source).flatMap(({endpoint, marker, type}) => {
+        const definition = marker.querySelector("path")!
+        const fill = getComputedStyle(definition).fill
+        const contextPaint = fill === "context-stroke"
+          || definition.getAttribute("fill") === "context-stroke" && (!fill || !CSS.supports("fill", "context-stroke"))
+        if(!contextPaint) return []
+        // Paint ordinary paths during this drag. Native markers using context
+        // paint can render black fragments in WebKit's filtered shadow SVG.
+        geometry.style.setProperty(`marker-${endpoint}`, "none", "important")
+        const path = document.createElementNS(SVG_NAMESPACE, "path")
+        path.setAttribute("class", "◆graphic-preview-arrowhead")
+        path.setAttribute("d", graphicConnectorEndings[type].path)
+        path.setAttribute("fill", stroke.toLowerCase() === "currentcolor" ? color : stroke)
+        path.setAttribute("stroke", "none")
+        geometry.after(path)
+        return [{endpoint, path}]
+      })
+      this.#positionPreviewArrowheads(interaction, item.preview)
+    }
     setPresentationState(document.body, "graphic-manipulating")
+  }
+
+  #positionPreviewArrowheads(interaction: Interaction, preview: SVGGraphicsElement) {
+    const geometry = shapeGeometry(preview)
+    for(const {endpoint, path} of interaction.previewArrowheads ?? []) {
+      const head = connectorEnding(geometry, endpoint)
+      const position = connectorEndpointDirection(preview, endpoint)
+      if(!head || !position) {
+        path.setAttribute("display", "none")
+        continue
+      }
+      path.removeAttribute("display")
+      const {tip, direction} = position
+      const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI
+      const scale = Math.min(head.size, head.height) * connectorMarkerScale(shapeGeometry(interaction.items[0].source), head.units) / 10
+      const refX = attributeNumber(head.marker, "refX"), refY = attributeNumber(head.marker, "refY")
+      const transform = geometry.getAttribute("transform") ?? ""
+      path.setAttribute("transform", `${transform} translate(${tip.x} ${tip.y}) rotate(${angle}) scale(${scale}) translate(${-refX} ${-refY})`.trim())
+    }
   }
 
   #scheduleInteractionFrame() {
@@ -3500,6 +3576,7 @@ export class GraphicFeature extends EditorFeature {
       interaction.matrix = this.#screenMatrix(graphic)
       if(interaction.previewRoot) this.#positionPreviewRoot(interaction.previewRoot, graphic, interaction.matrix)
       const guides = this.#applyInteractionSet(previews, interaction)
+      if(interaction.previewArrowheads?.length) this.#positionPreviewArrowheads(interaction, previews[0])
       const previewMap = new Map<Element, Element>(interaction.items.flatMap(item => item.preview ? [[item.source, item.preview] as const] : []))
       interaction.attachedConnectors.forEach(item => {
         if(item.preview) previewMap.set(item.source, item.preview)
@@ -4230,10 +4307,11 @@ export class GraphicFeature extends EditorFeature {
     })
   }
 
-  #pointerSnapshot(graphic: SVGSVGElement, event: PointerEvent): PointerSnapshot {
+  #pointerSnapshot(graphic: SVGSVGElement, event: PointerEvent, offset?: Point): PointerSnapshot {
+    const client = {x: event.clientX - (offset?.x ?? 0), y: event.clientY - (offset?.y ?? 0)}
     return {
-      client: {x: event.clientX, y: event.clientY},
-      point: this.#clientPoint(graphic, event.clientX, event.clientY),
+      client,
+      point: this.#clientPoint(graphic, client.x, client.y),
       altKey: event.altKey,
       shiftKey: event.shiftKey,
       metaKey: event.metaKey,

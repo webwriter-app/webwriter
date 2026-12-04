@@ -8,7 +8,7 @@ import {sharedDOMBody} from "../domdoc"
 import editorStyleString from "../editor.css?raw"
 import {$} from "../utility"
 import {hasPresentationState} from "../presentation-state.js"
-import {hasAnchorTarget} from "../anchor-positioning.test-utils"
+import {hasAnchorControl, hasAnchorTarget} from "../anchor-positioning.test-utils"
 import {Schema} from "../schema"
 import {createImageMapPopoverController, imageMapHotspotBounds, platformEmbedURL} from "../media"
 import {previewFrameHTML} from "../frame-document"
@@ -1406,6 +1406,32 @@ describe("media editing", () => {
       if(shield) expect(Number(style.zIndex)).toBeGreaterThan(Number(getComputedStyle(shield).zIndex))
     },
   )
+
+  it("keeps both layers of the website placeholder anchored and releases them on hide", () => {
+    vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {supports: (property: string) => property === "position-anchor"}))
+    document.body.innerHTML = '<iframe title="Website"></iframe><video controls></video>'
+    const website = document.querySelector("iframe")!, video = document.querySelector("video")!
+    const measured = new DOMRect(20, 60, 320, 180)
+    vi.spyOn(website, "getBoundingClientRect").mockReturnValue(measured)
+    vi.spyOn(video, "getBoundingClientRect").mockReturnValue(measured)
+    const {placeholder} = editor.features.media
+
+    placeholder.showFor(website)
+    expect(hasAnchorTarget(website)).toBe(true)
+    for(const layer of [placeholder.element, placeholder.backdrop]) {
+      expect(hasAnchorControl(layer)).toBe(true)
+      expect(layer.style.left).toBe("")
+    }
+    expect(editor.toHTML(true)).not.toContain("anchor-target")
+
+    placeholder.hide()
+    expect(hasAnchorTarget(website)).toBe(false)
+    expect(hasAnchorControl(placeholder.element)).toBe(false)
+    expect(hasAnchorControl(placeholder.backdrop)).toBe(false)
+
+    placeholder.showFor(video)
+    expect(placeholder.element.style.left).toBe("20px")
+  })
 
   it.each(["iframe", "embed", "object"])("shows the website icon only while %s is empty", async tag => {
     document.body.innerHTML = `<${tag}></${tag}>`

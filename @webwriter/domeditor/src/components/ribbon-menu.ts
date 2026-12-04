@@ -23,6 +23,7 @@ export type RibbonMenuButton = string | {
   shortcut?: string
   italic?: boolean
   selected?: boolean
+  checked?: boolean
   action?: string
   dragAction?: string
   dragHTML?: string
@@ -42,6 +43,7 @@ export type RibbonMenuButton = string | {
   submenuGroups?: RibbonMenuGroup[]
   submenuHeader?: TemplateResult
   menuOnly?: boolean
+  keepDrawerOpen?: boolean
   /** Enable hover opening for the rows inside this button's submenu. */
   hoverSubmenus?: boolean
   disabled?: boolean
@@ -771,7 +773,8 @@ export class RibbonMenu extends LitElement {
   private handleClick(button: RibbonMenuButton, preserveSubmenu = false) {
     if(typeof button !== "string" && button.insertionDisabled) return
     const label = this.buttonAction(button)
-    preserveSubmenu ||= label === "pin-snippet" || label.startsWith("remove-user-snippet:")
+    preserveSubmenu ||= typeof button !== "string" && Boolean(button.keepDrawerOpen)
+      || label === "pin-snippet" || label.startsWith("remove-user-snippet:")
     if(!preserveSubmenu) {
       this.closeSubmenus()
     }
@@ -864,7 +867,7 @@ export class RibbonMenu extends LitElement {
       }
       const nested = submenu.querySelector<RibbonMenu>("ribbon-menu")
       if(focusFirst) {
-        if(nested) void nested.updateComplete.then(() => nested.renderRoot.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus())
+        if(nested) void nested.updateComplete.then(() => nested.renderRoot.querySelector<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')?.focus())
         else this.menuItems(submenu)[0]?.focus()
       }
       return nested
@@ -872,7 +875,7 @@ export class RibbonMenu extends LitElement {
   }
 
   private menuItems(menu: HTMLElement) {
-    return Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    return Array.from(menu.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]'))
       .filter(item => item.closest('[role="menu"]') === menu && !item.disabled)
   }
 
@@ -1013,7 +1016,7 @@ export class RibbonMenu extends LitElement {
               const anchorName = `--ribbon-submenu-${groupIndex}-${buttonIndex}`
               return html`
                 <div class="item-container">
-                  <div class=${`item-row${item.selected ? " selected" : ""}${item.iconAction ? " has-icon-action" : ""}${hasPackageRemoval ? " has-package-removal" : ""}`} style=${hasSubmenu ? `anchor-name: ${anchorName}` : ""}
+                  <div class=${`item-row${item.selected || item.checked ? " selected" : ""}${item.iconAction ? " has-icon-action" : ""}${hasPackageRemoval ? " has-package-removal" : ""}`} style=${hasSubmenu ? `anchor-name: ${anchorName}` : ""}
                     @pointerenter=${hoverSubmenu ? (event: PointerEvent) => this.scheduleSubmenuHover(event, this.buttonAction(button), label) : nothing}
                     @pointerleave=${hoverSubmenu ? this.cancelSubmenuHover : nothing}>
                     ${item.iconAction ? html`
@@ -1053,7 +1056,8 @@ export class RibbonMenu extends LitElement {
                       type="button"
                       draggable=${String(Boolean(this.dragTag(button) || this.buttonDragAction(button)) && !item.disabled && !item.insertionDisabled && !item.menuOnly)}
                       aria-disabled=${item.insertionDisabled ? "true" : nothing}
-                      role="menuitem"
+                      role=${item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+                      aria-checked=${item.checked === undefined ? nothing : String(item.checked)}
                       tabindex=${groupIndex === 0 && buttonIndex === 0 ? "0" : "-1"}
                       title=${this.buttonAction(button).startsWith("widget-conversion:") ? t("Convert to {label}", {label: displayLabel}) : item.shortcut ? `${displayLabel} (${item.shortcut})` : displayLabel}
                       data-action=${this.buttonAction(button)}
