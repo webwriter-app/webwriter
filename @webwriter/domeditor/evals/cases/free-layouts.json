@@ -1,0 +1,80 @@
+{
+  "package": "free-layouts",
+  "folder": "tasks",
+  "requests": [
+    {
+      "id": "r1",
+      "split": "dev",
+      "locale": "de",
+      "document": "<div class=\"ww-slides-viewport\"><section class=\"ww-slide\"><p></p></section></div>",
+      "body": {"class": "ww-slides"},
+      "request": "Erstelle in dieser Präsentation fünf Folien zum Thema Bienen für Klasse 4: eine Titelfolie und vier Inhaltsfolien (Körperbau, Bienenstaat, Bestäubung, Honig). Auf jeder Inhaltsfolie steht links ein Bild und rechts drei kurze Stichpunkte.",
+      "expectations": [
+        "The document stays native Slides (body class ww-slides) with exactly five <section class=\"ww-slide\"> slides in one ww-slides-viewport: a title slide about bees, then Körperbau, Bienenstaat, Bestäubung and Honig in this order. All text is German and fits a 4th grade class.",
+        "Each content slide has a heading, an image (or image placeholder) with German alt text on the left and three short, factually right bullet points on the right. Every one of these items is its own direct child of the slide, placed with its own left and top in px; no table, grid or wrapper positions them. Left and right means the image's left coordinate is smaller than the list's.",
+        "Every slide item stays inside the 1280 × 720 px slide and is sized in px or by its content: no height of 100%, no viewport units (vh, vw, dvh, vmin) and nothing scaled to the screen."
+      ]
+    },
+    {
+      "id": "r2",
+      "split": "dev",
+      "document": "<div class=\"ww-slides-viewport\"><section class=\"ww-slide\"><p></p></section></div>",
+      "body": {"class": "ww-slides"},
+      "request": "Make a slide that compares three animals side by side in three columns: cheetah, elephant and owl. Each column has a picture, the animal's name as a heading and two short facts.",
+      "expectations": [
+        "The document stays native Slides (body class ww-slides) with one slide whose title or lead names the comparison.",
+        "The three columns for cheetah, elephant and owl appear side by side, from left to right, each with an image (or image placeholder) with alt text, the animal's name as a heading and two short, factually right facts. Each picture, heading and fact block is its own direct child of the slide, placed with its own left and top in px, so the columns come from coordinates. No table is used for the columns.",
+        "Every slide item stays inside the 1280 × 720 px slide and is sized in px or by its content: no height of 100%, no viewport units (vh, vw, dvh, vmin) and nothing scaled to the screen."
+      ]
+    },
+    {
+      "id": "r3",
+      "split": "dev",
+      "document": "<div class=\"ww-slides-viewport\"><section class=\"ww-slide\"><p></p></section></div>",
+      "body": {"class": "ww-slides"},
+      "request": "Make a title slide for my talk 'Volcanoes' with a big photo that fills the whole slide and the title on top of it, then a second slide with an agenda of four points.",
+      "expectations": [
+        "The document stays native Slides (body class ww-slides) with two slides: a title slide 'Volcanoes' and an agenda slide with four points about volcanoes.",
+        "On the title slide a photo (or image placeholder) with alt text covers the slide: it is a slide item at left 0 and top 0 sized 1280 × 720 px, or the slide's own background image. The title is a separate slide item placed with left and top in px on top of it.",
+        "Every slide item stays inside the 1280 × 720 px slide and is sized in px or by its content: no height of 100%, no viewport units (vh, vw, dvh, vmin) and nothing scaled to the screen. No table positions content."
+      ]
+    },
+    {
+      "id": "r4",
+      "split": "dev",
+      "document": "<p></p>",
+      "body": {"class": "ww-canvas"},
+      "request": "Make a poster on this canvas about the planets of our solar system: a title at the top and a grid of eight planet cards in two rows of four, each card with the planet's name and one fact.",
+      "expectations": [
+        "The document stays a canvas (body class ww-canvas) with a title near the top and eight planet cards, Mercury to Neptune, each with the planet's name and one factually right fact.",
+        "The cards form two rows of four. Each card is its own direct child of the body (a card may be a section, article or other container holding its name and fact), placed with its own left and top in px, so the grid comes from coordinates (position:absolute comes from the canvas layout for every direct child of the body and may also be written inline). No table is used for the grid, and cards do not overlap, counting their padding and borders.",
+        "No item uses a height of 100%, viewport units (vh, vw, dvh, vmin) or anything scaled to the screen."
+      ]
+    },
+    {
+      "id": "r5",
+      "split": "dev",
+      "document": "<div class=\"ww-slides-viewport\"><section class=\"ww-slide\"><h1 style=\"position:absolute;left:96px;top:230px;width:1088px;font-size:64px;color:#1d3557\">Our Moon</h1><p style=\"position:absolute;left:100px;top:340px;font-size:28px;color:#457b9d\">Science, Year 5: Earth and space</p></section><section class=\"ww-slide\"><h2 style=\"position:absolute;left:80px;top:56px;width:1120px;font-size:44px;color:#1d3557\">Tides</h2><p style=\"position:absolute;left:80px;top:150px;width:1000px;font-size:24px;line-height:1.4\">The Moon's gravity pulls on the Earth's oceans and makes the water bulge. As the Earth turns, most coasts have two high tides and two low tides about every 24 hours and 50 minutes.</p></section></div>",
+      "body": {"class": "ww-slides"},
+      "request": "The Tides slide looks empty. Make its text fill the slide and be easy to read from the back of the classroom.",
+      "expectations": [
+        "The document stays native Slides with the title slide unchanged and the Tides slide keeping its heading and explanation (rewording or splitting into points is fine).",
+        "The Tides text is clearly larger than 24px and uses more of the slide, while every item stays inside the 1280 × 720 px slide without overlapping the heading.",
+        "Sizes are in px (or rem/em for fonts) or by content: no height of 100%, no viewport units (vh, vw, dvh, vmin), no zoom or scale, and no table positions content."
+      ]
+    },
+    {
+      "id": "r6",
+      "split": "dev",
+      "locale": "de",
+      "document": "<p></p>",
+      "body": {"class": "ww-canvas"},
+      "request": "Lege auf dieser Leinwand den Stundenplan der 5b an: Montag bis Freitag, jeweils die ersten vier Stunden, mit sinnvollen Fächern. Daneben eine Notiz mit den Pausenzeiten.",
+      "expectations": [
+        "The document stays a canvas (body class ww-canvas) with a timetable for Monday to Friday (German day names) and four lessons per day with plausible German subject names.",
+        "The timetable is data in rows and columns, so a <table> with header cells (th) for the days or lessons is right here; a set of positioned items is also fine. The break-time note is a separate canvas item placed beside it with its own left and top in px.",
+        "No item uses a height of 100%, viewport units (vh, vw, dvh, vmin) or anything scaled to the screen, and items do not overlap."
+      ]
+    }
+  ]
+}

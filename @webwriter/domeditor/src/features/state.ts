@@ -10,7 +10,7 @@ import {aiPage, validateAIChangeOperations, type AIReadDocumentOptions, type AII
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
 import {flattenDocumentSections, isDocumentSectionName} from "../document-sections"
-import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty, generatedLayoutProblem} from "../ai-authoring"
+import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty, freeLayoutProblem, generatedLayoutProblem} from "../ai-authoring"
 import {boardClass, canvasClass, documentLayoutMode, slidesClass} from "../document-layout"
 import {getDocumentRoot, type DocumentLayoutMode} from "../document-template"
 import {aiChangeFindings, aiDocumentReviewFacts} from "../ai-change-checks"
@@ -339,6 +339,17 @@ export class StateFeature extends EditorFeature {
     return fragment
   }
 
+  /** Coordinates and sizes of what a proposal places in the current Canvas or Slides; items it keeps unchanged keep theirs. */
+  private aiFreeLayoutProblem(fragment: DocumentFragment, range: Range) {
+    const mode = documentLayoutMode()
+    if(mode !== "slides" && mode !== "canvas") return
+    const existing = cloneRangeContents(range)
+    this.editor.clearEditingArtifacts(existing)
+    const replaced = Array.from(existing.querySelectorAll("*"))
+    const parent = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
+    return freeLayoutProblem(fragment, mode, parent, item => replaced.some(old => old.isEqualNode(item)))
+  }
+
   private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[], checking = false) {
     validateAIChangeOperations(operations)
     if(JSON.stringify(operations).length > maximumAIHTMLLength) throw new RangeError("The proposed operation batch is too large")
@@ -365,6 +376,8 @@ export class StateFeature extends EditorFeature {
           if([...invalidated].some(node => node.contains(endpoint))) throw new Error("Operations overlap the saved selection")
         }
         const fragment = this.aiFragment(operation.html, range, availableWidgets, undefined, checking)
+        const layoutProblem = this.aiFreeLayoutProblem(fragment, range)
+        if(layoutProblem) throw new Error(layoutProblem)
         this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
         saved.identity.forEach(node => invalidated.add(node))
         const fallback = range.commonAncestorContainer
@@ -475,7 +488,7 @@ export class StateFeature extends EditorFeature {
       const fragment = this.aiFragment(source, range, availableWidgets, proposedBody, checking)
       if(proposedBody) this.assertLayoutChildren(proposedBody, Array.from(fragment.childNodes))
       else this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
-      const layoutProblem = layout && generatedLayoutProblem(fragment, layout)
+      const layoutProblem = layout ? generatedLayoutProblem(fragment, layout) : this.aiFreeLayoutProblem(fragment, range)
       if(layoutProblem) throw new Error(layoutProblem)
       return () => {
         const nodes = Array.from(fragment.childNodes)
