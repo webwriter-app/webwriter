@@ -115,6 +115,8 @@ The capabilities overview, which every turn receives, carries an authoring guide
 
 The rule is to set nothing that authors cannot set themselves. Before a proposal is previewed, the editor sends back class names that no control sets, style properties that the Style drawer does not offer (shorthands count when the drawer offers all their parts), and presentational attributes. Classes and properties the document already uses stay allowed, so existing content is preserved. A button is insertable only as a popup's toggle.
 
+Tables are for data only. A proposed table without header cells, or with a heading, figure, widget, nested table, generic container or several blocks in one cell, is sent back as a layout table; tables the document already has stay allowed. In Canvas and Slides, every item a proposal places, whether in a new layout or an edit, needs its own left and top in px, a size in px or by its content, a place on its slide, and room clear of the other new items, counting a canvas item's padding and border. Text may lie on a picture. Screen units (vh, vw, vmin, vmax) are refused anywhere in their content, because slides are zoomed to fit the screen. Items an edit leaves unchanged keep their coordinates.
+
 ## 7. Suggest what to ask next
 
 `queue_document_change` takes an optional `nextPrompt`: one short request the author might send next. After the author accepts the change, the chat shows it as a chip. The chat also offers prompts that apply to the whole document (design, media, interactivity, structure, language, summary), in an empty chat and from the composer. A chip fills the composer; the author sends it.

@@ -55,9 +55,9 @@ describe("checking AI operations before they are queued", () => {
       const state = editor.features.state.actions
       const slide = aiElementTarget(editor, "section")
       const before = editor.toHTML(true)
-      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "replace_html", target: slide, html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "replace_html", target: slide, html: '<section class="ww-slide"><h2 style="left:64px;top:64px;width:1152px">Eclipses</h2></section>'}]}))
         .toMatchObject({status: "checked", findings: expect.arrayContaining(["Removes the heading “Tides”."])})
-      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "insert_html", target: slide, position: "after", html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: [{type: "insert_html", target: slide, position: "after", html: '<section class="ww-slide"><h2 style="left:64px;top:64px;width:1152px">Eclipses</h2></section>'}]}))
         .toEqual({status: "checked", findings: []})
       expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [
         {type: "remove", target: slide}, {type: "set_text", target: aiElementTarget(editor, "section p"), text: "Gone"},
@@ -65,7 +65,7 @@ describe("checking AI operations before they are queued", () => {
       expect(editor.toHTML(true)).toBe(before)
       expect(editor.isEditingLocked).toBe(false)
       // The checked target IDs still work for the preview that follows.
-      expect(state.previewAIOperations({type: "previewAIOperations", editId: "after-check", summary: "Add a slide", operations: [{type: "insert_html", target: slide, position: "after", html: '<section class="ww-slide"><h2>Eclipses</h2></section>'}]}))
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "after-check", summary: "Add a slide", operations: [{type: "insert_html", target: slide, position: "after", html: '<section class="ww-slide"><h2 style="left:64px;top:64px;width:1152px">Eclipses</h2></section>'}]}))
         .toMatchObject({status: "previewing"})
       expect(document.querySelectorAll(".ww-slides-viewport > section.ww-slide")).toHaveLength(3)
       state.rejectAIEdit({type: "rejectAIEdit", editId: "after-check"})
@@ -2073,6 +2073,21 @@ describe("AI document operations preserve authored layout DOM", () => {
       expect(() => check("slides", '<div class="ww-slides-viewport"><section class="ww-slide"><p style="left:1300px;top:40px">Off slide</p></section></div>')).toThrow(/within the slide/)
       expect(documentLayoutMode()).toBe("document")
     })
+  })
+
+  it("refuses layout tables and screen-sized items in an existing Slides document, but keeps items an edit leaves as they are", async () => {
+    await withAIEditor('<div class="ww-slides-viewport"><section class="ww-slide"><h2 style="left:var(--ww-page-gutter, 1.25rem);top:1.25rem">Moon</h2><p style="left:64px;top:200px;width:600px">Old</p></section></div>', editor => {
+      const state = editor.features.state.actions
+      const check = (operations: AIChangeOperation[]) => state.checkAIOperations({type: "checkAIOperations", operations})
+      const slide = aiElementTarget(editor, "section"), paragraph = aiElementTarget(editor, "section > p")
+      expect(() => check([{type: "insert_html", target: slide, position: "append", html: '<table style="left:64px;top:300px"><tr><td><h3>Cheetah</h3></td><td><h3>Owl</h3></td></tr></table>'}])).toThrow(/arranges content/)
+      expect(() => check([{type: "replace_html", target: paragraph, html: '<p style="left:64px;top:200px;width:600px;height:100vh">New</p>'}])).toThrow(/sized by the screen/)
+      expect(() => check([{type: "replace_html", target: paragraph, html: '<p style="left:5%;top:200px">New</p>'}])).toThrow(/left and top/)
+      // The heading keeps the place the editor measured for it, even where an unchanged item shares it.
+      const heading = document.querySelector("section > h2")!.outerHTML
+      expect(check([{type: "replace_html", target: slide, html: `<section class="ww-slide">${heading}<p style="left:0px;top:0px;width:600px">New</p></section>`}]))
+        .toMatchObject({status: "checked"})
+    }, "ww-slides")
   })
 
   it("flattens grid and flex wrappers and still supports nested moves", async () => {

@@ -70,8 +70,8 @@ export function aiAuthoringGuide() {
     layout: [
       "In Document flow, organize direct content siblings with headings. Generic wrappers (section, div, article, aside, header, footer, main, nav, search and address) are rejected and stripped. This applies to custom grid and flex groupings too. Keep existing full-page content marked role=\"document\" as a direct body child and preserve functional markup such as popovers.",
       "To author a requested native layout for a blank document or an explicit rewrite, queue replace_document with rewrite: true and layout: \"board\", \"canvas\", or \"slides\". Return the body contents only, in the exact structure below. The editor sets the body class and includes the native layout styles in learner preview and export. Read the current layout from read_current_document before editing an existing document.",
-      `Canvas (${canvasClass}): place each item directly in body, using left and top in pixels, a sensible width and room for the item to grow. For example, <h1 style="left:40px;top:40px;width:640px">Topic</h1><p style="left:40px;top:120px;width:480px">Explanation</p>. Start near the top-left at positive coordinates. Spread items out to avoid overlap. The editor owns the ww-canvas-starting-view rectangle.`,
-      `Slides (${slidesClass}): use one <div class="ww-slides-viewport"> under body, with one <section class="${slideClass}"> per slide. Each slide is ${slideWidth} × ${slideHeight} px. For example, <div class="ww-slides-viewport"><section class="${slideClass}"><h2 style="left:64px;top:64px;width:1152px">Topic</h2><p style="left:64px;top:150px;width:700px">Explanation</p></section></div>. Give every slide item its own left and top in pixels and a sensible width. Leave room for wrapping and for slide navigation. Split dense material across slides. The editor builds navigation.`,
+      `Canvas (${canvasClass}): place each item directly in body, using left and top in pixels, a sensible width and room for the item to grow. For example, <h1 style="left:40px;top:40px;width:640px">Topic</h1><p style="left:40px;top:120px;width:480px">Explanation</p>. Start near the top-left at positive coordinates. Spread items out to avoid overlap. Columns, grids and a picture beside text are separate items at different left and top values, never a table. Size items in px or leave their height to the content, never in % or screen units (vh, vw). The editor owns the ww-canvas-starting-view rectangle.`,
+      `Slides (${slidesClass}): use one <div class="ww-slides-viewport"> under body, with one <section class="${slideClass}"> per slide. Each slide is ${slideWidth} × ${slideHeight} px. For example, <div class="ww-slides-viewport"><section class="${slideClass}"><h2 style="left:64px;top:64px;width:1152px">Topic</h2><p style="left:64px;top:150px;width:700px">Explanation</p></section></div>. Give every slide item its own left and top in pixels and a sensible width. Columns, grids and a picture beside text are separate items at different left values, never a table. The slide is zoomed to fit the screen, so size items in px or leave their height to the content, never in % or screen units (vh, vw); a picture that fills a slide is an item at left:0px;top:0px;width:${slideWidth}px;height:${slideHeight}px. Leave room for wrapping and for slide navigation. Split dense material across slides. The editor builds navigation.`,
       `Board (${boardClass}): use <section class="ww-board-column"><h2>Topic</h2><article class="ww-board-card"><p>Explanation</p></article></section>. Repeat the whole section for each column. Every column has exactly one direct h2 followed by cards; paragraphs, widgets and other content go inside cards. Set a new Board's document title with set_document_title. To add a visible Board title or group columns, use a direct-body <section class="ww-board-group"> with its own h2 followed by columns. Use the Board's defaults for spacing and appearance. Move cards by moving the card unchanged.`,
       `In Document, use ${placementClasses} for eligible media, figures and widgets. For a side-by-side pair of short paragraphs, use <p class="ww-float-left">First</p><p>Second</p>. On narrow screens the theme may stack them. Use the same pattern for a float beside ordinary text; placing both elements in floats can make them share one lane. For side-by-side groups in a new Board, use separate native Board columns. Center an individual block with margin-inline:auto and a width or max-width.`,
     ],
@@ -90,29 +90,60 @@ export function aiAuthoringGuide() {
 }
 
 const pixelLength = (value: string) => value === "0" || /^-?(?:\d+|\d*\.\d+)px$/.test(value) ? parseFloat(value) : NaN
+const pictureItems = new Set(["img", "picture", "video", "svg", "figure"])
+const itemSizes = ["width", "height", "min-width", "min-height", "max-width", "max-height"]
+const screenLength = /(?<![\w-])-?(?:\d+|\d*\.\d+)(?:[dsl]?v(?:h|w|i|b)|vmin|vmax)\b/i
 
-/** Check what the authored coordinates prove without measuring disconnected widgets. */
+/** Check what the authored coordinates of a new layout prove without measuring disconnected widgets. */
 export function generatedLayoutProblem(fragment: DocumentFragment, mode: DocumentLayoutMode) {
   if(mode === "board" && !fragment.querySelector("section.ww-board-column > article.ww-board-card")) {
     return "A generated Board needs at least one native Board column with a card."
   }
+  return freeLayoutProblem(fragment, mode)
+}
+
+/**
+ * Check the items a proposal places in Canvas or Slides: each has its own
+ * left and top in px, is sized in px or by its content, stays on its slide
+ * and keeps clear of the other new items except pictures, and nothing is sized by the screen,
+ * since slides are zoomed to fit it. `parent` is where the fragment goes, BODY for a new layout; nothing in
+ * the fragment needs coordinates when it goes inside an item. Items that
+ * `kept` recognizes as unchanged keep the coordinates they have.
+ */
+export function freeLayoutProblem(fragment: DocumentFragment, mode: DocumentLayoutMode, parent?: Element | null, kept?: (item: Element) => boolean) {
   if(mode !== "slides" && mode !== "canvas") return
-  const containers = mode === "canvas" ? [fragment] : Array.from(fragment.children).filter(node => layoutPrimitive(node) === "viewport")
-    .flatMap(viewport => Array.from(viewport.children).filter(node => layoutPrimitive(node) === "slide"))
+  const screenSized = [...fragment.querySelectorAll("[style]")].find(element => screenLength.test(element.getAttribute("style") ?? ""))
+  if(screenSized) {
+    return `<${screenSized.localName}> is sized by the screen (vh, vw, vmin or vmax). ${mode === "slides" ? `A slide is drawn at ${slideWidth} × ${slideHeight} px and zoomed to fit the screen, so size slide items` : "Canvas items keep their size on every screen, so size them"} in px, or leave the height to their content.`
+  }
+  const slidesIn = (nodes: Element[]) => nodes.filter(node => layoutPrimitive(node) === "slide")
+  const top = Array.from(fragment.children)
+  const containers: ParentNode[] = mode === "canvas"
+    ? (!parent || parent === parent.ownerDocument.body ? [fragment] : [])
+    : [...top.filter(node => layoutPrimitive(node) === "viewport").flatMap(viewport => slidesIn(Array.from(viewport.children))), ...slidesIn(top),
+      ...parent && layoutPrimitive(parent) === "slide" ? [fragment] : []]
   for(const container of containers) {
-    const positions: {x: number, y: number, width: number, height: number}[] = []
+    const positions: {x: number, y: number, width: number, height: number, picture: boolean}[] = []
     for(const node of Array.from(container.children)) {
-      if(layoutPrimitive(node)) continue
+      if(layoutPrimitive(node) || kept?.(node)) continue
       const style = (node as HTMLElement | SVGSVGElement).style
+      const relative = itemSizes.find(name => style.getPropertyValue(name).includes("%"))
+      if(relative) return `<${node.localName}> sets its ${relative} in %. ${mode === "slides" ? `Size slide items in px to fit the ${slideWidth} × ${slideHeight} px slide` : "Size canvas items in px"}, or leave the height to their content.`
       const x = pixelLength(style.left), y = pixelLength(style.top)
-      const width = pixelLength(style.width), height = pixelLength(style.height)
+      // Slide items include padding and border in their size; canvas items add them, unless they say otherwise.
+      const contentBox = (style.boxSizing || (mode === "slides" ? "border-box" : "content-box")) === "content-box"
+      const extra = (...names: string[]) => contentBox ? names.reduce((sum, name) => sum + (pixelLength(style.getPropertyValue(name)) || 0), 0) : 0
+      const width = pixelLength(style.width) + extra("padding-left", "padding-right", "border-left-width", "border-right-width")
+      const height = pixelLength(style.height) + extra("padding-top", "padding-bottom", "border-top-width", "border-bottom-width")
       const outside = mode === "slides" && (x >= slideWidth || y >= slideHeight || x + width > slideWidth || y + height > slideHeight)
       if(!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || outside || style.position && style.position !== "absolute") {
         return "Give each Canvas or Slide item its own non-negative left and top in pixels, and keep Slide items within the slide."
       }
-      if(positions.some(item => item.x === x && item.y === y || x < item.x + item.width && x + width > item.x
-        && y < item.y + item.height && y + height > item.y)) return "Canvas or Slide items overlap. Give them distinct positions and enough space for their content."
-      positions.push({x, y, width, height})
+      // Text may lie on a picture, such as a title on a photo that fills the slide.
+      const picture = pictureItems.has(node.localName)
+      if(positions.some(item => !item.picture && !picture && (item.x === x && item.y === y || x < item.x + item.width && x + width > item.x
+        && y < item.y + item.height && y + height > item.y))) return "Canvas or Slide items overlap. Give them distinct positions and enough space for their content."
+      positions.push({x, y, width, height, picture})
     }
   }
 }
@@ -164,29 +195,46 @@ export function declaredStyleProperties(style: string) {
   return names
 }
 
-/** The classes and style properties a document already uses, which an AI may keep using. */
+/** The classes, style properties and tables a document already has, which an AI may keep. */
 export function authoredVocabulary(root: ParentNode) {
   const classes = new Set<string>(), properties = new Set<string>()
   for(const element of root.querySelectorAll("[class], [style]")) {
     element.classList.forEach(name => classes.add(name))
     declaredStyleProperties(element.getAttribute("style") ?? "").forEach(name => properties.add(name))
   }
-  return {classes, properties}
+  return {classes, properties, tables: Array.from(root.querySelectorAll("table"))}
+}
+
+const cellArrangements = "h1, h2, h3, h4, h5, h6, figure, table, section, article, aside, div, header, footer"
+const cellBlocks = new Set(["p", "ul", "ol", "dl", "blockquote", "pre", "details", "hr", "img", "picture", "video", "audio", "iframe", "svg"])
+
+/** Why a table arranges content instead of holding data in rows and columns, if it does. */
+function layoutTableReason(table: Element) {
+  const cells = Array.from(table.querySelectorAll("td, th")).filter(cell => cell.closest("table") === table)
+  if(!cells.some(cell => cell.localName === "th")) return "it has no header cells (th)"
+  for(const cell of cells) {
+    const arranged = cell.querySelector(cellArrangements) ?? Array.from(cell.querySelectorAll("*")).find(element => element.namespaceURI === "http://www.w3.org/1999/xhtml" && element.localName.includes("-") && !element.closest("math, svg"))
+    if(arranged) return `a cell holds <${arranged.localName}>`
+    if(Array.from(cell.children).filter(child => cellBlocks.has(child.localName)).length > 1) return "a cell holds several blocks"
+  }
 }
 
 /**
  * What a proposed fragment sets that authors cannot set with WebWriter's
  * controls: class names, inline style properties and presentational
- * attributes. Anything the document already uses (`vocabulary`) stays allowed,
- * so that existing content is preserved. Widgets' attributes and internals, SVG
+ * attributes, and tables that arrange content instead of holding data.
+ * Anything the document already uses (`vocabulary`) stays allowed, so that
+ * existing content is preserved. Widgets' attributes and internals, SVG
  * and MathML are left to their own rules.
  */
-export function aiAuthoringProblems(fragment: ParentNode, vocabulary: {classes: Set<string>, properties: Set<string>}): string[] {
+export function aiAuthoringProblems(fragment: ParentNode, vocabulary: {classes: Set<string>, properties: Set<string>, tables?: readonly Element[]}): string[] {
   const problems: string[] = []
   for(const element of fragment.querySelectorAll("*")) {
     if(element.namespaceURI !== "http://www.w3.org/1999/xhtml") continue
     if(Array.from(ancestors(element)).some(ancestor => ancestor.localName.includes("-"))) continue
     const tag = element.localName
+    const layoutTable = tag === "table" && !vocabulary.tables?.some(table => table.isEqualNode(element)) && layoutTableReason(element)
+    if(layoutTable) problems.push(`<table>: ${layoutTable}, so it arranges content instead of holding data. Tables are only for data in rows and columns with th header cells. In Slides and Canvas, give each picture, heading and text block its own left and top in px, so columns and grids come from coordinates; in Document, use headings, lists and the float classes.`)
     // A widget's own attributes, such as width or height, are checked against its reference elsewhere.
     const widget = tag.includes("-")
     for(const name of widget ? [] : element.classList) if(!name.startsWith("ww-") && !vocabulary.classes.has(name)) {
