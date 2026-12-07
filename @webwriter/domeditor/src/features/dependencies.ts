@@ -7,6 +7,7 @@ import {isLoadWidgetsMessage, loadWidgetsMessage, type LoadWidgetsMessage} from 
 import {packageCdnUrl, packageInsertionItems, packageTestTimeout, packageWidgetSchemaDefinitions, resolvePackageExport, WebWriterPackageRegistry, type PackageTestCase, type PackageTestResult, type WebWriterPackage} from "../packages"
 import {Schema} from "../schema"
 import {LOCAL_PACKAGE_ROUTE_PREFIX} from "../local-package-worker"
+import type {IImportMap} from "@jspm/import-map"
 import {packageImportMapId, packageImportMapScript, packageModuleEntries, runtimeDocumentBaseURL, type PackageDependencyPlan} from "../package-dependencies"
 import {relayFrameLocalPackageRequest} from "../frame-local-packages"
 import {editorHostOrigin} from "../frame-origins"
@@ -131,6 +132,33 @@ ${styleUrl ? `<link rel="stylesheet" nonce="${nonce}" href="${escapeHTMLAttribut
 
   /** Packages whose widgets are currently loaded. */
   get installedPackages(): readonly WebWriterPackage[] { return this.widgetPackages }
+
+  /** Registers resolved widget packages headlessly without executing third-party package JS. */
+  setHeadlessPackages(packages: WebWriterPackage[], importMap: IImportMap | null = null) {
+    this.widgetLoadSequence++
+    this.pendingAssetCancellations.forEach(cancel => cancel())
+    this.pendingAssetCancellations.clear()
+    this.widgetAssets.forEach(element => element.remove())
+    this.widgetAssets = []
+    this.widgetPackages = [...packages]
+    this.dependencyPlan = {entries: packageModuleEntries(packages), map: importMap}
+    globalThis.DOMEDITOR_PACKAGE_ITEMS = packageInsertionItems(packages, true)
+    const widgetDefinitions = packageWidgetSchemaDefinitions(packages)
+    const previousSchema = this.editor.schema
+    const schema = new Schema()
+    schema.extendWidgets(widgetDefinitions)
+    this.editor.schema = schema
+    this.editor.features.widget.refresh(previousSchema)
+    for(const definition of widgetDefinitions) {
+      if(!definition.tagName.includes("-") || customElements.get(definition.tagName)) continue
+      try {
+        customElements.define(definition.tagName, class extends HTMLElement {})
+      }
+      catch {
+        // Ignore duplicate or invalid tag registrations from package metadata.
+      }
+    }
+  }
 
   /** Resolves pinned widget-package assets and mounts them in the iframe. */
   async loadWidgets(message: LoadWidgetsMessage) {
