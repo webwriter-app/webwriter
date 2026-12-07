@@ -18,5 +18,5 @@
     ]
   },
   "include": ["custom.d.ts", "src/**/*.ts"],
-  "exclude": ["dist", "src/**/*.test.ts", "src/local-package-service-worker.ts"]
+  "exclude": ["dist", "dist-headless", "src/**/*.test.ts", "src/local-package-service-worker.ts", "src/headless/**/*.ts"]
 }

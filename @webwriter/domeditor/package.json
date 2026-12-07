@@ -12,6 +12,8 @@
     "start:private": "node dev-server/server.mjs --private-testing",
     "start:frontend": "vite",
     "build": "npm run check:layout-examples && vite build",
+    "build:headless": "node scripts/build-headless.mjs",
+    "start:headless": "npm run build:headless && node dist-headless/server.mjs",
     "generate:layout-examples": "node scripts/layout-examples.mjs",
     "check:layout-examples": "node scripts/layout-examples.mjs --check",
     "preview": "vite preview --host 127.0.0.1",
@@ -26,7 +28,7 @@
     "test": "vitest watch --reporter=minimal",
     "test:coverage": "vitest run --coverage --maxWorkers=1 --testTimeout=30000 --hookTimeout=30000",
     "vitest": "vitest",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.native-browser.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.headless.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.native-browser.json"
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["custom.d.ts", "src/headless/**/*.ts"],
+  "exclude": ["dist", "dist-headless", "src/**/*.test.ts"]
+}
