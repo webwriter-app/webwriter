@@ -637,6 +637,70 @@ describe("document state operation boundaries", () => {
     })
   })
 
+  it("previews large original attachments and saves accepted media and download bytes", async () => {
+    await withAIEditor("<p>Keep</p>", async editor => {
+      const state = editor.features.state.actions
+      const photo = new File([new Uint8Array(1_000_001)], "Diagram & notes.png", {type: "image/png"})
+      const audio = new File(["recording"], "clip.mp3", {type: "audio/mpeg"})
+      const handout = new File([new Uint8Array([0xff, 0x81, 0x0d, 0x0a])], "handout.html", {type: "text/html"})
+      const attachmentFiles = [{id: "photo", file: photo}, {id: "audio", file: audio}, {id: "handout", file: handout}]
+      const target = state.readAIDocument({type: "readAIDocument", mode: "boundary"}).target
+      const operations: AIChangeOperation[] = [{type: "insert_html", target, position: "append",
+        html: '<picture><img src="attachment:Diagram &amp; notes.png" alt="attachment: is literal here"></picture>'
+          + '<audio controls src=attachment:audio></audio><p><a href=attachment:handout>Handout</a></p>'}]
+      const createURL = vi.spyOn(URL, "createObjectURL")
+      const revokeURL = vi.spyOn(URL, "revokeObjectURL")
+      expect(state.checkAIOperations({type: "checkAIOperations", operations, attachmentFiles}).status).toBe("checked")
+      expect(createURL).not.toHaveBeenCalled()
+      const preview = (editId: string) => state.previewAIOperations({type: "previewAIOperations", editId, summary: "Insert original files.", operations, attachmentFiles})
+
+      expect(preview("discarded").status).toBe("previewing")
+      const rejectedSrc = document.querySelector("img")!.getAttribute("src")!
+      expect(rejectedSrc).toMatch(/^blob:/)
+      expect(state.rejectAIEdit({type: "rejectAIEdit", editId: "discarded"}).status).toBe("rejected")
+      expect(revokeURL).toHaveBeenCalledWith(rejectedSrc)
+      expect(editor.toHTML(true)).toBe("<p>Keep</p>")
+
+      expect(preview("attached").status).toBe("previewing")
+      expect(state.acceptAIEdit({type: "acceptAIEdit", editId: "attached"}).status).toBe("applied")
+      const image = document.querySelector("img")!
+      const download = document.querySelector("a")!
+      expect(image.alt).toBe("attachment: is literal here")
+      expect(download.download).toBe(handout.name)
+      const snapshot = await state.snapshotState({type: "snapshotState"})
+      expect(snapshot.assets).toHaveLength(3)
+      expect(snapshot.assets?.find(asset => asset.url === image.getAttribute("src"))?.blob.size).toBe(photo.size)
+      expect(snapshot.assets?.find(asset => asset.url === document.querySelector("audio")!.getAttribute("src"))?.blob.type).toBe(audio.type)
+      const downloaded = snapshot.assets?.find(asset => asset.url === download.getAttribute("href"))?.blob
+      expect(downloaded?.type).toBe("application/octet-stream")
+      expect(await downloaded?.arrayBuffer()).toEqual(await handout.arrayBuffer())
+      const saved = new DOMParser().parseFromString(await editor.serializeHTML(), "text/html")
+      expect(saved.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/png;base64,/)
+      expect(saved.querySelector("a")?.getAttribute("href")).toBe("data:application/octet-stream;base64,/4ENCg==")
+      expect(state.undoAIEdit({type: "undoAIEdit", editId: "attached"}).status).toBe("undone")
+      expect(editor.toHTML(true)).toBe("<p>Keep</p>")
+    })
+  })
+
+  it("resolves attachment references in targeted attributes and rejects missing or incompatible files", async () => {
+    await withAIEditor('<img alt="Portrait">', editor => {
+      const state = editor.features.state.actions
+      const target = aiElementTarget(editor, "img")
+      const file = new File(["photo"], "Portrait.png", {type: "image/png"})
+      const html = new File(["<p>Text</p>"], "page.html", {type: "text/html"})
+      const attachmentFiles = [{id: "photo", file}, {id: "page", file: html}]
+      const operations = (src: string): AIChangeOperation[] => [{type: "set_attributes", target, attributes: {src}}]
+      const check = (src: string) => state.checkAIOperations({type: "checkAIOperations", operations: operations(src), attachmentFiles})
+      expect(() => check("attachment:missing")).toThrow("No attached file matches")
+      expect(() => check("attachment:page")).toThrow("Offer it as a download")
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "set-src", summary: "Add the photo.",
+        operations: operations("attachment:photo"), attachmentFiles}).status).toBe("previewing")
+      const url = document.querySelector("img")!.getAttribute("src")!
+      expect(state.acceptAIEdit({type: "acceptAIEdit", editId: "set-src"}).status).toBe("applied")
+      expect(editor.mediaSourceBlob(url)).toBe(file)
+    })
+  })
+
   it.each([null, [7]])("rejects malformed widget capabilities: %j", async availableWidgets => {
     await withAIEditor("<p>Keep</p>", editor => {
       const state = editor.features.state.actions

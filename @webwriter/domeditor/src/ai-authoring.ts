@@ -22,11 +22,11 @@ export const aiElementBriefs: Record<string, string> = {
   ol: "<ol> of <li> for steps and sequences. Numbering: list-style-type decimal, decimal-leading-zero, lower-alpha, upper-alpha, lower-roman, upper-roman or none, and the start and reversed attributes. Never type numbers into the items.",
   details: "<details><summary>Label</summary>…</details> for content learners open when they need it: hints, solutions, background.",
   table: "Data in rows and columns: <table> with an optional <caption>, a <thead> row of <th> and a <tbody> of <td>. Never for page layout.",
-  picture: "Image: <picture><img src=\"…\" alt=\"…\"></picture>. Use only an image address from the document, the request or search_media, or an image the author attached in this conversation as src=\"attachment:its-name.png\"; never invent one. Always describe the image in alt.",
+  picture: "Image: <picture><img src=\"…\" alt=\"…\"></picture>. Use only an image address from the document, the request or search_media, or copy an attached image's attachment: reference into src. Always describe the image in alt.",
   svg: "Graphic: inline <svg viewBox=\"…\"> with basic shapes (rect, circle, ellipse, line, polyline, polygon, path, text) and fill/stroke attributes, for a simple drawing. Prefer an available widget that represents the content (chart, map, diagram, timeline).",
-  audio: "<audio controls src=\"…\"> with an address the author supplied or search_media found, or attachment:its-name for an audio file the author attached.",
+  audio: "<audio controls src=\"…\"> with an address the author supplied or search_media found, or the attachment: reference for an audio file the author attached.",
   iframe: "Website: <iframe src=\"https://…\" title=\"…\"> embeds a page, such as a video platform's embed address. Use only addresses the author supplied or that are certain to exist.",
-  video: "<video controls src=\"…\"> with an address the author supplied or search_media found, or attachment:its-name for a video the author attached; <track> for captions.",
+  video: "<video controls src=\"…\"> with an address the author supplied or search_media found, or the attachment: reference for a video the author attached; <track> for captions.",
   math: "Formula: MathML <math> inside text, or <math display=\"block\"> for a formula on its own line, with mi, mn, mo, mrow, mfrac, msqrt, mroot, msup, msub, msubsup, munderover and mtable. Never write formulas as images or as TeX source.",
   blockquote: "A quotation, with cite=\"…\" naming the source address when it is known.",
   figure: "<figure> around an image, graphic, table, formula or code, with a <figcaption> that describes it. Caption numbering (Fig. 1) is a document setting: do not type numbers or \"Figure:\" into captions.",
@@ -46,7 +46,7 @@ export const aiLinkBriefs = {
   link: "<a href=\"https://…\">text</a> to a web page (also mailto: and tel:). Use only addresses the author supplied or that are certain to exist; link meaningful text, never \"click here\".",
   "cross-reference": "<a href=\"#id\">text</a> to an element of this document with a unique id, such as a figure, table or heading. Give the target an id if it has none.",
   citation: "<a href=\"…\" data-reference='{CSL-JSON item}' data-reference-locator=\"page\">(Author, year)</a>: a source cited in the text. href identifies the source: its DOI or web address, or #ref-<key> when it has none; every citation of the same source uses the same href and item. data-reference holds one CSL-JSON item, such as {\"type\":\"article-journal\",\"title\":…,\"author\":[{\"family\":…,\"given\":…}],\"issued\":{\"date-parts\":[[2020]]},\"DOI\":…}; WebWriter builds the reference list from these. Cite only sources you are sure exist.",
-  attachment: "<a href=\"attachment:name.ext\" download=\"name.ext\">text</a>: offers a file the author attached in this conversation. Write attachment: and the file's exact name; the editor puts in the file.",
+  attachment: "<a href=\"attachment:…\" download=\"name.ext\">text</a>: offers any file the author attached in this conversation. Copy the file's attachment: reference into href and use its filename for download.",
   popup: "A term that opens a short explanation in place: <span class=\"ww-popup\"><button type=\"button\" popovertarget=\"popup-term\" style=\"anchor-name: --popup-term\">term</button></span> inside the sentence, and right after the paragraph (or inside the table cell) <div class=\"ww-popup-content\" id=\"popup-term\" role=\"dialog\" popover=\"auto\" style=\"position-anchor: --popup-term\"><p>Explanation</p></div>. Each popup needs its own id. Use it for glossary terms, hints and short definitions.",
 } as const
 

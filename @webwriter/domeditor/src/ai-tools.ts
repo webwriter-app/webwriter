@@ -37,7 +37,7 @@ const operations = {type: "array", minItems: 1, maxItems: 50, items: object({
   type: {type: "string", enum: Object.keys(aiOperationFields), description: "Exact operation name; use only a listed value."},
   target: {...string, description: "Copy a current target ID. For append/prepend to BODY, use boundary mode. For set_document_title, use head mode. Other writes require a complete HTML read or inspection."},
   position,
-  html: {...string, description: "HTML markup for insert_html, replace_html, replace_document, or replace_selection; optional documented light DOM for insert_widget. The field is named html, not content."},
+  html: {...string, description: "HTML markup for insert_html, replace_html, replace_document, or replace_selection; optional documented light DOM for insert_widget. To insert an original attachment, copy its attachment: reference into the media src or a download link's href. The field is named html, not content."},
   text: {...string, description: "Replacement plain text for set_text or a nonblank document title of up to 300 characters for set_document_title."},
   selectionId: {...string, description: "Saved selection ID from read_current_selection; required by replace_selection."},
   destination: {...string, description: "Previously read destination target ID for move."},
@@ -156,6 +156,9 @@ export type AIReadDocumentOptions = {target?: string, mode?: "html" | "outline" 
 export type AIInspectOptions = {selector?: string, text?: string, targets?: string[], properties?: string[], offset?: number, limit?: number}
 
 export type AIInsertPosition = "before" | "after" | "prepend" | "append"
+
+/** An original chat file passed to the editor separately from generated markup. */
+export type AIAttachmentFile = {id: string, file: File}
 export type AIChangeOperation =
   | {type: "insert_html", target: string, position: AIInsertPosition, html: string}
   | {type: "replace_html", target: string, html: string}

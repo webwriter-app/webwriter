@@ -8059,6 +8059,41 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
   }
 })
 
+await check("AI attachment assets render in previews and stay portable after acceptance", async () => {
+  const paragraph = document.createElement("p")
+  paragraph.id = "ai-attachment-anchor"
+  paragraph.textContent = "Attached image"
+  document.body.append(paragraph)
+  const canvas = document.createElement("canvas")
+  canvas.width = 64
+  canvas.height = 48
+  const context = canvas.getContext("2d")!
+  context.fillStyle = "teal"
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  const image = new File([await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!)))], "teal.png", {type: "image/png"})
+  const state = editor.features.state.actions
+  const target = state.inspectAIElements({type: "inspectAIElements", selector: "#ai-attachment-anchor"}).elements[0].target
+  const editId = "native-ai-attachment"
+  try {
+    state.previewAIOperations({type: "previewAIOperations", editId, summary: "Insert the attached image.",
+      operations: [{type: "insert_html", target, position: "after", html: '<picture id="ai-attachment-image"><img src="attachment:photo" alt="Teal rectangle"></picture>'}],
+      attachmentFiles: [{id: "photo", file: image}]})
+    const img = document.querySelector<HTMLImageElement>("#ai-attachment-image img")!
+    await img.decode()
+    assert(img.naturalWidth === 64 && img.getBoundingClientRect().width > 0, "the original image did not render during review")
+    assert(!editor.doc.body.toString().includes("ai-attachment-image"), "the attachment preview leaked into collaboration")
+    state.acceptAIEdit({type: "acceptAIEdit", editId})
+    const saved = new DOMParser().parseFromString(await editor.serializeHTML(), "text/html")
+    assert(saved.querySelector("#ai-attachment-image img")?.getAttribute("src") === await editor.blobDataURL(image), "the export did not embed the original image bytes")
+  }
+  finally {
+    try { state.rejectAIEdit({type: "rejectAIEdit", editId}) }
+    catch { /* The preview has already been settled. */ }
+    document.querySelector("#ai-attachment-image")?.remove()
+    paragraph.remove()
+  }
+})
+
 await check("AI Board columns stay side by side in preview and exported HTML", async () => {
   const editorFrame = document.createElement("iframe")
   editorFrame.style.cssText = "width:1020px;height:370px"

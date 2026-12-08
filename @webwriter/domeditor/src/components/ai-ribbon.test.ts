@@ -576,7 +576,7 @@ describe("AI prompt ribbon", () => {
     expect(ribbon.aiChatOpen).toBe(false)
     host.switchAIChat({currentTarget: {value: "chat-1"}})
     await ribbon.updateComplete
-    expect(host.aiAttachments).toEqual([expect.objectContaining({name: "first.txt", data: "Notes"})])
+    expect(host.aiAttachments).toEqual([expect.objectContaining({name: "first.txt", data: "Notes", file})])
   })
 
   it("queues busy prompts in order, excludes future prompts from context, and preserves an unsent draft", async () => {
@@ -1080,7 +1080,9 @@ describe("AI prompt ribbon", () => {
 
     const input = ribbon.shadowRoot!.querySelector<HTMLInputElement>(".ai-attachment-input")!
     const file = new File(["notes"], "notes.txt", {type: "text/plain"})
-    Object.defineProperty(input, "files", {configurable: true, value: [file]})
+    const archive = new File(["data"], "sample.zip", {type: "application/zip"})
+    expect(input.accept).toBe("")
+    Object.defineProperty(input, "files", {configurable: true, value: [file, archive]})
     input.dispatchEvent(new Event("change", {bubbles: true, composed: true}))
     await vi.waitFor(() => expect(ribbon.shadowRoot!.querySelector(".ai-pending-attachment")).not.toBeNull())
 
@@ -1089,7 +1091,7 @@ describe("AI prompt ribbon", () => {
     expect(listener.mock.calls[0][0]).toEqual(expect.objectContaining({
       detail: expect.objectContaining({
         prompt: "Please review the attached file(s).",
-        attachments: [{name: "notes.txt", mimeType: "text/plain", size: 5}],
+        attachments: [{name: "notes.txt", mimeType: "text/plain", size: 5}, {name: "sample.zip", mimeType: "application/zip", size: 4}],
       }),
     }))
   })
