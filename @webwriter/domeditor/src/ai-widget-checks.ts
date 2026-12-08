@@ -6,17 +6,23 @@
  * the content is right stays the model's and the author's judgement.
  */
 import type {AIWidgetElementReference} from "./ai-widget-reference"
+import type {AIChangeOperation} from "./ai-tools"
+import {getInertDocument} from "./utility"
 
 type SchemaValidator = {validate(value: unknown): {valid: boolean, errors: {instanceLocation: string, error: string}[]}}
 
 const globalAttributes = /^(id|class|style|slot|part|exportparts|title|lang|dir|hidden|tabindex|contenteditable|draggable|role|translate|inert|popover|autofocus|is|nonce|data-.*|aria-.*)$/
-const validators = new WeakMap<object, Promise<SchemaValidator | undefined>>()
+const validators = new WeakMap<object, Promise<SchemaValidator>>()
 
 /** A validator for a package's JSON Schema; loaded only when a proposal has a data block to check. */
 function schemaValidator(schema: object) {
   let validator = validators.get(schema)
   if(!validator) {
-    validator = import("@cfworker/json-schema").then(({Validator}) => new Validator(schema as never, "2020-12", false) as SchemaValidator).catch(() => undefined)
+    validator = import("@cfworker/json-schema").then(({Validator}) => new Validator(schema as never, "2020-12", false) as SchemaValidator)
+      .catch(error => {
+        validators.delete(schema)
+        throw new Error(`The widget data schema could not be checked because its JSON Schema validator is unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      })
     validators.set(schema, validator)
   }
   return validator
@@ -24,6 +30,21 @@ function schemaValidator(schema: object) {
 
 const isDataBlock = (element: Element) => element.localName === "script" && !element.hasAttribute("src")
   && !/^(|module|text\/javascript|application\/javascript)$/i.test((element.getAttribute("type") ?? "").split(";")[0].trim())
+
+/** HTML fragments checked by both editor hosts, including the complete clones
+ * of existing widget hosts changed through set_attributes. */
+export function aiWidgetMarkupFragments(operations: AIChangeOperation[], configuredWidgets: string[] = []): ParentNode[] {
+  const markup = operations.flatMap(operation => [
+    ...("html" in operation && typeof operation.html === "string" ? [operation.html] : []),
+    ...("slides" in operation && Array.isArray(operation.slides) ? operation.slides.filter((html): html is string => typeof html === "string") : []),
+  ])
+  const inert = getInertDocument()
+  return [...markup, ...configuredWidgets].map(html => {
+    const template = inert.createElement("template")
+    template.innerHTML = html
+    return template.content
+  })
+}
 
 /** The block a reference names: by selector among the widget's children, or its data block as WebWriter picks it. */
 function dataBlock(element: Element, selector?: string) {
@@ -100,7 +121,10 @@ export async function aiWidgetMarkupProblems(fragments: ParentNode[], elements: 
         if(error) problems.push(`${where}: the XML is not well-formed (${(error.textContent ?? "").trim().split("\n")[0].slice(0, 160)}).`)
         continue
       }
-      if(!declared.schema || typeof declared.schema !== "object") continue
+      if(declared.schema === undefined) continue
+      if(!declared.schema || typeof declared.schema !== "object") {
+        throw new Error(`${where}: the declared data schema is not an inline JSON Schema and cannot be checked.`)
+      }
       let data: unknown
       const text = block.textContent ?? ""
       try { data = JSON.parse(text) }
@@ -112,7 +136,7 @@ export async function aiWidgetMarkupProblems(fragments: ParentNode[], elements: 
         problems.push(`${where}: the text must be JSON (${message})${context}.`)
         continue
       }
-      const result = (await schemaValidator(declared.schema))?.validate(data)
+      const result = (await schemaValidator(declared.schema)).validate(data)
       // The validator reports every failing keyword along the path; the deepest ones say what to change.
       const errors = (result?.errors ?? []).filter((error, index, all) => !all.some((other, otherIndex) => otherIndex !== index && other.instanceLocation.startsWith(`${error.instanceLocation}/`)))
       problems.push(...errors.slice(0, 6).map(error => `${where} ${error.instanceLocation.replace(/^#/, "") || "(the whole value)"}: ${error.error} (see the block's schema in the reference).`))

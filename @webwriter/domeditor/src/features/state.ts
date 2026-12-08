@@ -7,16 +7,19 @@ import {stripActiveContent} from "../active-content"
 import {isMarkElement} from "../marks"
 import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument, nodeAtPath, pathFromNode} from "../utility"
 import {aiPage, validateAIChangeOperations, type AIAttachmentFile, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
+import {AIValidationDraft, AIValidationError, aiValidationDiagnostic, parseAIFragment} from "../ai-document-validation"
 import {attachmentDownloadBlob} from "../links"
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
 import {flattenDocumentSections, isDocumentSectionName} from "../document-sections"
-import {aiAuthoringGuide, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty, freeLayoutProblem, generatedLayoutProblem} from "../ai-authoring"
-import {boardClass, canvasClass, documentLayoutMode, slidesClass} from "../document-layout"
+import {aiAuthoringGuide, aiAttributeProblems, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty, freeLayoutProblem, generatedLayoutProblem} from "../ai-authoring"
+import {boardClass, canvasClass, documentLayoutMode, layoutPrimitive, slidesClass} from "../document-layout"
 import {getDocumentRoot, type DocumentLayoutMode} from "../document-template"
 import {aiChangeFindings, aiDocumentReviewFacts} from "../ai-change-checks"
 import {documentThemeProperties} from "../document-theme-options"
 import {remapProposedAuthoredIds} from "../authored-identities"
+import {readAIAuthoringReference, type AIAuthoringReferenceOptions} from "../ai-authoring-reference"
+import {slideDeckFragment} from "../slide-authoring"
 
 const nativeLayoutClasses = {board: boardClass, canvas: canvasClass, slides: slidesClass}
 
@@ -121,6 +124,7 @@ export class StateFeature extends EditorFeature {
   private readonly aiEditResults = new Map<string, {scope: "document" | "selection" | "operations", removedUnsafeItems: number}>()
   private reviewToolbar: HTMLElement | null = null
   private aiPreview: DOMChangePreview | null = null
+  private validateAIReview?: () => void
   private readonly aiPreviewAssets = new Map<Blob, string>()
   private htmlEditRange: Range | null = null
   private htmlEditSnapshot: string | null = null
@@ -285,8 +289,28 @@ export class StateFeature extends EditorFeature {
     }
   }
 
+  /** Complete configured widget hosts for package-level preflight. Resolve each
+   * ID in the live target map and coalesce different IDs that name one host. */
+  private readAIWidgetAttributeEdits(operations: AIChangeOperation[]) {
+    const configured = new Map<Element, Element>()
+    for(const operation of operations) {
+      if(operation.type !== "set_attributes") continue
+      const target = this.resolveAITarget(operation.target, true, false, undefined, true)
+      if(!(target instanceof Element) || !this.editor.features.widget.isWidget(target)) continue
+      let copy = configured.get(target)
+      if(!copy) {
+        copy = cloneInert(target, true)
+        configured.set(target, copy)
+      }
+      for(const [name, value] of Object.entries(operation.attributes)) {
+        this.editor.features.manipulation.setAuthoredElementAttribute(copy, name, value)
+      }
+    }
+    return {widgets: [...configured.values()].map(widget => widget.outerHTML)}
+  }
+
   private aiInsertionRange(target: Node, position: AIInsertPosition) {
-    const range = document.createRange()
+    const range = target.ownerDocument!.createRange()
     if(position === "before" || position === "after") {
       if(target === document.body) throw new Error("Cannot insert outside the document body")
       range.selectNode(target)
@@ -308,31 +332,24 @@ export class StateFeature extends EditorFeature {
     }
   }
 
-  private assertLayoutReplacement(range: Range, nodes: readonly Node[], moved?: Node) {
+  private assertLayoutReplacement(range: Range, nodes: readonly Node[]) {
     const parent = range.startContainer
     if(parent === range.endContainer && parent instanceof Element) {
       const children = Array.from(parent.childNodes)
       this.assertLayoutChildren(parent, [
-        ...children.slice(0, range.startOffset).filter(child => child !== moved),
+        ...children.slice(0, range.startOffset),
         ...nodes,
-        ...children.slice(range.endOffset).filter(child => child !== moved),
+        ...children.slice(range.endOffset),
       ])
     }
     else if(!this.editor.features.board.allowsSelection(range) || !this.editor.features.slides.allowsSelection(range)) {
       throw new Error("Select content within one layout item before replacing it.")
     }
-    if(moved?.parentElement && moved.parentElement !== parent) {
-      this.assertLayoutChildren(moved.parentElement, Array.from(moved.parentElement.childNodes).filter(child => child !== moved))
-    }
   }
 
-  private aiFragment(html: string, range: Range, availableWidgets: string[],
-    context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement!, checking = false) {
-    const inert = getInertDocument(context)
-    const parsingContext = cloneInert(context)
-    parsingContext.innerHTML = checkedAIHTML(html)
-    const fragment = inert.createDocumentFragment()
-    fragment.append(...Array.from(parsingContext.childNodes))
+  private aiFragment(html: string | DocumentFragment, range: Range, availableWidgets: string[],
+    context = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement!, checking = false, preserved = new WeakSet<Element>(), vocabulary = authoredVocabulary(document.body)) {
+    const fragment = typeof html === "string" ? parseAIFragment(checkedAIHTML(html), context) : html
     const existing = cloneRangeContents(range)
     this.editor.clearEditingArtifacts(existing)
     const retainedElements = Array.from(existing.querySelectorAll("*"))
@@ -348,12 +365,16 @@ export class StateFeature extends EditorFeature {
     const phrasingHost = context.closest("p, h1, h2, h3, h4, h5, h6, pre, dt")
     const block = phrasingHost && fragment.querySelector("p, div, section, article, aside, header, footer, nav, main, ul, ol, table, figure, blockquote, details, pre, hr, h1, h2, h3, h4, h5, h6")
     if(phrasingHost && block) throw new Error(`<${block.localName}> cannot go inside <${phrasingHost.localName}>, which holds only text and inline elements. To turn the content into a list, heading or other block, replace the whole <${phrasingHost.localName}> with replace_html`)
-    // Inside <math> everything is MathML, also where a parser left it in the HTML namespace.
-    const visit = (root: ParentNode, widgetContract = false, mathContent = false) => {
+    const visit = (root: ParentNode, widgetContract = false) => {
       for(const element of Array.from(root.children)) {
         const existingIndex = retainedElements.findIndex(authored => authored.isEqualNode(element))
-        if(existingIndex >= 0) retainedElements.splice(existingIndex, 1)
-        else if(element.namespaceURI === "http://www.w3.org/1999/xhtml" && !mathContent) {
+        if(existingIndex >= 0) { preserved.add(element); retainedElements.splice(existingIndex, 1) }
+        else if(element.namespaceURI === "http://www.w3.org/1999/xhtml") {
+          const role = layoutPrimitive(element)
+          if(role === "slideNavigation" || role === "slideDirections") {
+            const message = "The editor builds Slides navigation. Supply only the authored slide items."
+            throw new AIValidationError({code: "invalid_layout", operationIndex: null, element: element.localName, message, suggestion: message})
+          }
           if(element.hasAttribute("is")) throw new Error("Customized built-in elements are not available for AI insertion")
           if(element.localName.includes("-")) {
             if(!availableWidgets.includes(element.localName) || !customElements.get(element.localName)) throw new Error(`Widget ${element.localName} is unavailable or undocumented in this turn; read its package with read_widget_reference first (list_widgets finds the package), or use native HTML`)
@@ -363,11 +384,11 @@ export class StateFeature extends EditorFeature {
         }
         const publicContent = widgetContract || availableWidgets.includes(element.localName)
         if(element.localName === "template") visit((element as HTMLTemplateElement).content, publicContent)
-        else visit(element, publicContent, mathContent || element.localName === "math")
+        else visit(element, publicContent)
       }
     }
     visit(fragment)
-    const problems = aiAuthoringProblems(fragment, authoredVocabulary(document.body))
+    const problems = aiAuthoringProblems(fragment, vocabulary)
     if(problems.length) throw authoringError(problems)
     return fragment
   }
@@ -431,7 +452,11 @@ export class StateFeature extends EditorFeature {
       targets.add(node)
       return node
     }
-    const prepared = operations.map(operation => {
+    const draft = new AIValidationDraft(this.editor.schema)
+    const preserved = new WeakSet<Element>()
+    let vocabulary: ReturnType<typeof authoredVocabulary> | undefined
+    const authoringVocabulary = () => vocabulary ??= authoredVocabulary(document.body)
+    const prepare = (operation: AIChangeOperation) => {
       if(!operation || typeof operation !== "object") throw new TypeError("Invalid document operation")
       if(operation.type === "replace_selection") {
         const saved = this.aiRanges.get(operation.selectionId)
@@ -442,19 +467,21 @@ export class StateFeature extends EditorFeature {
           if(atomicEditingContainer(endpoint, this.editor.schema)) throw new Error("Select the whole atomic element before replacing it")
           if([...invalidated].some(node => node.contains(endpoint))) throw new Error("Operations overlap the saved selection")
         }
-        const fragment = this.aiFragment(operation.html, range, availableWidgets, undefined, checking)
+        const fragment = this.aiFragment(operation.html, range, availableWidgets, undefined, checking, preserved, authoringVocabulary())
         const applySources = prepareSources(fragment)
         const layoutProblem = this.aiFreeLayoutProblem(fragment, range)
-        if(layoutProblem) throw new Error(layoutProblem)
-        this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
+        if(layoutProblem) throw new AIValidationError({code: "invalid_layout", operationIndex: draft.index, element: null, message: layoutProblem, suggestion: layoutProblem})
+        if(range.startContainer !== range.endContainer && (!this.editor.features.board.allowsSelection(range) || !this.editor.features.slides.allowsSelection(range))) {
+          throw new Error("Select content within one layout item before replacing it.")
+        }
         saved.identity.forEach(node => invalidated.add(node))
         const fallback = range.commonAncestorContainer
         targets.add(fallback)
+        draft.replaceRange(range, fragment, preserved)
         return () => {
           if(!range.startContainer.isConnected || !range.endContainer.isConnected
             || [...saved.identity].some(node => !node.isConnected) || this.serializeHTMLRange(range) !== saved.html) throw new Error("An earlier operation changed the saved selection; combine the overlapping changes")
           const nodes = Array.from(fragment.childNodes)
-          this.assertLayoutReplacement(range, nodes)
           applySources()
           range.deleteContents()
           remapProposedAuthoredIds(fragment, document, this.editor.features.widget.isWidget)
@@ -473,13 +500,12 @@ export class StateFeature extends EditorFeature {
       if(operation.type === "set_text") {
         if(typeof operation.text !== "string" || operation.text.length > maximumAIHTMLLength) throw new TypeError("Provide bounded replacement text")
         if(target === document.body || target instanceof Element && (target.children.length || atomicEditingContainer(target, this.editor.schema))) throw new Error("set_text needs a text node or a text-only native element")
-        const checkText = () => {
-          const text = document.createTextNode(operation.text)
-          if(target instanceof Element) this.assertLayoutChildren(target, [text])
-          else if(target.parentElement) this.assertLayoutChildren(target.parentElement, Array.from(target.parentElement.childNodes, child => child === target ? text : child))
-        }
-        checkText()
-        return () => { checkText(); target.textContent = operation.text }
+        draft.edit([target instanceof Element ? target : target.parentElement!], () => {
+          const copy = draft.copy(target)
+          copy.textContent = operation.text
+          draft.touch(copy)
+        })
+        return () => { target.textContent = operation.text }
       }
       if(operation.type === "set_attributes") {
         if(!(target instanceof Element) || !operation.attributes || typeof operation.attributes !== "object" || Array.isArray(operation.attributes)) throw new TypeError("Provide an element and authored attributes")
@@ -492,6 +518,15 @@ export class StateFeature extends EditorFeature {
           const asset = referencedAttachment(target, name, value, files)
           if(asset) attachments.set(name, asset)
         }
+        const problems = aiAttributeProblems(clone, authoringVocabulary(), Object.keys(operation.attributes).map(name => name.toLowerCase()))
+        if(problems.length) throw authoringError(problems)
+        draft.edit([target === document.body ? target : target.parentElement!], () => {
+          const copy = draft.copy(target)
+          for(const [name, value] of Object.entries(operation.attributes)) this.editor.features.manipulation.setAuthoredElementAttribute(copy, name, value)
+          draft.touch(copy)
+          if(target !== document.body && (this.editor.schema.isContentValid(target.parentElement!)
+            || Object.keys(operation.attributes).some(name => name in (this.editor.schema.get(target).requiredAttributes ?? {})))) draft.touch(copy.parentElement)
+        })
         return () => {
           for(const [name, value] of Object.entries(operation.attributes)) {
             const asset = attachments.get(name)
@@ -506,7 +541,7 @@ export class StateFeature extends EditorFeature {
         if(!(target instanceof Element)) throw new TypeError("Styles need an element target")
         const styles = target === document.body ? aiBodyStyles(operation.styles) : operation.styles
         const entries = this.editor.features.manipulation.validateElementStyles(styles)
-        const used = authoredVocabulary(document.body).properties
+        const used = authoringVocabulary().properties
         const unsettable = entries.filter(entry => entry.value !== null && !authorSettableStyleProperty(entry.name) && !used.has(entry.name))
         if(unsettable.length) throw authoringError(unsettable.map(entry => `style "${entry.name}": the Style drawer does not offer this property; use one it offers (read_editor_capabilities topic styles) or leave it out.`))
         const fragment = getInertDocument().createDocumentFragment()
@@ -514,6 +549,17 @@ export class StateFeature extends EditorFeature {
         for(const {name, value, priority} of entries) if(value !== null) probe.style.setProperty(name, value, priority)
         fragment.append(probe)
         if(stripActiveContent(fragment)) throw new Error("Unsupported active CSS in proposal")
+        if(target !== document.body && (documentLayoutMode() === "slides" || documentLayoutMode() === "canvas")) {
+          draft.edit([target.parentElement!], () => {
+            const copy = draft.copy(target) as HTMLElement
+            for(const {name, value, priority} of entries) {
+              if(value === null) copy.style.removeProperty(name)
+              else copy.style.setProperty(name, value, priority)
+            }
+            draft.touch(copy)
+            draft.touch(copy.parentElement)
+          })
+        }
         return () => {
           if(!document.body.contains(target)) throw new Error("The style target is unavailable")
           this.editor.features.manipulation.setElementStyles(target, styles)
@@ -521,30 +567,38 @@ export class StateFeature extends EditorFeature {
       }
       if(operation.type === "remove") {
         if(target === document.body) throw new Error("Cannot remove the document body")
-        const checkRemoval = () => {
-          if(target.parentElement) this.assertLayoutChildren(target.parentElement, Array.from(target.parentElement.childNodes).filter(child => child !== target))
-        }
-        checkRemoval()
+        draft.edit([target.parentElement!], () => {
+          const copy = draft.copy(target)
+          draft.touch(copy.parentElement)
+          copy.parentNode!.removeChild(copy)
+        })
         invalidated.add(target)
         targets.add(target.parentNode!)
-        return () => { checkRemoval(); target.parentNode!.removeChild(target) }
+        return () => target.parentNode!.removeChild(target)
       }
       if(operation.type === "move") {
         if(target === document.body) throw new Error("Cannot move the document body")
         const destination = resolve(operation.destination)
         if(target === destination || target.contains(destination)) throw new Error("Cannot move a node into itself")
-        this.assertLayoutReplacement(this.aiInsertionRange(destination, operation.position), [target], target)
+        const destinationRange = this.aiInsertionRange(destination, operation.position)
+        draft.edit([target.parentElement!, destinationRange.startContainer as Element], () => {
+          const copy = draft.copy(target)
+          draft.touch(copy.parentElement)
+          const insertion = this.aiInsertionRange(draft.copy(destination), operation.position)
+          draft.touch(insertion.startContainer)
+          insertion.insertNode(copy)
+          draft.touch(copy)
+        })
         invalidated.add(target)
         return () => {
           const current = this.aiInsertionRange(destination, operation.position)
-          this.assertLayoutReplacement(current, [target], target)
           current.insertNode(target)
         }
       }
       if(operation.type === "insert_widget") throw new Error("Resolve the widget package before previewing")
       if(!["insert_html", "replace_html", "replace_document"].includes(operation.type)) throw new TypeError("Unsupported document operation")
       let range: Range
-      let source: string
+      let source: string | DocumentFragment
       if(operation.type === "insert_html") {
         range = this.aiInsertionRange(target, operation.position)
         source = operation.html
@@ -556,7 +610,8 @@ export class StateFeature extends EditorFeature {
         if(target === document.body) range.selectNodeContents(target)
         else range.selectNode(target)
         invalidated.add(target)
-        source = operation.html
+        source = operation.type === "replace_document" && "slides" in operation && operation.slides
+          ? slideDeckFragment(operation.slides) : operation.html
       }
       const layout = operation.type === "replace_document" ? operation.layout : undefined
       const previousLayout = documentLayoutMode()
@@ -564,12 +619,22 @@ export class StateFeature extends EditorFeature {
       if(changingLayout && getDocumentRoot() !== document.body) throw new Error("A custom document template owns this document's layout")
       const proposedBody = changingLayout ? document.implementation.createHTMLDocument("").body : undefined
       if(proposedBody) applyAILayout(proposedBody, layout!)
-      const fragment = this.aiFragment(source, range, availableWidgets, proposedBody, checking)
+      const fragment = this.aiFragment(source, range, availableWidgets, proposedBody, checking, preserved, authoringVocabulary())
       const applySources = prepareSources(fragment)
-      if(proposedBody) this.assertLayoutChildren(proposedBody, Array.from(fragment.childNodes))
-      else this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
       const layoutProblem = layout ? generatedLayoutProblem(fragment, layout) : this.aiFreeLayoutProblem(fragment, range)
-      if(layoutProblem) throw new Error(layoutProblem)
+      if(layoutProblem) throw new AIValidationError({code: "invalid_layout", operationIndex: draft.index, element: null, message: layoutProblem, suggestion: layoutProblem})
+      draft.edit([range.startContainer as Element], () => {
+        const copy = draft.copy(target)
+        const dest = operation.type === "insert_html" ? this.aiInsertionRange(copy, operation.position) : draft.document.createRange()
+        if(operation.type === "replace_document") {
+          if(layout) applyAILayout(draft.document.body, layout)
+          dest.selectNodeContents(copy)
+        }
+        else if(operation.type === "replace_html") dest.selectNode(copy)
+        draft.touch(dest.startContainer)
+        dest.deleteContents()
+        dest.insertNode(draft.inserted(fragment, preserved))
+      })
       return () => {
         const nodes = Array.from(fragment.childNodes)
         const current = operation.type === "insert_html"
@@ -580,7 +645,6 @@ export class StateFeature extends EditorFeature {
           if(documentLayoutMode() !== previousLayout || getDocumentRoot() !== document.body) throw new Error("The document layout changed; read the current document again")
           applyAILayout(document.body, layout!)
         }
-        else this.assertLayoutReplacement(current, nodes)
         applySources()
         current.deleteContents()
         remapProposedAuthoredIds(fragment, document, this.editor.features.widget.isWidget)
@@ -588,10 +652,20 @@ export class StateFeature extends EditorFeature {
         if(operation.type === "replace_document" && documentLayoutMode() === "slides") this.editor.features.slides.ensureContent()
         nodes.forEach(node => targets.add(node))
       }
+    }
+    const prepared = operations.map((operation, index) => {
+      draft.index = index
+      try { return prepare(operation) }
+      catch(error) {
+        const node = "target" in operation && this.aiTargets.get(operation.target)?.node
+        throw new AIValidationError(aiValidationDiagnostic(error, index, node instanceof Element ? node.localName : null))
+      }
     })
+    const validate = draft.run(availableWidgets)
     return () => {
       prepared.forEach(apply => apply())
-      return {scope: "operations" as const, removedUnsafeItems: 0, nodes: [...targets].filter(node => document.body.contains(node))}
+      validate?.()
+      return {scope: "operations" as const, removedUnsafeItems: 0, validate, nodes: [...targets].filter(node => document.body.contains(node))}
     }
   }
 
@@ -780,7 +854,11 @@ export class StateFeature extends EditorFeature {
     incoming.append(...Array.from(parsed.body.childNodes, node => inert.importNode(node, true)))
     const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(incoming, false, true, document.body)
     const nodes = Array.from(fragment.childNodes)
-    this.assertLayoutChildren(document.body, nodes)
+    const replacement = document.createRange()
+    replacement.selectNodeContents(document.body)
+    const draft = new AIValidationDraft(this.editor.schema)
+    draft.replaceRange(replacement, fragment, new WeakSet())
+    const validate = draft.run()
     document.body.replaceChildren(...nodes)
     const selection = document.getSelection()
     selection?.removeAllRanges()
@@ -788,7 +866,7 @@ export class StateFeature extends EditorFeature {
     range.selectNodeContents(document.body)
     range.collapse(false)
     selection?.addRange(range)
-    return {scope: "document" as const, removedUnsafeItems, nodes}
+    return {scope: "document" as const, removedUnsafeItems, nodes, validate}
   }
 
   private replaceSelection(html: string) {
@@ -803,6 +881,9 @@ export class StateFeature extends EditorFeature {
     const {fragment, removedUnsafeItems} = this.editor.prepareHTMLFragment(template.content, false, true, fallbackTarget)
     const nodes = Array.from(fragment.childNodes)
     this.assertLayoutReplacement(range, nodes)
+    const draft = new AIValidationDraft(this.editor.schema)
+    draft.replaceRange(range, fragment, new WeakSet())
+    const validate = draft.run()
     const last = fragment.lastChild
     range.deleteContents()
     range.insertNode(fragment)
@@ -812,7 +893,7 @@ export class StateFeature extends EditorFeature {
     else caret.setStart(range.startContainer, Math.min(range.startOffset, range.startContainer.childNodes.length))
     caret.collapse(true)
     selection.addRange(caret)
-    return {scope: "selection" as const, removedUnsafeItems, nodes, fallbackTarget}
+    return {scope: "selection" as const, removedUnsafeItems, validate, nodes, fallbackTarget}
   }
 
   private markAIEdit(editId: string, nodes: Node[], fallbackTarget?: Element | null) {
@@ -905,6 +986,7 @@ export class StateFeature extends EditorFeature {
   }
 
   private finishAIPreviewAssets(accepted = false) {
+    this.validateAIReview = undefined
     for(const [blob, url] of this.aiPreviewAssets) {
       if(accepted) this.editor.retainMediaURL(url, blob)
       else URL.revokeObjectURL(url)
@@ -912,7 +994,7 @@ export class StateFeature extends EditorFeature {
     this.aiPreviewAssets.clear()
   }
 
-  private previewAIChange(editId: string, summary: string, apply: () => {scope: "document" | "selection" | "operations", removedUnsafeItems: number, nodes: Node[]}) {
+  private previewAIChange(editId: string, summary: string, apply: () => {scope: "document" | "selection" | "operations", removedUnsafeItems: number, nodes: Node[], validate?: () => void}) {
     if(this.activeAIEditId) throw new Error("Another AI document change is already awaiting review")
     if(this.editor.isEditingLocked) throw new Error("The editor is currently locked")
     // The title and document-wide styles live outside the body's contents.
@@ -924,6 +1006,7 @@ export class StateFeature extends EditorFeature {
       if(documentState() === before) throw new Error("The proposal does not change the document")
       this.markAIEdit(editId, replacement.nodes, document.body)
       this.aiPreview = preview
+      this.validateAIReview = replacement.validate
       this.aiEditResults.set(editId, {scope: replacement.scope, removedUnsafeItems: replacement.removedUnsafeItems})
       this.lockForAIReview(editId, summary)
       this.gotoAIEdit(editId)
@@ -962,15 +1045,24 @@ export class StateFeature extends EditorFeature {
     return {status: "located"}
   }
   actions = {
-    previewAIOperations: ({editId, summary, operations, availableWidgets = [], rejectGenericSections = false, attachmentFiles}: {
-      type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[], rejectGenericSections?: boolean, attachmentFiles?: AIAttachmentFile[]
+    previewAIOperations: ({editId, summary, operations, availableWidgets = [], rejectGenericSections = false, attachmentFiles, diagnostics}: {
+      type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[], rejectGenericSections?: boolean, attachmentFiles?: AIAttachmentFile[], diagnostics?: boolean
     }) => {
-      const apply = this.prepareAIOperations(operations, availableWidgets, rejectGenericSections, attachmentFiles)
+      let apply
+      try { apply = this.prepareAIOperations(operations, availableWidgets, rejectGenericSections, attachmentFiles) }
+      catch(error) {
+        if(diagnostics) return {status: "invalid", diagnostics: [aiValidationDiagnostic(error)]}
+        throw error
+      }
       return this.previewAIChange(editId, summary, apply)
     },
     /** Validates operations as a preview would, without applying them, and reports what they change besides adding content. */
-    checkAIOperations: ({operations, availableWidgets = [], selectionIds = [], attachmentFiles}: {type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[], attachmentFiles?: AIAttachmentFile[]}) => {
-      this.prepareAIOperations(operations, availableWidgets, true, attachmentFiles)
+    checkAIOperations: ({operations, availableWidgets = [], selectionIds = [], attachmentFiles, diagnostics}: {type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[], attachmentFiles?: AIAttachmentFile[], diagnostics?: boolean}) => {
+      try { this.prepareAIOperations(operations, availableWidgets, true, attachmentFiles) }
+      catch(error) {
+        if(diagnostics) return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
+        throw error
+      }
       // The latest selected text read in this turn, if it is still in place, is what the request is about.
       const selection = (Array.isArray(selectionIds) ? selectionIds : []).map(id => this.aiRanges.get(id)?.range)
         .filter((range): range is Range => Boolean(range && !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected)).at(-1)
@@ -991,7 +1083,9 @@ export class StateFeature extends EditorFeature {
       this.aiPreview ? undefined : this.editor.serializeRecoveryHTML(),
     readAIDocument: (options: {type: "readAIDocument"} & AIReadDocumentOptions) => this.readAIDocument(options),
     inspectAIElements: (options: {type: "inspectAIElements"} & AIInspectOptions) => this.inspectAIElements(options),
-    readAIEditorCapabilities: ({topic = "overview"}: {type: "readAIEditorCapabilities", topic?: string}) => {
+    readAIWidgetAttributeEdits: ({operations}: {type: "readAIWidgetAttributeEdits", operations: AIChangeOperation[]}) => this.readAIWidgetAttributeEdits(operations),
+    readAIEditorCapabilities: ({topic = "overview", ...options}: {type: "readAIEditorCapabilities", topic?: string} & AIAuthoringReferenceOptions) => {
+      if(topic === "schema") return readAIAuthoringReference(options)
       if(topic === "context") return {
         layout: documentLayoutMode(), topLevelElements: document.body.childElementCount,
         ...this.aiSelectionOverview(),
@@ -1000,7 +1094,8 @@ export class StateFeature extends EditorFeature {
       return {
         documentModel: "The live authored DOM is authoritative. Preserve unfamiliar valid content and custom elements.",
         ...(topic === "overview" ? {
-          topics: ["elements", "styles"],
+          topics: ["schema", "elements", "styles"],
+          preflightTool: "check_document_change",
           proposalTool: "queue_document_change",
           restrictions: ["Read complete current targets before editing", "Widget internals are atomic; read the package with read_widget_reference before configuring hosts", "Use set_document_title to edit title metadata", "Do not add unsupported active content"],
           authoring: aiAuthoringGuide(),
@@ -1090,7 +1185,7 @@ export class StateFeature extends EditorFeature {
       this.aiPreview = null
       let accepted = false
       try {
-        accepted = preview.accept(editId)
+        accepted = preview.accept(editId, this.validateAIReview)
         if(accepted && marker) {
           const targets = targetPaths.flatMap(path => {
             const target = this.elementAtPath(path)

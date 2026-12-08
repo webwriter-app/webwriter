@@ -378,6 +378,16 @@ export class Schema {
     this.extend(baseSchema)
   }
 
+  /** Documented widget hosts without editing metadata use the default widget
+   * content group. Keep proposal-only definitions out of the editor schema. */
+  withWidgetDefaults(tags: readonly string[]) {
+    const missing = tags.filter(tag => !this.#schema[tag])
+    if(!missing.length) return this
+    const schema = new Schema(this.#schema)
+    schema.extendWidgets(missing.map(tagName => ({tagName})))
+    return schema
+  }
+
   /** Adds or replaces schema entries and registers their group memberships. */
   extend(extensionSchema: Record<string, SchemaEntry>) {
     Object.keys(extensionSchema).forEach(key => {
@@ -737,8 +747,13 @@ export class Schema {
 
   /** The content rule of the node's type. */
   private getContentRule(nodeOrKey: Node | string, clone=true) {
-    const rule = nodeOrKey instanceof Element && popupElementRole(nodeOrKey) === "content"
-      ? {group: "flow", min: 1, max: Infinity} : this.get(nodeOrKey).content
+    let rule = this.get(nodeOrKey).content
+    if(nodeOrKey instanceof Element) {
+      const role = popupElementRole(nodeOrKey)
+      if(role === "content") rule = {group: "flow", min: 1, max: Infinity}
+      else if(role === "popup" && nodeOrKey.localName === "span" && nodeOrKey.querySelector(":scope > button[popovertarget]")) rule = {selector: "button[popovertarget]"}
+      else if(nodeOrKey.matches("button[popovertarget]") && nodeOrKey.parentElement && popupElementRole(nodeOrKey.parentElement) === "popup") rule = this.get("p").content
+    }
     return clone? structuredClone(rule): rule
   }
 

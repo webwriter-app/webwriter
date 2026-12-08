@@ -36,6 +36,40 @@ describe("AI context budget and compaction", () => {
     expect(toolHandler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
   })
 
+  it("returns indexed preflight diagnostics to the model before queueing", async () => {
+    const invalid = {status: "invalid", findings: [], diagnostics: [{code: "invalid_content", operationIndex: 0,
+      element: "ul", message: "A list requires list items.", suggestion: "Add li children."}]}
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("read", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("bad", "queue_document_change", {summary: "Add a list.", operations: [
+        {type: "insert_html", target: "body", position: "append", html: "<ul><p>Item</p></ul>"},
+      ]}))
+      .mockResolvedValueOnce(toolReply("good", "queue_document_change", {summary: "Add a list.", operations: [
+        {type: "insert_html", target: "body", position: "append", html: "<ul><li>Item</li></ul>"},
+      ]}))
+    const handler = vi.fn(async (call: {name: string, arguments: Record<string, unknown>}) => {
+      if(call.name === "read_current_document") return {mode: "boundary", target: "body"}
+      if(call.name === "check_document_change") return JSON.stringify(call.arguments.operations).includes("<p>Item") ? invalid : {status: "checked", findings: []}
+      return {status: "queued"}
+    })
+    await expect(completeAIConversation({...config, fetch, toolHandler: handler, messages: [{role: "user", content: "Add a list"}]})).resolves.toContain("Queued")
+    expect(handler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
+    expect(JSON.parse(JSON.parse(fetch.mock.calls[2][1].body).messages.at(-1).content)).toEqual(invalid)
+  })
+
+  it("dispatches an explicit model preflight and then queues the corrected change", async () => {
+    const operation = {type: "insert_html", target: "body", position: "append", html: "<p>Ready</p>"}
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("read", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("check", "check_document_change", {summary: "Add the note.", operations: [operation]}))
+      .mockResolvedValueOnce(toolReply("queue", "queue_document_change", {summary: "Add the note.", operations: [operation]}))
+    const handler = vi.fn(async (call: {name: string}) => call.name === "read_current_document" ? {mode: "boundary", target: "body"}
+      : call.name === "check_document_change" ? {status: "checked", findings: []} : {status: "queued"})
+    await expect(completeAIConversation({...config, fetch, toolHandler: handler, messages: [{role: "user", content: "Add a note"}]})).resolves.toContain("Queued")
+    expect(handler.mock.calls.filter(([call]) => call.name === "check_document_change")).toHaveLength(2)
+    expect(handler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
+  })
+
   it("recovers a planned edit when a model repeats an unavailable widget proposal", async () => {
     const original = "Add a packaging exercise with the quiz widget and a short introduction."
     const args = {summary: "Add the packaging quiz.", operations: [
@@ -320,6 +354,7 @@ describe("OpenAI-compatible AI client", () => {
     expect(aiTools.map(tool => tool.function.name)).toEqual([
       "read_editor_capabilities", "read_current_document", "read_current_selection", "inspect_elements", "list_widgets",
       "search_media", "read_widget_reference", "install_widget_packages", "read_widget_documentation", "queue_document_change",
+      "check_document_change",
     ])
   })
 
@@ -905,7 +940,7 @@ describe("OpenAI-compatible AI client", () => {
       .mockResolvedValueOnce(tool("queue_document_change", {summary: "Add a mitosis introduction.", operations: [operation]}))
       .mockImplementationOnce(async (_url, init) => {
         const error = JSON.parse(JSON.parse(init.body).messages.at(-1).content)
-        expect(error).toMatchObject({status: "error", message: expect.stringContaining(operation.type === "replace_document" ? "target, html" : "insert_html")})
+        expect(error).toMatchObject({status: "invalid", diagnostics: [{code: "invalid_operation", operationIndex: 0, message: expect.stringContaining(operation.type === "replace_document" ? "target" : "insert_html")}]})
         return tool("queue_document_change", {summary: "Add a mitosis introduction.", operations: [{type: "insert_html", target: "body", position: "append", html: "<h2>Mitosis</h2>"}]})
       })
     const handler = vi.fn(async call => call.name === "queue_document_change" ? {status: "queued"} : {target: "body", tagName: "body", html: "<p></p>", truncated: false})

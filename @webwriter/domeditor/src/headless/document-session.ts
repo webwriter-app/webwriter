@@ -11,8 +11,10 @@ import {AttributionFeature} from "../features/attribution"
 import type {ProofreadingFeature} from "../features/proofreading"
 import type {CollaborationFeature} from "../features/collaboration"
 import {AI_HTML_CHARACTERS, estimateAITextTokens} from "../ai-context"
-import {aiPage, similarAINames, type AIChangeOperation} from "../ai-tools"
-import {aiWidgetMarkupProblems} from "../ai-widget-checks"
+import {aiPage, similarAINames, validateAIChangeOperations, type AIChangeOperation} from "../ai-tools"
+import {aiWidgetMarkupFragments, aiWidgetMarkupProblems} from "../ai-widget-checks"
+import {readAIAuthoringReference} from "../ai-authoring-reference"
+import {aiValidationDiagnostic} from "../ai-document-validation"
 import {
   readmeAuthorNotes,
   shareAttributes,
@@ -36,6 +38,7 @@ import {
   WebWriterPackageRegistry,
   type PackageDocumentationReadOptions,
   type PackageDocumentationResult,
+  customElementsManifestPath,
   type WebWriterPackage,
 } from "../packages"
 import {appendSerializedAssets, removeSerializedReaderAssets, restoreOriginalResourceURLs} from "../serialization"
@@ -377,6 +380,7 @@ export class HeadlessDocumentSession {
 
   private readEditorCapabilities(args: Record<string, unknown>) {
     const topic = typeof args.topic === "string" ? args.topic : "overview"
+    if(topic === "schema") return readAIAuthoringReference(args)
     const query = args.query
     if(topic !== "overview" && topic !== "elements" && topic !== "styles") {
       throw new TypeError("Unknown capability topic")
@@ -814,14 +818,10 @@ export class HeadlessDocumentSession {
   }
 
   private async proposalWidgetProblems(operations: AIChangeOperation[]): Promise<string[]> {
-    const inert = getInertDocument()
-    const fragments = operations
-      .flatMap(operation => "html" in operation && typeof operation.html === "string" ? [operation.html] : [])
-      .map(html => {
-        const template = inert.createElement("template")
-        template.innerHTML = html
-        return template.content
-      })
+    const configuredWidgets = operations.some(operation => operation.type === "set_attributes")
+      ? this.editor.features.state.actions.readAIWidgetAttributeEdits({type: "readAIWidgetAttributeEdits", operations}).widgets
+      : []
+    const fragments = aiWidgetMarkupFragments(operations, configuredWidgets)
     const used = new Set(
       fragments.flatMap(fragment => Array.from(fragment.querySelectorAll("*"), element => element.localName)).filter(name => name.includes("-")),
     )
@@ -834,11 +834,17 @@ export class HeadlessDocumentSession {
       try {
         manifest = await this.registry.readCustomElementsManifest(pkg)
       }
-      catch {
+      catch(error) {
+        if(customElementsManifestPath(pkg.manifest)) {
+          throw new Error(`Could not read the declared custom elements manifest for ${pkg.name}@${pkg.version}; widget markup cannot be validated: ${error instanceof Error ? error.message : String(error)}`)
+        }
         continue
       }
       const references = widgetReferenceFromManifest(manifest, tags)
-      if(!references.length) continue
+      if(!references.length) {
+        if(customElementsManifestPath(pkg.manifest)) throw new Error(`The declared custom elements manifest for ${pkg.name}@${pkg.version} contains no usable widget declarations; widget markup cannot be validated.`)
+        continue
+      }
       tags.forEach(tag => packageTags.add(tag))
       references.forEach(reference => elements.set(reference.tag, reference))
     }
@@ -848,12 +854,9 @@ export class HeadlessDocumentSession {
   private async resolveProposal(args: Record<string, unknown>) {
     const summary = typeof args.summary === "string" ? args.summary : "Apply document edits"
     const operations = args.operations
-    if(!Array.isArray(operations) || !operations.length || operations.length > 50) {
-      throw new TypeError("Provide 1–50 focused operations")
-    }
+    validateAIChangeOperations(operations)
     const resolved: AIChangeOperation[] = []
-    for(const operation of operations as AIChangeOperation[]) {
-      if(!operation || typeof operation !== "object") throw new TypeError("Invalid document operation")
+    for(const operation of operations) {
       if(operation.type !== "insert_widget") {
         resolved.push(operation)
         continue
@@ -962,25 +965,32 @@ export class HeadlessDocumentSession {
         return this.searchMediaTool(args)
 
       case "check_document_change": {
-        const {resolved, availableWidgets} = await this.resolveProposal(args)
         try {
+          const {resolved, availableWidgets} = await this.resolveProposal(args)
           return this.editor.features.state.actions.checkAIOperations({
             type: "checkAIOperations",
             operations: resolved,
             availableWidgets,
+            diagnostics: true,
           })
         }
         catch(error) {
-          return this.withWidgetHint(error)
+          return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
         }
       }
 
       case "apply_document_change":
       case "queue_document_change": {
-        const {summary, resolved, availableWidgets} = await this.resolveProposal({
+        let proposal: Awaited<ReturnType<typeof this.resolveProposal>>
+        try { proposal = await this.resolveProposal({
           ...args,
           summary: typeof args.summary === "string" && args.summary.trim() ? args.summary : "Apply document edits",
-        })
+        }) }
+        catch(error) {
+          if(name === "apply_document_change") return this.withWidgetHint(error)
+          return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
+        }
+        const {summary, resolved, availableWidgets} = proposal
         const editId = `headless-${++this.editSeq}`
         let findings: unknown = []
         try {
@@ -988,11 +998,14 @@ export class HeadlessDocumentSession {
             type: "checkAIOperations",
             operations: resolved,
             availableWidgets,
+            diagnostics: name === "queue_document_change",
           }) as {findings?: unknown}
+          if((check as {status?: string}).status === "invalid") return check
           findings = check.findings ?? []
         }
         catch(error) {
-          return this.withWidgetHint(error)
+          if(name === "apply_document_change") return this.withWidgetHint(error)
+          return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
         }
 
         let previewing = false

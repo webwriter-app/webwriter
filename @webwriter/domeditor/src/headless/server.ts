@@ -5,7 +5,15 @@ import {dirname, join, resolve} from "node:path"
 import {fileURLToPath, pathToFileURL} from "node:url"
 import {Worker} from "node:worker_threads"
 import type {WebWriterPackage} from "../packages"
+import {aiTools} from "../ai-tools"
 import {HeadlessPackageCache} from "./package-cache"
+
+// A headless document has no interactive selection or review card. Both write
+// names apply immediately and accept the same batch as the browser queue.
+const headlessTools = aiTools.filter(tool => tool.function.name !== "read_current_selection").flatMap(tool =>
+  tool.function.name === "queue_document_change" ? ["apply_document_change", "queue_document_change"].map(name => ({
+    ...tool, function: {...tool.function, name, description: "Validate and immediately apply one atomic operation batch to this headless session. Use check_document_change to inspect the batch first."},
+  })) : [tool])
 
 export type HeadlessServerOptions = {
   host?: string
@@ -247,6 +255,17 @@ export function createHeadlessServer(options: HeadlessServerOptions = {}) {
           await destroySession(session.id)
           json(response, 400, {error: error instanceof Error ? error.message : String(error)})
         }
+        return
+      }
+
+      const toolsMatch = /^\/sessions\/([^/]+)\/tools$/.exec(path)
+      if(request.method === "GET" && toolsMatch) {
+        const sessionId = decodeURIComponent(toolsMatch[1])
+        if(!sessionIdPattern.test(sessionId) || !sessions.has(sessionId)) {
+          json(response, 404, {error: "Session not found"})
+          return
+        }
+        json(response, 200, {ok: true, tools: headlessTools})
         return
       }
 

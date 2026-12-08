@@ -189,10 +189,11 @@ export const baseSchema = {
   "audio": {
     requiredAttributes: {controls: ""},
     group: ["embedded", "interactive", "flow"],
-    content: {options: [
-      {terms: [{selector: "track", min: 0, max: Infinity}, {selector: hasNot("audio", "video"), transparent: true}]},
-      {terms: [{selector: "source", min: 0, max: Infinity}, {selector: "track", min: 0, max: Infinity}, {selector: hasNot("audio", "video"), transparent: true}]},
-    ]}
+    content: {terms: [
+      {selector: "source", min: 0, max: Infinity},
+      {selector: "track", min: 0, max: Infinity},
+      {selector: hasNot("audio", "video"), transparent: true, min: 0, max: Infinity},
+    ], min: 0}
   },
   "canvas": {
     group: ["embedded", "flow", "palpable"],
@@ -227,10 +228,11 @@ export const baseSchema = {
   "video": {
     requiredAttributes: {controls: ""},
     group: ["embedded", "interactive", "flow", "palpable"],
-    content: {options: [
-      {terms: [{selector: "track", min: 0, max: Infinity}, {selector: hasNot("audio", "video"), transparent: true}]},
-      {terms: [{selector: "source", min: 0, max: Infinity}, {selector: "track", min: 0, max: Infinity}, {selector: hasNot("audio", "video"), transparent: true}]},
-    ]}
+    content: {terms: [
+      {selector: "source", min: 0, max: Infinity},
+      {selector: "track", min: 0, max: Infinity},
+      {selector: hasNot("audio", "video"), transparent: true, min: 0, max: Infinity},
+    ], min: 0}
   },
   "math": {
     group: ["embedded", "phrasing", "flow", "palpable"],

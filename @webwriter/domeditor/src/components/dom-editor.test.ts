@@ -2347,12 +2347,14 @@ describe("DomEditor iframe setup", () => {
     const call = {id: "widget-proposal", name: "queue_document_change", arguments: {summary: "Add an interactive exercise.", operations: [
       {type: "insert_widget", target: "read-target", position: "after", memberId: demoPackage.members[0].id, attributes: {answer: "7"}},
     ]}}
-    await expect(state.handleAIEditReview("preview", call)).rejects.toThrow("README")
+    await expect(state.handleAIEditReview("preview", call)).resolves.toMatchObject({status: "invalid", diagnostics: [
+      expect.objectContaining({message: expect.stringContaining("README")}),
+    ]})
     state.aiDocumentedPackages.add(`${demoPackage.name}@${demoPackage.version}/published`)
     await state.handleAIEditReview("preview", call)
     expect(execute).toHaveBeenLastCalledWith({type: "previewAIOperations", editId: call.id, summary: call.arguments.summary,
       operations: [{type: "insert_html", target: "read-target", position: "after", html: '<ai-ready-widget answer="7"></ai-ready-widget>'}], availableWidgets: ["ai-ready-widget"],
-      rejectGenericSections: true,
+      rejectGenericSections: true, diagnostics: true,
     })
     const operation = call.arguments.operations[0]
     const useMemberId = (memberId: string) => ({...call, arguments: {...call.arguments, operations: [{...operation, memberId}]}})
@@ -2361,14 +2363,14 @@ describe("DomEditor iframe setup", () => {
       operations: [{type: "insert_html", html: '<ai-ready-widget answer="7"></ai-ready-widget>'}],
     })
     await expect(state.handleAIEditReview("preview", useMemberId("ai-missing-widget")))
-      .rejects.toThrow('The requested widget/snippet "ai-missing-widget" is unavailable.')
+      .resolves.toMatchObject({status: "invalid", diagnostics: [{message: expect.stringContaining('The requested widget/snippet "ai-missing-widget" is unavailable.')}]})
     execute.mockClear()
     const controller = new AbortController()
     controller.abort()
     await expect(state.handleAIEditReview("preview", call, {signal: controller.signal})).rejects.toThrow()
     expect(execute).not.toHaveBeenCalled()
     state.installedPackages = []
-    await expect(state.handleAIEditReview("preview", call)).rejects.toThrow("unavailable")
+    await expect(state.handleAIEditReview("preview", call)).resolves.toMatchObject({status: "invalid", diagnostics: [{message: expect.stringContaining("unavailable")}]})
   })
 
   it("reads published initialization documentation before preserving configured automaton state", async () => {
@@ -2387,7 +2389,7 @@ describe("DomEditor iframe setup", () => {
       {type: "insert_widget", target: "body", position: "append", memberId: demoPackage.members[0].id,
         attributes: {type: "dfa", nodes, transitions}},
     ]}}
-    await expect(state.handleAIEditReview("preview", call)).rejects.toThrow("README")
+    await expect(state.handleAIEditReview("preview", call)).resolves.toMatchObject({status: "invalid", diagnostics: [{message: expect.stringContaining("README")}]})
     const docs = await state.handleAIDocumentTool({id: "docs", name: "read_widget_documentation",
       arguments: {packageName: demoPackage.name, version: demoPackage.version}})
     expect(docs.markdown).toBe(markdown)
@@ -2439,11 +2441,15 @@ describe("DomEditor iframe setup", () => {
       const tag = /<([a-z]+-[a-z-]+)/.exec(action.operations[0].html)![1]
       throw new Error(`Widget ${tag} is unavailable or undocumented in this turn; read its package with read_widget_reference first (list_widgets finds the package), or use native HTML`)
     })
-    await expect(queue("<webwriter-crossword-puzzle></webwriter-crossword-puzzle>")).rejects.toThrow(
-      "Widget <webwriter-crossword-puzzle> is unavailable or undocumented in this turn. No installed or catalog package defines <webwriter-crossword-puzzle>. Similar widgets: <webwriter-word-puzzle> (Word puzzle, @webwriter/word-puzzle@1.0.0).")
-    await expect(queue("<webwriter-word-puzzle></webwriter-word-puzzle>")).rejects.toThrow(
-      "It belongs to the catalog package @webwriter/word-puzzle@1.0.0: read its reference and install it with install_widget_packages")
-    await expect(queue("<webwriter-demo></webwriter-demo>")).rejects.toThrow("It belongs to the installed package @webwriter/demo@1.0.0")
+    await expect(queue("<webwriter-crossword-puzzle></webwriter-crossword-puzzle>")).resolves.toMatchObject({status: "invalid", diagnostics: [
+      expect.objectContaining({message: expect.stringContaining("Similar widgets: <webwriter-word-puzzle>")}),
+    ]})
+    await expect(queue("<webwriter-word-puzzle></webwriter-word-puzzle>")).resolves.toMatchObject({status: "invalid", diagnostics: [
+      expect.objectContaining({message: expect.stringContaining("It belongs to the catalog package @webwriter/word-puzzle@1.0.0")}),
+    ]})
+    await expect(queue("<webwriter-demo></webwriter-demo>")).resolves.toMatchObject({status: "invalid", diagnostics: [
+      expect.objectContaining({message: expect.stringContaining("It belongs to the installed package @webwriter/demo@1.0.0")}),
+    ]})
   })
 
   it("reports dynamic AI widget readiness and keeps read tools on their fixed bridge actions", async () => {
@@ -2502,6 +2508,14 @@ describe("DomEditor iframe setup", () => {
     expect((await read({topic: "styles", query: "color"})).categories).toEqual([
       {...styles[0], basic: [{name: "color"}]},
     ])
+  })
+
+  it("routes a schema capability lookup to the versioned authoring reference", async () => {
+    const editor = new DomEditor()
+    const reference = await (editor as any).handleAIDocumentTool({id: "schema", name: "read_editor_capabilities",
+      arguments: {topic: "schema", query: "layout:slides"}})
+    expect(reference.version).toMatch(/^1-[0-9a-f]{8}$/)
+    expect(reference.entries).toEqual([expect.objectContaining({kind: "layout", name: "slides", bodyClass: "ww-slides"})])
   })
 
   it("gives models a widget overview and a compact reference that documents a package and its parts", async () => {
@@ -2618,8 +2632,26 @@ describe("DomEditor iframe setup", () => {
     const previews = execute.mock.calls.length
     await expect(state.handleAIEditReview("preview", {id: "quiz-invalid", name: "queue_document_change", arguments: {summary: "Add a task.",
       operations: [{type: "insert_html", target: "body", position: "append", html: '<ai-quiz-task colour="red" solution="b"></ai-quiz-task>'}]}}))
-      .rejects.toThrow('Fix these widget problems, then queue the change again:\n- <ai-quiz-task> has no attribute "colour": remove it or use one the reference lists.\n- <ai-quiz-task solution>: the value must be JSON of type string[].')
+      .resolves.toMatchObject({status: "invalid", diagnostics: [expect.objectContaining({message: expect.stringContaining('<ai-quiz-task> has no attribute "colour"')})]})
     expect(execute.mock.calls.length).toBe(previews)
+    await expect(state.handleAIEditReview("preview", {id: "quiz-invalid-slide", name: "queue_document_change", arguments: {summary: "Add a task.",
+      operations: [{type: "replace_document", target: "body", layout: "slides", rewrite: true,
+        slides: ['<ai-quiz-task colour="red"></ai-quiz-task>']}]}}))
+      .resolves.toMatchObject({status: "invalid", diagnostics: [expect.objectContaining({message: expect.stringContaining('<ai-quiz-task> has no attribute "colour"')})]})
+    expect(execute.mock.calls.length).toBe(previews)
+    manifestRead.mockRejectedValueOnce(new Error("offline"))
+    await expect(state.handleAIEditReview("preview", {id: "quiz-manifest-unavailable", name: "queue_document_change", arguments: {summary: "Add a task.",
+      operations: [{type: "insert_html", target: "body", position: "append", html: '<ai-quiz-task solution="[\\"b\\"]"></ai-quiz-task>'}]}}))
+      .resolves.toMatchObject({status: "invalid", diagnostics: [expect.objectContaining({message: expect.stringContaining("widget markup cannot be validated: offline")})]})
+    expect(execute.mock.calls.length).toBe(previews)
+    execute.mockImplementation(async (action: any) => action.type === "readAIWidgetAttributeEdits"
+      ? {widgets: ['<ai-quiz-task solution="b"></ai-quiz-task>']}
+      : {status: "previewing"})
+    await expect(state.aiProposalWidgetProblems([
+      {type: "set_attributes", target: "quiz-target", attributes: {solution: "[]"}},
+      {type: "set_attributes", target: "quiz-target", attributes: {solution: "b"}},
+    ]))
+      .resolves.toContain("<ai-quiz-task solution>: the value must be JSON of type string[].")
   })
   it("installs catalog packages for an AI turn and removes them when the change is rejected or abandoned", async () => {
     const editor = new DomEditor()

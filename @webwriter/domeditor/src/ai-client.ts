@@ -1,5 +1,5 @@
 import {AI_PROVIDER_PRESETS, aiProviderRequestHeaders, type AIProviderConfig} from "./ai-provider"
-import {aiOperationFields, aiTools, aiToolDefinitions, isAIEditTool, isAIModelTool, isAIReadTool, validateAIChangeOperations, type AIAttachmentFile, type AIDocumentToolName} from "./ai-tools"
+import {AIOperationInputError, aiOperationFields, aiTools, aiToolDefinitions, isAIEditTool, isAIModelTool, isAIReadTool, validateAIChangeOperations, type AIAttachmentFile, type AIDocumentToolName} from "./ai-tools"
 import {chatCompletionFromResponse, responsesRequest} from "./ai-responses"
 import {AnthropicMessageStream, anthropicMessagesRequest, chatCompletionFromAnthropic, withoutAnthropicThinking} from "./ai-anthropic"
 import {AI_HISTORY_TOKENS, AI_HTML_CHARACTERS, AI_INPUT_TOKENS, AI_OUTPUT_TOKENS, AI_TOOL_TOKENS, AIOutputLimitError, estimateAIMessageTokens, estimateAITextTokens, fitAIExchanges, isAIContextLimitError} from "./ai-context"
@@ -111,7 +111,7 @@ const systemPrompt = `You are WebWriter's document assistant. Every default turn
 
 const structureInstructions = `Prefer focused edits on existing targets. For a new chapter at the end of Document, use read_current_document in boundary mode and insert_html with position append. The boundary read is enough even when existing content is large. Write headings, paragraphs, lists, tables, media, and widgets as direct siblings in the current layout container. Use headings for topics. Never generate generic section/article/main/div wrappers, even for grid or flex: they are stripped. Use the existing WebWriter controls and native layout structures documented by read_editor_capabilities. For two side-by-side paragraphs in Document, place a paragraph with class ww-float-left before a regular paragraph. The same Float controls place eligible media or widgets alongside the surrounding text. Use Board columns for side-by-side groups in a new Board. Preserve existing authored structure, required list/table/figure markup, and documented widget light DOM.
 When the author asks to insert or reuse an attachment, use the original file by copying its attachment: reference. Use <picture><img src="attachment:…" alt="…"></picture> for an image and <audio controls src="attachment:…"> or <video controls src="attachment:…"> for playable media. For any file, use <a href="attachment:…" download="filename">filename</a> inside a paragraph to offer the original as a download. This works even when you cannot inspect the file. Do not redraw it, transcribe it, generate a base64 URL, or substitute another file unless asked.
-If the author requests a native Board, Canvas, or Slides for an empty document or a whole-document rewrite, queue replace_document with rewrite: true, layout: "board", "canvas", or "slides", and the exact native body children from read_editor_capabilities. Ordinary headings and paragraphs alone do not create a Board, Canvas, or Slides. If an existing document needs conversion without rewriting, ask the author to use the Layout control before you edit.
+If the author requests a native Board, Canvas, or Slides for an empty document or a whole-document rewrite, queue replace_document with rewrite: true and the requested layout. For Slides, supply slides as an array of HTML strings, one per slide, with positioned items. The editor builds the slide containers and navigation. For Board or Canvas, supply the native body children from read_editor_capabilities in html. Ordinary headings and paragraphs alone do not create a Board, Canvas, or Slides. If an existing document needs conversion without rewriting, ask the author to use the Layout control before you edit.
 For content that an available widget can represent, check list_widgets before drawing a static graphic. Prefer a suitable available widget over a static SVG or image; for example, use an automaton widget for an automaton. Honor an explicit request for a static representation. If the request names a widget package, use its exact package name with list_widgets. Before writing or configuring a widget, read its package with read_widget_reference. If that is a compact index, ask for a relevant snippet or tag. Use insert_html to adapt a documented example and preserve its structure, attribute encoding, and answer-key format. Use insert_widget only for exact available catalog entries, such as a stored snippet. Uninstalled catalog packages need install_widget_packages before use. Read a particular README page only for a detail the reference lacks. Published packages and their documentation are accessible. Populate the widget with the requested content using its documented attribute encoding and light DOM. An array or object property type does not imply a JSON attribute format; follow the README serialization rules; inserting an empty widget does not fulfill a request for a configured example. For an automaton accepting ab*, include an initial state with an a-transition to an accepting state that has a b-loop, expressed in the widget's documented format. If the widget requires a complete DFA, include the rejecting sink and all remaining transitions as documented. Never invent widget tags or public APIs. If no README exists, use only initialization formats verified by editing metadata; otherwise choose a supported fallback. If a requested widget is unavailable, make a useful change with supported native elements or an available documented widget and briefly summarize the substitution. Use replace_document only for an explicit whole-document rewrite or an empty document; otherwise keep changes local.`
 
 // The learning-material guidance is shared with Edumix's lesson composer (@webwriter/guidance); what follows it
@@ -612,7 +612,7 @@ const readTools = aiTools.filter(tool => isAIReadTool(tool.function.name as AIDo
 /** A list result shortened from the end until `fits`, with the offset that continues it; undefined when it has no list or nothing fits. */
 function fittedAIList(result: unknown, args: Record<string, unknown>, fits: (value: unknown) => boolean) {
   if(!isPlainObject(result)) return undefined
-  const key = ["members", "elements", "results", "items", "matches"].find(name => Array.isArray(result[name]) && (result[name] as unknown[]).length > 1)
+  const key = ["members", "elements", "entries", "results", "items", "matches"].find(name => Array.isArray(result[name]) && (result[name] as unknown[]).length > 1)
   if(!key) return undefined
   const list = result[key] as unknown[]
   const offset = typeof args.offset === "number" ? args.offset : 0
@@ -1161,7 +1161,7 @@ function requestedAttachments(options: AICompletionOptions, latest?: AIConversat
 
 async function runAIConversation(options: AICompletionOptions, audit?: {messages: APIMessage[], outputLimit: number}) {
   if(!options.model.trim()) throw new TypeError("Choose an AI model")
-  const instructions = `${systemPrompt}\n\n${structureInstructions}\n\n${learningMaterialInstructions}`
+  const instructions = `${systemPrompt}\n\n${structureInstructions}\n\nFor unfamiliar native structures, query read_editor_capabilities topic schema by layout or element name; its version tracks the editor's schema and layout rules. Before a complex batch, call check_document_change with the same operations intended for queue_document_change and fix any indexed diagnostics.\n\n${learningMaterialInstructions}`
   const {history = [], latest} = options.context ?? (audit ? {} : await prepareAIConversation(options))
   const historyExchanges = history.map(message => [message])
   const [attachedMessage] = audit ? [] : await withReadablePDFs({...options, messages: requestedAttachments(options, latest)})
@@ -1222,7 +1222,8 @@ async function runAIConversation(options: AICompletionOptions, audit?: {messages
   const checkChange = async (args: Record<string, unknown>, round: number, attachmentFiles?: AIAttachmentFile[]) => {
     const check = await runTool({id: `${requestId}/check-${round + 1}`, name: "check_document_change",
       ...(attachmentFiles?.length ? {attachmentFiles} : {}),
-      arguments: {summary: args.summary, operations: args.operations, selectionIds: [...readRanges]}}) as {status?: unknown, findings?: unknown} | undefined
+      arguments: {summary: args.summary, operations: args.operations, selectionIds: [...readRanges]}}) as {status?: unknown, findings?: unknown, diagnostics?: unknown} | undefined
+    if(check?.status === "invalid") return check
     // An editor that cannot check (or a handler without the check) leaves the findings out; its errors throw.
     const findings = check?.status === "checked" && Array.isArray(check.findings) ? check.findings.filter((finding): finding is string => typeof finding === "string") : []
     if(!findings.length && !options.review) return undefined
@@ -1395,12 +1396,14 @@ async function runAIConversation(options: AICompletionOptions, audit?: {messages
           let attachmentFiles: AIAttachmentFile[] | undefined
           if(audit && !auditTools.some(tool => tool.function.name === name)) throw new Error("The final review may only read the current document.")
           if(options.readOnly && !isAIReadTool(name)) throw new Error("This turn is read-only")
-          if(editing) {
+          if(editing || name === "check_document_change") {
             args.summary = aiProposalSummary(args.summary)
-            const nextPrompt = aiNextPrompt(args.nextPrompt)
-            if(nextPrompt) args.nextPrompt = nextPrompt
-            else delete args.nextPrompt
-            if(name === "queue_document_change") {
+            if(editing) {
+              const nextPrompt = aiNextPrompt(args.nextPrompt)
+              if(nextPrompt) args.nextPrompt = nextPrompt
+              else delete args.nextPrompt
+            }
+            if(name === "queue_document_change" || name === "check_document_change") {
               validateAIChangeOperations(args.operations)
               if(/attachment:/i.test(JSON.stringify(args.operations))) {
                 originalFiles ??= [...new Map(options.messages.flatMap(message => message.role === "user" ? message.attachments ?? [] : [])
@@ -1425,7 +1428,7 @@ async function runAIConversation(options: AICompletionOptions, audit?: {messages
                 }
                 if(operation.type === "move") requireReadTarget(operation.destination)
               }
-              result = checkRoundDone ? undefined : await checkChange(args, round, attachmentFiles)
+              if(name === "queue_document_change") result = checkRoundDone ? undefined : await checkChange(args, round, attachmentFiles)
             }
           }
           // The check round answers instead of queueing.
@@ -1487,19 +1490,22 @@ async function runAIConversation(options: AICompletionOptions, audit?: {messages
         }
         catch(error) {
           if(options.signal?.aborted) throw error
-          result = {
+          result = error instanceof AIOperationInputError ? {
+            status: "invalid", message: error.message, diagnostics: [error.diagnostic],
+          } : {
             status: "error",
             message: error instanceof Error ? error.message : String(error),
           }
         }
       }
-      if(result && typeof result === "object" && "status" in result && (result.status === "error" || result.status === "unavailable")) {
-        const message = "message" in result && typeof result.message === "string" ? result.message : ""
+      if(result && typeof result === "object" && "status" in result && (result.status === "error" || result.status === "unavailable" || result.status === "invalid")) {
+        const first = "diagnostics" in result && Array.isArray(result.diagnostics) ? result.diagnostics[0] : undefined
+        const message = "message" in result && typeof result.message === "string" ? result.message : typeof first?.message === "string" ? first.message : ""
         if(message) lastToolError = `${String(name)}: ${message}`
         blockedByWidget ||= widgetTool || name === "queue_document_change" && /\b(widget|snippet)\b/i.test(message)
       }
-      if(name === "queue_document_change" && result && typeof result === "object" && "status" in result) {
-        needsCorrection ||= result.status === "check" || result.status === "error"
+      if((name === "queue_document_change" || name === "check_document_change") && result && typeof result === "object" && "status" in result) {
+        needsCorrection ||= result.status === "check" || result.status === "invalid" || result.status === "error"
       }
       // Ignore provider call IDs and changing read IDs when identifying repeated
       // attempts. Different arguments (e.g. the next documentation page) progress.

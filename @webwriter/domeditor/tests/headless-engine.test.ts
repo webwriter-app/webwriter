@@ -145,6 +145,20 @@ describe("HeadlessDocumentSession", () => {
     document.body.removeAttribute("style")
   })
 
+  it.each(["document", "board", "canvas", "slides"] as const)("preflights the %s reference body example", async mode => {
+    const session = await HeadlessDocumentSession.open({language: "en"})
+    sessions.push(session)
+    const read = await session.callTool("read_current_document", {mode: "html"}) as {target: string}
+    const reference = await session.callTool("read_editor_capabilities", {topic: "schema", query: `layout:${mode}`}) as {
+      entries: {exampleBodyHTML: string}[]
+    }
+    expect(reference.entries).toHaveLength(1)
+    const result = await session.callTool("check_document_change", {summary: `Create a ${mode} example`, operations: [{
+      type: "replace_document", target: read.target, rewrite: true, layout: mode, html: reference.entries[0].exampleBodyHTML,
+    }]}) as {status: string, diagnostics?: unknown}
+    expect(result, JSON.stringify(result.diagnostics)).toMatchObject({status: "checked"})
+  })
+
   it("reads capabilities, inspects, and applies targeted DOM edits", async () => {
     const session = await HeadlessDocumentSession.open({title: "Bruchrechnung", language: "de"})
     sessions.push(session)
@@ -199,13 +213,21 @@ describe("HeadlessDocumentSession", () => {
     await expect(session.callTool("check_document_change", {
       summary: "Generic wrapper",
       operations: [{type: "insert_html", target: boundary.target, position: "append", html: "<div class=\"card\"><p>Wrapped</p></div>"}],
-    })).rejects.toThrow(/generic section, div, article/i)
+    })).resolves.toMatchObject({status: "invalid", diagnostics: [expect.objectContaining({message: expect.stringMatching(/generic section, div, article/i)})]})
   })
 
   it("supports native slides layout and portable serialization", async () => {
     const session = await HeadlessDocumentSession.open({language: "de"})
     sessions.push(session)
     const docRead = await session.callTool("read_current_document", {mode: "html"}) as {target: string}
+
+    const schema = await session.callTool("read_editor_capabilities", {topic: "schema", query: "layout:slides"}) as {
+      entries: {proposalExample: Record<string, unknown>}[]
+    }
+    const exampleCheck = await session.callTool("check_document_change", {summary: "Create example slides", operations: [
+      {...schema.entries[0].proposalExample, target: docRead.target},
+    ]}) as {status: string}
+    expect(exampleCheck.status).toBe("checked")
 
     const res = await session.callTool("apply_document_change", {
       summary: "Convert to slides layout",
@@ -215,7 +237,10 @@ describe("HeadlessDocumentSession", () => {
           target: docRead.target,
           rewrite: true,
           layout: "slides",
-          html: `<div class="ww-slides-viewport"><section class="ww-slide"><h1 style="left:64px;top:64px;width:1152px">Folie 1</h1><p style="left:64px;top:160px;width:900px">Einstieg</p></section></div>`,
+          slides: [
+            `<h1 style="left:64px;top:64px;width:1152px">Folie 1</h1><p style="left:64px;top:160px;width:900px">Einstieg</p>`,
+            `<h1 style="left:64px;top:64px;width:1152px">Folie 2</h1><p style="left:64px;top:160px;width:900px">Fortsetzung</p>`,
+          ],
         },
         {
           type: "set_document_title",
@@ -231,6 +256,11 @@ describe("HeadlessDocumentSession", () => {
     expect(serialized.layout).toBe("slides")
     expect(serialized.html).toContain("class=\"ww-slides\"")
     expect(serialized.html).toContain("<title>Präsentation</title>")
+    const saved = new DOMParser().parseFromString(serialized.html, "text/html")
+    const slides = Array.from(saved.querySelectorAll<HTMLElement>(".ww-slides-viewport > section.ww-slide"))
+    const links = Array.from(saved.querySelectorAll<HTMLAnchorElement>(".ww-slides-navigation > a"))
+    expect(slides.map(slide => slide.querySelector("h1")?.textContent)).toEqual(["Folie 1", "Folie 2"])
+    expect(links.map(link => link.getAttribute("href"))).toEqual(slides.map(slide => `#${slide.id}`))
   })
 
   it("tokenizes and restores inline data: images across edits", async () => {
@@ -287,7 +317,7 @@ describe("HeadlessDocumentSession", () => {
     await expect(session.callTool("check_document_change", {
       summary: "Invalid attribute value",
       operations: [{type: "insert_html", target: boundary.target, position: "append", html: "<webwriter-quiz mode=\"invalid\"></webwriter-quiz>"}],
-    })).rejects.toThrow(/must be one of/i)
+    })).resolves.toMatchObject({status: "invalid", diagnostics: [expect.objectContaining({message: expect.stringMatching(/must be one of/i)})]})
 
     const applied = await session.callTool("apply_document_change", {
       summary: "Add quiz widget",
@@ -333,12 +363,25 @@ describe("Headless HTTP server", () => {
     expect(s1.status, JSON.stringify(s1.body)).toBe(201)
     expect(s2.status, JSON.stringify(s2.body)).toBe(201)
 
+    const listing = await httpJson<{ok: boolean, tools: {function: {name: string}}[]}>(`${url}/sessions/${s1.body.session_id}/tools`, {headers})
+    const names = listing.body.tools.map(tool => tool.function.name)
+    expect(names).toEqual(expect.arrayContaining(["check_document_change", "read_editor_capabilities", "apply_document_change"]))
+    expect(names).not.toContain("read_current_selection")
+
     const [b1, b2] = await Promise.all([
       httpJson<{ok: boolean, result?: {target: string}, error?: string}>(`${url}/sessions/${s1.body.session_id}/tools/read_current_document`, {method: "POST", headers, body: JSON.stringify({mode: "boundary"})}),
       httpJson<{ok: boolean, result?: {target: string}, error?: string}>(`${url}/sessions/${s2.body.session_id}/tools/read_current_document`, {method: "POST", headers, body: JSON.stringify({mode: "boundary"})}),
     ])
     expect(b1.body.ok, JSON.stringify(b1.body)).toBe(true)
     expect(b2.body.ok, JSON.stringify(b2.body)).toBe(true)
+
+    for(let attempt = 0; attempt < 2; attempt++) {
+      const invalid = await httpJson<{ok: boolean, result?: {status: string, diagnostics: {operationIndex: number | null}[]}}>(
+        `${url}/sessions/${s1.body.session_id}/tools/check_document_change`, {method: "POST", headers, body: JSON.stringify({
+          summary: "Add an invalid wrapper", operations: [{type: "insert_html", target: b1.body.result!.target, position: "append", html: "<div><p>Invalid</p></div>"}],
+        })})
+      expect(invalid.body).toMatchObject({ok: true, result: {status: "invalid", diagnostics: [expect.objectContaining({operationIndex: 0})]}})
+    }
 
     await Promise.all([
       httpJson(`${url}/sessions/${s1.body.session_id}/tools/apply_document_change`, {

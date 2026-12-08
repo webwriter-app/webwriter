@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import {describe, expect, it} from "vitest"
+import {describe, expect, it, vi} from "vitest"
 import {aiWidgetMarkupProblems} from "./ai-widget-checks"
 import type {AIWidgetElementReference} from "./ai-widget-reference"
 
@@ -47,6 +47,30 @@ describe("aiWidgetMarkupProblems", () => {
       .toEqual([expect.stringMatching(/^<ww-automaton> data block: the text must be JSON/)])
     expect(await problems(`<ww-automaton><script type="application/json" slot="data">{"states": [{"id": 0} {"id": 1}]}</script></ww-automaton>`))
       .toEqual([expect.stringMatching(/here: …\{"states": \[\{"id": 0\} ⟨HERE⟩\{"id": 1\}\]\}…\.$/)])
+  })
+
+  it("fails closed when the JSON schema validator cannot load", async () => {
+    vi.doMock("@cfworker/json-schema", () => { throw new Error("offline") })
+    try {
+      const unavailable: AIWidgetElementReference = {
+        tag: "ww-unavailable-schema", description: "", attributes: [],
+        dataBlocks: [{description: "", schema: {type: "object"}}],
+      }
+      const html = fragment('<ww-unavailable-schema><script type="application/json" slot="data">{}</script></ww-unavailable-schema>')
+      await expect(aiWidgetMarkupProblems([html], new Map([[unavailable.tag, unavailable]]), new Set([unavailable.tag])))
+        .rejects.toThrow("The widget data schema could not be checked")
+    }
+    finally { vi.doUnmock("@cfworker/json-schema") }
+  })
+
+  it("fails closed when a JSON data block declares a schema that is not inline", async () => {
+    const referenced: AIWidgetElementReference = {
+      tag: "ww-referenced-schema", description: "", attributes: [],
+      dataBlocks: [{description: "", schema: "https://example.org/schema.json"}],
+    }
+    const html = fragment('<ww-referenced-schema><script type="application/json" slot="data">{}</script></ww-referenced-schema>')
+    await expect(aiWidgetMarkupProblems([html], new Map([[referenced.tag, referenced]]), new Set([referenced.tag])))
+      .rejects.toThrow("the declared data schema is not an inline JSON Schema and cannot be checked")
   })
 
   it("checks that an XML data block is well-formed", async () => {

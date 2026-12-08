@@ -17,7 +17,7 @@ const documentLayouts = ["document", "board", "canvas", "slides"] as const satis
 export const aiOperationFields = {
   insert_html: ["target", "position", "html"],
   replace_html: ["target", "html"],
-  replace_document: ["target", "html"],
+  replace_document: ["target"],
   set_document_title: ["target", "text"],
   replace_selection: ["selectionId", "html"],
   set_text: ["target", "text"],
@@ -28,7 +28,8 @@ export const aiOperationFields = {
   insert_widget: ["target", "position", "memberId"],
 } as const satisfies Record<AIChangeOperation["type"], readonly string[]>
 
-const operationSignatures = Object.entries(aiOperationFields).map(([name, fields]) => `${name}(${fields.join(", ")})`).join("; ")
+const operationSignatures = Object.entries(aiOperationFields).map(([name, fields]) =>
+  `${name}(${name === "replace_document" ? "target, html or slides" : fields.join(", ")})`).join("; ")
 
 // Some compatible providers omit nested anyOf/const branches from the tool
 // description seen by the model. Keep the discriminator and fields directly
@@ -38,12 +39,13 @@ const operations = {type: "array", minItems: 1, maxItems: 50, items: object({
   target: {...string, description: "Copy a current target ID. For append/prepend to BODY, use boundary mode. For set_document_title, use head mode. Other writes require a complete HTML read or inspection."},
   position,
   html: {...string, description: "HTML markup for insert_html, replace_html, replace_document, or replace_selection; optional documented light DOM for insert_widget. To insert an original attachment, copy its attachment: reference into the media src or a download link's href. The field is named html, not content."},
+  slides: {type: "array", minItems: 1, maxItems: 50, items: string, description: "For replace_document with layout slides only: one HTML string of authored slide items per slide, in order. Supply slides instead of html. The editor builds the viewport, slide sections, IDs and navigation. Position slide items with left and top pixel styles as described in read_editor_capabilities."},
   text: {...string, description: "Replacement plain text for set_text or a nonblank document title of up to 300 characters for set_document_title."},
   selectionId: {...string, description: "Saved selection ID from read_current_selection; required by replace_selection."},
   destination: {...string, description: "Previously read destination target ID for move."},
   attributes: {...attributes, description: "Authored attribute names mapped to strings, or null to remove. Required by set_attributes; optional for insert_widget."},
   styles: {...styleDeclarations, description: "CSS property names mapped to authored values, null to remove, or {value, priority}. Required by set_styles."},
-  layout: {type: "string", enum: documentLayouts, description: "Optional on replace_document. Set the requested native layout and supply its exact body contents. Omit to keep the current layout."},
+  layout: {type: "string", enum: documentLayouts, description: "Optional on replace_document. Set the requested native layout. For Slides supply slides, one string per page. For other layouts supply the native body contents in html. Omit layout to keep the current layout."},
   rewrite: {type: "boolean", description: "replace_document only: true confirms that the request asks to rewrite or replace the whole document. Without it, replace_document is refused."},
   memberId: {...string, description: "Copy the exact available member ID from list_widgets. An exact installed widget tag is accepted only when uniquely available. Snippets insert their stored example unchanged. Use insert_html for configured markup copied from documented examples."},
 }, ["type"])}
@@ -51,13 +53,20 @@ const operations = {type: "array", minItems: 1, maxItems: 50, items: object({
 /** HTML whose only text is a placeholder, which some models queue instead of the content they describe. */
 const placeholderHTML = /^\s*(?:<[^>]*>\s*)*(?:placeholder|todo|tbd|lorem ipsum[^<]*|content goes here|\.\.\.|…)\s*(?:<\/[^>]*>\s*)*$/i
 
+export class AIOperationInputError extends TypeError {
+  constructor(readonly operationIndex: number, message: string) { super(message) }
+  get diagnostic() {
+    return {code: "invalid_operation", operationIndex: this.operationIndex, element: null, message: this.message, suggestion: this.message}
+  }
+}
+
 export function validateAIChangeOperations(value: unknown): asserts value is AIChangeOperation[] {
   if(typeof value === "string") throw new TypeError("operations must be an array of operation objects, not a JSON string")
   if(!Array.isArray(value) || !value.length || value.length > 50) throw new TypeError("Provide between 1 and 50 focused operations")
-  for(const operation of value) {
-    if(!operation || typeof operation !== "object" || Array.isArray(operation)) throw new TypeError("Each operation must be an object with a type and its required fields")
+  for(const [index, operation] of value.entries()) {
+    if(!operation || typeof operation !== "object" || Array.isArray(operation)) throw new AIOperationInputError(index, "Each operation must be an object with a type and its required fields")
     if(typeof operation.type !== "string" || !Object.hasOwn(aiOperationFields, operation.type)) {
-      throw new TypeError(`Unsupported operation type ${JSON.stringify(operation.type)}. Supported operations and required fields: ${operationSignatures}`)
+      throw new AIOperationInputError(index, `Unsupported operation type ${JSON.stringify(operation.type)}. Supported operations and required fields: ${operationSignatures}`)
     }
     const required = aiOperationFields[operation.type as AIChangeOperation["type"]]
     for(const field of required) {
@@ -65,20 +74,30 @@ export function validateAIChangeOperations(value: unknown): asserts value is AIC
       const valid = field === "attributes" || field === "styles"
         ? fieldValue !== null && typeof fieldValue === "object" && !Array.isArray(fieldValue)
         : typeof fieldValue === "string"
-      if(!valid) throw new TypeError(`${operation.type} requires ${required.join(", ")}. Provide ${field} as ${field === "attributes" || field === "styles" ? "an object" : "a string"}.`)
+      if(!valid) throw new AIOperationInputError(index, `${operation.type} requires ${required.join(", ")}. Provide ${field} as ${field === "attributes" || field === "styles" ? "an object" : "a string"}.`)
     }
-    if("layout" in operation && (operation.type !== "replace_document" || !documentLayouts.includes(operation.layout))) throw new TypeError("layout is allowed only on replace_document and must be document, board, canvas or slides")
-    if(operation.type === "set_document_title" && (operation.text.length > 300 || !operation.text.trim())) throw new TypeError("Provide a nonblank document title of up to 300 characters")
-    if("position" in operation && !position.enum.includes(operation.position)) throw new TypeError("position must be before, after, prepend, or append")
-    if(typeof operation.html === "string" && placeholderHTML.test(operation.html)) throw new TypeError("The html is only a placeholder. Write the actual content that the summary describes.")
+    if("layout" in operation && (operation.type !== "replace_document" || !documentLayouts.includes(operation.layout))) throw new AIOperationInputError(index, "layout is allowed only on replace_document and must be document, board, canvas or slides")
+    if(operation.type === "replace_document") {
+      const hasHTML = typeof operation.html === "string", hasSlides = "slides" in operation
+      if(hasHTML === hasSlides) throw new AIOperationInputError(index, "replace_document requires exactly one of html or slides")
+      if(hasSlides && (operation.layout !== "slides" || !Array.isArray(operation.slides) || !operation.slides.length
+        || operation.slides.length > 50 || operation.slides.some((slide: unknown) => typeof slide !== "string")
+        || operation.slides.reduce((length: number, slide: string) => length + slide.length, 0) > 1_000_000)) {
+        throw new AIOperationInputError(index, "slides requires layout slides and 1 to 50 HTML strings totaling at most 1000000 characters")
+      }
+    }
+    else if("slides" in operation) throw new AIOperationInputError(index, "slides is allowed only on replace_document with layout slides")
+    if(operation.type === "set_document_title" && (operation.text.length > 300 || !operation.text.trim())) throw new AIOperationInputError(index, "Provide a nonblank document title of up to 300 characters")
+    if("position" in operation && !position.enum.includes(operation.position)) throw new AIOperationInputError(index, "position must be before, after, prepend, or append")
+    if(typeof operation.html === "string" && placeholderHTML.test(operation.html)) throw new AIOperationInputError(index, "The html is only a placeholder. Write the actual content that the summary describes.")
   }
 }
 
 /** One source for the advertised tool names, schemas and read/write routing. */
 export const aiToolDefinitions = {
   read_editor_capabilities: {
-    kind: "read", description: "Read the native layout and authoring overview, or look up a supported HTML tag or style property with topic elements or styles and query. Follow nextOffset for further results. Search the full widget catalog with list_widgets.",
-    parameters: object({topic: {type: "string", enum: ["overview", "elements", "styles"]}, query: string, ...pagination}),
+    kind: "read", description: "Read the native layout and authoring overview. Query topic schema for a versioned reference generated from HTML schema and native layout rules; query a name such as layout:slides or element:table and follow nextOffset. Use topic elements or styles for control details. Search the full widget catalog with list_widgets.",
+    parameters: object({topic: {type: "string", enum: ["overview", "elements", "styles", "schema"]}, query: string, ...pagination}),
   },
   read_current_document: {
     kind: "read", description: "To add a new chapter or other content at the start or end of BODY, use mode boundary. It returns a BODY append/prepend target without reading existing HTML, even for long documents. For edits to existing content, use outline to locate a region, then read the exact target in HTML mode. Truncated HTML is incomplete. Use mode head to read or edit the document title. includeHead adds metadata and review facts to HTML or outline reads.",
@@ -114,13 +133,12 @@ export const aiToolDefinitions = {
     parameters: object({packageName: string, version: string, localRevision: {type: "integer", minimum: 0}, startLine: {type: "integer", minimum: 1}, lineOffset: {type: "integer", minimum: 0}, lineCount: {type: "integer", minimum: 1, maximum: 200}}, ["packageName", "version"]),
   },
   queue_document_change: {
-    kind: "edit", description: `Queue one atomic batch of effective changes for review. Each operation is an object with type and the required fields listed here: ${operationSignatures}. Use these exact names; HTML goes in html, not content. Example: {"summary":"Add a heading and introduction.","operations":[{"type":"insert_html","target":"COPY_THE_READ_TARGET_ID","position":"append","html":"<h2>Topic</h2><p>Introduction</p>"}]}. For BODY append/prepend use the new ID from a boundary read. Use current complete HTML reads for other content writes; re-read stale targets. Prefer focused operations. replace_html replaces one node, never BODY. replace_document replaces BODY contents and requires a complete BODY HTML read and an explicit whole-document rewrite or empty document. For a requested native Board, Canvas, or Slides on a new document or whole-document rewrite, use replace_document with rewrite: true, layout set to board, canvas, or slides, and matching layout markup from read_editor_capabilities. set_document_title may use the BODY target from head mode and sets the plain-text title in the document head. It can share a batch with replace_document. set_text only changes a text node or an element without child elements. Widgets require their package reference (read_widget_reference) or README; write configured widgets with insert_html from the reference examples. Never pass arbitrary editor actions or scripts.`,
+    kind: "edit", description: `Queue one atomic batch of effective changes for review. Each operation is an object with type and the required fields listed here: ${operationSignatures}. Use these exact names; HTML goes in html, not content. Example: {"summary":"Add a heading and introduction.","operations":[{"type":"insert_html","target":"COPY_THE_READ_TARGET_ID","position":"append","html":"<h2>Topic</h2><p>Introduction</p>"}]}. For BODY append/prepend use the new ID from a boundary read. Use current complete HTML reads for other content writes; re-read stale targets. Prefer focused operations. replace_html replaces one node, never BODY. replace_document replaces BODY contents and requires a complete BODY HTML read and an explicit whole-document rewrite or empty document. For a requested native Slides deck, use replace_document with rewrite: true, layout: "slides", and slides: an array of per-slide HTML strings. The editor creates its viewport, sections and navigation; give slide items pixel positions described in read_editor_capabilities. For Board or Canvas use replace_document with matching layout markup in html. set_document_title may use the BODY target from head mode and sets the plain-text title in the document head. It can share a batch with replace_document. set_text only changes a text node or an element without child elements. Widgets require their package reference (read_widget_reference) or README; write configured widgets with insert_html from the reference examples. Never pass arbitrary editor actions or scripts.`,
     parameters: object({summary: string, operations, nextPrompt: {...string, description: "Optional: one short request the author might send next to continue this work, written as the author's own instruction in their language, such as \"Add a quiz on these terms\". Leave it out when nothing useful follows."}}, ["summary", "operations"]),
   },
-  // The client's own check of a proposed change before it is queued (see ai-client.ts); never offered to the model.
   check_document_change: {
-    kind: "internal", description: "Check a proposed change against the current document without applying it.",
-    parameters: object({summary: string, operations, selectionIds: {type: "array", items: string}}, ["summary", "operations"]),
+    kind: "read", description: `Validate a proposed operation batch against the current DOM without applying or queuing it. Use the same summary and operations as queue_document_change. Returns checked findings or invalid diagnostics with operationIndex, element, message and suggestion. Correct invalid operations before queueing. Required operation fields: ${operationSignatures}.`,
+    parameters: object({summary: string, operations}, ["summary", "operations"]),
   },
   replace_current_document: {
     kind: "edit", description: "Queue a replacement document body for review after reading the complete document. Prefer focused changes whenever possible.",
@@ -136,9 +154,9 @@ export type AIDocumentToolName = keyof typeof aiToolDefinitions
 export const isAIReadTool = (name: AIDocumentToolName) => aiToolDefinitions[name].kind === "read"
 /** Document changes that the user reviews; reads and package installation are not. */
 export const isAIEditTool = (name: AIDocumentToolName) => aiToolDefinitions[name].kind === "edit"
-/** Tools the model may call: not the legacy whole-document tools, nor the client's internal check. */
+/** Tools the model may call, excluding the legacy whole-document tools. */
 export const isAIModelTool = (name: string): name is AIDocumentToolName => Object.hasOwn(aiToolDefinitions, name)
-  && !name.startsWith("replace_current_") && aiToolDefinitions[name as AIDocumentToolName].kind !== "internal"
+  && !name.startsWith("replace_current_")
 export const aiTools = Object.entries(aiToolDefinitions).filter(([name]) => isAIModelTool(name)).map(([name, {description, parameters}]) => ({
   type: "function", function: {name, description, parameters},
 }))
@@ -162,7 +180,8 @@ export type AIAttachmentFile = {id: string, file: File}
 export type AIChangeOperation =
   | {type: "insert_html", target: string, position: AIInsertPosition, html: string}
   | {type: "replace_html", target: string, html: string}
-  | {type: "replace_document", target: string, html: string, layout?: DocumentLayoutMode}
+  | {type: "replace_document", target: string, html: string, slides?: never, layout?: DocumentLayoutMode}
+  | {type: "replace_document", target: string, slides: string[], html?: never, layout: "slides"}
   | {type: "set_document_title", target: string, text: string}
   | {type: "replace_selection", selectionId: string, html: string}
   | {type: "set_text", target: string, text: string}
