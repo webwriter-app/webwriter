@@ -113,6 +113,33 @@ const typeText = (value: unknown) => isRecord(value) ? text(value.text) : ""
  */
 export function widgetReferenceFromManifest(manifest: unknown, tags: string[] = []): AIWidgetElementReference[] {
   if(!isRecord(manifest)) return []
+  const refKey = (mod: string, name: string) => name ? `${mod}#${name}` : ""
+  const superKey = (superclass: unknown) => isRecord(superclass) ? refKey(text(superclass.module), text(superclass.name)) : ""
+  const inheritedFieldAttrs = new Map<string, string>()
+  const recordFieldAttr = (classKey: string, fieldName: string, attrName: string) => {
+    if(classKey && fieldName && attrName && !inheritedFieldAttrs.has(`${classKey}:${fieldName}`)) {
+      inheritedFieldAttrs.set(`${classKey}:${fieldName}`, attrName)
+    }
+  }
+  for(const module of records(manifest.modules)) {
+    const modPath = text(module.path)
+    for(const declaration of records(module.declarations)) {
+      if(declaration.kind !== "class" || declaration.deprecated) continue
+      const keys = [refKey(modPath, text(declaration.name)), superKey(declaration.superclass)].filter(Boolean)
+      for(const attribute of records(declaration.attributes)) {
+        const attrName = text(attribute.name), fieldName = text(attribute.fieldName)
+        if(!attribute.deprecated && attrName && fieldName) {
+          for(const key of keys) recordFieldAttr(key, fieldName, attrName)
+        }
+      }
+      for(const field of records(declaration.members)) {
+        const fieldName = text(field.name), attrName = text(field.attribute)
+        if(field.kind === "field" && !field.static && !field.deprecated && fieldName && attrName) {
+          for(const key of keys) recordFieldAttr(key, fieldName, attrName)
+        }
+      }
+    }
+  }
   const elements: AIWidgetElementReference[] = []
   for(const module of records(manifest.modules)) {
     for(const definition of records(module.exports)) {
@@ -124,15 +151,32 @@ export function widgetReferenceFromManifest(manifest: unknown, tags: string[] = 
       const fields = records(declaration.members).filter(member => member.kind === "field" && !member.static && (!member.privacy || member.privacy === "public"))
       const declared = records(declaration.attributes)
       const attributes: AIWidgetAttributeReference[] = []
+      const mappedFields = new Set<string>()
       for(const attribute of declared.length ? declared : fields.filter(field => text(field.attribute)).map((field): Record<string, unknown> => ({...field, name: field.attribute, fieldName: field.name}))) {
         const name = text(attribute.name)
         const field = fields.find(field => field.name === attribute.fieldName || field.attribute === name)
         if(!name || attribute.deprecated || field?.deprecated || attributes.some(other => other.name === name)) continue
+        if(field && text(field.name)) mappedFields.add(text(field.name))
+        if(text(attribute.fieldName)) mappedFields.add(text(attribute.fieldName))
         const fallback = text(attribute.default) || text(field?.default)
         attributes.push({
           name,
           type: plainMarkdown(typeText(attribute.type) || typeText(field?.type)),
           description: plainMarkdown(text(attribute.description) || text(field?.description)),
+          ...fallback ? {default: fallback} : {},
+        })
+      }
+      const declSuper = superKey(declaration.superclass)
+      for(const field of fields) {
+        const fieldName = text(field.name)
+        if(!fieldName || field.deprecated || mappedFields.has(fieldName) || !declSuper) continue
+        const inheritedAttrName = inheritedFieldAttrs.get(`${declSuper}:${fieldName}`)
+        if(!inheritedAttrName || attributes.some(other => other.name === inheritedAttrName)) continue
+        const fallback = text(field.default)
+        attributes.push({
+          name: inheritedAttrName,
+          type: plainMarkdown(typeText(field.type)),
+          description: plainMarkdown(text(field.description)),
           ...fallback ? {default: fallback} : {},
         })
       }

@@ -1,0 +1,173 @@
+import {mkdtemp, rm} from "node:fs/promises"
+import {tmpdir} from "node:os"
+import {join} from "node:path"
+import {describe, expect, it} from "vitest"
+import {HeadlessPackageCache, dependencyPlanKey, isCacheablePackageUrl} from "./package-cache"
+import {createHeadlessServer} from "./server"
+import {aiWidgetMarkupProblems} from "../ai-widget-checks"
+import {widgetReferenceFromManifest, type AIWidgetElementReference} from "../ai-widget-reference"
+import {installHappyDomWindow} from "./happy-dom-env"
+
+describe("HeadlessPackageCache", () => {
+  it("deduplicates public npm/jsdelivr GETs and persists dependency plans across restarts", async() => {
+    const dir = await mkdtemp(join(tmpdir(), "ww-headless-cache-"))
+    try {
+      let fetchCalls = 0
+      const mockFetch: typeof fetch = async() => {
+        fetchCalls++
+        return new Response(JSON.stringify({ok: true}), {
+          status: 200,
+          headers: {"content-type": "application/json"},
+        })
+      }
+      let linkCalls = 0
+      const fakePkg = {
+        name: "@webwriter/tasks",
+        version: "3.2.0",
+        label: "Tasks",
+        authors: [],
+        keywords: [],
+        links: {},
+        members: [],
+        scripts: ["https://cdn.jsdelivr.net/npm/@webwriter/tasks@3.2.0/widgets/webwriter-choice.js"],
+        styles: [],
+      }
+      const cache1 = new HeadlessPackageCache({
+        cacheDir: dir,
+        fetcher: mockFetch,
+        resolveDependenciesFn: async pkgs => {
+          linkCalls++
+          return {
+            entries: pkgs.flatMap(p => p.scripts),
+            map: {imports: {lit: "https://cdn.jsdelivr.net/npm/lit@3.3.2/index.js"}},
+          }
+        },
+      })
+
+      expect(isCacheablePackageUrl("https://cdn.jsdelivr.net/npm/@webwriter/tasks@3.2.0/package.json")).toBe(true)
+      expect(isCacheablePackageUrl("http://127.0.0.1:8080/secret")).toBe(false)
+      expect(dependencyPlanKey([fakePkg], "https://cdn.jsdelivr.net/npm/"))
+        .toBe("https://cdn.jsdelivr.net/npm/|@webwriter/tasks@3.2.0")
+
+      const [r1, r2] = await Promise.all([
+        cache1.httpGet("https://cdn.jsdelivr.net/npm/@webwriter/tasks@3.2.0/package.json"),
+        cache1.httpGet("https://cdn.jsdelivr.net/npm/@webwriter/tasks@3.2.0/package.json"),
+      ])
+      expect(r1?.body).toBe(`{"ok":true}`)
+      expect(r2?.body).toBe(`{"ok":true}`)
+      expect(fetchCalls).toBe(1)
+
+      const p1 = await cache1.resolveDependencies([fakePkg], "https://cdn.jsdelivr.net/npm/")
+      const p2 = await cache1.resolveDependencies([fakePkg], "https://cdn.jsdelivr.net/npm/")
+      expect(p1.map?.imports?.lit).toBe("https://cdn.jsdelivr.net/npm/lit@3.3.2/index.js")
+      expect(p2.map?.imports?.lit).toBe("https://cdn.jsdelivr.net/npm/lit@3.3.2/index.js")
+      expect(linkCalls).toBe(1)
+      await cache1.flush()
+
+      const cache2 = new HeadlessPackageCache({
+        cacheDir: dir,
+        fetcher: async() => {
+          throw new Error("should not hit network when cache is warm on disk")
+        },
+        resolveDependenciesFn: async() => {
+          throw new Error("should not re-link dependency plan when cache is warm on disk")
+        },
+      })
+      const persistedHttp = await cache2.httpGet("https://cdn.jsdelivr.net/npm/@webwriter/tasks@3.2.0/package.json")
+      const persistedPlan = await cache2.resolveDependencies([fakePkg], "https://cdn.jsdelivr.net/npm/")
+      expect(persistedHttp?.ok).toBe(true)
+      expect(persistedPlan.map?.imports?.lit).toBe("https://cdn.jsdelivr.net/npm/lit@3.3.2/index.js")
+      expect(cache2.stats().cachedPlans).toBe(1)
+      expect(cache2.stats().cachedHttp).toBe(1)
+    }
+    finally {
+      await rm(dir, {recursive: true, force: true})
+    }
+  })
+
+  it("exposes cache stats on GET /health", async() => {
+    const cache = new HeadlessPackageCache()
+    const instance = createHeadlessServer({port: 0, host: "127.0.0.1", packageCache: cache})
+    const addr = await instance.listen()
+    try {
+      const res = await fetch(`${addr.url}/health`)
+      expect(res.status).toBe(200)
+      const body = await res.json() as Record<string, unknown>
+      expect(body.ok).toBe(true)
+      expect(body.cache_warm).toBe(false)
+      expect(body.cached_plans).toBe(0)
+      expect(Array.isArray(body.warmed_packages)).toBe(true)
+    }
+    finally {
+      await instance.close()
+    }
+  })
+
+  it("allows plain string values when attribute type is string | string[]", async() => {
+    const dom = installHappyDomWindow()
+    try {
+      const template = document.createElement("template")
+      template.innerHTML = `<webwriter-text solution="Lichtenergie treibt die Reaktion an."><p slot="prompt">Erkläre.</p></webwriter-text>`
+      const elements = new Map<string, AIWidgetElementReference>([
+        ["webwriter-text", {
+          tag: "webwriter-text",
+          attributes: [{name: "solution", type: "string | string[]"}],
+          slots: [{name: "prompt"}],
+          signals: [],
+        }],
+      ])
+      const problems = await aiWidgetMarkupProblems([template.content], elements, new Set(["webwriter-text"]))
+      expect(problems).toEqual([])
+    }
+    finally {
+      await dom.close()
+    }
+  })
+
+  it("inherits attribute mappings across subclasses sharing a CEM superclass", async() => {
+    const manifest = {
+      modules: [
+        {
+          path: "src/widgets/webwriter-choice.ts",
+          exports: [{kind: "custom-element-definition", name: "webwriter-choice", declaration: {name: "WebwriterChoice"}}],
+          declarations: [{
+            kind: "class",
+            name: "WebwriterChoice",
+            superclass: {name: "WebwriterTask", module: "/src/components/webwriter-task"},
+            attributes: [{name: "grading-method", fieldName: "gradingMethod", type: {text: "string"}}],
+            members: [{kind: "field", name: "gradingMethod", attribute: "grading-method", type: {text: "string"}}],
+          }],
+        },
+        {
+          path: "src/widgets/webwriter-text.ts",
+          exports: [{kind: "custom-element-definition", name: "webwriter-text", declaration: {name: "WebwriterText"}}],
+          declarations: [{
+            kind: "class",
+            name: "WebwriterText",
+            superclass: {name: "WebwriterTask", module: "/src/components/webwriter-task"},
+            attributes: [{name: "rows", fieldName: "rows", type: {text: "number"}}],
+            members: [
+              {kind: "field", name: "rows", attribute: "rows", type: {text: "number"}},
+              {kind: "field", name: "gradingMethod", type: {text: "string"}, description: "How answers are scored."},
+            ],
+          }],
+        },
+      ],
+    }
+    const refs = widgetReferenceFromManifest(manifest, ["webwriter-text"])
+    expect(refs).toHaveLength(1)
+    expect(refs[0].attributes.some(a => a.name === "grading-method")).toBe(true)
+
+    const dom = installHappyDomWindow()
+    try {
+      const template = document.createElement("template")
+      template.innerHTML = `<webwriter-text grading-method="completion"><p slot="prompt">Erkläre.</p></webwriter-text>`
+      const elements = new Map(refs.map(ref => [ref.tag, ref]))
+      const problems = await aiWidgetMarkupProblems([template.content], elements, new Set(["webwriter-text"]))
+      expect(problems).toEqual([])
+    }
+    finally {
+      await dom.close()
+    }
+  })
+})
