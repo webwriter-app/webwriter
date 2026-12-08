@@ -76,7 +76,7 @@ export async function aiWidgetMarkupProblems(fragments: ParentNode[], elements: 
         if(unknown.length) problems.push(`<${tag} ${name}="${value}">: the items must be among ${literals.words.map(word => JSON.stringify(word)).join(", ")}.`)
       }
       else if(type === "number" && value.trim() && Number.isNaN(Number(value))) problems.push(`<${tag} ${name}="${value}">: the value must be a number.`)
-      else if(/\[\]$|^(Record|Array)<|^\{/.test(type) && value.trim()) {
+      else if(/\[\]$|^(Record|Array)<|^\{/.test(type) && !type.split("|").some(part => part.trim() === "string") && value.trim()) {
         try { JSON.parse(value) }
         catch { problems.push(`<${tag} ${name}>: the value must be JSON of type ${type}.`) }
       }

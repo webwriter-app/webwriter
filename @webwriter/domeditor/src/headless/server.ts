@@ -4,6 +4,8 @@ import {existsSync} from "node:fs"
 import {dirname, join, resolve} from "node:path"
 import {fileURLToPath, pathToFileURL} from "node:url"
 import {Worker} from "node:worker_threads"
+import type {WebWriterPackage} from "../packages"
+import {HeadlessPackageCache} from "./package-cache"
 
 export type HeadlessServerOptions = {
   host?: string
@@ -12,13 +14,22 @@ export type HeadlessServerOptions = {
   maxSessions?: number
   sessionTtlMs?: number
   workerUrl?: URL
+  cacheDir?: string
+  preloadPackages?: string[]
+  packageCache?: HeadlessPackageCache
 }
 
 type WorkerResponse = {
+  kind?: undefined
   id: number
   ok: boolean
   result?: unknown
   error?: string
+} | {
+  kind: "cache"
+  reqId: number
+  op: "peekCatalog" | "resolveDependencies" | "httpGet"
+  payload?: Record<string, unknown>
 }
 
 type ActiveSession = {
@@ -96,6 +107,7 @@ export function createHeadlessServer(options: HeadlessServerOptions = {}) {
   const maxSessions = options.maxSessions ?? 16
   const sessionTtlMs = options.sessionTtlMs ?? 10 * 60 * 1000
   const workerUrl = options.workerUrl ?? defaultWorkerUrl()
+  const packageCache = options.packageCache ?? new HeadlessPackageCache({cacheDir: options.cacheDir})
   const sessions = new Map<string, ActiveSession>()
 
   const callWorker = (session: ActiveSession, cmd: "open" | "callTool" | "serialize" | "dispose", payload?: Record<string, unknown>) => {
@@ -133,6 +145,39 @@ export function createHeadlessServer(options: HeadlessServerOptions = {}) {
       closed: false,
     }
     worker.on("message", (msg: WorkerResponse) => {
+      if(msg.kind === "cache") {
+        void (async() => {
+          try {
+            const p = msg.payload ?? {}
+            let result: unknown = null
+            if(msg.op === "peekCatalog") {
+              result = packageCache.peekCatalog() ?? null
+            }
+            else if(msg.op === "resolveDependencies") {
+              const pkgs = Array.isArray(p.packages) ? p.packages as WebWriterPackage[] : []
+              const baseUrl = typeof p.baseUrl === "string" ? p.baseUrl : undefined
+              result = await packageCache.resolveDependencies(pkgs, baseUrl)
+            }
+            else if(msg.op === "httpGet") {
+              const rawUrl = typeof p.url === "string" ? p.url : ""
+              const accept = typeof p.accept === "string" ? p.accept : ""
+              result = rawUrl ? await packageCache.httpGet(rawUrl, accept) : null
+            }
+            if(!session.closed) worker.postMessage({kind: "cacheReply", reqId: msg.reqId, ok: true, result})
+          }
+          catch(error) {
+            if(!session.closed) {
+              worker.postMessage({
+                kind: "cacheReply",
+                reqId: msg.reqId,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              })
+            }
+          }
+        })()
+        return
+      }
       const pending = session.pending.get(msg.id)
       if(!pending) return
       session.pending.delete(msg.id)
@@ -168,7 +213,16 @@ export function createHeadlessServer(options: HeadlessServerOptions = {}) {
     const path = url.pathname
 
     if(request.method === "GET" && path === "/health") {
-      json(response, 200, {ok: true, sessions: sessions.size, max_sessions: maxSessions})
+      const cacheStats = packageCache.stats()
+      json(response, 200, {
+        ok: true,
+        sessions: sessions.size,
+        max_sessions: maxSessions,
+        cache_warm: cacheStats.warm,
+        cached_plans: cacheStats.cachedPlans,
+        cached_http: cacheStats.cachedHttp,
+        warmed_packages: cacheStats.warmedPackages,
+      })
       return
     }
 
@@ -256,6 +310,7 @@ export function createHeadlessServer(options: HeadlessServerOptions = {}) {
   return {
     server,
     sessions,
+    packageCache,
     async listen() {
       await new Promise<void>((resolveListen, rejectListen) => {
         const onError = (error: Error) => {
@@ -284,19 +339,44 @@ export function createHeadlessServer(options: HeadlessServerOptions = {}) {
   }
 }
 
+const parsePreloadPackages = (raw: string | undefined): string[] => {
+  if(raw === undefined) return ["@webwriter/tasks"]
+  const trimmed = raw.trim()
+  if(!trimmed || trimmed.toLowerCase() === "none") return []
+  return trimmed.split(",").map(item => item.trim()).filter(Boolean)
+}
+
 const isDirectRun = Boolean(process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
 if(isDirectRun) {
   const host = process.env.WEBWRITER_HEADLESS_HOST || "127.0.0.1"
   const port = Number(process.env.WEBWRITER_HEADLESS_PORT || "1235")
   const maxSessions = Number(process.env.WEBWRITER_HEADLESS_MAX_SESSIONS || "16")
+  const cacheDir = process.env.WEBWRITER_HEADLESS_CACHE_DIR || ""
+  const preloadPackages = parsePreloadPackages(process.env.WEBWRITER_HEADLESS_PRELOAD_PACKAGES)
+  const warmOnly = process.env.WEBWRITER_HEADLESS_WARM_ONLY === "1"
+
+  if(warmOnly) {
+    const cache = new HeadlessPackageCache({cacheDir})
+    const warmed = await cache.warmPackages(preloadPackages)
+    console.log(`WebWriter headless cache warmed: ${JSON.stringify(warmed)}`)
+    process.exit(0)
+  }
+
   const instance = createHeadlessServer({
     host,
     port: Number.isFinite(port) ? port : 1235,
     token: process.env.WEBWRITER_HEADLESS_TOKEN || "",
     maxSessions: Number.isFinite(maxSessions) && maxSessions > 0 ? maxSessions : 16,
+    cacheDir,
+    preloadPackages,
   })
   const address = await instance.listen()
   console.log(`WebWriter headless server listening on ${address.url} (token=${Boolean(process.env.WEBWRITER_HEADLESS_TOKEN)}, max_sessions=${maxSessions})`)
+  if(preloadPackages.length) {
+    void instance.packageCache.warmPackages(preloadPackages).then(res => {
+      console.log(`WebWriter headless cache preloaded: ${JSON.stringify(res)}`)
+    }).catch(() => {})
+  }
   let stopping = false
   const shutdown = async () => {
     if(stopping) return
