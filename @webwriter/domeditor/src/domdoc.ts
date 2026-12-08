@@ -86,7 +86,7 @@ export type DOMSelection = {
  * source document remains unchanged until accept() merges the branch update. */
 export type DOMChangePreview = {
   readonly active: boolean
-  accept(changeId: string): boolean
+  accept(changeId: string, validate?: () => void): boolean
   reject(): boolean
 }
 

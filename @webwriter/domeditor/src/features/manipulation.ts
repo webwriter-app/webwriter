@@ -4642,8 +4642,9 @@ export class ManipulationFeature extends EditorFeature {
     const selection = document.getSelection()
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null
     const root = getDocumentRoot()
-    // Outside an editable field, spatial commands create a new root item.
-    const spatial = (features.canvas.active || features.slides.active) && !this.hasNestedInsertionSelection() ? document.body : null
+    // Outside a nested field, the ribbon inserts into the visible slide or canvas body.
+    const editingRoot = features.canvas.editingRoot
+    const spatial = editingRoot && !this.hasNestedInsertionSelection() ? editingRoot : null
     const selected = features.selection.captureSelectedElement ?? $.selectedElement
     const point = spatial ?? selected?.parentElement ?? range?.startContainer ?? root
     const placement = this.insertionPlacementCheck(point, false, this.boardHeadingSelection(range))

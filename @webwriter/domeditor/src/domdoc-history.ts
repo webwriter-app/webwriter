@@ -204,10 +204,13 @@ export class SharedDOMHistory {
       throw error
     }
 
-    let active = true
+    let active = true, sourceChanged = false
+    const onSourceUpdate = () => { sourceChanged = true }
+    this.doc.on("update", onSourceUpdate)
     const finish = () => {
       if(!active) return false
       active = false
+      this.doc.off("update", onSourceUpdate)
       binding.destroy()
       this.#activeDOMPreview = null
       this.#renderedDocBinding = null
@@ -221,12 +224,18 @@ export class SharedDOMHistory {
       get active() {
         return active
       },
-      accept: changeId => {
+      accept: (changeId, validate) => {
         if(!active) return false
         if(this.#capturedChanges.has(changeId)) {
           throw new Error(`A captured change with id '${changeId}' already exists`)
         }
         binding.sync()
+        if(validate) {
+          // Reconcile edits received during review into the private branch first.
+          // A failed check can still reject it without publishing the AI update.
+          if(sourceChanged) Y.applyUpdate(previewYDoc, Y.encodeStateAsUpdate(this.doc, sourceStateVector))
+          validate()
+        }
         const update = Y.encodeStateAsUpdate(previewYDoc, sourceStateVector)
         this.#applyCapturedUpdate(changeId, update)
         binding.adoptNodePairs()

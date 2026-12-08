@@ -50,6 +50,93 @@ describe("the AI's view of the selection", () => {
 })
 
 describe("checking AI operations before they are queued", () => {
+  it("rejects invalid nested content with a deterministic correction before preview", async () => {
+    await withAIEditor("<ul><li>Keep</li></ul>", editor => {
+      const state = editor.features.state.actions
+      const target = aiElementTarget(editor, "ul")
+      const operations: AIChangeOperation[] = [
+        {type: "insert_html", target, position: "append", html: "<li>Valid</li>"},
+        {type: "insert_html", target, position: "append", html: "<li><ol><p>Misplaced</p></ol></li>"},
+      ]
+      const check = () => state.checkAIOperations({type: "checkAIOperations", operations, diagnostics: true})
+      expect(check()).toMatchObject({status: "invalid", diagnostics: [{code: "invalid_children", operationIndex: 1, element: "ol", suggestion: expect.stringContaining("<li>")}]})
+      expect(check()).toEqual(check())
+      expect(() => state.previewAIOperations({type: "previewAIOperations", editId: "invalid-list", summary: "Edit list", operations})).toThrow("Invalid children in <ol>")
+      expect(editor.toHTML(true)).toBe("<ul><li>Keep</li></ul>")
+      expect(editor.isEditingLocked).toBe(false)
+    })
+  })
+
+  it("checks the combined result when two removals would leave an empty table head", async () => {
+    await withAIEditor("<table><thead><tr><th>A</th></tr><tr><th>B</th></tr></thead></table>", editor => {
+      const state = editor.features.state.actions
+      const operations: AIChangeOperation[] = ["tr:first-child", "tr:last-child"].map(selector => ({type: "remove", target: aiElementTarget(editor, selector)}))
+      for(const op of operations) expect(state.checkAIOperations({type: "checkAIOperations", operations: [op]}).status).toBe("checked")
+      expect(state.checkAIOperations({type: "checkAIOperations", operations, diagnostics: true})).toMatchObject({status: "invalid", diagnostics: [{operationIndex: 1, element: "thead"}]})
+    })
+  })
+
+  it("allows a required child to be replaced across two operations", async () => {
+    await withAIEditor("<table><thead><tr><th>Old</th></tr></thead></table>", editor => {
+      const state = editor.features.state.actions
+      const operations: AIChangeOperation[] = [
+        {type: "remove", target: aiElementTarget(editor, "tr")},
+        {type: "insert_html", target: aiElementTarget(editor, "thead"), position: "append", html: "<tr><th>New</th></tr>"},
+      ]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations}).status).toBe("checked")
+      state.previewAIOperations({type: "previewAIOperations", editId: "replace-row", summary: "Replace a row", operations})
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "replace-row"})
+      expect(document.querySelector("thead")?.innerHTML).toBe("<tr><th>New</th></tr>")
+    })
+  })
+
+  it("keeps an imported list child while enforcing the rule for new siblings", async () => {
+    await withAIEditor("<ul><p>Imported</p><li>Existing</li></ul>", editor => {
+      const target = aiElementTarget(editor, "ul"), state = editor.features.state.actions
+      const check = (html: string) => state.checkAIOperations({type: "checkAIOperations", diagnostics: true, operations: [
+        {type: "insert_html", position: "append", target, html},
+      ]})
+      expect(check("<li>Allowed</li>").status).toBe("checked")
+      expect(check("<p>Invalid</p>")).toMatchObject({status: "invalid", diagnostics: [{element: "ul", operationIndex: 0}]})
+      expect(document.querySelector("ul > p")?.textContent).toBe("Imported")
+    })
+  })
+
+  it("rejects replacement navigation supplied inside a new slide", async () => {
+    await withAIEditor("<p>Existing</p>", editor => {
+      const state = editor.features.state.actions, target = state.readAIDocument({type: "readAIDocument"}).target
+      const check = state.checkAIOperations({type: "checkAIOperations", diagnostics: true, operations: [
+        {type: "replace_document", target, layout: "slides", slides: ['<nav class="ww-slide-directions"><a href="#missing">Next</a></nav>']},
+      ]})
+      expect(check).toMatchObject({status: "invalid", diagnostics: [{code: "invalid_layout", element: "nav", operationIndex: 0}]})
+    })
+  })
+
+  it("checks a concurrent merge before making a reviewed change permanent", async () => {
+    await withAIEditor("<ul><li>Keep</li></ul>", editor => {
+      const state = editor.features.state.actions, target = aiElementTarget(editor, "ul")
+      state.previewAIOperations({type: "previewAIOperations", editId: "merged-list", summary: "Add an item", operations: [
+        {type: "insert_html", target, position: "append", html: "<li>AI item</li>"},
+      ]})
+      const list = editor.doc.body.get(0) as Y.XmlElement
+      editor.doc.doc.transact(() => list.insert(0, [new Y.XmlElement("p")]), "remote")
+      expect(() => state.acceptAIEdit({type: "acceptAIEdit", editId: "merged-list"})).toThrow("Invalid children in <ul>")
+      expect(editor.doc.body.toString()).not.toContain("AI item")
+      expect(editor.doc.body.toString()).toContain("<p>")
+      expect(editor.isEditingLocked).toBe(false)
+    })
+  })
+
+  it("reports source errors that an HTML parser would silently recover", async () => {
+    await withAIEditor("<p>Keep</p>", editor => {
+      const state = editor.features.state.actions, target = aiElementTarget(editor, "p")
+      const result = state.checkAIOperations({type: "checkAIOperations", diagnostics: true, operations: [
+        {type: "replace_html", target, html: '<p title="first" title="second">Ambiguous</p>'},
+      ]})
+      expect(result).toMatchObject({status: "invalid", diagnostics: [{code: "html_parse_error", operationIndex: 0, message: expect.stringContaining("duplicate-attribute at line 1")}]})
+    })
+  })
+
   it("validates like a preview, reports what the change removes and leaves the document untouched", async () => {
     await withAIEditor('<div class="ww-slides-viewport"><section class="ww-slide"><h2>Tides</h2><p>The Moon pulls.</p></section><section class="ww-slide"><p>Another slide</p></section></div>', editor => {
       const state = editor.features.state.actions
@@ -2123,6 +2210,46 @@ describe("AI document operations preserve authored layout DOM", () => {
     })
   })
 
+  it("builds a navigable Slides deck from per-slide contents and keeps it through save and undo", async () => {
+    await withAIEditor("<p></p>", async editor => {
+      const state = editor.features.state.actions
+      const {target} = state.readAIDocument({type: "readAIDocument"})
+      const operations: AIChangeOperation[] = [{type: "replace_document", target, layout: "slides", slides: [
+        '<h2 style="left:64px;top:64px;width:900px">First</h2><p style="left:64px;top:160px;width:900px">Alpha</p>',
+        '<h2 style="left:64px;top:64px;width:900px">Second</h2><p style="left:64px;top:160px;width:900px">Beta</p>',
+        '<h2 style="left:64px;top:64px;width:900px">Third</h2><p style="left:64px;top:160px;width:900px">Gamma</p>',
+      ]}]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations})).toMatchObject({status: "checked"})
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "slides-array", summary: "Create slides", operations})).toMatchObject({status: "previewing"})
+      const slides = Array.from(document.querySelectorAll<HTMLElement>(".ww-slides-viewport > section.ww-slide"))
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".ww-slides-navigation > a"))
+      expect(slides.map(slide => slide.querySelector("h2")?.textContent)).toEqual(["First", "Second", "Third"])
+      expect(links.map(link => link.getAttribute("href"))).toEqual(slides.map(slide => `#${slide.id}`))
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "slides-array"})
+      const saved = new DOMParser().parseFromString(await editor.serializeHTML(), "text/html")
+      expect(saved.querySelectorAll(".ww-slides-viewport > section.ww-slide")).toHaveLength(3)
+      expect(saved.querySelectorAll(".ww-slides-navigation > a")).toHaveLength(3)
+      expect(state.undoAIEdit({type: "undoAIEdit", editId: "slides-array"})).toMatchObject({status: "undone"})
+      expect(documentLayoutMode()).toBe("document")
+    })
+  })
+
+  it("reports parse errors in an individual structured slide before changing the document", async () => {
+    await withAIEditor("<p></p>", editor => {
+      const state = editor.features.state.actions
+      const {target} = state.readAIDocument({type: "readAIDocument"})
+      const original = editor.toHTML(true)
+      expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [{
+        type: "replace_document", target, layout: "slides", slides: [
+          '<h2 style="left:64px;top:64px">Valid</h2>',
+          '<p style="left:64px;top:64px" style="left:80px">Duplicate</p>',
+        ],
+      }]})).toThrow(/duplicate-attribute/)
+      expect(editor.toHTML(true)).toBe(original)
+      expect(documentLayoutMode()).toBe("document")
+    })
+  })
+
   it("rejects malformed or overlapping generated native layouts before mutating the document", async () => {
     await withAIEditor("<p></p>", editor => {
       const state = editor.features.state.actions
@@ -2181,9 +2308,10 @@ describe("AI document operations preserve authored layout DOM", () => {
     })
   })
 
-  it("no longer advertises a layouts capability topic", async () => {
+  it("exposes layout rules through the schema capability topic", async () => {
     await withAIEditor("<p>Text</p>", editor => {
-      expect(editor.getActionHandler("readAIEditorCapabilities")({type: "readAIEditorCapabilities"}) as any).toMatchObject({topics: ["elements", "styles"]})
+      expect(editor.getActionHandler("readAIEditorCapabilities")({type: "readAIEditorCapabilities"}) as any).toMatchObject({topics: ["schema", "elements", "styles"], preflightTool: "check_document_change"})
+      expect(editor.getActionHandler("readAIEditorCapabilities")({type: "readAIEditorCapabilities", topic: "schema", query: "layout:slides"})).toMatchObject({entries: [{name: "slides"}]})
       expect(() => editor.getActionHandler("readAIEditorCapabilities")({type: "readAIEditorCapabilities", topic: "layouts"})).toThrow("Unknown capability topic")
     })
   })
@@ -2282,12 +2410,15 @@ describe("AI proposal feedback", () => {
 })
 
 describe("AI formulas", () => {
-  it("inserts MathML content even where the parser keeps it in the HTML namespace", async () => {
+  it("inserts block MathML as a native sibling and rejects a block formula inside prose", async () => {
     await withAIEditor("<p>Area</p>", editor => {
       const state = editor.features.state.actions
       const body = (state.readAIDocument({type: "readAIDocument"}) as {target: string}).target
+      expect(() => state.checkAIOperations({type: "checkAIOperations", operations: [
+        {type: "insert_html", target: body, position: "append", html: '<p><math display="block"><mi>A</mi></math></p>'},
+      ]})).toThrow("Invalid children in <p>")
       state.previewAIOperations({type: "previewAIOperations", editId: "formula", summary: "Add a formula", operations: [{type: "insert_html", target: body, position: "append",
-        html: `<p><math display="block"><mrow><mi>A</mi><mo>=</mo><mfrac><mrow><mi>a</mi><mi>h</mi></mrow><mn>2</mn></mfrac></mrow></math></p>`}]})
+        html: `<math display="block"><mrow><mi>A</mi><mo>=</mo><mfrac><mrow><mi>a</mi><mi>h</mi></mrow><mn>2</mn></mfrac></mrow></math>`}]})
       expect(document.querySelector("math mfrac mn")?.textContent).toBe("2")
       state.rejectAIEdit({type: "rejectAIEdit", editId: "formula"})
     })

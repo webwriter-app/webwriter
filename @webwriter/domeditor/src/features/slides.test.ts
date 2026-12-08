@@ -459,8 +459,28 @@ describe("CSS-only Slides layout", () => {
   it("inserts on the visible slide when selection endpoints have disappeared", () => {
     seed()
     document.getSelection()!.removeAllRanges()
+    expect(editor.features.manipulation.unavailableInsertions()).not.toContain("element:details")
     editor.features.manipulation.actions.insertElement({type: "insertElement", tag: "details"})
     expect(slides()[1].querySelector(":scope > details")?.parentElement).toBe(slides()[1])
+  })
+
+  it("checks ribbon items against the slide or the widget field being edited", () => {
+    const [one, two] = seed()
+    editor.schema.extendWidgets([{tagName: "prompt-field", editingConfig: {content: "p+", isolating: false}}])
+    const field = document.createElement("prompt-field")
+    field.innerHTML = "<p>Prompt</p>"
+    one.append(field)
+    const manipulation = editor.features.manipulation
+    manipulation.actions.setInsertionSnippets({type: "setInsertionSnippets", snippets: [
+      {id: "user-snippet:heading", html: "<h2>Topic</h2>"},
+    ]})
+    $.move(field.firstElementChild!.firstChild!, 1)
+    expect(manipulation.unavailableInsertions()).toEqual(expect.arrayContaining(["element:h2", "element:table", "user-snippet:heading"]))
+    $.move(two.querySelector("p")!.firstChild!, 1)
+    const unavailable = manipulation.unavailableInsertions()
+    for(const action of ["element:p", "element:h2", "element:table", "widget:prompt-field", "user-snippet:heading"]) {
+      expect(unavailable).not.toContain(action)
+    }
   })
 
   it("keeps slide zoom and controls local, and restores the view on teardown", async () => {

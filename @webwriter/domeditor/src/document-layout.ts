@@ -155,7 +155,7 @@ const nativeLayoutElement = (element: ReadableElement, name: string, className: 
     : element.localName === name && hasClass(element, className) && !element.hasAttribute("is")
 }
 
-const layoutPrimitives = {
+export const layoutPrimitives = {
   group: ["section", "ww-board-group"],
   column: ["section", "ww-board-column"],
   card: ["article", "ww-board-card"],
@@ -170,7 +170,7 @@ type LayoutPrimitive = keyof typeof layoutPrimitives
 const layoutPrimitiveRoles = Object.keys(layoutPrimitives) as LayoutPrimitive[]
 export type LayoutContainer = Exclude<DocumentLayoutMode, "document"> | "group" | "column" | "card" | "viewport" | "slide"
 
-const layoutPrimitiveParents: Record<LayoutPrimitive, readonly LayoutContainer[]> = {
+export const layoutPrimitiveParents: Record<LayoutPrimitive, readonly LayoutContainer[]> = {
   group: ["board"], column: ["board", "group"], card: ["column"],
   viewport: ["slides"], slide: ["viewport"], slideNavigation: ["slides"], slideDirections: ["slide"],
   startingView: ["canvas"],

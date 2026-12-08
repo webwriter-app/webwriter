@@ -2075,6 +2075,14 @@ export function captureRangeIdentity(range: Range) {
  * Clone the range in inert DOM instead, preserving native partial-node rules. */
 export function cloneRangeContents(range: Range) {
   if(range.collapsed) return getInertDocument(range.startContainer).createDocumentFragment()
+  // Operations beside an element select whole children by offset. Copy them
+  // directly so reading one paragraph never clones its document-sized parent.
+  if(range.startContainer === range.endContainer && range.startContainer instanceof Element) {
+    const fragment = getInertDocument(range.startContainer).createDocumentFragment()
+    let node: ChildNode | null = range.startContainer.childNodes[range.startOffset]
+    for(let i = range.startOffset; node && i < range.endOffset; i++, node = node.nextSibling) fragment.append(cloneInert(node, true))
+    return fragment
+  }
   return cloneRangeIn(range.commonAncestorContainer, range)!.range.cloneContents()
 }
 

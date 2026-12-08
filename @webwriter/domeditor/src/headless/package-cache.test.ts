@@ -1,14 +1,60 @@
 import {mkdtemp, rm} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
-import {describe, expect, it} from "vitest"
+import {describe, expect, it, vi} from "vitest"
 import {HeadlessPackageCache, dependencyPlanKey, isCacheablePackageUrl} from "./package-cache"
 import {createHeadlessServer} from "./server"
 import {aiWidgetMarkupProblems} from "../ai-widget-checks"
 import {widgetReferenceFromManifest, type AIWidgetElementReference} from "../ai-widget-reference"
+import {WebWriterPackageRegistry, type WebWriterPackage} from "../packages"
 import {installHappyDomWindow} from "./happy-dom-env"
 
 describe("HeadlessPackageCache", () => {
+  it("checks accumulated set_attributes against the complete headless widget host", async () => {
+    const dom = installHappyDomWindow()
+    const {HeadlessDocumentSession} = await import("./document-session")
+    const pkg: WebWriterPackage = {
+      name: "@webwriter/host", version: "1.0.0", label: "Host", authors: [], keywords: [], links: {}, scripts: [], styles: [],
+      manifest: {name: "@webwriter/host", version: "1.0.0", customElements: "custom-elements.json"},
+      members: [{id: "@webwriter/host@1.0.0:./widget.js", packageName: "@webwriter/host", packageVersion: "1.0.0",
+        exportName: "ww-host", kind: "widget", label: "Host", insertable: true, tagName: "ww-host"}],
+    }
+    const registry = new WebWriterPackageRegistry()
+    vi.spyOn(registry, "readCustomElementsManifest").mockResolvedValue({modules: [{kind: "javascript-module", path: "widget.js",
+      declarations: [{kind: "class", name: "WWHost", attributes: [{name: "solution", type: {text: "string[]"}}]}],
+      exports: [{kind: "custom-element-definition", name: "ww-host", declaration: {name: "WWHost"}}]}]})
+    const session = await HeadlessDocumentSession.open({
+      html: `<ww-host solution="[]"><script type="application/json" slot="data">{"items":[]}</script><p>${"x".repeat(12_500)}</p></ww-host>`,
+      packages: [pkg], registry,
+      resolveDependencies: async() => ({entries: [], map: {imports: {}}}) as never,
+    })
+    try {
+      const {elements} = session.editor.features.state.actions.inspectAIElements({type: "inspectAIElements", selector: "ww-host"})
+      const {elements: secondRead} = session.editor.features.state.actions.inspectAIElements({type: "inspectAIElements", selector: "ww-host"})
+      const target = elements[0].target
+      const secondTarget = secondRead[0].target
+      const configured = session.editor.features.state.actions.readAIWidgetAttributeEdits({type: "readAIWidgetAttributeEdits", operations: [
+        {type: "set_attributes", target, attributes: {solution: '["a"]'}},
+        {type: "set_attributes", target: secondTarget, attributes: {solution: "not-json"}},
+      ]})
+      expect(configured.widgets).toHaveLength(1)
+      expect(configured.widgets[0].length).toBeGreaterThan(12_000)
+      await expect((session as any).proposalWidgetProblems([
+        {type: "set_attributes", target, attributes: {solution: '["a"]'}},
+        {type: "set_attributes", target: secondTarget, attributes: {solution: "not-json"}},
+      ])).resolves.toContain("<ww-host solution>: the value must be JSON of type string[].")
+
+      const bodyTarget = session.editor.features.state.actions.readAIDocument({type: "readAIDocument"}).target
+      await expect((session as any).proposalWidgetProblems([
+        {type: "set_attributes", target: bodyTarget, attributes: {solution: "not-json"}},
+      ])).resolves.toEqual([])
+    }
+    finally {
+      session.dispose()
+      await dom.close()
+    }
+  }, 30_000)
+
   it("deduplicates public npm/jsdelivr GETs and persists dependency plans across restarts", async() => {
     const dir = await mkdtemp(join(tmpdir(), "ww-headless-cache-"))
     try {

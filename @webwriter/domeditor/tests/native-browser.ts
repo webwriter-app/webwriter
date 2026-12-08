@@ -8011,6 +8011,88 @@ await check("clicks below closed details keep hidden media collapsed", async () 
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 })
 
+await check("AI slide contents survive save, reopen, navigation, and later ribbon insertion", async () => {
+  const firstFrame = document.createElement("iframe"), reopened = document.createElement("iframe")
+  const {AppRibbon} = await import("../src/components/ribbon")
+  const ribbon = new AppRibbon()
+  ribbon.settings = {...ribbon.settings, disableAI: true}
+  ribbon.activeMenu = "Start"
+  nativeRootEditor.addAppendix(ribbon)
+  for(const frame of [firstFrame, reopened]) frame.style.cssText = "width:900px;height:620px;max-width:none"
+  const boot = '<script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script>'
+  firstFrame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style></head><body><p></p>${boot}</body>`
+  nativeRootEditor.addAppendix(firstFrame)
+  try {
+    for(let attempt = 0; !firstFrame.contentWindow?.editor && attempt < 200; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    const first = firstFrame.contentWindow?.editor!
+    assert(first, `Slides AI frame did not initialize: ${firstFrame.contentWindow?.editorError}`)
+    const state = first.features.state.actions
+    const target = state.readAIDocument({type: "readAIDocument"}).target
+    state.previewAIOperations({type: "previewAIOperations", editId: "ai-slide-deck", summary: "Create slides", operations: [{
+      type: "replace_document", target, layout: "slides", slides: ["First", "Second", "Third", "Fourth"].map((name, index) =>
+        `<h2 style="left:64px;top:64px;width:900px">${name}</h2><p style="left:64px;top:160px;width:900px">Page ${index + 1}</p>`),
+    }]})
+    state.acceptAIEdit({type: "acceptAIEdit", editId: "ai-slide-deck"})
+    const saved = await first.serializeHTML()
+    reopened.srcdoc = saved.replace("</body>", `${boot}</body>`)
+    nativeRootEditor.addAppendix(reopened)
+    for(let attempt = 0; !reopened.contentWindow?.editor && attempt < 200; attempt++) await new Promise(resolve => setTimeout(resolve, 25))
+    const editor = reopened.contentWindow?.editor!, doc = reopened.contentDocument!
+    assert(editor, `Reopened Slides frame did not initialize: ${reopened.contentWindow?.editorError}`)
+    const slides = Array.from(doc.querySelectorAll<HTMLElement>(".ww-slides-viewport > section.ww-slide"))
+    const links = Array.from(doc.querySelectorAll<HTMLAnchorElement>(".ww-slides-navigation > a"))
+    assert(slides.length === 4 && links.length === 4, "saved Slides deck lost a slide or navigation link")
+    ribbon.addEventListener("ribbon-button-click", event => {
+      const label = (event as CustomEvent<{label: string}>).detail.label
+      if(label === "element:p") editor.features.manipulation.actions.insertElement({type: "insertElement", tag: "p"})
+    })
+    for(const [index, slide] of slides.entries()) {
+      links[index].click()
+      await layoutFrame(); await layoutFrame()
+      assert(reopened.contentWindow!.location.hash === `#${slide.id}` && editor.features.slides.current() === slide,
+        `slide ${index + 1} did not navigate`)
+      const viewport = slide.parentElement!.getBoundingClientRect(), visible = slide.getBoundingClientRect()
+      const center = viewport.left + viewport.width / 2
+      assert(visible.left <= center && visible.right >= center, `slide ${index + 1} is not visible in the viewport`)
+      assert(editor.features.slides.selectStart(slide), `could not place a selection in slide ${index + 1}`)
+      assert(editor.features.slides.containingSlide(doc.getSelection()?.anchorNode ?? null) === slide,
+        `selection is outside slide ${index + 1}`)
+      ribbon.unavailableInsertions = new Set(editor.features.manipulation.unavailableInsertions())
+      ribbon.activeMenu = "Start"
+      ribbon.expanded = true
+      await ribbon.updateComplete
+      await Promise.all(Array.from(ribbon.shadowRoot!.querySelectorAll<import("../src/components/ribbon-drawer").RibbonDrawer>("ribbon-drawer"), drawer => drawer.updateComplete))
+      const paragraphButton = Array.from(ribbon.shadowRoot!.querySelectorAll<RibbonButton>("ribbon-button")).find(button => button.action === "element:p")
+      if(!paragraphButton) throw new Error("the actual ribbon does not expose the Paragraph insertion button")
+      await paragraphButton.updateComplete
+      const nativeParagraphButton = paragraphButton.shadowRoot?.querySelector<HTMLButtonElement>("button.main-button")
+      if(!nativeParagraphButton) throw new Error("the Paragraph ribbon button has no native button")
+      assert(!nativeParagraphButton.disabled && nativeParagraphButton.getAttribute("aria-disabled") !== "true",
+        `the actual Paragraph ribbon button is disabled on slide ${index + 1}`)
+      const before = new Set(slide.children)
+      nativeParagraphButton.click()
+      await layoutFrame()
+      const added = Array.from(slide.children).find(child => !before.has(child)) as HTMLElement | undefined
+      if(added?.localName !== "p" || !added.isContentEditable) {
+        throw new Error(`ribbon insertion did not create an editable paragraph directly on slide ${index + 1}: ${added?.outerHTML}`)
+      }
+      added.textContent = `Ribbon paragraph marker ${index + 1}`
+    }
+    const savedAfterRibbon = await editor.serializeHTML()
+    const savedSlides = Array.from(new DOMParser().parseFromString(savedAfterRibbon, "text/html")
+      .querySelectorAll<HTMLElement>(".ww-slides-viewport > section.ww-slide"))
+    assert(savedSlides.length === slides.length, "edited serialization lost Slides sections")
+    for(const [index, savedSlide] of savedSlides.entries()) {
+      const marker = `Ribbon paragraph marker ${index + 1}`
+      assert(Array.from(savedSlide.children).some(child => child.localName === "p" && child.textContent === marker),
+        `edited serialization did not retain the marker in slide ${index + 1}`)
+      assert(savedSlides.every((other, otherIndex) => otherIndex === index || !other.textContent?.includes(marker)),
+        `edited serialization retained the marker in the wrong slide for slide ${index + 1}`)
+    }
+  }
+  finally { firstFrame.contentWindow?.editor?.destroy(); reopened.contentWindow?.editor?.destroy(); firstFrame.remove(); reopened.remove(); ribbon.remove() }
+})
+
 await check("focused AI previews preserve widgets, contextual HTML, and rendered styles", async () => {
   const paragraph = document.createElement("p")
   paragraph.id = "ai-native-paragraph"

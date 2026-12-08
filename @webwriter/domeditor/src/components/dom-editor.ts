@@ -88,6 +88,7 @@ import {
   type PackageTestResult,
   type PackageDocumentationReadOptions,
   type PackageDocumentationResult,
+  customElementsManifestPath,
   type WebWriterPackage,
 } from "../packages"
 import { documentTreeAttributeNames, getElementPresentation, isLineBreakElement, imageMapPopupImage, imageMapPopups, popupContentForToggle, popupDisplayToggle, popupElementRole } from "../element-names"
@@ -220,9 +221,11 @@ import {LocalPackageManager} from "../local-package-manager"
 import {defaultDocumentTheme} from "../document-themes"
 import type {AIDocumentToolCall, AIDocumentToolHandler} from "../ai-client"
 import {AI_HTML_CHARACTERS, estimateAITextTokens} from "../ai-context"
-import {aiPage, similarAINames, type AIChangeOperation} from "../ai-tools"
+import {aiPage, similarAINames, validateAIChangeOperations, type AIChangeOperation} from "../ai-tools"
 import {readmeAuthorNotes, shareAttributes, widgetReferenceExamples, widgetReferenceFromManifest, widgetReferenceFromReadme, type AIWidgetElementReference} from "../ai-widget-reference"
-import {aiWidgetMarkupProblems} from "../ai-widget-checks"
+import {aiWidgetMarkupFragments, aiWidgetMarkupProblems} from "../ai-widget-checks"
+import {readAIAuthoringReference} from "../ai-authoring-reference"
+import {aiValidationDiagnostic} from "../ai-document-validation"
 import type {TableSelectionState} from "../table"
 import {
   defaultGraphicShapePaint,
@@ -3996,12 +3999,11 @@ export class DomEditor extends LitElement {
 
   /** Problems in the widgets that a proposal's HTML contains, checked against their packages' manifests. */
   private async aiProposalWidgetProblems(operations: AIChangeOperation[], signal?: AbortSignal) {
-    const inert = getInertDocument()
-    const fragments = operations.flatMap(operation => "html" in operation && typeof operation.html === "string" ? [operation.html] : []).map(html => {
-      const template = inert.createElement("template")
-      template.innerHTML = html
-      return template.content
-    })
+    const configuredWidgets = operations.some(operation => operation.type === "set_attributes")
+      ? ((await this.execute({type: "readAIWidgetAttributeEdits", operations}, {signal}) as {widgets?: unknown}).widgets ?? [])
+      : []
+    const fragments = aiWidgetMarkupFragments(operations, Array.isArray(configuredWidgets)
+      ? configuredWidgets.filter((html): html is string => typeof html === "string") : [])
     const used = new Set(fragments.flatMap(fragment => Array.from(fragment.querySelectorAll("*"), element => element.localName)).filter(name => name.includes("-")))
     const elements = new Map<string, AIWidgetElementReference>(), packageTags = new Set<string>()
     for(const pkg of this.installedPackages) {
@@ -4010,10 +4012,18 @@ export class DomEditor extends LitElement {
       const {local} = this.aiPackageKey(pkg)
       let manifest: unknown
       try { manifest = local ? await this.localPackageManager.readCustomElementsManifest(pkg) : await this.packageRegistry.readCustomElementsManifest(pkg, signal) }
-      catch { continue }
+      catch(error) {
+        if(signal?.aborted) throw error
+        if(customElementsManifestPath(pkg.manifest)) {
+          throw new Error(`Could not read the declared custom elements manifest for ${pkg.name}@${pkg.version}; widget markup cannot be validated: ${error instanceof Error ? error.message : String(error)}`)
+        }
+        continue
+      }
       const references = widgetReferenceFromManifest(manifest, tags)
-      // Without a manifest there is nothing to check against.
-      if(!references.length) continue
+      if(!references.length) {
+        if(customElementsManifestPath(pkg.manifest)) throw new Error(`The declared custom elements manifest for ${pkg.name}@${pkg.version} contains no usable widget declarations; widget markup cannot be validated.`)
+        continue
+      }
       tags.forEach(tag => packageTags.add(tag))
       references.forEach(reference => elements.set(reference.tag, reference))
     }
@@ -4057,6 +4067,7 @@ export class DomEditor extends LitElement {
       const prefetch = call.id.endsWith("/context")
       if(prefetch) this.aiDocumentedPackages.clear()
       const {topic = "overview", query} = call.arguments
+      if(topic === "schema") return readAIAuthoringReference(call.arguments)
       if(topic !== "overview" && topic !== "elements" && topic !== "styles") throw new TypeError("Unknown capability topic")
       if(query !== undefined && (typeof query !== "string" || query.length > 200)) throw new TypeError("Provide a short capability query")
       const capabilities = await this.execute({topic: prefetch ? "context" : topic,
@@ -4127,10 +4138,16 @@ export class DomEditor extends LitElement {
       return await this.execute({type: "readAISelection"}, options)
     }
     if(call.name === "check_document_change") {
-      const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
-      return await this.execute({type: "checkAIOperations", operations: resolved, availableWidgets,
-        ...(call.attachmentFiles?.length ? {attachmentFiles: call.attachmentFiles} : {}),
-        selectionIds: Array.isArray(call.arguments.selectionIds) ? call.arguments.selectionIds : []}, options).catch(this.withAIWidgetHint)
+      try {
+        const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
+        return await this.execute({type: "checkAIOperations", operations: resolved, availableWidgets, diagnostics: true,
+          ...(call.attachmentFiles?.length ? {attachmentFiles: call.attachmentFiles} : {}),
+          selectionIds: Array.isArray(call.arguments.selectionIds) ? call.arguments.selectionIds : []}, options).catch(this.withAIWidgetHint)
+      }
+      catch(error) {
+        if(options.signal?.aborted) throw error
+        return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
+      }
     }
     const html = call.arguments.html
     if(typeof html !== "string") throw new TypeError("The document tool did not provide HTML")
@@ -4167,10 +4184,10 @@ export class DomEditor extends LitElement {
   private async resolveAIProposal(args: Record<string, unknown>, signal?: AbortSignal) {
     signal?.throwIfAborted()
     const {summary, operations} = args
-    if(typeof summary !== "string" || !Array.isArray(operations) || !operations.length || operations.length > 50) throw new TypeError("Provide a summary and 1–50 focused changes")
+    if(typeof summary !== "string") throw new TypeError("Provide a summary of the proposed changes")
+    validateAIChangeOperations(operations)
     const resolved: AIChangeOperation[] = []
-    for(const operation of operations as AIChangeOperation[]) {
-      if(!operation || typeof operation !== "object") throw new TypeError("Invalid document operation")
+    for(const operation of operations) {
       if(operation.type !== "insert_widget") { resolved.push(operation); continue }
       const installed = this.installedPackages.flatMap(pkg => pkg.members.map(member => ({pkg, member})))
       const exact = installed.find(({member}) => member.id === operation.memberId)
@@ -4259,14 +4276,25 @@ export class DomEditor extends LitElement {
     }
 
     if(call.name === "queue_document_change") {
-      const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
+      let proposal: Awaited<ReturnType<typeof this.resolveAIProposal>>
+      try { proposal = await this.resolveAIProposal(call.arguments, options.signal) }
+      catch(error) {
+        if(options.signal?.aborted) throw error
+        return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
+      }
+      const {resolved, availableWidgets} = proposal
       const summary = call.arguments.summary as string
       // Packages installed earlier in this turn belong to this proposal from now on.
       const turnInstalls = this.aiTurnInstalls.get(editId.split("/")[0]) ?? []
       const labels = turnInstalls.map(name => this.installedPackages.find(pkg => pkg.name === name)?.label || name)
-      const result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets, rejectGenericSections: true,
+      let result: {status?: unknown}
+      try { result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets, rejectGenericSections: true, diagnostics: true,
         ...(call.attachmentFiles?.length ? {attachmentFiles: call.attachmentFiles} : {}),
-        summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}).catch(this.withAIWidgetHint) as {status?: unknown}
+        summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}).catch(this.withAIWidgetHint) as {status?: unknown} }
+      catch(error) {
+        if(options.signal?.aborted || !(error instanceof Error) || !/\bWidget <|widget problems/i.test(error.message)) throw error
+        return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
+      }
       if(result?.status !== "previewing" || !turnInstalls.length) return result
       this.aiTurnInstalls.delete(editId.split("/")[0])
       this.aiEditInstalls.set(editId, {names: turnInstalls, accepted: false})
