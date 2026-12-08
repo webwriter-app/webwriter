@@ -41,7 +41,7 @@ import {isAuthoredMutation} from "../editor-artifacts"
 import {popupContentAncestor, popupContentForToggle, popupDisplayToggle, popupElementRole} from "../element-names"
 import {isSectionElement} from "../sections"
 import {collectReferences, parseReference} from "../document-viewer.js"
-import {attachmentWarningBytes, isLinkEdit, isLinkKind, linkKindFromAttributes, normalizeLinkHref, type AttachmentMediaPreview, type AttachmentSelectionState, type AttachmentSource, type InputLinkKind, type LinkEdit, type LinkKind, type LinkSelectionState} from "../links"
+import {attachmentDownloadBlob, attachmentWarningBytes, isLinkEdit, isLinkKind, linkKindFromAttributes, normalizeLinkHref, type AttachmentMediaPreview, type AttachmentSelectionState, type AttachmentSource, type InputLinkKind, type LinkEdit, type LinkKind, type LinkSelectionState} from "../links"
 import {attachmentConfirmationEvent} from "../editor-bridge"
 import {fontStylesheetFamily, fontFamilies, fontWithFallback, syncFontResources} from "../fonts"
 import {mergeEmbeddedFonts} from "../local-fonts"
@@ -1410,9 +1410,7 @@ export class MarkFeature extends EditorFeature {
   }
 
   private attachmentFileHref(file: Blob) {
-    // Treat even HTML and SVG files as bytes in a download.
-    return this.editor.createMediaURL(file.type === "application/octet-stream"
-      ? file : file.slice(0, file.size, "application/octet-stream"))
+    return this.editor.createMediaURL(attachmentDownloadBlob(file))
   }
 
   async createAttachmentFragment(files: File[]) {

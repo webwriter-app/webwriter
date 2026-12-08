@@ -2146,15 +2146,18 @@ export class AppRibbon extends EditingControls {
 
   private async attachmentFromFile(file: File): Promise<AIAttachment> {
     const mimeType = file.type || "application/octet-stream"
+    const image = mimeType.startsWith("image/")
     const textType = mimeType.startsWith("text/")
       || /\.(?:csv|css|html?|js|json|jsx|md|mjs|ts|tsx|xml|ya?ml)$/i.test(file.name)
+    const kind = image ? "image" : textType ? "text" : "file"
     return {
       id: `attachment-${++this.aiAttachmentSequence}`,
       name: file.name,
       mimeType,
       size: file.size,
-      kind: mimeType.startsWith("image/") ? "image" : textType ? "text" : "file",
-      data: textType ? await file.text() : await this.attachmentDataURL(file),
+      kind,
+      file,
+      data: kind === "text" ? await file.text() : image || mimeType === "application/pdf" ? await this.attachmentDataURL(file) : "",
     }
   }
 
@@ -4224,7 +4227,6 @@ export class AppRibbon extends EditingControls {
                 class="ai-attachment-input"
                 type="file"
                 multiple
-                accept="image/*,.pdf,.txt,.md,.csv,.json,.html,.css,.js,.mjs,.ts,.xml,.yaml,.yml"
                 @change=${this.addAIAttachments}
               >
               <div class="ai-composer-toolbar" ?hidden=${!expanded} ?inert=${!expanded}>

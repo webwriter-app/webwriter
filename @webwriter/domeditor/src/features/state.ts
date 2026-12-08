@@ -6,7 +6,8 @@ import type {DOMChangePreview} from "../domdoc"
 import {stripActiveContent} from "../active-content"
 import {isMarkElement} from "../marks"
 import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument, nodeAtPath, pathFromNode} from "../utility"
-import {aiPage, validateAIChangeOperations, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
+import {aiPage, validateAIChangeOperations, type AIAttachmentFile, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
+import {attachmentDownloadBlob} from "../links"
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
 import {flattenDocumentSections, isDocumentSectionName} from "../document-sections"
@@ -43,6 +44,37 @@ const checkedAIHTML = (html: unknown) => {
   if(typeof html !== "string") throw new TypeError("The replacement HTML must be a string")
   if(html.length > maximumAIHTMLLength) throw new RangeError("The proposed HTML is too large to apply safely")
   return html
+}
+
+function referencedAttachment(element: Element, attribute: string, value: string | null, files: AIAttachmentFile[]) {
+  const name = attribute.toLowerCase()
+  if(!/^(?:src|srcset|href|xlink:href|poster|data)$/i.test(name) || !value) return
+  const reference = /^attachment:(.*)$/is.exec(value.trim())?.[1]
+  if(reference === undefined) return
+  let decoded = reference
+  try { decoded = decodeURIComponent(reference) } catch { /* A literal percent is valid in a filename. */ }
+  const file = (files.find(item => item.id === decoded)
+    ?? files.find(item => item.file.name === reference)
+    ?? files.find(item => item.file.name.toLowerCase() === decoded.toLowerCase()))?.file
+  if(!file) throw new Error(files.length
+    ? `No attached file matches ${JSON.stringify(value)}. Copy the reference of an attached file: ${files.map(item => JSON.stringify(item.file.name)).join(", ")}.`
+    : `No files are attached in this conversation, so ${JSON.stringify(value)} names nothing.`)
+
+  const html = element.namespaceURI === "http://www.w3.org/1999/xhtml"
+  const svgImage = element.namespaceURI === "http://www.w3.org/2000/svg" && element.localName === "image"
+  const tag = element.localName
+  if(html && tag === "a" && name === "href") return {file, download: true}
+
+  const mime = file.type
+  const image = mime.startsWith("image/")
+  const media = html && name === "src" && (
+    tag === "img" && image || tag === "audio" && mime.startsWith("audio/") || tag === "video" && mime.startsWith("video/")
+    || tag === "source" && /^(?:image|audio|video)\//.test(mime) || tag === "track" && mime === "text/vtt"
+  )
+  if(media || image && (html && tag === "video" && name === "poster" || svgImage && (name === "href" || name === "xlink:href"))) {
+    return {file, download: false}
+  }
+  throw new Error(`The attachment ${JSON.stringify(file.name)} cannot be used for ${name} on <${tag}>. Offer it as a download with <a href="attachment:…" download>.`)
 }
 
 const serializeFragment = (fragment: DocumentFragment) => {
@@ -89,6 +121,7 @@ export class StateFeature extends EditorFeature {
   private readonly aiEditResults = new Map<string, {scope: "document" | "selection" | "operations", removedUnsafeItems: number}>()
   private reviewToolbar: HTMLElement | null = null
   private aiPreview: DOMChangePreview | null = null
+  private readonly aiPreviewAssets = new Map<Blob, string>()
   private htmlEditRange: Range | null = null
   private htmlEditSnapshot: string | null = null
   private htmlEditIdentity = new Set<Node>()
@@ -350,10 +383,44 @@ export class StateFeature extends EditorFeature {
     return freeLayoutProblem(fragment, mode, parent, item => replaced.some(old => old.isEqualNode(item)))
   }
 
-  private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[], checking = false) {
+  private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[], checking = false, attachmentFiles: AIAttachmentFile[] = []) {
     validateAIChangeOperations(operations)
     if(JSON.stringify(operations).length > maximumAIHTMLLength) throw new RangeError("The proposed operation batch is too large")
     if(!Array.isArray(availableWidgets) || availableWidgets.some(tag => typeof tag !== "string")) throw new TypeError("Invalid widget capabilities")
+    if(!Array.isArray(attachmentFiles) || attachmentFiles.some(item => typeof item?.id !== "string" || !(item.file instanceof File))) {
+      throw new TypeError("Invalid attachment files")
+    }
+    // Filename references from earlier chat turns resolve to the most recent file.
+    const files = attachmentFiles.slice().reverse()
+    const downloads = new Map<File, Blob>()
+    const attachmentURL = ({file, download}: {file: File, download: boolean}) => {
+      if(download && !downloads.has(file)) downloads.set(file, attachmentDownloadBlob(file))
+      const blob = download ? downloads.get(file)! : file
+      let url = this.aiPreviewAssets.get(blob)
+      if(!url) {
+        url = URL.createObjectURL(blob)
+        this.aiPreviewAssets.set(blob, url)
+      }
+      return url
+    }
+    const prepareSources = (fragment: DocumentFragment) => {
+      const updates: Array<() => void> = []
+      const visit = (root: DocumentFragment) => {
+        for(const element of root.querySelectorAll("*")) {
+          for(const attribute of element.attributes) {
+            const asset = referencedAttachment(element, attribute.name, attribute.value, files)
+            if(!asset) continue
+            updates.push(() => {
+              if(asset.download && !element.getAttribute("download")) element.setAttribute("download", asset.file.name)
+              attribute.value = attachmentURL(asset)
+            })
+          }
+          if(element instanceof HTMLTemplateElement) visit(element.content)
+        }
+      }
+      visit(fragment)
+      return () => updates.forEach(update => update())
+    }
     const invalidated = new Set<Node>()
     const targets = new Set<Node>()
     const resolve = (id: string, boundaryPosition?: "append" | "prepend", ownProperties = false) => {
@@ -376,6 +443,7 @@ export class StateFeature extends EditorFeature {
           if([...invalidated].some(node => node.contains(endpoint))) throw new Error("Operations overlap the saved selection")
         }
         const fragment = this.aiFragment(operation.html, range, availableWidgets, undefined, checking)
+        const applySources = prepareSources(fragment)
         const layoutProblem = this.aiFreeLayoutProblem(fragment, range)
         if(layoutProblem) throw new Error(layoutProblem)
         this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
@@ -387,6 +455,7 @@ export class StateFeature extends EditorFeature {
             || [...saved.identity].some(node => !node.isConnected) || this.serializeHTMLRange(range) !== saved.html) throw new Error("An earlier operation changed the saved selection; combine the overlapping changes")
           const nodes = Array.from(fragment.childNodes)
           this.assertLayoutReplacement(range, nodes)
+          applySources()
           range.deleteContents()
           remapProposedAuthoredIds(fragment, document, this.editor.features.widget.isWidget)
           range.insertNode(fragment)
@@ -415,12 +484,22 @@ export class StateFeature extends EditorFeature {
       if(operation.type === "set_attributes") {
         if(!(target instanceof Element) || !operation.attributes || typeof operation.attributes !== "object" || Array.isArray(operation.attributes)) throw new TypeError("Provide an element and authored attributes")
         const clone = cloneInert(target)
+        const attachments = new Map<string, NonNullable<ReturnType<typeof referencedAttachment>>>()
         if(target.localName.includes("-") && !availableWidgets.includes(target.localName)) throw new Error("Read this widget's package with read_widget_reference before configuring it")
         for(const [name, value] of Object.entries(operation.attributes)) {
           if(value !== null && typeof value !== "string" || name === "style") throw new TypeError("Use strings/null for attributes and set_styles for CSS")
           this.editor.features.manipulation.setAuthoredElementAttribute(clone, name, value)
+          const asset = referencedAttachment(target, name, value, files)
+          if(asset) attachments.set(name, asset)
         }
-        return () => Object.entries(operation.attributes).forEach(([name, value]) => this.editor.features.manipulation.setAuthoredElementAttribute(target, name, value))
+        return () => {
+          for(const [name, value] of Object.entries(operation.attributes)) {
+            const asset = attachments.get(name)
+            this.editor.features.manipulation.setAuthoredElementAttribute(target, name, asset ? attachmentURL(asset) : value)
+          }
+          const download = [...attachments.values()].find(asset => asset.download)
+          if(download && !target.getAttribute("download")) target.setAttribute("download", download.file.name)
+        }
       }
       if(operation.type === "set_styles") {
         // A widget host's own box can be styled like any element; configuring the widget is what needs its reference.
@@ -486,6 +565,7 @@ export class StateFeature extends EditorFeature {
       const proposedBody = changingLayout ? document.implementation.createHTMLDocument("").body : undefined
       if(proposedBody) applyAILayout(proposedBody, layout!)
       const fragment = this.aiFragment(source, range, availableWidgets, proposedBody, checking)
+      const applySources = prepareSources(fragment)
       if(proposedBody) this.assertLayoutChildren(proposedBody, Array.from(fragment.childNodes))
       else this.assertLayoutReplacement(range, Array.from(fragment.childNodes))
       const layoutProblem = layout ? generatedLayoutProblem(fragment, layout) : this.aiFreeLayoutProblem(fragment, range)
@@ -501,6 +581,7 @@ export class StateFeature extends EditorFeature {
           applyAILayout(document.body, layout!)
         }
         else this.assertLayoutReplacement(current, nodes)
+        applySources()
         current.deleteContents()
         remapProposedAuthoredIds(fragment, document, this.editor.features.widget.isWidget)
         current.insertNode(fragment)
@@ -823,6 +904,14 @@ export class StateFeature extends EditorFeature {
     return this.previewAIChange(editId, summary, () => scope === "document" ? this.replaceDocument(html) : this.replaceSelection(html))
   }
 
+  private finishAIPreviewAssets(accepted = false) {
+    for(const [blob, url] of this.aiPreviewAssets) {
+      if(accepted) this.editor.retainMediaURL(url, blob)
+      else URL.revokeObjectURL(url)
+    }
+    this.aiPreviewAssets.clear()
+  }
+
   private previewAIChange(editId: string, summary: string, apply: () => {scope: "document" | "selection" | "operations", removedUnsafeItems: number, nodes: Node[]}) {
     if(this.activeAIEditId) throw new Error("Another AI document change is already awaiting review")
     if(this.editor.isEditingLocked) throw new Error("The editor is currently locked")
@@ -841,11 +930,14 @@ export class StateFeature extends EditorFeature {
       return {status: "previewing", scope: replacement.scope, removedUnsafeItems: replacement.removedUnsafeItems}
     }
     catch(error) {
-      preview.reject()
-      this.aiPreview = null
-      this.clearAIEditMarkers(editId)
-      this.aiEditResults.delete(editId)
-      this.unlockAfterAIReview(editId)
+      try { preview.reject() }
+      finally {
+        this.finishAIPreviewAssets()
+        this.aiPreview = null
+        this.clearAIEditMarkers(editId)
+        this.aiEditResults.delete(editId)
+        this.unlockAfterAIReview(editId)
+      }
       throw error
     }
   }
@@ -870,15 +962,15 @@ export class StateFeature extends EditorFeature {
     return {status: "located"}
   }
   actions = {
-    previewAIOperations: ({editId, summary, operations, availableWidgets = [], rejectGenericSections = false}: {
-      type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[], rejectGenericSections?: boolean
+    previewAIOperations: ({editId, summary, operations, availableWidgets = [], rejectGenericSections = false, attachmentFiles}: {
+      type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[], rejectGenericSections?: boolean, attachmentFiles?: AIAttachmentFile[]
     }) => {
-      const apply = this.prepareAIOperations(operations, availableWidgets, rejectGenericSections)
+      const apply = this.prepareAIOperations(operations, availableWidgets, rejectGenericSections, attachmentFiles)
       return this.previewAIChange(editId, summary, apply)
     },
     /** Validates operations as a preview would, without applying them, and reports what they change besides adding content. */
-    checkAIOperations: ({operations, availableWidgets = [], selectionIds = []}: {type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[]}) => {
-      this.prepareAIOperations(operations, availableWidgets, true)
+    checkAIOperations: ({operations, availableWidgets = [], selectionIds = [], attachmentFiles}: {type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[], attachmentFiles?: AIAttachmentFile[]}) => {
+      this.prepareAIOperations(operations, availableWidgets, true, attachmentFiles)
       // The latest selected text read in this turn, if it is still in place, is what the request is about.
       const selection = (Array.isArray(selectionIds) ? selectionIds : []).map(id => this.aiRanges.get(id)?.range)
         .filter((range): range is Range => Boolean(range && !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected)).at(-1)
@@ -996,8 +1088,9 @@ export class StateFeature extends EditorFeature {
       })
       this.clearAIEditMarkers(editId, true)
       this.aiPreview = null
+      let accepted = false
       try {
-        const accepted = preview.accept(editId)
+        accepted = preview.accept(editId)
         if(accepted && marker) {
           const targets = targetPaths.flatMap(path => {
             const target = this.elementAtPath(path)
@@ -1015,6 +1108,7 @@ export class StateFeature extends EditorFeature {
         throw error
       }
       finally {
+        this.finishAIPreviewAssets(accepted)
         this.unlockAfterAIReview(editId)
       }
     },
@@ -1023,10 +1117,14 @@ export class StateFeature extends EditorFeature {
       if(this.activeAIEditId !== editId || !preview?.active) throw new Error("This AI change is no longer awaiting review")
       this.clearAIEditMarkers(editId)
       this.aiPreview = null
-      const rejected = preview.reject()
-      this.aiEditResults.delete(editId)
-      this.unlockAfterAIReview(editId)
-      return {status: rejected ? "rejected" : "unavailable"}
+      try {
+        return {status: preview.reject() ? "rejected" : "unavailable"}
+      }
+      finally {
+        this.finishAIPreviewAssets()
+        this.aiEditResults.delete(editId)
+        this.unlockAfterAIReview(editId)
+      }
     },
     gotoAIEdit: ({editId}: {type: "gotoAIEdit", editId: string}) => this.gotoAIEdit(editId),
     undoAIEdit: ({editId}: {type: "undoAIEdit", editId: string}) => {
@@ -1040,8 +1138,11 @@ export class StateFeature extends EditorFeature {
 
   disable() {
     if(!this.isEnabled) return
-    this.aiPreview?.reject()
-    this.aiPreview = null
+    try { this.aiPreview?.reject() }
+    finally {
+      this.aiPreview = null
+      this.finishAIPreviewAssets()
+    }
     for(const editId of this.aiEditMarkers.keys()) this.clearAIEditMarkers(editId)
     this.aiEditResults.clear()
     this.aiTargets.clear()

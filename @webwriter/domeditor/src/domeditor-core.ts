@@ -858,11 +858,16 @@ export class DOMEditor {
     const existing = this.mediaURLs.get(blob)
     if(existing) return existing
     const url = URL.createObjectURL(blob)
+    this.retainMediaURL(url, blob, previousURL)
+    return url
+  }
+
+  /** Take ownership of a Blob URL when a temporary document preview is accepted. */
+  retainMediaURL(url: string, blob: Blob, previousURL?: string) {
     this.mediaBlobs.set(url, blob)
     this.ownedMediaURLs.add(url)
     this.mediaURLs.set(blob, url)
     if(this.options.documentReplicaId) this.postHostMessage({type: "editor-media-asset", asset: {url, blob}, previousURL})
-    return url
   }
 
   mediaSourceBlob(url: string) {

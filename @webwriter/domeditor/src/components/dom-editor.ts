@@ -4129,6 +4129,7 @@ export class DomEditor extends LitElement {
     if(call.name === "check_document_change") {
       const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
       return await this.execute({type: "checkAIOperations", operations: resolved, availableWidgets,
+        ...(call.attachmentFiles?.length ? {attachmentFiles: call.attachmentFiles} : {}),
         selectionIds: Array.isArray(call.arguments.selectionIds) ? call.arguments.selectionIds : []}, options).catch(this.withAIWidgetHint)
     }
     const html = call.arguments.html
@@ -4264,6 +4265,7 @@ export class DomEditor extends LitElement {
       const turnInstalls = this.aiTurnInstalls.get(editId.split("/")[0]) ?? []
       const labels = turnInstalls.map(name => this.installedPackages.find(pkg => pkg.name === name)?.label || name)
       const result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets, rejectGenericSections: true,
+        ...(call.attachmentFiles?.length ? {attachmentFiles: call.attachmentFiles} : {}),
         summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}).catch(this.withAIWidgetHint) as {status?: unknown}
       if(result?.status !== "previewing" || !turnInstalls.length) return result
       this.aiTurnInstalls.delete(editId.split("/")[0])

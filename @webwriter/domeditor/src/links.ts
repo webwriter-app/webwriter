@@ -5,6 +5,11 @@ export const linkKinds = ["link", "cross-reference", "citation", "attachment", "
 export type LinkKind = typeof linkKinds[number]
 export type InputLinkKind = Exclude<LinkKind, "attachment" | "popup">
 
+/** Give downloads the same inert type even when the file contains HTML or SVG. */
+export function attachmentDownloadBlob(file: Blob) {
+  return file.type === "application/octet-stream" ? file : file.slice(0, file.size, "application/octet-stream")
+}
+
 export const linkKindOptions = {
   link: {label: "Link", icon: "MarkLink", action: "mark:a"},
   "cross-reference": {label: "Cross Reference", icon: "Hash", action: "mark:cross-reference"},

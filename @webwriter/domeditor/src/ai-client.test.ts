@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {describe, expect, it, vi} from "vitest"
 import aiGuidance from "@webwriter/guidance/ai-guidance.json"
-import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, prepareAIConversation, requestsReadOnlyAI, reviewAIConversation, withAttachmentFiles, type AIConversationMessage} from "./ai-client"
+import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, prepareAIConversation, requestsReadOnlyAI, reviewAIConversation, type AIDocumentToolCall, type AIConversationMessage} from "./ai-client"
 import {aiTools} from "./ai-tools"
 import {createAIProvider, normalizeAIProvider, type AIProviderConfig} from "./ai-provider"
 import {BackendClient, type BackendSession} from "./backend-client"
@@ -11,10 +11,11 @@ const response = (value: unknown, status = 200) => new Response(JSON.stringify(v
   headers: {"content-type": "application/json"},
 })
 
+const toolReply = (id: string, name: string, args: unknown) =>
+  response({choices: [{message: {tool_calls: [{id, function: {name, arguments: JSON.stringify(args)}}]}}]})
+
 describe("AI context budget and compaction", () => {
   const config = {provider: createAIProvider("ollama"), model: "test", effort: "low" as const}
-  const toolReply = (id: string, name: string, args: unknown) =>
-    response({choices: [{message: {tool_calls: [{id, function: {name, arguments: JSON.stringify(args)}}]}}]})
   const answer = (content: string) => response({choices: [{message: {content}}]})
 
   it("uses a boundary read for a focused append and still requires complete HTML for replacement", async () => {
@@ -737,27 +738,48 @@ describe("OpenAI-compatible AI client", () => {
       {id: "notes", name: "notes.pdf", kind: "file", mimeType: "application/pdf", size: 4, data: "data:application/pdf;base64,cGRm"},
     ]}]
 
-    it("puts in the data of files the change names with attachment:", () => {
-      expect(withAttachmentFiles([
-        {type: "insert_html", target: "body", position: "append", html: '<figure><img src="attachment:Fox%20photo.png" alt="A fox"></figure><a href=\'attachment:NOTES.pdf\' download="notes.pdf">Notes</a>'},
-        {type: "set_attributes", target: "img", attributes: {src: "attachment:Fox photo.png", alt: "attachment: a fox"}},
-      ], messages)).toEqual([
-        {type: "insert_html", target: "body", position: "append", html: '<figure><img src="data:image/png;base64,Zm94" alt="A fox"></figure><a href=\'data:application/pdf;base64,cGRm\' download="notes.pdf">Notes</a>'},
-        {type: "set_attributes", target: "img", attributes: {src: "data:image/png;base64,Zm94", alt: "attachment: a fox"}},
-      ])
-    })
-
-    it("names the attached files when a reference matches none", () => {
-      expect(() => withAttachmentFiles([{type: "insert_html", html: '<img src="attachment:cat.png" alt="">'}], messages)).toThrow('Attached files: "Fox photo.png", "notes.pdf"')
-      expect(() => withAttachmentFiles([{type: "insert_html", html: '<img src="attachment:cat.png" alt="">'}], [])).toThrow("No files are attached")
+    it("keeps all originals separate from the checked and queued markup, including duplicate names", async () => {
+      const first = new File([new Uint8Array([0xff, 0x81])], "notes.txt", {type: "text/plain"})
+      const second = new File(["Second"], first.name, {type: first.type})
+      const attachments = [first, second].map((file, index) => ({
+        id: `notes-${index}`, name: file.name, size: file.size, mimeType: file.type, kind: "text" as const, file, data: "Decoded text",
+      }))
+      const operations = [{type: "insert_html", target: "body", position: "append",
+        html: '<p><a href=attachment:notes-0>Original</a> <a href="attachment:notes-1">Second</a></p>'}]
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(toolReply("read", "read_current_document", {mode: "boundary"}))
+        .mockResolvedValueOnce(toolReply("insert", "queue_document_change", {summary: "Add the notes.", operations}))
+      const toolHandler = vi.fn(async (call: AIDocumentToolCall) => {
+        if(call.name === "read_current_document") return {target: "body"}
+        if(call.name === "check_document_change" || call.name === "queue_document_change") {
+          expect(call.arguments.operations).toEqual(operations)
+          expect(call.attachmentFiles).toEqual([{id: "notes-0", file: first}, {id: "notes-1", file: second}])
+        }
+        return {status: call.name === "queue_document_change" ? "queued" : "checked"}
+      })
+      await expect(completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", fetch,
+        messages: [{role: "user", content: "Attach both notes.", attachments}], toolHandler})).resolves.toBe("Queued: Add the notes.")
+      expect(fetch.mock.calls[0][1].body).toContain("attachment:notes-0")
+      expect(fetch.mock.calls[0][1].body).toContain("attachment:notes-1")
     })
 
     it("tells the model each attached image's name", async () => {
       const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "A fox."}}]}))
       await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages, readOnly: true, fetch, toolHandler: vi.fn().mockResolvedValue({})})
       const content = JSON.parse(fetch.mock.calls[0][1].body).messages.find((message: {role: string}) => message.role === "user").content
-      expect(content[1]).toEqual({type: "text", text: '\n\n<attachment name="Fox photo.png" kind="image">'})
+      expect(content[1]).toEqual({type: "text", text: '\n\nAttached file: {"name":"Fox photo.png","mimeType":"image/png","reference":"attachment:fox-photo"}'})
       expect(content[2]).toMatchObject({type: "image_url"})
+    })
+
+    it("keeps the original file reference when the provider rejects image input", async () => {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(new Response('{"error":{"message":"This model does not support images"}}', {status: 400}))
+        .mockResolvedValueOnce(response({choices: [{message: {content: "The image can be inserted."}}]}))
+      await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", readOnly: true, fetch,
+        messages: [{...messages[0], attachments: [messages[0].attachments![0]]}], toolHandler: vi.fn().mockResolvedValue({})})
+      const user = JSON.parse(fetch.mock.calls[1][1].body).messages.find((message: {role: string}) => message.role === "user")
+      expect(user.content).toContain("attachment:fox-photo")
+      expect(user.content).not.toContain("base64")
     })
   })
 
