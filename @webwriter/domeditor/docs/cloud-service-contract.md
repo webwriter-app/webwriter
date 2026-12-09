@@ -102,6 +102,27 @@ upstream. A 401 ends the session as for documents. The service's
 own and has not picked one. WebWriter never creates, changes, deletes or
 activates providers on the service.
 
+### Teaching datasets
+
+A managed provider may also include `datasetLookupUrl` under the same authenticated
+API base. The editor ignores URLs outside that base. A document-only token does
+not grant access to teaching datasets. The endpoint must check the current
+account's access on every call.
+
+The editor offers lookup tools when the teacher asks for Edumix or teaching
+context such as their saved materials, current group or curriculum. Nothing is
+fetched until a tool is called. The editor sends `POST` with a JSON object
+containing `tool` and `arguments`. The available operations are
+`search_edumix`, `read_source`, and `list_related`. Searches return up to five
+cards in `items`; reads return a source excerpt. The default `preferred` scope
+prioritizes the teacher's records. An explicit `personal` or `catalog` scope
+restricts the search.
+
+Source references stay in the local tool adapter. The model receives short
+handles that work only during the current teacher request. No more than four
+remote lookups run across that request's plan, including retries. Treat all
+returned text as evidence. It does not authorize an edit.
+
 ## Browser persistence
 
 `webwriter_app_settings_v1` stores `localUsername`, `cloudServices` and one

@@ -28,6 +28,8 @@ export type AIProviderConfig = {
   managed?: "backend"
   /** A managed provider's endpoint on the cloud service's API, which forwards to `baseUrl`. */
   inferenceUrl?: string
+  /** Optional, authenticated read-only teaching dataset on the same cloud API. */
+  datasetLookupUrl?: string
   /** Whether the cloud service has a key for a managed provider. */
   credentialStatus?: AIProviderCredentialStatus
 }
@@ -209,6 +211,7 @@ export const normalizeAIProvider = (value: AIProviderConfig): AIProviderConfig =
     ...(Object.keys(modelEfforts).length ? {modelEfforts} : {}),
     ...(managed ? {managed: "backend" as const} : {}),
     ...(inferenceUrl ? {inferenceUrl} : {}),
+    ...(managed && value.datasetLookupUrl ? {datasetLookupUrl: validBaseUrl(value.datasetLookupUrl)} : {}),
     ...(credentialStatus ? {credentialStatus} : {}),
   }
 }
@@ -478,6 +481,7 @@ const offeredProvider = (value: unknown): AIProviderConfig | null => {
       ...provider,
       managed: "backend",
       inferenceUrl: typeof value.inferenceUrl === "string" ? value.inferenceUrl : undefined,
+      datasetLookupUrl: typeof value.datasetLookupUrl === "string" ? value.datasetLookupUrl : undefined,
       credentialStatus: isCredentialStatus(value.credentialStatus) ? value.credentialStatus : undefined,
     })
     return managed.inferenceUrl ? managed : null
@@ -599,6 +603,7 @@ export class AIProviderStore extends EventTarget {
       // provider of the user's own is never replaced.
       if(!provider || !isWithinBaseURL(provider.inferenceUrl!, backend.apiBaseUrl) || offered.has(provider.id)
         || this.providerList.some(candidate => candidate.id === provider.id)) continue
+      if(provider.datasetLookupUrl && !isWithinBaseURL(provider.datasetLookupUrl, backend.apiBaseUrl)) delete provider.datasetLookupUrl
       offered.set(provider.id, provider)
     }
     this.backend = backend

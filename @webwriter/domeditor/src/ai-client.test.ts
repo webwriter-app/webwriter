@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {describe, expect, it, vi} from "vitest"
 import aiGuidance from "@webwriter/guidance/ai-guidance.json"
-import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, prepareAIConversation, requestsReadOnlyAI, reviewAIConversation, type AIDocumentToolCall, type AIConversationMessage} from "./ai-client"
+import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, prepareAIConversation, requestsReadOnlyAI, reviewAIConversation, runAIEditTurn, type AIDocumentToolCall, type AIConversationMessage} from "./ai-client"
 import {aiTools} from "./ai-tools"
 import {createAIProvider, normalizeAIProvider, type AIProviderConfig} from "./ai-provider"
 import {BackendClient, type BackendSession} from "./backend-client"
@@ -17,6 +17,58 @@ const toolReply = (id: string, name: string, args: unknown) =>
 describe("AI context budget and compaction", () => {
   const config = {provider: createAIProvider("ollama"), model: "test", effort: "low" as const}
   const answer = (content: string) => response({choices: [{message: {content}}]})
+
+  it("memoizes a verified schema lookup and sends duplicate evidence only once per request", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("first", "read_editor_capabilities", {topic: "schema", query: "element:table"}))
+      .mockResolvedValueOnce(toolReply("second", "read_editor_capabilities", {query: "element:table", topic: "schema"}))
+      .mockResolvedValueOnce(answer("Use a table header."))
+    const schema = {version: "native-schema-1", entries: [{example: "<table><tbody><tr><th>Title</th></tr></tbody></table>"}]}
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => call.arguments.topic === "schema" ? schema : {})
+    await expect(completeAIConversation({...config, fetch, toolHandler, readOnly: true,
+      messages: [{role: "user", content: "Explain the table markup."}]})).resolves.toBe("Use a table header.")
+    expect(toolHandler.mock.calls.filter(([call]) => call.arguments.topic === "schema")).toHaveLength(1)
+    const tools = JSON.parse(fetch.mock.calls[2][1].body).messages.filter((message: {role: string}) => message.role === "tool")
+    expect(tools).toMatchObject([
+      {tool_call_id: "first", content: JSON.stringify(schema)},
+      {tool_call_id: "second", content: expect.stringContaining("This lookup returned the same result")},
+    ])
+  })
+
+  it("restores full reference data when a context retry drops the earlier copy", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("first", "read_editor_capabilities", {topic: "schema", query: "element:table"}))
+      .mockResolvedValueOnce(toolReply("second", "read_editor_capabilities", {topic: "schema", query: "element:table"}))
+      .mockResolvedValueOnce(response({error: {message: "Maximum context length exceeded"}}, 400))
+      .mockResolvedValueOnce(answer("Use a table body."))
+    const schema = {version: "native-schema-1", entries: [{example: "<tbody></tbody>"}]}
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => call.arguments.topic === "schema" ? schema : {})
+    await expect(completeAIConversation({...config, fetch, toolHandler, readOnly: true,
+      messages: [{role: "user", content: "Explain the table markup."}]})).resolves.toBe("Use a table body.")
+    const tools = JSON.parse(fetch.mock.calls[3][1].body).messages.filter((message: {role: string}) => message.role === "tool")
+    expect(tools).toEqual([{role: "tool", tool_call_id: "second", content: JSON.stringify(schema)}])
+    expect(toolHandler.mock.calls.filter(([call]) => call.arguments.topic === "schema")).toHaveLength(1)
+  })
+
+  it("reads live document and widget readiness anew for repeated arguments", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("body-first", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("widget-first", "list_widgets", {query: "quiz"}))
+      .mockResolvedValueOnce(toolReply("body-second", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("widget-second", "list_widgets", {query: "quiz"}))
+      .mockResolvedValueOnce(answer("The package is now ready."))
+    let reads = 0
+    let widgetReads = 0
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => call.name === "read_current_document"
+      ? {target: `body/${++reads}`}
+      : call.name === "list_widgets" ? {members: [{ready: ++widgetReads === 2}]} : {})
+    await expect(completeAIConversation({...config, fetch, toolHandler, readOnly: true,
+      messages: [{role: "user", content: "Explain which widgets are available."}]})).resolves.toBe("The package is now ready.")
+    const tools = JSON.parse(fetch.mock.calls[4][1].body).messages.filter((message: {role: string}) => message.role === "tool")
+    expect(tools.map((message: {content: string}) => JSON.parse(message.content))).toEqual([
+      {target: "body/1"}, {members: [{ready: false}]}, {target: "body/2"}, {members: [{ready: true}]},
+    ])
+  })
 
   it("uses a boundary read for a focused append and still requires complete HTML for replacement", async () => {
     const fetch = vi.fn()
@@ -336,9 +388,11 @@ describe("OpenAI-compatible AI client", () => {
   })
 
   it("advertises the original focused tools and prefers available widgets", async () => {
-    const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "Done"}}]}))
-    await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "medium", messages: [], readOnly: true,
-      fetch, toolHandler: vi.fn().mockResolvedValue({})})
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("read", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("submit", "queue_document_change", {summary: "Add a note.", operations: [{type: "insert_html", target: "t", position: "append", html: "<p>Prompt</p>"}]}))
+    await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "medium", messages: [],
+      fetch, toolHandler: vi.fn(async call => call.name === "read_current_document" ? {target:"t"} : {status:"queued"})})
     const body = JSON.parse(fetch.mock.calls[0][1].body)
     expect(body.stream).toBe(true)
     expect(body.messages[0].content).toContain("Prefer a suitable available widget over a static SVG or image")
@@ -698,9 +752,15 @@ describe("OpenAI-compatible AI client", () => {
     })
 
     const body = JSON.parse(fetch.mock.calls[0][1].body)
+    const instructions = body.messages[0].content
+    expect(instructions).toContain("Include every requested point and comparison")
+    expect(instructions).toContain("Inspect the live selection or relevant document passages before concluding")
+    expect(instructions).toContain("Mention uncertainty only where missing evidence affects the answer")
+    expect(instructions).toContain("Keep the document and installed packages unchanged")
+    expect(body.tools.map((tool: {function: {name: string}}) => tool.function.name)).not.toContain("queue_document_change")
     expect(body.messages.some((message: any) => message.role === "assistant" || message.role === "tool")).toBe(false)
     expect(body.messages).toContainEqual({
-      role: "system", content: expect.stringContaining(JSON.stringify(context)),
+      role: "user", content: expect.stringContaining(JSON.stringify(context)),
     })
     expect(toolHandler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({name: "read_editor_capabilities"}), {signal: expect.any(AbortSignal)})
   })
@@ -754,9 +814,11 @@ describe("OpenAI-compatible AI client", () => {
   })
 
   it("exposes operation names and fields to providers that render basic object schemas", async () => {
-    const fetch = vi.fn().mockResolvedValue(response({choices: [{message: {content: "Plan only."}}]}))
-    await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler: vi.fn()}).catch(() => {})
-    const tools = JSON.parse(fetch.mock.calls[0][1].body).tools
+    const fetch = vi.fn().mockResolvedValueOnce(toolReply("read","read_current_document",{mode:"html"}))
+      .mockRejectedValueOnce(new Error("stop after inspecting schema"))
+    await completeAIConversation({provider: createAIProvider("ollama"), model: "test", effort: "low", messages: [], fetch, toolHandler: vi.fn().mockResolvedValue({target:"t"})}).catch(() => {})
+    expect(JSON.parse(fetch.mock.calls[0][1].body).tools.map((t: any) => t.function.name)).not.toContain("queue_document_change")
+    const tools = JSON.parse(fetch.mock.calls[1][1].body).tools
     const proposal = tools.find((tool: any) => tool.function.name === "queue_document_change").function
     const item = proposal.parameters.properties.operations.items
     expect(item.type).toBe("object")
@@ -1083,7 +1145,13 @@ describe("OpenAI-compatible AI client", () => {
     expect(fetch).toHaveBeenCalledTimes(16)
     // Fourteen lookups ran; the last two were refused.
     expect(toolHandler.mock.calls.filter(([call]) => call.name === "list_widgets")).toHaveLength(14)
-    const last = JSON.parse(fetch.mock.calls[15][1].body).messages.at(-1)
+    const finalRequest = JSON.parse(fetch.mock.calls[15][1].body)
+    const names = (request: typeof finalRequest) => request.tools.map((tool: {function: {name: string}}) => tool.function.name)
+    expect(names(JSON.parse(fetch.mock.calls[13][1].body))).toContain("list_widgets")
+    expect(names(finalRequest)).toEqual(expect.arrayContaining(["read_current_document", "queue_document_change"]))
+    expect(names(finalRequest)).not.toContain("list_widgets")
+    expect(names(finalRequest)).not.toContain("install_widget_packages")
+    const last = finalRequest.messages.at(-1)
     expect(last.content).toContain("No steps are left for lookups in this todo")
     expect(last.content).toContain("This is the last step for this todo")
     expect(JSON.parse(fetch.mock.calls[13][1].body).messages.at(-1).content).toContain("3 steps are left for this todo")
@@ -1248,5 +1316,190 @@ describe("providers a cloud service offers", () => {
     await listAIModels(createAIProvider("openai"), "user-key", undefined, client.authorizedFetch)
     expect(fetch.mock.calls[0][0]).toBe("https://api.openai.com/v1/models")
     expect(headers(fetch).get("Authorization")).toBe("Bearer user-key")
+  })
+})
+
+describe("signed-in Edumix catalog conversations", () => {
+  const api = "https://school.example/api"
+  const inferenceUrl = `${api}/inference/providers/test`
+  const endpoint = `${api}/dataset/lookup`
+  const model = "deepseek-v4-1-flash-1017"
+  const provider = normalizeAIProvider({
+    ...createAIProvider("mistral"), managed: "backend", inferenceUrl, datasetLookupUrl: endpoint,
+  })
+  const ref = "expectation:11111111-1111-4111-8111-111111111111"
+  const answer = (content: string) => response({choices: [{message: {content}}]})
+  const tools = (body: {tools?: {function: {name: string}}[]}) => (body.tools ?? []).map(tool => tool.function.name)
+
+  it("enables catalog search from the original teacher request, then reads a returned handle", async () => {
+    const wire: {tools?: {function: {name: string}}[], reasoning_effort: string, messages: unknown[]}[] = []
+    const requests: unknown[] = []
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer fixture-service-token")
+      expect(new Headers(init?.headers).has("X-Api-Key")).toBe(false)
+      const body = JSON.parse(String(init?.body))
+      if(url === endpoint) {
+        requests.push(body)
+        return response(body.tool === "search_edumix"
+          ? {items: [{ref, kind: "expectation", title: "Compare lenses"}]}
+          : {ref, kind: "expectation", title: "Compare lenses", content: "Compare focal lengths."})
+      }
+      expect(url).toBe(`${inferenceUrl}/chat/completions`)
+      wire.push(body)
+      if(wire.length === 1) return toolReply("search", "search_edumix", {query: "lenses", kinds: ["expectation"]})
+      if(wire.length === 2) return toolReply("read", "inspect_edumix", {handle: "source1"})
+      return answer("The expectation calls for comparing focal lengths.")
+    })
+    const backend = new BackendClient({
+      kind: "webwriter-cloud-service", version: 1, authentication: "bearer", user: {id: "teacher", name: "Teacher"},
+      apiBaseUrl: api, collaborationUrl: "wss://school.example", adminUrl: "https://school.example/admin",
+      capabilities: ["providers", "inference"],
+    }, fetch, "fixture-service-token")
+    const toolHandler = vi.fn(async () => ({}))
+    await expect(completeAIConversation({provider, model, effort: "high", readOnly: true, fetch: backend.authorizedFetch, toolHandler,
+      messages: [{role: "user", content: "Explain the Edumix curriculum expectation for lenses."}],
+    })).resolves.toContain("comparing focal lengths")
+    expect(requests).toEqual([
+      {tool: "search_edumix", arguments: {query: "lenses", kinds: ["expectation"], scope: "preferred", filters: {}}},
+      {tool: "read_source", arguments: {ref}},
+    ])
+    expect(tools(wire[0]!)).toContain("search_edumix")
+    expect(tools(wire[0]!)).not.toContain("inspect_edumix")
+    expect(tools(wire[1]!)).toContain("inspect_edumix")
+    expect(JSON.stringify(wire[1]!.messages)).toContain("source1")
+    expect(JSON.stringify(wire)).not.toContain(ref)
+    expect(wire.map(body => body.reasoning_effort)).toEqual(["high", "high", "high"])
+    expect(toolHandler.mock.calls).toHaveLength(1)
+  })
+
+  it("ignores catalog requests from older history, document metadata and a generated todo", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("forced", "search_edumix", {query: "lenses", kinds: ["expectation"]}))
+      .mockResolvedValueOnce(answer("The heading describes lenses."))
+    await expect(completeAIConversation({provider, model, effort: "high", readOnly: true, fetch,
+      todo: {title: "Search the Edumix curriculum", index: 1, total: 1, completed: []},
+      messages: [{id: "earlier", role: "user", content: "Search Edumix"}, {role: "user", content: "Explain this heading."}],
+      toolHandler: vi.fn(async () => ({selection: {label: "Search Edumix"}})),
+    })).resolves.toBe("The heading describes lenses.")
+    for(const [url, init] of fetch.mock.calls) {
+      expect(url).toBe(`${inferenceUrl}/chat/completions`)
+      expect(tools(JSON.parse(init.body))).not.toContain("search_edumix")
+    }
+    expect(fetch.mock.calls[1][1].body).toContain("Edumix lookup is unavailable for this request")
+  })
+
+  it("carries verified evidence to the next todo even after the whole request budget is spent", async () => {
+    const excerpt = "Measure changes in focal length."
+    let providerCalls = 0
+    const requests: {tools?: {function: {name: string}}[], messages: {role: string, content: unknown}[]}[] = []
+    const proposal = (id: string, summary: string) => toolReply(id, "queue_document_change", {summary, operations: [
+      {type: "insert_html", target: "target", position: "append", html: "<p>Lens exercise.</p>"},
+    ]})
+    const scripted = [
+      answer('{"todos":["Add an introduction","Add a summary"]}'),
+      toolReply("a", "search_edumix", {query: "lenses", kinds: ["expectation"]}),
+      toolReply("b", "inspect_edumix", {handle: "source1"}),
+      toolReply("c", "search_edumix", {query: "distance", kinds: ["expectation"]}),
+      toolReply("d", "search_edumix", {query: "convex", kinds: ["expectation"]}),
+      toolReply("read-first", "read_current_document", {mode: "boundary"}),
+      proposal("queue-first", "Add an introduction."),
+      toolReply("read-second", "read_current_document", {mode: "boundary"}),
+      proposal("queue-second", "Add a summary."),
+      answer('{"checks":[{"requirement":"Introduction and summary","observed":"Both present","met":true,"verified":true}]}'),
+      answer("A fresh request."),
+    ]
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const body = JSON.parse(String(init?.body))
+      if(url === endpoint) return response(body.tool === "read_source"
+        ? {ref, kind: "expectation", content: excerpt}
+        : {items: [{ref, kind: "expectation", title: "Compare lenses"}]})
+      expect(url).toBe(`${inferenceUrl}/chat/completions`)
+      requests.push(body)
+      return scripted[providerCalls++]!
+    })
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => call.name === "queue_document_change" ? {status: "queued"}
+      : call.name === "read_current_document" ? {target: "target", html: "<p>Lens exercise.</p>"} : {})
+    const original = {role: "user" as const, content: "Use Edumix to add an introduction and summary."}
+    const options = {provider, model, effort: "high" as const, fetch, toolHandler, messages: [original]}
+    let fromPreviousTurn: Parameters<typeof completeAIConversation>[0]["datasetLookup"]
+    await runAIEditTurn(options, {
+      plan: vi.fn(), step: vi.fn(), split: vi.fn(), notice: vi.fn(), finish: vi.fn(),
+      change: async next => {
+        fromPreviousTurn = next.datasetLookup
+        await completeAIConversation(next)
+        return "accepted"
+      },
+    })
+    const later = requests[7]!
+    const carried = later.messages.find(message => typeof message.content === "string" && message.content.includes("Earlier Edumix evidence"))
+    expect(carried).toMatchObject({role: "user", content: expect.stringContaining(excerpt)})
+    expect(carried!.content).toContain('"handle":"source1"')
+    expect(carried!.content).toContain('"remaining":0')
+    expect(carried!.content).not.toContain(ref)
+    expect(tools(later)).not.toContain("search_edumix")
+    expect(tools(later)).not.toContain("inspect_edumix")
+    expect(JSON.stringify(requests[0])).not.toContain("Earlier Edumix evidence")
+    expect(JSON.stringify(requests[9])).not.toContain("Earlier Edumix evidence")
+
+    await expect(completeAIConversation({...options, messages: [{...original}], datasetLookup: fromPreviousTurn,
+      readOnly: true})).resolves.toBe("A fresh request.")
+    expect(tools(requests[10]!)).toContain("search_edumix")
+    expect(tools(requests[10]!)).not.toContain("inspect_edumix")
+    expect(JSON.stringify(requests[10])).not.toContain(excerpt)
+    expect(fetch.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(4)
+  })
+
+  it("shares the lookup budget across editing todos and keeps planner and review high", async () => {
+    let providerCalls = 0
+    const requests: {tools?: {function: {name: string}}[], reasoning_effort: string}[] = []
+    const phases: string[] = []
+    const scripted = [
+      {phase: "plan", response: answer('{"todos":["Add an introduction","Add a summary"]}')},
+      ...["a", "b", "c"].map(query => ({phase: "first lookup", response: toolReply(query, "search_edumix", {query, kinds: ["expectation"]})})),
+      {phase: "first read", response: toolReply("read-1", "read_current_document", {mode: "boundary"})},
+      {phase: "first queue", response: toolReply("queue-1", "queue_document_change", {summary: "Add an introduction.", operations: [
+        {type: "insert_html", target: "target", position: "append", html: "<p>Introduction</p>"},
+      ]})},
+      {phase: "second lookup", response: toolReply("d", "search_edumix", {query: "d", kinds: ["expectation"]})},
+      {phase: "refuse fifth lookup", response: toolReply("e", "search_edumix", {query: "e", kinds: ["expectation"]})},
+      {phase: "second read", response: toolReply("read-2", "read_current_document", {mode: "boundary"})},
+      {phase: "second queue", response: toolReply("queue-2", "queue_document_change", {summary: "Add a summary.", operations: [
+        {type: "insert_html", target: "target", position: "append", html: "<p>Summary</p>"},
+      ]})},
+      {phase: "review", response: answer('{"checks":[{"requirement":"Introduction and summary","observed":"Both present","met":true,"verified":true}]}')},
+    ]
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if(url === endpoint) return response({items: []})
+      expect(url).toBe(`${inferenceUrl}/chat/completions`)
+      requests.push(JSON.parse(String(init?.body)))
+      const step = scripted[providerCalls++]!
+      phases.push(step.phase)
+      return step.response
+    })
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => call.name === "queue_document_change" ? {status: "queued"}
+      : call.name === "read_current_document" ? {target: "target", html: "<p>Introduction</p><p>Summary</p>"} : {})
+    const step = vi.fn()
+    await runAIEditTurn({provider, model, effort: "high", fetch, toolHandler,
+      messages: [{role: "user", content: "Use Edumix to add an introduction and summary."}],
+    }, {plan: vi.fn(), step, split: vi.fn(), notice: vi.fn(), finish: vi.fn(),
+      change: async options => {
+        await completeAIConversation(options)
+        return "accepted"
+      }})
+    expect(phases).toEqual(scripted.map(({phase}) => phase))
+    expect(fetch.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(4)
+    expect(requests.every(body => body.reasoning_effort === "high")).toBe(true)
+    expect(tools(requests[0]!)).toEqual([])
+    expect(tools(requests.at(-1)!)).toEqual([])
+    expect(tools(requests[1]!)).not.toContain("queue_document_change")
+    expect(tools(requests[5]!)).toContain("queue_document_change")
+    expect(tools(requests[6]!)).toContain("search_edumix")
+    expect(tools(requests[7]!)).not.toContain("search_edumix")
+    expect(tools(requests[7]!)).not.toContain("queue_document_change")
+    expect(tools(requests[9]!)).toContain("queue_document_change")
+    expect(step).toHaveBeenLastCalledWith(2, "done", undefined)
   })
 })
