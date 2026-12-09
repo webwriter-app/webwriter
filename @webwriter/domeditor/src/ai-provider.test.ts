@@ -332,6 +332,32 @@ describe("providers a cloud service offers", () => {
     expect(reloaded.activeProviderId).toBe(local.id)
   })
 
+  it("keeps a catalog endpoint only within the authenticated API and never persists it", async () => {
+    const store = new AIProviderStore(localStorage)
+    const endpoint = `${apiBaseUrl}/v1/agent/retrieval`
+    const backend = cloud([
+      offered({datasetLookupUrl: endpoint}),
+      offered({id: "foreign", datasetLookupUrl: "https://other.example/api/catalog"}),
+      offered({id: "sibling", datasetLookupUrl: "https://cloud.example/apix/catalog"}),
+      offered({id: "traversal", datasetLookupUrl: `${apiBaseUrl}/../catalog`}),
+      offered({id: "scheme", datasetLookupUrl: "http://cloud.example/api/catalog"}),
+    ])
+    await store.connectBackend(backend)
+    const trusted = store.provider("edumix")!
+    expect(trusted.datasetLookupUrl).toBe(endpoint)
+    expect(store.fetchFor(trusted)).toBe(backend.authorizedFetch)
+    for(const id of ["foreign", "sibling", "traversal", "scheme"]) {
+      expect(store.provider(id)).toBeDefined()
+      expect(store.provider(id)?.datasetLookupUrl).toBeUndefined()
+    }
+    store.setActive("edumix")
+    expect(localStorage.getItem(AI_PROVIDERS_STORAGE_KEY)).not.toContain("datasetLookupUrl")
+    expect(localStorage.getItem(AI_PROVIDERS_STORAGE_KEY)).not.toContain(endpoint)
+    expect(new AIProviderStore(localStorage).provider("edumix")).toBeUndefined()
+    store.disconnectBackend()
+    expect(store.fetchFor(trusted)).toBeUndefined()
+  })
+
   it("drops them when the service disconnects, back to the user's own provider", async () => {
     const store = new AIProviderStore(localStorage)
     const local = usableLocal(store)
