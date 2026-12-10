@@ -26,11 +26,22 @@ const keyOrder = (key: string, value: unknown) => isObject(value) ? Object.fromE
 const contextRequest = /\bedumix\b|\bcurricul(?:um|a|ar)\b|\b(?:kern)?lehrplan\w*|\bkompetenzerwartung\w*|\b(?:my|our)\s+(?:(?:next|saved|existing|teaching)\s+)?(?:lessons?|materials?|library|sessions?|classes|class|groups?)\b|\b(?:mein|unser)\w*\s+(?:klasse|gruppe|stunde|material|bibliothek)\w*/iu
 const excludeContext = /\b(?:without|no|ignore|skip|ohne)\s+(?:using\s+)?edumix\b|\b(?:do not|don't|never)\s+(?:use|search|access|consult)\s+edumix\b|\bedumix\s+nicht\s+(?:benutzen|verwenden|nutzen)\b/iu
 
-export function createDatasetLookup(provider: AIProviderConfig, fetcher: typeof fetch | undefined, request: string) {
-  if(provider.managed !== "backend" || !provider.datasetLookupUrl || !fetcher || !contextRequest.test(request) || excludeContext.test(request)) return
+/** Trusted scope established by the headless caller, never by document text or model output. */
+export type DelegatedDatasetScope = {search: boolean, references: readonly string[]}
+export const delegatedDatasetRef = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+
+export function createDatasetLookup(provider: AIProviderConfig, fetcher: typeof fetch | undefined, request: string, scope?: DelegatedDatasetScope) {
+  const maySearch = (scope?.search ?? contextRequest.test(request)) && !excludeContext.test(request)
+  if(provider.managed !== "backend" || !provider.datasetLookupUrl || !fetcher || (!maySearch && !scope?.references.length)) return
   const endpoint = provider.datasetLookupUrl
-  const byHandle = new Map<string, {ref: string, kind: string}>()
+  const byHandle = new Map<string, {ref: string, kind?: string}>()
   const byRef = new Map<string, string>()
+  for(const ref of scope?.references ?? []) {
+    if(!delegatedDatasetRef.test(ref)) continue
+    byHandle.set(ref, {ref})
+    byRef.set(ref, ref)
+  }
+  let handleSequence = 0
   const tried = new Set<string>()
   let remaining = 4
   const requireSource = (handle: unknown, kind?: string) => {
@@ -39,9 +50,12 @@ export function createDatasetLookup(provider: AIProviderConfig, fetcher: typeof 
     return source.ref
   }
   const card = (value: unknown) => {
-    if(!isObject(value) || typeof value.ref !== "string" || !sourceRef.test(value.ref)
-      || typeof value.kind !== "string" || !kinds.includes(value.kind) || !value.ref.startsWith(value.kind + ":")) return
-    const handle = byRef.get(value.ref) ?? `source${byHandle.size + 1}`
+    if(!isObject(value) || typeof value.ref !== "string" || typeof value.kind !== "string" || !kinds.includes(value.kind)) return
+    if(scope ? !delegatedDatasetRef.test(value.ref) : !sourceRef.test(value.ref) || !value.ref.startsWith(value.kind + ":")) return
+    let handle = byRef.get(value.ref)
+    if(!handle) {
+      do { handle = `source${++handleSequence}` } while(byHandle.has(handle))
+    }
     byHandle.set(handle, {ref: value.ref, kind: value.kind})
     byRef.set(value.ref, handle)
     return {handle, kind: value.kind, title: content(value.title, 160), snippet: content(value.snippet, 180),
@@ -76,11 +90,11 @@ export function createDatasetLookup(provider: AIProviderConfig, fetcher: typeof 
   }
   return {
     earlierEvidence,
-    tools: () => !remaining ? [] : byHandle.size ? [search, inspect] : [search],
+    tools: () => !remaining ? [] : [...maySearch ? [search] : [], ...byHandle.size ? [inspect] : []],
     async run(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
       if(!remaining) throw new Error("The Edumix lookup budget for this teacher request has been used.")
       let payload
-      if(name === "search_edumix") {
+      if(name === "search_edumix" && maySearch) {
         if(typeof args.query !== "string" || !args.query.trim() || !Array.isArray(args.kinds) || !args.kinds.length || args.kinds.length > 3
           || !args.kinds.every(k => typeof k === "string" && kinds.includes(k))) throw new Error("Use a short topic and one to three source kinds.")
         const filters: Record<string,string> = {}

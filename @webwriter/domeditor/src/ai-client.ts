@@ -8,7 +8,7 @@ export type {AIDocumentToolName} from "./ai-tools"
 
 export type {AIEffort} from "./ai-provider"
 import type {AIEffort} from "./ai-provider"
-import {createDatasetLookup, type DatasetLookup} from "./ai-dataset"
+import {createDatasetLookup, type DatasetLookup, type DelegatedDatasetScope} from "./ai-dataset"
 
 export type AIAttachment = {
   id: string
@@ -65,6 +65,7 @@ export type AICompletionOptions = {
   providerQuirks?: AIProviderQuirks
   /** Shared only across the todos of one teacher request. */
   datasetLookup?: DatasetLookup
+  delegatedDatasetScope?: DelegatedDatasetScope
 }
 
 const pinnedMistralReasoning = (options: AICompletionOptions) => options.model === "deepseek-v4-1-flash-1017"
@@ -1163,7 +1164,7 @@ export async function completeAIConversation(options: AICompletionOptions) {
     "The AI request exceeded twenty minutes. Try a smaller edit or another model.")
 }
 const datasetRequests = new WeakMap<DatasetLookup, {message: AIConversationMessage, content: string,
-  providerId: string, endpoint?: string, fetch?: typeof globalThis.fetch}>()
+  providerId: string, endpoint?: string, fetch?: typeof globalThis.fetch, scope?: DelegatedDatasetScope}>()
 
 function datasetForRequest(options: AICompletionOptions, reuse = true) {
   const message = options.messages.slice().reverse().find(message => message.role === "user")
@@ -1171,10 +1172,11 @@ function datasetForRequest(options: AICompletionOptions, reuse = true) {
   const previous = reuse ? options.datasetLookup : undefined
   const owner = previous && datasetRequests.get(previous)
   if(previous && owner?.message === message && owner.content === message.content && options.provider.managed === "backend"
-    && owner.providerId === options.provider.id && owner.endpoint === options.provider.datasetLookupUrl && owner.fetch === options.fetch) return previous
-  const dataset = createDatasetLookup(options.provider, options.fetch, message.content)
+    && owner.providerId === options.provider.id && owner.endpoint === options.provider.datasetLookupUrl && owner.fetch === options.fetch
+    && owner.scope === options.delegatedDatasetScope) return previous
+  const dataset = createDatasetLookup(options.provider, options.fetch, message.content, options.delegatedDatasetScope)
   if(dataset) datasetRequests.set(dataset, {message, content: message.content, providerId: options.provider.id,
-    endpoint: options.provider.datasetLookupUrl, fetch: options.fetch})
+    endpoint: options.provider.datasetLookupUrl, fetch: options.fetch, scope: options.delegatedDatasetScope})
   return dataset
 }
 
