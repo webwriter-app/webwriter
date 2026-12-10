@@ -1,14 +1,13 @@
 {
   "learningMaterial": [
-    "Learning material is anything learners work through: a worksheet, exercise sheet, quiz, test, homework or lesson.",
-    "Structure it as a title, a short goal or introduction, the explanation learners need, and then the exercises.",
-    "Make each exercise an interactive task that checks its answer, of the type that fits the question: single or multiple choice, true/false, gap text, ordering, pairing, categorizing, numeric, short or long text, marking or drawing.",
-    "Do not use blank lines, written answer keys, or plain question lists for exercises that an interactive task can check.",
-    "Vary the task types, progress from recall to application, and add hints or feedback where they help learners.",
-    "Honor explicit requests for printable or static material."
+    "Create learning resources for digital use by default, with a clear goal, any explanation or sources learners need, and the activities that follow. Make a printable or static version only on explicit request.",
+    "Use a working WebWriter widget at every prompt that asks learners to respond or act, including ungraded reflections and open-ended questions.",
+    "Match the widget to the response, such as free text for explanations or evidence, choices for selecting answers, or ordering, marking or drawing for those actions. Progress from recall to application and offer hints or feedback where they help.",
+    "Keep read-only explanations, examples and sources as ordinary document content. Do not use underscore lines, empty table cells or other visual placeholders as response controls."
   ],
   "review": [
     "Every part of the request is done, and nothing it asks for is missing.",
+    "Check the learning resource from the learner’s view and verify that each required action or response can be completed in its widget.",
     "Facts, numbers, dates, translations, answer keys and solutions are correct.",
     "No title, hint, prompt or feedback gives away an answer that learners should find themselves.",
     "Text for learners is in the document's language, unless the request asks for another.",
