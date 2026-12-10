@@ -10,6 +10,8 @@ import {CommentFeature} from "../features/comment"
 import {AttributionFeature} from "../features/attribution"
 import type {ProofreadingFeature} from "../features/proofreading"
 import type {CollaborationFeature} from "../features/collaboration"
+import {delegatedDatasetRef} from "../ai-dataset"
+import {HeadlessAssistantTurn} from "./assistant-session"
 import {AI_HTML_CHARACTERS, estimateAITextTokens} from "../ai-context"
 import {aiPage, similarAINames, validateAIChangeOperations, type AIChangeOperation} from "../ai-tools"
 import {aiWidgetMarkupFragments, aiWidgetMarkupProblems} from "../ai-widget-checks"
@@ -96,6 +98,7 @@ export class HeadlessDocumentSession {
   private assetSeq = 0
   private editSeq = 0
   private disposed = false
+  private assistant?: HeadlessAssistantTurn
 
   private constructor(
     editor: CoreDOMEditor,
@@ -717,7 +720,7 @@ export class HeadlessDocumentSession {
     }
   }
 
-  private async installWidgetPackages(args: Record<string, unknown>) {
+  private async installWidgetPackages(args: Record<string, unknown>, signal?: AbortSignal) {
     if(!this.allowPackageInstall) {
       return {status: "unavailable", message: "Installing widget packages is disabled in this session."}
     }
@@ -754,6 +757,8 @@ export class HeadlessDocumentSession {
     catch {
       importMap = null
     }
+    signal?.throwIfAborted()
+    this.assertActive()
     this.editor.features.dependency.setHeadlessPackages(merged, importMap)
     for(const pkg of wanted) this.documentedPackages.add(thisPackageKey(pkg))
     const overview = wanted.map(pkg => ({
@@ -919,9 +924,34 @@ export class HeadlessDocumentSession {
   async callTool(name: string, rawArgs: Record<string, unknown> = {}): Promise<unknown> {
     this.assertActive()
     const args = isRecord(rawArgs) ? rawArgs : {}
+    if(name === "start_assistant") {
+      if(this.assistant) throw new Error("An assistant turn is already running")
+      const {brief, model, lookup, references = []} = args
+      if(typeof brief !== "string" || !brief.trim() || brief.length > 40_000) throw new Error("Supply a nonblank assistant brief of at most 40000 characters")
+      if(typeof model !== "string" || !model.trim() || model.length > 200) throw new Error("Supply an assistant model name")
+      if(lookup !== undefined && typeof lookup !== "boolean") throw new Error("Assistant lookup must be a boolean")
+      if(!Array.isArray(references) || references.length > 24 ||
+        !references.every(ref => typeof ref === "string" && delegatedDatasetRef.test(ref))) throw new Error("Invalid assistant references")
+      this.assistant = new HeadlessAssistantTurn(brief, model, {search: lookup === true, references},
+        (call, options) => this.callDocumentTool(call.name, call.arguments, options?.signal, call.id.endsWith("/context")))
+      return this.assistant.firstEvent()
+    }
+    if(name === "continue_assistant") {
+      if(!this.assistant) throw new Error("No assistant turn is running")
+      const event = await this.assistant.continue(args)
+      if(event.kind === "error" || event.kind === "done") this.assistant = undefined
+      return event
+    }
+    if(this.assistant) throw new Error("The document tools are reserved for the active assistant turn")
+    return this.callDocumentTool(name, args)
+  }
+
+  private async callDocumentTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, prefetch = false): Promise<unknown> {
+    this.assertActive()
+    signal?.throwIfAborted()
     switch(name) {
       case "read_editor_capabilities":
-        return this.readEditorCapabilities(args)
+        return prefetch ? this.editor.features.state.actions.readAIEditorCapabilities({type: "readAIEditorCapabilities", topic: "context"}) : this.readEditorCapabilities(args)
 
       case "read_current_document": {
         const mode = args.mode as "html" | "outline" | "head" | "boundary" | undefined
@@ -942,6 +972,9 @@ export class HeadlessDocumentSession {
         })
       }
 
+      case "read_current_selection":
+        return {html: "", text: "", collapsed: true, kind: "none"}
+
       case "inspect_elements":
         return this.editor.features.state.actions.inspectAIElements({
           limit: 8,
@@ -959,7 +992,7 @@ export class HeadlessDocumentSession {
         return this.readWidgetDocumentation(args)
 
       case "install_widget_packages":
-        return this.installWidgetPackages(args)
+        return this.installWidgetPackages(args, signal)
 
       case "search_media":
         return this.searchMediaTool(args)
@@ -990,6 +1023,8 @@ export class HeadlessDocumentSession {
           if(name === "apply_document_change") return this.withWidgetHint(error)
           return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
         }
+        signal?.throwIfAborted()
+        this.assertActive()
         const {summary, resolved, availableWidgets} = proposal
         const editId = `headless-${++this.editSeq}`
         let findings: unknown = []
@@ -1070,6 +1105,7 @@ export class HeadlessDocumentSession {
   dispose() {
     if(this.disposed) return
     this.disposed = true
+    this.assistant?.cancel()
     this.editor.destroy()
   }
 }
