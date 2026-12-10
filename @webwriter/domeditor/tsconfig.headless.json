@@ -3,6 +3,6 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["custom.d.ts", "src/headless/**/*.ts"],
+  "include": ["custom.d.ts", "src/pdfjs-worker.d.ts", "src/headless/**/*.ts"],
   "exclude": ["dist", "dist-headless", "src/**/*.test.ts"]
 }

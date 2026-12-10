@@ -409,4 +409,83 @@ describe("Headless HTTP server", () => {
       httpJson(`${url}/sessions/${s2.body.session_id}`, {method: "DELETE", headers: {Authorization: "Bearer secret-token"}}),
     ])
   })
+  it.skipIf(!existsSync(builtWorker))("runs the real assistant with scoped evidence and snapshots validated edits before review", async () => {
+    const srv = createHeadlessServer({port: 0, token: "secret-token", workerUrl: pathToFileURL(builtWorker)})
+    servers.push(srv)
+    const {url} = await srv.listen()
+    const headers = {"Content-Type": "application/json", Authorization: "Bearer secret-token"}
+    const opened = await httpJson<{session_id: string}>(url + "/sessions", {
+      method: "POST", headers, body: JSON.stringify({html: "<h1>Existing</h1><p>Keep this paragraph.</p>"}),
+    })
+    expect(opened.status).toBe(201)
+    const session = url + "/sessions/" + opened.body.session_id
+    type Event = {
+      kind: string, id: string, action?: string, edited?: boolean, summary?: string,
+      tool?: string, arguments?: unknown, request?: {stream: boolean, messages: {role: string, content: string}[], tools?: {function: {name: string}}[]},
+    }
+    const tool = async (name: string, args: Record<string, unknown>, ok = true) => {
+      const result = await httpJson<{ok: boolean, result: Event, error?: string}>(session + "/tools/" + name, {
+        method: "POST", headers, body: JSON.stringify(args),
+      })
+      expect(result.body.ok, JSON.stringify(result.body)).toBe(ok)
+      return result.body.result
+    }
+    const advance = (event: Event, result?: unknown) => tool("continue_assistant", {id: event.id, result})
+    let callSequence = 0
+    const respond = (event: Event, content: string | null, ...calls: [string, Record<string, unknown>][]) => {
+      expect(event.request?.stream).toBe(false)
+      return advance(event, {choices: [{finish_reason: calls.length ? "tool_calls" : "stop", message: {content,
+        tool_calls: calls.map(([name, args]) => ({id: "tool-" + ++callSequence, type: "function", function: {name, arguments: JSON.stringify(args)}})),
+      }}]})
+    }
+
+    const start = await tool("start_assistant", {
+      brief: "Add a paragraph about angular momentum after the existing content using the reference ref:teacher.",
+      model: "scripted", references: ["ref:teacher"], lookup: true,
+    })
+    expect(start).toMatchObject({kind: "progress", action: "planning"})
+    await tool("continue_assistant", {id: "stale"}, false)
+    const plan = await advance(start)
+    expect(plan.request?.messages[0].content).toContain("Plan the latest WebWriter editing request")
+    const firstEdit = await respond(plan, JSON.stringify({todos: ["Add an angular momentum explanation"]}))
+    expect(firstEdit.request?.tools?.map(item => item.function.name)).toEqual(expect.arrayContaining([
+      "read_current_selection", "search_edumix", "inspect_edumix",
+    ]))
+    const evidence = await respond(firstEdit, null, ["read_current_selection", {}], ["inspect_edumix", {handle: "ref:teacher"}])
+    expect(evidence).toMatchObject({kind: "lookup", tool: "read_source", arguments: {ref: "ref:teacher"}})
+    const afterEvidence = await advance(evidence, {
+      ref: "ref:teacher", kind: "material", title: "Physics", content: "Angular momentum is conserved in a closed system with no net external torque.",
+    })
+    expect(afterEvidence.request?.messages.some(message => message.content?.includes('"kind":"none"'))).toBe(true)
+    expect(afterEvidence.request?.messages.some(message => message.content?.includes("no net external torque"))).toBe(true)
+
+    const afterRead = await respond(afterEvidence, null, ["read_current_document", {mode: "boundary"}])
+    const target = JSON.parse(afterRead.request!.messages.at(-1)!.content).target
+    const proposal = (html: string) => ({
+      summary: "Explain angular momentum", operations: [{type: "insert_html", target, position: "append", html}],
+    })
+    const afterInvalid = await respond(afterRead, null, ["queue_document_change", proposal("<div><p>Invalid wrapper</p></div>")])
+    expect(afterInvalid.request?.messages.at(-1)?.content).toContain('"status":"invalid"')
+    const valid = proposal("<p>Angular momentum is conserved when no net external torque acts.</p>")
+    const afterCheck = await respond(afterInvalid, null, ["queue_document_change", valid])
+    expect(afterCheck.request?.messages.at(-1)?.content).toContain('"status":"check"')
+    const progress = await respond(afterCheck, null, ["queue_document_change", valid])
+    expect(progress).toMatchObject({kind: "progress", action: "applied_change", edited: true, summary: "Explain angular momentum."})
+    const snapshot = await httpJson<{html: string}>(session + "/document", {headers})
+    expect(snapshot.body.html).toContain("Keep this paragraph.")
+    expect(snapshot.body.html).toContain("Angular momentum is conserved")
+    expect(snapshot.body.html).not.toContain("Invalid wrapper")
+
+    const review = await advance(progress)
+    expect(review.request?.messages.some(message => message.content?.includes("Angular momentum is conserved"))).toBe(true)
+    const done = await respond(review, JSON.stringify({checks: [
+      {requirement: "Append an explanation", observed: "An explanation follows the original paragraph", met: true, verified: true},
+    ]}))
+    expect(done).toEqual({kind: "done", summary: "Explain angular momentum."})
+
+    const next = await tool("start_assistant", {brief: "Add one more paragraph.", model: "scripted"})
+    const pending = await advance(next)
+    expect(pending.kind).toBe("model")
+    expect((await httpJson(session, {method: "DELETE", headers})).status).toBe(200)
+  }, 20_000)
 })
