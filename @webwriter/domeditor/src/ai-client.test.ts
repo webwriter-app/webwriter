@@ -399,10 +399,12 @@ describe("OpenAI-compatible AI client", () => {
     expect(body.messages[0].content).toContain("use an automaton widget for an automaton")
     expect(body.messages[0].content).toContain("read its package with read_widget_reference")
     expect(body.messages[0].content).toContain("inserting an empty widget does not fulfill")
-    // Learning material becomes interactive without the user asking for widgets.
-    expect(body.messages[0].content).toContain("create it for interactive use in this editor even if widgets are not mentioned")
-    expect(body.messages[0].content).toContain("Do not use blank lines, written answer keys")
-    // The learning-material guidance and the review list are the ones Edumix's lesson composer gets too.
+    expect(body.messages[0].content).toContain("Use a working WebWriter widget at every prompt that asks learners to respond or act")
+    expect(body.messages[0].content).toContain("including ungraded reflections and open-ended questions")
+    expect(body.messages[0].content).toContain("Where answer checking serves the task")
+    expect(body.messages[0].content).toContain("Keep read-only explanations, examples and sources as ordinary document content")
+    expect(body.messages[0].content).toContain("Make a printable or static version only on explicit request")
+    // WebWriter and Edumix share the learning resource guidance and review checklist.
     for(const rule of aiGuidance.learningMaterial) expect(body.messages[0].content).toContain(rule)
     expect(aiReviewChecklist).toEqual(aiGuidance.review)
     expect(aiTools.map(tool => tool.function.name)).toEqual([
