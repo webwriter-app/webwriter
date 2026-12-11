@@ -549,6 +549,42 @@ describe("Headless HTTP server", () => {
     expect(finalDoc.body.html.match(/when no net external torque/g)).toHaveLength(1)
     expect(finalDoc.body.html.match(/Exit question/g)).toHaveLength(1)
 
+    const blank = await httpJson<{session_id: string}>(url + "/sessions", {
+      method: "POST", headers, body: JSON.stringify({title: "River survey", layout: "document"}),
+    })
+    session = url + "/sessions/" + blank.body.session_id
+    const compose = await tool("start_assistant", {brief: JSON.stringify({mode: "create", layout: "document", brief: "Help learners interpret a river survey."}),
+      model: "scripted", remaining_tokens: 80_000, reserve_tokens: 8_000})
+    const draft = await advance(compose)
+    expect(draft.request?.tools?.map(t => t.function.name)).toEqual(["compose_resource", "load_editor_tools"])
+    const batch = await respond(draft, null, ["compose_resource", {summary: "Add the survey results", blocks: [
+      {kind: "title", text: "River survey"}, {kind: "paragraph", text: "Compare the upstream and downstream widths."},
+      {kind: "diagram", text: "Upstream → Downstream\n12       18", caption: "Survey points"},
+      {kind: "table", headers: ["Site", "Width"], rows: [["A", "12"], ["B", "18"]]},
+    ]}])
+    expect(batch).toMatchObject({action: "applied_change", completed_steps: ["Create resource"], pending_steps: []})
+    const exported = await httpJson<{html: string, layout: string}>(session + "/document", {headers})
+    expect(exported.body.layout).toBe("document")
+    const body = new DOMParser().parseFromString(exported.body.html, "text/html").body
+    expect(Array.from(body.querySelectorAll("h1"), node => node.textContent)).toEqual(["River survey"])
+    expect(Array.from(body.querySelectorAll("th"), node => node.textContent)).toEqual(["Site", "Width"])
+    expect(exported.body.html).toContain("Upstream")
+    // Interrupt immediately after the first native composition checkpoint.
+    // Reopen the accepted document and verify it directly, without writing the batch again.
+    expect((await httpJson(session, {method: "DELETE", headers})).status).toBe(200)
+    const reopen = await httpJson<{session_id: string}>(url + "/sessions", {
+      method: "POST", headers, body: JSON.stringify({html: exported.body.html}),
+    })
+    session = url + "/sessions/" + reopen.body.session_id
+    const resumedBatch = await tool("start_assistant", {brief: JSON.stringify({mode: "create", layout: "document", brief: "Help learners interpret a river survey."}),
+      model: "scripted", remaining_tokens: 80_000, reserve_tokens: 8_000, completed_steps: batch.completed_steps, pending_steps: batch.pending_steps})
+    const verifyBatch = await advance(resumedBatch)
+    expect(verifyBatch.step_label).toBe("Review")
+    expect(verifyBatch.request?.messages[0].content).toContain("Ignore lesson attachment")
+    expect(await audit(verifyBatch, ["Survey table and diagram"])).toMatchObject({complete: true})
+    const afterResume = await httpJson<{html: string}>(session + "/document", {headers})
+    expect(new DOMParser().parseFromString(afterResume.body.html, "text/html").querySelectorAll("table")).toHaveLength(1)
+
     const next = await tool("start_assistant", {brief: "Add one more paragraph.", model: "scripted"})
     const pending = await advance(next)
     expect(pending.kind).toBe("model")
