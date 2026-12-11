@@ -7,12 +7,15 @@ import {
 } from "../ai-client"
 import type {DelegatedDatasetScope} from "../ai-dataset"
 import {createAIProvider, DEFAULT_AI_EFFORT} from "../ai-provider"
+import {estimateAITextTokens} from "../ai-context"
+
+type StepProgress = {completed_steps: string[], pending_steps: string[]}
 
 type AssistantEvent =
-  | {kind: "model", id: string, request: Record<string, unknown>}
+  | {kind: "model", id: string, step_label: string, request: Record<string, unknown>, tool_names: string[]}
   | {kind: "lookup", id: string, tool: string, arguments: Record<string, unknown>}
-  | {kind: "progress", id: string, action: string, summary?: string, edited?: boolean}
-  | {kind: "done", summary: string}
+  | ({kind: "progress", id: string, action: string, summary?: string, edited?: boolean, step_label?: string} & Partial<StepProgress>)
+  | ({kind: "done", summary: string, complete: boolean} & StepProgress)
   | {kind: "error", error: string}
 
 type ExchangeEvent = Extract<AssistantEvent, {id: string}>
@@ -33,6 +36,20 @@ function deferred<T>() {
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+function stepList(value: unknown): string[] {
+  if(value === undefined || value === null) return []
+  if(!Array.isArray(value) || value.length > 50 || !value.every(s => typeof s === "string" && s.trim() && s.length <= 1200)) {
+    throw new Error("Supply up to 50 nonblank assistant step labels")
+  }
+  return [...new Set<string>(value)]
+}
+
+function tokenLimit(value: unknown, fallback: number): number {
+  if(value === undefined) return fallback
+  if(typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new Error("Invalid assistant token allowance")
+  return value
+}
+
 /** Bridges one assistant turn to the authenticated caller that owns inference and dataset access. */
 export class HeadlessAssistantTurn {
   private readonly controller = new AbortController()
@@ -40,10 +57,19 @@ export class HeadlessAssistantTurn {
   private exchange?: Exchange
   private nextEvent = deferred<AssistantEvent>()
   private readonly startEvent = this.nextEvent.promise
+  private remaining: number
+  private reserve: number
+  private label = "Plan"
+  private recentTools: string[] = []
+  private allowReserve = false
+  private exhausted = false
 
-  constructor(brief: string, model: string, scope: DelegatedDatasetScope, toolHandler: AIDocumentToolHandler) {
-    void this.run(brief, model, scope, toolHandler).then(
-      summary => this.nextEvent.resolve({kind: "done", summary}),
+  constructor(brief: string, model: string, scope: DelegatedDatasetScope, toolHandler: AIDocumentToolHandler, state: Record<string, unknown> = {}) {
+    this.remaining = tokenLimit(state.remaining_tokens, Infinity)
+    this.reserve = tokenLimit(state.reserve_tokens, 0)
+    const completed = stepList(state.completed_steps), pending = stepList(state.pending_steps)
+    void this.run(brief, model, scope, toolHandler, completed, pending).then(
+      result => this.nextEvent.resolve({kind: "done", ...result}),
       error => this.nextEvent.resolve({kind: "error", error: errorMessage(error)}),
     )
   }
@@ -57,6 +83,8 @@ export class HeadlessAssistantTurn {
     if(!exchange || args.id !== exchange.id) throw new Error("No assistant event matches this reply")
     if(args.error !== undefined && typeof args.error !== "string") throw new Error("Assistant reply error must be text")
     if(args.error !== undefined && Object.hasOwn(args, "result")) throw new Error("Supply either a result or an error")
+    this.remaining = Math.min(this.remaining, tokenLimit(args.remaining_tokens, this.remaining))
+    this.reserve = tokenLimit(args.reserve_tokens, this.reserve)
     this.exchange = undefined
     const next = this.nextEvent.promise
     if(typeof args.error === "string") exchange.reject(new Error(args.error))
@@ -95,7 +123,17 @@ export class HeadlessAssistantTurn {
         return Response.json(result)
       }
       if(endpoint !== inferenceUrl + "/chat/completions") throw new Error("Unknown assistant endpoint")
-      const result = await this.waitForReply({kind: "model", id, request: {...body, stream: false}}, signal)
+      const available = this.remaining - (this.allowReserve ? 0 : this.reserve)
+      const inputEstimate = estimateAITextTokens(JSON.stringify(body))
+      if(available <= inputEstimate + 512) {
+        this.exhausted = true
+        throw new Error("The remaining assignment tokens are reserved for verification and handoff")
+      }
+      const outputKey = "max_tokens" in body ? "max_tokens" : "max_completion_tokens"
+      const capped = Number.isFinite(available) && typeof body[outputKey] === "number"
+        ? {[outputKey]: Math.min(body[outputKey], available - inputEstimate)} : {}
+      const result = await this.waitForReply({kind: "model", id, step_label: this.label, tool_names: this.recentTools.splice(0),
+        request: {...body, ...capped, stream: false}}, signal)
       return Response.json(result)
     }
     catch(error) {
@@ -104,9 +142,29 @@ export class HeadlessAssistantTurn {
     }
   }
 
-  private async run(brief: string, model: string, delegatedDatasetScope: DelegatedDatasetScope, toolHandler: AIDocumentToolHandler) {
+  private async run(brief: string, model: string, delegatedDatasetScope: DelegatedDatasetScope, handle: AIDocumentToolHandler,
+    previous: string[], pending: string[]) {
     const summaries: string[] = []
     const notices: string[] = []
+    const accepted = new Set(previous)
+    let titles: string[] = []
+    let reviewIssues: string[] = []
+    let verified = false
+    const outstanding = () => {
+      const planned = titles.filter(title => !accepted.has(title))
+      // Check the completed document again after missing steps. Adding review descriptions
+      // of those same steps to the edit queue can otherwise author the same content twice.
+      return planned.length ? planned : [...new Set(reviewIssues)]
+    }
+    const canEdit = () => !this.exhausted && this.remaining > this.reserve
+    const assignment = Number.isFinite(this.remaining) || previous.length || pending.length ? {
+      completed: previous, pending: previous.length || pending.length ? pending : undefined,
+      canEdit, availableTokens: () => Math.max(0, this.remaining - this.reserve), widgetReferences: new Map<string, string>(),
+    } : undefined
+    const toolHandler: AIDocumentToolHandler = (call, options) => {
+      this.recentTools.push(call.name)
+      return handle(call, options)
+    }
     await this.waitForReply({kind: "progress", id: randomUUID(), action: "planning"})
     this.signal.throwIfAborted()
     await runAIEditTurn({
@@ -119,8 +177,10 @@ export class HeadlessAssistantTurn {
       toolHandler,
       providerQuirks: {streaming: false},
       delegatedDatasetScope,
+      assignment,
     }, {
       change: async (options, onPreview) => {
+        this.allowReserve = false
         let summary: string | undefined
         await completeAIConversation({...options, toolHandler: async (call, toolOptions) => {
           const result = await toolHandler(call, toolOptions)
@@ -133,18 +193,33 @@ export class HeadlessAssistantTurn {
         }})
         if(!summary) throw new Error("The assistant did not apply a document change for this todo.")
         summaries.push(summary)
+        if(!options.finalCorrections) accepted.add(this.label)
+        else reviewIssues = []
         // The edit is committed. Wait for the caller to snapshot before the next todo.
-        await this.waitForReply({kind: "progress", id: randomUUID(), action: "applied_change", summary, edited: true})
+        await this.waitForReply({kind: "progress", id: randomUUID(), action: "applied_change", step_label: this.label,
+          summary, edited: true, completed_steps: [...accepted], pending_steps: outstanding()})
         return "accepted"
       },
-      plan() {},
-      split() {},
-      step() {},
+      plan(all) { titles = all.slice(0, -1) },
+      split(index, smaller) { titles.splice(index, 1, ...smaller) },
+      reviewed(review) {
+        // Unknowns require another inspection. Only a confirmed mismatch should become a resumed edit.
+        reviewIssues = review.findings
+      },
+      step: (index, state) => {
+        this.allowReserve = index === titles.length
+        this.label = this.allowReserve ? "Review" : titles[index]
+        if(this.allowReserve) {
+          if(state === "done") verified = true
+        }
+      },
       finish() {},
       notice: message => notices.push(message),
     })
     this.signal.throwIfAborted()
-    if(!summaries.length) throw new Error("The assistant did not apply a document change.")
-    return [...summaries, ...new Set(notices)].join(" ")
+    if(!accepted.size && !summaries.length) throw new Error("The assistant did not apply a document change.")
+    const remaining = outstanding()
+    return {summary: [...summaries, ...new Set(notices)].join(" ") || this.label,
+      complete: verified && remaining.length === 0, completed_steps: [...accepted], pending_steps: remaining}
   }
 }

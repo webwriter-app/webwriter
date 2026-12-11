@@ -933,7 +933,7 @@ export class HeadlessDocumentSession {
       if(!Array.isArray(references) || references.length > 24 ||
         !references.every(ref => typeof ref === "string" && delegatedDatasetRef.test(ref))) throw new Error("Invalid assistant references")
       this.assistant = new HeadlessAssistantTurn(brief, model, {search: lookup === true, references},
-        (call, options) => this.callDocumentTool(call.name, call.arguments, options?.signal, call.id.endsWith("/context")))
+        (call, options) => this.callDocumentTool(call.name, call.arguments, options?.signal, call.id.endsWith("/context")), args)
       return this.assistant.firstEvent()
     }
     if(name === "continue_assistant") {
