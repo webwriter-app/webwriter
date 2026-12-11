@@ -157,16 +157,28 @@ export class HeadlessAssistantTurn {
       return planned.length ? planned : [...new Set(reviewIssues)]
     }
     const canEdit = () => !this.exhausted && this.remaining > this.reserve
-    const assignment = Number.isFinite(this.remaining) || previous.length || pending.length ? {
-      completed: previous, pending: previous.length || pending.length ? pending : undefined,
-      canEdit, availableTokens: () => Math.max(0, this.remaining - this.reserve), widgetReferences: new Map<string, string>(),
-    } : undefined
     const toolHandler: AIDocumentToolHandler = (call, options) => {
       this.recentTools.push(call.name)
       return handle(call, options)
     }
     await this.waitForReply({kind: "progress", id: randomUUID(), action: "planning"})
     this.signal.throwIfAborted()
+    let creatingDocument = false
+    try {
+      const task = JSON.parse(brief)
+      creatingDocument = task?.mode === "create" && (!task.layout || task.layout === "document")
+    } catch { /* Older clients may send a plain-text brief. */ }
+    let blankDocument = false
+    if(creatingDocument && !previous.length && !pending.length && Number.isFinite(this.remaining)) {
+      const read = await toolHandler({id: randomUUID(), name: "read_current_document", arguments: {mode: "html", limit: 500}}, {signal: this.signal})
+      const snapshot = read as {layout?: string, html?: string, truncated?: boolean} | null
+      blankDocument = snapshot?.layout === "document" && !snapshot.truncated && typeof snapshot.html === "string" &&
+        /^(?:\s|<p>(?:\s|<br\s*\/?>)*<\/p>)*$/i.test(snapshot.html)
+    }
+    const assignment = Number.isFinite(this.remaining) || previous.length || pending.length ? {
+      completed: previous, pending: previous.length || pending.length ? pending : undefined, blankDocument,
+      canEdit, availableTokens: () => Math.max(0, this.remaining - this.reserve), widgetReferences: new Map<string, string>(),
+    } : undefined
     await runAIEditTurn({
       provider: {...createAIProvider("custom"), name: "Edumix", managed: "backend", inferenceUrl, datasetLookupUrl},
       model,

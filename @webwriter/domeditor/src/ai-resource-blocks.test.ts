@@ -1,0 +1,44 @@
+// @vitest-environment happy-dom
+import {describe, expect, it, vi} from "vitest"
+import {renderResourceBlocks} from "./ai-resource-blocks"
+import {HeadlessAssistantTurn} from "./headless/assistant-session"
+
+describe("delegated native resource composition", () => {
+  it("renders learner data as text and creates native digital response widgets", () => {
+    const batch = renderResourceBlocks([{kind: "title", text: "River survey"}, {kind: "paragraph", text: "Compare A < B."},
+      {kind: "diagram", text: "Upstream → Downstream\n12       18", caption: "Survey points"},
+      {kind: "table", headers: ["Site", "Width"], rows: [["A", "12"], ["B", "18"]]}, {kind: "response", text: "How do A & B differ?"},
+      {kind: "figure", url: "https://example.org/river.jpg", alt: "The survey site", caption: "River reach"}])
+    const body = document.createElement("main")
+    body.innerHTML = batch.html
+    expect(batch.widgets).toBe(true)
+    expect(body.querySelector("p")?.textContent).toBe("Compare A < B.")
+    expect(body.querySelector("code br")).toBeTruthy()
+    expect(body.querySelectorAll("th")).toHaveLength(2)
+    expect(body.querySelector("webwriter-text [slot=prompt]")?.textContent).toBe("How do A & B differ?")
+    expect(body.querySelector("img")?.alt).toBe("The survey site")
+    expect(() => renderResourceBlocks([{kind: "table", headers: ["X", "Y"], rows: [["only X"]]}])).toThrow("one cell per header")
+    expect(() => renderResourceBlocks([{kind: "figure", url: "javascript:alert(1)", alt: "X"}])).toThrow("HTTP image source")
+  })
+
+  it.each([
+    ["create", "document", "<p></p>", true],
+    ["create", "document", "<p>Existing work.</p>", false],
+    ["create", "canvas", "<p></p>", false],
+    ["create", "board", "<p></p>", false],
+    ["create", "slides", "<p></p>", false],
+    ["adapt", "document", "<p></p>", false],
+  ] as const)("routes %s in %s with %s to the correct editor tools", async (mode, layout, html, compose) => {
+    const handler = vi.fn(async () => ({html, target: "current", layout, truncated: false}))
+    const turn = new HeadlessAssistantTurn(JSON.stringify({mode, layout, brief: "Help learners interpret a survey."}),
+      "scripted", {search: false, references: []}, handler, {remaining_tokens: 80_000, reserve_tokens: 8000})
+    try {
+      const progress = await turn.firstEvent()
+      if(!("id" in progress)) throw new Error("Missing progress event")
+      const next = await turn.continue({id: progress.id})
+      if(next.kind !== "model") throw new Error("Missing model request")
+      const tools = (next.request.tools ?? []) as {function: {name: string}}[]
+      expect(tools.map(t => t.function.name)).toEqual(compose ? ["compose_resource", "load_editor_tools"] : [])
+    } finally { turn.cancel() }
+  })
+})
