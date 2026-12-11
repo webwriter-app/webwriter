@@ -147,6 +147,9 @@ export class HeadlessAssistantTurn {
     const summaries: string[] = []
     const notices: string[] = []
     const accepted = new Set(previous)
+    const inspectionPrefix = "Verify: "
+    const inspections = pending.filter(item => item.startsWith(inspectionPrefix)).map(item => item.slice(inspectionPrefix.length))
+    const edits = pending.filter(item => !item.startsWith(inspectionPrefix))
     let titles: string[] = []
     let reviewIssues: string[] = []
     let verified = false
@@ -154,7 +157,7 @@ export class HeadlessAssistantTurn {
       const planned = titles.filter(title => !accepted.has(title))
       // Check the completed document again after missing steps. Adding review descriptions
       // of those same steps to the edit queue can otherwise author the same content twice.
-      return planned.length ? planned : [...new Set(reviewIssues)]
+      return [...new Set([...(planned.length ? planned : reviewIssues), ...inspections.map(item => inspectionPrefix + item)])]
     }
     const canEdit = () => !this.exhausted && this.remaining > this.reserve
     const toolHandler: AIDocumentToolHandler = (call, options) => {
@@ -176,7 +179,8 @@ export class HeadlessAssistantTurn {
         /^(?:\s|<p>(?:\s|<br\s*\/?>)*<\/p>)*$/i.test(snapshot.html)
     }
     const assignment = Number.isFinite(this.remaining) || previous.length || pending.length ? {
-      completed: previous, pending: previous.length || pending.length ? pending : undefined, blankDocument,
+      completed: previous, pending: previous.length || pending.length ? edits : undefined, blankDocument,
+      ordinaryDocument: creatingDocument, inspections,
       canEdit, availableTokens: () => Math.max(0, this.remaining - this.reserve), widgetReferences: new Map<string, string>(),
     } : undefined
     await runAIEditTurn({
@@ -206,7 +210,11 @@ export class HeadlessAssistantTurn {
         if(!summary) throw new Error("The assistant did not apply a document change for this todo.")
         summaries.push(summary)
         if(!options.finalCorrections) accepted.add(this.label)
-        else reviewIssues = []
+        else {
+          // The repair is saved. An interruption here must verify it, not append it again.
+          for(const issue of reviewIssues) if(!inspections.includes(issue)) inspections.push(issue)
+          reviewIssues = []
+        }
         // The edit is committed. Wait for the caller to snapshot before the next todo.
         await this.waitForReply({kind: "progress", id: randomUUID(), action: "applied_change", step_label: this.label,
           summary, edited: true, completed_steps: [...accepted], pending_steps: outstanding()})
@@ -217,12 +225,14 @@ export class HeadlessAssistantTurn {
       reviewed(review) {
         // Unknowns require another inspection. Only a confirmed mismatch should become a resumed edit.
         reviewIssues = review.findings
+        inspections.splice(0, inspections.length, ...review.unverified)
       },
       step: (index, state) => {
         this.allowReserve = index === titles.length
         this.label = this.allowReserve ? "Review" : titles[index]
         if(this.allowReserve) {
           if(state === "done") verified = true
+          if(state === "failed" && !outstanding().length) inspections.push("Check the accepted resource against the original request")
         }
       },
       finish() {},
