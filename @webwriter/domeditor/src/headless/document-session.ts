@@ -12,6 +12,7 @@ import type {ProofreadingFeature} from "../features/proofreading"
 import type {CollaborationFeature} from "../features/collaboration"
 import {delegatedDatasetRef} from "../ai-dataset"
 import {HeadlessAssistantTurn} from "./assistant-session"
+import {resourceReviewEvidence} from "../ai-resource-blocks"
 import {AI_HTML_CHARACTERS, estimateAITextTokens} from "../ai-context"
 import {aiPage, similarAINames, validateAIChangeOperations, type AIChangeOperation} from "../ai-tools"
 import {aiWidgetMarkupFragments, aiWidgetMarkupProblems} from "../ai-widget-checks"
@@ -960,7 +961,7 @@ export class HeadlessDocumentSession {
         const includeHead = typeof args.includeHead === "boolean"
           ? args.includeHead
           : typeof args.include_head === "boolean" ? args.include_head : undefined
-        return this.editor.features.state.actions.readAIDocument({
+        const snapshot = this.editor.features.state.actions.readAIDocument({
           type: "readAIDocument",
           ...(typeof args.target === "string" ? {target: args.target} : {}),
           ...(mode ? {mode} : {}),
@@ -970,6 +971,8 @@ export class HeadlessDocumentSession {
             limit: Math.min(typeof limit === "number" ? limit : AI_HTML_CHARACTERS, AI_HTML_CHARACTERS),
           }),
         })
+        return includeHead && mode === "html" && !args.target
+          ? {...snapshot, resourceEvidence: resourceReviewEvidence(document.body)} : snapshot
       }
 
       case "read_current_selection":

@@ -1,10 +1,15 @@
 /** A new learning resource can be authored in one native editor edit. All free text is escaped. */
 export const composeResourceTool = {type: "function", function: {name: "compose_resource",
-  description: "Write the requested learning resource in one ordered batch of substantive learner-facing blocks. Use a response block wherever an open student input is required. Each diagram is a labeled multiline text sketch. Use image figures only with a real source URL.",
+  description: "Write the requested learning resource in one ordered batch of substantive learner-facing blocks. Use a response block for each requested open input. Draw diagrams as labeled native SVG shapes in a 600 by 360 coordinate space. Use image figures only with a real source URL.",
   parameters: {type: "object", properties: {summary: {type: "string"}, blocks: {type: "array", minItems: 1, maxItems: 48, items: {
     type: "object", properties: {
       kind: {type: "string", enum: ["title", "heading", "paragraph", "list", "table", "diagram", "figure", "response"]},
-      text: {type: "string", description: "Heading, paragraph, multiline labeled diagram, or the student-facing response prompt."},
+      text: {type: "string", description: "Heading, paragraph, accessible diagram title, or student-facing response prompt."},
+      shapes: {type: "array", minItems: 1, maxItems: 40, description: "Diagram geometry on a 600×360 drawing. Place shapes and visible labels within the drawing. Rectangles/ellipses use bounding boxes. Lines/arrows use two endpoints. Supply a label on at least one shape or as a separate label.", items: {
+        type: "object", properties: {kind: {type: "string", enum: ["rect", "ellipse", "line", "arrow", "label"]},
+          x: {type: "number"}, y: {type: "number"}, width: {type: "number"}, height: {type: "number"},
+          x2: {type: "number"}, y2: {type: "number"}, label: {type: "string"}, color: {type: "string", description: "Optional 6-digit hex color."}},
+        required: ["kind", "x", "y"], additionalProperties: false}},
       caption: {type: "string"}, headers: {type: "array", items: {type: "string"}},
       rows: {type: "array", items: {type: "array", items: {type: "string"}}}, items: {type: "array", items: {type: "string"}},
       url: {type: "string", description: "Existing source image URL for a figure."}, alt: {type: "string"},
@@ -12,6 +17,75 @@ export const composeResourceTool = {type: "function", function: {name: "compose_
 
 export const resourceText = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 export const responseWidget = (prompt: string) => `<webwriter-text grading-method="ungraded" rows="4"><p slot="prompt">${resourceText(prompt)}</p></webwriter-text>`
+
+export const repairResourceTool = {type: "function", function: {name: "repair_resource_block",
+  description: "Repair only the confirmed missing or incorrect part of the accepted resource. To replace a deficient existing block, supply its current target from inspect_elements. Omit the target only to append genuinely missing blocks. Leave fulfilled content intact.",
+  parameters: {...composeResourceTool.function.parameters, properties: {...composeResourceTool.function.parameters.properties,
+    target: {type: "string", description: "Current native target of the one existing block to replace."}}}}}
+
+/** Bounded structural evidence from the whole accepted DOM, even when the HTML read is paginated. */
+export function resourceReviewEvidence(root: ParentNode) {
+  const short = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim().slice(0, 240)
+  const drawings = Array.from(root.querySelectorAll("svg"))
+  const images = Array.from(root.querySelectorAll("img"))
+  const widgets = Array.from(root.querySelectorAll("*")).filter(el => el.localName.includes("-") && !el.closest("svg"))
+  return {
+    drawingCount: drawings.length, drawings: drawings.slice(0, 16).map(el => ({
+      title: short(el.getAttribute("aria-label") || el.querySelector("title")?.textContent),
+      geometry: Object.fromEntries(["rect", "circle", "ellipse", "path", "line", "polygon", "polyline"].map(shape => [shape, el.querySelectorAll(shape).length]).filter(([, count]) => count)),
+      labels: Array.from(el.querySelectorAll("text")).slice(0, 40).map(label => short(label.textContent)),
+    })),
+    imageCount: images.length, images: images.slice(0, 16).map(el => ({alt: short(el.getAttribute("alt")),
+      caption: short(el.closest("figure")?.querySelector("figcaption")?.textContent)})),
+    widgetCount: widgets.length, widgets: widgets.slice(0, 32).map(el => ({element: el.localName,
+      prompt: short(el.querySelector('[slot="prompt"]')?.textContent || el.getAttribute("aria-label"))})),
+  }
+}
+
+function renderDrawing(shapes: unknown, title: string) {
+  if(!Array.isArray(shapes) || !shapes.length || shapes.length > 40) throw new Error("Provide diagram geometry with 1–40 shapes.")
+  let geometry = 0, labels = 0
+  const coord = (value: unknown, max: number): number => {
+    if(typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max) throw new Error("Keep diagram coordinates within 600×360.")
+    return Math.round(value * 10) / 10
+  }
+  const marks: string[] = [], text: string[] = []
+  for(const s of shapes) {
+    if(!s || typeof s !== "object") throw new Error("Each diagram shape needs a kind and position.")
+    const x = coord(s.x, 600), y = coord(s.y, 360)
+    const fill = typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : "#d6e8ed"
+    let tx = x, ty = y
+    let anchor = "start"
+    if(s.kind === "rect" || s.kind === "ellipse") {
+      const w = coord(s.width, 600 - x), h = coord(s.height, 360 - y)
+      if(!w || !h) throw new Error("Diagram boxes need positive width and height.")
+      tx += w / 2; ty += h / 2; anchor = "middle"
+      marks.push(s.kind === "rect" ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" stroke="#344653"/>` :
+        `<ellipse cx="${tx}" cy="${ty}" rx="${w / 2}" ry="${h / 2}" fill="${fill}" stroke="#344653"/>`)
+      geometry++
+    } else if(s.kind === "line" || s.kind === "arrow") {
+      const x2 = coord(s.x2, 600), y2 = coord(s.y2, 360), dx = x2 - x, dy = y2 - y
+      const length = Math.hypot(dx, dy)
+      if(!length) throw new Error("Diagram connections need distinct endpoints.")
+      const stroke = typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : "#344653"
+      marks.push(`<line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="2"/>`)
+      if(s.kind === "arrow") {
+        const u = dx / length, v = dy / length, tip = Math.min(12, length / 3)
+        const a = x2 - u * tip, b = y2 - v * tip
+        marks.push(`<polygon points="${x2},${y2} ${a - v * tip / 2},${b + u * tip / 2} ${a + v * tip / 2},${b - u * tip / 2}" fill="${stroke}"/>`)
+      }
+      tx += dx / 2; ty += dy / 2 - 8; anchor = "middle"; geometry++
+    } else if(s.kind !== "label") throw new Error("Choose a supported diagram shape.")
+    if(s.label !== undefined || s.kind === "label") {
+      if(typeof s.label !== "string" || !s.label.trim() || s.label.length > 160) throw new Error("Use short visible diagram labels.")
+      const safeX = Math.max(4, Math.min(596, tx)), safeY = Math.max(16, Math.min(352, ty))
+      text.push(`<text x="${safeX}" y="${safeY}" text-anchor="${anchor}" fill="#151d22" font-size="16">${resourceText(s.label)}</text>`)
+      labels++
+    }
+  }
+  if(!geometry || !labels) throw new Error("A labeled diagram needs at least one drawn shape and a visible label.")
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 600 360" role="img" aria-label="${resourceText(title)}"><title>${resourceText(title)}</title>${marks.join("")}${text.join("")}</svg>`
+}
 
 export function renderResourceBlocks(value: unknown): {html: string, widgets: boolean} {
   if(!Array.isArray(value) || !value.length || value.length > 48) throw new Error("Provide between one and 48 resource blocks.")
@@ -27,10 +101,7 @@ export function renderResourceBlocks(value: unknown): {html: string, widgets: bo
       case "heading": return `<h2>${resourceText(text(block.text))}</h2>`
       case "paragraph": return `<p>${resourceText(text(block.text))}</p>`
       case "response": widgets = true; return responseWidget(text(block.text, 2000))
-      case "diagram": {
-        const lines = resourceText(text(block.text)).replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(/ /g, "&#160;").replace(/\n/g, "<br>")
-        return `<p><code>${lines}</code></p>${caption ? `<p>${caption}</p>` : ""}`
-      }
+      case "diagram": return renderDrawing(block.shapes, text(block.text || block.caption || block.alt, 500)) + (caption ? `<p>${caption}</p>` : "")
       case "figure": {
         const url = new URL(text(block.url, 2000))
         if(!["https:", "http:"].includes(url.protocol)) return fail("Supply an HTTP image source.")

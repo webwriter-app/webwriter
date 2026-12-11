@@ -409,13 +409,13 @@ describe("Headless HTTP server", () => {
       httpJson(`${url}/sessions/${s2.body.session_id}`, {method: "DELETE", headers: {Authorization: "Bearer secret-token"}}),
     ])
   })
-  it.skipIf(!existsSync(builtWorker))("runs the real assistant with scoped evidence and snapshots validated edits before review", async () => {
+  const assistantSession = async (initial: Record<string, unknown>) => {
     const srv = createHeadlessServer({port: 0, token: "secret-token", workerUrl: pathToFileURL(builtWorker)})
     servers.push(srv)
     const {url} = await srv.listen()
     const headers = {"Content-Type": "application/json", Authorization: "Bearer secret-token"}
     const opened = await httpJson<{session_id: string}>(url + "/sessions", {
-      method: "POST", headers, body: JSON.stringify({html: "<h1>Existing</h1><p>Keep this paragraph.</p>"}),
+      method: "POST", headers, body: JSON.stringify(initial),
     })
     expect(opened.status).toBe(201)
     let session = url + "/sessions/" + opened.body.session_id
@@ -439,7 +439,23 @@ describe("Headless HTTP server", () => {
         tool_calls: calls.map(([name, args]) => ({id: "tool-" + ++callSequence, type: "function", function: {name, arguments: JSON.stringify(args)}})),
       }}]})
     }
+    const audit = (event: Event, met: string[], missing: string[] = [], unverified: string[] = []) => {
+      expect(event.request).toMatchObject({tool_choice: {type: "function", function: {name: "submit_resource_review"}}})
+      return respond(event, null, ["submit_resource_review", {met, missing, unverified}])
+    }
+    const reopen = async (html: string) => {
+      expect((await httpJson(session, {method: "DELETE", headers})).status).toBe(200)
+      const restored = await httpJson<{session_id: string}>(url + "/sessions", {method: "POST", headers, body: JSON.stringify({html})})
+      expect(restored.status).toBe(201)
+      session = url + "/sessions/" + restored.body.session_id
+    }
+    return {tool, advance, respond, audit, reopen,
+      snapshot: () => httpJson<{html: string, layout: string}>(session + "/document", {headers}),
+      close: () => httpJson(session, {method: "DELETE", headers})}
+  }
 
+  it.skipIf(!existsSync(builtWorker))("runs the real assistant with scoped evidence and snapshots validated edits before review", async () => {
+    const {tool, advance, respond, audit, reopen, snapshot: exportDocument, close} = await assistantSession({html: "<h1>Existing</h1><p>Keep this paragraph.</p>"})
     const start = await tool("start_assistant", {
       brief: "Add a paragraph about angular momentum after the existing content using the reference ref:teacher.",
       model: "scripted", references: ["ref:teacher"], lookup: true,
@@ -473,7 +489,7 @@ describe("Headless HTTP server", () => {
     const progress = await respond(afterCheck, null, ["queue_document_change", valid])
     expect(progress).toMatchObject({kind: "progress", action: "applied_change", edited: true, summary: "Explain angular momentum.",
       completed_steps: ["Add an angular momentum explanation"], pending_steps: []})
-    const snapshot = await httpJson<{html: string}>(session + "/document", {headers})
+    const snapshot = await exportDocument()
     expect(snapshot.body.html).toContain("Keep this paragraph.")
     expect(snapshot.body.html).toContain("Angular momentum is conserved")
     expect(snapshot.body.html).not.toContain("Invalid wrapper")
@@ -487,11 +503,7 @@ describe("Headless HTTP server", () => {
 
     // Reopen the checkpoint in a fresh worker. Its last edit was already accepted,
     // so only the review is outstanding and no second edit should be proposed.
-    const restored = await httpJson<{session_id: string}>(url + "/sessions", {
-      method: "POST", headers, body: JSON.stringify({html: snapshot.body.html}),
-    })
-    expect(restored.status).toBe(201)
-    session = url + "/sessions/" + restored.body.session_id
+    await reopen(snapshot.body.html)
     const resumed = await tool("start_assistant", {
       brief: "Add an angular momentum explanation.", model: "scripted", remaining_tokens: 40_000, reserve_tokens: 8_000,
       completed_steps: progress.completed_steps, pending_steps: [],
@@ -499,13 +511,9 @@ describe("Headless HTTP server", () => {
     const verification = await advance(resumed)
     expect(verification.step_label).toBe("Review")
     expect(verification.request?.messages.at(-1)?.content).toContain("no net external torque")
-    const audit = (event: Event, met: string[], missing: string[] = [], unverified: string[] = []) => {
-      expect(event.request).toMatchObject({tool_choice: {type: "function", function: {name: "submit_resource_review"}}})
-      return respond(event, null, ["submit_resource_review", {met, missing, unverified}])
-    }
     const verified = await audit(verification, ["One explanation exists"])
     expect(verified).toMatchObject({kind: "done", complete: true, pending_steps: []})
-    const restoredDoc = await httpJson<{html: string}>(session + "/document", {headers})
+    const restoredDoc = await exportDocument()
     expect(restoredDoc.body.html.match(/when no net external torque/g)).toHaveLength(1)
 
     // If only the review reserve is left, admit verification, then preserve the
@@ -526,7 +534,15 @@ describe("Headless HTTP server", () => {
       completed_steps: progress.completed_steps, pending_steps: [],
     })
     const unchecked = await audit(await advance(uncertain), [], [], ["Append the explanation"])
-    expect(unchecked).toMatchObject({complete: false, pending_steps: []})
+    expect(unchecked).toMatchObject({complete: false, pending_steps: ["Verify: Append the explanation"]})
+    const reinspect = await tool("start_assistant", {
+      brief: "Add an angular momentum explanation.", model: "scripted", remaining_tokens: 40_000, reserve_tokens: 8_000,
+      completed_steps: progress.completed_steps, pending_steps: unchecked.pending_steps,
+    })
+    const recheck = await advance(reinspect)
+    expect(recheck.step_label).toBe("Review")
+    expect(recheck.request?.messages.at(-1)?.content).toContain('"recheck":["Append the explanation"]')
+    expect(await audit(recheck, ["One explanation exists"])).toMatchObject({complete: true, pending_steps: []})
 
     const continued = await tool("start_assistant", {
       brief: "Add an explanation and a closing question.", model: "scripted", remaining_tokens: 80_000, reserve_tokens: 8_000,
@@ -545,49 +561,62 @@ describe("Headless HTTP server", () => {
     expect(saved).toMatchObject({action: "applied_change", completed_steps: ["Add an angular momentum explanation", "Add the closing question"], pending_steps: []})
     const confirmed = await audit(await advance(saved), ["The closing prompt is present"])
     expect(confirmed).toMatchObject({kind: "done", complete: true, pending_steps: []})
-    const finalDoc = await httpJson<{html: string}>(session + "/document", {headers})
+    const finalDoc = await exportDocument()
     expect(finalDoc.body.html.match(/when no net external torque/g)).toHaveLength(1)
     expect(finalDoc.body.html.match(/Exit question/g)).toHaveLength(1)
 
-    const blank = await httpJson<{session_id: string}>(url + "/sessions", {
-      method: "POST", headers, body: JSON.stringify({title: "River survey", layout: "document"}),
-    })
-    session = url + "/sessions/" + blank.body.session_id
+    const next = await tool("start_assistant", {brief: "Add one more paragraph.", model: "scripted"})
+    const waiting = await advance(next)
+    expect(waiting.kind).toBe("model")
+    expect((await close()).status).toBe(200)
+  }, 45_000)
+
+  it.skipIf(!existsSync(builtWorker))("reopens a vector drawing and replaces only the block named in the final review", async () => {
+    const {tool, advance, respond, audit, snapshot, reopen} = await assistantSession({title: "River survey", layout: "document"})
     const compose = await tool("start_assistant", {brief: JSON.stringify({mode: "create", layout: "document", brief: "Help learners interpret a river survey."}),
       model: "scripted", remaining_tokens: 80_000, reserve_tokens: 8_000})
     const draft = await advance(compose)
     expect(draft.request?.tools?.map(t => t.function.name)).toEqual(["compose_resource", "load_editor_tools"])
     const batch = await respond(draft, null, ["compose_resource", {summary: "Add the survey results", blocks: [
       {kind: "title", text: "River survey"}, {kind: "paragraph", text: "Compare the upstream and downstream widths."},
-      {kind: "diagram", text: "Upstream → Downstream\n12       18", caption: "Survey points"},
+      {kind: "diagram", text: "Survey points", shapes: [{kind: "ellipse", x: 20, y: 30, width: 170, height: 80, label: "Upstream"},
+        {kind: "arrow", x: 190, y: 70, x2: 500, y2: 80, label: "Downstream"}]},
       {kind: "table", headers: ["Site", "Width"], rows: [["A", "12"], ["B", "18"]]},
     ]}])
     expect(batch).toMatchObject({action: "applied_change", completed_steps: ["Create resource"], pending_steps: []})
-    const exported = await httpJson<{html: string, layout: string}>(session + "/document", {headers})
+    const exported = await snapshot()
     expect(exported.body.layout).toBe("document")
     const body = new DOMParser().parseFromString(exported.body.html, "text/html").body
     expect(Array.from(body.querySelectorAll("h1"), node => node.textContent)).toEqual(["River survey"])
     expect(Array.from(body.querySelectorAll("th"), node => node.textContent)).toEqual(["Site", "Width"])
-    expect(exported.body.html).toContain("Upstream")
+    expect(body.querySelector("svg ellipse")).toBeTruthy()
+    expect(Array.from(body.querySelectorAll("svg text"), node => node.textContent)).toEqual(["Upstream", "Downstream"])
     // Interrupt immediately after the first native composition checkpoint.
     // Reopen the accepted document and verify it directly, without writing the batch again.
-    expect((await httpJson(session, {method: "DELETE", headers})).status).toBe(200)
-    const reopen = await httpJson<{session_id: string}>(url + "/sessions", {
-      method: "POST", headers, body: JSON.stringify({html: exported.body.html}),
-    })
-    session = url + "/sessions/" + reopen.body.session_id
+    await reopen(exported.body.html)
     const resumedBatch = await tool("start_assistant", {brief: JSON.stringify({mode: "create", layout: "document", brief: "Help learners interpret a river survey."}),
       model: "scripted", remaining_tokens: 80_000, reserve_tokens: 8_000, completed_steps: batch.completed_steps, pending_steps: batch.pending_steps})
     const verifyBatch = await advance(resumedBatch)
     expect(verifyBatch.step_label).toBe("Review")
     expect(verifyBatch.request?.messages[0].content).toContain("Ignore lesson attachment")
-    expect(await audit(verifyBatch, ["Survey table and diagram"])).toMatchObject({complete: true})
-    const afterResume = await httpJson<{html: string}>(session + "/document", {headers})
-    expect(new DOMParser().parseFromString(afterResume.body.html, "text/html").querySelectorAll("table")).toHaveLength(1)
+    expect(verifyBatch.request?.messages.at(-1)?.content).toContain('"labels":["Upstream","Downstream"]')
+    const repair = await audit(verifyBatch, ["The data table is present"], ["Label the existing sketch with the site names A and B."])
+    expect(repair.request?.tools?.map(t => t.function.name)).toContain("repair_resource_block")
+    const inspected = await respond(repair, null, ["inspect_elements", {selector: "svg"}])
+    const inspectedElements = JSON.parse(inspected.request!.messages.at(-1)!.content).elements
+    const corrected = await respond(inspected, null, ["repair_resource_block", {summary: "Label the existing survey sketch",
+      target: inspectedElements[0].target, blocks: [{kind: "diagram", text: "Survey sites", shapes: [
+        {kind: "rect", x: 20, y: 30, width: 160, height: 80, label: "Site A"}, {kind: "rect", x: 300, y: 30, width: 160, height: 80, label: "Site B"}]}]}])
+    expect(corrected).toMatchObject({action: "applied_change", pending_steps: ["Verify: Label the existing sketch with the site names A and B."]})
+    const repairedReview = await advance(corrected)
+    expect(repairedReview.request?.messages.at(-1)?.content).toContain('"labels":["Site A","Site B"]')
+    expect(await audit(repairedReview, ["Table and correctly labeled drawing"])).toMatchObject({complete: true, pending_steps: []})
+    const afterResume = await snapshot()
+    const afterRepair = new DOMParser().parseFromString(afterResume.body.html, "text/html")
+    expect(afterRepair.querySelectorAll("table")).toHaveLength(1)
+    expect(afterRepair.querySelectorAll("svg")).toHaveLength(1)
+    expect(afterRepair.querySelectorAll("svg rect")).toHaveLength(2)
+    expect(afterRepair.querySelector("svg ellipse")).toBeNull()
 
-    const next = await tool("start_assistant", {brief: "Add one more paragraph.", model: "scripted"})
-    const pending = await advance(next)
-    expect(pending.kind).toBe("model")
-    expect((await httpJson(session, {method: "DELETE", headers})).status).toBe(200)
-  }, 20_000)
+  }, 45_000)
 })
