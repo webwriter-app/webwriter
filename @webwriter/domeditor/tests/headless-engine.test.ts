@@ -340,7 +340,7 @@ describe("HeadlessDocumentSession", () => {
 })
 
 describe("Headless HTTP server", () => {
-  const builtWorker = resolve(projectRoot, "dist-headless/session-worker.mjs")
+  const builtWorker = process.env.WEBWRITER_TEST_WORKER ?? resolve(projectRoot, "dist-headless/session-worker.mjs")
   const servers: ReturnType<typeof createHeadlessServer>[] = []
 
   afterEach(async () => {
@@ -418,9 +418,10 @@ describe("Headless HTTP server", () => {
       method: "POST", headers, body: JSON.stringify({html: "<h1>Existing</h1><p>Keep this paragraph.</p>"}),
     })
     expect(opened.status).toBe(201)
-    const session = url + "/sessions/" + opened.body.session_id
+    let session = url + "/sessions/" + opened.body.session_id
     type Event = {
-      kind: string, id: string, action?: string, edited?: boolean, summary?: string,
+      kind: string, id: string, action?: string, edited?: boolean, summary?: string, step_label?: string,
+      completed_steps?: string[], pending_steps?: string[], tool_names?: string[],
       tool?: string, arguments?: unknown, request?: {stream: boolean, messages: {role: string, content: string}[], tools?: {function: {name: string}}[]},
     }
     const tool = async (name: string, args: Record<string, unknown>, ok = true) => {
@@ -470,7 +471,8 @@ describe("Headless HTTP server", () => {
     const afterCheck = await respond(afterInvalid, null, ["queue_document_change", valid])
     expect(afterCheck.request?.messages.at(-1)?.content).toContain('"status":"check"')
     const progress = await respond(afterCheck, null, ["queue_document_change", valid])
-    expect(progress).toMatchObject({kind: "progress", action: "applied_change", edited: true, summary: "Explain angular momentum."})
+    expect(progress).toMatchObject({kind: "progress", action: "applied_change", edited: true, summary: "Explain angular momentum.",
+      completed_steps: ["Add an angular momentum explanation"], pending_steps: []})
     const snapshot = await httpJson<{html: string}>(session + "/document", {headers})
     expect(snapshot.body.html).toContain("Keep this paragraph.")
     expect(snapshot.body.html).toContain("Angular momentum is conserved")
@@ -481,7 +483,71 @@ describe("Headless HTTP server", () => {
     const done = await respond(review, JSON.stringify({checks: [
       {requirement: "Append an explanation", observed: "An explanation follows the original paragraph", met: true, verified: true},
     ]}))
-    expect(done).toEqual({kind: "done", summary: "Explain angular momentum."})
+    expect(done).toMatchObject({kind: "done", complete: true, summary: "Explain angular momentum.", pending_steps: []})
+
+    // Reopen the checkpoint in a fresh worker. Its last edit was already accepted,
+    // so only the review is outstanding and no second edit should be proposed.
+    const restored = await httpJson<{session_id: string}>(url + "/sessions", {
+      method: "POST", headers, body: JSON.stringify({html: snapshot.body.html}),
+    })
+    expect(restored.status).toBe(201)
+    session = url + "/sessions/" + restored.body.session_id
+    const resumed = await tool("start_assistant", {
+      brief: "Add an angular momentum explanation.", model: "scripted", remaining_tokens: 40_000, reserve_tokens: 8_000,
+      completed_steps: progress.completed_steps, pending_steps: [],
+    })
+    const verification = await advance(resumed)
+    expect(verification.step_label).toBe("Review")
+    expect(verification.request?.messages.at(-1)?.content).toContain("no net external torque")
+    const audit = (event: Event, met: string[], missing: string[] = [], unverified: string[] = []) => {
+      expect(event.request).toMatchObject({tool_choice: {type: "function", function: {name: "submit_resource_review"}}})
+      return respond(event, null, ["submit_resource_review", {met, missing, unverified}])
+    }
+    const verified = await audit(verification, ["One explanation exists"])
+    expect(verified).toMatchObject({kind: "done", complete: true, pending_steps: []})
+    const restoredDoc = await httpJson<{html: string}>(session + "/document", {headers})
+    expect(restoredDoc.body.html.match(/when no net external torque/g)).toHaveLength(1)
+
+    // If only the review reserve is left, admit verification, then preserve the
+    // outstanding edit when the document still lacks a requested item.
+    const deferredEdit = await tool("start_assistant", {
+      brief: "Add an explanation and a closing question.", model: "scripted",
+      remaining_tokens: 10_000, reserve_tokens: 10_000, completed_steps: progress.completed_steps,
+      pending_steps: ["Add the closing question"],
+    })
+    const lastReview = await advance(deferredEdit)
+    expect(lastReview.step_label).toBe("Review")
+    const unfinished = await audit(lastReview, [], ["Closing question"])
+    expect(unfinished).toMatchObject({kind: "done", complete: false,
+      completed_steps: progress.completed_steps, pending_steps: expect.arrayContaining(["Add the closing question"])})
+
+    const uncertain = await tool("start_assistant", {
+      brief: "Add an angular momentum explanation.", model: "scripted", remaining_tokens: 40_000, reserve_tokens: 8_000,
+      completed_steps: progress.completed_steps, pending_steps: [],
+    })
+    const unchecked = await audit(await advance(uncertain), [], [], ["Append the explanation"])
+    expect(unchecked).toMatchObject({complete: false, pending_steps: []})
+
+    const continued = await tool("start_assistant", {
+      brief: "Add an explanation and a closing question.", model: "scripted", remaining_tokens: 80_000, reserve_tokens: 8_000,
+      completed_steps: progress.completed_steps, pending_steps: ["Add the closing question"],
+    })
+    const focused = await advance(continued)
+    expect(focused.step_label).toBe("Add the closing question")
+    expect(focused.tool_names).toContain("read_current_document")
+    expect(focused.request?.tools?.some(t => t.function.name === "queue_document_change")).toBe(true)
+    const fullTools = await respond(focused, null, ["load_editor_tools", {}])
+    expect(fullTools.request?.tools?.some(t => t.function.name === "search_media")).toBe(true)
+    const boundary = fullTools.request!.messages.find(m => m.content?.startsWith("Current BODY append/prepend boundary"))!
+    const questionTarget = JSON.parse(boundary.content.split("\n")[1]).target
+    const saved = await respond(fullTools, null, ["queue_document_change", {summary: "Add closing question",
+      operations: [{type: "insert_html", position: "append", target: questionTarget, html: "<h2>Exit question</h2>"}]}])
+    expect(saved).toMatchObject({action: "applied_change", completed_steps: ["Add an angular momentum explanation", "Add the closing question"], pending_steps: []})
+    const confirmed = await audit(await advance(saved), ["The closing prompt is present"])
+    expect(confirmed).toMatchObject({kind: "done", complete: true, pending_steps: []})
+    const finalDoc = await httpJson<{html: string}>(session + "/document", {headers})
+    expect(finalDoc.body.html.match(/when no net external torque/g)).toHaveLength(1)
+    expect(finalDoc.body.html.match(/Exit question/g)).toHaveLength(1)
 
     const next = await tool("start_assistant", {brief: "Add one more paragraph.", model: "scripted"})
     const pending = await advance(next)

@@ -122,6 +122,29 @@ describe("AI context budget and compaction", () => {
     expect(handler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
   })
 
+  it("appends ordinary responses with one delegated model call and fresh targets after installation", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(toolReply("questions", "append_response_tasks", {summary: "Add observations",
+      tasks: [{heading: "Observations", before_html: "<p>Use your evidence.</p>", prompt: "What do you see <here>?"}, {prompt: "What changed?"}]}))
+    let installed = false
+    const handler = vi.fn(async (call: AIDocumentToolCall) => {
+      if(call.name === "read_widget_reference") return {status: "available", installed, version: "1.0"}
+      if(call.name === "install_widget_packages") {
+        installed = true
+        return {status: "installed"}
+      }
+      if(call.name === "read_current_document") return {target: installed ? "current-body" : "old-body"}
+      return {status: "queued"}
+    })
+    await expect(completeAIConversation({...config, fetch, toolHandler: handler, messages: [{role: "user", content: "Collect two observations"}],
+      assignment: {completed: [], canEdit: () => true, availableTokens: () => 80_000, widgetReferences: new Map()},
+    })).resolves.toContain("Add observations")
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const edit = handler.mock.calls.find(([call]) => call.name === "queue_document_change")?.[0]
+    expect(edit?.arguments.operations).toEqual([{type: "insert_html", position: "append", target: "current-body", html: expect.stringContaining("&lt;here&gt;")}])
+    expect(JSON.stringify(edit?.arguments).match(/<webwriter-text/g)).toHaveLength(2)
+    expect(JSON.stringify(edit?.arguments)).toContain("Use your evidence.")
+  })
+
   it("recovers a planned edit when a model repeats an unavailable widget proposal", async () => {
     const original = "Add a packaging exercise with the quiz widget and a short introduction."
     const args = {summary: "Add the packaging quiz.", operations: [
