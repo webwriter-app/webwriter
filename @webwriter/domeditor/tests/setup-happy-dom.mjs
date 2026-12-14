@@ -132,3 +132,21 @@ if(!Document.prototype[inertMarker]) {
   }
   Document.prototype[inertMarker] = true
 }
+
+// Keep component/unit tests offline unless a test explicitly stubs `fetch`.
+const fetchMarker = Symbol.for("webwriter.test.offline-fetch-patched")
+if(typeof globalThis.fetch === "function" && !globalThis.fetch[fetchMarker]) {
+  const nativeFetch = globalThis.fetch
+  const guardedFetch = (input, init) => {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url
+    if(raw && /^https?:\/\//i.test(raw)) {
+      const host = new URL(raw).hostname
+      if(host !== "localhost" && host !== "127.0.0.1" && host !== "::1" && host !== "[::1]") {
+        return Promise.reject(new TypeError(`Unstubbed network fetch in test: ${raw}`))
+      }
+    }
+    return nativeFetch(input, init)
+  }
+  guardedFetch[fetchMarker] = true
+  globalThis.fetch = guardedFetch
+}

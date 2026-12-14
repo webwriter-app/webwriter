@@ -96,6 +96,15 @@ export type SchemaEntry = {
   marks?: string[]
   /** Events from this widget's shadow tree that editor features still handle. */
   propagateEvents?: string[]
+  /** Saved, generated attributes whose refresh alone is not an author edit. */
+  derivedAttributes?: string[]
+  hoverOutline?: boolean
+  /** Supplies the runtime structuralEditing interface on the widget host. */
+  structuralEditing?: boolean
+  /** A full-page host may request an unbounded positioning viewport. */
+  infiniteViewport?: boolean
+  /** Named slots whose authored children form independent editing regions. */
+  editableSlots?: string[]
   /** Uses a scoped, persistent script[slot=data] payload. */
   sharedData?: boolean
   /** Default split unit inside this widget's content. */
@@ -118,12 +127,30 @@ export type WidgetEditingConfig = {
   marks?: string
   /** Event types from the widget's shadow tree that editor features handle. */
   propagateEvents?: string[]
+  derivedAttributes?: string[]
+  hoverOutline?: boolean
+  structuralEditing?: boolean
+  /** A full-page host may request an unbounded positioning viewport. */
+  layout?: {
+    host?: string, variant?: string, order?: number, preview?: string
+    viewport?: "infinite", viewportRuntime?: "widget"
+    legacy?: "canvas" | "slides" | "board", legacyPage?: string
+  }
+  /** Named slots whose authored children form independent editing regions. */
+  editableSlots?: string[]
   /** Default split unit inside this widget's content. */
   split?: "block" | "self" | "line"
 }
 
-export function isExcludedDescendantList(value: unknown): value is string[] {
+/** Lowercase, unqualified names in widget editing configuration. */
+export function isWidgetNameList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(tag => typeof tag === "string" && /^[a-z][a-z0-9._-]*$/.test(tag))
+}
+
+export const isExcludedDescendantList = isWidgetNameList
+
+export function isEditableSlotList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(name => typeof name === "string" && name.length > 0)
 }
 
 /** Reads `WidgetEditingConfig.marks`: undefined allows all marks. */
@@ -365,6 +392,9 @@ export class Schema {
   #schema: Record<string, SchemaEntry> = {}
   #nodes: Record<string, Node> = {}
   #repairingContent = false
+  #structuralWidgets = new Set<string>()
+
+  get hasStructuralEditing() { return this.#structuralWidgets.size !== 0 }
   #groups: Record<string, string[]> = {}
   #createdTypes = new WeakMap<Node, string>()
   #namespaceMetadata?: {
@@ -391,6 +421,8 @@ export class Schema {
   /** Adds or replaces schema entries and registers their group memberships. */
   extend(extensionSchema: Record<string, SchemaEntry>) {
     Object.keys(extensionSchema).forEach(key => {
+      if(extensionSchema[key].structuralEditing) this.#structuralWidgets.add(key)
+      else this.#structuralWidgets.delete(key)
       this.#schema[key]?.group?.forEach(group => {
         this.#groups[group] = (this.#groups[group] ?? []).filter(member => member !== key)
       })
@@ -464,12 +496,17 @@ export class Schema {
       return [tagName, {
         group: [...groups],
         ...(editingConfig.movable === false ? {movable: false} : {}),
+        ...(editingConfig.hoverOutline === false ? {hoverOutline: false} : {}),
         ...(editingConfig.resize && ["inline", "block", "both", "none"].includes(editingConfig.resize) ? {resize: editingConfig.resize} : {}),
         ...(content ? {content} : {}),
         ...(excludedDescendant ? {excludedDescendant} : {}),
         inseperable: editingConfig.isolating ?? true,
         ...(marks ? {marks} : {}),
         ...(propagateEvents.length ? {propagateEvents} : {}),
+        ...(isWidgetNameList(editingConfig.derivedAttributes) ? {derivedAttributes: editingConfig.derivedAttributes} : {}),
+        ...(content && editingConfig.layout?.viewport === "infinite" ? {infiniteViewport: true} : {}),
+        ...(content && editingConfig.structuralEditing === true ? {structuralEditing: true} : {}),
+        ...(content && isEditableSlotList(editingConfig.editableSlots) ? {editableSlots: editingConfig.editableSlots} : {}),
         ...(editingConfig.sharedData === true ? {sharedData: true} : {}),
         ...(editingConfig.split && ["block", "self", "line"].includes(editingConfig.split) ? {split: editingConfig.split} : {}),
       } satisfies SchemaEntry]

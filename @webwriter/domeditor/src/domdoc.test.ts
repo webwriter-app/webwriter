@@ -168,6 +168,31 @@ it("does not reapply identical live selection endpoints and still restores a cha
   finally { write.mockRestore(); selection.removeAllRanges(); root.remove() }
 })
 
+it("shares generated previews without starting history and still captures simultaneous child edits", async () => {
+  const root = document.createElement("main")
+  const page = root.appendChild(document.createElement("example-page"))
+  const shared = new SharedDOMDoc(undefined, undefined, [], [], {
+    root, isDerivedAttribute: (element, name) => element === page && name === "preview",
+  })
+  sharedDocs.push(shared)
+  const peer = cloneShared(shared)
+  page.setAttribute("preview", "first")
+  await mutationsDelivered()
+  Y.applyUpdate(peer.shared.doc, Y.encodeStateAsUpdate(shared.doc), "remote")
+  expect(peer.root.firstElementChild!.getAttribute("preview")).toBe("first")
+  expect(peer.shared.canUndo).toBe(false)
+  expect(shared.canUndo).toBe(false)
+
+  page.append(document.createElement("p"))
+  page.setAttribute("preview", "second")
+  await mutationsDelivered()
+  shared.undo()
+  expect(page.childElementCount).toBe(0)
+  expect(shared.canUndo).toBe(false)
+  shared.redo()
+  expect(page.firstElementChild?.localName).toBe("p")
+})
+
 it("reconciles derived DOM metadata with its source edit in one undoable change", async () => {
   const root = document.createElement("main")
   root.innerHTML = "<p>First</p>"

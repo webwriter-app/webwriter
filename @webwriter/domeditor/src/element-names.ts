@@ -198,9 +198,17 @@ export function popupDisplayToggle<T extends ReadableElement>(element: T): T | n
   return toggles.length === 1 ? toggles[0] : null
 }
 
+let structuralPresentation: ((element: Element) => ElementPresentation | null) | undefined
+export function setStructuralPresentationResolver(resolve?: (element: Element) => ElementPresentation | null) {
+  structuralPresentation = resolve
+}
+
 /** Returns a user-facing name and icon key for an HTML element. */
 export function getElementPresentation(elementOrTagName: ReadableElement | string, packageItems: readonly PackageInsertionItem[] | undefined = globalThis.DOMEDITOR_PACKAGE_ITEMS): ElementPresentation {
   if(typeof elementOrTagName !== "string") {
+    const packagePart = structuralPresentation && typeof Element !== "undefined" && elementOrTagName instanceof Element
+      ? structuralPresentation(elementOrTagName) : null
+    if(packagePart) return packagePart
     const popupRole = popupElementRole(elementOrTagName)
     if(popupRole) return {name: popupRole === "content" && !imageMapPopupImage(elementOrTagName) ? "Popup Content" : "Popup", icon: "Popup"}
     if((elementOrTagName.localName === "h2" && !elementOrTagName.hasAttribute("is")) && isBoardGroup(elementOrTagName.parentElement)) return {name: "Group Heading", icon: "Heading"}
@@ -210,7 +218,7 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     const boardRole = boardLayoutRole(elementOrTagName)
     if(boardRole === "group") return {name: "Group", icon: "Group"}
     if(boardRole) {
-      const peers = boardRole === "column" ? boardColumns(elementOrTagName.ownerDocument.body)
+      const peers = boardRole === "column" ? boardColumns(isBoardGroup(elementOrTagName.parentElement) ? elementOrTagName.parentElement.parentElement! : elementOrTagName.parentElement!)
         : Array.from(elementOrTagName.parentElement!.children).filter(isBoardCard)
       const number = peers.indexOf(elementOrTagName) + 1
       return boardRole === "column"
@@ -235,6 +243,12 @@ export function getElementPresentation(elementOrTagName: ReadableElement | strin
     : elementOrTagName.localName
   const normalizedTagName = tagName.toLowerCase()
   const packageItem = packageItems?.find(item => item.kind === "widget" && item.tag?.toLowerCase() === normalizedTagName)
+  const parent = typeof elementOrTagName === "string" ? null : elementOrTagName.parentElement
+  const overrides = packageItem?.presentationByParent
+  if(packageItem && parent && overrides && Object.hasOwn(overrides, parent.localName)) {
+    const {label, icon} = overrides[parent.localName]
+    return {name: packageInsertionLabel({name: packageItem.name, label}, language()), literalName: true, icon}
+  }
   if(packageItem) return {
     name: packageInsertionLabel(packageItem, language()), literalName: true, icon: "Packages",
     ...(packageItem.iconUrl ? {iconUrl: packageItem.iconUrl} : {}),

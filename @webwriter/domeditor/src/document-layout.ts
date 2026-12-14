@@ -1,5 +1,5 @@
 import {descendantElements, hasClass, type ReadableElement, type ReadableNode} from "./dom-readers"
-import {boardClass, canvasClass, documentLayoutMode, isViewportDocument, slidesClass, type DocumentLayoutMode} from "./document-template"
+import {boardClass, boardBlockSelector, boardWidgetSelector, canvasClass, documentLayoutMode, isBoardRoot, isViewportDocument, slidesClass, type DocumentLayoutMode} from "./document-template"
 import {boardPrintContentStyles} from "./document-layout-print.js"
 import {JSDELIVR_NPM_ENDPOINT, canonicalNpmUrl} from "./npm-files"
 import {runtimePackageName} from "./serialization-primitives"
@@ -7,6 +7,11 @@ import {runtimePackageName} from "./serialization-primitives"
 export {boardClass, canvasClass, documentLayoutMode, slidesClass, type DocumentLayoutMode} from "./document-template"
 export type DocumentLayoutState = {
   mode: DocumentLayoutMode, canConvert: boolean, zoom: number
+  widgetHost?: string
+  widgetCandidate?: string
+  widgetVariant?: string
+  canStartWidgetLayout?: boolean
+  boardWidget?: boolean
   conversions?: Partial<Record<DocumentLayoutMode, string | null>>
 }
 
@@ -35,15 +40,18 @@ export function documentLayoutConversionReason(state: DocumentLayoutState, mode:
 
 /** Reset only empty native text placeholders; textless widgets, media,
  * comments and authored attributes still count as document content. */
-export function resetEmptyLayoutContent(body: HTMLElement = document.body) {
-  const empty = Array.from(body.childNodes).every(node => node instanceof Text ? !node.data.trim()
+export function isEmptyLayoutContent(nodes: readonly Node[]) {
+  return nodes.every(node => node instanceof Text ? !node.data.trim()
     : node instanceof HTMLElement && node.matches("p, h1, h2, h3, h4, h5, h6")
       && Array.from(node.attributes).every(attribute => attribute.name === "style" && !node.style.length
         || attribute.name === "class" && Array.from(node.classList).every(name => name.startsWith("◆")))
       && Array.from(node.childNodes).every(child => child instanceof Text ? !child.data.trim()
         : child instanceof HTMLBRElement && Array.from(child.attributes).every(attribute => attribute.name === "class"
           && Array.from(child.classList).every(name => name.startsWith("◆")))))
-  if(!empty) return null
+}
+
+export function resetEmptyLayoutContent(body: HTMLElement = document.body) {
+  if(!isEmptyLayoutContent(Array.from(body.childNodes))) return null
   const paragraph = body.ownerDocument.createElement("p")
   body.replaceChildren(paragraph)
   return paragraph
@@ -72,17 +80,18 @@ const boardHeadingRule = `{
 }`
 const legacyBoardHeadingRule = boardHeadingRule.replace("padding: 0;", "padding: 0 3.5rem 0 0;")
 
-export const boardStyles = `
+const boardRootStyles = `
 html:has(> body.ww-board) { height: 100%; overflow: auto; background: #eaf0f6; }
 body.ww-board {
   box-sizing: border-box; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; gap: 1rem;
   width: max-content; min-width: 100%; max-width: none; min-height: 100%; margin: 0; padding: 1.25rem 9rem 1.25rem 1.25rem;
 }
-${boardGroupStyles}
+`
+const boardContentStyles = `${boardGroupStyles}
 ${boardColumnSelector()} {
   box-sizing: border-box; flex: 0 0 auto; width: min(450px, calc(100vw - 2.5rem)); min-width: 0;
   display: flex; flex-direction: column; align-self: flex-start; gap: .75rem; min-height: 10rem;
-  margin: 0; padding: 1rem 1rem 3.5rem; border: 1px solid #d4deea; border-radius: .75rem; background: #f4f7fa;
+  margin: 0; padding: 1rem 1rem 3.5rem; border: 1px solid #d4deea; border-radius: .75rem; background: white;
 }
 ${boardHeadingSelector} ${boardHeadingRule}
 ${boardColumnSelector(" > article.ww-board-card:not([is])")} {
@@ -122,6 +131,10 @@ ${boardColumnSelector(" > article.ww-board-card:not([is]) > :last-child")} { mar
   ${boardPrintContentStyles}
 }
 `
+
+export const boardStyles = boardRootStyles + boardContentStyles
+export const boardBlockStyles = boardContentStyles.replaceAll("body.ww-board", boardBlockSelector).replaceAll("100vw - 2.5rem", "100cqi")
+export const boardWidgetStyles = boardContentStyles.replaceAll("body.ww-board", boardWidgetSelector)
 
 const legacyBoardGroupStyles = `body.ww-board > section.ww-board-group:not([is]) {
   box-sizing: border-box; display: grid; grid-template-rows: auto 1fr; grid-auto-columns: max-content; gap: .75rem 1rem;
@@ -205,6 +218,7 @@ export function createLayoutPrimitive<Role extends LayoutPrimitive>(doc: Documen
 export function preservesLayoutClasses(element: Element, value: string | null) {
   if(element.namespaceURI !== "http://www.w3.org/1999/xhtml" || element.hasAttribute("is")) return true
   const protectedClasses = element.localName === "body" ? [canvasClass, slidesClass, boardClass]
+    : isBoardRoot(element) ? [boardClass]
     : layoutPrimitiveRoles.flatMap(role => layoutPrimitives[role][0] === element.localName ? [layoutPrimitives[role][1]] : [])
   const next = new Set(value?.split(/\s+/))
   return protectedClasses.every(name => element.classList.contains(name) === next.has(name))
@@ -217,6 +231,7 @@ export function layoutContainerOf(element: Element | null): LayoutContainer | nu
     const mode = documentLayoutMode(element as HTMLElement)
     return mode === "document" ? null : mode
   }
+  if(isBoardRoot(element)) return "board"
   const role = layoutPrimitive(element)
   return role && layoutAllowsPrimitive(layoutContainerOf(element.parentElement), role) ? layoutContainer(role) : null
 }
@@ -226,7 +241,7 @@ export function isBoardGroup(node: Node | null): node is HTMLElement
 export function isBoardGroup(node: ReadableNode | null): node is ReadableElement {
   const element = node as ReadableElement | null
   return Boolean(element && matchesPrimitive(element, "group")
-    && element.parentElement === element.ownerDocument.body && documentLayoutMode(element.ownerDocument.body) === "board")
+    && isBoardRoot(element.parentElement))
 }
 
 export function isBoardColumn<T extends ReadableNode>(node: T | null): node is T & (T extends Node ? HTMLElement : ReadableElement & {readonly namespaceURI: "http://www.w3.org/1999/xhtml"})
@@ -234,8 +249,7 @@ export function isBoardColumn(node: Node | null): node is HTMLElement
 export function isBoardColumn(node: ReadableNode | null): node is ReadableElement {
   const element = node as ReadableElement | null
   return Boolean(element && matchesPrimitive(element, "column")
-    && (element.parentElement === element.ownerDocument.body || isBoardGroup(element.parentElement))
-    && documentLayoutMode(element.ownerDocument.body) === "board")
+    && (isBoardRoot(element.parentElement) || isBoardGroup(element.parentElement)))
 }
 
 /** Board order is global, including columns inside groups. */
@@ -244,7 +258,7 @@ export function boardColumns<T extends ReadableElement>(body: T): T[]
 export function boardColumns(body: ReadableElement = document.body): ReadableElement[] {
   const native = body as ReadableElement & {querySelectorAll?: Element["querySelectorAll"]}
   const columns = native.querySelectorAll ? Array.from(native.querySelectorAll("section.ww-board-column")) : [...descendantElements(body)]
-  return columns.filter(isBoardColumn)
+  return columns.filter(isBoardColumn).filter(column => column.parentElement === body || isBoardGroup(column.parentElement) && column.parentElement.parentElement === body)
 }
 
 export function isBoardCard<T extends ReadableNode>(node: T | null): node is T & (T extends Node ? HTMLElement : ReadableElement & {readonly namespaceURI: "http://www.w3.org/1999/xhtml"})
@@ -479,9 +493,16 @@ export function isPristineDocumentLayout(body: ReadableElement, owner: Document 
 const canvasStylesWithoutDisclosureBackground = canvasStyles.replace(canvasDisclosureBackground, "")
 const legacyCanvasStyles = canvasStylesWithoutDisclosureBackground.replace(canvasDisclosureOrigin, "")
 const legacySlidesStyles = slidesStyles.replace(slidesDisclosureOrigin, "")
+const legacyBoardStyles = boardStyles.replace("border-radius: .75rem; background: white;", "border-radius: .75rem; background: #f4f7fa;")
 
 export const portableLayoutCSS = {board: boardStyles, canvas: canvasStyles, slides: slidesStyles}
 export const portableLayoutStylesheetAttribute = "data-webwriter-layout-stylesheet"
+
+const portableLayoutCSSHistory = {
+  board: [legacyBoardStyles],
+  canvas: [legacyCanvasStyles, canvasStylesWithoutDisclosureBackground],
+  slides: [legacySlidesStyles],
+}
 
 /** Rehydrate generated layout links in detached documents before editing or saving. */
 export function restorePortableLayoutStyles(root: Pick<Document, "head">) {
@@ -513,8 +534,7 @@ export function ensurePortableLayoutStyles(root: Pick<Document, "head" | "body">
   const css = portableLayoutCSS[mode]
   const styles = Array.from(root.head.querySelectorAll("style"))
   if(styles.some(style => style.textContent === css)) return
-  const previous = mode === "canvas" ? [legacyCanvasStyles, canvasStylesWithoutDisclosureBackground]
-    : mode === "slides" ? [legacySlidesStyles] : []
+  const previous = portableLayoutCSSHistory[mode]
   const generated = styles.find(style => previous.includes(style.textContent ?? ""))
   if(generated) {
     generated.textContent = css
@@ -526,13 +546,22 @@ export function ensurePortableLayoutStyles(root: Pick<Document, "head" | "body">
   root.head.insertBefore(style, root.head.querySelector(":scope > style, :scope > link[rel~='stylesheet']"))
 }
 
+/** Remove the exact generated defaults after a document switches to a widget. */
+export function removePortableLayoutStyles(root: Pick<Document, "head">, mode: Exclude<DocumentLayoutMode, "document">) {
+  restorePortableLayoutStyles(root)
+  const generated = [portableLayoutCSS[mode], ...portableLayoutCSSHistory[mode]]
+  for(const style of root.head.querySelectorAll("style")) {
+    if(!style.attributes.length && generated.includes(style.textContent ?? "")) style.remove()
+  }
+}
+
 /** Reduces generated blank layouts to the same placeholder on a detached document. */
 export function normalizePristineDocumentLayout(doc: Pick<Document, "head" | "body">) {
   const {head, body} = doc
   if(!isPristineDocumentLayout(body, body.ownerDocument)) return false
   for(const style of head.querySelectorAll("style")) {
     if(style.attributes.length === 0 && [canvasStyles, slidesStyles, boardStyles,
-      legacyCanvasStyles, canvasStylesWithoutDisclosureBackground, legacySlidesStyles].includes(style.textContent ?? "")) style.remove()
+      legacyCanvasStyles, canvasStylesWithoutDisclosureBackground, legacySlidesStyles, legacyBoardStyles].includes(style.textContent ?? "")) style.remove()
   }
   body.classList.remove(canvasClass, slidesClass, boardClass)
   if(!body.classList.length) body.removeAttribute("class")

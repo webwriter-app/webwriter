@@ -10,12 +10,14 @@ import {
   DEFAULT_AI_INSTRUCTIONS,
   isWithinBaseURL,
   type AIProviderBackend,
+  aiModelDisplayName,
   aiModelEffort,
   aiProviderRequestHeaders,
   isAIChatModel,
   createAIProvider,
   recommendAIModel,
   sortAIChatModels,
+  splitAIChatModelVersions,
 } from "./ai-provider"
 
 afterEach(() => localStorage.clear())
@@ -276,11 +278,45 @@ describe("recommendAIModel", () => {
 })
 
 describe("AI chat model picker candidates", () => {
+  it.each([
+    ["openai/gpt-5.2", "GPT-5.2"],
+    ["gpt-4o-mini-2024-07-18", "GPT-4o Mini 2024-07-18"],
+    ["openai/gpt-oss-120b:free", "GPT OSS 120B (Free)"],
+    ["claude-3-7-sonnet-latest", "Claude Sonnet 3.7 Latest"],
+    ["anthropic/claude-sonnet-4-5-20250929", "Claude Sonnet 4.5 20250929"],
+    ["google/gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite"],
+    ["deepseek/deepseek-v4-flash", "DeepSeek V4 Flash"],
+    ["llama3.2:8b", "Llama 3.2 (8B)"],
+    ["o3-mini", "o3 Mini"],
+  ])("formats %s as %s", (model, label) => {
+    expect(aiModelDisplayName(model)).toBe(label)
+  })
+
   it("keeps conversational editing models, omits specialised models, and sorts by recency", () => {
     const models = ["whisper-1", "gpt-4o", "gpt-5.2", "gpt-5.1-preview", "text-embedding-3-small"]
     expect(isAIChatModel("gpt-5.2")).toBe(true)
     expect(isAIChatModel("whisper-1")).toBe(false)
     expect(sortAIChatModels(models)).toEqual(["gpt-5.2", "gpt-4o", "gpt-5.1-preview"])
+  })
+
+  it("folds older releases and snapshots while keeping model variants and vendor prefixes", () => {
+    const models = [
+      "gpt-5.2", "gpt-5.2-2025-12-11", "gpt-5.1", "gpt-5-mini",
+      "claude-3-7-sonnet-latest", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6", "claude-opus-4-6",
+      "gemini-2.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite",
+      "vendor/mistral-small-2503", "vendor/mistral-small-latest", "other/mistral-small-2503",
+      "model:8b", "model:3b", "llama3.1:8b", "llama3.2:8b", "text-embedding-3-small",
+    ]
+    const {current, older} = splitAIChatModelVersions(models)
+    expect(new Set(current)).toEqual(new Set([
+      "gpt-5.2", "gpt-5-mini", "claude-sonnet-4-6", "claude-opus-4-6",
+      "gemini-3-flash-preview", "gemini-2.5-flash-lite", "vendor/mistral-small-latest", "other/mistral-small-2503",
+      "model:8b", "model:3b", "llama3.2:8b",
+    ]))
+    expect(new Set(older)).toEqual(new Set([
+      "gpt-5.2-2025-12-11", "gpt-5.1", "claude-3-7-sonnet-latest", "claude-sonnet-4-5-20250929",
+      "gemini-2.5-flash", "vendor/mistral-small-2503", "llama3.1:8b",
+    ]))
   })
 })
 

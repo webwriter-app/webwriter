@@ -10,6 +10,42 @@ import {WebWriterPackageRegistry, type WebWriterPackage} from "../packages"
 import {installHappyDomWindow} from "./happy-dom-env"
 
 describe("HeadlessPackageCache", () => {
+  it("uses the supplied catalog layout for new headless documents and preserves its semantic layout", async () => {
+    const dom = installHappyDomWindow()
+    const {HeadlessDocumentSession} = await import("./document-session")
+    const pkg: WebWriterPackage = {
+      name: "@example/layout", version: "1.0.0", label: "Layout", authors: [], keywords: [], links: {}, scripts: [], styles: [],
+      members: [
+        {id: "plane", packageName: "@example/layout", packageVersion: "1.0.0", exportName: "./widgets/mock-plane.js",
+          tagName: "mock-plane", kind: "widget", label: "Plane", insertable: false, editingConfig: {
+            content: "flow*", layout: {viewport: "infinite"},
+          }},
+        {id: "starter", packageName: "@example/layout", packageVersion: "1.0.0", exportName: "./snippets/starter.html",
+          kind: "snippet", label: "Starter", insertable: true, editingConfig: {layout: {legacy: "canvas", host: "mock-plane"}}},
+      ],
+    }
+    const registry = new WebWriterPackageRegistry()
+    vi.spyOn(registry, "fetchSnippet").mockResolvedValue('<mock-plane data-paper="graph"><p>Package starter</p></mock-plane>')
+    const session = await HeadlessDocumentSession.open({layout: "canvas", catalog: [pkg], registry,
+      resolveDependencies: async () => ({entries: [], map: {imports: {}}}) as never,
+    })
+    try {
+      expect(document.body.firstElementChild?.localName).toBe("mock-plane")
+      expect(document.body.firstElementChild?.getAttribute("data-paper")).toBe("graph")
+      expect(document.body.firstElementChild?.textContent).toBe("Package starter")
+      expect(document.body.classList.contains("ww-canvas")).toBe(false)
+      expect(session.editor.features.state.actions.readAIDocument({type: "readAIDocument"})).toMatchObject({layout: "canvas"})
+      const saved = await session.serialize()
+      expect(saved.layout).toBe("canvas")
+      expect(saved.packages).toEqual([{name: pkg.name, version: pkg.version}])
+      expect(new DOMParser().parseFromString(saved.html, "text/html").querySelector("mock-plane[role=document]")).not.toBeNull()
+    }
+    finally {
+      session.dispose()
+      await dom.close()
+    }
+  }, 30_000)
+
   it("checks accumulated set_attributes against the complete headless widget host", async () => {
     const dom = installHappyDomWindow()
     const {HeadlessDocumentSession} = await import("./document-session")

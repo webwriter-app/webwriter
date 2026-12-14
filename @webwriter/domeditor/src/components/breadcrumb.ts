@@ -377,7 +377,7 @@ export class DomEditorBreadcrumb extends LitElement {
 
   path: SelectionPathItem[] = []
   /** Keep the document's filled element reachable when only Document is selected. */
-  fillElement: SelectionPathItem | null = null
+  fillElement: (SelectionPathItem & {documentRoot?: boolean}) | null = null
   showPositionIcons = true
   nodeSelected = false
   capture = false
@@ -409,10 +409,10 @@ export class DomEditorBreadcrumb extends LitElement {
     const selected = this.path.length
       ? this.path
       : [{path: [], name: "Document", icon: "Document"}]
-    const source = selected.length === 1 && !selected[0].path.length && this.fillElement
-      ? [...selected, this.fillElement] : selected
-    const path = source[0]?.fillViewport && source[0].path.length
-      ? [{path: [], name: "Document", icon: "Document"}, ...source] : source
+    // A widget root already owns the outline. Native media still sit under BODY.
+    const path = selected.length === 1 && !selected[0].path.length && this.fillElement
+      ? this.fillElement.documentRoot ? [this.fillElement] : [...selected, this.fillElement]
+      : selected
     return path.map(item => {
       const treeSections = this.pathTreeItem(item.path)?.sections ?? []
       if(!treeSections.length) return item
@@ -429,7 +429,7 @@ export class DomEditorBreadcrumb extends LitElement {
     const path = this.displayPath
     const entries: BreadcrumbEntry[] = []
     for(const [index, item] of path.entries()) {
-      const fillDocument = Boolean(item.fillViewport || index === 0 && path[index + 1]?.fillViewport)
+      const fillDocument = Boolean(path[1]?.fillViewport && index <= 1)
       entries.push({
         key: `item:${this.pathKey(item.path)}`,
         kind: "item",
@@ -536,7 +536,8 @@ export class DomEditorBreadcrumb extends LitElement {
   }
 
   private selectedPath() {
-    return this.path[this.path.length - 1]?.path ?? null
+    if(this.path.length === 1 && !this.path[0].path.length && this.fillElement?.documentRoot) return this.fillElement.path
+    return this.path.at(-1)?.path ?? null
   }
 
   private isSelected(item: SelectionPathItem) {

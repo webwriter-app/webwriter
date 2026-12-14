@@ -11,7 +11,7 @@ PORT ?= 8080
 # Set BASIC_USER and BASIC_PASS in your shell (or .env) to enable basic auth in the container
 
 .DEFAULT_GOAL := help
-.PHONY: help install dev build preview test sync docker-build docker-run docker-serve docker-stop clean
+.PHONY: help install dev build preview test test-changed sync docker-build docker-run docker-serve docker-stop clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -30,6 +30,9 @@ preview: ## Serve the DOM editor build locally
 
 test: ## Run the DOM editor test suite once
 	npm run --workspace @webwriter/domeditor vitest -- run
+
+test-changed: ## Run only DOM editor tests affected by uncommitted changes
+	npm run --workspace @webwriter/domeditor test:changed
 
 sync: ## Run the local y-websocket sync server on :1234
 	HOST=localhost PORT=1234 npm exec --offline --workspace @webwriter/domeditor -- y-websocket-server

@@ -13,12 +13,14 @@ export const isWidgetConversionAction = (action: string) => /^widget-(conversion
 export type RibbonMenuGroup = {
   label: string
   literalLabel?: boolean
+  showLabel?: boolean
   content?: TemplateResult
   buttons: RibbonMenuButton[]
 }
 
 export type RibbonMenuButton = string | {
   label: string
+  title?: string
   literalLabel?: boolean
   shortcut?: string
   italic?: boolean
@@ -146,7 +148,7 @@ export class RibbonMenu extends LitElement {
     }
 
     .menu {
-      max-height: min(24rem, calc(100vh - 3rem));
+      max-height: var(--ribbon-menu-max-height, min(24rem, calc(100vh - 3rem)));
       overflow: auto;
       scrollbar-width: thin;
       padding: 0.35rem;
@@ -160,6 +162,14 @@ export class RibbonMenu extends LitElement {
       margin-top: 0.25rem;
       padding-top: 0.25rem;
       border-top: 1px solid #d8dee6;
+    }
+
+    .group-label {
+      padding: 0.3rem 0.45rem 0.15rem;
+      color: #526b86;
+      font-size: 0.68rem;
+      font-weight: 600;
+      overflow-wrap: anywhere;
     }
 
     .item {
@@ -362,7 +372,7 @@ export class RibbonMenu extends LitElement {
       margin: 0;
       z-index: 1;
       box-sizing: border-box;
-      width: 200px;
+      width: var(--ribbon-submenu-width, 200px);
       max-width: calc(100vw - 1rem);
       max-height: min(24rem, calc(100vh - 1rem));
       overflow: auto;
@@ -764,7 +774,7 @@ export class RibbonMenu extends LitElement {
       || (!hover && typeof button !== "string" && button.iconAction === "pin-snippet")
     return keyed(iconUrl, html`
       <span class=${`item-icon${iconUrl ? " image-icon" : ""}`} ?data-package-icon=${packageIcon} aria-hidden="true">
-        ${ribbonIcon(icon)}
+        ${icon ? ribbonIcon(icon) : nothing}
         ${iconUrl ? html`<img src=${iconUrl} alt="" draggable="false" @error=${this.handleIconError} />` : ""}
       </span>
     `)
@@ -886,10 +896,13 @@ export class RibbonMenu extends LitElement {
     if(event.composedPath().some(target => target instanceof HTMLElement && target.matches("input, select, textarea, ribbon-combobox, package-search"))) return
     const menu = event.currentTarget as HTMLElement
     if(event.key === "ArrowRight") {
-      const trigger = event.target
-      if(!(trigger instanceof HTMLButtonElement) || trigger.getAttribute("aria-haspopup") !== "menu"
-        || trigger.closest('[role="menu"]') !== menu) return
-      const rowButton = trigger.closest(".item-row")?.querySelector<HTMLButtonElement>("button.item")
+      const target = event.target
+      if(!(target instanceof HTMLButtonElement) || target.closest('[role="menu"]') !== menu) return
+      const row = target.closest(".item-row")
+      const trigger = target.getAttribute("aria-haspopup") === "menu" ? target
+        : target.matches(".item") ? row?.querySelector<HTMLButtonElement>('.submenu-toggle[aria-haspopup="menu"]') : null
+      if(!trigger || trigger.disabled) return
+      const rowButton = row?.querySelector<HTMLButtonElement>("button.item")
       const key = trigger.dataset.action ?? rowButton?.dataset.action
       if(!key) return
       event.preventDefault()
@@ -901,9 +914,8 @@ export class RibbonMenu extends LitElement {
       if(!menu.classList.contains("submenu")) return
       event.preventDefault()
       event.stopPropagation()
-      const toggle = this.openSubmenuToggle
+      this.openSubmenuToggle?.focus()
       this.closeSubmenus()
-      void this.updateComplete.then(() => toggle?.focus())
       return
     }
     if(!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return
@@ -954,7 +966,7 @@ export class RibbonMenu extends LitElement {
               data-action=${action}
               tabindex=${submenuIndex === 0 ? "0" : "-1"}
               ?disabled=${typeof submenuButton !== "string" && submenuButton.disabled}
-              title=${displayLabel}
+              title=${typeof submenuButton === "string" ? displayLabel : submenuButton.title ?? displayLabel}
               @click=${() => this.handleClick(submenuButton)}
               @dragstart=${(event: DragEvent) => this.startDrag(event, submenuButton)}>
               ${this.renderButtonIcon(submenuButton)}
@@ -999,7 +1011,8 @@ export class RibbonMenu extends LitElement {
       >
         ${this.customContent ? html`<slot></slot>` : ""}
         ${this.groups.map((group, groupIndex) => html`
-          <section aria-label=${group.literalLabel ? group.label : t(group.label)} class=${group.buttons.some(button => this.buttonCategory(button)) ? "shape-gallery" : ""}>
+          <section role=${group.showLabel ? "group" : nothing} aria-label=${group.literalLabel ? group.label : t(group.label)} class=${group.buttons.some(button => this.buttonCategory(button)) ? "shape-gallery" : ""}>
+            ${group.showLabel ? html`<div class="group-label" aria-hidden="true" dir="auto">${group.literalLabel ? group.label : t(group.label)}</div>` : nothing}
             ${group.content ? html`<div class="button-dropdown-content">${group.content}</div>` : nothing}
             ${group.buttons.some(button => this.buttonCategory(button)) ? this.renderSubmenu(group.buttons) : group.buttons.map((button, buttonIndex) => {
               const label = this.buttonLabel(button)
@@ -1059,7 +1072,7 @@ export class RibbonMenu extends LitElement {
                       role=${item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
                       aria-checked=${item.checked === undefined ? nothing : String(item.checked)}
                       tabindex=${groupIndex === 0 && buttonIndex === 0 ? "0" : "-1"}
-                      title=${this.buttonAction(button).startsWith("widget-conversion:") ? t("Convert to {label}", {label: displayLabel}) : item.shortcut ? `${displayLabel} (${item.shortcut})` : displayLabel}
+                      title=${item.title ?? (this.buttonAction(button).startsWith("widget-conversion:") ? t("Convert to {label}", {label: displayLabel}) : item.shortcut ? `${displayLabel} (${item.shortcut})` : displayLabel)}
                       data-action=${this.buttonAction(button)}
                       data-label=${label}
                       ?data-conversion=${isWidgetConversionAction(this.buttonAction(button))}

@@ -587,7 +587,7 @@ export class ListFeature extends EditorFeature {
     if(event.inputType === "insertParagraph") {
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.editor.features.canvas.preservePlacement(() => this.advanceVirtualItem(point, true))
+      this.editor.positioning.preservePlacement(() => this.advanceVirtualItem(point, true))
       return
     }
     if(event.inputType === "insertText" || event.inputType === "insertReplacementText") {
@@ -628,7 +628,7 @@ export class ListFeature extends EditorFeature {
       if(point) {
         event.preventDefault()
         event.stopImmediatePropagation()
-        this.editor.features.canvas.preservePlacement(() => this.advanceVirtualItem(point, true))
+        this.editor.positioning.preservePlacement(() => this.advanceVirtualItem(point, true))
         return
       }
       if(this.enterItem()) {
@@ -704,7 +704,7 @@ export class ListFeature extends EditorFeature {
    * belong to that object and never become separately positioned siblings. */
   private freeformListRoot(list: HTMLElement) {
     const root = this.editor.features.canvas.active ? document.body
-      : this.editor.features.slides.active ? this.editor.features.slides.containingSlide(list) : null
+      : this.editor.positioning.bounded ? this.editor.positioning.surfaceAt(list) : null
     if(!root?.contains(list) || atomicEditingContainer(list, this.editor.schema)) return null
     let outer = list
     for(let parent = outer.parentElement?.closest<HTMLElement>(listSelector); parent && root.contains(parent);
@@ -724,7 +724,7 @@ export class ListFeature extends EditorFeature {
       || !item.parentElement.contains(range.endContainer)
       || atomicEditingContainer(range.startContainer, this.editor.schema)
       || atomicEditingContainer(range.endContainer, this.editor.schema)) return false
-    return this.editor.features.canvas.preservePlacement(() => {
+    return this.editor.positioning.preservePlacement(() => {
       const wasEmpty = selection.isCollapsed && this.isEmptyItem(item)
       this.editor.features.mark.finishAutomaticLinkBeforeBreak()
       if(!selection.isCollapsed) $.delete()
@@ -1119,7 +1119,7 @@ export class ListFeature extends EditorFeature {
       return this.activeList
     }
     const list = this.createList(type)
-    this.editor.features.manipulation.insert(list, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
+    this.editor.features.manipulation.insert(list, 0, false, this.editor.positioning.active || undefined)
     if(list.isConnected) $.move(list.firstElementChild ?? list)
     this.syncVirtualMarker()
     return list
@@ -1300,7 +1300,7 @@ export class ListFeature extends EditorFeature {
       details.open = true
     }
     this.ensureDetailsBody(details)
-    this.editor.features.manipulation.insert(details, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
+    this.editor.features.manipulation.insert(details, 0, false, this.editor.positioning.active || undefined)
     if(details.isConnected) $.move(summary)
   }
 

@@ -27,7 +27,7 @@ import {EditingControls} from "./editing-controls"
 import {contextDrawerPolicy} from "./ribbon-menu-config"
 import type {RibbonDrawer} from "./ribbon-drawer"
 import type {RibbonMenuGroup} from "./ribbon-menu"
-import {documentLayoutPreviewStyles, renderDocumentLayoutCard, documentLayoutModes, documentLayoutLabel, documentLayoutIcon} from "./layout-preview"
+import {documentLayoutPreviewStyles, renderLayoutCards, type WidgetLayout, documentLayoutLabel, documentLayoutIcon} from "./layout-preview"
 import {choiceGroupStyles} from "./choice-group.styles"
 import type {DocumentLayoutMode, DocumentLayoutState} from "../document-layout"
 import {floatSideFromStyles, elementStyleCategories, listMarkerImageProperty, specializedStyleDefinitions, specializedElementStyle, type FloatSide} from "../element-styles"
@@ -51,7 +51,8 @@ export type {ToolboxTool} from "../app-settings"
 export class DomEditorToolbox extends EditingControls {
   private readonly locale = new SiteLanguageController(this)
   protected get commentReviewMode() { return this.activeTool === "Review" }
-  protected get headingLevelEditable() { return this.documentLayout.mode !== "board" }
+  private get boardLayout() { return this.documentLayout.mode === "board" || this.documentLayout.boardWidget }
+  protected get headingLevelEditable() { return !this.boardLayout }
 
   protected usesNativePointerInteraction(event: MouseEvent) {
     return event.composedPath().some(target => target instanceof HTMLElement && (target.classList.contains("ai-toolbox-content") || target.classList.contains("feedback-content") || target.localName === "distribution-controls"))
@@ -98,6 +99,7 @@ export class DomEditorToolbox extends EditingControls {
     versionsOpen: {type: Boolean, attribute: "versions-open", reflect: true},
     htmlPending: {type: Boolean, attribute: "html-pending", reflect: true},
     documentLayout: {attribute: false},
+    widgetLayouts: {attribute: false},
     documentLayoutError: {attribute: false},
     proofreadingState: {attribute: false},
     recoveredDocument: {attribute: false},
@@ -209,8 +211,6 @@ export class DomEditorToolbox extends EditingControls {
     .attribution-field {display: grid; grid-template-columns: 44% minmax(0, 1fr); gap: .35rem; align-items: center; margin-top: .4rem}
     .viewport-placement {border: 0; padding: 0; margin: 0; min-width: 0}
     .viewport-placement:disabled {opacity: .5}
-    .attribution-field .fill-page {grid-column: 2}
-    .attribution-field > button[aria-pressed="true"] {background: #e7f0fa; border-color: #8eb6df}
     .attribution-field > button {min-width: 0; min-height: 1.7rem; background: #f7f7f7; border-color: #c5ccd5; font: .68rem/1.2 system-ui, sans-serif}
     .float-button-group {display: flex; width: 100%; gap: 0}
     .float-button-group button {position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; flex: 1 1 0; min-width: 0; padding: .35rem; border-width: var(--editor-control-border-width, .5px); border-radius: 0}
@@ -887,6 +887,7 @@ export class DomEditorToolbox extends EditingControls {
   versionsOpen = false
   htmlPending = false
   documentLayout: DocumentLayoutState = {mode: "document", canConvert: true, zoom: 100}
+  widgetLayouts: WidgetLayout[] = []
   documentLayoutError = ""
   proofreadingState: ProofreadingState = emptyProofreadingState()
   private revealedHoveredIssueId: string | null = null
@@ -937,7 +938,20 @@ export class DomEditorToolbox extends EditingControls {
     return "vertical"
   }
 
+  private get rootWidget() {
+    if(!this.documentSelected || !this.widgetOptions) return null
+    const root = this.selectionPath[0]
+    return root?.path.length && root.path.join(".") !== this.widgetOptions.path.join(".") ? null : this.widgetOptions
+  }
+
+  private get themeTarget() {
+    const target = this.elementStyle.target
+    return this.documentSelected || !this.selectedElementTypes.length && (target?.documentRoot || target?.localName === "body")
+  }
+
   private get editTypeLabel() {
+    const widget = this.rootWidget
+    if(widget) return this.elementAttributes?.localName === widget.localName ? this.elementAttributes.name : getElementPresentation(widget.localName).name
     if(this.documentSelected) return "Document"
     if(this.sectionSelected && this.sectionType) return getSectionOption(this.sectionType).label
     if(!this.elementSelected) return null
@@ -968,7 +982,7 @@ export class DomEditorToolbox extends EditingControls {
   }
 
   private get resettableStyles() {
-    const documentTarget = !this.elementStyle.target?.fillViewport && (this.documentSelected || !this.selectedElementTypes.length && (this.elementStyle.target?.documentRoot || this.elementStyle.target?.localName === "body"))
+    const documentTarget = this.themeTarget
     const properties = documentTarget ? documentThemeProperties : [
       "background-color", "color", "border-width", "border-style", "border-color", "padding",
       "width", "height", "margin", "border-radius", "opacity", "box-shadow", "filter",
@@ -1011,7 +1025,7 @@ export class DomEditorToolbox extends EditingControls {
   private renderUniversalStyleDrawer() {
     const style = this.elementStyle
     const disabled = !style.target
-    const documentTarget = !this.elementStyle.target?.fillViewport && (this.documentSelected || !this.selectedElementTypes.length && (this.elementStyle.target?.documentRoot || this.elementStyle.target?.localName === "body"))
+    const documentTarget = this.themeTarget
     const advancedProperties = ["background-color", "color", "border-width", "border-radius", "padding", "width", "height", "margin", "opacity", "box-shadow", "filter"]
     const selectionKey = JSON.stringify([this.elementAttributes?.path, style.target])
     const setProperties = this.resettableStyles
@@ -1159,7 +1173,8 @@ export class DomEditorToolbox extends EditingControls {
   }
 
   private renderSpecializedDrawer(group?: SelectedElementTypeState, listGroups?: SelectedElementTypeState[]) {
-    const attributes = group?.element ?? this.elementAttributes
+    const rootWidget = group ? null : this.rootWidget
+    const attributes = group?.element ?? (rootWidget && this.elementAttributes?.localName !== rootWidget.localName ? null : this.elementAttributes)
     const conversions = this.widgetConversion?.sourceId === attributes?.targetId && this.widgetConversion
       ? this.widgetConversionGroups : []
     const conversionPicker = (name: string, icon: string, iconUrl?: string) => conversions.length ? html`
@@ -1227,7 +1242,7 @@ export class DomEditorToolbox extends EditingControls {
       if(value) inline["object-view-box"] = {value, priority: probe.style.getPropertyPriority("object-view-box") === "important" ? "important" : ""}
       style = {...style, inline, computed: {...style.computed, "object-view-box": "none"}}
     }
-    if(!localName || localName === "body" || !group && style.target?.documentRoot) return nothing
+    if(!localName || localName === "body" || !group && !rootWidget && style.target?.documentRoot) return nothing
     const namespaceURI = attributes?.namespaceURI ?? style.target?.namespaceURI
     if(!this.isElementDrawerVisible(localName, namespaceURI, attributes?.name)) return nothing
     const heading = namespaceURI === "http://www.w3.org/1999/xhtml" && /^h[1-6]$/.test(localName)
@@ -1266,7 +1281,9 @@ export class DomEditorToolbox extends EditingControls {
     const iconUrl = heading || list ? "" : attributes?.iconUrl ?? ""
     return html`<ribbon-drawer label=${label} icon=${icon} .iconUrl=${iconUrl} layout="element-style"
       .elementCount=${group?.count ?? 1} show-pane-icon selectable-heading ?expandable=${hasOptions} .advancedCount=${count} data-specialized=${localName}
-      @drawer-heading-select=${() => this.dispatchEvent(new CustomEvent("toolbox-element-select", {
+      @drawer-heading-select=${() => rootWidget
+        ? this.dispatchEvent(new CustomEvent("breadcrumb-item-select", {detail: {path: rootWidget.path}, bubbles: true, composed: true}))
+        : this.dispatchEvent(new CustomEvent("toolbox-element-select", {
         detail: {selectionTypes: listGroups && listGroups.length > 1 ? listScopes : [{localName, namespaceURI,
           ...((group?.count ?? 1) === 1 && attributes?.path ? {path: attributes.path} : {}),
         }]}, bubbles: true, composed: true,
@@ -1347,10 +1364,10 @@ export class DomEditorToolbox extends EditingControls {
         ? this.renderWidgetOptionsControls(widgetOptions.options, dispatchOption, widgetOptions, selectionType)
         : html`<div class="widget-options">${widgetOptions.options.slice(0, 3).map(option => this.renderWidgetOptionField(option, dispatchOption, group ? `${widgetOptions.path.join("-")}-` : ""))}</div>
           ${this.renderWidgetActions(widgetOptions.actions.filter(action => action.buttonGroup), selectionType)}`}</div>` : nothing}
-      <element-style-editor mode="compact" .definitions=${definitions} .propertyNames=${primary}
+      ${rootWidget ? nothing : html`<element-style-editor mode="compact" .definitions=${definitions} .propertyNames=${primary}
         .selectionKey=${JSON.stringify(group ? (listGroups ?? [group]).map(item => [item.element.namespaceURI, item.element.localName, item.element.path, item.count])
           : [[namespaceURI, localName, attributes?.path, 1]])}
-        .state=${list ? {...style, target: {...style.target, localName, namespaceURI}} : style}></element-style-editor>
+        .state=${list ? {...style, target: {...style.target, localName, namespaceURI}} : style}></element-style-editor>`}
       ${this.graphic?.active && localName === "svg" && (!group || singleTarget) ? this.renderGraphicAlternativeTextField() : nothing}
       ${hasOptions ? html`<div slot="more" class="specialized-options">
         ${advanced.length ? html`<element-style-editor mode="compact" dense-choices .definitions=${definitions} .propertyNames=${advanced} .state=${style}></element-style-editor>` : nothing}
@@ -1565,10 +1582,8 @@ export class DomEditorToolbox extends EditingControls {
       <document-head-editor mode="common" expanded compact .state=${this.documentHead}></document-head-editor>
           <div class="document-layout-controls">
             <div class="document-layout-choices" role="group" aria-label=${t("Layouts")}>
-              ${documentLayoutModes.map(mode => renderDocumentLayoutCard(
-                mode, this.documentLayout, this.historyState.preview !== null || this.htmlPending,
-                selected => this.selectDocumentLayout(selected),
-              ))}
+              ${renderLayoutCards(this.widgetLayouts, this.documentLayout, this.historyState.preview !== null || this.htmlPending,
+                detail => this.dispatchEvent(new CustomEvent("document-layout-change", {detail, bubbles: true, composed: true})))}
             </div>
             ${this.documentLayoutError ? html`<p class="document-layout-error" role="alert">${this.documentLayoutError}</p>` : nothing}
           </div>
@@ -1580,7 +1595,10 @@ export class DomEditorToolbox extends EditingControls {
   }
 
   protected renderDrawers(): TemplateResult<1>[] {
-    if(this.activeTool === "Edit" && this.documentSelected) return [this.renderDocumentDrawer()]
+    if(this.activeTool === "Edit" && this.documentSelected) {
+      const widget = this.rootWidget ? this.renderSpecializedDrawer() : nothing
+      return widget === nothing ? [this.renderDocumentDrawer()] : [this.renderDocumentDrawer(), widget]
+    }
     if(this.activeTool === "Edit" && this.selectedElementTypes.length) {
       const lists = this.selectedElementTypes.filter(group => group.element.namespaceURI === "http://www.w3.org/1999/xhtml"
         && (group.element.localName === "ul" || group.element.localName === "ol"))
@@ -1608,7 +1626,7 @@ export class DomEditorToolbox extends EditingControls {
     const style = ["td", "th"].includes(this.elementStyle.target?.localName ?? "")
       ? this.table?.layout ?? this.elementStyle : this.elementStyle
     const target = style.target
-    if(this.activeTool !== "Edit" || this.documentSelected && !target?.fillViewport) return nothing
+    if(this.activeTool !== "Edit" || this.documentSelected) return nothing
     if(target?.popupRole) return nothing
     if(!target?.fillViewport && (target?.documentRoot || target?.localName === "body")) return this.selectedElementTypes.length
       ? html`<div class="layout-action-controls float-action-controls">${this.renderAttributionField()}</div>` : nothing
@@ -1617,7 +1635,8 @@ export class DomEditorToolbox extends EditingControls {
       getPropertyValue: name => style.inline[name]?.value ?? "",
     })
     const canPin = float === "far-left" || float === "far-right"
-    const captionPosition = this.captionPosition ?? (this.documentLayout.mode === "board" || this.documentLayout.mode === "slides"
+    const spatial = ["canvas", "slides"].includes(this.documentLayout.mode) || style.context.positioning && !target?.fillViewport
+    const captionPosition = this.captionPosition ?? (this.boardLayout || spatial && this.documentLayout.mode !== "canvas"
       ? null : this.table?.hasCaption ? "above" : this.figure?.hasCaption ? "below" : "none")
     const captionDisabled = Boolean(target?.fillViewport) || captionPosition === null || this.historyState.preview !== null || this.htmlPending
     const hasCaption = captionPosition === "above" || captionPosition === "below"
@@ -1630,7 +1649,7 @@ export class DomEditorToolbox extends EditingControls {
     ]
     return html`
         <div class="layout-action-controls float-action-controls">
-          ${this.documentLayout.mode === "document" ? html`
+          ${this.documentLayout.mode === "document" && !spatial ? html`
           <fieldset class="viewport-placement" ?disabled=${Boolean(target?.fillViewport)}>
           <span class="float-placement-label caption-label-row">${t("Placement")}
             <label class="float-full-width"><input type="checkbox" .checked=${live(Boolean(target?.fullWidth))}
@@ -1672,7 +1691,7 @@ export class DomEditorToolbox extends EditingControls {
           </div>
           </fieldset>
           ` : nothing}
-          ${["canvas", "slides"].includes(this.documentLayout.mode) ? html`
+          ${spatial ? html`
           <span class="float-placement-label">${t("Placement")}</span>
           <div class="float-button-group placement-action-group" role="group" aria-label=${t("Placement")}>
             ${([
@@ -1700,7 +1719,7 @@ export class DomEditorToolbox extends EditingControls {
               }))}>${ribbonIcon(icon)}</button>`)}
           </div>
           ` : nothing}
-          ${this.documentLayout.mode === "board" && target?.grouping ? html`
+          ${this.boardLayout && target?.grouping ? html`
           <span class="float-placement-label">${t("Grouping")}</span>
           <div class="float-button-group grouping-button-group" role="group" aria-label=${t("Grouping")}>
             ${([
@@ -1744,30 +1763,21 @@ export class DomEditorToolbox extends EditingControls {
                 detail: {type: "setCaption", position: captionPlacement, alignment}, bubbles: true, composed: true,
               }))}>${this.captionIcon(captionPlacement, alignment)}</button>`)}
           </div>` : nothing}
-          ${!["hr", "h1", "h2", "h3", "h4", "h5", "h6"].includes(target?.localName ?? "") ? this.renderAttributionField() : this.renderAttributionField(false)}
+          ${target?.fillViewport || ["hr", "h1", "h2", "h3", "h4", "h5", "h6"].includes(target?.localName ?? "") ? nothing : this.renderAttributionField()}
           ${this.layoutError ? html`<p class="document-layout-error" role="alert">${this.layoutError}</p>` : ""}
         </div>
     `
   }
 
-  private renderAttributionField(attribution = true) {
-    const showFillPage = this.documentLayout.mode === "document"
-    if(!attribution && !showFillPage) return nothing
+  private renderAttributionField() {
     return html`<div class="attribution-field">
-      ${attribution ? html`<span id="attribution-label" class="float-placement-label">${t("Attribution")}</span>
+      <span id="attribution-label" class="float-placement-label">${t("Attribution")}</span>
       <button type="button" aria-label=${t("Edit attribution")} aria-describedby="attribution-label" aria-haspopup="dialog"
         ?disabled=${this.historyState.preview !== null || this.htmlPending}
         @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
         @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
           detail: {type: "openAttribution"}, bubbles: true, composed: true,
-        }))}>${t("Edit…")}</button>` : html`<span class="float-placement-label">${t("Page")}</span>`}
-      ${showFillPage ? html`<button type="button" class="fill-page" aria-label=${t("Fill page")} title=${t("Give this element the whole page. Available when this is the only content.")}
-        aria-pressed=${Boolean(this.elementStyle.target?.fillViewport)}
-        ?disabled=${!this.elementSelected || !this.elementStyle.target?.canFillViewport || this.historyState.preview !== null || this.htmlPending}
-        @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-        @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
-          detail: {type: "setFillViewport", enabled: !this.elementStyle.target?.fillViewport}, bubbles: true, composed: true,
-        }))}>${t("Fill page")}</button>` : nothing}
+        }))}>${t("Edit…")}</button>
     </div>`
   }
 
@@ -1997,7 +2007,7 @@ export class DomEditorToolbox extends EditingControls {
               const tabId = `toolbox-tab-${tool.label.toLowerCase()}`
               const contextualLabel = tool.label === "Edit" ? this.editTypeLabel : null
               const toolLabel = t(tool.label === "AI" ? "Ask AI" : tool.label)
-              const label = contextualLabel ? this.documentSelected ? t(contextualLabel) : contextualLabel : toolLabel
+              const label = contextualLabel ? this.documentSelected && !this.rootWidget ? t(contextualLabel) : contextualLabel : toolLabel
               const accessibleLabel = contextualLabel ? t("Edit {element}", {element: label}) : toolLabel
               const commentCount = tool.label === "Review" ? this.commentState.count : 0
               const accessibilityCount = tool.label === "Review" && this.proofreadingState.enabled
@@ -2126,7 +2136,7 @@ export class DomEditorToolbox extends EditingControls {
               )}</div>
             ` : ""}
             ${this.activeTool === "Edit" ? this.renderUniversalStyleDrawer() : ""}
-            ${this.activeTool === "Edit" && !this.documentSelected && !popupPartSelected ? this.renderWidgetSharing() : ""}
+            ${this.activeTool === "Edit" && (!this.documentSelected || this.rootWidget) && !popupPartSelected ? this.renderWidgetSharing() : ""}
             ${this.activeTool && this.activeTool !== "AI" && this.activeTool !== "Review" && this.activeTool !== "Distribute" ? this.renderDrawers() : ""}
             ${this.activeTool === "Edit" && !this.documentSelected ? this.renderShapeDrawer() : ""}
             <div class="ai-toolbox-content" ?hidden=${this.activeTool !== "AI"}></div>

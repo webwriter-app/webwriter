@@ -7,6 +7,12 @@ import {normalizeProofreadingDictionary} from "./proofreading"
 import {preferredDocumentLanguage} from "./document-languages"
 import {linkKindOptions} from "./links"
 
+/** Stable across upgrades. Old preferences resolve via layout.legacy. */
+export type DefaultLayout = DocumentLayoutMode | `widget:${string}`
+export const isDefaultLayout = (value: unknown): value is DefaultLayout =>
+  value === "document" || value === "canvas" || value === "slides" || value === "board"
+  || typeof value === "string" && /^widget:[a-z][a-z0-9._-]*-[a-z0-9._-]+:/.test(value)
+
 export const APP_SETTINGS_STORAGE_KEY = "webwriter_app_settings_v1"
 const shortcutsVersion = 4
 
@@ -230,7 +236,7 @@ export type AppSettings = {
   language: string
   keyboardLayout: KeyboardLayoutPreference
   alwaysShowTextKeyboard: boolean
-  defaultLayout: DocumentLayoutMode
+  defaultLayout: DefaultLayout
   updateDocumentLanguage: boolean
   disableAI: boolean
   /** Lets the AI install catalog widget packages for a change; rejecting it removes them. */
@@ -354,11 +360,8 @@ export function loadAppSettings(): AppSettings {
       keyboardLayout: typeof value.keyboardLayout === "string" && keyboardLayoutPreferences.includes(value.keyboardLayout as KeyboardLayoutPreference)
         ? value.keyboardLayout as KeyboardLayoutPreference : "auto",
       alwaysShowTextKeyboard: value.alwaysShowTextKeyboard === true,
-      defaultLayout: value.defaultLayout === "canvas" || value.defaultLayout === "slides" || value.defaultLayout === "board"
-        ? value.defaultLayout
-        : value.defaultLayout === "document" ? "document"
-          : value.defaultTemplate === "canvas" || value.defaultTemplate === "slides" || value.defaultTemplate === "board" || value.defaultTemplate === "document"
-            ? value.defaultTemplate : defaults.defaultLayout,
+      defaultLayout: isDefaultLayout(value.defaultLayout) ? value.defaultLayout
+        : isDefaultLayout(value.defaultTemplate) ? value.defaultTemplate : defaults.defaultLayout,
       updateDocumentLanguage: typeof value.updateDocumentLanguage === "boolean"
         ? value.updateDocumentLanguage
         : defaults.updateDocumentLanguage,

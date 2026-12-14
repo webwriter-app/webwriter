@@ -64,6 +64,11 @@ describe("editor bridge message guards", () => {
     const documentLayout = {mode: "board", canConvert: true, zoom: 100, conversions: {board: null, document: null, canvas: "Unsupported content"}}
     const message = {type: selectionChangeEvent, detail: {path: [], documentLayout}}
     expect(isSelectionChangeMessage(message)).toBe(true)
+    const widget = {...documentLayout, mode: "document", widgetHost: "test-pages", widgetVariant: "branches"}
+    expect(isSelectionChangeMessage({...message, detail: {path: [], documentLayout: widget}})).toBe(true)
+    for(const invalid of [{widgetVariant: {}}, {boardWidget: "true"}]) {
+      expect(isSelectionChangeMessage({...message, detail: {path: [], documentLayout: {...widget, ...invalid}}})).toBe(false)
+    }
     expect(isSelectionChangeMessage({...message, detail: {path: [], documentLayout: {...documentLayout, mode: "unknown"}}})).toBe(false)
     expect(isSelectionChangeMessage({...message, detail: {path: [], documentLayout: {...documentLayout, conversions: {unknown: null}}}})).toBe(false)
   })

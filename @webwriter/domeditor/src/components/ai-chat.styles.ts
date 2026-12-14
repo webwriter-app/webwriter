@@ -855,7 +855,7 @@ export const aiChatStyles = css`
     }
 
     .ai-composer-attachment:disabled,
-    .ai-composer-select:disabled {
+    .ai-model-trigger:disabled {
       opacity: 0.5;
       cursor: default;
     }
@@ -867,89 +867,74 @@ export const aiChatStyles = css`
       height: 100%;
     }
 
-    .ai-composer-select {
-      box-sizing: border-box;
+    .ai-model-control {
       flex: 0 1 auto;
       min-width: 0;
-      max-width: 8rem;
+      max-width: 12rem;
+      margin-inline-start: auto;
+    }
+
+    .ai-model-trigger {
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-width: 0;
+      max-width: 100%;
       height: 1.45rem;
-      padding: 0 1.15rem 0 0.3rem;
+      padding: 0 0.4rem 0 0.3rem;
       border: 0;
       border-radius: 0.3rem;
       color: #526b86;
       background: transparent;
       font: inherit;
-      font-size: 0.62rem;
+      font-size: 0.72rem;
       cursor: pointer;
     }
 
-    .ai-composer-model-control {
-      display: flex;
-      position: relative;
-      flex: 0 1 auto;
-      min-width: 0;
-      max-width: 12rem;
+    .ai-model-trigger:not(:disabled):hover,
+    .ai-model-trigger[aria-expanded="true"] {
+      color: #1e4f87;
+      background: #e8eef5;
     }
 
-    .ai-composer-selects {
-      display: flex;
-      flex: 0 1 auto;
-      align-items: center;
-      gap: 0.2rem;
-      min-width: 0;
-      margin-left: auto;
+    .ai-model-trigger:focus-visible {
+      outline: 2px solid #3977c7;
+      outline-offset: 0;
     }
 
-    .ai-composer-model-control .ai-composer-select {
-      width: 100%;
-      max-width: none;
-      appearance: none;
-      color: transparent;
-    }
-
-    .ai-composer-model-control::after {
+    .ai-model-trigger::after {
       box-sizing: border-box;
-      display: block;
-      position: absolute;
-      top: 50%;
-      right: 0.35rem;
-      width: 0.32rem;
-      height: 0.32rem;
-      border-right: 1.5px solid #526b86;
-      border-bottom: 1.5px solid #526b86;
+      flex: none;
+      width: 0.35rem;
+      height: 0.35rem;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
       content: "";
-      pointer-events: none;
-      transform: translateY(-65%) rotate(45deg);
-    }
-
-    .ai-composer-model-control .ai-composer-select option {
-      color: #526b86;
+      transform: translateY(-25%) rotate(45deg);
     }
 
     .ai-composer-model-label {
-      display: flex;
-      position: absolute;
-      inset: 0 1.15rem 0 0.3rem;
-      align-items: center;
       overflow: hidden;
-      color: #526b86;
-      font: inherit;
-      font-size: 0.62rem;
-      pointer-events: none;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    .ai-composer-model-control[data-disabled] .ai-composer-model-label {
-      opacity: 0.5;
+    .ai-model-menu {
+      width: min(15rem, calc(100vw - 1rem));
+      max-width: calc(100vw - 1rem);
+      margin: 0;
+      --ribbon-menu-max-height: min(19rem, calc(100dvh - 2rem));
+      --ribbon-submenu-width: 9rem;
     }
 
-    .ai-composer-model-control[data-disabled]::after {
-      opacity: 0.5;
-    }
-
-    .ai-composer-select:focus {
-      outline: 1px solid #3977c7;
+    @supports (position-area: block-start) {
+      .ai-model-menu {
+        inset: auto;
+        margin-block: 4px;
+        position-area: block-start span-inline-start;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+      }
     }
 
     .ai-stop-icon {

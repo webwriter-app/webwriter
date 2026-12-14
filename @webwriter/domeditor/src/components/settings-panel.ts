@@ -4,6 +4,7 @@ import {repeat} from "lit/directives/repeat.js"
 import {keyed} from "lit/directives/keyed.js"
 import {
   appCommands,
+  isDefaultLayout,
   defaultAppSettings,
   getShortcutLayout,
   effectiveShortcutLayout,
@@ -19,7 +20,7 @@ import {
 } from "../app-settings"
 import {documentLanguageName, orderedLanguageOptions} from "../language-suggestions"
 import {appIconUrl, ribbonIcon} from "../ribbon-icons"
-import {documentLayoutLabel, documentLayoutModes} from "./layout-preview"
+import {documentLayoutLabel, documentLayoutModes, layoutKey, layoutForPreference, type WidgetLayout} from "./layout-preview"
 import {cloudServiceURL, EDUMIX_URL, cloudServiceExpired, type CloudService} from "../cloud-services"
 import {CloudProviderSignIn, connectCloudService} from "../backend-client"
 import {forgetCloudSignIn, openCloudSignInWindow, startCloudSignIn} from "../cloud-sign-in"
@@ -46,6 +47,7 @@ export type SettingsTab = "Editor" | "AI" | "Cloud" | "Commands"
 export class SettingsPanel extends LitElement {
   private readonly locale = new SiteLanguageController(this)
   static properties = {
+    widgetLayouts: {attribute: false},
     settings: {attribute: false},
     tab: {attribute: false},
     recordingCommandId: {type: String, state: true},
@@ -430,6 +432,7 @@ export class SettingsPanel extends LitElement {
     }
   `
 
+  widgetLayouts: WidgetLayout[] = []
   settings: AppSettings = defaultAppSettings()
   private recordingCommandId = ""
   private suppressSettingsDialogCancel = false
@@ -710,9 +713,14 @@ export class SettingsPanel extends LitElement {
     this.emitSettings({...this.settings, language: (event.currentTarget as HTMLSelectElement).value})
   }
 
+  private get selectedLayout() {
+    const current = layoutForPreference(this.widgetLayouts, this.settings.defaultLayout)
+    return current ? layoutKey(current) : this.settings.defaultLayout
+  }
+
   private changeDefaultLayout(event: Event) {
     const mode = (event.currentTarget as HTMLSelectElement).value
-    if(mode !== "document" && mode !== "canvas" && mode !== "slides" && mode !== "board") return
+    if(!isDefaultLayout(mode)) return
     this.emitSettings({...this.settings, defaultLayout: mode})
   }
 
@@ -823,7 +831,7 @@ export class SettingsPanel extends LitElement {
     const language = this.renderRoot.querySelector<HTMLSelectElement>("#document-language")
     if(language && language.value !== this.settings.language) language.value = this.settings.language
     const layout = this.renderRoot.querySelector<HTMLSelectElement>("#default-layout")
-    if(layout && layout.value !== this.settings.defaultLayout) layout.value = this.settings.defaultLayout
+    if(layout && layout.value !== this.selectedLayout) layout.value = this.selectedLayout
   }
 
   private renderCommands(section: AppCommand["section"]) {
@@ -892,8 +900,10 @@ export class SettingsPanel extends LitElement {
 
         <section class="setting-card" aria-label=${t("New documents")}>
           <label class="setting-label" for="default-layout">${t("Default layout")}</label>
-          <select id="default-layout" .value=${this.settings.defaultLayout} @change=${this.changeDefaultLayout}>
-            ${documentLayoutModes.map(mode => html`<option value=${mode}>${t(documentLayoutLabel(mode))}</option>`)}
+          <select id="default-layout" .value=${this.selectedLayout} @change=${this.changeDefaultLayout}>
+            ${documentLayoutModes.filter(mode => mode === "document" || !this.widgetLayouts.length)
+              .map(mode => html`<option value=${mode}>${t(documentLayoutLabel(mode))}</option>`)}
+            ${this.widgetLayouts.map(layout => html`<option value=${layoutKey(layout)}>${layout.label}</option>`)}
           </select>
           <p class="setting-description">${t("Layout used when creating a new document.")}</p>
         </section>

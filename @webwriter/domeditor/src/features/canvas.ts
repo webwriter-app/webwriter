@@ -1,14 +1,14 @@
 import {localizeControl, supportedLanguage, t} from "../site-language"
-import {clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
-import {CanvasViewer, canvasControlsStyles, canvasIcons, canvasStartingView, createCanvasBackground, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
+import {clearPresentationState, hasPresentationState, setPresentationState, trackPresentationStyles} from "../presentation-state.js"
+import {CanvasViewer, canvasControlsStyles, canvasViewportStyles, canvasIcons, canvasStartingView, createCanvasBackground, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
+import type {LayoutWidget} from "../widget-options"
+import type {LayoutViewport, LayoutViewportContext} from "../layout-viewport"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, clearInlinePlacement, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
 import {getDocumentRoot} from "../document-template"
-import {centerFreeLayoutItems, freeLayoutItemGap, isFreeLayoutItem, placeFreeLayoutItem, type FreeLayoutItem} from "../free-layout-placement"
-import {canvasClass, canvasStyles, createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, slideLayoutRole, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
+import {canvasClass, canvasStyles, createLayoutPrimitive, documentLayoutMode, resetEmptyLayoutContent, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
 
-type Item = FreeLayoutItem
 type Point = {x: number, y: number}
 
 /** The DOM owns item placement. This feature owns only a disposable camera
@@ -16,7 +16,9 @@ type Point = {x: number, y: number}
 export class CanvasFeature extends EditorFeature {
   readonly readerPermission = "view" as const
   protected handlesAppendixInteractions = true
-  private viewer: CanvasViewer | null = null
+  private viewer: CanvasViewer | LayoutViewport | null = null
+  private releaseViewportStyles: (() => void) | null = null
+  private get widgetViewport() { return this.viewer instanceof CanvasViewer ? null : this.viewer }
   private slot: HTMLSlotElement | null = null
   private controls: HTMLElement | null = null
   private controlButtons: HTMLElement | null = null
@@ -30,45 +32,35 @@ export class CanvasFeature extends EditorFeature {
   private signature = ""
   private hand = false
   private spaceHand = false
-  private placing = false
-  private focusedParagraph: HTMLParagraphElement | null = null
   private readonly schedule = () => {
     if(this.isEnabled && this.frame === null) this.frame = requestAnimationFrame(() => {
       this.frame = null
       this.refresh()
     })
   }
-  private readonly onResize = () => { if(this.active) this.schedule() }
+  private readonly onResize = () => { if(this.cameraActive) this.schedule() }
   private readonly release = () => {
     this.spaceHand = false; this.syncHandMode(); this.stopPan(); this.viewer?.endPinch(); this.viewer?.stopWheelPan(); this.schedule()
   }
 
   get active() { return documentLayoutMode() === "canvas" }
-  get zoom() { return this.active ? this.viewer?.zoom ?? 1 : 1 }
+  /** A canvas supplies a permanent grid even when its camera is disabled in flow. */
+  isCanvasSurface(element: Element) {
+    return Boolean(this.editor.schema.get(element)?.infiniteViewport && this.editor.features.widget.surfaceOf(element) === element)
+  }
 
-  /** Canvas editing uses BODY; finite slide editing uses the visible slide. */
+  /** Only a full-page surface can mount a viewport. */
+  get cameraRoot() {
+    if(this.active) return document.body
+    const host = getDocumentRoot()
+    return host instanceof HTMLElement && this.isCanvasSurface(host) ? host : null
+  }
+  get cameraActive() { return Boolean(this.cameraRoot) }
+  get zoom() { return this.cameraActive ? this.viewer?.zoom ?? 1 : 1 }
+
+  /** Resolve the active surface for all free positioning commands. */
   get editingRoot() {
-    return this.active ? document.body : this.editor.features.slides.active ? this.editor.features.slides.current() : null
-  }
-
-  items(root: HTMLElement | null = this.editingRoot ?? document.body, limit = Infinity): Item[] {
-    const items: Item[] = []
-    if(limit <= 0) return items
-    for(const el of root?.children ?? []) {
-      if((el instanceof HTMLElement || el instanceof SVGSVGElement) && !el.matches("style, script, link, meta, template") && !slideLayoutRole(el)) {
-        items.push(el)
-        if(items.length >= limit) break
-      }
-    }
-    return items
-  }
-
-  itemAtPoint(x: number, y: number): Item | null {
-    return this.items().find(item => {
-      if(isCanvasStartingView(item)) return false
-      const rect = item.getBoundingClientRect()
-      return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
-    }) ?? null
+    return this.editor.positioning.root
   }
 
   canConvertContent(nodes: Iterable<Node>) {
@@ -103,37 +95,12 @@ export class CanvasFeature extends EditorFeature {
     return {mode: this.active ? "canvas" : "document", zoom: Math.round(this.zoom * 100), canConvert}
   }
 
-  private isEmptyParagraph(element: Element): element is HTMLParagraphElement {
-    return element instanceof HTMLParagraphElement && !element.hasAttribute("is")
-      && Array.from(element.childNodes).every(node => node instanceof Text && !node.data.trim()
-        || node instanceof HTMLBRElement && !node.hasAttribute("is"))
-      && element.children.length <= 1
-  }
-
   emptyParagraph() {
     if(documentLayoutMode() !== "document") return null
-    const items = this.items(undefined, 2)
+    const items = this.editor.positioning.items(undefined, 2)
     if(items.length !== 1 || !this.getState().canConvert) return null
     const paragraph = items[0]
-    return this.isEmptyParagraph(paragraph) ? paragraph : null
-  }
-
-  /** In an editable body, the selection owns paragraph focus. Track only the
-   * item being edited; unrelated and remotely inserted empty items stay put. */
-  syncSelection(item: Element | null) {
-    if(!this.isEnabled || !this.active) { this.focusedParagraph = null; return }
-    const previous = this.focusedParagraph
-    const next = item instanceof HTMLParagraphElement && item.parentElement === document.body && !item.hasAttribute("is") ? item : null
-    if(previous === next) return
-    const selection = document.getSelection()
-    if(previous?.parentElement === document.body && selection) {
-      for(let i = 0; i < selection.rangeCount; i++) {
-        if(selection.getRangeAt(i).intersectsNode(previous)) return
-      }
-    }
-    this.focusedParagraph = next
-    if(!previous || previous.parentElement !== document.body || this.editor.isEditingLocked || !this.isEmptyParagraph(previous)) return
-    previous.remove()
+    return this.editor.positioning.isEmptyParagraph(paragraph) ? paragraph : null
   }
 
   actions = {
@@ -143,7 +110,7 @@ export class CanvasFeature extends EditorFeature {
     },
     startCanvas: ({}: {type: "startCanvas"}) => Boolean(this.emptyParagraph()) && this.convert("canvas"),
     navigateCanvas: ({operation}: {type: "navigateCanvas", operation: "zoom-in" | "zoom-out" | "actual-size" | "fit-content"}) => {
-      if(!this.active) return
+      if(!this.cameraActive) return
       this.viewer?.stopWheelPan()
       this.viewer?.navigate(operation)
     },
@@ -153,9 +120,11 @@ export class CanvasFeature extends EditorFeature {
   }
 
   private saveStartingView() {
-    const existing = canvasStartingView()
-    if(!this.active || !this.viewer || this.editor.isEditingLocked
-      || !this.editor.allows(existing ? "style" : "insert", existing ?? document.body)) return false
+    if(this.widgetViewport) return this.widgetViewport.runViewAction?.("save-starting-view") ?? false
+    const root = this.cameraRoot
+    if(!root || root !== this.viewer?.surface || this.editor.isEditingLocked) return false
+    const existing = canvasStartingView(root)
+    if(!this.editor.allows(existing ? "style" : "insert", existing ?? root)) return false
     const origin = this.clientPoint(0, 0)
     const frame = existing ?? createLayoutPrimitive(document, "startingView")
     const end = this.editor.doc.beginUndoGroup()
@@ -165,7 +134,7 @@ export class CanvasFeature extends EditorFeature {
         frame.setAttribute("aria-label", t("Starting view", {}, locale))
       }
       this.writeStartingView(frame, {...origin, width: window.innerWidth / this.zoom, height: window.innerHeight / this.zoom})
-      if(!frame.parentElement) document.body.append(frame)
+      if(!frame.parentElement) root.append(frame)
     }
     finally { end() }
     this.refresh()
@@ -173,13 +142,16 @@ export class CanvasFeature extends EditorFeature {
   }
 
   private showStartingView() {
-    if(!this.active || !this.viewer) return false
+    if(!this.viewer || this.viewer.surface !== this.cameraRoot) return false
+    if(!(this.viewer instanceof CanvasViewer)) return this.viewer.runViewAction?.("show-starting-view") ?? false
     this.viewer.stopWheelPan()
     return this.viewer.startView()
   }
 
   private deleteStartingView() {
-    const frame = this.active && !this.editor.isEditingLocked ? canvasStartingView() : null
+    if(this.widgetViewport) return this.widgetViewport.runViewAction?.("delete-starting-view") ?? false
+    const root = this.cameraRoot
+    const frame = root && !this.editor.isEditingLocked ? canvasStartingView(root) : null
     if(!frame || !this.editor.allows("delete", frame)) return false
     const selected = $.selectedElements.includes(frame)
     const end = this.editor.doc.beginUndoGroup()
@@ -201,7 +173,7 @@ export class CanvasFeature extends EditorFeature {
   }
 
   private canSelectStartingView(frame: HTMLDivElement) {
-    return this.active && !this.editor.isEditingLocked && this.editor.allows("select", frame)
+    return frame.parentElement === this.cameraRoot && frame.isConnected && !this.editor.isEditingLocked && this.editor.allows("select", frame)
   }
 
   private canMoveStartingView(frame: HTMLDivElement) {
@@ -213,14 +185,14 @@ export class CanvasFeature extends EditorFeature {
   }
 
   private resizeStartingView(frame: HTMLDivElement, bounds: CanvasStartingViewBounds) {
-    if(frame !== canvasStartingView() || !this.canResizeStartingView(frame)) return
+    if(!this.viewer || frame !== canvasStartingView(this.viewer.surface) || !this.canResizeStartingView(frame)) return
     const end = this.editor.doc.beginUndoGroup()
     try { this.writeStartingView(frame, bounds) }
     finally { end() }
   }
 
   private moveStartingView(frame: HTMLDivElement, offset: Point) {
-    if(frame !== canvasStartingView() || !this.canMoveStartingView(frame)) return
+    if(!this.viewer || frame !== canvasStartingView(this.viewer.surface) || !this.canMoveStartingView(frame)) return
     const end = this.editor.doc.beginUndoGroup()
     try {
       const style = getComputedStyle(frame)
@@ -239,7 +211,7 @@ export class CanvasFeature extends EditorFeature {
 
   convert(mode: "canvas" | "document", captureUndo = true) {
     if(this.editor.isEditingLocked || !this.editor.allows("edit", document.body) || !this.getState().canConvert || this.getState().mode === mode) return false
-    const items = this.items().filter(item => !item.hasAttribute("popover"))
+    const items = this.editor.positioning.items().filter(item => !item.hasAttribute("popover"))
     const empty = this.emptyParagraph()
     const bodyRect = document.body.getBoundingClientRect()
     // Read all geometry before writing styles, so conversion cannot reflow
@@ -312,105 +284,24 @@ export class CanvasFeature extends EditorFeature {
     return this.viewer?.clientPoint(x, y) ?? {x, y}
   }
 
-  /** Click insertion creates a root item unless the selection is in an editable field. */
-  insertCentered<T>(command: () => T): T {
-    if((!this.active && !this.editor.features.slides.active) || this.placing || this.editor.isEditingLocked) return command()
-    if(this.editor.features.manipulation.hasNestedInsertionSelection()) {
-      return this.editor.allowsSelection("insert") ? command() : undefined as T
-    }
-    const root = this.active ? document.body : this.editor.features.slides.insertionSlide()
-    if(!root || !this.editor.allows("insert", root)) return undefined as T
-    const end = this.editor.doc.beginUndoGroup()
-    try {
-      return this.editor.features.selection.withoutSelectionScroll(() => {
-        const range = document.createRange()
-        range.selectNodeContents(root); range.collapse(false)
-        this.editor.features.selection.selectDropRange(range, {scrollIntoView: false})
-        return this.preservePlacement(command, true)
-      })
-    }
-    finally { end() }
-  }
-
-  /** Apply placement only to items created by this local command. Never run
-   * this from a MutationObserver: widgets and remote edits own their changes. */
-  preservePlacement<T>(command: () => T, centered = false): T {
-    if((!this.active && !this.editor.features.slides.active) || this.placing) return command()
-    const selection = document.getSelection()
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null
-    const body = this.active ? document.body : this.editor.features.slides.containingSlide(range?.startContainer ?? null)
-    if(!body) return command()
-    const nodes = Array.from(body.childNodes)
-    if(!range || !body.contains(range.startContainer) || !body.contains(range.endContainer)) return command()
-    const items = () => Array.from(body.children).filter((item): item is Item =>
-      isFreeLayoutItem(item) && !item.matches("style,script,link,meta,template") && slideLayoutRole(item) !== "navigation")
-    const itemIndex = (node: Node) => {
-      while(node.parentNode && node.parentNode !== body) node = node.parentNode
-      return nodes.indexOf(node as ChildNode)
-    }
-    const start = range.startContainer === body ? range.startOffset : itemIndex(range.startContainer)
-    const end = range.endContainer === body ? range.endOffset : itemIndex(range.endContainer) + 1
-    if(start < 0 || end < start) return command()
-    const prefix = nodes.slice(0, start), suffix = nodes.slice(end)
-    const before = items()
-    const selected = document.getSelection()?.anchorNode
-    const anchor = before.find(item => selected && (item === selected || item.contains(selected)))
-    const rect = anchor?.getBoundingClientRect()
-    const bodyRect = body.getBoundingClientRect()
-    const zoom = this.active ? this.zoom : this.editor.features.slides.zoom
-    const center = this.active ? {x: window.innerWidth / 2, y: window.innerHeight / 2}
-      : {x: bodyRect.left + bodyRect.width / 2, y: bodyRect.top + bodyRect.height / 2}
-    const origin = this.active
-      ? centered ? this.clientPoint(center.x, center.y) : rect ? this.clientPoint(rect.left, rect.top) : this.clientPoint(window.innerWidth / 2 - 160, window.innerHeight / 2)
-      : centered ? this.editor.features.slides.clientPoint(body, center.x, center.y)
-        : rect ? this.editor.features.slides.clientPoint(body, rect.left, rect.top) : {x: 20, y: 20}
-    const height = rect ? rect.height / zoom : 0
-    this.placing = true
-    let completed = false
-    try { const result = command(); completed = true; return result }
-    finally {
-      const current = Array.from(body.childNodes)
-      const valid = completed && body.isConnected && (this.active && document.body === body || this.editor.features.slides.active && slideLayoutRole(body) === "slide") && current.length >= prefix.length + suffix.length
-        && prefix.every((node, i) => current[i] === node)
-        && suffix.every((node, i) => current[current.length - suffix.length + i] === node)
-      if(valid) {
-        let offset = anchor?.parentElement === body ? height + freeLayoutItemGap : 0
-        const added = items().filter(item => !before.includes(item))
-        // A split of a slide text box shares its available space with its
-        // continuations, so the new caret stays on the finite slide.
-        const sharedHeight = !this.active && anchor?.style.height && anchor.parentElement === body && added.length && height > 48
-          ? Math.max(1, (height - freeLayoutItemGap * added.length) / (added.length + 1)) : null
-        if(sharedHeight !== null) { anchor!.style.height = `${sharedHeight}px`; anchor!.style.bottom = "auto"; offset = sharedHeight + freeLayoutItemGap }
-        for(const item of added) {
-          if(item.parentElement !== body) continue
-          placeFreeLayoutItem(item, {x: origin.x, y: origin.y + offset}, anchor?.style.width, !this.active && rect ? rect.width / zoom : undefined)
-          if(sharedHeight !== null) item.style.height = `${sharedHeight}px`
-          offset += item.getBoundingClientRect().height / zoom + freeLayoutItemGap
-        }
-        this.editor.features.layout.placeNewElements(added)
-        if(centered) centerFreeLayoutItems(added, ({x, y}) => ({x: (center.x - x) / zoom, y: (center.y - y) / zoom}))
-      }
-      this.placing = false
-    }
-  }
-
-  private fit() { this.viewer?.fit() }
+  private fit() { this.viewer?.navigate("fit-content") }
 
   reveal(rect: {left: number, top: number, right: number, bottom: number}) {
-    if(this.active) this.viewer?.reveal(rect)
+    if(this.cameraActive) this.viewer?.reveal(rect)
   }
 
   panAtEdge(point: Point) {
-    return this.isEnabled && this.active ? this.viewer?.panAtEdge(point) ?? false : false
+    return this.isEnabled && this.cameraActive ? this.viewer?.panAtEdge(point) ?? false : false
   }
 
-  setMinimapRefreshPaused(paused: boolean) { this.viewer?.setMinimapRefreshPaused(paused) }
+  setMinimapRefreshPaused(paused: boolean) { this.viewer?.setMinimapRefreshPaused?.(paused) }
 
   private cameraChanged = () => {
     const zoom = this.viewer?.zoom ?? 1
-    const zoomChanged = zoom !== this.cameraZoom
+    const previousZoom = this.cameraZoom
     this.cameraZoom = zoom
-    if(zoomChanged) {
+    if(zoom !== previousZoom) {
+      if(this.widgetViewport) document.dispatchEvent(new CustomEvent("webwriter-canvas-zoom", {detail: {previousZoom, zoom}}))
       this.editor.features.transformation.updateInfo()
       this.editor.features.layout.refresh()
       this.editor.features.graphic.refresh()
@@ -422,17 +313,28 @@ export class CanvasFeature extends EditorFeature {
 
   private stopPan() { this.viewer?.stopPan() }
 
+  private toggleHand = () => {
+    this.hand = !this.hand
+    this.syncHandMode()
+    if(!this.hand && !this.spaceHand) this.stopPan()
+    this.viewer?.stopWheelPan()
+    this.schedule()
+  }
+
+  private get activePanSurface() { return this.widgetViewport?.panSurface ?? this.panSurface }
+
   private syncHandMode() {
-    const hand = this.active && (this.hand || this.spaceHand)
+    const hand = this.cameraActive && (this.hand || this.spaceHand)
     if(hand) {
       if(!hasPresentationState(document.body, "canvas-hand")) setPresentationState(document.body, "canvas-hand")
     }
     else if(hasPresentationState(document.body, "canvas-hand")) clearPresentationState(document.body, "canvas-hand")
-    this.viewer?.updatePanSurface()
+    if(this.viewer instanceof CanvasViewer) this.viewer.updatePanSurface()
+    else this.viewer?.setHand(hand)
   }
 
   handleWheel(event: WheelEvent, overInactiveWidget = false) {
-    if(!this.isEnabled || !this.active || !this.viewer?.active) return false
+    if(!this.isEnabled || !this.cameraActive || !this.viewer?.active) return false
     const path = event.composedPath()
     const overMediaShield = path.some(target => target instanceof Element && target.parentNode === this.slot?.parentNode
       && target.matches('[part~="media-interaction-shield"]'))
@@ -443,31 +345,42 @@ export class CanvasFeature extends EditorFeature {
 
   private ownEvent(event: Event) {
     const origin = event.composedPath()[0]
-    return (!isAppendixInteraction(event) || origin === this.slot || origin === this.panSurface)
+    return (!isAppendixInteraction(event) || origin === this.slot || origin === this.activePanSurface)
       && !isFormControlInteraction(event) && !isWidgetShadowInteraction(event, this.editor.schema)
   }
 
-  private backgroundInteraction(event: MouseEvent, withinSlide = false) {
+  private backgroundRoot(event: MouseEvent, withinSlide = false) {
     const target = event.composedPath()[0]
-    const root = this.editingRoot
-    if(!root) return false
-    if(this.active) {
-      if(target !== document.body && target !== document.documentElement && target !== this.slot) return false
+    const root = this.cameraRoot ?? (target instanceof Node ? this.editor.positioning.surfaceAt(target) : null)
+      ?? this.editingRoot
+      ?? this.editor.features.widget.surfaceOf(this.editor.features.selection.captureSelectedElement)
+    if(!root) return null
+    if(this.cameraActive) {
+      if(target !== root && target !== document.body && target !== document.documentElement && target !== this.slot) return null
     }
     else if(target !== root) {
       // BODY pointer capture can retarget the final click/double click. Grey
       // margins also clear selection, but text insertion stays on the slide.
-      if(target !== document.body && target !== document.documentElement && target !== root.parentElement) return false
-      if(withinSlide) {
+      if(target !== document.body && target !== document.documentElement && target !== root.parentElement) return null
+      if(withinSlide || !this.editor.positioning.fullPage) {
         const rect = root.getBoundingClientRect()
-        if(event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) return false
+        if(event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) return null
       }
     }
-    return !this.itemAtPoint(event.clientX, event.clientY)
+    return this.editor.positioning.itemAtPoint(event.clientX, event.clientY, root) ? null : root
   }
 
   private readonly preventBackgroundSelection = (event: MouseEvent) => {
-    if(event.button !== 0 || !this.backgroundInteraction(event)) return
+    if(event.button !== 0 || !this.backgroundRoot(event)) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+
+  // The collapsed range left by a background click is an insertion anchor
+  // for commands, not a text field. Double-click creates a real text item.
+  private readonly preventBackgroundInput = (event: Event) => {
+    const selection = document.getSelection()
+    if(!selection?.isCollapsed || !selection.anchorNode || selection.anchorNode !== this.editingRoot || !this.ownEvent(event)) return
     event.preventDefault()
     event.stopImmediatePropagation()
   }
@@ -476,19 +389,20 @@ export class CanvasFeature extends EditorFeature {
     pointerdown: event => {
       if(event.pointerType === "touch" && event.isPrimary === false) return
       const origin = event.composedPath()[0]
-      const grab = this.active && event.button === 0 && (this.hand || this.spaceHand)
-      if(grab && (origin === this.panSurface || origin === this.slot || !isAppendixInteraction(event))) {
+      const grab = this.cameraActive && event.button === 0 && (this.hand || this.spaceHand)
+      if(grab && (origin === this.activePanSurface || origin === this.slot || !isAppendixInteraction(event))) {
         this.viewer?.startPan(event)
         return
       }
-      if(!this.editingRoot || !this.ownEvent(event)) return
-      if(!this.active && event.button === 0) this.editor.features.slides.cancelNavigation()
-      if(event.button === 0 && !this.hand && !this.spaceHand && this.backgroundInteraction(event)) {
-        this.editor.features.selection.beginBoxSelection(event)
+      if(!this.ownEvent(event)) return
+      if(!this.cameraActive && this.editor.features.slides.active && event.button === 0) this.editor.features.slides.cancelNavigation()
+      const root = event.button === 0 && !this.hand && !this.spaceHand && this.backgroundRoot(event)
+      if(root) {
+        this.editor.features.selection.beginBoxSelection(event, root)
         event.stopImmediatePropagation()
         return
       }
-      if(this.active && event.button === 1) this.viewer?.startPan(event)
+      if(this.cameraActive && event.button === 1) this.viewer?.startPan(event)
     },
     mousedown: this.preventBackgroundSelection,
     click: this.preventBackgroundSelection,
@@ -497,24 +411,30 @@ export class CanvasFeature extends EditorFeature {
     pointercancel: event => this.viewer?.stopPan(event.pointerId),
     lostpointercapture: event => this.viewer?.stopPan(event.pointerId),
     touchstart: event => {
-      if(this.active && this.viewer?.startPinch(event, this.ownEvent(event))) this.editor.features.selection.cancelTouchDrag()
+      if(this.cameraActive && this.viewer?.startPinch(event, this.ownEvent(event))) this.editor.features.selection.cancelTouchDrag()
     },
-    touchmove: event => { if(this.active) this.viewer?.movePinch(event) },
+    touchmove: event => { if(this.cameraActive) this.viewer?.movePinch(event) },
     touchend: event => this.viewer?.endPinch(event),
     touchcancel: event => this.viewer?.endPinch(event),
     wheel: event => { this.handleWheel(event) },
+    beforeinput: event => {
+      if(event.inputType.startsWith("insert") || event.inputType.startsWith("delete")) this.preventBackgroundInput(event)
+    },
+    compositionstart: this.preventBackgroundInput,
     keydown: event => {
-      if(!this.active) return
+      if(!this.cameraActive) return
       if(event.key === "Escape" && (this.hand || this.spaceHand || this.ownEvent(event))) {
         this.hand = this.spaceHand = false; this.syncHandMode(); this.stopPan(); this.viewer?.stopWheelPan(); this.schedule()
         return
       }
       if(!this.ownEvent(event)) return
       // Space stays ordinary text input inside an active text selection.
-      if(event.code === "Space" && ($.isElementSelection || getSelection()?.anchorNode === document.body)) {
+      if(event.code === "Space" && ($.isElementSelection || getSelection()?.anchorNode === this.cameraRoot || getSelection()?.anchorNode === document.body)) {
         event.preventDefault(); event.stopImmediatePropagation()
         this.spaceHand = true; this.syncHandMode()
       }
+      else if(["Enter", "Backspace", "Delete"].includes(event.key)
+        || event.key.length === 1 && !event.metaKey && (!event.ctrlKey || event.getModifierState("AltGraph"))) this.preventBackgroundInput(event)
     },
     keyup: event => { if(event.code === "Space" && this.spaceHand) { this.spaceHand = false; this.syncHandMode(); this.stopPan() } },
   }
@@ -528,26 +448,19 @@ export class CanvasFeature extends EditorFeature {
       const origin = event.composedPath()[0]
       const target = origin instanceof Element ? origin.closest("button") : null
       if(!(target instanceof HTMLButtonElement) || !this.controlButtons?.contains(target)) return
-      if(target.name === "hand") {
-        this.hand = !this.hand
-        this.syncHandMode()
-        if(!this.hand && !this.spaceHand) this.stopPan()
-        this.viewer?.stopWheelPan()
-        this.schedule()
-      }
+      if(target.name === "hand") this.toggleHand()
       else this.actions.navigateCanvas({type: "navigateCanvas", operation: target.name as "zoom-in" | "zoom-out" | "actual-size" | "fit-content"})
     },
-    dblclick: event => {
-      if(this.hand || this.spaceHand || this.editor.isEditingLocked || !this.backgroundInteraction(event, true)) return
-      event.preventDefault()
-      this.insertText({x: event.clientX, y: event.clientY})
-    },
+    dblclick: event => this.insertTextAtBackground(event),
   }
 
-  private insertText(point: Point) {
-    const root = this.editingRoot
-    if(!root || this.editor.isEditingLocked || !this.editor.allows("insert", root)) return
-    const world = this.active ? this.clientPoint(point.x, point.y) : this.editor.features.slides.clientPoint(root, point.x, point.y)
+  insertTextAtBackground(event: MouseEvent) {
+    if(this.hand || this.spaceHand || this.editor.isEditingLocked) return
+    const root = this.backgroundRoot(event, true)
+    if(!root || !this.editor.allows("insert", root)) return
+    event.preventDefault()
+    const point = {x: event.clientX, y: event.clientY}
+    const world = this.editor.positioning.clientPoint(root, point.x, point.y)
     const end = this.editor.doc.beginUndoGroup()
     try {
       const paragraph = document.createElement("p")
@@ -560,31 +473,85 @@ export class CanvasFeature extends EditorFeature {
     finally { end() }
   }
 
+  private mountWidgetViewport(root: HTMLElement, slot: HTMLSlotElement) {
+    const host: LayoutWidget = root
+    if(root === document.body || typeof host.mountLayoutViewport !== "function") return null
+    const stylesheet = createStylesheet(canvasViewportStyles)
+    const untrack = trackPresentationStyles(document, stylesheet)
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, stylesheet]
+    setPresentationState(document.documentElement, "canvas-active")
+    const release = () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== stylesheet)
+      untrack()
+      clearPresentationState(document.documentElement, "canvas-active")
+      clearPresentationState(document.body, "canvas-panning")
+    }
+    const allows: NonNullable<LayoutViewportContext["edit"]>["allows"] = (permission, element) =>
+      !this.editor.isEditingLocked && this.cameraRoot === root && root.contains(element) && this.editor.allows(permission, element)
+    try {
+      const viewport = host.mountLayoutViewport({
+        cameraSlot: slot, layer: this.editor.appendix, addControl: element => this.editor.addAppendix(element),
+        onChange: this.cameraChanged, toggleHand: this.toggleHand,
+        setPanning: active => (active ? setPresentationState : clearPresentationState)(document.body, "canvas-panning"),
+        translate: t, localize: localizeControl, isAuthoredMutation,
+        edit: {
+          allows,
+          change: apply => {
+            const end = this.editor.doc.beginUndoGroup()
+            try { return apply() }
+            finally { end() }
+          },
+          remove: element => {
+            if(!allows("delete", element)) return
+            const selected = $.selectedElements.includes(element)
+            element.remove()
+            if(selected) $.selectDocumentStart()
+            this.editor.features.selection.processSelection(undefined, {scrollIntoView: false})
+          },
+        },
+      })
+      if(viewport && viewport.surface === root && viewport.active) {
+        this.releaseViewportStyles = release
+        return viewport
+      }
+      viewport?.destroy()
+    }
+    catch(error) { console.warn("Could not mount widget viewport", error) }
+    release()
+    return null
+  }
+
   refresh() {
     if(!this.isEnabled) return
-    if(this.background) this.background.hidden = !this.active
-    if(this.active && !this.slot) {
+    const root = this.cameraRoot
+    if(this.viewer && (this.viewer.surface !== root || !this.viewer.active)) this.restoreSlot()
+    if(root && !this.slot) {
       this.slot = this.editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
-      this.viewer = new CanvasViewer(this.slot, this.background!, this.controls!, this.panSurface,
-        this.cameraChanged, this.editor.options.loadCanvasSnapdom, isAuthoredMutation, t, localizeControl)
-      if(!this.viewer.startView()) this.viewer.applyCamera()
-      this.viewer.revealFragment()
-      this.viewer.mountMinimap(this.controlButtons!.parentElement!, {
-        add: () => this.saveStartingView(),
-        remove: () => this.deleteStartingView(),
-        canAdd: () => !this.editor.isEditingLocked && this.editor.allows("insert", document.body),
-        canRemove: frame => !this.editor.isEditingLocked && this.editor.allows("delete", frame),
-        canSelect: frame => this.canSelectStartingView(frame),
-        canMove: frame => this.canMoveStartingView(frame),
-        canResize: frame => this.canResizeStartingView(frame),
-        move: (frame, offset) => this.moveStartingView(frame, offset),
-        resize: (frame, bounds) => this.resizeStartingView(frame, bounds),
-      })
+      this.viewer = this.mountWidgetViewport(root, this.slot)
+      if(this.viewer) this.cameraChanged()
+      else {
+        this.viewer = new CanvasViewer(this.slot, this.background!, this.controls!, this.panSurface,
+          this.cameraChanged, this.editor.options.loadCanvasSnapdom, isAuthoredMutation, t, localizeControl)
+        if(!this.viewer.startView()) this.viewer.applyCamera()
+        this.viewer.revealFragment()
+        this.viewer.mountMinimap(this.controlButtons!.parentElement!, {
+          add: () => this.saveStartingView(),
+          remove: () => this.deleteStartingView(),
+          canAdd: () => !this.editor.isEditingLocked && this.editor.allows("insert", root),
+          canRemove: frame => !this.editor.isEditingLocked && this.editor.allows("delete", frame),
+          canSelect: frame => this.canSelectStartingView(frame),
+          canMove: frame => this.canMoveStartingView(frame),
+          canResize: frame => this.canResizeStartingView(frame),
+          move: (frame, offset) => this.moveStartingView(frame, offset),
+          resize: (frame, bounds) => this.resizeStartingView(frame, bounds),
+        })
+      }
     }
-    else if(!this.active && this.slot) this.restoreSlot()
+    if(this.background) this.background.hidden = !root || Boolean(this.widgetViewport)
     this.syncHandMode()
-    this.viewer?.updateStartingView()
-    const signature = JSON.stringify([this.getState(), Boolean(this.emptyParagraph()), this.editor.isEditingLocked, this.hand])
+    if(this.viewer instanceof CanvasViewer) this.viewer.updateStartingView()
+    else this.viewer?.refresh?.(true)
+    const signature = JSON.stringify([Boolean(root), Boolean(this.widgetViewport), this.getState(), Boolean(this.emptyParagraph()), this.editor.isEditingLocked, this.hand])
     if(signature === this.signature) return
     this.signature = signature
     // Keep the minimap connected so refreshing the toolbar preserves pointer capture.
@@ -601,7 +568,7 @@ export class CanvasFeature extends EditorFeature {
       buttons.append(button)
       return button
     }
-    if(this.active) {
+    if(root && !this.widgetViewport) {
       const hand = button("hand", "", "Toggle hand tool (middle-drag also pans)")
       hand.innerHTML = canvasIcons.hand
       hand.setAttribute("aria-pressed", String(this.hand))
@@ -616,11 +583,13 @@ export class CanvasFeature extends EditorFeature {
   }
 
   private restoreSlot() {
-    this.focusedParagraph = null
+    this.editor.positioning.clearFocus()
     this.hand = this.spaceHand = false
     this.syncHandMode()
     this.viewer?.destroy()
     this.viewer = null
+    this.releaseViewportStyles?.()
+    this.releaseViewportStyles = null
     this.slot = null
   }
 

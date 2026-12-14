@@ -6,20 +6,25 @@ import {effectiveDistribution, readDistributionConfigs, visitSerializableElement
 import {emptyDistributionConfig, type DistributionConfig} from "../distribution.js"
 import {EditorFeature} from "."
 import {elementAttributeTargetId, isEditorOnlyElementAttribute, isUnsafeElementAttributeName, isUnsafeElementAttributeValue} from "../element-attributes"
+import {isEditorOwnedAttribute, isEditorOnlyNode} from "../editor-artifacts"
 import {isWidgetDataContainer} from "../active-content"
 import {watchPrinting} from "../print-class.js"
-import {getDocumentRoot} from "../document-template"
-import {boardLayoutRole, slideLayoutRole} from "../document-layout"
+import {boardClass, getDocumentRoot, getDocumentTemplate, hasViewportDocumentRole, isBoardRoot, isSoleDocumentContent} from "../document-template"
+import {boardLayoutRole, isEmptyLayoutContent, slideLayoutRole, type DocumentLayoutState} from "../document-layout"
 import {captionedFigureContent} from "../figure-layout.js"
 import {getElementPresentation} from "../element-names"
 import {language} from "../site-language"
-import {$, atomicEditingContainer, clearEditorArtifacts, cloneInert, getInertDocument, pathFromNode, removeEditorMarker} from "../utility"
+import {$, atomicEditingContainer, clearEditorArtifacts, cloneInert, getInertDocument, isContentfulWidget, pathFromNode, removeEditorMarker} from "../utility"
 import type {Schema} from "../schema"
 import type {OfflineImportRule} from "../offline-module-bundler"
 import {inspectWidgetEffects, mountWidgetEffects, parseWidgetEffectReference, validateWidgetEffect, widgetEffectDeclarations, widgetEffectReference} from "../widget-effects"
 import {
   defaultMediaAccept,
   isWidgetFileFormat,
+  isWidgetLayoutState,
+  type LayoutWidget,
+  type SurfaceOptions,
+  type WidgetLayoutState,
   isRecord as isDeclarationMap,
   matchesWidgetFileFormat,
   readMediaFileAsDataUrl,
@@ -150,6 +155,105 @@ export class WidgetFeature extends EditorFeature {
     if(element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !element.localName.includes("-")) return false
     const groups = schema.get(element.localName)?.group ?? []
     return groups.includes("widget") || groups.includes("widgetinline")
+  }
+
+  /** Layout widgets may describe default settings, never waive the content
+   * checks. An authored ID, extra child or changed setting prevents replacement. */
+  private emptyWidget(host: Element, state: WidgetLayoutState) {
+    const hasSettings = (element: Element, defaults?: readonly string[]) => Array.from(element.attributes).some(({name, value}) =>
+      !(element === host && (name === "role" || name === "class" && value === boardClass && isBoardRoot(host))) && !isEditorOwnedAttribute(element, name, this.isWidget)
+      && !(name === "id" && /^ww[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value))
+      && !(defaults?.includes(name) && !["id", "class", "style", "role", "contenteditable"].includes(name)))
+    if(host.getAttribute("role") !== "document" || hasSettings(host, state.defaultAttributes)) return false
+    if(!host.hasChildNodes()) return this.editingSurface === host || !("editingSurface" in host)
+    const surface = this.editingSurface ?? state.defaultChild
+    if(!surface || surface.parentElement !== host || !isContentfulWidget(surface, this.editor.schema)
+      || surface.hasChildNodes() || hasSettings(surface, state.surfaceDefaultAttributes)) return false
+    return Array.from(host.childNodes).every(node => node === surface || node.nodeType === Node.TEXT_NODE && !node.textContent?.trim())
+  }
+
+  layoutBodyNodes() {
+    return Array.from(document.body.childNodes).filter(node => !isEditorOnlyNode(node))
+  }
+
+  widgetLayoutState(): Pick<DocumentLayoutState, "widgetHost" | "widgetVariant" | "widgetCandidate" | "canStartWidgetLayout"> {
+    const host = getDocumentTemplate()
+    let item = host ?? document.body.firstElementChild
+    while(item && isEditorOnlyNode(item)) item = item.nextElementSibling
+    if(item && this.isWidget(item) && (host || isSoleDocumentContent(item))) {
+      try {
+        const state = "layoutState" in item ? item.layoutState : {}
+        if(!isWidgetLayoutState(state)) return {}
+        const variant = state.variant ? {widgetVariant: state.variant} : {}
+        return host ? {widgetHost: host.localName, ...variant, canStartWidgetLayout: this.emptyWidget(host, state)}
+          : {widgetCandidate: item.localName, ...variant}
+      }
+      catch { return {} }
+    }
+    for(let other = item?.nextElementSibling; other; other = other.nextElementSibling) {
+      if(!isEditorOnlyNode(other)) return {}
+    }
+    return isEmptyLayoutContent(this.layoutBodyNodes()) ? {canStartWidgetLayout: true} : {}
+  }
+
+  /** Resolve the public contract on the live host. A surface is never a
+   * private shadow child or an arbitrary descendant of the widget. */
+  surfaceOf(host: Element | null): HTMLElement | null {
+    if(!(host instanceof HTMLElement) || !("editingSurface" in host) || !isContentfulWidget(host, this.editor.schema)
+      || hasViewportDocumentRole(host) && host !== getDocumentTemplate()
+      || atomicEditingContainer(host.parentElement, this.editor.schema)) return null
+    try {
+      const surface = host.editingSurface
+      if(!(surface instanceof HTMLElement) || !host.isConnected) return null
+      if(surface !== host && (surface.parentElement !== host || !isContentfulWidget(surface, this.editor.schema))) return null
+      return surface.closest('[inert], [hidden], [contenteditable="false" i]') ? null : surface
+    }
+    catch { return null } // A widget can still be upgrading or disconnecting.
+  }
+
+  hostForSurface(surface: HTMLElement): LayoutWidget | null {
+    if(this.surfaceOf(surface) === surface) return surface
+    const host = surface.parentElement
+    return this.surfaceOf(host) === surface ? host : null
+  }
+
+  blockForSurface(surface: HTMLElement) {
+    const host = this.hostForSurface(surface)
+    return host !== getDocumentRoot() ? host : null
+  }
+
+  /** Read live values once. A failed getter must not opt in to deleting content. */
+  surfaceOptions(surface: HTMLElement): SurfaceOptions | undefined {
+    try {
+      const host = this.hostForSurface(surface)
+      if(!host || !("surfaceOptions" in host)) return
+      const {emptyHint, grid, removeEmptyText, resizeHeight} = host.surfaceOptions ?? {}
+      const spacing = grid?.spacing, visible = grid?.visible
+      return {
+        emptyHint: typeof emptyHint === "string" ? emptyHint : null,
+        grid: typeof spacing === "number" && Number.isFinite(spacing) && spacing > 0
+          && (visible === "always" || visible === "drag" || visible === "never") ? {spacing, visible} : undefined,
+        removeEmptyText: removeEmptyText === true,
+        resizeHeight: resizeHeight === true,
+      }
+    }
+    catch { return {} }
+  }
+
+  /** Pointer hits and saved drop positions can belong to a different block
+   * from the current caret. Never use a sibling's active page for those hits. */
+  surfaceAt(node: Node | null): HTMLElement | null {
+    if(!node || !document.body.contains(node)) return null
+    for(let host = node instanceof Element ? node : node.parentElement; host && host !== document.body; host = host.parentElement) {
+      if(!("editingSurface" in host)) continue
+      const surface = this.surfaceOf(host)
+      if(surface?.contains(node)) return surface
+    }
+    return null
+  }
+
+  get editingSurface(): HTMLElement | null {
+    return this.surfaceAt(document.getSelection()?.anchorNode ?? null) ?? this.surfaceOf(getDocumentTemplate())
   }
 
   /** Keep the public legacy options part in its original shadow/context tree.
@@ -717,6 +821,7 @@ export class WidgetFeature extends EditorFeature {
         ...(this.#runningActions.has(widget) ? {busy: true} : {}),
         ...(this.#actionErrors.get(widget)?.has(name) ? {error: this.#actionErrors.get(widget)!.get(name)} : {}),
       }))
+    actions.push(...this.editor.features.board.structuralToolboxActions(widget))
     const groups = Object.entries(widgetDeclarations(widget, "optionGroups"))
       .map(([name, declaration]) => widgetOptionGroupState(name, declaration, locale))
     const supported = this.editor.schema.get(widget)?.sharedData === true
@@ -921,6 +1026,7 @@ export class WidgetFeature extends EditorFeature {
    * keep the step open until they settle or time out. */
   async runAction(widget: Element, name: string, confirmed = false, files?: File[]) {
     if(this.editor.isEditingLocked || !document.body.contains(widget) || !this.isWidget(widget)) return false
+    if(name.startsWith("structural-action:")) return this.editor.features.board.runStructuralToolboxAction(widget, name)
     const declarations = widgetDeclarations(widget, "actions")
     const declaration = declarations[name]
     if(!Object.hasOwn(declarations, name)) throw new TypeError(`The widget has no action '${name}'`)

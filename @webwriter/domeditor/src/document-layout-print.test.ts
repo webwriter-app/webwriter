@@ -2,6 +2,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {createLayoutPrint} from "./document-layout-print.js"
 import {boardStyles, canvasStyles, slidesStyles} from "./document-layout"
+import {clearPresentationState, setPresentationState} from "./presentation-state.js"
 import {DOMEditor} from "./domeditor"
 import {sharedDOMBody} from "./domdoc"
 import * as Y from "yjs"
@@ -60,6 +61,19 @@ describe("layout printing", () => {
     expect(slot.getAttribute("style")).toBe(camera)
   })
 
+  it("fits the positioned children of an infinite widget instead of its viewport box", () => {
+    document.body.removeAttribute("class")
+    document.body.innerHTML = '<example-plane role="document"><p>Negative</p></example-plane>'
+    vi.spyOn(document.querySelector("p")!, "getBoundingClientRect").mockReturnValue(new DOMRect(-750, -80, 320, 220))
+    setPresentationState(document.documentElement, "canvas-active")
+    try {
+      printer = createLayoutPrint(document)
+      beforePrint()
+      expect(rules(document.body.shadowRoot!.adoptedStyleSheets)).toContain("translate(750px, 80px)")
+    }
+    finally { clearPresentationState(document.documentElement, "canvas-active") }
+  })
+
   it("remeasures replaced canvas items on every print, including an empty canvas", () => {
     printer = createLayoutPrint(document)
     beforePrint(); afterPrint()
@@ -95,14 +109,23 @@ describe("layout printing", () => {
     expect(boardStyles).toContain(":not(article.ww-board-card) { display: none; }")
   })
 
-  it("prints grouped board columns individually and hides group headings", () => {
+  it.each(["body", "widget"])("prints grouped board columns individually and hides group headings (%s)", host => {
     document.body.className = "ww-board"
     document.body.innerHTML = '<section class="ww-board-group"><h2>Group heading</h2><section class="ww-board-column"><h2>First</h2><article class="ww-board-card">One</article></section><section class="ww-board-column"><h2>Second</h2><article class="ww-board-card">Two</article></section></section>'
-    const group = document.body.firstElementChild!, [first, second] = Array.from(group.children).filter(child => child.matches(".ww-board-column"))
+    if(host === "widget") {
+      const widget = document.createElement("test-board")
+      widget.className = "ww-board"
+      widget.setAttribute("role", "document")
+      document.body.removeAttribute("class")
+      widget.append(document.body.firstElementChild!)
+      document.body.append(widget)
+    }
+    const group = document.querySelector(".ww-board-group")!, [first, second] = Array.from(group.children).filter(child => child.matches(".ww-board-column"))
     vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 450, 200))
     vi.spyOn(second, "getBoundingClientRect").mockReturnValue(new DOMRect(500, 0, 450, 300))
     printer = createLayoutPrint(document); beforePrint()
     const css = rules(document.adoptedStyleSheets)
+    if(host === "widget") expect(css).toContain('body > [role~="document"].ww-board > section.ww-board-group')
     expect(css).toContain("display: contents")
     expect(css).toContain("section.ww-board-group:not([is]) > :not(section.ww-board-column:not([is])) { display: none;")
     expect(css).toContain("section.ww-board-group:not([is]):nth-child(1) > section.ww-board-column:not([is]):nth-child(2)")

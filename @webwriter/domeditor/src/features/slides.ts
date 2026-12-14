@@ -19,8 +19,8 @@ type SlideTabDrag = {
   pointerId: number, startX: number, grabOffset: Point, point: Point, moving: boolean,
 }
 
-/** A CSS carousel with authored fragment links. Authoring and caret placement
- * belong to the editor; navigating and reading the saved deck need no script. */
+/** Slide and widget surfaces share positioning and editing boundaries. Only the
+ * built-in CSS carousel uses authored fragment links and editor navigation. */
 export class SlidesFeature extends EditorFeature {
   readonly readerPermission = "view" as const
   protected handlesAppendixInteractions = true
@@ -33,7 +33,13 @@ export class SlidesFeature extends EditorFeature {
   private pinchAnchor: SlideZoomAnchor | null = null
   private currentCache: {viewport: HTMLElement, left: number, width: number, slide: HTMLElement} | null = null
   private anchorsDirty = true
-  get zoom() { return this.active ? this.viewZoom : 1 }
+  get zoom() {
+    return this.carousel ? this.viewZoom : this.editor.positioning.zoomFor(this.editor.features.widget.editingSurface)
+  }
+
+  zoomFor(surface: HTMLElement) {
+    return this.editor.positioning.zoomFor(surface)
+  }
 
   insertionSlide() {
     this.ensureContent()
@@ -41,13 +47,12 @@ export class SlidesFeature extends EditorFeature {
   }
 
   clientPoint(slide: HTMLElement, x: number, y: number) {
-    const rect = slide.getBoundingClientRect()
-    return {x: (x - rect.left) / this.zoom + slide.scrollLeft, y: (y - rect.top) / this.zoom + slide.scrollTop}
+    return this.editor.positioning.clientPoint(slide, x, y)
   }
 
   panAtEdge(slide: HTMLElement, point: Point) {
     const viewport = this.viewport()
-    if(!this.isEnabled || !this.active || !viewport || slide.parentElement !== viewport) return false
+    if(!this.isEnabled || !this.carousel || !viewport || slide.parentElement !== viewport) return false
     const {clientWidth, clientHeight, scrollLeft, scrollTop} = viewport
     if(!clientWidth || !clientHeight) return false
     const view = viewport.getBoundingClientRect()
@@ -72,7 +77,7 @@ export class SlidesFeature extends EditorFeature {
   }
 
   private applyZoom(zoom: number, anchor?: SlideZoomAnchor & {viewport: HTMLElement, point: Point}) {
-    if(!this.active || !Number.isFinite(zoom)) return
+    if(!this.carousel || !Number.isFinite(zoom)) return
     const slide = anchor?.slide ?? this.current()
     const previousZoom = this.viewZoom
     this.viewZoom = Math.max(.1, Math.min(4, zoom))
@@ -117,7 +122,7 @@ export class SlidesFeature extends EditorFeature {
 
   private fit = () => {
     this.currentCache = null
-    if(this.active && this.fitting) this.applyZoom(Math.min(1, window.innerWidth / slideWidth, (this.viewport()?.clientHeight || window.innerHeight) / slideHeight))
+    if(this.carousel && this.fitting) this.applyZoom(Math.min(1, window.innerWidth / slideWidth, (this.viewport()?.clientHeight || window.innerHeight) / slideHeight))
     this.schedule()
   }
 
@@ -129,6 +134,7 @@ export class SlidesFeature extends EditorFeature {
   private navigationVisibility: IntersectionObserver | null = null
   private navigationResize: ResizeObserver | null = null
   private markedNavigation: HTMLElement | null = null
+  private markedSurface: HTMLElement | null = null
   private activeLink: HTMLAnchorElement | null = null
   private frame: number | null = null
   private navigationFrame: number | null = null
@@ -144,7 +150,16 @@ export class SlidesFeature extends EditorFeature {
   private dropMarker: HTMLElement | null = null
   private dragPreview: HTMLElement | null = null
   private moveStatus: HTMLElement | null = null
-  get active() { return documentLayoutMode() === "slides" }
+  // Only the built-in carousel owns navigation, zoom controls and structure.
+  get carousel() { return documentLayoutMode() === "slides" }
+  get fullPage() { return this.editor.positioning.fullPage }
+  get active() { return this.editor.positioning.bounded }
+
+  isSurface(node: Node | null): node is HTMLElement {
+    if(!(node instanceof HTMLElement)) return false
+    return this.carousel ? isSlide(node) : node === this.editor.features.widget.surfaceAt(node)
+  }
+
   private viewport() { return document.body.querySelector<HTMLElement>(":scope > div.ww-slides-viewport:not([is])") }
   private navigation() { return document.body.querySelector<HTMLElement>(":scope > nav.ww-slides-navigation:not([is])") }
   private slides() { return Array.from(this.viewport()?.children ?? []).filter(isSlide) }
@@ -164,7 +179,7 @@ export class SlidesFeature extends EditorFeature {
 
   /** Keep a navigable carousel even when it has no authored slide content. */
   ensureContent() {
-    if(!this.active) return null
+    if(!this.carousel) return null
     let updateNavigation = false
     if(!this.viewport() || !this.slides().length) {
       flattenDocumentSections(document.body)
@@ -192,7 +207,7 @@ export class SlidesFeature extends EditorFeature {
 
   /** Enter a slide through an editable text block or the gap before its first item. */
   selectStart(slide: HTMLElement) {
-    if(!this.active || !slide.isConnected || !isSlide(slide) || this.editor.isEditingLocked) return false
+    if(!this.carousel || !slide.isConnected || !isSlide(slide) || this.editor.isEditingLocked) return false
     this.ensureContent()
     const first = this.content(slide)[0]
     this.selectingForNavigation = true
@@ -231,7 +246,8 @@ export class SlidesFeature extends EditorFeature {
     const instant = uiMotionDisabled(nav) || window.matchMedia("(prefers-reduced-motion: reduce)").matches
     nav.scrollBy({left: direction * nav.clientWidth, behavior: instant ? "instant" : "smooth"})
   }
-  current() {
+  current(): HTMLElement | null {
+    if(!this.carousel) return this.editor.features.widget.editingSurface
     const pending = this.observer?.takeRecords() ?? []
     if(pending.some(isAuthoredMutation)) { this.currentCache = null; this.anchorsDirty = true; this.schedule() }
     const viewport = this.viewport()
@@ -318,7 +334,7 @@ export class SlidesFeature extends EditorFeature {
 
   convert(mode: "slides" | "document", captureUndo = true) {
     if(this.editor.isEditingLocked || !this.editor.allows("edit", document.body)
-      || mode === "slides" && (documentLayoutMode() !== "document" || this.conversionReason()) || mode === "document" && !this.active) return false
+      || mode === "slides" && (documentLayoutMode() !== "document" || this.conversionReason()) || mode === "document" && !this.carousel) return false
     const end = captureUndo ? this.editor.doc.beginUndoGroup() : () => {}
     try {
       if(mode === "slides") {
@@ -374,39 +390,19 @@ export class SlidesFeature extends EditorFeature {
       }
     }
     finally { end() }
-    if(this.active) { const slide = this.slides()[0]; if(slide) this.selectStart(slide) }
+    if(this.carousel) { const slide = this.slides()[0]; if(slide) this.selectStart(slide) }
     this.refresh()
     this.editor.postSelectionPath()
     return true
   }
 
   containingSlide(node: Node | null): HTMLElement | null {
+    if(!this.carousel) return this.editor.features.widget.surfaceAt(node)
     while(node && node !== document.body) { if(isSlide(node)) return node; node = node.parentNode }
     return null
   }
 
-  allowsSelection(range = document.getSelection()?.rangeCount ? $.range : null) {
-    if(!this.active) return true
-    if(!range || !range.startContainer.isConnected || !range.endContainer.isConnected) return false
-    const start = this.containingSlide(range.startContainer), end = this.containingSlide(range.endContainer)
-    return Boolean(start && start === end)
-  }
-
-  /** Outer carousel gaps are navigation space, not editable document positions. */
-  constrainSelection() {
-    if(!this.active || this.allowsSelection()) return
-    // Breadcrumbs select BODY for document options, or a whole slide in the viewport.
-    if($.selectedElement === document.body || isSlide($.selectedElement ?? null)) return
-    const selection = document.getSelection()
-    if(!selection) return
-    const anchorSlide = this.containingSlide(selection.anchorNode)
-    if(anchorSlide?.isConnected) selection.collapse(selection.anchorNode, selection.anchorOffset)
-    else {
-      const slide = this.current()
-      if(slide?.isConnected) $.move(slide, 0)
-      else if(selection.rangeCount) selection.removeAllRanges()
-    }
-  }
+  allowsSelection(range?: Range | null) { return this.editor.positioning.allowsSelection(range) }
 
   private canDuplicate(slide: HTMLElement, viewport: HTMLElement) {
     return this.editor.allows("duplicate", viewport) && this.editor.allows("duplicate", slide)
@@ -415,7 +411,7 @@ export class SlidesFeature extends EditorFeature {
 
   private edit(operation: "add" | "remove" | "duplicate" | "move", current = this.current(), next: HTMLElement | null = null) {
     const viewport = this.viewport(), nav = this.navigation(), slides = this.slides(), visible = this.current(), index = slides.indexOf(current!)
-    if(!this.active || this.editor.isEditingLocked || !viewport || !nav || current && index < 0 || operation !== "add" && !current
+    if(!this.carousel || this.editor.isEditingLocked || !viewport || !nav || current && index < 0 || operation !== "add" && !current
       || operation === "move" && (next === current || next && !slides.includes(next) || next === (slides[index + 1] ?? null))) return false
     const permission = operation === "add" ? "insert" : operation === "remove" ? "delete" : operation === "move" ? "move" : "duplicate"
     if(operation === "duplicate" ? !this.canDuplicate(current!, viewport) : !this.editor.allows(permission, current ?? viewport)) return false
@@ -472,7 +468,7 @@ export class SlidesFeature extends EditorFeature {
 
   actions = {
     navigateSlides: ({operation}: {type: "navigateSlides", operation: "zoom-in" | "zoom-out" | "actual-size" | "fit-content"}) => {
-      if(!this.active) return
+      if(!this.carousel) return
       this.fitting = operation === "fit-content"
       if(this.fitting) this.fit()
       else this.applyZoom(operation === "actual-size" ? 1 : this.zoom * (operation === "zoom-in" ? 1.2 : 1 / 1.2))
@@ -487,7 +483,7 @@ export class SlidesFeature extends EditorFeature {
   private navigationEvent(event: Event) {
     const origin = event.composedPath()[0]
     const directions = origin instanceof Element ? origin.closest("nav.ww-slide-directions") : null
-    return this.active && origin instanceof Element && Boolean(this.navigation()?.contains(origin) || directions && isSlide(directions.parentNode))
+    return this.carousel && origin instanceof Element && Boolean(this.navigation()?.contains(origin) || directions && isSlide(directions.parentNode))
   }
 
   private slideForTab(link: HTMLAnchorElement) {
@@ -528,7 +524,7 @@ export class SlidesFeature extends EditorFeature {
   }
 
   private canContinueTabDrag({slide, link, nav}: SlideTabDrag) {
-    return this.active && !this.editor.isEditingLocked && nav === this.navigation() && link.parentElement === nav
+    return this.carousel && !this.editor.isEditingLocked && nav === this.navigation() && link.parentElement === nav
       && this.slideForTab(link) === slide && this.editor.allows("move", slide)
   }
 
@@ -645,14 +641,14 @@ export class SlidesFeature extends EditorFeature {
 
   captureListeners: DocumentListenerMap = {
     wheel: event => {
-      if(!this.active || !event.ctrlKey && !event.metaKey || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
+      if(!this.carousel || !event.ctrlKey && !event.metaKey || isAppendixInteraction(event) || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)) return
       event.preventDefault(); event.stopImmediatePropagation()
       this.fitting = false
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
       this.applyZoom(this.zoom * Math.exp(-event.deltaY * unit * .002))
     },
     touchstart: event => {
-      if(!this.active) return
+      if(!this.carousel) return
       const origin = event.composedPath()[0], viewport = this.viewport()
       const onSlide = origin instanceof Node && viewport?.contains(origin) && !this.navigationEvent(event)
         && !isFormControlInteraction(event) && !isWidgetShadowInteraction(event, this.editor.schema)
@@ -666,7 +662,7 @@ export class SlidesFeature extends EditorFeature {
       this.editor.features.selection.cancelTouchDrag()
     },
     touchmove: event => {
-      if(!this.active || !this.pinch.active) return
+      if(!this.carousel || !this.pinch.active) return
       const viewport = this.viewport(), anchor = this.pinchAnchor
       if(!viewport || !anchor || anchor.slide.parentElement !== viewport || !isSlide(anchor.slide)) { this.endPinch(); return }
       const sample = this.pinch.move(event)
@@ -681,7 +677,7 @@ export class SlidesFeature extends EditorFeature {
     dragover: event => this.preventControlDrag(event),
     drop: event => this.preventControlDrag(event),
     scrollend: event => {
-      if(event.target !== this.viewport() || !this.active || this.pinch.active) return
+      if(event.target !== this.viewport() || !this.carousel || this.pinch.active) return
       const slide = this.current()
       if(slide && !this.editor.features.selection.isBoxSelectingOn(slide)
         && $.selectedElement !== slide && this.containingSlide(document.getSelection()?.anchorNode ?? null) !== slide) this.selectStart(slide)
@@ -746,7 +742,17 @@ export class SlidesFeature extends EditorFeature {
     paste: event => this.boundaryInput(event),
     cut: event => this.boundaryInput(event),
   }
+  private hoveredSurface: HTMLElement | null = null
+  private hoverSurface(target: EventTarget | null) {
+    const surface = target instanceof Node ? this.editor.features.widget.surfaceAt(target) : null
+    if(surface === this.hoveredSurface) return
+    this.hoveredSurface = surface
+    this.schedule()
+  }
+
   passiveListeners: DocumentListenerMap = {
+    pointerover: event => this.hoverSurface(event.target),
+    pointerout: event => this.hoverSurface(event.relatedTarget),
     selectionchange: () => this.schedule(),
     // Native text selection also focuses the slide. Only navigation may reset
     // its caret; doing so on focus collapses every subsequent text selection.
@@ -758,16 +764,23 @@ export class SlidesFeature extends EditorFeature {
   }
   private refresh() {
     if(!this.controls) return
+    // Widget navigation can change the active surface without a DOM edit.
+    const surface = this.editor.features.widget.editingSurface
+    if(surface !== this.markedSurface) {
+      if(this.markedSurface) clearPresentationState(this.markedSurface, "editing-surface")
+      this.markedSurface = surface
+      if(surface) setPresentationState(surface, "editing-surface")
+    }
     // Also cover layout/class changes, which the document content observer does not watch.
     this.ensureContent()
     if(this.tabDrag && !this.canContinueTabDrag(this.tabDrag)) this.endTabDrag()
-    if(this.active !== this.viewing) {
-      this.viewing = this.active
-      if(this.active) { this.fitting = true; this.fit() }
+    if(this.carousel !== this.viewing) {
+      this.viewing = this.carousel
+      if(this.carousel) { this.fitting = true; this.fit() }
       else { this.endPinch(); this.removeZoomStyle?.(); this.removeZoomStyle = null; this.viewZoom = 1 }
     }
-    if(this.zoomControls) this.zoomControls.hidden = !this.active
-    const nav = this.active ? this.navigation() : null
+    if(this.zoomControls) this.zoomControls.hidden = !this.carousel
+    const nav = this.carousel ? this.navigation() : null
     if(nav !== this.markedNavigation) {
       if(this.markedNavigation) clearPresentationState(this.markedNavigation, "slide-navigation-editing")
       this.navigationVisibility?.disconnect(); this.navigationVisibility = null
@@ -788,7 +801,9 @@ export class SlidesFeature extends EditorFeature {
       }
     }
     this.controls.hidden = !nav
-    const selected = this.current(), slides = this.slides()
+    const selected = nav ? this.current() : null, slides = this.slides()
+    this.editor.positioning.updateEmptyHint(this.editor.features.widget.surfaceAt(this.hoveredSurface) ?? surface
+      ?? this.editor.features.widget.surfaceOf(this.editor.features.selection.captureSelectedElement))
     const links = new Map(Array.from(nav?.querySelectorAll<HTMLAnchorElement>(":scope > a") ?? [], link => [link.getAttribute("href"), link]))
     const targets = nav ? slides.flatMap(slide => {
       const link = links.get(`#${encodeURIComponent(slide.id)}`)
@@ -807,7 +822,7 @@ export class SlidesFeature extends EditorFeature {
       duplicate: Boolean(viewport && this.canDuplicate(slide, viewport)),
       move: !this.editor.isEditingLocked && slides.length > 1 && this.editor.allows("move", slide),
     }))
-    const signature = JSON.stringify([this.active, this.editor.isEditingLocked, slides.length, canInsert, permissions])
+    const signature = JSON.stringify([this.carousel, this.editor.isEditingLocked, slides.length, canInsert, permissions])
     const previousSelected = this.selected
     this.selected = selected
     const rebuildControls = signature !== this.signature || targets.length !== this.tabControls.length
@@ -882,7 +897,7 @@ export class SlidesFeature extends EditorFeature {
   enable() {
     if(this.isEnabled) return
     super.enable()
-    if(this.active) { this.ensureStyles(); this.updateNavigation() }
+    if(this.carousel) { this.ensureStyles(); this.updateNavigation() }
     // Measure older flow decks above before applying the bundled layout.
     // Its portable <style> element is blocked by the strict editing CSP.
     // Keep editor rules (including local zoom) later in the cascade.
@@ -927,6 +942,15 @@ export class SlidesFeature extends EditorFeature {
     )
     this.editor.addAppendix(this.zoomControls)
     this.stylesheet = createStylesheet(canvasControlsStyles + `
+      @media screen {
+        [part~=empty-surface-hint] {
+          position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;user-select:none;
+          box-sizing:border-box;padding:12px;overflow:hidden;text-align:center;text-wrap:balance;
+          color:var(--sl-color-neutral-500,#808080);font:1rem/1.5 system-ui;z-index:1;
+        }
+        [part~=empty-surface-hint] span {max-inline-size:46ch}
+      }
+      @media print { [part~=empty-surface-hint] {display:none} }
       [part=slide-zoom-controls] { flex-wrap: nowrap; overflow-x: auto; }
       @media screen and (max-width: 600px) { [part=slide-zoom-controls] { top: 52px; } }
       [part=slide-navigation-actions] {position:fixed;inset:0;z-index:2;pointer-events:none}
@@ -969,6 +993,8 @@ export class SlidesFeature extends EditorFeature {
     this.navigationVisibility?.disconnect(); this.navigationVisibility = null
     this.navigationResize?.disconnect(); this.navigationResize = null
     this.anchors.destroy()
+    this.hoveredSurface = null
+    this.editor.positioning.clearHint()
     window.removeEventListener("resize", this.fit)
     window.removeEventListener("blur", this.resetPinch)
     window.removeEventListener("blur", this.endTabDrag)
@@ -980,6 +1006,8 @@ export class SlidesFeature extends EditorFeature {
     this.zoomControls?.remove(); this.zoomControls = null
     this.viewing = false; this.viewZoom = 1
     if(this.markedNavigation) clearPresentationState(this.markedNavigation, "slide-navigation-editing")
+    if(this.markedSurface) clearPresentationState(this.markedSurface, "editing-surface")
+    this.markedSurface = null
     if(this.activeLink) clearPresentationState(this.activeLink, "slide-current")
     this.activeLink = null
     this.markedNavigation = null

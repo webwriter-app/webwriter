@@ -153,18 +153,18 @@ describe("breadcrumb path separators", () => {
 })
 
 describe("filled document breadcrumbs", () => {
-  it("keeps Pages visible and selectable while Document remains active", async () => {
+  it("uses the filled widget as the selected root for a BODY selection", async () => {
     const breadcrumb = document.createElement("dom-editor-breadcrumb") as DomEditorBreadcrumb
     breadcrumb.path = [{path: [], name: "Document"}]
-    breadcrumb.fillElement = {path: [2], name: "Pages", fillViewport: true}
+    breadcrumb.fillElement = {path: [2], name: "Pages", fillViewport: true, documentRoot: true}
     breadcrumb.nodeSelected = true
     document.body.append(breadcrumb)
     await breadcrumb.updateComplete
     const root = breadcrumb.shadowRoot!
-    expect(root.querySelector('.item[data-path=""]')?.classList.contains("node-selected")).toBe(true)
+    expect(root.querySelector('.item[data-path=""], .separator-equals')).toBeNull()
     const pages = root.querySelector<HTMLButtonElement>('.item[data-path="2"]')!
     expect(pages.textContent).toContain("Pages")
-    expect(pages.classList.contains("node-selected")).toBe(false)
+    expect(pages.classList.contains("node-selected")).toBe(true)
     const select = vi.fn()
     breadcrumb.addEventListener("breadcrumb-item-select", select)
     pages.click()
@@ -199,16 +199,17 @@ describe("filled document breadcrumbs", () => {
     expect(shadow.querySelector(".position-float")).not.toBeNull()
   })
 
-  it("shows Document = Widget when the filled widget is the editing root, retaining descendant chevrons", async () => {
+  it("starts at the filled widget and retains the outline and descendant chevrons", async () => {
     const breadcrumb = document.createElement("dom-editor-breadcrumb") as DomEditorBreadcrumb
     breadcrumb.path = [{path: [2], name: "Widget", fillViewport: true}, {path: [2, 0], name: "Image"}]
+    breadcrumb.tree = {...breadcrumb.path[0], children: [{...breadcrumb.path[1], children: []}]}
     document.body.append(breadcrumb)
     await breadcrumb.updateComplete
-    expect(Array.from(breadcrumb.shadowRoot!.querySelectorAll(".item-label"), item => item.textContent)).toEqual(["Document", "Widget", "Image"])
+    expect(Array.from(breadcrumb.shadowRoot!.querySelectorAll(".item-label"), item => item.textContent)).toEqual(["Widget", "Image"])
     const separators = breadcrumb.shadowRoot!.querySelectorAll(".separator")
-    expect(separators[0].querySelector(".separator-equals")).not.toBeNull()
-    expect(separators[1].querySelector(".separator-equals")).toBeNull()
-    expect(separators[1].querySelector("svg")).not.toBeNull()
+    expect(separators).toHaveLength(1)
+    expect(separators[0].querySelector(".separator-equals")).toBeNull()
+    expect(separators[0].querySelector('[aria-label="Show Widget tree"] svg')).not.toBeNull()
   })
 })
 

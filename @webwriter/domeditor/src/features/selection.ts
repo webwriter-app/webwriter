@@ -1,4 +1,5 @@
 import {batchPresentationStates, clearPresentationState, deferPresentationPaint, flushPresentationStyles, hasPresentationState, presentationStateElements, setPresentationState, setPresentationStates} from "../presentation-state.js"
+import {constrainEditableSlotSelection, editableSlotAt, editableSlotRun} from "../editable-slots"
 import { DocumentListenerMap, EditorFeature } from "."
 import {$, fixedClientX, figureSelectionTarget, isOutOfFlow, editingFlowRoot, uiMotionDisabled, atomicEditingContainer, caretRect, isAppendixInteraction, isCaretAtBoundary, isEmptyParagraph, isFormControlInteraction, isWidgetShadowInteraction, focusEditorWindow, focusedWidgetHost, getContainer, isAtomicEditingElement, isContentfulWidget, isElement, modifierKeyDown, setPart, textOffsetIn, textPointAtOffset, widgetCaptureSelectionDisabled, widgetHostForScrollEvent, widgetHostForShadowInteraction} from "../utility"
 import {mediaContainerForNode} from "../media"
@@ -6,8 +7,8 @@ import {SVG_NAMESPACE, graphicContainerForNode, standaloneGraphicShape} from "..
 import {isSectionElement} from "../sections"
 import {popupContentAncestor, popupContentForToggle, popupDisplayToggle, popupElementRole} from "../element-names"
 import {isMarkElement} from "../marks"
-import {boardLayoutRole, isSlide, slideLayoutRole} from "../document-layout"
-import {getDocumentRoot, isDocumentRoot} from "../document-template"
+import {boardLayoutRole, slideLayoutRole} from "../document-layout"
+import {getDocumentRoot, isDocumentRoot, setWidgetSurfaceResolver} from "../document-template"
 import {inlineMathRoot, mathOutsidePoint, mathRoot} from "../math"
 import {isAuthoredMutation, isInsideEditorOnlyNode} from "../editor-artifacts"
 import {frameLinkTarget, retargetFrameLink} from "../frame-links"
@@ -149,7 +150,7 @@ export class SelectionFeature extends EditorFeature {
   #middleClickSelection: {origin: Element, selected: Element} | null = null
   #middlePress: {x: number, y: number, moved: boolean} | null = null
   #touchSelection = false
-  #touchTap: {pointerId: number, x: number, y: number, target: Node, fromCanvasSlot?: boolean, box?: boolean} | null = null
+  #touchTap: {pointerId: number, x: number, y: number, target: Node, fromCanvasSlot?: boolean, box?: HTMLElement, start: number} | null = null
   #touchGap: {range: Range, expires: AbortSignal} | null = null
   #selectedSection: Element | null = null
   #atomicExtension: {range: Range, backwards: boolean} | null = null
@@ -316,7 +317,7 @@ export class SelectionFeature extends EditorFeature {
       return
     }
     let measured = false
-    const spatialSelection = $.isMultiElementSelection && (this.editor.features.canvas.active || this.editor.features.slides.active)
+    const spatialSelection = $.isMultiElementSelection && (this.editor.positioning.active)
     const updates: (() => void)[] = []
     // Measure every outline before changing styles or anchor markers. A
     // group rotation otherwise invalidates layout before each sibling read.
@@ -400,7 +401,7 @@ export class SelectionFeature extends EditorFeature {
 
   #showRangeOverlays(selection: Selection) {
     if(selection.isCollapsed || !selection.rangeCount) return
-    if((this.editor.features.canvas.active || this.editor.features.slides.active) && $.selectedElement) return
+    if(this.editor.positioning.active && $.selectedElement) return
     const range = selection.getRangeAt(0)
     const showOverlay = (element: Element, empty = false) => {
       const overlay = document.createElement("div")
@@ -569,7 +570,8 @@ export class SelectionFeature extends EditorFeature {
   }
 
   selectElement(element: Element) {
-    if(!this.editor.allows("select", element) || !element.isConnected || element === document.body || !document.body.contains(element) || slideLayoutRole(element)) return
+    if(!this.editor.allows("select", element) || !element.isConnected || element === document.body || !document.body.contains(element)
+      || slideLayoutRole(element) || this.editor.positioning.isSurface(element)) return
     const focused = document.activeElement === document.body ? this.editor.appendix.activeElement : null
     if(focused instanceof HTMLElement) focused.blur()
     this.#releaseCaptureSelection()
@@ -973,7 +975,8 @@ export class SelectionFeature extends EditorFeature {
     if(!$.isEmpty || !$.anchor || !getDocumentRoot().contains($.anchor)) return false
     let widget = isElement($.anchor) ? $.anchor : $.anchor.parentElement
     while(widget && !isContentfulWidget(widget, this.editor.schema)) widget = widget.parentElement
-    if(widget && (!this.editor.schema.get(widget).inseperable || !isContentfulWidget(widget.parentElement, this.editor.schema))
+    if(widget && !this.editor.positioning.isSurface(widget)
+      && (!this.editor.schema.get(widget).inseperable || !isContentfulWidget(widget.parentElement, this.editor.schema))
       && this.#atDisclosureEdge(widget, direction, vertical)) {
       $.selectGap(widget, direction === "backward" ? "before" : "after")
       this.processSelection()
@@ -1191,6 +1194,7 @@ export class SelectionFeature extends EditorFeature {
     if(!selection?.anchorNode || !selection.focusNode || selection.isCollapsed) return
     const root = getDocumentRoot()
     if(!root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return
+    constrainEditableSlotSelection(this.editor.schema, selection)
     const scope = this.#isolatingSelectionRoot(selection.anchorNode)
     const range = selection.getRangeAt(0)
     const backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset
@@ -1224,6 +1228,7 @@ export class SelectionFeature extends EditorFeature {
 
   enable() {
     if(this.isEnabled) return
+    setWidgetSurfaceResolver(node => this.editor.features.widget.surfaceAt(node))
     const first = document.body.firstElementChild
     if(first?.localName === this.editor.schema.defaultNodeKey
       && document.body.childNodes.length === 1 && !first.childNodes.length) $.move(first)
@@ -1270,6 +1275,7 @@ export class SelectionFeature extends EditorFeature {
     this.#touchSelection = false
     this.#atomicExtension = null
     $.clearLayoutRanges()
+    setWidgetSurfaceResolver()
     this.#releaseCaptureSelection()
     if(this.#revealSelectionFrame !== null) cancelAnimationFrame(this.#revealSelectionFrame)
     this.#revealSelectionFrame = null
@@ -1318,7 +1324,11 @@ export class SelectionFeature extends EditorFeature {
     const quiet = (element: Element) => element.matches("summary, figcaption") || captured.includes(element)
     let suppressed = [...this.#pointerHovered, ...presentationStateElements(document, "element-hovered", "style-target-hovered")].some(quiet)
     for(let element = native; element && element !== document.body && !suppressed; element = element.parentElement) suppressed = quiet(element)
-    setPart(caret, "hover-caret-native", Boolean(native) || this.#pointerHovered.size > 0)
+    // On a slide only the measured item under the pointer gets a frame.
+    // Native hover anchors also match the page widget and its outer host.
+    const hovered = this.#pointerHovered.values().next().value ?? native
+    setPart(caret, "hover-caret-native", Boolean(hovered && !this.editor.positioning.fullPage && !this.editor.positioning.surfaceAt(hovered)
+      && this.editor.schema.get(hovered)?.hoverOutline !== false))
     setPart(caret, "hover-caret-suppressed", suppressed)
   }
 
@@ -1405,19 +1415,35 @@ export class SelectionFeature extends EditorFeature {
       this.#touchTap = null
       if(event.type !== "pointerup" || event.defaultPrevented || !tap.target.isConnected || this.editor.isEditingLocked
         || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8) return
-      if(tap.box) this.beginBoxSelection(event)
+      if(tap.box) {
+        const canvas = this.editor.features.canvas
+        if(tap.box !== canvas.cameraRoot && !this.editor.positioning.isSurface(tap.box)) return
+        if(event.timeStamp - tap.start >= 500) return canvas.insertTextAtBackground(event)
+        this.beginBoxSelection(event, tap.box)
+      }
       else this.#handlePointerDown(event, tap.fromCanvasSlot)
     }
     if(this.#boxDrag) {
       if(this.#boxDrag.pointerId !== undefined && this.#boxDrag.pointerId !== event.pointerId) return
       if(event.type === "pointerup") {
         this.#extendBoxSelection(event)
-        const elements = this.#boxDrag?.elements
+        const drag = this.#boxDrag
+        // A click on a block background captures the widget. A box drag
+        // always belongs to its contents, even if it encloses no items.
+        if(drag && !drag.pointerMoved && !drag.elements.length) {
+          const host = this.editor.features.widget.blockForSurface(drag.root)
+          if(host && this.editor.allows("select", host)) {
+            this.#endDrag()
+            this.withoutSelectionScroll(() => this.captureElement(host))
+            return
+          }
+        }
+        const elements = drag?.elements
         if(elements) {
           this.#settingDragSelection = true
           try {
             if(elements.length) $.selectElements(elements)
-            else $.selectRange(this.#boxDrag!.root, 0)
+            else $.selectRange(drag.root, 0)
           }
           finally { this.#settingDragSelection = false }
         }
@@ -1570,7 +1596,7 @@ export class SelectionFeature extends EditorFeature {
 
   #scheduleDragScroll(event: PointerEvent) {
     this.#dragScrollPointer = event
-    if(this.#dragScrollFrame !== null || this.editor.features.canvas.active || this.editor.features.slides.active) return
+    if(this.#dragScrollFrame !== null || this.editor.positioning.active) return
     const delta = (value: number, end: number) => value < 32 ? -Math.min(16, (32 - value) / 2)
       : value > end - 32 ? Math.min(16, (value - end + 32) / 2) : 0
     if(!delta(event.clientX, window.innerWidth) && !delta(event.clientY, window.innerHeight)) return
@@ -1628,11 +1654,11 @@ export class SelectionFeature extends EditorFeature {
 
   /** Wait for a tap before changing selection. Native panning cancels the
    * pointer stream; movement also cancels taps in non-scrolling containers. */
-  #deferTouchSelection(event: PointerEvent, options: {fromCanvasSlot?: boolean, box?: boolean} = {}) {
+  #deferTouchSelection(event: PointerEvent, options: {fromCanvasSlot?: boolean, box?: HTMLElement} = {}) {
     if(event.pointerType !== "touch" || event.type !== "pointerdown") return false
     this.#endDrag()
     if(event.target instanceof Node) {
-      this.#touchTap = {pointerId: event.pointerId, x: event.clientX, y: event.clientY, target: event.target, ...options}
+      this.#touchTap = {pointerId: event.pointerId, x: event.clientX, y: event.clientY, target: event.target, start: event.timeStamp, ...options}
     }
     // Suppress compatibility mouse selection without cancelling touchstart
     // or touchmove, which the browser needs for scrolling and momentum.
@@ -1641,13 +1667,11 @@ export class SelectionFeature extends EditorFeature {
   }
 
   /** Canvas and slide backgrounds select whole items rather than nearby text. */
-  beginBoxSelection(event: PointerEvent) {
-    const {canvas, slides} = this.editor.features
-    const root = canvas.editingRoot
+  beginBoxSelection(event: PointerEvent, root = this.editor.positioning.root) {
     if(event.button !== 0 || this.editor.isEditingLocked || !root) return
-    if(this.#deferTouchSelection(event, {box: true})) return
+    if(this.#deferTouchSelection(event, {box: root})) return
     const pointer = {x: event.clientX, y: event.clientY}
-    const start = canvas.active ? canvas.clientPoint(pointer.x, pointer.y) : slides.clientPoint(root, pointer.x, pointer.y)
+    const start = this.editor.positioning.clientPoint(root, pointer.x, pointer.y)
     this.#endDrag()
     this.#releaseCaptureSelection()
     this.clearSelectedSection()
@@ -1656,6 +1680,7 @@ export class SelectionFeature extends EditorFeature {
     this.editor.features.transformation.clearTransform()
     this.editor.features.manipulation.refreshNodeDragTarget(null)
     if(focusedWidgetHost() && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    if(root !== this.editor.positioning.root) $.selectRange(root, 0)
     event.preventDefault()
     const overlay = document.createElement("div")
     overlay.classList.add("◆", "◆editor-only")
@@ -1694,7 +1719,7 @@ export class SelectionFeature extends EditorFeature {
       // The canvas camera emits scroll synchronously. Coalesce that event with
       // this frame's selection update.
       const {canvas, slides} = this.editor.features
-      const panned = drag.pointerMoved && (canvas.active ? canvas.panAtEdge(drag.pointer) : slides.panAtEdge(drag.root, drag.pointer))
+      const panned = drag.pointerMoved && (canvas.cameraActive ? canvas.panAtEdge(drag.pointer) : slides.panAtEdge(drag.root, drag.pointer))
       drag.frame = null
       if(panned || drag.viewportChanged) this.#extendBoxSelection()
       if(panned) this.#scheduleBoxFrame()
@@ -1703,7 +1728,7 @@ export class SelectionFeature extends EditorFeature {
 
   #currentBoxDrag() {
     const drag = this.#boxDrag
-    if(drag && (!drag.root.isConnected || this.editor.features.canvas.editingRoot !== drag.root || this.editor.isEditingLocked)) {
+    if(drag && (!drag.root.isConnected || this.editor.positioning.root !== drag.root || this.editor.isEditingLocked)) {
       this.#endDrag()
       return null
     }
@@ -1713,7 +1738,6 @@ export class SelectionFeature extends EditorFeature {
   #extendBoxSelection(event?: PointerEvent) {
     const drag = this.#currentBoxDrag()
     if(!drag || event && drag.pointerId !== undefined && event.pointerId !== drag.pointerId) return
-    const {canvas, slides} = this.editor.features
     if(event) {
       const pointer = {x: event.clientX, y: event.clientY}
       if(event.type === "pointermove" && (drag.pointerMoved || pointer.x !== drag.pointer.x || pointer.y !== drag.pointer.y)) {
@@ -1724,13 +1748,13 @@ export class SelectionFeature extends EditorFeature {
     }
     drag.viewportChanged = false
     // Project the starting point through the live camera while the other corner tracks the pointer.
-    const origin = canvas.active ? canvas.clientPoint(0, 0) : slides.clientPoint(drag.root, 0, 0)
-    const zoom = canvas.active ? canvas.zoom : slides.zoom
+    const origin = this.editor.positioning.clientPoint(drag.root, 0, 0)
+    const zoom = this.editor.positioning.zoomFor(drag.root)
     const x = (drag.start.x - origin.x) * zoom, y = (drag.start.y - origin.y) * zoom
     const left = Math.min(x, drag.pointer.x), top = Math.min(y, drag.pointer.y)
     const right = Math.max(x, drag.pointer.x), bottom = Math.max(y, drag.pointer.y)
     Object.assign(drag.overlay.style, {left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px`})
-    const hits = canvas.items(drag.root).filter(element => {
+    const hits = this.editor.positioning.items(drag.root).filter(element => {
       const geometry = element instanceof HTMLElement || element instanceof SVGSVGElement
         ? this.editor.features.transformation.boxGeometry(element) : null
       const rect = geometry?.rect ?? element.getBoundingClientRect()
@@ -1914,11 +1938,11 @@ export class SelectionFeature extends EditorFeature {
       || ev.button !== 0) return
     const origin = ev.composedPath()[0] ?? ev.target
     if(fromCanvasSlot) {
-      const item = this.editor.features.canvas.itemAtPoint(ev.clientX, ev.clientY)
+      const item = this.editor.positioning.itemAtPoint(ev.clientX, ev.clientY)
       if(item && this.editor.features.transformation.handleGroupedPointer(ev, item)) return
     }
-    if(this.editor.features.slides.active && (origin === document.body || origin === document.documentElement
-      || origin instanceof Element && (isSlide(origin) || origin.matches("body > .ww-slides-viewport")))) {
+    if(this.editor.positioning.fullPage && (origin === document.body || origin === document.documentElement
+      || origin instanceof Element && (this.editor.positioning.isSurface(origin) || origin.matches("body > .ww-slides-viewport")))) {
       ev.preventDefault()
       return
     }
@@ -1973,7 +1997,8 @@ export class SelectionFeature extends EditorFeature {
     // glyph endpoints so a range can cross titles, body content and widgets.
     const authoredOrigin = origin instanceof Node && origin.getRootNode() === document ? origin
       : widgetSlotContentFromCoords(ev.clientX, ev.clientY, origin, this.editor.schema)?.element ?? null
-    if(ev.pointerType !== "touch" && !this.editor.features.canvas.active && !this.editor.features.slides.active
+    const hitSurface = this.editor.positioning.surfaceAt(authoredOrigin)
+    if(ev.pointerType !== "touch" && !this.editor.features.canvas.active && !hitSurface
       && authoredOrigin && !mathRoot(authoredOrigin) && !atomicEditingContainer(authoredOrigin, this.editor.schema)
       && editingFlowRoot(authoredOrigin) === getDocumentRoot()) {
       for(let element = isElement(authoredOrigin) ? authoredOrigin : authoredOrigin.parentElement;
@@ -1993,8 +2018,8 @@ export class SelectionFeature extends EditorFeature {
         }
       }
     }
-    const canvasItem = this.editor.features.canvas.editingRoot
-      ? this.editor.features.canvas.itemAtPoint(ev.clientX, ev.clientY) : null
+    const hitRoot = hitSurface ?? this.editor.features.canvas.cameraRoot
+    const canvasItem = hitRoot && this.editor.positioning.itemAtPoint(ev.clientX, ev.clientY, hitRoot)
     if($.isEmptyDocumentSelection && editingFlowRoot(ev.target instanceof Node ? ev.target : null) === getDocumentRoot()
       && !canvasItem) {
       if(Array.from(getDocumentRoot().children).some(isOutOfFlow)) ev.preventDefault()
@@ -2120,8 +2145,8 @@ export class SelectionFeature extends EditorFeature {
         return
       }
       this.#handleWidgetShadowInteraction(event)
-      if(this.editor.features.canvas.active && origin === document.body.shadowRoot?.querySelector("slot:not([name])")
-        && this.editor.features.canvas.itemAtPoint(event.clientX, event.clientY)) this.#handlePointerDown(event, true)
+      if(this.editor.features.canvas.cameraActive && origin === document.body.shadowRoot?.querySelector("slot:not([name])")
+        && this.editor.positioning.itemAtPoint(event.clientX, event.clientY)) this.#handlePointerDown(event, true)
     },
     pointermove: event => {
       const capture = this.#captureClick
@@ -2352,6 +2377,8 @@ export class SelectionFeature extends EditorFeature {
     if(event.button !== 1 || this.editor.features.graphic.isPOIInteraction) return null
     const root = getDocumentRoot()
     const path = event.composedPath()
+    // Widget viewports use the middle button for their own pan gesture.
+    if(path.some(node => isElement(node) && node.hasAttribute("data-ww-viewport") && node.getRootNode() instanceof ShadowRoot)) return null
     const appendix = isAppendixInteraction(event)
     // These surfaces sit directly over authored content to handle primary
     // clicks and drags. A middle click still addresses the content beneath.
@@ -2362,7 +2389,8 @@ export class SelectionFeature extends EditorFeature {
     let origin = appendix ? this.editor.hitTestBeneathAppendix(() => document.elementFromPoint(event.clientX, event.clientY))
       : path.find((node): node is Element => isElement(node) && node.getRootNode() === document)
     if(!origin || isInsideEditorOnlyNode(origin)) return null
-    if(origin === document.body || origin === document.documentElement) return this.editor.features.canvas.active ? null : root
+    // Let the camera handle middle-drag on either kind of canvas background.
+    if(origin === root || origin === document.body || origin === document.documentElement) return this.editor.features.canvas.cameraActive ? null : root
     if(!root.contains(origin)) return null
     for(let element: Element | null = origin; element && element !== root; element = element.parentElement) {
       if((element.localName.includes("-") || element.hasAttribute("is")) && isAtomicEditingElement(element, this.editor.schema)) origin = element
@@ -2545,6 +2573,12 @@ export class SelectionFeature extends EditorFeature {
     },
     selectNode: ({path}: {type: "selectNode", path: number[]}) => {
       const node = this.#elementAtPath(path)
+      // A native range spanning a full-page widget can be retargeted to
+      // its first editable child when focus returns from the breadcrumb.
+      if(node !== document.body && isDocumentRoot(node)) {
+        this.editor.features.table.clearCellSelection(false)
+        return this.captureElement(node)
+      }
       this.#releaseCaptureSelection()
       this.clearSelectedSection()
       if(slideLayoutRole(node) === "slide") {
@@ -2581,7 +2615,7 @@ export class SelectionFeature extends EditorFeature {
       if(path === null) return
 
       const pathElement = this.#elementAtPath(path)
-      if(inlineMathRoot(pathElement) || slideLayoutRole(pathElement)) return
+      if(inlineMathRoot(pathElement) || this.#omitHoverOutline(pathElement)) return
       const element = figureSelectionTarget(pathElement.closest("table") ?? pathElement)
       setPresentationState(element, "element-hovered")
       this.#refreshHoverGeometry()
@@ -2603,9 +2637,14 @@ export class SelectionFeature extends EditorFeature {
     },
   } as const
 
+  #omitHoverOutline(element: Element) {
+    return slideLayoutRole(element) || this.editor.positioning.isSurface(element)
+      || this.editor.schema.get(element)?.hoverOutline === false
+  }
+
   showStyleTargetHover(target: Element | null) {
     this.#clearStyleTargetHover()
-    if(!target || !document.body.contains(target) || slideLayoutRole(target)) return
+    if(!target || !document.body.contains(target) || this.#omitHoverOutline(target)) return
     this.#clearElementHover()
     setPresentationState(target, "style-target-hovered")
     this.#refreshHoverGeometry()
@@ -2697,20 +2736,22 @@ export class SelectionFeature extends EditorFeature {
     this.#hoverFrame = null
     this.#syncHoverParts()
     const explicit = (presentationStateElements(document, "element-hovered", "style-target-hovered")[0] ?? null)
-    const freeform = this.editor.features.canvas.active || this.editor.features.slides.active
     const native = this.#nativeHoverTarget
+    const freeform = this.editor.features.canvas.active || this.editor.positioning.fullPage
+      || Boolean(this.editor.positioning.surfaceAt(explicit ?? native))
     const candidate = explicit ?? (freeform ? this.#layoutSelectionItem(native, native)
       : atomicEditingContainer(native, this.editor.schema) ?? (native ? mediaContainerForNode(native) ?? graphicContainerForNode(native) : null) ?? this.#hoverSelectionTarget(native))
     const target = candidate ? figureSelectionTarget(candidate) : null
-    const boardHover = explicit && boardLayoutRole(explicit) ? explicit : null
+    const boardHover = explicit && (this.editor.features.board.structuralPart(explicit) || boardLayoutRole(explicit)) ? explicit : null
     const wasBoardHover = this.hoverCaret?.matches('[part~="hover-caret-board"]')
     if(boardHover || wasBoardHover) this.editor.features.board.refresh()
     if(!this.isEnabled || !this.editor.allows("select", target)
-      || !(target instanceof HTMLElement || target instanceof SVGSVGElement) || !getDocumentRoot().contains(target) || isDocumentRoot(target) || slideLayoutRole(target)) {
+      || !(target instanceof HTMLElement || target instanceof SVGSVGElement) || !getDocumentRoot().contains(target)
+      || isDocumentRoot(target) || this.#omitHoverOutline(target)) {
       this.#clearHoverGeometry()
       return
     }
-    if(boardLayoutRole(target)) {
+    if(this.editor.features.board.structuralPart(target) || boardLayoutRole(target)) {
       this.#clearHoverGeometry()
       setPart(this.#ensureHoverCaret(), "hover-caret-board", true)
       return
@@ -2752,7 +2793,7 @@ export class SelectionFeature extends EditorFeature {
   /** Float boxes shared by hover, selection outlines, and their controls.
    * Optional geometry expresses viewport exclusions in the overlay's axes. */
   floatExclusions(target: Element, rect = target.getBoundingClientRect(), geometry?: Pick<CSSStyleDeclaration, "left" | "top" | "width" | "height" | "transform">) {
-    if(this.editor.features.canvas.active || this.editor.features.slides.active || ["left", "right"].includes(getComputedStyle(target).float)) return []
+    if(this.editor.positioning.active || ["left", "right"].includes(getComputedStyle(target).float)) return []
     const floats = this.#currentFloatCandidates().filter(element => element.isConnected && element !== target && !element.contains(target) && !target.contains(element)
       && ["left", "right"].includes(getComputedStyle(element).float)).flatMap(element => {
       const box = element.getBoundingClientRect(), style = getComputedStyle(element)
@@ -3299,6 +3340,7 @@ export class SelectionFeature extends EditorFeature {
     if(!selection?.anchorNode || !selection.focusNode) return "none"
     if(this.editor.features.table.hasCellSelection) return "cell"
     if(this.editor.features.list.isVirtualSelection) return "virtual"
+    if(selection.isCollapsed && selection.anchorNode === this.editor.positioning.root) return "empty"
     if($.exactSelectedElement) return "element"
     if(inlineMathRoot(selection.anchorNode) && inlineMathRoot(selection.anchorNode) === inlineMathRoot(selection.focusNode)) return "text"
     if($.isGapSelection) return "gap"
@@ -3312,13 +3354,13 @@ export class SelectionFeature extends EditorFeature {
   /** A slide/canvas item's controls also frame selections inside its content.
    * Resolve both endpoints against the live DOM without changing their kind. */
   #layoutSelectionItem(anchor: Node | null, focus: Node | null) {
-    const canvas = this.editor.features.canvas.active, slides = this.editor.features.slides.active
+    const canvas = this.editor.features.canvas.active, slides = this.editor.positioning.surfaceAt(anchor)
     if(!canvas && !slides) return null
     const itemFor = (node: Node | null) => {
       let element = isElement(node) ? node : node?.parentElement
       while(element && element !== document.body) {
         const parent = element.parentElement
-        if(canvas && parent === document.body || slides && parent && slideLayoutRole(parent) === "slide") {
+        if(canvas && parent === document.body || slides && parent === slides) {
           return !slideLayoutRole(element) && !element.matches("style,script,link,meta,template") ? element : null
         }
         element = parent
@@ -3350,18 +3392,16 @@ export class SelectionFeature extends EditorFeature {
       : range ? {range: range.cloneRange(), backwards} : null
     if(this.suppressSelectionScroll) return
     if(selectedElement) {
-      if(this.editor.features.canvas.active) {
-        this.editor.features.canvas.reveal(selectedElement.getBoundingClientRect())
+      if(this.editor.features.canvas.cameraActive) {
+        if(selectedElement !== this.editor.features.canvas.cameraRoot) this.editor.features.canvas.reveal(selectedElement.getBoundingClientRect())
         return
       }
       selectedElement.scrollIntoView({behavior: uiMotionDisabled(selectedElement) ? "instant" : "smooth", block: "nearest", inline: "nearest"})
       return
     }
     if(!selection?.focusNode || !["virtual", "gap", "text", "empty"].includes(kind)) return
-    // Deselecting the last canvas item leaves a fallback caret in BODY.
-    // BODY is outside the camera's transformed slot, so revealing its page
-    // origin would pan the camera again on every deselection.
-    if(this.editor.features.canvas.active && selection.focusNode === document.body) return
+    // Revealing the root fallback caret would pan back on every deselection.
+    if(this.editor.features.canvas.cameraActive && (selection.focusNode === document.body || selection.focusNode === this.editor.features.canvas.cameraRoot)) return
 
     const rect = caretRect(selection.focusNode, selection.focusOffset)
     const margin = 1.25 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
@@ -3446,7 +3486,7 @@ export class SelectionFeature extends EditorFeature {
 
     const left = nearestDelta(predicted.left, predicted.right, 0, window.innerWidth)
     const top = nearestDelta(predicted.top, predicted.bottom, 0, window.innerHeight)
-    if(this.editor.features.canvas.active) this.editor.features.canvas.reveal(predicted)
+    if(this.editor.features.canvas.cameraActive) this.editor.features.canvas.reveal(predicted)
     else if(left || top) window.scrollBy({left, top, behavior})
   }
 
@@ -3576,7 +3616,7 @@ export class SelectionFeature extends EditorFeature {
       this.#releaseCaptureSelection()
       this.#clearSelections()
       this.editor.features.list.clearSelectionPresentation()
-      this.editor.features.canvas.syncSelection(null)
+      this.editor.positioning.syncSelection(null)
       this.editor.features.transformation.syncGroupSelection(elements)
       this.editor.features.board.refresh()
       this.editor.features.manipulation.refreshNodeDragTarget(null)
@@ -3644,12 +3684,12 @@ export class SelectionFeature extends EditorFeature {
       const root = getDocumentRoot()
       const isInRoot = (node: Node | null) => node === root || Boolean(node && root.contains(node))
       if(!sel?.rangeCount || sel.isCollapsed && (!isInRoot(sel.anchorNode) || !isInRoot(sel.focusNode))) {
-        if(!this.editor.features.slides.active && !this.editor.features.board.isEmpty) $.selectDocumentStart()
+        if(!this.editor.positioning.bounded && !this.editor.features.board.isEmpty) $.selectDocumentStart()
         sel = document.getSelection()
       }
       if(!inDragSelection || $.isEmpty) this.#normalizeNativeSelection()
       if(!$.exactSelectedElement) {
-        this.editor.features.slides.constrainSelection()
+        this.editor.positioning.constrainSelection()
         this.editor.features.board.constrainSelection()
       }
       sel = document.getSelection()
@@ -3698,12 +3738,12 @@ export class SelectionFeature extends EditorFeature {
     }
     const selectionOwner = selectedElement ?? (kind === "cell" ? this.editor.features.table.selectedTable : null)
     const layoutItem = this.#layoutSelectionItem(selectionOwner ?? sel?.anchorNode ?? null, selectionOwner ?? sel?.focusNode ?? null)
-    // Canvas may remove a previously focused empty paragraph before the
+    // Leaving an empty text item can remove a sibling before the
     // selected SVG. Preserve the explicit SVG node selection if that removal
     // leaves the native Range on the following sibling in this browser.
     const selectedCapturedSvg = capturedElement?.namespaceURI === SVG_NAMESPACE && capturedElement.localName === "svg"
       && $.selectedElement === figureSelectionTarget(capturedElement)
-    if(!inDragSelection) this.editor.features.canvas.syncSelection(layoutItem ?? selectedElement)
+    if(!inDragSelection) this.editor.positioning.syncSelection(layoutItem ?? selectedElement)
     if(selectedCapturedSvg && capturedElement.isConnected && $.selectedElement !== figureSelectionTarget(capturedElement)) {
       $.selectElement(figureSelectionTarget(capturedElement), false)
     }
@@ -3711,7 +3751,7 @@ export class SelectionFeature extends EditorFeature {
     // Node presentation measures the frame after installing its caret and
     // markers. Text and cell selections still update their layout item here.
     this.editor.features.transformation.syncSelection(
-      transformTarget && !boardLayoutRole(transformTarget) && !slideLayoutRole(transformTarget) ? transformTarget : null,
+      transformTarget && !this.editor.features.board.structuralPart(transformTarget) && !boardLayoutRole(transformTarget) && !slideLayoutRole(transformTarget) ? transformTarget : null,
       Boolean(layoutItem && layoutItem !== selectedElement), !selectedElement,
     )
     this.editor.features.board.refresh()
@@ -3882,7 +3922,7 @@ export class SelectionFeature extends EditorFeature {
   /** Read the final selection after native defaults and other feature handlers.
    * Local input can move the caret visually without changing its live Range. */
   #scheduleSelectionReveal(event: Event) {
-    if(this.editor.features.canvas.active && (event instanceof KeyboardEvent ? event.key === "Backspace"
+    if(this.editor.features.canvas.cameraActive && (event instanceof KeyboardEvent ? event.key === "Backspace"
       : event instanceof InputEvent && event.inputType.startsWith("delete") && event.inputType.endsWith("Backward"))) {
       if(this.#revealSelectionFrame !== null) cancelAnimationFrame(this.#revealSelectionFrame)
       this.#revealSelectionFrame = null
@@ -3927,10 +3967,17 @@ export class SelectionFeature extends EditorFeature {
         const owner = $.selectedElement ?? $.anchor
         const flow = editingFlowRoot(owner)
         const isolated = this.#isolatingSelectionRoot($.anchor)
+        const slot = editableSlotAt(this.editor.schema, owner, owner === $.anchor ? $.anchorOffset : undefined)
+        if(slot && (!isolated || isolated.contains(slot.host))) {
+          const {range} = editableSlotRun(slot)
+          $.selectRange(range.startContainer, range.startOffset, range.endContainer, range.endOffset)
+          this.processSelection()
+          return
+        }
         const {board, canvas} = this.editor.features
         const root = isolated && (popupElementRole(flow) !== "content" || flow.contains(isolated)) ? isolated
           : popupElementRole(flow) === "content" ? flow
-          : board.active ? board.editingScope(owner) : canvas.editingRoot ?? getDocumentRoot()
+          : board.active ? board.editingScope(owner) : this.editor.positioning.root ?? getDocumentRoot()
         if(!root) return
         $.selectRange(root, 0, root, root.childNodes.length)
         this.processSelection()

@@ -5,7 +5,6 @@ import {createSharedDOMTransport} from "./domdoc-transport"
 import {SharedDOMHistory} from "./domdoc-history"
 import {$, cloneWithoutEditorMarkers, createInertScript, isComment, isDocument, isEditorOwnedAttribute, isElement, isText} from "./utility"
 import {printingClass} from "./print-class.js"
-import {documentLayoutMode} from "./document-layout"
 import {affectsAuthoredElementIds, ensureAuthoredElementIds} from "./authored-identities"
 import {updateDocumentPermalinks} from "./document-permalinks"
 import {SVG_NAMESPACE} from "./graphic"
@@ -93,6 +92,8 @@ export type DOMChangePreview = {
 export type SharedDOMDocOptions = {
   /** Derives owned DOM metadata before seeding/sync; must be idempotent. */
   beforeSyncFromDOM?: (local: boolean, records?: readonly MutationRecord[]) => void
+  /** Derived attributes remain in the shared DOM but do not create undo steps on their own. */
+  isDerivedAttribute?: (element: Element, name: string) => boolean
   /** Whether a pristine generated child can be removed from a nested container. */
   canRemoveMinimumContentRepair?: (element: Element, repairs: readonly Element[]) => boolean
   documentPermalinks?: boolean
@@ -277,8 +278,10 @@ export class SharedDOMDoc {
       this.#writeYToDOM()
     }
 
+    const {isDerivedAttribute} = options
     this.#history = new SharedDOMHistory(this.doc, this.#domOrigin, this.widgetData, {
       scopes: () => this.#documentScopes(),
+      captureTransaction: transaction => !isDerivedAttribute || !this.#localAttributesOnly(transaction, isDerivedAttribute),
       sync: origin => this.syncFromDOM(origin),
       commitPendingChanges: () => this.#commitPendingDOMChanges(),
       transact: (change, origin) => this.#transactDOMChange(change, origin),
@@ -711,7 +714,7 @@ export class SharedDOMDoc {
     const ranges: NonNullable<RelativeSelection["ranges"]> = []
     const selectedRanges = this.#document === document && selection === document.getSelection() ? $.ranges
       : Array.from({length: selection.rangeCount}, (_, i) => selection.getRangeAt(i))
-    if(selectedRanges.length > 1 && documentLayoutMode(this.root) !== "document") {
+    if(selectedRanges.length > 1 && $.allowsLayoutRanges(selectedRanges, this.root)) {
       for(const range of selectedRanges) {
         const start = this.relativePositionFromDOMPoint(range.startContainer, range.startOffset)
         const end = this.relativePositionFromDOMPoint(range.endContainer, range.endOffset)
@@ -782,7 +785,7 @@ export class SharedDOMDoc {
     const selectionAPI = this.#document.getSelection()
     if(!domSelection || !selectionAPI) return
     try {
-      if(selection?.ranges && documentLayoutMode(this.root) !== "document") {
+      if(selection?.ranges) {
         const ranges: Range[] = []
         for(const relative of selection.ranges) {
           const points = this.#domSelection(relative)
@@ -792,9 +795,11 @@ export class SharedDOMDoc {
           range.setEnd(points.focusNode, points.focusOffset)
           if(!range.collapsed) ranges.push(range)
         }
-        if(this.#document === document) $.selectRanges(ranges)
-        else { selectionAPI.removeAllRanges(); ranges.forEach(range => selectionAPI.addRange(range)) }
-        return
+        if($.allowsLayoutRanges(ranges, this.root)) {
+          if(this.#document === document) $.selectRanges(ranges)
+          else { selectionAPI.removeAllRanges(); ranges.forEach(range => selectionAPI.addRange(range)) }
+          return
+        }
       }
       if(this.#document === document) $.clearLayoutRanges()
       if(selectionAPI.rangeCount === 1 && selectionAPI.anchorNode === domSelection.anchorNode
@@ -815,23 +820,33 @@ export class SharedDOMDoc {
 
   /** Checks whether a local transaction only changed inline styles owned by a gesture. */
   isLocalStyleOnlySync(transaction: Y.Transaction, owner: Element | ((element: Element) => boolean)) {
+    return this.#localAttributesOnly(transaction, (element, name) =>
+      name === "style" && (typeof owner === "function" ? owner(element) : element === owner))
+  }
+
+  /** Check actual Yjs writes, including repairs in the same mutation batch.
+   * A null key is a child-list change and must never be treated as an attribute. */
+  #localAttributesOnly(transaction: Y.Transaction, matches: (element: Element, name: string) => boolean) {
     if(transaction.origin !== this.#domOrigin) return false
-    let hasOwnedStyle = false
+    let hasAttributes = false
     for(const [shared, keys] of transaction.changed) {
-      if(shared instanceof Y.XmlElement && keys.size === 1 && keys.has("style")) {
+      if(shared instanceof Y.XmlElement && keys.size && !keys.has(null)) {
         const element = this.#nodes.get(shared)
-        if(!isElement(element) || (typeof owner === "function" ? !owner(element) : element !== owner)) return false
-        hasOwnedStyle = true
+        if(!isElement(element)) return false
+        for(const name of keys) if(name === null || !matches(element, name)) return false
+        hasAttributes = true
         continue
       }
-      // Local DOM transactions also stamp the current author's metadata. It
-      // cannot affect the DOM or selection and is the only non-style change
-      // safe to include in an owned style sync.
+      // Local edits also stamp the current author's metadata.
       if(Object.is(shared, this.#documentAuthors) && keys.size === 1 && keys.has(String(this.awareness.clientID))) continue
       return false
     }
-    return hasOwnedStyle || transaction.changed.size === 0
+    return hasAttributes || transaction.changed.size === 0
   }
+
+  /** Publish the starting layout like the initial document, without recording
+   * an author edit or adding an undo step ahead of the first real change. */
+  syncInitialLayout() { this.syncFromDOM(this.#initialOrigin) }
 
   /** Reconciles the current DOM immediately; MutationObserver normally calls this. */
   syncFromDOM(origin: unknown = this.#domOrigin, mutations?: MutationRecord[], derivePermalinks = true) {

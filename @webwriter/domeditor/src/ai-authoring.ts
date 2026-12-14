@@ -10,7 +10,7 @@ import {markOptions} from "./marks"
 import {elementStylePropertyNameSet} from "./element-styles"
 import {documentThemeOptions} from "./document-theme-options"
 import {formElementTypes} from "./form"
-import {boardClass, canvasClass, layoutPrimitive, layoutPrimitives, slideClass, slideHeight, slidesClass, slideWidth, type DocumentLayoutMode} from "./document-layout"
+import {boardClass, canvasClass, layoutPrimitive, layoutPrimitives, slideHeight, slidesClass, slideWidth, type DocumentLayoutMode} from "./document-layout"
 
 /** How to use each element the ribbon inserts, by tag. */
 export const aiElementBriefs: Record<string, string> = {
@@ -69,11 +69,11 @@ export function aiAuthoringGuide() {
     links: Object.entries(aiLinkBriefs).map(([kind, brief]) => `${kind}: ${brief}`),
     layout: [
       "In Document flow, organize direct content siblings with headings. Generic wrappers (section, div, article, aside, header, footer, main, nav, search and address) are rejected and stripped. This applies to custom grid and flex groupings too. Keep existing full-page content marked role=\"document\" as a direct body child and preserve functional markup such as popovers.",
-      "To author a requested native layout for a blank document or an explicit rewrite, queue replace_document with rewrite: true and layout: \"board\", \"canvas\", or \"slides\". For Board and Canvas, supply the native body children in html. For Slides, supply the positioned items for each page in slides, an array of HTML strings. The editor sets the body class and includes the native layout styles in learner preview and export. Read the current layout from read_current_document before editing an existing document.",
+      "To author a requested layout for a blank document or an explicit rewrite, queue replace_document with rewrite: true and layout: \"board\", \"canvas\", or \"slides\". For Board and Canvas, supply the items in html. For Slides, supply the positioned items for each page in slides, an array of HTML strings. The editor builds the layout using the installed package when available. Read the current layout and HTML from read_current_document before editing an existing document and use its actual content structure.",
       `Canvas (${canvasClass}): place each item directly in body, using left and top in pixels, a sensible width and room for the item to grow. For example, <h1 style="left:40px;top:40px;width:640px">Topic</h1><p style="left:40px;top:120px;width:480px">Explanation</p>. Start near the top-left at positive coordinates. Spread items out to avoid overlap. Columns, grids and a picture beside text are separate items at different left and top values, never a table. Size items in px or leave their height to the content, never in % or screen units (vh, vw). The editor owns the ww-canvas-starting-view rectangle.`,
-      `Slides (${slidesClass}): the editor creates one <div class="ww-slides-viewport"> under body, with one <section class="${slideClass}"> for each string in slides. Each slide is ${slideWidth} × ${slideHeight} px. For example, one slide string can contain <h2 style="left:64px;top:64px;width:1152px">Topic</h2><p style="left:64px;top:150px;width:700px">Explanation</p>. Give every slide item its own left and top in pixels and a sensible width. Columns, grids and a picture beside text are separate items at different left values, never a table. The slide is zoomed to fit the screen, so size items in px or leave their height to the content, never in % or screen units (vh, vw); a picture that fills a slide is an item at left:0px;top:0px;width:${slideWidth}px;height:${slideHeight}px. Leave room for wrapping and for slide navigation. Split dense material across slides. The editor builds navigation.`,
-      `Board (${boardClass}): use <section class="ww-board-column"><h2>Topic</h2><article class="ww-board-card"><p>Explanation</p></article></section>. Repeat the whole section for each column. Every column has exactly one direct h2 followed by cards; paragraphs, widgets and other content go inside cards. Set a new Board's document title with set_document_title. To add a visible Board title or group columns, use a direct-body <section class="ww-board-group"> with its own h2 followed by columns. Use the Board's defaults for spacing and appearance. Move cards by moving the card unchanged.`,
-      `In Document, use ${placementClasses} for eligible media, figures and widgets. For a side-by-side pair of short paragraphs, use <p class="ww-float-left">First</p><p>Second</p>. On narrow screens the theme may stack them. Use the same pattern for a float beside ordinary text; placing both elements in floats can make them share one lane. For side-by-side groups in a new Board, use separate native Board columns. Center an individual block with margin-inline:auto and a width or max-width.`,
+      `Slides: the editor creates one slide per string in slides. Each slide is ${slideWidth} × ${slideHeight} px. For example, one slide string can contain <h2 style="left:64px;top:64px;width:1152px">Topic</h2><p style="left:64px;top:150px;width:700px">Explanation</p>. Give every slide item its own left and top in pixels and a sensible width. Columns, grids and a picture beside text are separate items at different left values, never a table. The slide is zoomed to fit the screen, so size items in px or leave their height to the content, never in % or screen units (vh, vw); a picture that fills a slide is an item at left:0px;top:0px;width:${slideWidth}px;height:${slideHeight}px. Leave room for wrapping and for slide navigation. Split dense material across slides. The layout supplies navigation.`,
+      `Board (${boardClass}): use <section class="ww-board-column"><h2>Topic</h2><article class="ww-board-card"><p>Explanation</p></article></section>. Repeat the whole section for each column. Every column has exactly one direct h2 followed by cards; paragraphs, widgets and other content go inside cards. Set a new Board's document title with set_document_title. To add a visible Board title or group columns, use a top-level <section class="ww-board-group"> with its own h2 followed by columns. Use the Board's defaults for spacing and appearance. Move cards by moving the card unchanged.`,
+      `In Document, use ${placementClasses} for eligible media, figures and widgets. For a side-by-side pair of short paragraphs, use <p class="ww-float-left">First</p><p>Second</p>. On narrow screens the theme may stack them. Use the same pattern for a float beside ordinary text; placing both elements in floats can make them share one lane. For side-by-side groups in a new Board, use separate Board columns. Center an individual block with margin-inline:auto and a width or max-width.`,
     ],
     accessibility: "Describe every image in alt (alt=\"\" only for decoration). Headings form the outline: one h1, no skipped levels, never for emphasis or for text that is not a section title. Tables have header cells (th) and a caption. Link text says where the link leads. Text keeps a contrast of at least 4.5:1 to its background. Give widgets the titles or labels their packages offer.",
     styles: [
@@ -110,7 +110,8 @@ export function generatedLayoutProblem(fragment: DocumentFragment, mode: Documen
  * the fragment needs coordinates when it goes inside an item. Items that
  * `kept` recognizes as unchanged keep the coordinates they have.
  */
-export function freeLayoutProblem(fragment: DocumentFragment | Element, mode: DocumentLayoutMode, parent?: Element | null, kept?: (item: Element) => boolean) {
+export function freeLayoutProblem(fragment: DocumentFragment | Element, mode: DocumentLayoutMode, parent?: Element | null,
+  kept?: (item: Element) => boolean, directSurface = false) {
   if(mode !== "slides" && mode !== "canvas") return
   const screenSized = [...fragment.querySelectorAll("[style]")].find(element => {
     if(!screenLength.test(element.getAttribute("style") ?? "")) return false
@@ -124,7 +125,7 @@ export function freeLayoutProblem(fragment: DocumentFragment | Element, mode: Do
   }
   const slidesIn = (nodes: Element[]) => nodes.filter(node => layoutPrimitive(node) === "slide")
   const top = Array.from(fragment.children)
-  const containers: ParentNode[] = mode === "canvas"
+  const containers: ParentNode[] = directSurface ? [fragment] : mode === "canvas"
     ? (!parent || parent === parent.ownerDocument.body ? [fragment] : [])
     : [...top.filter(node => layoutPrimitive(node) === "viewport").flatMap(viewport => slidesIn(Array.from(viewport.children))), ...slidesIn(top),
       ...parent && layoutPrimitive(parent) === "slide" ? [fragment] : []]

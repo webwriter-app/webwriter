@@ -9,6 +9,8 @@ import {boardStyles, documentLayoutMode, type DocumentLayoutMode} from "../docum
 import {selectionChangeEvent, type SelectionChangeDetail} from "../editor-bridge"
 import {getElementPresentation} from "../element-names"
 import {hasAnchorTarget} from "../anchor-positioning.test-utils"
+import type {StructuralEditing} from "../structural-editing"
+import {allowsLayoutChildren} from "../layout-schema"
 
 let editor: DOMEditor
 const head = document.head.cloneNode(true)
@@ -46,6 +48,209 @@ beforeEach(() => { vi.spyOn(DataTransfer.prototype, "setDragImage").mockImplemen
 afterEach(() => {
   editor.destroy(); document.head.replaceChildren(...Array.from(head.childNodes, node => node.cloneNode(true)))
   document.body.replaceChildren(); document.body.removeAttribute("class"); vi.restoreAllMocks()
+})
+
+describe("Package structural editing", () => {
+  function structure() {
+    editor.schema.extendWidgets([{tagName: "example-structure", editingConfig: {content: "flow*", structuralEditing: true}}])
+    document.body.innerHTML = '<p>Before</p><example-structure><div><h2>Topic</h2></div></example-structure><p>After</p>'
+    const host = document.querySelector<HTMLElement>("example-structure")!
+    host.attachShadow({mode: "open"}).innerHTML = "<slot></slot>"
+    const scope = (node: Node | null) => {
+      const element = node instanceof Element ? node : node?.parentElement
+      const part = element?.closest("div")
+      return part?.parentElement === host ? part : null
+    }
+    const add = vi.fn(() => {
+      const item = document.createElement("div")
+      const p = document.createElement("p")
+      p.textContent = "Added"
+      item.append(p); host.append(item)
+      return {element: p}
+    })
+    const runtime: StructuralEditing = {
+      label: "Structure",
+      part: node => {
+        const element = scope(node)
+        return element && node === element ? {element, label: "Item", resize: "inline", selectOnBackground: true} : null
+      },
+      scope,
+      presentation: element => scope(element) === element ? {name: "Package item", icon: "Rectangle"} : null,
+      allowsChildren: (parent, nodes) => parent === host ? nodes.every(node => node instanceof Element && node.matches("div")) : null,
+      actions: context => [{
+        id: "add", label: "Add item", target: host, permission: "insert", placement: "after", run: add,
+      }, ...(scope(context.target) ? [{
+        id: "replace", label: "Replace item", target: scope(context.target)!, permission: "edit" as const, placement: "toolbar" as const,
+        run() { const target = scope(context.target)!; target.textContent = "Changed"; return {element: target} },
+      }] : [])],
+      inputAction: event => event instanceof KeyboardEvent && event.key === "Enter" ? "add" : null,
+    }
+    Object.assign(host, {structuralEditing: runtime})
+    return {host, add}
+  }
+
+  it("uses package-supplied controls, permissions and undo without board tags or classes", async () => {
+    const {host, add} = structure()
+    const states = new Set<string>()
+    Object.defineProperty(host, "selectionStates", {value: states})
+    $.move(document.body.firstElementChild!)
+    await settle()
+    editor.doc.syncFromDOM()
+    host.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}))
+    board().refresh()
+    const control = editor.appendix.querySelector<HTMLButtonElement>('[aria-label="Add item"]')!
+    expect(control).not.toBeNull()
+    expect(hasPresentationState(host, "structural-controls")).toBe(true)
+    expect(states.has("ww-structural-controls")).toBe(true)
+    const allows = editor.allows.bind(editor)
+    const guard = vi.spyOn(editor, "allows").mockImplementation((permission, target) => permission === "insert" && target === host ? false : allows(permission, target))
+    control.click()
+    expect(add).not.toHaveBeenCalled()
+    guard.mockRestore()
+    control.click()
+    expect(host.children).toHaveLength(2)
+    expect(host.textContent).toBe("TopicAdded")
+    expect(board().editingScope($.anchor)).toBe(host.lastElementChild)
+    editor.doc.undo()
+    expect(host.textContent).toBe("Topic")
+    expect(editor.toHTML(true)).not.toContain("structural-controls")
+    board().disable()
+    expect(states.has("ww-structural-controls")).toBe(false)
+  })
+
+  it("uses the current scope for keyboard actions, selection and Widget drawer actions", () => {
+    const {host, add} = structure()
+    const item = host.firstElementChild!
+    $.move(item.firstChild!)
+    editor.features.selection.processSelection()
+    expect(board().active).toBe(true)
+    expect(board().transformOverlay(item as HTMLElement)).not.toBeNull()
+    expect(editor.features.transformation.target).toBeNull()
+    expect(board().structuralPart(item)?.label).toBe("Item")
+    expect(getElementPresentation(item)).toMatchObject({name: "Package item", icon: "Rectangle", literalName: true})
+    expect(allowsLayoutChildren(host, [item])).toBe(true)
+    expect(allowsLayoutChildren(host, [document.createElement("p")])).toBe(false)
+    const action = board().structuralToolboxActions(host)[0]!
+    expect(action.name).toBe("structural-action:replace")
+    expect(board().runStructuralToolboxAction(host, action.name)).toBe(true)
+    expect(item.textContent).toBe("Changed")
+    const key = new KeyboardEvent("keydown", {key: "Enter", cancelable: true, bubbles: true})
+    host.dispatchEvent(key)
+    expect(key.defaultPrevented).toBe(true)
+    expect(add).toHaveBeenCalledOnce()
+  })
+})
+
+describe("Board layout widgets", () => {
+  const change = (enabled: boolean) => editor.features.template.actions.setWidgetLayout({
+    type: "setWidgetLayout", expectedHost: enabled ? null : "example-board",
+    target: enabled ? {host: "example-board", html: '<example-board class="ww-board"></example-board>'} : null,
+  })
+
+  beforeEach(() => {
+    editor.schema.extendWidgets([{tagName: "example-board", editingConfig: {content: "section*"}}])
+    expect(change(true)).toBe(true)
+    board().refresh()
+  })
+
+  it("switches an empty board without injecting a native layout into the body", () => {
+    expect(board().active).toBe(true)
+    expect(editor.getDocumentLayoutState()).toMatchObject({widgetHost: "example-board", boardWidget: true, canStartWidgetLayout: true})
+    expect(document.body.classList.contains("ww-board")).toBe(false)
+    expect(editor.features.slides.active).toBe(false)
+    expect(change(false)).toBe(true)
+    board().refresh()
+    expect(board().active).toBe(false)
+    expect(document.querySelector("example-board")).toBeNull()
+    expect(board().addColumn()).toBe(false)
+  })
+
+  it("capture-selects an embedded board from its background", () => {
+    document.body.innerHTML = '<p>Before</p><example-board class="ww-board"><section class="ww-board-column"><h2>Topic</h2></section></example-board>'
+    const host = document.querySelector("example-board")!
+    host.attachShadow({mode: "open"}).innerHTML = "<slot></slot>"
+    $.move(document.body.firstChild!, 0)
+    for(const type of ["pointerdown", "pointerup", "click"]) {
+      host.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 6, button: 0}))
+    }
+    expect(editor.features.selection.captureSelectedWidget).toBe(host)
+    expect(hasPresentationState(host, "element-capture-selected")).toBe(true)
+  })
+
+  it("targets the hovered board independently of the document caret and other boards", async () => {
+    const block = '<example-board class="ww-board"><section class="ww-board-column"><h2>Topic</h2></section></example-board>'
+    document.body.innerHTML = "<p>Before</p>" + block + block + "<p>After</p>"
+    const [before, first, second, after] = Array.from(document.body.children)
+    $.move(before.firstChild!, 1)
+    board().refresh()
+    expect(board().active).toBe(false)
+    second.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}))
+    board().refresh()
+    const add = editor.appendix.querySelector<HTMLButtonElement>('[part~="board-add-card"]')!
+    expect(add.hidden).toBe(false)
+    expect(add.closest('[part~="board-actions"]')?.hasAttribute("hidden")).toBe(false)
+    add.click()
+    expect(second.querySelector("article")).not.toBeNull()
+    expect(first.querySelector("article")).toBeNull()
+    expect(columns()).toEqual([second.firstElementChild])
+    expect(board().addColumn()).toBe(true)
+    expect(second.children).toHaveLength(2)
+    expect(editor.toHTML()).toContain("body .ww-board:not(")
+    $.move(after.firstChild!, 1)
+    second.dispatchEvent(new PointerEvent("pointerout", {bubbles: true, relatedTarget: after}))
+    await settle()
+    board().refresh()
+    expect(board().active).toBe(false)
+    expect(editor.appendix.querySelector('[part~="board-add-card"]')).toBeNull()
+    expect(board().addColumn()).toBe(false)
+    expect(document.body.children).toHaveLength(4)
+  })
+
+  it("edits and groups columns inside the widget, preserving cards across undo and export", async () => {
+    const host = document.querySelector("example-board")!
+    expect(board().addColumn()).toBe(true)
+    expect(board().addCard()).toBe(true)
+    const card = cards()[0]
+    card.firstElementChild!.textContent = "First"
+    expect(board().addColumn()).toBe(true)
+    const [left, right] = columns()
+    expect(board().setGrouping("new", left)).toBe(true)
+    expect(board().groups()[0].parentElement).toBe(host)
+    expect(board().moveCard(card, "right")).toBe(true)
+    expect(card.parentElement).toBe(right)
+    await settle()
+    editor.doc.undo()
+    expect(columns()[0].textContent).toContain("First")
+    editor.doc.redo()
+    expect(columns()[1].textContent).toContain("First")
+    expect(editor.getDocumentLayoutState().canStartWidgetLayout).toBe(false)
+    const html = editor.toHTML()
+    expect(html).toContain("webwriter-layout-print")
+    expect(html).toMatch(/body > \[role~="document"\]\.ww-board > section\.ww-board-column[^{]*\{[^}]*background: white;/)
+    expect(html).toContain("ww-board-card")
+    expect(html).not.toContain("board-add-column")
+    expect(change(false)).toBe(true)
+    expect(board().active).toBe(false)
+    expect(host.textContent).toContain("First")
+    expect(change(true)).toBe(true)
+    expect(columns()).toHaveLength(2)
+  })
+
+  it("stops editing after a concurrent root change and leaves opaque widgets alone", () => {
+    const host = document.querySelector("example-board")!
+    board().addColumn()
+    const column = columns()[0]
+    host.classList.add("custom")
+    expect(editor.getDocumentLayoutState().canStartWidgetLayout).toBe(false)
+    host.classList.remove("ww-board")
+    expect(board().active).toBe(false)
+    expect(board().addCard(column)).toBe(false)
+    host.classList.add("ww-board")
+    document.body.append("More content")
+    expect(board().active).toBe(false)
+    expect(board().addColumn()).toBe(false)
+    expect(host.children).toHaveLength(1)
+  })
 })
 
 describe("Board layout", () => {

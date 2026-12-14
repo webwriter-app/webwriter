@@ -9,6 +9,7 @@ import {defaultDocumentTheme} from "../document-themes"
 import editorStyleString from "../editor.css?raw"
 import {selectionChangeEvent} from "../editor-bridge"
 import {$} from "../utility"
+import type {LayoutViewport, LayoutViewportContext} from "../layout-viewport"
 
 let editor: DOMEditor
 const initialHead = document.head.cloneNode(true) as HTMLHeadElement
@@ -49,6 +50,50 @@ afterEach(() => {
 })
 
 describe("canvas document layout", () => {
+  it("uses a widget's viewport through the public controller and disposes it when the layout stops filling the page", async () => {
+    editor.schema.extendWidgets([{tagName: "drawing-viewport", editingConfig: {content: "flow*", layout: {viewport: "infinite"}}}])
+    const widget = document.createElement("drawing-viewport")
+    const control = document.createElement("button")
+    control.textContent = "Package viewport"
+    widget.setAttribute("role", "document")
+    const clientPoint = vi.fn(() => ({x: 41, y: 29}))
+    const navigate = vi.fn(), wheel = vi.fn(() => true), setHand = vi.fn()
+    const destroy = vi.fn(() => control.remove())
+    const controller = {
+      surface: widget, active: true, zoom: 2, clientPoint, navigate, wheel, setHand, destroy,
+      refresh: vi.fn(), reveal: vi.fn(), panAtEdge: () => false,
+      startPan: vi.fn(), movePan: vi.fn(), endPan: vi.fn(), stopPan: vi.fn(),
+      startPinch: () => false, movePinch: vi.fn(), endPinch: vi.fn(),
+      stopWheelPan: vi.fn(), continuesWheelPan: () => false,
+    } satisfies LayoutViewport
+    const mountLayoutViewport = vi.fn((context: LayoutViewportContext) => {
+      expect(context.cameraSlot).toBe(editor.appendix.querySelector("slot:not([name])"))
+      expect(context.edit!.allows("insert", widget)).toBe(true)
+      context.addControl(control)
+      return controller
+    })
+    Object.assign(widget, {editingSurface: widget, mountLayoutViewport})
+    document.body.replaceChildren(widget)
+    editor.features.canvas.refresh()
+    expect(mountLayoutViewport).toHaveBeenCalledOnce()
+    expect(editor.features.canvas.zoom).toBe(2)
+    expect(editor.features.canvas.clientPoint(25, 30)).toEqual({x: 41, y: 29})
+    expect(editor.appendix.contains(control)).toBe(true)
+    expect(clientPoint).toHaveBeenCalledWith(25, 30)
+    expect(editor.features.canvas.handleWheel(new WheelEvent("wheel"), true)).toBe(true)
+    expect(wheel).toHaveBeenCalledOnce()
+    editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "zoom-in"})
+    expect(navigate).toHaveBeenCalledWith("zoom-in")
+    widget.removeAttribute("role")
+    await settle()
+    expect(editor.features.canvas.cameraActive).toBe(false)
+    expect(editor.features.canvas.zoom).toBe(1)
+    expect(destroy).toHaveBeenCalledOnce()
+    expect(editor.appendix.contains(control)).toBe(false)
+    expect(hasPresentationState(document.documentElement, "canvas-active")).toBe(false)
+    expect(editor.toHTML(true)).not.toContain("Package viewport")
+  })
+
   it.each(["canvas", "slides"] as const)("preserves authored popover positioning through %s conversion", mode => {
     document.body.innerHTML = '<p><button popovertarget="details">Open</button></p><div id="details" popover style="position:fixed;inset:auto">Popup</div>'
     const popup = document.getElementById("details")!
@@ -1240,7 +1285,7 @@ describe("canvas document layout", () => {
     expect(logical.style.inlineSize).toBe("210px")
     $.move(intrinsic.firstChild!, 2)
     const continuation = document.createElement("p")
-    editor.features.canvas.preservePlacement(() => intrinsic.after(continuation))
+    editor.positioning.preservePlacement(() => intrinsic.after(continuation))
     expect(continuation.style.position).toBe("absolute")
     expect(continuation.style.width).toBe("")
     expect(continuation.style.height).toBe("")
@@ -1255,7 +1300,7 @@ describe("canvas document layout", () => {
     const independent = document.createElement("p")
     independent.style.cssText = "position:absolute;left:-500px;top:20px"
     const initial = independent.getAttribute("style")
-    editor.features.canvas.preservePlacement(() => {
+    editor.positioning.preservePlacement(() => {
       first.after(document.createElement("p"))
       document.body.append(independent)
     })

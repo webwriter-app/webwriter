@@ -116,6 +116,9 @@ const connectHost = (editor: DOMEditor, origin: string, nonce: string, settings:
       documentSync.flush()
       if(data.requestId) post({type: "editor-frame-response", requestId: data.requestId})
     }
+    else if(data.command === "layout-snapshot") {
+      post({type: "editor-frame-response", requestId: data.requestId, html: editor.features.template.layoutSnapshot()})
+    }
     else if(data.command === "snapshot") {
       documentSync.flush()
       post({type: "editor-frame-response", requestId: data.requestId, html: snapshot(), textNodeRuns: captureSnapshotTextNodeRuns(document.body)})

@@ -241,6 +241,34 @@ const compareNumbers = (left: number[], right: number[]) => {
 /** Whether a provider-listed model is intended for conversational document editing. */
 export const isAIChatModel = (model: string) => !specialisedModel.test(model.toLowerCase())
 
+const modelDisplayWords = new Map([
+  ["chatgpt", "ChatGPT"],
+  ["deepseek", "DeepSeek"],
+  ["gpt", "GPT"],
+  ["oss", "OSS"],
+])
+
+const formatModelWords = (text: string) =>
+  (text.match(/(?:chat)?gpt-\d[\da-z.]*|\d{4}-\d{2}-\d{2}|[^-_\s]+/gi) ?? []).map(word => {
+    const [prefix, version] = word.toLowerCase().split("-")
+    const brand = modelDisplayWords.get(prefix)
+    if(brand) return version ? `${brand}-${version}` : brand
+    if(/^o\d+$/i.test(word)) return word.toLowerCase()
+    if(/^\d+(?:\.\d+)?b$/i.test(word)) return word.toUpperCase()
+    return word[0].toUpperCase() + word.slice(1)
+  }).join(" ")
+
+/** Format model IDs for display while preserving release and variant details. */
+export function aiModelDisplayName(model: string) {
+  const [name, tag] = model.slice(model.lastIndexOf("/") + 1).split(/:(.*)/s)
+  const label = formatModelWords(name
+    .replace(/^claude-(\d+(?:-\d+)?)-(sonnet|haiku|opus)(?=-|$)/i, "claude-$2-$1")
+    .replace(/^(claude-(?:sonnet|haiku|opus))-(\d{1,2})-(\d{1,2})(?=-|$)/i, "$1-$2.$3")
+    .replace(/^(gemma|llama|phi|qwen)(?=\d)/i, "$1-"))
+  const variant = tag && formatModelWords(tag)
+  return label && variant ? `${label} (${variant})` : label || model
+}
+
 /** Sort compatible models with stable releases first, then by newest version/date. */
 export function sortAIChatModels(models: readonly string[]) {
   return models.filter(isAIChatModel).sort((left, right) => {
@@ -250,6 +278,34 @@ export function sortAIChatModels(models: readonly string[]) {
       || modelDate(right) - modelDate(left)
       || left.localeCompare(right)
   })
+}
+
+/** Keep distinct model variants and local tags separate while folding older releases
+ * and dated snapshots of each variant. Keep the vendor prefix on aggregators. */
+export function splitAIChatModelVersions(models: readonly string[]) {
+  const sorted = sortAIChatModels(models)
+  const latest = new Map<string, {model: string, version: number[], rank: number}>()
+  for(const model of sorted) {
+    const id = model.toLowerCase()
+    const start = id.lastIndexOf("/") + 1
+    const [name, tag] = id.slice(start).split(/:(.*)/s)
+    const release = name.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "")
+      .replace(/-(?:preview|exp)(?:-\d{2}-(?:\d{2}|\d{4}))?$/, "")
+    const variant = release.replace(/-latest$/, "")
+      .replace(/(^|[-_])v?\d+(?:[.-]\d+)*(?=$|[-_])/g, "$1")
+      .replace(/(?<=[a-z])\d+(?:\.\d+)*(?=$|[-_])/g, "")
+      .replace(/[-_](?=[-_]|$)/g, "")
+    const key = id.slice(0, start) + (variant || release) + (tag && tag !== "latest" ? `:${tag}` : "")
+    const version = modelVersion(release)
+    // A latest alias follows releases. For the same release, prefer its stable alias to a snapshot.
+    const rank = /-latest$/.test(name) || tag === "latest" ? 3 : unstableModel.test(name) ? 0 : name === release ? 2 : 1
+    const current = latest.get(key)
+    const order = current ? Number(rank === 3 && !version.length) - Number(current.rank === 3 && !current.version.length)
+      || compareNumbers(version, current.version) || rank - current.rank : 1
+    if(order > 0) latest.set(key, {model, version, rank})
+  }
+  const visible = new Set([...latest.values()].map(({model}) => model))
+  return {current: sorted.filter(model => visible.has(model)), older: sorted.filter(model => !visible.has(model))}
 }
 
 /** DeepSeek V4 and later, WebWriter's flagship, under any provider's naming (deepseek-v4-flash, deepseek/deepseek-v4.1-flash). */

@@ -1,3 +1,4 @@
+import {FreePositioning} from "./free-positioning"
 import {localizeControl, t} from "./site-language"
 import {hydrateWidgetGroupings, prepareWidgetGroupingsForSerialization, restoreWidgetGroupingClones} from "./widget-grouping-dom"
 import {SharedDOMDoc, type EditingMutation} from "./domdoc"
@@ -273,6 +274,7 @@ type DynamicActionHandler = (action: EditingAction) => unknown
  * listeners, authored selection, and the BODY shadow appendix are document-
  * global, so a second active instance is rejected until the first is destroyed. */
 export class DOMEditor {
+  readonly positioning = new FreePositioning(this)
 
   doc: SharedDOMDoc
   parser = new DOMParser()
@@ -659,6 +661,7 @@ export class DOMEditor {
         this.features.dialog.ensurePopupContent()
         applyIframeSandboxPolicy(document.body, [this.#bridgeOrigin])
       }
+      const isDerivedAttribute = (element: Element, name: string) => this.schema.get(element)?.derivedAttributes?.includes(name) === true
       if(syncUrl) {
         const sessionId = syncUrl.searchParams.get("session") ?? syncUrl.pathname.split("/").filter(Boolean).at(-1)
         this.doc = new SharedDOMDoc(syncUrl.origin, sessionId, this.ignoreAttrs, this.ignoreClasses, {
@@ -666,6 +669,7 @@ export class DOMEditor {
           documentPermalinks: !options.reader,
           ensureAuthoredIds: !options.reader,
           beforeSyncFromDOM,
+          isDerivedAttribute,
           canRemoveMinimumContentRepair: (element, repairs) => this.features.widget.canRemoveMinimumContentRepair(element, repairs),
           widgetData: {...options.widgetData, documentId: options.widgetData?.documentId ?? initialState?.widgetDataDocumentId},
           supportsWidgetData: widget => this.schema.get(widget)?.sharedData === true,
@@ -677,6 +681,7 @@ export class DOMEditor {
           documentPermalinks: !options.reader,
           ensureAuthoredIds: !options.reader,
           beforeSyncFromDOM,
+          isDerivedAttribute,
           canRemoveMinimumContentRepair: (element, repairs) => this.features.widget.canRemoveMinimumContentRepair(element, repairs),
           widgetData: {...options.widgetData, documentId: options.widgetData?.documentId ?? initialState?.widgetDataDocumentId},
           supportsWidgetData: widget => this.schema.get(widget)?.sharedData === true,
@@ -828,7 +833,7 @@ export class DOMEditor {
     this.features.list.ensureDetailsBodyContent()
     this.features.dialog.ensurePopupContent()
     if(documentLayoutMode() === "slides") return this.features.slides.ensureContent()
-    if(documentLayoutMode() === "board") return this.features.board.ensureContent()
+    if(this.features.board.active) return this.features.board.ensureContent()
     if(documentLayoutMode() === "canvas") return null
     // A viewport document supplies its own editing space, even though its
     // authored layout takes it out of ordinary body flow.
@@ -1733,7 +1738,8 @@ export class DOMEditor {
       slides: rootReason ?? exitReason ?? (mode === "slides" ? null : this.features.slides.conversionReason()),
       board: rootReason ?? this.features.board.conversionReason(),
     }
-    return {mode, zoom: mode === "slides" ? Math.round(this.features.slides.zoom * 100) : canvas.zoom, conversions,
+    return {mode, ...this.features.widget.widgetLayoutState(), ...(rootReason && this.features.board.active ? {boardWidget: true} : {}),
+      zoom: mode === "slides" ? Math.round(this.features.slides.zoom * 100) : canvas.zoom, conversions,
       canConvert: Object.entries(conversions).some(([target, reason]) => target !== mode && reason === null)}
   }
 

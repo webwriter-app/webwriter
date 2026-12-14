@@ -1,12 +1,23 @@
 // @vitest-environment node
+import {fileURLToPath} from "node:url"
 import {ImportType, init, parse} from "es-module-lexer"
 import {build} from "vite"
 import {expect, it, vi} from "vitest"
+import {localPackageServiceWorkerPlugin} from "../vite.config.js"
 
 it("builds a standalone service worker at the stable URL with the configured base", async () => {
   const result = await build({
-    base: "/nested/", logLevel: "silent",
-    build: {write: false, reportCompressedSize: false},
+    configFile: false,
+    base: "/nested/",
+    logLevel: "silent",
+    plugins: [localPackageServiceWorkerPlugin()],
+    build: {
+      write: false,
+      reportCompressedSize: false,
+      rollupOptions: {
+        input: fileURLToPath(new URL("../src/editor-frame-lifecycle.ts", import.meta.url)),
+      },
+    },
   })
   if(Array.isArray(result) || !("output" in result)) throw new Error("Expected a single build output")
   const worker = result.output.find(item => item.fileName === "local-package-service-worker.js")

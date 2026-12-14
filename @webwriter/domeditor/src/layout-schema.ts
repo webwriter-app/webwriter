@@ -1,4 +1,6 @@
 import {createLayoutPrimitive, layoutAllowsPrimitive, layoutContainer, layoutContainerOf, layoutPrimitive, type LayoutContainer} from "./document-layout"
+import {allowsStructuralChildren} from "./structural-editing"
+import {getDocumentRoot, isBoardRoot} from "./document-template"
 
 const htmlNamespace = "http://www.w3.org/1999/xhtml"
 const svgNamespace = "http://www.w3.org/2000/svg"
@@ -50,15 +52,19 @@ export function allowsLayoutChildren(parent: Element, children: readonly Node[],
     return !requireChildren || (kind !== "slides" || viewport) && (kind !== "viewport" || slide)
       && (kind !== "group" && kind !== "column" || heading)
   }
-  if(isOpaque(parent)) return true
   // A fragment contributes its children to the destination's own cardinality.
   const nodes = children.flatMap(node => node.nodeType === 11 ? Array.from(node.childNodes) : [node])
+  const structural = allowsStructuralChildren(parent, nodes, complete)
+  if(structural !== null) return structural
+  if(isOpaque(parent) && !isBoardRoot(parent)) return true
   return check(layoutContainerOf(parent), nodes, complete, node => !complete || node.parentNode !== parent)
 }
 
 /** Repair structure introduced outside editor commands by moving authored nodes
  * into the existing layout primitives. Leave ordinary content subtrees alone. */
 export function repairLayout(body: HTMLElement) {
+  const root = getDocumentRoot(body)
+  if(root !== body && isBoardRoot(root)) body = root as HTMLElement
   const mode = layoutContainerOf(body), doc = body.ownerDocument
   if(!mode) return false
   let changed = false

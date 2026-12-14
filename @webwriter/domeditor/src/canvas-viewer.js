@@ -1,6 +1,6 @@
 import {clearPresentationState, hasPresentationState, setPresentationState, trackPresentationStyles} from "./presentation-state.js"
 import {TouchPinch} from "./touch-pinch.js"
-import {documentLayoutMode} from "./document-template"
+import {documentLayoutMode, getDocumentRoot} from "./document-template"
 /** Shared DOM canvas camera for the editor and exported readers. */
 export const canvasFallbackId = "webwriter-canvas-fallback"
 export const canvasGridSize = 20
@@ -48,7 +48,8 @@ export function canvasStartingView(body = document.body) {
 }
 
 export function isCanvasStartingView(element) {
-  return element.matches(startingViewSelector) && element.parentElement === element.ownerDocument.body
+  const body = element.ownerDocument.body
+  return Boolean(body) && element.matches(startingViewSelector) && element.parentElement === getDocumentRoot(body)
 }
 
 export function createCanvasBackground() {
@@ -210,7 +211,7 @@ class CanvasMinimap {
       this.selectFrame.title = t("Select or drag starting view")
     })
     this.selectFrame.addEventListener("click", () => {
-      const frame = canvasStartingView(this.viewer.body)
+      const frame = canvasStartingView(this.viewer.surface)
       if(frame && this.editStartingView?.canSelect(frame)) {
         this.selectedStartingView = frame
         this.updateStartingView()
@@ -229,6 +230,7 @@ class CanvasMinimap {
     this.startControls.setAttribute("role", "group")
     this.startControls.innerHTML = '<button type="button"></button><button type="button" name="starting-view"></button>'
     this.changeFrame = this.startControls.firstElementChild
+    this.changeFrame.setAttribute("part", "canvas-edit-starting-view")
     this.showFrame = this.startControls.lastElementChild
     bind(this.startControls, () => {
       this.startControls.setAttribute("aria-label", t("Starting view"))
@@ -241,7 +243,7 @@ class CanvasMinimap {
     }
     bind(this.changeFrame, this.updateChangeFrameCopy)
     this.changeFrame.addEventListener("click", () => {
-      const frame = canvasStartingView(this.viewer.body)
+      const frame = canvasStartingView(this.viewer.surface)
       if(frame) this.editStartingView?.remove()
       else this.editStartingView?.add()
     })
@@ -254,7 +256,7 @@ class CanvasMinimap {
 
   updateStartingView() {
     if(this.map.hidden) return
-    const frame = canvasStartingView(this.viewer.body)
+    const frame = canvasStartingView(this.viewer.surface)
     const editing = this.editStartingView
     if(this.startingViewDrag && !this.canContinueStartingViewDrag()) this.stopStartingViewDrag()
     const name = frame ? "delete-starting-view" : "add-starting-view"
@@ -283,7 +285,7 @@ class CanvasMinimap {
   }
 
   beginStartingViewDrag(event) {
-    const frame = canvasStartingView(this.viewer.body), rect = this.viewer.startingViewBounds(frame)
+    const frame = canvasStartingView(this.viewer.surface), rect = this.viewer.startingViewBounds(frame)
     const handle = event.currentTarget, corner = handle.dataset.corner
     if(event.button !== 0 || !event.isPrimary || this.startingViewDrag || !rect || !this.bounds
       || !this.editStartingView?.canSelect(frame) || (corner
@@ -302,7 +304,7 @@ class CanvasMinimap {
 
   canContinueStartingViewDrag() {
     const {frame, style, corner} = this.startingViewDrag
-    return frame === canvasStartingView(this.viewer.body) && frame.getAttribute("style") === style
+    return frame === canvasStartingView(this.viewer.surface) && frame.getAttribute("style") === style
       && this.editStartingView.canSelect(frame) && (corner ? this.editStartingView.canResize(frame) : this.editStartingView.canMove(frame))
   }
 
@@ -444,7 +446,7 @@ class CanvasMinimap {
       left = Math.min(left, rect.left); top = Math.min(top, rect.top)
       right = Math.max(right, rect.right); bottom = Math.max(bottom, rect.bottom)
     }
-    const frame = canvasStartingView(this.viewer.body)
+    const frame = canvasStartingView(this.viewer.surface)
     const view = this.viewer.startingViewBounds(frame)
     if(view) {
       const x = origin.left + view.x * zoom, y = origin.top + view.y * zoom
@@ -748,6 +750,7 @@ export class CanvasViewer {
   constructor(slot, background, controls, panSurface = null, onChange = () => {}, loadSnapdom = null, isAuthoredMutation = null, t = identity, bind = applyCopy) {
     slot.dispatchEvent(new Event("webwriter-canvas-viewer-dispose"))
     this.body = document.body
+    this.surface = getDocumentRoot(this.body)
     this.slot = slot
     this.background = background
     this.#gridContext = background.getContext("2d")
@@ -780,13 +783,13 @@ export class CanvasViewer {
     window.addEventListener("resize", this.#scheduleGrid)
   }
 
-  get active() { return this.slot.isConnected && document.body === this.body }
+  get active() { return this.slot.isConnected && document.body === this.body && this.surface.isConnected }
   get zoom() { return this.camera.zoom }
 
   items() {
     // Layout repair wraps formulas in paragraphs. A positioned formula can
     // extend beyond the wrapper's box and still needs to fit in the overview.
-    return Array.from(this.body.querySelectorAll(':scope > *, :scope > p:not([is]) > math[display="block"]'))
+    return Array.from(this.surface.querySelectorAll(':scope > *, :scope > p:not([is]) > math[display="block"]'))
       .filter(el => !el.matches("style, script, link, meta, template") && !isCanvasStartingView(el))
   }
 
@@ -956,7 +959,7 @@ export class CanvasViewer {
     this.applyCamera()
   }
 
-  startingViewBounds(frame = canvasStartingView(this.body)) {
+  startingViewBounds(frame = canvasStartingView(this.surface)) {
     if(!frame) return null
     const rect = frame.getBoundingClientRect()
     const width = rect.width / this.zoom, height = rect.height / this.zoom
@@ -991,7 +994,7 @@ export class CanvasViewer {
     let id
     try { id = decodeURIComponent(location.hash.slice(1)) } catch { return }
     const target = document.getElementById(id)
-    if(!target || target === this.body || !this.body.contains(target) || !target.getClientRects().length) return
+    if(!target || target === this.surface || !this.surface.contains(target) || !target.getClientRects().length) return
     const {left, top, width, height} = target.getBoundingClientRect()
     this.centerOn(this.clientPoint(left + width / 2, top + height / 2))
   }
@@ -1163,7 +1166,7 @@ export const canvasControlsStyles = `
 @media print { .◆canvas-controls, [part~=canvas-pan-surface], [part=canvas-minimap-measurements] { display: none; } }
 `
 
-const canvasViewportStyles = `
+export const canvasViewportStyles = `
 /* Older documents may lack this rule in their portable layout stylesheet.
  * Keep the camera bounds measurable without letting them cover content. */
 body.ww-canvas > div.ww-canvas-starting-view:not([is]) { visibility: hidden; pointer-events: none; }
@@ -1174,7 +1177,7 @@ body.ww-canvas > div.ww-canvas-starting-view:not([is]) { visibility: hidden; poi
 @media screen {
 /* Clip overflow on the body too so native fragment navigation cannot scroll
  * the root viewport towards transformed content. */
-html:state(ww-canvas-active):has(> body.ww-canvas) {
+html:state(ww-canvas-active) {
   overflow: clip;
   background: white;
   cursor: default;
@@ -1201,10 +1204,10 @@ html:state(ww-canvas-active) body {
 
 /* Popovers inherit the slot's layout zoom. Modal dialogs keep their viewport
  * size when they leave the canvas for the top layer. */
-:where(body.ww-canvas dialog:modal) {
+:where(html:state(ww-canvas-active) dialog:modal) {
   zoom: calc(1 / var(--ww-canvas-scale, 1));
 }
-:where(body.ww-canvas [popover]:popover-open) {
+:where(html:state(ww-canvas-active) [popover]:popover-open) {
   max-inline-size: calc((100vw - 1rem) / var(--ww-canvas-scale, 1));
 }
 
@@ -1244,7 +1247,12 @@ export const canvasReaderCopy = [
 export function mountCanvasReader(loadSnapdom, translations = {}) {
   const t = source => Object.hasOwn(translations, source) ? translations[source] : source
   const body = document.body
-  if(!body || documentLayoutMode(body) !== "canvas"
+  if(!body) return null
+  const surface = getDocumentRoot(body)
+  const host = document.head.querySelector("script#webwriter-canvas-viewer")?.dataset.webwriterSurface
+  const isCurrent = () => surface === body ? documentLayoutMode(body) === "canvas"
+    : surface.localName === host && surface === getDocumentRoot(body)
+  if(!isCurrent()
     || document.designMode === "on" || hasPresentationState(document.documentElement, "canvas-active")) return null
   const appendix = body.shadowRoot ?? body.attachShadow({mode: "open"})
   let slot = Array.from(appendix.children).find(el => el.matches("slot:not([name])"))
@@ -1292,13 +1300,13 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
     viewer.stopWheelPan()
   }
   const onContent = event => event.composedPath().some(target => target instanceof Element && target !== body && body.contains(target))
-  const onBackground = origin => origin === slot || origin === body || origin === document.documentElement
+  const onBackground = origin => origin === slot || origin === surface || origin === body || origin === document.documentElement
   const ownEvent = event => {
     const origin = event.composedPath()[0]
     if(origin === panSurface || onBackground(origin)) return true
     if(!(origin instanceof Element) || origin.getRootNode() !== document) return false
     // Widgets and interactive controls own their input, including their light DOM.
-    for(let el = origin; el && el !== body; el = el.parentElement) {
+    for(let el = origin; el && el !== surface && el !== body; el = el.parentElement) {
       if(el.localName.includes("-") || el.hasAttribute("is")
         || el.matches("input, textarea, select, button, a, audio, video, [contenteditable]:not([contenteditable=false])")) return false
     }
@@ -1358,7 +1366,7 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
     appendix.adoptedStyleSheets = appendix.adoptedStyleSheets.filter(sheet => sheet !== style)
   }
   const observer = new MutationObserver(() => {
-    if(document.body !== body || documentLayoutMode(body) !== "canvas"
+    if(document.body !== body || !isCurrent()
       || document.designMode === "on") destroy()
   })
   slot.addEventListener("webwriter-canvas-viewer-dispose", destroy)

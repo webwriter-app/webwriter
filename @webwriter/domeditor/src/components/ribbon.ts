@@ -27,7 +27,7 @@ import {
   type AICompletionOptions,
   type AIChangeDecision,
 } from "../ai-client"
-import {AIProviderStore, DEFAULT_AI_EFFORT, aiModelEffort, isAIChatModel, sortAIChatModels, type AIProviderConfig} from "../ai-provider"
+import {AIProviderStore, DEFAULT_AI_EFFORT, aiModelDisplayName, aiModelEffort, isAIChatModel, sortAIChatModels, splitAIChatModelVersions, type AIProviderConfig} from "../ai-provider"
 import {isAIEditTool} from "../ai-tools"
 import {persistAppSettings, type AppSettings} from "../app-settings"
 import type {BackendClient} from "../backend-client"
@@ -47,6 +47,7 @@ import "./ai-settings"
 import "./element-attribute-editor"
 import "./element-style-editor"
 import {emptyElementHTML, insertionMenuItems, ribbonElementTag} from "./insertion-menu"
+import {fixedPopupPosition} from "./popup-position"
 import "./package-search"
 import "./ribbon-button"
 import {type RibbonButton, type RibbonButtonDetails} from "./ribbon-button"
@@ -69,6 +70,7 @@ import {
   type RibbonMenuName,
 } from "./ribbon-menu-config"
 import "./ribbon-tab"
+import {layoutKey, type WidgetLayout} from "./layout-preview"
 import "./settings-panel"
 import {type SettingsPanel, type SettingsTab} from "./settings-panel"
 import {EditingControls} from "./editing-controls"
@@ -189,6 +191,7 @@ export class AppRibbon extends EditingControls {
     interfaceLanguage: {attribute: false},
     documentLanguage: {attribute: false},
     editingSnippetId: {attribute: false},
+    widgetLayouts: {attribute: false},
     installedPackages: {attribute: false},
     recentDocuments: {attribute: false},
     localPackagesLoading: {type: Boolean, attribute: false},
@@ -227,6 +230,7 @@ export class AppRibbon extends EditingControls {
     aiChatOpen: {type: Boolean, attribute: false},
     aiStockPromptsOpen: {state: true},
     aiToolboxTarget: {attribute: false},
+    aiExpandedModelProviders: {state: true},
     aiChats: {attribute: false, state: true},
     activeAIChatId: {type: String, state: true},
     aiModel: {type: String, state: true},
@@ -1318,6 +1322,7 @@ export class AppRibbon extends EditingControls {
   documentLanguage = ""
   editingSnippetId: string | null = null
 
+  widgetLayouts: WidgetLayout[] = []
   installedPackages: WebWriterPackage[] = []
 
   recentDocuments: {id: string, title: string}[] = []
@@ -1431,6 +1436,8 @@ export class AppRibbon extends EditingControls {
   private aiModel = this.aiProviderStore.activeProvider?.defaultModel ?? ""
 
   private aiEffort: AIEffort = DEFAULT_AI_EFFORT
+
+  private aiExpandedModelProviders = new Set<string>()
 
   /** The model default the current effort was last aligned with; an effort
    * picked in the bar that differs from it is the user's own choice. */
@@ -1554,6 +1561,7 @@ export class AppRibbon extends EditingControls {
     if(event.key !== "Escape") return
     if(event.composedPath().some(target => target instanceof HTMLElement
       && target.matches("font-combobox[open], font-size-combobox[open]"))) return
+    if(this.aiToolboxTarget?.querySelector(".ai-model-menu:not([hidden])")) return
     if(this.renderRoot.querySelector(".document-dialog[open]")) return
     if(this.aiChatOpen) {
       event.stopImmediatePropagation()
@@ -1568,6 +1576,10 @@ export class AppRibbon extends EditingControls {
   }
 
   private readonly handleDocumentPointerDown = (event: PointerEvent) => {
+    if(typeof HTMLElement.prototype.showPopover !== "function") {
+      const modelMenu = this.aiToolboxTarget?.querySelector<RibbonMenu>(".ai-model-menu:not([hidden])")
+      if(modelMenu && !event.composedPath().includes(modelMenu.parentElement!)) this.closeAIModelMenu(modelMenu)
+    }
     if(!this.menuOpen) return
 
     const path = event.composedPath()
@@ -2092,25 +2104,153 @@ export class AppRibbon extends EditingControls {
     this.activeAIChatId = id
   }
 
-  private updateAIModelAndEffort(event: Event) {
+  private updateAIModelAndEffort(providerId: string, model: string, effort: AIEffort) {
+    const provider = this.aiProviderStore.provider(providerId)
+    if(this.aiBusy || !provider?.models.includes(model) || !isAIChatModel(model)) return
     try {
-      const [providerId, model, effort] = JSON.parse((event.currentTarget as HTMLSelectElement).value) as unknown[]
-      if(typeof providerId !== "string" || typeof model !== "string"
-        || !this.aiProviders.some(provider => provider.id === providerId && provider.models.includes(model) && isAIChatModel(model))
-        || !aiEfforts.some(option => option.value === effort)) return
-      try { this.aiProviderStore.setActive(providerId) }
-      catch(error) {
-        this.aiError = error instanceof Error ? error.message : String(error)
-        return
-      }
+      this.aiProviderStore.setActive(providerId)
       this.aiModel = model
-      this.aiEffort = effort as AIEffort
-      this.appliedAIEffortDefault = aiModelEffort(this.aiProviderStore.provider(providerId)!, model)
+      this.aiEffort = effort
+      this.appliedAIEffortDefault = aiModelEffort(provider, model)
       this.aiError = ""
     }
-    catch {
-      // Ignore a stale option from a provider that was edited concurrently.
+    catch(error) {
+      this.aiError = error instanceof Error ? error.message : String(error)
     }
+  }
+
+  private closeAIModelMenu(menu: RibbonMenu, restoreFocus = false) {
+    const trigger = menu.previousElementSibling
+    menu.hidden = true
+    menu.closeSubmenus()
+    if(menu.matches(":popover-open")) menu.hidePopover()
+    if(this.aiExpandedModelProviders.size) this.aiExpandedModelProviders = new Set()
+    if(trigger instanceof HTMLButtonElement) {
+      trigger.setAttribute("aria-expanded", "false")
+      if(restoreFocus) trigger.focus()
+    }
+  }
+
+  private openAIModelMenu(trigger: HTMLButtonElement, focusFirst: boolean) {
+    const menu = trigger.nextElementSibling as RibbonMenu | null
+    if(!menu || trigger.disabled) return
+    if(menu.hidden) {
+      menu.hidden = false
+      const showPopover = menu.showPopover as ((options: {source: HTMLElement}) => void) | undefined
+      showPopover?.call(menu, {source: trigger})
+      // Older popover implementations need explicit coordinates for the top-level menu.
+      if(!CSS.supports("position-area", "block-start") || !("source" in (window.ToggleEvent?.prototype ?? {}))) {
+        const {left, top} = fixedPopupPosition(trigger.getBoundingClientRect(), menu.getBoundingClientRect(),
+          {width: window.innerWidth, height: window.innerHeight}, 8, 4, "above")
+        Object.assign(menu.style, {positionArea: "none", inset: `${top}px auto auto ${left}px`})
+      }
+      trigger.setAttribute("aria-expanded", "true")
+    }
+    if(focusFirst) void menu.updateComplete.then(() => {
+      if(!menu.hidden && menu.isConnected) menu.shadowRoot?.querySelector<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)')?.focus()
+    })
+  }
+
+  private readonly handleAIModelMenuKeydown = (event: KeyboardEvent) => {
+    const control = event.currentTarget as HTMLElement
+    const trigger = control.querySelector<HTMLButtonElement>(".ai-model-trigger")!
+    const menu = control.querySelector<RibbonMenu>(".ai-model-menu")
+    if(event.key === "ArrowDown" && event.target === trigger && !trigger.disabled) {
+      event.preventDefault()
+      this.openAIModelMenu(trigger, true)
+    }
+    if(event.key === "Escape" && menu && !menu.hidden) {
+      event.preventDefault()
+      event.stopPropagation()
+      this.closeAIModelMenu(menu, true)
+    }
+    if(event.key === "Tab" && menu && !menu.hidden) this.closeAIModelMenu(menu, true)
+  }
+
+  private renderAIModelPicker() {
+    const activeProvider = this.activeAIProvider
+    const selectedModelLabel = this.aiModel
+      ? `${aiModelDisplayName(this.aiModel)} · ${t(aiEfforts.find(option => option.value === this.aiEffort)?.label ?? this.aiEffort)}`
+      : t("Set up AI…")
+    const choices = new Map<string, {providerId: string, model: string, effort: AIEffort}>()
+    const showOlder = new Map<string, {providerId: string, first: string}>()
+    const choiceAction = (providerId: string, model: string, effort: AIEffort) =>
+      `ai-model:${JSON.stringify([providerId, model, effort])}`
+    const groups: RibbonMenuGroup[] = this.aiProviders.flatMap(provider => {
+      const {current, older} = splitAIChatModelVersions(provider.models)
+      if(!current.length) return []
+      const makeChoice = (model: string, effort: AIEffort, label: string, literalLabel: boolean, selected: boolean) => {
+        const action = choiceAction(provider.id, model, effort)
+        choices.set(action, {providerId: provider.id, model, effort})
+        return {action, label, literalLabel, selected, icon: selected ? "Accept" : ""}
+      }
+      const modelButton = (model: string): RibbonMenuButton => {
+        const selected = activeProvider?.id === provider.id && this.aiModel === model
+        return {
+          ...makeChoice(model, DEFAULT_AI_EFFORT, aiModelDisplayName(model), true, selected),
+          title: model,
+          submenu: aiEfforts.map(({label, value}) => makeChoice(model, value, label, false, selected && this.aiEffort === value)),
+        }
+      }
+      const buttons = current.map(modelButton)
+      if(this.aiExpandedModelProviders.has(provider.id)) buttons.push(...older.map(modelButton))
+      else if(older.length) {
+        const action = `ai-older-models:${provider.id}`
+        showOlder.set(action, {providerId: provider.id, first: choiceAction(provider.id, older[0], DEFAULT_AI_EFFORT)})
+        buttons.push({label: "Show more…", action, icon: ""})
+      }
+      return [{label: provider.name, literalLabel: true, showLabel: true, buttons}]
+    })
+    const disabled = this.aiBusy || !groups.length
+    const available = this.aiChatOpen && !disabled && !this.previewActive && this.historyState.preview === null
+    return html`
+      <div class="ai-model-control"
+        @keydown=${this.handleAIModelMenuKeydown}
+        @focusout=${(event: FocusEvent) => {
+          const control = event.currentTarget as HTMLElement
+          const menu = control.querySelector<RibbonMenu>(".ai-model-menu")
+          if(menu && !menu.hidden && event.relatedTarget instanceof Node && !control.contains(event.relatedTarget)) this.closeAIModelMenu(menu)
+        }}>
+        <button type="button" class="ai-model-trigger"
+          aria-label=${t("AI model and effort")} aria-description=${selectedModelLabel}
+          aria-haspopup="menu" aria-expanded=${available ? "false" : nothing} aria-controls=${available ? "ai-model-menu" : nothing}
+          title=${this.aiModel || selectedModelLabel} ?disabled=${disabled}
+          @click=${(event: MouseEvent) => {
+            const trigger = event.currentTarget as HTMLButtonElement
+            const menu = trigger.nextElementSibling as RibbonMenu | null
+            if(menu && !menu.hidden) this.closeAIModelMenu(menu)
+            else this.openAIModelMenu(trigger, event.detail === 0)
+          }}>
+          <span class="ai-composer-model-label" dir="auto">${selectedModelLabel}</span>
+        </button>
+        ${available ? html`
+          <ribbon-menu id="ai-model-menu" class="ai-model-menu" variant="button" popover="auto" hidden
+            label="AI model and effort" .groups=${groups} .hoverSubmenus=${true}
+            @toggle=${(event: ToggleEvent) => {
+              const menu = event.currentTarget as RibbonMenu
+              if(event.newState === "closed" && !menu.hidden && menu.isConnected) this.closeAIModelMenu(menu)
+            }}
+            @ribbon-button-click=${(event: CustomEvent<{label: string}>) => {
+              event.stopPropagation()
+              const menu = event.currentTarget as RibbonMenu
+              const reveal = showOlder.get(event.detail.label)
+              if(reveal) {
+                this.aiExpandedModelProviders = new Set([...this.aiExpandedModelProviders, reveal.providerId])
+                void this.updateComplete.then(() => menu.updateComplete).then(() => {
+                  if(menu.hidden || !menu.isConnected) return
+                  menu.shadowRoot?.querySelector<HTMLButtonElement>(`button[data-action="${CSS.escape(reveal.first)}"]`)?.focus()
+                })
+                return
+              }
+              const choice = choices.get(event.detail.label)
+              if(!choice) return
+              this.closeAIModelMenu(menu, true)
+              this.updateAIModelAndEffort(choice.providerId, choice.model, choice.effort)
+            }}>
+          </ribbon-menu>
+        ` : nothing}
+      </div>
+    `
   }
 
   private dispatchAIBarAction(action: "attachments" | "settings") {
@@ -2603,8 +2743,14 @@ export class AppRibbon extends EditingControls {
     this.menuOpen = false
   }
 
+  dismissAIModelMenu() {
+    const menu = this.aiToolboxTarget?.querySelector<RibbonMenu>(".ai-model-menu:not([hidden])")
+    if(menu) this.closeAIModelMenu(menu)
+  }
+
   override dismissMenus() {
     super.dismissMenus()
+    this.dismissAIModelMenu()
     this.renderRoot.querySelectorAll("package-search").forEach(search => search.dismissActions())
   }
 
@@ -3185,8 +3331,15 @@ export class AppRibbon extends EditingControls {
 
   private fileButtonsForStorage(buttons: RibbonMenuButton[]) {
     if(this.embedded) return embeddedFileButtons(buttons)
-    return buttons.map(button => this.settings.activeCloudServiceId && typeof button !== "string" && ["Save", "Save as"].includes(button.label)
-      ? {...button, submenu: []} : button)
+    return buttons.map(button => {
+      if(typeof button === "string") return button
+      if(button.label === "New" && this.widgetLayouts.length) return {...button, submenu: [
+        {label: "Document", action: "new:document", icon: "Document"},
+        ...this.widgetLayouts.map(layout => ({label: layout.label, literalLabel: true, action: `new:${layoutKey(layout)}`,
+          iconUrl: layout.member.iconUrl, icon: "Packages"})),
+      ]}
+      return this.settings.activeCloudServiceId && ["Save", "Save as"].includes(button.label) ? {...button, submenu: []} : button
+    })
   }
 
   private renderFileDrawer(drawer: RibbonMenuGroup) {
@@ -3566,6 +3719,7 @@ export class AppRibbon extends EditingControls {
         </nav>
         <main id="settings-content" class="settings-dialog-main">
           <settings-panel
+            .widgetLayouts=${this.widgetLayouts}
             .settings=${this.settings}
             .tab=${this.settingsTab}
             @settings-change=${this.handleSettingsChange}
@@ -4019,7 +4173,7 @@ export class AppRibbon extends EditingControls {
     return [siteLanguageRevision(), this.settings.disableAI, this.commandShortcut("focus-ai-bar"), this.previewActive, this.historyState.preview,
       this.aiChats, this.activeAIChatId, this.aiChatOpen, this.aiBusy, this.aiRequestChatId,
       this.aiProviders, this.activeAIProvider, this.aiModel, this.aiEffort, this.aiProgress, this.aiInstallProgress, this.pendingAIEdit,
-      this.aiStockPromptsOpen]
+      this.aiStockPromptsOpen, this.aiExpandedModelProviders]
   }
 
   private renderAITodos(todos: AITodo[]) {
@@ -4053,15 +4207,6 @@ export class AppRibbon extends EditingControls {
     const hasDraft = Boolean(this.aiPrompt.trim() || this.aiAttachments.length)
     const stopButton = requestBusy && !hasDraft
     const barThinking = !expanded && !this.aiChatOpen && requestBusy && !pending && !hasDraft
-    const activeProvider = this.activeAIProvider
-    const selectedModelValue = activeProvider && this.aiModel
-      ? JSON.stringify([activeProvider.id, this.aiModel, this.aiEffort])
-      : ""
-    const selectedModelLabel = this.aiModel
-      ? `${this.aiModel} · ${t(aiEfforts.find(option => option.value === this.aiEffort)?.label ?? this.aiEffort)}`
-      : t("Set up AI…")
-    const modelGroups = this.aiProviders.map(provider => ({provider, models: sortAIChatModels(provider.models)}))
-      .filter(group => group.models.length)
     const historyPreviewPending = this.historyState.preview !== null
     return html`
         <section
@@ -4249,34 +4394,7 @@ export class AppRibbon extends EditingControls {
                   ?disabled=${Boolean(pending)}
                   @click=${() => { this.aiStockPromptsOpen = !this.aiStockPromptsOpen; void this.updateComplete.then(() => this.scrollAIChatToEnd()) }}
                 ><span class="ai-composer-attachment-icon" aria-hidden="true">${ribbonIcon("Balloon")}</span></button>
-                <div class="ai-composer-selects">
-                  <div
-                    class="ai-composer-model-control"
-                    ?data-disabled=${this.aiBusy || !modelGroups.length}
-                  >
-                    <select
-                      class="ai-composer-select"
-                      aria-label=${t("AI model and effort")}
-                      title=${selectedModelLabel}
-                      data-ribbon-input-persistent
-                      .value=${selectedModelValue}
-                      ?disabled=${this.aiBusy || !modelGroups.length}
-                      @change=${this.updateAIModelAndEffort}
-                    >
-                      ${!modelGroups.length ? html`<option value="">${t("Set up AI…")}</option>` : ""}
-                      ${modelGroups.map(({provider, models}) => html`
-                          <optgroup label=${provider.name}>
-                            ${models.map(model => aiEfforts.map(effort => html`
-                              <option value=${JSON.stringify([provider.id, model, effort.value])}
-                                ?selected=${activeProvider?.id === provider.id && this.aiModel === model && this.aiEffort === effort.value}
-                              >${model} · ${t(effort.label)}</option>
-                            `))}
-                          </optgroup>
-                        `)}
-                    </select>
-                    <span class="ai-composer-model-label" aria-hidden="true">${selectedModelLabel}</span>
-                  </div>
-                </div>
+                ${expanded ? this.renderAIModelPicker() : nothing}
               </div>
               ${pending && !expanded ? this.renderPendingAIEditActions(true) : html`
                 <button

@@ -10,6 +10,7 @@ import {
   customElementsManifestPath,
   defaultPackageExportSource,
   describePackageExport,
+  isPackageLayout,
   localizeSnippet,
   mergeEditingConfig,
   packageCategoryLabel,
@@ -661,6 +662,36 @@ describe("WebWriterPackageRegistry", () => {
 describe("package contents", () => {
   const manifest = (exports: Record<string, string>) => ({name: "@webwriter/demo", version: "1.0.0", exports})
   const urlFor = (path: string) => `https://cdn.test/${path}`
+
+  it("accepts named layout variants and finite sort positions", () => {
+    expect(isPackageLayout({host: "test-pages", variant: "branches", order: 5})).toBe(true)
+    for(const invalid of [{variant: ""}, {variant: " "}, {variant: true}, {order: "1"}, {order: Infinity}]) {
+      expect(isPackageLayout(invalid)).toBe(false)
+    }
+  })
+
+  it("requires compatible viewport and migration declarations", () => {
+    expect(isPackageLayout({viewport: "infinite", viewportRuntime: "widget", legacy: "canvas"})).toBe(true)
+    expect(isPackageLayout({host: "demo-deck", legacy: "slides", legacyPage: "demo-slide"})).toBe(true)
+    for(const invalid of [{viewportRuntime: "widget"}, {viewport: "infinite", viewportRuntime: true},
+      {legacy: "deck"}, {legacy: "slides"}, {legacy: "slides", legacyPage: "section"}, {legacyPage: "demo-page"}]) {
+      expect(isPackageLayout(invalid)).toBe(false)
+    }
+  })
+
+  it("resolves package layout previews only from exported SVG files", () => {
+    const definition = manifest({
+      "./widgets/test-deck.js": "./deck.js", "./snippets/slides.html": "./slides.html",
+      "./layouts/slides.svg": "./assets/slides.svg", "./bad": "./../outside.svg",
+    })
+    for(const preview of ["./layouts/slides.svg", "./widgets/test-deck.js", "./bad", "https://example.org/a.svg"]) {
+      const {members} = packageContents(definition, {
+        "./snippets/slides": {layout: {host: "test-deck", preview}},
+      }, urlFor, undefined, "en")
+      expect(members).toHaveLength(2)
+      expect(members[1].member.layoutPreviewUrl).toBe(preview === "./layouts/slides.svg" ? urlFor("assets/slides.svg") : undefined)
+    }
+  })
 
   it("resolves widget icons by the exact tag and uses the package icon as a fallback", () => {
     const definition = {name: "@webwriter/demo", version: "1.0.0", exports: {

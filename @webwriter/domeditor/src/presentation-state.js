@@ -7,7 +7,7 @@ const nativeSelectionStates = new WeakMap()
 /** Widgets opt in with their own ElementInternals.states. Never attach
  * internals here: they may already belong to a form or accessibility helper. */
 function setNativeSelectionState(element, state, active) {
-  if(state !== "element-selected" && state !== "element-capture-selected") return
+  if(state !== "element-selected" && state !== "element-capture-selected" && state !== "structural-controls") return
   let states = nativeSelectionStates.get(element)
   if(!states && active) {
     try {

@@ -1132,6 +1132,11 @@ export function isSelectionChangeMessage(value: unknown): value is SelectionChan
     && isOptionalFeature(detail.layout, isLayoutSelection)
     && isOptionalFeature(detail.documentLayout, state => isDocumentLayoutMode(state.mode)
       && isBoolean(state.canConvert) && typeof state.zoom === "number" && Number.isFinite(state.zoom) && state.zoom > 0
+      && (state.widgetHost === undefined || typeof state.widgetHost === "string")
+      && (state.widgetVariant === undefined || typeof state.widgetVariant === "string")
+      && (state.boardWidget === undefined || isBoolean(state.boardWidget))
+      && (state.widgetCandidate === undefined || typeof state.widgetCandidate === "string")
+      && (state.canStartWidgetLayout === undefined || isBoolean(state.canStartWidgetLayout))
       && (state.conversions === undefined || isRecord(state.conversions) && Object.entries(state.conversions)
         .every(([mode, reason]) => isDocumentLayoutMode(mode) && (reason === null || typeof reason === "string"))))
 }

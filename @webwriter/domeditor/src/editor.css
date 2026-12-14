@@ -12,13 +12,17 @@ body {
 
   /* The editable slide and its margins are selection surfaces. Slide items
    * still get the browser's contextual cursor, or their own authored one. */
+  :where(body:not(:state(ww-editing-locked)) :state(ww-editing-surface)),
   :where(body.ww-slides:not(:state(ww-editing-locked))) {
     cursor: default;
   }
+  :where(body:not(:state(ww-editing-locked)) :state(ww-editing-surface) > *),
   :where(body.ww-slides:not(:state(ww-editing-locked)) > .ww-slides-viewport > section.ww-slide:not([is]) > *) {
     cursor: auto;
   }
 
+  body:state(ww-box-selecting) :state(ww-editing-surface),
+  body:state(ww-box-selecting) :state(ww-editing-surface) *,
   body.ww-slides:state(ww-box-selecting),
   body.ww-slides:state(ww-box-selecting) > .ww-slides-viewport,
   body.ww-slides:state(ww-box-selecting) > .ww-slides-viewport * {
@@ -61,6 +65,16 @@ html {
 
 html:has(> body:is(.ww-canvas, .ww-slides, .ww-board)) {
   background: transparent;
+}
+
+/* Older documents may have a viewport stylesheet that only sizes the widget. */
+@media screen {
+  html:has(> body:state(ww-template-active)),
+  body:state(ww-template-active) {
+    overflow: clip !important;
+    scrollbar-gutter: auto !important;
+    block-size: 100dvh !important;
+  }
 }
 
 html:state(ww-ai-review-active) {
@@ -163,13 +177,13 @@ body > :last-child:not(:where(:state(ww-gap-after-selected))) {
 }
 
 /* Keep native headings and tables usable when resized on a canvas or slide. */
-:where(body.ww-canvas) > :where(:is(h1, h2, h3, h4, h5, h6):not([is])),
+:where(body.ww-canvas, :state(ww-editing-surface)) > :where(:is(h1, h2, h3, h4, h5, h6):not([is])),
 :where(body.ww-slides) > :where(div.ww-slides-viewport:not([is])) > :where(section.ww-slide:not([is]))
   > :where(:is(h1, h2, h3, h4, h5, h6):not([is])) {
   min-width: 6rem;
 }
 
-:where(body.ww-canvas) > :where(table:not([is])),
+:where(body.ww-canvas, :state(ww-editing-surface)) > :where(table:not([is])),
 :where(body.ww-slides) > :where(div.ww-slides-viewport:not([is])) > :where(section.ww-slide:not([is]))
   > :where(table:not([is])) {
   min-width: 12rem;
@@ -496,11 +510,11 @@ body::part(multi-selection-overlay) {
   outline: 1px solid #0078d7;
 }
 
-body:is(.ww-canvas, .ww-slides)::part(multi-selection-overlay) {
+body:is(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface)))::part(multi-selection-overlay) {
   background-color: transparent;
 }
 
-body:is(.ww-canvas, .ww-slides)::part(box-selection-preview) {
+body:is(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface)))::part(box-selection-preview) {
   background-color: var(--editor-selection-background);
 }
 
@@ -573,9 +587,11 @@ body:state(ww-node-selection-active) math:state(ww-element-capture-selected) * {
   caret-color: auto !important;
 }
 
-/* A cell rectangle is a top-level editor selection. Its marker highlight is
+/* A box drag or cell rectangle owns the visible selection. Its overlay is
  * authoritative, so neither a native text caret nor range highlight should
  * remain visible behind it. */
+body:state(ww-box-selecting),
+body:state(ww-box-selecting) *,
 body:state(ww-table-cell-selection),
 body:state(ww-table-cell-selection) * {
   caret-color: transparent !important;
@@ -713,7 +729,7 @@ body::part(selection-float-outline-capture) {
   stroke-dasharray: none;
 }
 
-body:is(.ww-canvas, .ww-slides)::part(hover-caret-selected-root) {
+body:is(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface)))::part(hover-caret-selected-root) {
   display: none;
 }
 body::part(hover-caret-board) {
@@ -837,11 +853,17 @@ body:state(ww-element-selected)::part(selection-caret-node) {
   background: transparent;
 }
 
-/* The outer editor frame indicates selection of the document root. */
-body:state(ww-template-active):has(> [role~="document"]:state(ww-element-selected):only-child)::part(selection-caret-node) {
+/* Root selection is indicated in the breadcrumb and toolbox. */
+body:state(ww-template-active):has(> [role~="document"]:state(ww-element-selected))::part(selection-caret-node),
+body:state(ww-template-active):has(> [role~="document"]:state(ww-element-selected))::part(selection-caret-capture) {
   outline: none;
   outline-offset: 0;
   background: transparent;
+}
+
+/* An infinite layout's host box moves through the viewport with the camera. */
+html:state(ww-canvas-active) body:has(> [role~="document"]:state(ww-element-selected))::part(selection-caret-capture) {
+  display: none;
 }
 
 body:state(ww-element-selected)::part(hover-caret) { background: transparent; }
@@ -1692,6 +1714,17 @@ body.ww-board:empty::before {
   display: none;
 }
 
+/* Full-page layout tools in the appendix stay in place when idle. Reader
+ * navigation remains usable, including the minimap and its starting view. */
+body:state(ww-template-active):not(:hover, :state(ww-template-selection), :has(> [role~="document"]:is(:focus-within, :state(ww-element-selected)))) {
+  &::part(board-actions):not(:focus-within, :hover),
+  &::part(canvas-edit-starting-view):not(:focus, :hover),
+  &::part(canvas-minimap-starting-view):not(:focus-within, :hover),
+  &::part(empty-surface-hint) {
+    opacity: 0;
+  }
+}
+
 /* Only the empty-document caret uses this anchor, and it appears only for BODY
  * or a [role~="document"] child of BODY, which alone carry this state. With
  * the position of an empty paragraph in an active rule, every insertion into
@@ -1786,6 +1819,8 @@ body::part(empty-document-caret) {
  * Use the appendix caret for document flow and no caret for freeform layouts. */
 body:state(ww-empty-selected),
 body:state(ww-empty-selected) *,
+:state(ww-editing-surface):state(ww-empty-selected),
+:state(ww-editing-surface):state(ww-empty-selected) *,
 body.ww-slides > .ww-slides-viewport > section.ww-slide:state(ww-empty-selected):not([is]),
 body.ww-slides > .ww-slides-viewport > section.ww-slide:state(ww-empty-selected):not([is]) * {
   caret-color: transparent !important;
@@ -1795,7 +1830,7 @@ html:not(:state(ww-canvas-active)) body:state(ww-empty-selected)::part(empty-doc
   display: block;
 }
 
-body:has(> [role~="document"]:state(ww-empty-selected))::part(empty-document-caret) {
+body:has(> [role~="document"]:state(ww-empty-selected):not(:state(ww-editing-surface)))::part(empty-document-caret) {
   display: block;
 }
 
@@ -1947,11 +1982,11 @@ body::part(drop-range-gap)::after {
   animation: none;
 }
 
-body:state(ww-drop-selection-active)::part(selection-caret-text),
-body:state(ww-drop-selection-active)::part(selection-caret-gap),
-body:state(ww-drop-selection-active)::part(selection-caret-node),
-body:state(ww-drop-selection-active)::part(selection-caret-capture),
-body:state(ww-drop-selection-active)::part(empty-document-caret) {
+body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-text),
+body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-gap),
+body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-node),
+body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-capture),
+body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(empty-document-caret) {
   visibility: hidden;
 }
 
@@ -2144,12 +2179,14 @@ body::part(transform-overlay-board-selected) {
   outline: 2px dotted var(--ww-transform-color);
   outline-offset: 2px;
 }
-body.ww-board:has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-node),
-body.ww-board:has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-capture) {
+body:state(ww-structural-part-selected)::part(selection-caret-node),
+body:state(ww-structural-part-selected)::part(selection-caret-capture),
+body:is(.ww-board, :has(.ww-board)):has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-node),
+body:is(.ww-board, :has(.ww-board)):has(:is(.ww-board-group, .ww-board-column, .ww-board-card):state(ww-element-selected))::part(selection-caret-capture) {
   outline-color: transparent;
 }
-body:is(.ww-canvas, .ww-slides):has(:state(ww-transform-target):state(ww-element-selected))::part(selection-caret-node),
-body:is(.ww-canvas, .ww-slides):has(:state(ww-transform-target):state(ww-element-selected))::part(selection-caret-capture) {
+body:is(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface))):has(:state(ww-transform-target):state(ww-element-selected))::part(selection-caret-node),
+body:is(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface))):has(:state(ww-transform-target):state(ww-element-selected))::part(selection-caret-capture) {
   outline-color: transparent;
 }
 body::part(transform-overlay-anchor) {
@@ -2234,10 +2271,10 @@ body::part(transform-overlay-edge-move) { cursor: grab; }
 body::part(transform-overlay-group-context-edge) { cursor: pointer; }
 body::part(transform-overlay-group-context-edge-disabled) { pointer-events: none; }
 /* Cover the capture outline's inner half with the native document drag handles. */
-body:not(.ww-canvas, .ww-slides)::part(transform-overlay-edge-up),
-body:not(.ww-canvas, .ww-slides)::part(transform-overlay-edge-down) { height: 11px; }
-body:not(.ww-canvas, .ww-slides)::part(transform-overlay-edge-left),
-body:not(.ww-canvas, .ww-slides)::part(transform-overlay-edge-right) { width: 11px; }
+body:not(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface)))::part(transform-overlay-edge-up),
+body:not(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface)))::part(transform-overlay-edge-down) { height: 11px; }
+body:not(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface)))::part(transform-overlay-edge-left),
+body:not(.ww-canvas, .ww-slides, :has(:state(ww-editing-surface)))::part(transform-overlay-edge-right) { width: 11px; }
 /* Center 8px handles on the existing 2px selection outline, offset by 2px. */
 body::part(transform-overlay-scale-up-left) {
   top: var(--ww-transform-handle-offset, -7px);
@@ -2999,15 +3036,15 @@ svg image:state(ww-media-empty) {
   pointer-events: all;
 }
 
-/* Board drags retain their authored position until the drop is committed. */
-body.ww-board > section:is(.ww-board-group, .ww-board-column):not([is]),
-body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) {
+/* Structural drags retain the authored position until the drop is committed. */
+:is(body.ww-board, body .ww-board) > section:is(.ww-board-group, .ww-board-column):not([is]),
+:is(body.ww-board, body .ww-board) > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) {
   cursor: pointer;
 }
-body.ww-board > section:is(.ww-board-group, .ww-board-column):not([is]) > *,
-body.ww-board > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) > * {
+:is(body.ww-board, body .ww-board) > section:is(.ww-board-group, .ww-board-column):not([is]) > *,
+:is(body.ww-board, body .ww-board) > section.ww-board-group:not([is]) > section.ww-board-column:not([is]) > * {
   cursor: auto;
 }
-body.ww-board :state(ww-board-dragging) {
+:state(ww-board-dragging) {
   opacity: .45;
 }

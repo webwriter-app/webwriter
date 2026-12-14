@@ -64,8 +64,8 @@ export class LayoutFeature extends EditorFeature {
   canSetFullWidth(target: Element) {
     if(isViewportDocument(target)) return false
     const parent = target.parentElement
-    if(!target.isConnected || this.editor.isEditingLocked || !this.editor.allows("style", target) || this.editor.features.canvas.active || this.editor.features.slides.active
-      || document.body.classList.contains("ww-board") || !(target instanceof HTMLElement || target instanceof SVGSVGElement)
+    if(!target.isConnected || this.editor.isEditingLocked || !this.editor.allows("style", target) || this.editor.positioning.active
+      || this.editor.features.board.active || !(target instanceof HTMLElement || target instanceof SVGSVGElement)
       || !isDocumentFlowChild(target)) return false
     if(Array.from(target.querySelectorAll(authoredFloatSelector)).some(isDocumentFlowChild)) return false
     if(parent !== document.body) {
@@ -187,7 +187,7 @@ export class LayoutFeature extends EditorFeature {
     if(!target.isConnected || !parent || !(target instanceof HTMLElement || target instanceof SVGSVGElement)
       || target.matches("style,script,link,meta,template") || slideLayoutRole(target) === "navigation"
       || !(this.editor.features.canvas.active && parent === document.body
-        || this.editor.features.slides.active && slideLayoutRole(parent) === "slide")) return
+        || this.editor.positioning.isSurface(parent))) return
     const selected: PlacementItem = {element: target, z: Number.parseInt(getComputedStyle(target).zIndex) || 0, order: -1}
     const items: PlacementItem[] = []
     let first: PlacementItem | undefined, last: PlacementItem | undefined
@@ -342,7 +342,7 @@ export class LayoutFeature extends EditorFeature {
     setFloatSticky: ({enabled, topLevel}: {type: "setFloatSticky", enabled: boolean, topLevel?: boolean}) => {
       const manipulation = this.editor.features.manipulation
       const target = this.layoutTarget(Boolean(topLevel))
-      if(!target || isViewportDocument(target) || this.editor.isEditingLocked || this.editor.features.canvas.active || this.editor.features.slides.active
+      if(!target || isViewportDocument(target) || this.editor.isEditingLocked || this.editor.positioning.active
         || typeof enabled !== "boolean") return false
       const style = (target as HTMLElement).style ?? getComputedStyle(target)
       const authoredSide = floatSideFromStyles(getComputedStyle(target).float, style, target.classList)

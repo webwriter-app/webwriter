@@ -17,7 +17,7 @@ const layoutEntries = [
     proposalExample: {type: "replace_document", target: "COPY_FULL_BODY_TARGET_ID", layout: "slides", rewrite: true,
       slides: ["<h2 style=\"left:64px;top:64px;width:1152px\">Introduction</h2>", "<p style=\"left:64px;top:64px;width:700px\">Second slide</p>"],
     },
-    proposalNote: "For a requested whole-document Slides rewrite, pass slides as an array of per-slide item HTML strings and omit html. The editor builds the viewport and slide wrappers."},
+    proposalNote: "For a requested whole-document Slides rewrite, pass slides as an array of per-slide item HTML strings and omit html. The editor creates the deck using the installed package when available."},
   ...Object.entries(layoutPrimitives).map(([name, [tag, className]]) => ({
     name, tag, className, parents: layoutPrimitiveParents[name as keyof typeof layoutPrimitiveParents],
     children: ({group: "h2 then columns", column: "h2 then cards", card: "flow content", viewport: "slides", slide: "positioned content and optional slideDirections", slideNavigation: "navigation controls", slideDirections: "navigation controls", startingView: "starting viewport"} as Record<string, string>)[name],
@@ -101,7 +101,7 @@ export function readAIAuthoringReference(args: AIAuthoringReferenceOptions = {})
   return {
     version: aiAuthoringReferenceVersion,
     source: "Generated from the editor's base HTML schema, element capabilities, and native layout rules. Widget internals have separate package references.",
-    guidance: "Query a native layout or element by name. Prefix with layout: or element: to narrow. Exact HTML element queries include possible parents from direct selectors and group membership. Ancestor, transparent, and conditional rules need check_document_change against the current DOM. Use read_editor_capabilities topic styles with a property query for author-settable CSS controls. Preserve unfamiliar valid existing DOM.",
+    guidance: "Query a layout or element by name. The layout examples document native markup and proposal inputs. When editing a widget-backed layout, follow its actual DOM and package reference. Prefix with layout: or element: to narrow. Exact HTML element queries include possible parents from direct selectors and group membership. Ancestor, transparent, and conditional rules need check_document_change against the current DOM. Use read_editor_capabilities topic styles with a property query for author-settable CSS controls. Preserve unfamiliar valid existing DOM.",
     lookups: {layout: "layout:slides", element: "element:table", styles: "read_editor_capabilities topic styles, query color"},
     entries: page, total: matches.length,
     ...(offset + page.length < matches.length ? {nextOffset: offset + page.length} : {}),

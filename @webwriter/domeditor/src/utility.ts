@@ -1,5 +1,5 @@
 import {nodeAtPath, pathFromNode} from "./dom-readers"
-import {clearEditorMarkerClasses, copyEditorArtifactState, editorWidgetLookup, isEditorOwnedAttribute, setEditorWidgetLookup} from "./editor-artifacts"
+import {authoredClassValue, clearEditorArtifacts, clearEditorMarkerClasses, copyEditorArtifactState, editorWidgetLookup, isEditorOwnedAttribute, setEditorWidgetLookup} from "./editor-artifacts"
 import {isDistributionPI} from "./distribution-dom"
 export {createAnchorPositioner, type AnchorPositioner} from "./anchor-positioning.js"
 export {clipboardText} from "./clipboard"
@@ -10,7 +10,7 @@ import {mediaElementSelector} from "./media"
 import {formControlSelector, formInteractionSelector} from "./form"
 import {isSectionElement} from "./sections"
 import {popupContentForToggle, popupDisplayToggle, popupElementRole} from "./element-names"
-import {getDocumentRoot} from "./document-template"
+import {getDocumentRoot, getWidgetSurface, isBoardRoot} from "./document-template"
 import {boardLayoutRole, documentLayoutMode, slideLayoutRole} from "./document-layout"
 import {SVG_NAMESPACE} from "./graphic"
 import {inlineMathRoot, mathBoundaryPoint, mathRoot, MATH_NAMESPACE} from "./math"
@@ -420,19 +420,25 @@ export class EditingSelection {
   private static layoutRangeWitness: Range | null = null
   private static exactNodeRanges = new WeakMap<Range, Element>()
 
+  static allowsLayoutRanges(ranges: Range[], root = document.body) {
+    if(documentLayoutMode(root) !== "document") return true
+    const surface = root === document.body && ranges.length && getWidgetSurface(ranges[0].startContainer)
+    return !!surface && ranges.every(range => range.startContainer === surface && range.endContainer === surface)
+  }
+
   /** Live DOM ranges for spatial selection. The native Selection stores them
    * where supported; single-range browsers retain the remaining ranges here. */
   static get ranges(): Range[] {
     const selection = this.#selection
     const native = Array.from({length: selection.rangeCount}, (_, i) => selection.getRangeAt(i))
     const witness = this.layoutRangeWitness, first = native[0]
-    if(this.layoutRanges && documentLayoutMode() !== "document" && first && witness
+    if(this.layoutRanges && first && witness
       && first.startContainer === witness.startContainer && first.startOffset === witness.startOffset
       && first.endContainer === witness.endContainer && first.endOffset === witness.endOffset) {
       const root = getDocumentRoot()
       const ranges = this.layoutRanges.filter(range => !range.collapsed && root.contains(range.startContainer)
         && root.contains(range.endContainer))
-      if(ranges.length > 1) return ranges
+      if(ranges.length > 1 && this.allowsLayoutRanges(ranges)) return ranges
     }
     this.clearLayoutRanges()
     return native
@@ -450,7 +456,7 @@ export class EditingSelection {
     try {
       this.#selection.removeAllRanges()
       for(const range of items) this.#selection.addRange(range)
-      if(documentLayoutMode() !== "document" && items.length > this.#selection.rangeCount && this.#selection.rangeCount) {
+      if(items.length > this.#selection.rangeCount && this.#selection.rangeCount && this.allowsLayoutRanges(items)) {
         this.layoutRanges = items.map(range => range.cloneRange())
         this.layoutRangeWitness = this.#selection.getRangeAt(0).cloneRange()
       }
@@ -530,9 +536,10 @@ export class EditingSelection {
 
   /** Whole elements represented by separate ranges in spatial layouts. */
   static get selectedElements(): Element[] {
-    if(documentLayoutMode() === "document") return this.selectedElement ? [this.selectedElement] : []
+    const ranges = this.ranges
+    if(!this.allowsLayoutRanges(ranges)) return this.selectedElement ? [this.selectedElement] : []
     const elements: Element[] = []
-    for(const range of this.ranges) {
+    for(const range of ranges) {
       if(range.startContainer !== range.endContainer || range.endOffset !== range.startOffset + 1) return []
       const element = range.startContainer.childNodes[range.startOffset]
       if(!(element instanceof Element) || !getDocumentRoot().contains(element)) return []
@@ -603,6 +610,9 @@ export class EditingSelection {
     let widget = pointerTarget instanceof Node && pointerTarget.getRootNode() === document
       ? isElement(pointerTarget) ? pointerTarget : pointerTarget.parentElement : null
     while(widget && !isContentfulWidget(widget, schema)) widget = widget.parentElement
+    // A positioning surface has no flow gaps between its independent items.
+    // Nested contentful widgets still resolve their own authored gaps.
+    if(widget && widget === getWidgetSurface(widget)) return
     if(widget && !atomicEditingContainer(pointerTarget as Node, schema)) {
       const widgetRect = renderedClientRect(widget)
       if(!fromSlotPadding && widget.parentElement && widgetRect.height > 0
@@ -2039,6 +2049,38 @@ export function cloneInert<T extends Node>(node: T, deep=false): T {
   return clone
 }
 
+/** Compare a new layout with its initial DOM, excluding editor artifacts,
+ * native placeholders and previews derived from the authored content. */
+export function authoredLayoutSnapshot(source: Document, isWidget: (element: Element) => boolean,
+  derivedAttributes: (tag: string) => readonly string[] | undefined) {
+  const root = cloneInert(source.documentElement, true)
+  clearEditorArtifacts(root, [], isWidget)
+  for(const element of [root, ...root.querySelectorAll("*")]) {
+    if(element.localName.includes("-")) {
+      for(const name of derivedAttributes(element.localName) ?? []) element.removeAttribute(name)
+    }
+    const classes = authoredClassValue(element.getAttribute("class"))
+    if(classes) element.setAttribute("class", classes)
+    else element.removeAttribute("class")
+    if(element.getAttribute("style") === "") element.removeAttribute("style")
+    if(["p", "h1", "h2", "h3", "h4", "h5", "h6"].includes(element.localName)
+      && Array.from(element.childNodes).every(node => node.nodeType === Node.TEXT_NODE && !node.textContent
+        || node.nodeType === Node.ELEMENT_NODE && (node as Element).localName === "br" && !(node as Element).attributes.length)) element.replaceChildren()
+  }
+  const body = root.querySelector("body")
+  const paragraph = body?.firstElementChild
+  if(body && documentLayoutMode(body) === "canvas" && body.childNodes.length === 1
+    && paragraph?.localName === "p" && !paragraph.childNodes.length
+    && Array.from(paragraph.attributes).every(attribute => attribute.name === "style")) {
+    // Canvas drops an empty paragraph when focus leaves it. Its placement
+    // alone does not distinguish that placeholder from an empty canvas.
+    const placeholder = paragraph.cloneNode(true) as HTMLElement
+    clearInlinePlacement(placeholder)
+    if(!placeholder.attributes.length) paragraph.remove()
+  }
+  return root.outerHTML
+}
+
 /** Maps a range into an inert copy for structural validation or serialization.
  * The copy is temporary; the live DOM remains the document state. */
 export function cloneRangeIn<T extends Node>(root: T, range: Range) {
@@ -2444,10 +2486,18 @@ export function widgetHostForShadowInteraction(event: Event, schema?: Schema) {
   }
   const widget = widgetHostForEventPath(event)
   const origin = event.composedPath()[0]
+  // Empty space on the active surface belongs to the editor. Keep drags
+  // originating on the widget's private controls inside the widget.
+  if(widget && origin === widget && ["dragover", "drop", "wheel", "touchstart", "touchmove", "touchend", "touchcancel"].includes(event.type)
+    && (widget === getWidgetSurface(widget) || schema?.get(widget)?.structuralEditing || isBoardRoot(widget))) return null
   if(widget && origin instanceof Node && origin.getRootNode() instanceof ShadowRoot && event instanceof MouseEvent
     && ["pointerdown", "pointermove", "pointerup", "mousedown", "mouseup", "click", "dblclick"].includes(event.type)
     && (EditingSelection.widgetGapFromCoords(event.clientX, event.clientY, origin, schema)
       || widgetSlotContentFromCoords(event.clientX, event.clientY, origin, schema))) return null
+  // Background clicks on an embedded structure capture its host. The
+  // projected content keeps its authored selection and editing behavior.
+  if(widget && origin === widget && (schema?.get(widget)?.structuralEditing || isBoardRoot(widget)) && widget !== getDocumentRoot()
+    && ["pointerdown", "pointerup", "mousedown", "mouseup", "click"].includes(event.type)) return widget
   // Open shadow trees expose their private origins in composedPath(). A
   // pointer originating on the contentful host itself is authored padding,
   // including the whitespace used to address gaps around slotted children.

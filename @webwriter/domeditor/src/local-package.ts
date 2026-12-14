@@ -1,4 +1,4 @@
-import {isExcludedDescendantList, widgetDefinitionErrors} from "./schema"
+import {isEditableSlotList, isExcludedDescendantList, isWidgetNameList, widgetDefinitionErrors} from "./schema"
 import {isRecord, isWidgetFileFormat} from "./widget-options"
 import {localPackagePreviewUrls} from "./package-preview"
 import {
@@ -6,6 +6,8 @@ import {
   isCompatibleSnippetsConfig,
   isLocalizedText,
   isPackageName,
+  isPackageLayout,
+  isPresentationByParent,
   parsePackageWidgetReference,
   localizedText,
   mergeEditingConfig,
@@ -331,14 +333,20 @@ const optionChecks: Record<string, (value: unknown) => boolean> = {
   inline: value => typeof value === "boolean",
   content: value => typeof value === "string",
   excludedDescendants: isExcludedDescendantList,
+  derivedAttributes: isWidgetNameList,
+  structuralEditing: value => typeof value === "boolean",
+  hoverOutline: value => typeof value === "boolean",
   isolating: value => typeof value === "boolean",
   marks: value => typeof value === "string",
   propagateEvents: value => Array.isArray(value) && value.every(type => typeof type === "string" && type.length > 0),
+  editableSlots: isEditableSlotList,
   sharedData: value => typeof value === "boolean",
   split: value => typeof value === "string" && ["block", "self", "line"].includes(value),
   importFormats: isFileFormatList,
   exportFormats: isFileFormatList,
+  layout: isPackageLayout,
   iconWidget: value => typeof value === "string" && value.length > 0,
+  presentationByParent: isPresentationByParent,
   dependencies: value => Array.isArray(value) && value.every(isPackageName),
   compatibleHosts: isWidgetReferenceList,
   equivalentTo: isWidgetReferenceList,
@@ -366,6 +374,9 @@ export function editingConfigWarnings(editingConfig: PackageEditingConfig, conte
       }
       else if(!optionChecks[option](value)) {
         warnings.push({code: "invalid-editing-option", path: key, message: `Editing config '${key}' has an invalid value for '${option}'.`})
+      }
+      else if(option === "editableSlots" && (member?.kind !== "widget" || typeof entry.content !== "string" || !entry.content)) {
+        warnings.push({code: "invalid-editing-option", path: key, message: `Editing config '${key}' requires a widget 'content' expression to declare 'editableSlots'.`})
       }
       else if(option === "dependencies" || option === "compatibleHosts" || option === "equivalentTo" || option === "compatibleSnippets") {
         const allowed = option === "dependencies" ? member?.kind === "snippet"
@@ -448,7 +459,7 @@ export async function loadLocalPackage(directory: LocalPackageDirectory, options
   const previewUrls = localPackagePreviewUrls(manifest, urlFor)
   warnings.push(...editingConfigWarnings(editingConfig, contents, manifest))
   const members: PackageMember[] = []
-  for(const {member, requiredPaths, inferredStylePath, iconPath} of contents.members) {
+  for(const {member, requiredPaths, inferredStylePath, iconPath, layoutPreviewPath} of contents.members) {
     const available = await Promise.all(requiredPaths.map(path => fileExists(directory, path)))
     const missing = requiredPaths.filter((_, index) => !available[index])
     if(missing.length) {
@@ -463,6 +474,13 @@ export async function loadLocalPackage(directory: LocalPackageDirectory, options
     else if(!iconPath && member.kind === "widget" && member.tagName) {
       const name = webWriterPackageExportName("widget-icon", member.tagName)
       if(Object.hasOwn(exports, name)) warnings.push({code: "invalid-export", path: name, message: "The widget icon must target an SVG file in the package."})
+    }
+    if(layoutPreviewPath && !await fileExists(directory, layoutPreviewPath)) {
+      delete member.layoutPreviewUrl
+      warnings.push({code: "missing-export", path: layoutPreviewPath, message: `Layout preview is missing: ${layoutPreviewPath}`})
+    }
+    else if(member.editingConfig?.layout?.preview && !layoutPreviewPath) {
+      warnings.push({code: "invalid-export", path: member.exportName, message: "The layout preview must target an exported SVG file in the package."})
     }
     members.push(member)
   }

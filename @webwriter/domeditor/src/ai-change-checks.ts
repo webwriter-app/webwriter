@@ -1,4 +1,7 @@
-import {documentLayoutMode, layoutPrimitive} from "./document-layout"
+import {layoutPrimitive} from "./document-layout"
+import {getDocumentRoot} from "./document-template"
+import {documentLayoutWithPackages, legacyLayoutFor} from "./legacy-layout-migration"
+import type {WebWriterPackage} from "./packages"
 
 /**
  * Findings about a change that an AI proposes, read from the current document
@@ -195,10 +198,11 @@ export function aiChangeFindings(body: HTMLElement, changes: AIChangeForCheck[],
   return [...new Set(findings)].slice(0, maximumFindings)
 }
 
-/** Counts native authored structure, independent of the current viewport or selection. */
-export function aiDocumentReviewFacts(body: HTMLElement) {
-  const mode = documentLayoutMode(body)
-  const children = Array.from(body.children)
+/** Count authored layout structure independently of the visible slide and selection. */
+export function aiDocumentReviewFacts(body: HTMLElement, packages: readonly WebWriterPackage[] = []) {
+  const mode = documentLayoutWithPackages(body, packages)
+  const root = getDocumentRoot(body)
+  const children = Array.from(root.children)
   if(mode === "board") {
     const groups = children.filter(node => layoutPrimitive(node) === "group")
     const columns = children.flatMap(node => layoutPrimitive(node) === "group" ? Array.from(node.children) : [node])
@@ -219,15 +223,17 @@ export function aiDocumentReviewFacts(body: HTMLElement) {
       if(nested.length) return nested.reduce((count, child) => count + lineCount(child), 0)
       return text ? (node.matches("pre") ? text.split(/\r?\n/).length : 1 + node.querySelectorAll("br").length) : 0
     }
-    return {slides: children.filter(node => layoutPrimitive(node) === "viewport")
-      .flatMap(viewport => Array.from(viewport.children).filter(node => layoutPrimitive(node) === "slide"))
-      .map(slide => {
-        const nodes = Array.from(slide.children)
-        const heading = nodes.find(node => node.matches("h1,h2,h3,h4,h5,h6"))
-        const bodyLines = nodes.filter(node => node !== heading && node.matches(textBlocks))
-          .reduce((count, node) => count + lineCount(node), 0)
-        return {title: normalize(heading?.textContent), authoredBodyLines: bodyLines}
-      })}
+    const page = root === body ? undefined : legacyLayoutFor(mode, packages)?.page
+    const slides = page ? children.filter(node => node.localName === page)
+      : children.filter(node => layoutPrimitive(node) === "viewport")
+        .flatMap(viewport => Array.from(viewport.children).filter(node => layoutPrimitive(node) === "slide"))
+    return {slides: slides.map(slide => {
+      const nodes = Array.from(slide.children)
+      const heading = nodes.find(node => node.matches("h1,h2,h3,h4,h5,h6"))
+      const bodyLines = nodes.filter(node => node !== heading && node.matches(textBlocks))
+        .reduce((count, node) => count + lineCount(node), 0)
+      return {title: normalize(heading?.textContent), authoredBodyLines: bodyLines}
+    })}
   }
   return {}
 }
