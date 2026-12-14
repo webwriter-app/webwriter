@@ -37,15 +37,23 @@ it("shows recoverable document actions from Review and keeps close separate from
   expect(reopen).toHaveBeenCalledOnce()
 })
 
-it("combines document options without exposing a root widget or separate language attribute", async () => {
+it("combines Theme, document metadata and root widget options without a Style drawer", async () => {
   const toolbox = await mountToolbox()
   toolbox.documentSelected = true
+  toolbox.selectionPath = [{path: [0], name: "My document", fillViewport: true}]
+  toolbox.elementSelected = true
+  toolbox.elementStyle = {target: {localName: "html", namespaceURI: "http://www.w3.org/1999/xhtml",
+    documentRoot: true, fillViewport: true, canFillViewport: true}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
   toolbox.elementAttributes = {path: [0], localName: "my-document", namespaceURI: "http://www.w3.org/1999/xhtml", name: "My document", attributes: {lang: "de"}}
   toolbox.widgetOptions = {path: [0], localName: "my-document", options: [{name: "layout", label: "Widget layout", type: "string", attribute: "layout", value: "custom"}], actions: []}
   toolbox.selectTool("Edit")
   await toolbox.updateComplete
   const drawers = [...toolbox.shadowRoot!.querySelectorAll<RibbonDrawer>("ribbon-drawer")]
-  expect(drawers.map(drawer => drawer.label)).toEqual(["Theme", "Document"])
+  expect(drawers.map(drawer => drawer.label)).toEqual(["Theme", "Document", "My document"])
+  expect(drawers[0].querySelector("document-theme-options")).not.toBeNull()
+  expect(toolbox.shadowRoot!.querySelector("element-style-editor, .viewport-placement")).toBeNull()
+  expect(drawers[2].querySelector(".specialized-widget-primary")?.textContent).toContain("Widget layout")
+  expect(toolbox.shadowRoot!.querySelector(".attribution-field, .fill-page")).toBeNull()
   const drawer = drawers[1]
   await drawer.updateComplete
   expect(drawer.icon).toBe("Document")
@@ -1933,56 +1941,47 @@ it("shows four board Grouping icons above Caption, with live neighbor availabili
 })
 
 
-it("toggles Fill viewport beside Attribution and disables conflicting controls", async () => {
+it("keeps attribution on ordinary widgets and leaves page layout to the layout switcher", async () => {
   const toolbox = await mountToolbox()
   toolbox.selectTool("Edit")
   toolbox.elementSelected = true
   toolbox.elementStyle = {target: {localName: "custom-widget", namespaceURI: "http://www.w3.org/1999/xhtml", canFillViewport: true}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
-  const actions = vi.fn(); toolbox.addEventListener("layout-action", actions)
   await toolbox.updateComplete
-  const toggle = () => toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Fill page"]')!
-  expect(toggle().parentElement).toBe(toolbox.shadowRoot!.querySelector(".attribution-field"))
-  expect(toggle().disabled).toBe(false)
-  toolbox.elementSelected = false
-  await toolbox.updateComplete
-  expect(toggle().disabled).toBe(true)
-  toggle().click()
-  expect(actions).not.toHaveBeenCalled()
-  toolbox.elementSelected = true
-  await toolbox.updateComplete
-  expect(toggle().disabled).toBe(false)
-  toggle().click()
-  expect(actions.mock.calls.at(-1)![0].detail).toEqual({type: "setFillViewport", enabled: true})
+  expect(toolbox.shadowRoot!.querySelector('[aria-label="Edit attribution"]')).not.toBeNull()
+  expect(toolbox.shadowRoot!.querySelector('.fill-page, [aria-label="Fill page"]')).toBeNull()
   toolbox.elementStyle = {...toolbox.elementStyle, target: {...toolbox.elementStyle.target!, fillViewport: true, documentRoot: true}}
   await toolbox.updateComplete
-  expect(toggle().getAttribute("aria-pressed")).toBe("true")
+  expect(toolbox.shadowRoot!.querySelector(".attribution-field, .fill-page")).toBeNull()
   expect(toolbox.shadowRoot!.querySelector<HTMLFieldSetElement>(".viewport-placement")!.disabled).toBe(true)
   expect(toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="No caption"]')!.disabled).toBe(true)
-  toggle().click()
-  expect(actions.mock.calls.at(-1)![0].detail).toEqual({type: "setFillViewport", enabled: false})
-  toolbox.elementStyle = {...toolbox.elementStyle, target: {...toolbox.elementStyle.target!, canFillViewport: false}}
-  await toolbox.updateComplete
-  expect(toggle().disabled).toBe(true)
-  toolbox.elementStyle = {...toolbox.elementStyle, target: {...toolbox.elementStyle.target!, canFillViewport: true}}
-  for(const mode of ["canvas", "slides", "board"] as const) {
-    toolbox.documentLayout = {...toolbox.documentLayout, mode}
-    await toolbox.updateComplete
-    expect(toolbox.shadowRoot!.querySelector('[aria-label="Fill page"]')).toBeNull()
-    expect(toolbox.shadowRoot!.querySelector('[aria-label="Edit attribution"]')).not.toBeNull()
-  }
-  toolbox.documentLayout = {...toolbox.documentLayout, mode: "document"}
-  await toolbox.updateComplete
-  expect(toggle().disabled).toBe(false)
 })
 
-it("omits the standalone Page row for headings when Fill page is unavailable", async () => {
+it("offers layer and grouping controls on a widget slide without a Fill page button", async () => {
+  const toolbox = await mountToolbox()
+  toolbox.selectTool("Edit")
+  toolbox.elementSelected = true
+  const context = {display: "block", parentDisplay: "block", positioning: true}
+  const target = {localName: "h2", namespaceURI: "http://www.w3.org/1999/xhtml", placement: {canMoveUp: true, canMoveDown: false}}
+  toolbox.elementStyle = {target, inline: {}, computed: {}, context}
+  await toolbox.updateComplete
+  const root = toolbox.shadowRoot!
+  expect(root.querySelector<HTMLButtonElement>('[aria-label="Move to front"]')?.disabled).toBe(false)
+  expect(root.querySelector('[aria-label="Grouping"]')).not.toBeNull()
+  expect(root.querySelector('.viewport-placement, [aria-label="Fill page"]')).toBeNull()
+  toolbox.elementStyle = {...toolbox.elementStyle, target: {...target, localName: "my-deck", fillViewport: true, canFillViewport: true}}
+  await toolbox.updateComplete
+  expect(root.querySelector('[aria-label="Move to front"]')).toBeNull()
+  expect(root.querySelector('[aria-label="Fill page"]')).toBeNull()
+})
+
+it("omits the standalone Page row for headings in every layout", async () => {
   const toolbox = await mountToolbox()
   toolbox.selectTool("Edit")
   toolbox.elementSelected = true
   toolbox.elementStyle = {target: {localName: "h2", namespaceURI: "http://www.w3.org/1999/xhtml", canFillViewport: false}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
   await toolbox.updateComplete
   const controls = () => toolbox.shadowRoot!.querySelector(".layout-action-controls")!
-  expect(controls().querySelector<HTMLButtonElement>(".fill-page")?.disabled).toBe(true)
+  expect(controls().querySelector(".attribution-field, .fill-page")).toBeNull()
   toolbox.documentLayout = {mode: "slides", canConvert: true, zoom: 100}
   await toolbox.updateComplete
   expect(controls().querySelector(".attribution-field")).toBeNull()

@@ -42,7 +42,8 @@ import "./guided-tour"
 import "./app-update-notice"
 import type {LinkKeyboard} from "./link-keyboard"
 import {attachmentWarningBytes, isLinkEdit, isLinkKind, linkKindFromAttributes, linkKindOptions, linkKinds, type AttachmentMediaPreview, type AttachmentSelectionState, type AttachmentSource, type LinkEdit, type LinkKind, type LinkSelectionState} from "../links"
-import {documentLayoutPreviewStyles, renderDocumentLayoutCard, documentLayoutModes} from "./layout-preview"
+import {migrateLegacyLayout} from "../legacy-layout-migration"
+import {layoutForPreference, documentLayoutPreviewStyles, renderLayoutCards, widgetLayouts, type LayoutChoice} from "./layout-preview"
 import {indentHTMLSource, tokenizeHTMLSource} from "./html-source-highlight"
 import { LitElement, css, html, noChange, nothing, type PropertyValues } from "lit"
 import {guard} from "lit/directives/guard.js"
@@ -69,6 +70,7 @@ import {
   INSTALLED_PACKAGES_STORAGE_KEY,
   INSTALLED_PACKAGE_IMPORT_MAP_STORAGE_KEY,
   packageMemberAction,
+  packageMemberConfig,
   packageMemberNeedsPreparation,
   packageCompatibleSnippets,
   packageSnippetDependencies,
@@ -104,7 +106,7 @@ import {
   type RubyState,
   type StyleMarkValues,
 } from "../marks"
-import {authoredClassValue, clearEditorArtifacts, clearInlinePlacement, isWidgetShadowInteraction, isTextFieldInteraction, getInertDocument} from "../utility"
+import {authoredClassValue, clearEditorArtifacts, authoredLayoutSnapshot, isWidgetShadowInteraction, isTextFieldInteraction, getInertDocument} from "../utility"
 import {language, siteLanguageRevision, SiteLanguageController, t} from "../site-language"
 import {
   imageMapAreaAttributeOptions,
@@ -277,6 +279,8 @@ import type {
 import {
   appCommands,
   builtinShortcuts,
+  isDefaultLayout,
+  type DefaultLayout,
   commandForShortcutEvent,
   loadAppSettings,
   loadDocumentSettings,
@@ -350,7 +354,7 @@ const isLocalResourcePackage = (pkg: WebWriterPackage) => Boolean(pkg.developerS
   pkg.iconUrl,
   ...pkg.scripts,
   ...pkg.styles,
-  ...pkg.members.flatMap(member => [member.iconUrl, member.htmlUrl, member.scriptUrl, member.styleUrl]),
+  ...pkg.members.flatMap(member => [member.iconUrl, member.layoutPreviewUrl, member.htmlUrl, member.scriptUrl, member.styleUrl]),
 ].some(url => url?.includes(localPackageResourcePath))
 
 const isStoredPackageMember = (value: unknown): value is PackageMember => {
@@ -361,6 +365,7 @@ const isStoredPackageMember = (value: unknown): value is PackageMember => {
     && typeof value.exportName === "string"
     && (value.kind === "widget" || value.kind === "snippet")
     && typeof value.label === "string"
+    && (value.layoutPreviewUrl === undefined || typeof value.layoutPreviewUrl === "string")
     && typeof value.insertable === "boolean"
 }
 
@@ -915,6 +920,15 @@ export class DomEditor extends LitElement {
   private readonly isInstalledWidget = (element: Element) => element.namespaceURI === "http://www.w3.org/1999/xhtml"
     && this.installedPackages.some(pkg => pkg.members.some(member => member.kind === "widget"
       && member.tagName?.toLowerCase() === element.localName))
+  private readonly derivedWidgetAttributes = (tag: string) => {
+    for(const pkg of this.installedPackages) {
+      const member = pkg.members.find(item => item.kind === "widget" && item.tagName === tag)
+      if(member) {
+        const names = packageMemberConfig(pkg, member)?.derivedAttributes
+        return Array.isArray(names) ? names : undefined
+      }
+    }
+  }
   private readonly livePreview = new LivePreview(this.isInstalledWidget)
   private fileFormat: FileFormat = "html"
   private fileHandle: LocalFileHandle | null = null
@@ -945,6 +959,8 @@ export class DomEditor extends LitElement {
   private pendingDocumentExit = false
   private editingSnippetId: string | null = null
   private freshDocumentLayoutSnapshot: string | null = null
+  private freshLayoutHasText = false
+  private applyingInitialWidgetLayout = false
   private initialDocumentLayoutStarted = false
   private breadcrumbVisible = true
   private fullscreenEditing = false
@@ -1454,6 +1470,17 @@ export class DomEditor extends LitElement {
       .document-layouts-documents ul {position: absolute; inset: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-flow: row; grid-auto-rows: calc((100% - .15rem) / 2); gap: .15rem .45rem; padding: 2px; box-sizing: border-box; overflow-y: auto}
     }
 
+    .document-layouts-bar .document-layout-cards:has([data-layout-member]) {
+      flex: 1 1 0; min-width: 0; grid-template-columns: none; grid-auto-flow: column;
+      grid-auto-columns: minmax(6rem, var(--document-layout-card-width)); overflow-x: auto; scrollbar-width: thin;
+    }
+    .document-layouts-bar .document-layout-cards:has([data-layout-member]) .layout-preset-name {
+      white-space: normal; overflow-wrap: anywhere; max-height: 1.7rem;
+    }
+    @container document-layouts (max-width: calc(63rem - 40px)) {
+      .document-layouts-bar .document-layout-cards:has([data-layout-member]) {grid-auto-columns: minmax(5rem, 1fr)}
+    }
+
     iframe {
       display: block;
       flex: 1 1 auto;
@@ -1472,11 +1499,6 @@ export class DomEditor extends LitElement {
 
     iframe.editor-frame.root-hovered {
       outline: 1px solid rgb(56 189 248 / 40%);
-      outline-offset: -1px;
-    }
-
-    iframe.editor-frame.root-selected {
-      outline: 1px solid var(--sl-color-primary-400, #38bdf8);
       outline-offset: -1px;
     }
 
@@ -2666,10 +2688,7 @@ export class DomEditor extends LitElement {
           this.documentChangeSequence++
           this.renderRoot.querySelector<DomEditorBreadcrumb>("dom-editor-breadcrumb")?.collapseTree()
           if(this.historyDocumentTransitionCount === 0) {
-            if(this.dirtyTrackingReady) this.fileDirty = !this.isFreshDocumentUnchanged()
-            else this.dirtyTrackingMutationPending = true
-            this.markDocumentRecoveryChanged()
-            this.updateDocumentLayoutsVisibility()
+            this.trackDocumentChange()
           }
           if(this.stylesVisible()) this.queueElementStyleRefresh()
         }
@@ -2852,7 +2871,7 @@ export class DomEditor extends LitElement {
         this.dirtyTrackingReady = true
         if(this.dirtyTrackingMutationPending) {
           this.dirtyTrackingMutationPending = false
-          this.fileDirty = !this.isFreshDocumentUnchanged()
+          if(!this.applyingInitialWidgetLayout) this.fileDirty = !this.isFreshDocumentUnchanged()
           this.updateDocumentLayoutsVisibility()
         }
         this.dirtyTrackingTimer = undefined
@@ -2864,36 +2883,12 @@ export class DomEditor extends LitElement {
     this.frameLifecycle.clearReadyCallbacks()
   }
 
-  /** Dirty tracking for a generated Canvas or Slides document ignores local
-   * markers and native empty-block placeholders. */
+  /** The replica is authoritative for dirty tracking across isolated frames. */
   private authoredDocumentSnapshot(cached = false, source: Document | null = this.editorDocument) {
-    if(this.editorOpaque && source === this.editorDocument && this.documentReplica) return this.documentReplica.authoredSignature()
+    if(this.editorOpaque && source === this.editorDocument && this.documentReplica) return this.documentReplica.authoredSignature(this.derivedWidgetAttributes)
     if(cached && this.authoredSnapshotCache?.document === this.editorDocument) return this.authoredSnapshotCache.value
     if(!source) return null
-    const root = source.documentElement.cloneNode(true) as HTMLElement
-    copyEditorArtifactState(source.documentElement, root)
-    clearEditorArtifacts(root, [], this.isInstalledWidget)
-    for(const element of [root, ...root.querySelectorAll("*")]) {
-      const classes = authoredClassValue(element.getAttribute("class"))
-      if(classes) element.setAttribute("class", classes)
-      else element.removeAttribute("class")
-      if(element.getAttribute("style") === "") element.removeAttribute("style")
-      if(["p", "h1", "h2", "h3", "h4", "h5", "h6"].includes(element.localName)
-        && Array.from(element.childNodes).every(node => node.nodeType === Node.TEXT_NODE && !node.textContent
-          || node.nodeType === Node.ELEMENT_NODE && (node as Element).localName === "br" && !(node as Element).attributes.length)) element.replaceChildren()
-    }
-    const body = root.querySelector("body")
-    const paragraph = body?.firstElementChild
-    if(body && documentLayoutMode(body) === "canvas" && body.childNodes.length === 1
-      && paragraph?.localName === "p" && !paragraph.childNodes.length
-      && Array.from(paragraph.attributes).every(attribute => attribute.name === "style")) {
-      // Canvas drops an empty paragraph when focus leaves it. Its placement
-      // alone does not distinguish that placeholder from an empty canvas.
-      const placeholder = paragraph.cloneNode(true) as HTMLElement
-      clearInlinePlacement(placeholder)
-      if(!placeholder.attributes.length) paragraph.remove()
-    }
-    const value = root.outerHTML
+    const value = authoredLayoutSnapshot(source, this.isInstalledWidget, this.derivedWidgetAttributes)
     if(cached && this.editorDocument) this.authoredSnapshotCache = {document: this.editorDocument, value}
     return value
   }
@@ -2904,14 +2899,27 @@ export class DomEditor extends LitElement {
     return normalizePristineDocumentLayout(doc) ? doc.documentElement.outerHTML : null
   }
 
+  private trackDocumentChange() {
+    if(!this.dirtyTrackingReady) this.dirtyTrackingMutationPending = true
+    else if(!this.applyingInitialWidgetLayout) this.fileDirty = !this.isFreshDocumentUnchanged()
+    this.markDocumentRecoveryChanged()
+    this.updateDocumentLayoutsVisibility()
+  }
+
+  private get layoutPickerState() {
+    if(!this.documentLayout.widgetHost || !this.freshDocumentLayoutSnapshot
+      || this.fileHandle || this.backendDocumentId || this.downloadedFileName) return this.documentLayout
+    return {...this.documentLayout, canStartWidgetLayout: !this.fileDirty}
+  }
+
   private updateDocumentLayoutsVisibility() {
     if(!this.dirtyTrackingReady || this.documentLayoutConversionCount !== 0) return
     if(this.documentLayoutsManuallyDismissed || this.detailPanelOpen) {
       this.documentLayoutsDismissed = true
       return
     }
-    if(!this.fileDirty) {
-      this.documentLayoutsDismissed = false
+    if(!this.fileDirty || this.documentLayout.widgetHost) {
+      this.documentLayoutsDismissed = this.fileDirty
       return
     }
     if(this.documentReplica) {
@@ -2932,6 +2940,13 @@ export class DomEditor extends LitElement {
     copyEditorArtifactState(current, body)
     clearEditorArtifacts(body, [], this.isInstalledWidget)
     this.documentLayoutsDismissed = this.pristineDocumentLayoutSnapshot(body.outerHTML) === null
+  }
+
+  private async widgetLayoutSnapshot() {
+    if(!this.editorOpaque) return this.authoredDocumentSnapshot()
+    const {html} = await this.requestFrameControl("layout-snapshot")
+    if(typeof html !== "string") throw new Error("Missing layout snapshot")
+    return html
   }
 
   private async captureAuthoredDocumentSnapshot() {
@@ -2958,12 +2973,15 @@ export class DomEditor extends LitElement {
       }
     }
     this.freshDocumentLayoutSnapshot = this.authoredDocumentSnapshot()
+    this.freshLayoutHasText = false
     this.fileDirty = false
   }
 
   private isFreshDocumentUnchanged() {
-    if(this.fileHandle !== null || this.backendDocumentId !== null) return false
-    if(this.documentReplica?.hasAuthoredText()) return false
+    if(this.fileHandle !== null || this.backendDocumentId !== null || this.downloadedFileName !== null) return false
+    // Starter snippets may contain text. Keep the fast rejection for layouts
+    // that started blank, even when the document later grows large.
+    if(!this.freshLayoutHasText && this.documentReplica?.hasAuthoredText()) return false
     if(this.freshDocumentLayoutSnapshot !== null) return this.authoredDocumentSnapshot(this.editorOpaque) === this.freshDocumentLayoutSnapshot
     const body = this.editorBody
     const head = this.documentReplica?.head ?? this.editorDocument?.head
@@ -3190,7 +3208,8 @@ export class DomEditor extends LitElement {
   }
 
   private get documentRootSelected() {
-    return this.nodeSelection && !this.captureSelection && !this.selectedElementTypes.length && this.selectionPath.length === 1
+    return !this.selectedElementTypes.length && this.selectionPath.length === 1
+      && (this.captureSelection ? this.selectionPath[0].fillViewport === true : this.nodeSelection)
   }
 
   private isEditorFocused() {
@@ -5095,6 +5114,7 @@ export class DomEditor extends LitElement {
     }
     this.dismissGuidedTour()
     this.freshDocumentLayoutSnapshot = null
+    this.freshLayoutHasText = false
     this.aiDocumentedPackages.clear()
     this.frameLifecycle.clearStartupError()
     beforeSwitch?.()
@@ -5104,6 +5124,7 @@ export class DomEditor extends LitElement {
       this.installedPackages = [...this.installedPackages.filter(pkg => !names.has(pkg.name)), ...packages]
       this.persistInstalledPackages()
     }
+    if(!isNewDocument && !recovery) migrateLegacyLayout(parsed, this.installedPackages)
     this.resetEditorFrame(new Error("The editor iframe was reloaded for a document change"))
     this.frameMediaAssets.clear()
     if(assets.length) {
@@ -5177,7 +5198,7 @@ export class DomEditor extends LitElement {
     }
   }
 
-  private newDocument(layout: DocumentLayoutMode = this.settings.defaultLayout) {
+  private newDocument(layout: DefaultLayout = this.settings.defaultLayout) {
     return this.runFileOperation(() => this.performNewDocument(layout))
   }
 
@@ -5582,7 +5603,7 @@ export class DomEditor extends LitElement {
     return this.runFileOperation(() => this.performSaveDocument(saveAs, requestedFormat))
   }
 
-  private async performNewDocument(layout: DocumentLayoutMode) {
+  private async performNewDocument(layout: DefaultLayout) {
     const discardRecovery = this.confirmDocumentSwitch()
     if(discardRecovery === null) return
     this.documentLoading = true
@@ -5605,8 +5626,21 @@ export class DomEditor extends LitElement {
     finally { this.documentLoading = false }
   }
 
-  private async applyDefaultLayout(mode: DocumentLayoutMode, revision: number) {
+  private layoutPackagesReady?: Promise<void>
+
+  private async applyDefaultLayout(mode: DefaultLayout, revision: number) {
     if(mode === "document" || revision !== this.frameRevision) return
+    await this.layoutPackagesReady
+    if(revision !== this.frameRevision || !this.isFreshDocumentUnchanged()) return
+    const layouts = widgetLayouts(this.installedPackages, this.localPackages, this.packages)
+    const layout = layoutForPreference(layouts, mode)
+    if(layout) {
+      await this.applyLayoutChoice({memberId: layout.member.id}, true)
+      if(this.documentLayoutError) throw new Error(this.documentLayoutError)
+      return
+    }
+    if(mode !== "canvas" && mode !== "slides" && mode !== "board") throw new Error(t("Layout unavailable"))
+    // An older installation can still have a native default without an associated package.
     const initialSnapshot = await this.captureAuthoredDocumentSnapshot()
     if(revision !== this.frameRevision) return
     this.documentLayoutConversionCount++
@@ -6217,8 +6251,9 @@ export class DomEditor extends LitElement {
       void this.newDocument()
       return
     }
-    if(label === "new:document" || label === "new:canvas" || label === "new:slides" || label === "new:board") {
-      void this.newDocument(label.slice("new:".length) as DocumentLayoutMode)
+    if(typeof label === "string" && label.startsWith("new:")) {
+      const mode = label.slice("new:".length)
+      if(isDefaultLayout(mode)) void this.newDocument(mode)
       return
     }
     if(label === "Open") {
@@ -6886,7 +6921,7 @@ export class DomEditor extends LitElement {
     return missing || additions.length ? [...current.values(), ...additions] : installed
   }
 
-  private async loadSnippetPackages(previous: WebWriterPackage[], next: WebWriterPackage[]) {
+  private async loadPreparedPackages(previous: WebWriterPackage[], next: WebWriterPackage[]) {
     if(next === previous) return
     try { await this.reloadEditor(next) }
     catch(error) {
@@ -6917,7 +6952,7 @@ export class DomEditor extends LitElement {
       ])
       if(!html) throw new Error(`Package member '${member.label}' has no insertable content`)
       if(installed !== this.installedPackages || revision !== this.frameRevision) throw new Error(t("The editor changed while preparing the snippet. Try again."))
-      await this.loadSnippetPackages(installed, packages)
+      await this.loadPreparedPackages(installed, packages)
       if(this.frameRevision !== revision + Number(packages !== installed) || this.installedPackages !== packages) {
         throw new Error(t("The editor changed while loading snippet packages. Try again."))
       }
@@ -7287,12 +7322,32 @@ export class DomEditor extends LitElement {
     if(refreshDependencies && !this.fileOperationActive && !this.linkedDocumentLoading) await this.refreshPackageDependencies()
   }
 
+  /** Seed the first package set only after local overrides have been restored. */
+  private async installDefaultPackages() {
+    if(!this.isConnected || this.liveSessionActive || this.liveSessionStarting) return
+    const available = new Set([...this.installedPackages, ...this.localPackages].map(pkg => pkg.name))
+    // Search can return just a summary if this package was unreachable.
+    const defaults = this.packages.filter(pkg => (pkg.name === "@webwriter/tasks" || pkg.name === "@webwriter/pages")
+      && !available.has(pkg.name) && pkg.members.length)
+    if(!defaults.length) return
+    const installed = this.installedPackages
+    try {
+      if(this.frameStarted) await this.waitForEditorWindow()
+      if(this.isConnected && this.installedPackages === installed && !this.busyPackageNames.length) {
+        await this.loadPreparedPackages(installed, [...installed, ...defaults])
+      }
+    }
+    catch(error) { this.packageError = error instanceof Error ? error.message : String(error) }
+  }
+
+  /** Return true only on first use, before any package choices have been saved. */
   private restoreInstalledPackages() {
     if(this.installedPackagesRestored) return
     this.installedPackagesRestored = true
     try {
       const serialized = globalThis.localStorage?.getItem(INSTALLED_PACKAGES_STORAGE_KEY)
-      if(serialized === null || serialized === undefined) return
+      // A saved empty array is an explicit choice to remove all packages.
+      if(serialized == null) return true
       const stored = JSON.parse(serialized) as unknown
       if(!Array.isArray(stored)) return
       const locale = document.documentElement.lang || navigator.language || "en"
@@ -8120,7 +8175,7 @@ export class DomEditor extends LitElement {
             if(current?.identity !== initial.identity || frame !== this.frameRevision || installed !== this.installedPackages) return
             const anchor = await this.execute({type: "captureDistributionTarget", path: current.path, identity: current.identity})
             if(anchor === undefined || frame !== this.frameRevision || installed !== this.installedPackages || activeTarget()?.identity !== initial.identity) return
-            await this.loadSnippetPackages(installed, packages)
+            await this.loadPreparedPackages(installed, packages)
             if(++frame !== this.frameRevision || this.installedPackages !== packages) return
             restoredTarget = await this.execute({type: "readDistributionTarget", anchor}) as DistributionSelection | null
             if(!restoredTarget) return
@@ -8230,27 +8285,90 @@ export class DomEditor extends LitElement {
   }
 
   private handleDocumentLayoutChange = (event: Event) => {
-    const mode = (event as CustomEvent<{mode?: unknown}>).detail?.mode
-    if((mode !== "canvas" && mode !== "document" && mode !== "slides" && mode !== "board") || mode === this.documentLayout.mode) return
+    void this.applyLayoutChoice((event as CustomEvent<LayoutChoice>).detail)
+  }
+
+  private async applyLayoutChoice(detail: LayoutChoice, creating = false) {
+    // The catalog can render before the editing frame has its initial DOM.
+    // Wait for that DOM before deciding whether this is an undoable edit.
+    if(detail && "memberId" in detail && (!this.editorWindow || this.packageLoadPromise)) {
+      const revision = this.frameRevision
+      try { await this.waitForEditorWindow() }
+      catch(error) {
+        if(this.isConnected && revision === this.frameRevision) this.documentLayoutError = error instanceof Error ? error.message : String(error)
+        return
+      }
+      if(!this.isConnected || revision !== this.frameRevision) return
+    }
+    if(!detail || this.documentLayoutConversionCount || this.historyState.preview !== null || this.htmlPending || !creating && this.fileOperationActive) return
+    const installed = this.installedPackages
+    const layout = "memberId" in detail ? widgetLayouts(installed, this.localPackages, this.packages).find(item => item.member.id === detail.memberId) : undefined
+    const expectedHost = this.documentLayout.widgetHost ?? null
+    const expectedVariant = this.documentLayout.widgetVariant
+    const mode = "mode" in detail ? detail.mode : undefined
+    if(!layout && (mode !== "canvas" && mode !== "document" && mode !== "slides" && mode !== "board"
+      || mode === this.documentLayout.mode && !(mode === "document" && expectedHost))) return
     const currentMode = this.documentLayout.mode as DocumentLayoutMode
-    const fresh = this.isFreshDocumentUnchanged()
-    let initialSnapshot = fresh ? this.authoredDocumentSnapshot() : null
-    const revision = this.frameRevision
+    const widgetChange = Boolean(layout || mode === "document" && expectedHost)
+    const fresh = (creating || !widgetChange || !this.fileDirty) && this.isFreshDocumentUnchanged()
+    let initialSnapshot = fresh && !this.editorOpaque ? this.authoredDocumentSnapshot() : null
+    let revision = this.frameRevision
     this.documentLayoutError = ""
     this.documentLayoutConversionCount++
     const convert = async () => {
-      if(fresh && this.editorOpaque) initialSnapshot = await this.captureAuthoredDocumentSnapshot()
+      if(fresh && this.editorOpaque) {
+        initialSnapshot = widgetChange ? await this.widgetLayoutSnapshot() : await this.captureAuthoredDocumentSnapshot()
+        if(widgetChange && !this.isFreshDocumentUnchanged()) return false
+      }
       if(revision !== this.frameRevision) return false
-      return await this.execute({type: "setDocumentLayout", mode, expectedMode: currentMode})
+      if(widgetChange) {
+        const apply = (target: {host: string, variant?: string, html: string} | null) => {
+          this.applyingInitialWidgetLayout = fresh
+          return this.execute({type: "setWidgetLayout", expectedHost, expectedVariant, target,
+            ...(initialSnapshot !== null ? {initialSnapshot} : {})})
+        }
+        const ready = () => this.isConnected && revision === this.frameRevision && this.historyState.preview === null
+          && !this.htmlPending && (creating || !this.fileOperationActive)
+        if(!ready() || installed !== this.installedPackages) return false
+        if(!layout) return apply(null)
+        const {member, host, variant} = layout
+        const existing = installed.find(pkg => pkg.name === member.packageName)
+        if(!existing && this.busyPackageNames.length) return false
+        const pkg = existing ?? this.localPackages.find(pkg => pkg.name === member.packageName)
+          ?? await this.packageRegistry.getPackage({name: member.packageName, version: member.packageVersion})
+        const active = widgetLayouts([pkg]).find(item => item.host === host && item.variant === variant && item.member.exportName === member.exportName)
+        if(!active || !ready() || installed !== this.installedPackages) return false
+        // Install the host and all snippet dependencies in one frame reload.
+        const [packages, html] = await Promise.all([
+          this.resolveSnippetPackages(pkg, active.member, installed), this.packageMemberHTML(active.member),
+        ])
+        if(!ready() || installed !== this.installedPackages || !html) return false
+        if(packages !== installed) {
+          await this.loadPreparedPackages(installed, packages)
+          revision++
+        }
+        if(!ready() || packages !== this.installedPackages) return false
+        return apply({host, variant, html})
+      }
+      return mode && this.execute({type: "setDocumentLayout", mode, expectedMode: currentMode})
     }
-    void convert().then(async changed => {
+    await convert().then(async changed => {
       if(revision !== this.frameRevision) return
       if(changed === false) {
         this.documentLayoutError = t("The document layout changed before conversion could be applied. Try again.")
         return
       }
       if(fresh && this.fileHandle === null && this.backendDocumentId === null) {
-        await this.retainFreshDocumentLayout(revision, initialSnapshot)
+        if(widgetChange) {
+          const current = await this.widgetLayoutSnapshot()
+          if(revision !== this.frameRevision) return
+          if(typeof changed === "string" && current === changed) {
+            this.freshDocumentLayoutSnapshot = this.authoredDocumentSnapshot()
+            this.freshLayoutHasText = this.documentReplica?.hasAuthoredText() ?? false
+            this.requestUpdate()
+          }
+        }
+        else await this.retainFreshDocumentLayout(revision, initialSnapshot)
       }
       else this.fileDirty = true
       // Finish disabling the selected card and updating the toolbox before
@@ -8263,6 +8381,10 @@ export class DomEditor extends LitElement {
       this.documentLayoutError = error instanceof Error ? error.message : String(error)
     }).finally(() => {
       this.documentLayoutConversionCount--
+      if(this.applyingInitialWidgetLayout) {
+        this.applyingInitialWidgetLayout = false
+        if(revision === this.frameRevision) this.fileDirty = !this.isFreshDocumentUnchanged()
+      }
       if(revision === this.frameRevision) this.updateDocumentLayoutsVisibility()
     })
   }
@@ -8910,14 +9032,14 @@ export class DomEditor extends LitElement {
     return this.breadcrumbItems.items
   }
 
-  private get breadcrumbFillElement(): SelectionPathItem | null {
+  private get breadcrumbFillElement(): DomEditorBreadcrumb["fillElement"] {
     if(this.selectionPath.length > 1 || this.selectionPath[0]?.path.length) return null
     const body = this.editorBody
     if(!body) return null
     const element = Array.from(body.children).find(element => isViewportDocument(element) && isSoleDocumentContent(element))
     if(!element) return null
     const content = element.localName === "figure" ? Array.from(element.children).find(child => child.localName !== "figcaption") : null
-    return {path: [Array.from(body.childNodes).indexOf(element)], fillViewport: true,
+    return {path: [Array.from(body.childNodes).indexOf(element)], fillViewport: true, documentRoot: getDocumentRoot(body) === element,
       ...getElementPresentation(content ?? element, packageInsertionItems(this.installedPackages, true))}
   }
 
@@ -8996,7 +9118,7 @@ export class DomEditor extends LitElement {
           if(targets && destination.length > first && outlineLeaf(childElement) && !leadsToTarget([...containerPath, index])) return
           if(isDataBlock(childElement)) return
           const slideRole = slideLayoutRole(childElement)
-          if(slideRole === "navigation" || (childElement.localName === "div" && hasClass(childElement, "ww-canvas-starting-view") && !childElement.hasAttribute("is") && childElement.parentElement === body)) return
+          if(slideRole === "navigation" || (childElement.localName === "div" && hasClass(childElement, "ww-canvas-starting-view") && !childElement.hasAttribute("is") && childElement.parentElement === root)) return
           if((["source", "caption", "figcaption"].includes(childElement.localName) || childElement.localName === "summary" && childElement.parentElement?.localName === "details")
             || childElement.localName === "math" && childElement.getAttribute("display") !== "block"
             || childElement.localName === "img" && closestElement(childElement, node => node.localName === "picture")
@@ -9534,10 +9656,7 @@ export class DomEditor extends LitElement {
         this.documentChangeSequence++
         this.renderRoot.querySelector<DomEditorBreadcrumb>("dom-editor-breadcrumb")?.collapseTree()
         if(this.historyDocumentTransitionCount === 0) {
-          if(this.dirtyTrackingReady) this.fileDirty = !this.isFreshDocumentUnchanged()
-          else this.dirtyTrackingMutationPending = true
-          this.markDocumentRecoveryChanged()
-          this.updateDocumentLayoutsVisibility()
+          this.trackDocumentChange()
         }
         if(this.stylesVisible()) this.queueElementStyleRefresh()
       }
@@ -9777,7 +9896,13 @@ export class DomEditor extends LitElement {
       const activeSection = path.flatMap(item => item.sections ?? []).at(-1)
       this.sectionSelected = selectedSection !== undefined
       this.layoutSelection = event.data.detail.layout ?? null
+      const previousLayout = this.documentLayout
       this.documentLayout = {...(event.data.detail.documentLayout ?? defaultDocumentLayoutState())}
+      if(previousLayout.widgetHost !== this.documentLayout.widgetHost || previousLayout.widgetCandidate !== this.documentLayout.widgetCandidate
+        || previousLayout.canStartWidgetLayout !== this.documentLayout.canStartWidgetLayout
+        || previousLayout.widgetVariant !== this.documentLayout.widgetVariant) {
+        this.updateDocumentLayoutsVisibility()
+      }
       this.documentLayoutError = ""
       this.selectedSectionPath = selectedSection ? [...selectedSection.path] : null
       this.sectionType = selectedSection?.type ?? activeSection?.type ?? null
@@ -10065,7 +10190,7 @@ export class DomEditor extends LitElement {
     const openingExample = !liveSessionId && !openingLinkedDocument && exampleId !== null
     if(!embedded && !liveSessionId && reference?.kind !== "backend" && reference?.kind !== "shared" && import.meta.env.MODE !== "test") void this.loginToBackend(undefined, true)
     if(liveSessionId) void this.joinLiveSession(liveSessionId)
-    this.restoreInstalledPackages()
+    const firstUse = this.restoreInstalledPackages()
     const catalog = this.loadPackageCatalog()
     // Local packages live in WebWriter's own origin (its service worker), which an embedding page is not.
     const restoration = embedded ? Promise.resolve() : this.restoreLocalPackages()
@@ -10077,10 +10202,11 @@ export class DomEditor extends LitElement {
       this.frameStartTimer = undefined
       this.frameStarted = true
     }
-    void Promise.allSettled([catalog, restoration]).then(([, restored]) => {
+    this.layoutPackagesReady = Promise.allSettled([catalog, restoration]).then(async ([, restored]) => {
       if(restored.status === "rejected") {
         this.localPackageError = restored.reason instanceof Error ? restored.reason.message : String(restored.reason)
       }
+      if(firstUse && !embedded && !liveSessionId && (this.frameStarted || this.frameStartTimer === timer)) await this.installDefaultPackages()
       if(!openingLinkedDocument && !openingExample && !embedded) startFrame()
     })
     if(embedded) this.embeddedStartup = {ready: Promise.allSettled([restoration]).then(() => {}), start: startFrame}
@@ -10393,6 +10519,7 @@ export class DomEditor extends LitElement {
       attachment: "Show attachment keyboard",
     }[keyboardKind])
     const documentLoading = (this.documentLoading || this.linkedDocumentLoading) && !this.linkedSignIn
+    const layouts = guard([this.installedPackages, this.localPackages, this.packages, siteLanguageRevision()], () => widgetLayouts(this.installedPackages, this.localPackages, this.packages))
     const recentDocumentsDependencies = [this.recentDocuments, this.accessibleRecentDocumentIds,
       this.savedDocuments, this.backendClient, this.backendClient?.session]
     return html`
@@ -10439,6 +10566,7 @@ export class DomEditor extends LitElement {
           .collaborationStatus=${this.collaborationStatus}
           .collaborationError=${this.collaborationError}
           .packages=${this.packages}
+          .widgetLayouts=${layouts}
           .interfaceLanguage=${language()}
           .documentLanguage=${this.documentLanguage}
           .localPackages=${this.localPackages}
@@ -10599,7 +10727,7 @@ export class DomEditor extends LitElement {
           ></iframe>
         ` : ""}
         ${this.frameStarted ? keyed(this.frameRevision, html`<iframe
-          class=${`editor-frame${documentLoading || this.documentFramePending ? " loading" : ""}${this.documentRootHovered ? " root-hovered" : ""}${this.documentRootSelected ? " root-selected" : ""}`}
+          class=${`editor-frame${documentLoading || this.documentFramePending ? " loading" : ""}${this.documentRootHovered && !this.documentRootSelected ? " root-hovered" : ""}`}
           allow="camera; microphone; display-capture"
           allowfullscreen
           title=${t("DOM editor")}
@@ -10720,7 +10848,8 @@ export class DomEditor extends LitElement {
         .elementSelected=${this.nodeSelection}
         .documentSelected=${this.documentRootSelected}
         .documentThemeStyles=${this.documentThemeStyles}
-        .documentLayout=${this.documentLayout}
+        .documentLayout=${this.layoutPickerState}
+        .widgetLayouts=${layouts}
         .documentLayoutError=${this.documentLayoutError}
         .documentHead=${this.documentHead}
         @document-head-action=${this.handleDocumentHeadAction}
@@ -10756,8 +10885,8 @@ export class DomEditor extends LitElement {
         <div class="document-layouts-panel" ?inert=${this.documentLayoutsDismissed} aria-hidden=${String(this.documentLayoutsDismissed)}>
           <div class="document-layouts-clip">
             ${when(!this.documentLayoutsDismissed && !documentLoading, () => guard([
-              this.documentLayout, this.historyState.preview, this.htmlPending, this.fileOperationActive, siteLanguageRevision(),
-              this.documentLayoutError, this.documentThemeSignature, ...recentDocumentsDependencies,
+              this.documentLayout, this.fileDirty, this.freshDocumentLayoutSnapshot, this.historyState.preview, this.htmlPending, this.fileOperationActive, siteLanguageRevision(),
+              this.documentLayoutError, this.documentThemeSignature, this.installedPackages, this.localPackages, this.packages, ...recentDocumentsDependencies,
             ], () => html`<section class="document-layouts-bar" aria-labelledby="document-layouts-title">
               <div class="document-layouts-heading">
                 <div class="document-layouts-main-heading"><h2 id="document-layouts-title"><span class="document-layouts-main-title">${t("Layouts")}</span><span class="document-layouts-combined-title">${t("Layouts & Recently opened")}</span></h2>
@@ -10781,10 +10910,10 @@ export class DomEditor extends LitElement {
               </div>
               <div class="document-layouts-options">
                 <div class="document-layout-cards" role="group" aria-label=${t("Layouts")}>
-                  ${documentLayoutModes.map(mode => renderDocumentLayoutCard(mode, this.documentLayout,
-                    this.historyState.preview !== null || this.htmlPending,
-                    selected => this.handleDocumentLayoutChange(new CustomEvent("document-layout-change", {detail: {mode: selected}})),
-                  ))}
+                  ${renderLayoutCards(widgetLayouts(this.installedPackages, this.localPackages, this.packages), this.layoutPickerState,
+                    this.historyState.preview !== null || this.htmlPending || this.fileOperationActive,
+                    detail => this.handleDocumentLayoutChange(new CustomEvent("document-layout-change", {detail})),
+                  )}
                 </div>
                 <nav class="document-layouts-documents" aria-labelledby="recent-documents-title">
                   ${this.visibleRecentDocuments.length ? html`<ul>${this.visibleRecentDocuments.map(document => html`<li>

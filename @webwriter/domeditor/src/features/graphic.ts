@@ -1026,7 +1026,7 @@ export class GraphicFeature extends EditorFeature {
     insertGraphic: ({shape}: {type: "insertGraphic", shape?: GraphicShapeType}) => {
       if(shape !== undefined && !isGraphicShapeType(shape)) throw new TypeError(`Unsupported graphic shape '${String(shape)}'`)
       const graphic = this.createGraphic(shape)
-      this.editor.features.manipulation.insert(graphic, 0, false, this.editor.features.canvas.active || this.editor.features.slides.active || undefined)
+      this.editor.features.manipulation.insert(graphic, 0, false, this.editor.positioning.active || undefined)
       this.captureInsertedGraphic(graphic)
     },
     addGraphicShape: ({shape, paint, onlyIfUnselected}: {type: "addGraphicShape", shape: GraphicShapeType, paint?: GraphicShapePaint, onlyIfUnselected?: boolean}) => {
@@ -1343,7 +1343,7 @@ export class GraphicFeature extends EditorFeature {
     const html = this.#shapeClipboardHTML(id)
     if(!graphic || !html || typeof ClipboardItem !== "function" || !navigator.clipboard?.write) return false
     await navigator.clipboard.write([new ClipboardItem({"text/html": new Blob([html], {type: "text/html"})})])
-    if(this.#capturedGraphic() !== graphic || !this.editor.features.slides.allowsSelection()
+    if(this.#capturedGraphic() !== graphic || !this.editor.positioning.allowsSelection()
       || !this.editor.features.board.allowsSelection() || this.#shapeClipboardHTML(id) !== html
       || shapes.length !== this.selectedShapes.length || shapes.some(shape => !this.selectedShapes.includes(shape))) return false
     this.#deleteShapes(graphic, shapes)
@@ -1352,7 +1352,7 @@ export class GraphicFeature extends EditorFeature {
 
   #canDeleteSelection(graphic: SVGSVGElement, shapes: SVGGraphicsElement[]) {
     return shapes.length > 0 && !this.#labelEditor && this.#drawGraphic !== graphic && this.#canEditGraphic(graphic)
-      && this.editor.features.slides.allowsSelection() && this.editor.features.board.allowsSelection()
+      && this.editor.positioning.allowsSelection() && this.editor.features.board.allowsSelection()
       && shapes.every(shape => !this.#isLocked(shape) && this.editor.allows("delete", shape))
   }
 

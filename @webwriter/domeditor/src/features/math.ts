@@ -2,13 +2,12 @@ import {localizeControl, t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {$, fixedClientX, createAnchorPositioner, cloneWithoutEditorMarkers, clearEditorMarkerClasses, authoredClassValue, isAppendixInteraction, isFormControlInteraction, isOnApple, isWidgetShadowInteraction, removeEditorMarker} from "../utility"
-import {MATH_NAMESPACE, mathArity, mathBoundaryPoint, mathCommandAliases, mathElement, mathOutsidePoint, mathRoot, mathRowNames, mathStructureOptions, mathTokenNames, mathTokenType, parseMathFragment, type MathSelectionState} from "../math"
+import {MATH_NAMESPACE, emptyMath, mathArity, mathBoundaryPoint, mathCommandAliases, mathElement, mathOutsidePoint, mathRoot, mathRowNames, mathStructureOptions, mathTokenNames, mathTokenType, parseMathFragment, type MathSelectionState} from "../math"
 
 import {hasTextStyleMark, styleMarkNames, textStyleMarks, textStyleMarkRules, textStyleMarkValue, type MarkName, type TextStyleMark} from "../marks"
 import {parseInlineStyle} from "../inline-style-declarations"
 import {MathCompletionInput} from "./math-completion"
 import type {TransformationFeature} from "./transformation"
-import {isSlide} from "../document-layout"
 import {mathKeyboardTabEvent} from "../editor-bridge"
 import formulaIcon from "@tabler/icons/outline/math.svg?raw"
 
@@ -20,9 +19,6 @@ type FormulaGeometry = {box: FormulaBox, matrices: WeakMap<Element, DOMMatrix>}
 const formulaPlacementProperty = /^(?:position|top|right|bottom|left|inset(?:-.+)?|(?:min-|max-)?(?:width|height|inline-size|block-size)|margin(?:-.+)?|box-sizing|aspect-ratio|z-index|translate|rotate|scale|transform(?:-origin|-box)?)$/
 const indexOf = (node: Node) => Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)
 const isMath = (node: Node): node is Element => node instanceof Element && node.namespaceURI === MATH_NAMESPACE
-const emptyMath = (node: Node): boolean => node instanceof Text ? !node.data.trim()
-  : isMath(node) && (node.localName === "math" || node.localName === "mrow" || node.localName === "mstyle" || mathTokenNames.has(node.localName))
-    && Array.from(node.childNodes).every(emptyMath)
 const isRow = (node: Node): node is Element => isMath(node) && mathRowNames.has(node.localName)
 const isToken = (node: Node): node is Element => isMath(node) && mathTokenNames.has(node.localName)
 const plainToken = (node: Node): node is Element => isToken(node) && Array.from(node.childNodes).every(child => child.nodeType === Node.TEXT_NODE)
@@ -237,7 +233,7 @@ export class MathFeature extends EditorFeature {
 
   private inWidget(element: Element) {
     for(let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
-      if(ancestor.localName.includes("-") || ancestor.hasAttribute("is")) return true
+      if(ancestor.localName.includes("-") || ancestor.hasAttribute("is")) return !this.editor.positioning.isSurface(ancestor)
     }
     return false
   }
@@ -534,7 +530,7 @@ export class MathFeature extends EditorFeature {
     let element = node instanceof Element ? node : node?.parentElement
     let block: Element | null = null
     while(element && element !== document.body) {
-      if(element.localName.includes("-") || element.hasAttribute("is")) return null
+      if(element.localName.includes("-") || element.hasAttribute("is")) return this.editor.positioning.isSurface(element) ? block : null
       if(!block && element.namespaceURI === document.body.namespaceURI
         && this.editor.features.manipulation.isTextBlock(element)) block = element
       element = element.parentElement
@@ -548,7 +544,7 @@ export class MathFeature extends EditorFeature {
 
   private isSpatialItem(element: Element) {
     const {canvas, slides} = this.editor.features
-    return canvas.active && element.parentElement === document.body || slides.active && isSlide(element.parentElement)
+    return canvas.active && element.parentElement === document.body || slides.isSurface(element.parentElement)
   }
 
   /** The top-level layout item owns its placement and rotation in either mode. */
@@ -644,7 +640,11 @@ export class MathFeature extends EditorFeature {
       || !document.body.contains(selection.anchorNode)) return false
     let container = selection.anchorNode instanceof Element ? selection.anchorNode : selection.anchorNode.parentElement
     while(container && container !== document.body) {
-      if(container.localName.includes("-") || container.hasAttribute("is") || container.namespaceURI !== document.body.namespaceURI) return false
+      if(container.localName.includes("-") || container.hasAttribute("is")) {
+        if(this.editor.positioning.isSurface(container)) break
+        return false
+      }
+      if(container.namespaceURI !== document.body.namespaceURI) return false
       container = container.parentElement
     }
     // Activate designMode before creating an empty MathML caret. Focusing the
@@ -1732,7 +1732,7 @@ export class MathFeature extends EditorFeature {
     // The appendix is outside the canvas transform and the slide's CSS zoom.
     // Measure in the formula's layout coordinates when it has its own axes.
     probe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;transform-origin:0 0"
-    if(this.editor.features.slides.active) probe.style.zoom = String(zoom)
+    if(this.editor.positioning.bounded) probe.style.zoom = String(zoom)
     else probe.style.transform = `scale(${zoom})`
     probe.setAttribute("aria-hidden", "true")
     const baseline = document.createElement("span")

@@ -1,3 +1,4 @@
+import type {ReadableElement} from "./dom-readers"
 import {printingClass} from "./print-class.js"
 
 export type WidgetLookup = (element: Element) => boolean
@@ -91,10 +92,18 @@ export function markEditorOnlyNode<T extends Element>(element: T): T {
   return element
 }
 
+/** SnapDOM's hidden sandbox and image decoder can outlive a capture. */
+export function isSnapshotMeasurement(element: ReadableElement) {
+  return element.getAttribute("data-snapdom-internal") === "" && element.getAttribute("aria-hidden") === "true"
+    && (element.localName === "iframe" && !element.hasAttribute("src") && !element.hasAttribute("srcdoc")
+      || element.localName === "div" && element.getAttribute("data-snapdom-sandbox") === "true")
+}
+
 export function isEditorOnlyNode(node: Node): boolean {
   if(node.nodeType !== 1) return false
   const element = node as Element
-  return (element.ownerDocument as ArtifactDocument)[editorOnlyKey]?.has(element) === true || element.classList.contains("◆editor-only") || element.hasAttribute("data-webwriter-editor-only")
+  return (element.ownerDocument as ArtifactDocument)[editorOnlyKey]?.has(element) === true || element.classList.contains("◆editor-only")
+    || element.hasAttribute("data-webwriter-editor-only") || isSnapshotMeasurement(element)
 }
 
 export function isInsideEditorOnlyNode(element: Element | null | undefined): boolean {

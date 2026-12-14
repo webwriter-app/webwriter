@@ -70,7 +70,7 @@ function classicFrameShellPlugin() {
   }
 }
 
-function localPackageServiceWorkerPlugin() {
+export function localPackageServiceWorkerPlugin() {
   let config
   return {
     name: 'local-package-service-worker-root',

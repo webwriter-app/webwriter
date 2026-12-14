@@ -2029,7 +2029,7 @@ export class MediaFeature extends EditorFeature {
       const element = template.content.firstElementChild!
       const end = this.editor.doc.beginUndoGroup()
       try {
-        this.editor.features.manipulation.insert(template.content, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
+        this.editor.features.manipulation.insert(template.content, 0, false, (this.editor.positioning.active) || undefined)
         if(!element.isConnected) return false
         this.applySearchResult(element, result)
         this.editor.features.selection.captureElement(element)
@@ -2044,7 +2044,7 @@ export class MediaFeature extends EditorFeature {
       const template = document.createElement("template")
       template.innerHTML = mediaDefaultHTML(media)
       const element = template.content.firstElementChild!
-      this.editor.features.manipulation.insert(template.content, 0, false, (this.editor.features.canvas.active || this.editor.features.slides.active) || undefined)
+      this.editor.features.manipulation.insert(template.content, 0, false, (this.editor.positioning.active) || undefined)
       if(element.isConnected) {
         this.editor.features.selection.captureElement(element)
       }

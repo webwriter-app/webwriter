@@ -1,6 +1,40 @@
+import type {StructuralEditing} from "./structural-editing"
+import type {LayoutViewportContext, LayoutViewport} from "./layout-viewport"
 import {validateGroupingRules, type WidgetGroupingRules} from "./widget-grouping.js"
 import {compatibleControl, isRecord, widgetOptionTypes, type UnknownRecord, type WidgetOptionType, type WidgetOptionState, type WidgetOptionGroupState, type WidgetActionState} from "@webwriter/lit/widget-options"
 export * from "@webwriter/lit/widget-options"
+
+/** Optional instance getters for a block or full-page layout widget. */
+export interface LayoutWidget extends HTMLElement {
+  /** The host itself or a direct light DOM child widget, or null for flow editing. */
+  readonly editingSurface?: HTMLElement | null
+  readonly layoutState?: WidgetLayoutState | null
+  readonly surfaceOptions?: SurfaceOptions | null
+  readonly structuralEditing?: StructuralEditing | null
+  mountLayoutViewport?: (context: LayoutViewportContext) => LayoutViewport | null
+}
+
+export type SurfaceOptions = {
+  readonly emptyHint?: string | null
+  readonly grid?: {readonly spacing: number, readonly visible: "always" | "drag" | "never"}
+  readonly removeEmptyText?: boolean
+  readonly resizeHeight?: boolean
+}
+
+export type WidgetLayoutState = {
+  readonly variant?: string
+  /** Optional initial flow page. It must be an empty direct child widget. */
+  readonly defaultChild?: HTMLElement
+  readonly defaultAttributes?: readonly string[]
+  readonly surfaceDefaultAttributes?: readonly string[]
+}
+
+export function isWidgetLayoutState(value: unknown): value is WidgetLayoutState {
+  return isRecord(value) && (value.variant === undefined || typeof value.variant === "string" && value.variant.trim().length > 0)
+    && (value.defaultChild === undefined || value.defaultChild instanceof HTMLElement)
+    && [value.defaultAttributes, value.surfaceDefaultAttributes].every(list =>
+      list === undefined || Array.isArray(list) && list.every(name => typeof name === "string"))
+}
 
 /** Options and actions of the widget at the selection. */
 export type WidgetOptionsState = {

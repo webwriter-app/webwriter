@@ -45,7 +45,7 @@ const operations = {type: "array", minItems: 1, maxItems: 50, items: object({
   destination: {...string, description: "Previously read destination target ID for move."},
   attributes: {...attributes, description: "Authored attribute names mapped to strings, or null to remove. Required by set_attributes; optional for insert_widget."},
   styles: {...styleDeclarations, description: "CSS property names mapped to authored values, null to remove, or {value, priority}. Required by set_styles."},
-  layout: {type: "string", enum: documentLayouts, description: "Optional on replace_document. Set the requested native layout. For Slides supply slides, one string per page. For other layouts supply the native body contents in html. Omit layout to keep the current layout."},
+  layout: {type: "string", enum: documentLayouts, description: "Optional on replace_document. Choose a layout. For Slides supply slides, one string of positioned content per slide. For Board or Canvas supply the layout's items in html. The editor uses the installed package when available. Omit layout to keep the current layout."},
   rewrite: {type: "boolean", description: "replace_document only: true confirms that the request asks to rewrite or replace the whole document. Without it, replace_document is refused."},
   memberId: {...string, description: "Copy the exact available member ID from list_widgets. An exact installed widget tag is accepted only when uniquely available. Snippets insert their stored example unchanged. Use insert_html for configured markup copied from documented examples."},
 }, ["type"])}

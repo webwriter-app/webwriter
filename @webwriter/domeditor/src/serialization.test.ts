@@ -11,6 +11,31 @@ import {portableLayoutCSS, portableLayoutStylesheetAttribute} from "./document-l
 import type {WebWriterPackage} from "./packages"
 import {parse} from "es-module-lexer"
 
+it("adds the camera reader only for an installed infinite viewport layout", () => {
+  const root = new DOMParser().parseFromString('<body><demo-plane role="document"><p>Item</p></demo-plane></body>', "text/html")
+  const pkg = {scripts: [], styles: [], members: [{kind: "widget", tagName: "demo-plane",
+    editingConfig: {content: "flow*", layout: {viewport: "infinite"}}}]} as unknown as WebWriterPackage
+  appendSerializedAssets(root, [pkg])
+  expect(root.querySelector<HTMLScriptElement>("#webwriter-canvas-viewer")?.dataset.webwriterSurface).toBe("demo-plane")
+  expect(root.querySelector("#webwriter-document-viewer")).toBeNull()
+  root.body.firstElementChild!.removeAttribute("role")
+  appendSerializedAssets(root, [pkg])
+  expect(root.querySelector("#webwriter-canvas-viewer")).toBeNull()
+})
+
+it("omits duplicate viewer and board assets when a package owns them", () => {
+  const root = new DOMParser().parseFromString('<body><demo-plane role="document"><demo-board class="ww-board"></demo-board></demo-plane></body>', "text/html")
+  const pkg = {scripts: [], styles: [], members: [
+    {kind: "widget", tagName: "demo-plane", editingConfig: {content: "flow*", layout: {viewport: "infinite", viewportRuntime: "widget"}}},
+    {kind: "widget", tagName: "demo-board", editingConfig: {content: "section*", structuralEditing: true}},
+  ]} as unknown as WebWriterPackage
+  for(const offline of [false, true]) {
+    appendSerializedAssets(root, [pkg], null, {inlineLayoutRuntime: offline})
+    expect(root.querySelector("#webwriter-canvas-viewer, #webwriter-layout-print")).toBeNull()
+    expect(root.querySelector("#webwriter-widget-sizing")?.textContent ?? "").not.toContain("ww-board-column")
+  }
+})
+
 it.each(documentThemes)("links signed stock $label CSS and restores it inline for offline export", theme => {
   const root = new DOMParser().parseFromString('<head><meta charset="utf-8"><style id="theme" media="screen" blocking="render"></style><style id="custom">p { color: red }</style></head><body><p>Text</p></body>', "text/html")
   const stock = root.getElementById("theme")!

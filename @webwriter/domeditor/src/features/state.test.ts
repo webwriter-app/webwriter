@@ -12,6 +12,7 @@ import {completeAIConversation} from "../ai-client"
 import {createAIProvider} from "../ai-provider"
 import type {AIChangeOperation} from "../ai-tools"
 import {documentLayoutMode} from "../document-layout"
+import type {WebWriterPackage} from "../packages"
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -45,6 +46,45 @@ describe("the AI's view of the selection", () => {
       selection.setBaseAndExtent(text, start - whitespace.length, text, start)
       expect(selection.toString()).toBe(whitespace)
       expect(capabilities()).not.toHaveProperty("selectedText")
+    })
+  })
+})
+
+describe("AI layout package creation", () => {
+  it("uses the installed deck and page with positioned contents and keeps the edit undoable", async() => {
+    await withAIEditor("<p></p>", async editor => {
+      const pkg: WebWriterPackage = {
+        name: "@example/deck", version: "1.0.0", label: "Deck", authors: [], keywords: [], links: {}, scripts: [], styles: [],
+        members: [{id: "deck", packageName: "@example/deck", packageVersion: "1.0.0", exportName: "./widgets/mock-deck.js",
+          kind: "widget", label: "Deck", insertable: true, tagName: "mock-deck",
+          editingConfig: {content: "mock-slide+", layout: {legacy: "slides", legacyPage: "mock-slide"}}},
+        {id: "slide", packageName: "@example/deck", packageVersion: "1.0.0", exportName: "./widgets/mock-slide.js",
+          kind: "widget", label: "Slide", insertable: false, tagName: "mock-slide", editingConfig: {content: "flow*"}}],
+      }
+      editor.features.dependency.setHeadlessPackages([pkg])
+      const state = editor.features.state.actions
+      const {target} = state.readAIDocument({type: "readAIDocument"})
+      const operations: AIChangeOperation[] = [{type: "replace_document", target, layout: "slides",
+        slides: ['<p style="left:40px;top:60px;width:180px">One</p>', '<p style="left:80px;top:200px;width:180px">Two</p>']}]
+      expect(state.checkAIOperations({type: "checkAIOperations", operations})).toMatchObject({status: "checked"})
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "deck", summary: "Deck", operations}))
+        .toMatchObject({status: "previewing"})
+      expect(document.querySelectorAll("mock-deck[role=document] > mock-slide")).toHaveLength(2)
+      expect(document.querySelector("mock-slide > p")?.getAttribute("style")).toContain("left:40px")
+      expect(document.body.classList.contains("ww-slides")).toBe(false)
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "deck"})
+      expect(state.readAIDocument({type: "readAIDocument"})).toMatchObject({layout: "slides"})
+      expect(state.readAIDocument({type: "readAIDocument", includeHead: true})).toMatchObject({
+        review: {slides: [{authoredBodyLines: 1}, {authoredBodyLines: 1}]},
+      })
+      const slide = aiElementTarget(editor, "mock-slide")
+      const checkItem = (html: string) => state.checkAIOperations({type: "checkAIOperations", diagnostics: true, operations: [
+        {type: "insert_html", target: slide, position: "append", html},
+      ]})
+      expect(checkItem("<p>Missing position</p>")).toMatchObject({status: "invalid", diagnostics: [{code: "invalid_layout"}]})
+      expect(checkItem('<p style="left:120px;top:200px;width:180px">Another slide item</p>')).toMatchObject({status: "checked"})
+      expect(state.undoAIEdit({type: "undoAIEdit", editId: "deck"})).toMatchObject({status: "undone"})
+      expect(document.querySelector("mock-deck")).toBeNull()
     })
   })
 })

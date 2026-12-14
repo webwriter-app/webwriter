@@ -14,6 +14,11 @@ The widget class extends `HTMLElement` or a compatible class such as [`LitElemen
 | `isContentEditable` | Indicates whether a user can edit the widget. |
 | `focus(options?)` | Can choose the initial control after insertion or restore focus during capture. Existing shadow-control focus and input selection are preserved. See [Handle selection & input](../guides/focus.md). |
 | `selectionStates` | Optional read-only instance property returning the widget's stable `CustomStateSet`. Opts in to the editor-owned `ww-element-selected` and `ww-element-capture-selected` states. See [Style editor selection](../guides/focus.md#style-editor-selection). |
+| `editingSurface` | Optional getter returning the active [editing surface](#layout-widgets) for free positioning in a block or full-page widget. |
+| `surfaceOptions` | Optional settings for hints, grid, resizing and empty text cleanup. |
+| `structuralEditing` | Optional [structural editing operations](#structural-editing) for a widget with structured content. |
+| `mountLayoutViewport` | Optional [viewport controller](#viewport-controller) for a full-page surface. |
+| `layoutState` | Optional getter describing the current view and which attributes are defaults for [layout switching](#layout-widgets). |
 | `static options` / `options` | [Option declarations](options-actions.md) for the Widget drawer. `hidden`, `disabled`, and `readOnly` can be [functions of the widget](options-actions.md#function-values). |
 | `static actions` / `actions` | [Action declarations](options-actions.md). Each action has a method with the same name. `hidden`, `disabled`, and `disabledReason` can be functions of the widget. |
 | `static effects` / `effects`, `static signals`, `signals` | [Reactive links](#signals) between authored widgets. |
@@ -29,6 +34,87 @@ While the document is printed, the authoring tool adds the class `ww-beforeprint
 The authoring tool handles shadow DOM events of the types in `propagateEvents`. The authoring tool also synchronizes changes that the widget makes to the authored DOM.
 
 Declare placement through `content` expressions and `group` membership, and movement and resize rules through `movable` and `resize`, in the [editing configuration](editing-configuration.md). The `selectionStates` property is a runtime hook on the element, not a configuration field. Its states are temporary presentation state and are excluded from saved HTML, collaboration and undo history.
+
+## Layout widgets
+
+With **Pages** installed, insert a **Slides** or **Canvas** block alongside ordinary text. Slides always use free positioning. Pages and Branching Scenario use normal text flow. For a full-page presentation, choose **Slides** in the bottom [layout switcher](editing-configuration.md#offer-a-full-page-layout) of an empty document or a document containing only a Slides widget. Double-click empty space on a slide to add text, or insert an item from the ribbon. Use the widget's thumbnails to change slides.
+
+Drag from empty slide space or the grey margin to select whole items. Choose **Group** to move, resize and rotate them together. Click a group to select it and click a member again to edit it individually. In a full-page layout, click empty space to clear the selection. In a block, clicking the background captures the widget so you can move or resize it. Double-click to insert text, or drag to select items within that block.
+
+Drag a ribbon item onto a slide to place it at the pointer. A new paragraph, heading, list or formula stays editable until you leave it. If you leave it blank, the editor removes the empty box.
+
+The full-page widget is the first item in the breadcrumb. Select **Slides** to see the **Theme**, **Document** and **Slides** drawers in that order. Select content inside a slide to return to its Style controls.
+
+Register the card and its SVG preview through [editing configuration](editing-configuration.md#offer-a-full-page-layout). Choose the capabilities your host needs. These are structural TypeScript interfaces. No runtime import is required.
+
+```ts
+interface LayoutWidget extends HTMLElement {
+  readonly editingSurface?: HTMLElement | null
+  readonly surfaceOptions?: {
+    readonly emptyHint?: string | null
+    readonly grid?: {readonly spacing: number, readonly visible: "always" | "drag" | "never"}
+    readonly removeEmptyText?: boolean
+    readonly resizeHeight?: boolean
+  } | null
+  readonly structuralEditing?: StructuralEditing | null
+  mountLayoutViewport?(context: LayoutViewportContext): LayoutViewport | null
+  readonly layoutState?: {
+    readonly variant?: string
+    readonly defaultChild?: HTMLElement
+    readonly defaultAttributes?: readonly string[]
+    readonly surfaceDefaultAttributes?: readonly string[]
+  } | null
+}
+```
+
+**Editing surface.** Return the widget itself or a direct light DOM child widget. Declare editable light DOM through `content` on the host and any child used as a surface. Return `null` for ordinary flow editing or while the surface is unavailable. The editor checks on each operation that the surface is connected, belongs to the widget under the pointer or containing the selection and is outside hidden, inert and explicitly read-only subtrees.
+
+**Surface options.** Return live values on the host. A deck can show a hint only on its first page by returning `null` for `emptyHint` elsewhere. The editor shows hints in its shadow appendix. A positive finite `spacing` sets the snap interval in unscaled CSS pixels. With `"drag"` the editor draws dots during movement. With `"always"` the widget draws its own grid. With `"never"` snapping works without a grid. Use `resizeHeight` with a vertical resize capability to enable a bottom handle. Enable `removeEmptyText` to remove an empty paragraph, heading, list or block formula when local selection leaves it. Unrelated or remotely inserted boxes are left alone.
+
+```ts
+get editingSurface() {
+  return this
+}
+
+get surfaceOptions() {
+  return {
+    emptyHint: "Drop content here",
+    grid: {spacing: 20, visible: "always"},
+    removeEmptyText: true,
+    resizeHeight: true,
+  } as const
+}
+```
+
+For a bounded presentation, the widget owns navigation, sizing and page actions. Make each slide a positioning container (for example, with `position: relative`), project its children through a slot, and keep the active index local. The editor positions new items in slide coordinates and leaves existing flow content in place. It scopes multi-selection and grouping to direct children of the current surface. Let pointer events on empty margins reach the host so the editor can start a selection there. Keep thumbnail buttons and other private controls interactive inside the shadow root.
+
+**Layout switching.** Omit `layoutState` for a single view with no default attributes. Return `null` to exclude a view from the switcher. Return an object for an eligible view. Set `variant` to the matching layout entry’s variant for an alternate view of the same widget. For flow layouts, `defaultChild` can identify a single empty child widget such as an initial tab. It must be a direct child and does not enable free positioning. List only attributes whose current values are defaults or generated previews. Use `defaultAttributes` for the host, including when it returns itself, and `surfaceDefaultAttributes` only for a separate child surface. The editor checks the live DOM for content, comments, additional children and other settings before replacing a layout. An edited widget can still return to document flow intact.
+
+For example, a presentation widget can use its own `activePage` property to resolve the current slide. A flow widget can omit `editingSurface`.
+
+```ts
+get editingSurface() {
+  return this.activePage ?? null
+}
+
+get layoutState() {
+  return {surfaceDefaultAttributes: ["thumbnail"]}
+}
+```
+
+Keep both getters synchronous and free of side effects. An embedded widget retains ordinary editing behavior.
+
+### Structural editing
+
+Declare `structuralEditing: true` on the widget and expose the [StructuralEditing interface](../../../src/structural-editing.ts). Expose `selectionStates` from the host’s `ElementInternals.states` to style `:state(ww-structural-controls)` while the controls are active. For actions with `placement: "after"`, give the target an empty `::after` box where the editor can anchor the button. Return an editable scope for the live selection and identify parts by element, label and optional resize axis. Return action descriptors with stable IDs, targets, permissions and an optional control placement. Each `run()` edits the live DOM synchronously and can return a selection target. The editor checks permissions, groups undo and renders controls. Recheck node relationships before each mutation.
+
+Use `inputAction` to match a keyboard or input event to an action ID. Return `"block"` to suppress native editing or `null` to leave the event alone. A `drop` result supplies the parent, insertion reference, indicator rectangle and a synchronous move operation. Keep structural styles, printing and role-specific behavior in the package.
+
+### Viewport controller
+
+For an infinite full-page host, set `layout.viewportRuntime` to `"widget"` and implement [LayoutViewport](../../../src/layout-viewport.ts). The editor calls `mountLayoutViewport(context)` with the document slot, shadow appendix, localization callbacks, change notification and permission-aware editing hooks. The controller converts client coordinates to surface coordinates, handles pan and zoom, and supplies its controls. Report camera changes through `context.onChange()`. Use `context.edit.change()` for authored changes such as setting a starting view. Keep the live camera state private.
+
+Implement `destroy()` to restore the slot and release controls, listeners and observers. Initialize the same controller inside the widget's shadow root for standalone reading. Check for an active top-level document and avoid creating a reader while editing or when displayed as a block. Return the host itself from `editingSurface` and keep the full-page host transparent with zero padding and visible overflow so negative coordinates remain reachable.
 
 ## Undo transactions
 

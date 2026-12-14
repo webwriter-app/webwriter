@@ -13,8 +13,9 @@ import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
 import {flattenDocumentSections, isDocumentSectionName} from "../document-sections"
 import {aiAuthoringGuide, aiAttributeProblems, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty, freeLayoutProblem, generatedLayoutProblem} from "../ai-authoring"
-import {boardClass, canvasClass, documentLayoutMode, layoutPrimitive, slidesClass} from "../document-layout"
+import {boardClass, canvasClass, documentLayoutMode, layoutPrimitive, removePortableLayoutStyles, slidesClass} from "../document-layout"
 import {getDocumentRoot, type DocumentLayoutMode} from "../document-template"
+import {documentLayoutWithPackages, ensureViewportDocumentStyles, legacyLayoutFor, migrateLegacyLayout} from "../legacy-layout-migration"
 import {aiChangeFindings, aiDocumentReviewFacts} from "../ai-change-checks"
 import {documentThemeProperties} from "../document-theme-options"
 import {remapProposedAuthoredIds} from "../authored-identities"
@@ -220,19 +221,20 @@ export class StateFeature extends EditorFeature {
       ? document.body : this.resolveAITarget(options.target)
     const outline = options.mode === "outline"
     const headOnly = options.mode === "head"
+    const layout = documentLayoutWithPackages(document.body, this.editor.features.dependency.installedPackages)
     const {offset, limit} = aiPage(options, outline ? 50 : 200000)
     if(headOnly) {
       const target = this.aiTarget(document.body, true, {titleOnly: true, saveHTML: false})
       const head = this.editor.features.head.state()
       const language = document.documentElement.getAttribute("lang")?.trim()
       const theme = aiDocumentTheme()
-      return {target, mode: "head", layout: documentLayoutMode(), head: {title: head.title, description: head.description, keywords: head.keywords, author: head.author, language: head.language}, headWritable: ["title"], ...(language ? {language} : {}), ...(Object.keys(theme).length ? {theme} : {})}
+      return {target, mode: "head", layout, head: {title: head.title, description: head.description, keywords: head.keywords, author: head.author, language: head.language}, headWritable: ["title"], ...(language ? {language} : {}), ...(Object.keys(theme).length ? {theme} : {})}
     }
     if(options.mode === "boundary") {
       return {
         target: this.aiTarget(document.body, false, {bodyBoundary: true, saveHTML: false}),
         mode: "boundary", nodeType: Node.ELEMENT_NODE, tagName: "body", htmlScope: "contents",
-        layout: documentLayoutMode(), childCount: document.body.childNodes.length,
+        layout, childCount: document.body.childNodes.length,
         firstChild: this.aiBoundaryInfo(document.body.firstChild), lastChild: this.aiBoundaryInfo(document.body.lastChild),
       }
     }
@@ -246,12 +248,12 @@ export class StateFeature extends EditorFeature {
       target: this.aiTarget(node, !outline && offset === 0 && nextOffset === undefined),
       nodeType: node.nodeType, tagName: node instanceof Element ? node.localName : null,
       htmlScope: node === document.body ? "contents" : "node",
-      layout: documentLayoutMode(),
+      layout,
       ...(language ? {language} : {}),
       ...(outline ? {nodes: children.slice(offset, offset + limit).map(child => this.aiNodeInfo(child))}
         : {html: html.slice(offset, offset + limit)}),
       offset, total, nextOffset, truncated: offset > 0 || nextOffset !== undefined,
-      ...(options.includeHead && node === document.body ? {review: aiDocumentReviewFacts(document.body)} : {}),
+      ...(options.includeHead && node === document.body ? {review: aiDocumentReviewFacts(document.body, this.editor.features.dependency.installedPackages)} : {}),
       ...(options.includeHead ? {head: (() => { const {title, description, keywords, author, language} = this.editor.features.head.state(); return {title, description, keywords, author, language} })(), headWritable: ["title"]} : {}),
       ...(options.includeHead && node === document.body && Object.keys(aiDocumentTheme()).length ? {theme: aiDocumentTheme()} : {}),
     }
@@ -342,7 +344,7 @@ export class StateFeature extends EditorFeature {
         ...children.slice(range.endOffset),
       ])
     }
-    else if(!this.editor.features.board.allowsSelection(range) || !this.editor.features.slides.allowsSelection(range)) {
+    else if(!this.editor.features.board.allowsSelection(range) || !this.editor.positioning.allowsSelection(range)) {
       throw new Error("Select content within one layout item before replacing it.")
     }
   }
@@ -395,13 +397,18 @@ export class StateFeature extends EditorFeature {
 
   /** Coordinates and sizes of what a proposal places in the current Canvas or Slides; items it keeps unchanged keep theirs. */
   private aiFreeLayoutProblem(fragment: DocumentFragment, range: Range) {
-    const mode = documentLayoutMode()
+    const packages = this.editor.features.dependency.installedPackages
+    const mode = documentLayoutWithPackages(document.body, packages)
     if(mode !== "slides" && mode !== "canvas") return
     const existing = cloneRangeContents(range)
     this.editor.clearEditingArtifacts(existing)
     const replaced = Array.from(existing.querySelectorAll("*"))
     const parent = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
-    return freeLayoutProblem(fragment, mode, parent, item => replaced.some(old => old.isEqualNode(item)))
+    const layout = legacyLayoutFor(mode, packages)
+    const host = getDocumentRoot()
+    const directSurface = layout?.host === host.localName && (mode === "canvas" ? parent === host
+      : parent?.parentElement === host && layout.page === parent.localName)
+    return freeLayoutProblem(fragment, mode, parent, item => replaced.some(old => old.isEqualNode(item)), directSurface)
   }
 
   private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[], checking = false, attachmentFiles: AIAttachmentFile[] = []) {
@@ -471,7 +478,7 @@ export class StateFeature extends EditorFeature {
         const applySources = prepareSources(fragment)
         const layoutProblem = this.aiFreeLayoutProblem(fragment, range)
         if(layoutProblem) throw new AIValidationError({code: "invalid_layout", operationIndex: draft.index, element: null, message: layoutProblem, suggestion: layoutProblem})
-        if(range.startContainer !== range.endContainer && (!this.editor.features.board.allowsSelection(range) || !this.editor.features.slides.allowsSelection(range))) {
+        if(range.startContainer !== range.endContainer && (!this.editor.features.board.allowsSelection(range) || !this.editor.positioning.allowsSelection(range))) {
           throw new Error("Select content within one layout item before replacing it.")
         }
         saved.identity.forEach(node => invalidated.add(node))
@@ -619,15 +626,29 @@ export class StateFeature extends EditorFeature {
       if(changingLayout && getDocumentRoot() !== document.body) throw new Error("A custom document template owns this document's layout")
       const proposedBody = changingLayout ? document.implementation.createHTMLDocument("").body : undefined
       if(proposedBody) applyAILayout(proposedBody, layout!)
-      const fragment = this.aiFragment(source, range, availableWidgets, proposedBody, checking, preserved, authoringVocabulary())
-      const applySources = prepareSources(fragment)
+      let fragment = this.aiFragment(source, range, availableWidgets, proposedBody, checking, preserved, authoringVocabulary())
       const layoutProblem = layout ? generatedLayoutProblem(fragment, layout) : this.aiFreeLayoutProblem(fragment, range)
       if(layoutProblem) throw new AIValidationError({code: "invalid_layout", operationIndex: draft.index, element: null, message: layoutProblem, suggestion: layoutProblem})
+      const packages = this.editor.features.dependency.installedPackages
+      let layoutWidget = false
+      if(layout && legacyLayoutFor(layout, packages)) {
+        // Validate the request's layout markup first, then project that same
+        // fragment into the installed package's authored form for both
+        // preview validation and the live undoable mutation.
+        const proposed = document.implementation.createHTMLDocument("")
+        applyAILayout(proposed.body, layout)
+        proposed.body.append(fragment)
+        layoutWidget = migrateLegacyLayout(proposed, packages)
+        fragment = proposed.createDocumentFragment()
+        fragment.append(...Array.from(proposed.body.childNodes))
+      }
+      const layoutInDOM = layoutWidget ? "document" : layout
+      const applySources = prepareSources(fragment)
       draft.edit([range.startContainer as Element], () => {
         const copy = draft.copy(target)
         const dest = operation.type === "insert_html" ? this.aiInsertionRange(copy, operation.position) : draft.document.createRange()
         if(operation.type === "replace_document") {
-          if(layout) applyAILayout(draft.document.body, layout)
+          if(layoutInDOM) applyAILayout(draft.document.body, layoutInDOM)
           dest.selectNodeContents(copy)
         }
         else if(operation.type === "replace_html") dest.selectNode(copy)
@@ -641,9 +662,13 @@ export class StateFeature extends EditorFeature {
           ? this.aiInsertionRange(target, operation.position) : document.createRange()
         if(operation.type === "replace_document") current.selectNodeContents(target)
         else if(operation.type === "replace_html") current.selectNode(target)
-        if(proposedBody) {
+        if(proposedBody || layoutWidget) {
           if(documentLayoutMode() !== previousLayout || getDocumentRoot() !== document.body) throw new Error("The document layout changed; read the current document again")
-          applyAILayout(document.body, layout!)
+          applyAILayout(document.body, layoutInDOM!)
+          if(layoutWidget) {
+            if(previousLayout !== "document") removePortableLayoutStyles(document, previousLayout)
+            ensureViewportDocumentStyles(document)
+          }
         }
         applySources()
         current.deleteContents()
@@ -1087,7 +1112,7 @@ export class StateFeature extends EditorFeature {
     readAIEditorCapabilities: ({topic = "overview", ...options}: {type: "readAIEditorCapabilities", topic?: string} & AIAuthoringReferenceOptions) => {
       if(topic === "schema") return readAIAuthoringReference(options)
       if(topic === "context") return {
-        layout: documentLayoutMode(), topLevelElements: document.body.childElementCount,
+        layout: documentLayoutWithPackages(document.body, this.editor.features.dependency.installedPackages), topLevelElements: document.body.childElementCount,
         ...this.aiSelectionOverview(),
       }
       if(!["overview", "elements", "styles"].includes(topic)) throw new TypeError("Unknown capability topic")

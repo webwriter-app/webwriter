@@ -26,7 +26,8 @@ import {
   widgetReferenceFromReadme,
   type AIWidgetElementReference,
 } from "../ai-widget-reference"
-import {boardClass, canvasClass, documentLayoutMode, slidesClass, type DocumentLayoutMode} from "../document-layout"
+import {boardClass, canvasClass, slidesClass, type DocumentLayoutMode} from "../document-layout"
+import {documentLayoutWithPackages, initializePackageLayout, legacyLayoutFor, migrateLegacyLayout} from "../legacy-layout-migration"
 import {
   mediaSearchAttribution,
   mediaSearchKinds,
@@ -202,16 +203,25 @@ export class HeadlessDocumentSession {
           loadedPackages = []
         }
       }
+      migrateLegacyLayout(document, loadedPackages)
     }
     else {
       document.documentElement.lang = fallbackLanguage
       const charset = document.createElement("meta")
       charset.setAttribute("charset", "utf-8")
       document.head.append(charset)
-      const paragraph = document.createElement("p")
-      document.body.append(paragraph)
-      if(options.layout && options.layout !== "document") {
-        document.body.classList.add(layoutClasses[options.layout])
+      const requested = options.layout ?? "document"
+      const installedNames = new Set(loadedPackages.map(pkg => pkg.name))
+      const providers = options.allowPackageInstall === false ? loadedPackages
+        : [...loadedPackages, ...(options.catalog ?? []).filter(pkg => !installedNames.has(pkg.name))]
+      const layout = legacyLayoutFor(requested, providers)
+      const starter = layout?.member.kind === "snippet" ? await registry.fetchSnippet(layout.member, fallbackLanguage).catch(() => undefined) : undefined
+      if(layout && initializePackageLayout(document, layout, starter)) {
+        if(!installedNames.has(layout.pkg.name)) loadedPackages.push(layout.pkg)
+      }
+      else {
+        document.body.append(document.createElement("p"))
+        if(requested !== "document") document.body.classList.add(layoutClasses[requested])
       }
     }
 
@@ -1066,7 +1076,7 @@ export class HeadlessDocumentSession {
             status: accepted.status ?? "applied",
             summary,
             removedUnsafeItems: accepted.removedUnsafeItems ?? 0,
-            layout: documentLayoutMode(document.body),
+            layout: documentLayoutWithPackages(document.body, this.installedPackages),
             title: this.editor.features.head.title,
             findings,
           }
@@ -1099,7 +1109,7 @@ export class HeadlessDocumentSession {
     return {
       html,
       title: this.editor.features.head.title,
-      layout: documentLayoutMode(document.body),
+      layout: documentLayoutWithPackages(document.body, this.installedPackages),
       packages: this.installedPackages.map(pkg => ({name: pkg.name, version: pkg.version})),
     }
   }

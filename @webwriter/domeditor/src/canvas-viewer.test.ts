@@ -53,6 +53,22 @@ const mockCameraCanvas = () => {
 }
 
 describe("standalone canvas reader", () => {
+  it("fits only the exported infinite host's items and detaches when the host changes", async () => {
+    document.body.removeAttribute("class")
+    document.body.innerHTML = '<example-plane role="document"><p>Text</p><div class="ww-canvas-starting-view"></div></example-plane>'
+    const host = document.body.firstElementChild!
+    expect(mountCanvasReader()).toBeNull()
+    const script = document.createElement("script")
+    script.id = "webwriter-canvas-viewer"
+    script.dataset.webwriterSurface = host.localName
+    document.head.append(script)
+    reader = mountCanvasReader()!
+    expect(reader.viewer.items()).toEqual([host.firstElementChild])
+    host.replaceWith(host.cloneNode(true))
+    await settle()
+    expect(hasPresentationState(document.documentElement, "canvas-active")).toBe(false)
+  })
+
   it("draws the grid once per frame at fractional zoom and resizes its pixel buffer", async () => {
     vi.stubGlobal("devicePixelRatio", 2)
     vi.stubGlobal("innerWidth", 960)

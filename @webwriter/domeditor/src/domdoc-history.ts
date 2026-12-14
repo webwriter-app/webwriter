@@ -18,6 +18,7 @@ type ReviewBinding = {
 
 type HistoryHost = {
   scopes(): UndoScope[]
+  captureTransaction(transaction: Y.Transaction): boolean
   sync(origin?: unknown): void
   commitPendingChanges(): void
   transact(change: () => void, origin: unknown): void
@@ -65,7 +66,10 @@ export class SharedDOMHistory {
   }
 
   #createUndoManager() {
-    const manager = new Y.UndoManager(this.host.scopes(), {trackedOrigins: new Set([this.localEditOrigin])})
+    const manager = new Y.UndoManager(this.host.scopes(), {
+      trackedOrigins: new Set([this.localEditOrigin]),
+      captureTransaction: this.host.captureTransaction,
+    })
     stampUndo(manager, () => this.#undoGroup, this.#clearRedo, this.#queueHistoryState)
     this.#trackHistorySelections(manager)
     return manager

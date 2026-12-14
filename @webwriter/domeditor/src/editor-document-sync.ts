@@ -224,13 +224,15 @@ export class EditorDocumentReplica {
 
   /** Compare authored content, excluding CRDT bookkeeping and browser empty
    * text placeholders. This is used only for small, unsaved fresh documents. */
-  authoredSignature() {
+  authoredSignature(derivedAttributes?: (tag: string) => readonly string[] | undefined) {
     const visit = (node: Y.XmlElement | Y.XmlText): unknown => {
       if(node instanceof Y.XmlText) return [3, node.toString()]
       const view = this.#view(node)
       if(view.nodeType !== 1) return [view.nodeType, view.textContent]
       const element = view as ReadableElement
-      const attrs = Array.from(element.attributes).filter(attr => attr.name !== "style" || attr.value !== "")
+      const derived = element.localName.includes("-") ? derivedAttributes?.(element.localName) : undefined
+      const attrs = Array.from(element.attributes).filter(attr => (attr.name !== "style" || attr.value !== "")
+        && (attr.namespaceURI !== null || !derived?.includes(attr.name)))
         .map(attr => [attr.namespaceURI, attr.name, attr.value]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
       let children = node.toArray() as (Y.XmlElement | Y.XmlText)[]
       if(["p", "h1", "h2", "h3", "h4", "h5", "h6"].includes(element.localName)

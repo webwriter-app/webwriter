@@ -1,7 +1,9 @@
-import {css, html} from "lit"
+import type {DefaultLayout} from "../app-settings"
+import {css, html, nothing} from "lit"
 import {guard} from "lit/directives/guard.js"
 import {documentLayoutConversionReason, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
-import {documentLayoutLabel} from "../document-template"
+import {isPackageLayout, packageDisplayText, packageMemberConfig, type PackageMember, type WebWriterPackage} from "../packages"
+import {documentLayoutLabel, documentLayoutModes} from "../document-template"
 import {ribbonIcon} from "../ribbon-icons"
 import {language, t} from "../site-language"
 
@@ -11,6 +13,7 @@ export const documentLayoutIcon = (mode: DocumentLayoutMode) => ({document: "Doc
 /** Shared with the layout gallery so both pickers use the same visual language. */
 export const documentLayoutPreviewStyles = css`
     .layout-preset-icon {display: none}
+    .layout-preset-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
     .layout-preset {
       box-sizing: border-box;
       display: flex;
@@ -103,6 +106,8 @@ export const documentLayoutPreviewStyles = css`
       place-items: center;
     }
 
+    .document-layout-preview > svg { width: 2rem; height: 2rem; color: #9db4ca; }
+    .document-layout-preview img { background: #f8fafc; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
     .document-layout-preview .layout-preset-item { box-sizing: border-box; overflow: hidden; }
     .document-layout-preview .mock-page { width: 2.9rem; max-width: 60%; height: 100%; padding: 0.35rem; background: white; }
     .document-layout-preview .mock-heading { width: 62%; height: 0.3rem; margin-bottom: 0.2rem; }
@@ -156,13 +161,12 @@ export function renderDocumentLayoutPreview(mode: DocumentLayoutMode) {
   `
 }
 
-export function renderDocumentLayoutCard(mode: DocumentLayoutMode, state: DocumentLayoutState, disabled: boolean, select: (mode: DocumentLayoutMode) => void) {
-  const selected = mode === state.mode
-  const reason = documentLayoutConversionReason(state, mode)
-  const label = t(documentLayoutLabel(mode))
+function layoutCard(choice: LayoutChoice, label: string, selected: boolean, reason: string | null, disabled: boolean,
+  select: () => void, preview: unknown) {
   return html`<button
     class="layout-preset document-layout-change"
-    data-mode=${mode}
+    data-mode=${"mode" in choice ? choice.mode : nothing}
+    data-layout-member=${"memberId" in choice ? choice.memberId : nothing}
     type="button"
     aria-pressed=${String(selected)}
     title=${reason ?? (selected ? `Current layout: ${label}` : label)}
@@ -170,6 +174,68 @@ export function renderDocumentLayoutCard(mode: DocumentLayoutMode, state: Docume
     ?disabled=${disabled || selected || Boolean(reason)}
     @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
     @mousedown=${(event: MouseEvent) => { if(event.button === 0) event.preventDefault() }}
-    @click=${() => select(mode)}
-  >${guard([mode, language()], () => html`<span class="layout-preset-icon" aria-hidden="true">${ribbonIcon(documentLayoutIcon(mode))}</span>${renderDocumentLayoutPreview(mode)}`)}</button>`
+    @click=${select}
+  >${preview}</button>`
+}
+
+export function renderDocumentLayoutCard(mode: DocumentLayoutMode, state: DocumentLayoutState, disabled: boolean, select: (mode: DocumentLayoutMode) => void) {
+  return layoutCard({mode}, t(documentLayoutLabel(mode)), mode === state.mode && !state.widgetHost,
+    documentLayoutConversionReason(state, mode), disabled, () => select(mode), guard([mode, language()], () => html`
+      <span class="layout-preset-icon" aria-hidden="true">${ribbonIcon(documentLayoutIcon(mode))}</span>${renderDocumentLayoutPreview(mode)}`))
+}
+
+export type WidgetLayout = {member: PackageMember, legacy?: DocumentLayoutMode, host: string, variant?: string, order?: number, label: string, preview?: string}
+export type LayoutChoice = {mode: DocumentLayoutMode} | {memberId: string}
+
+export const layoutKey = ({host, variant}: Pick<WidgetLayout, "host" | "variant">): DefaultLayout =>
+  `widget:${host}:${variant ?? ""}`
+
+export const layoutForPreference = (layouts: readonly WidgetLayout[], key: DefaultLayout) =>
+  layouts.find(layout => layoutKey(layout) === key || layout.legacy === key)
+
+/** A host can offer several layouts distinguished by its live layoutState.variant. */
+export function widgetLayouts(installed: WebWriterPackage[], local: WebWriterPackage[] = [], catalog: WebWriterPackage[] = []) {
+  const layouts = new Map<string, WidgetLayout>()
+  // A published release must never shadow the active version or a local build.
+  const packages = new Map<string, WebWriterPackage>()
+  for(const pkg of [...installed, ...local, ...catalog]) if(!packages.has(pkg.name)) packages.set(pkg.name, pkg)
+  for(const pkg of packages.values()) for(const member of pkg.members) {
+    if(!member.insertable) continue
+    const config = packageMemberConfig(pkg, member)?.layout
+    if(!isPackageLayout(config)) continue
+    const host = member.kind === "widget" ? member.tagName : config.host
+    const key = `${host}:${config.variant ?? ""}`
+    if(!host || layouts.has(key) || !pkg.members.some(item => item.kind === "widget" && item.tagName === host)) continue
+    layouts.set(key, {member, host, legacy: config.legacy, variant: config.variant, order: config.order, label: packageDisplayText(pkg, "label", language(), member),
+      preview: member.layoutPreviewUrl})
+  }
+  return [...layouts.values()].sort((a, b) => a.order === b.order ? 0 : (a.order ?? Infinity) - (b.order ?? Infinity))
+}
+
+export function renderLayoutCards(layouts: WidgetLayout[], state: DocumentLayoutState, disabled: boolean,
+  select: (choice: LayoutChoice) => void) {
+  // Existing native documents retain their conversion paths.
+  if(state.mode !== "document" || !layouts.length && !state.widgetHost) {
+    const native = state.widgetHost ? {...state, widgetHost: undefined} : state
+    return documentLayoutModes.map(mode => renderDocumentLayoutCard(mode, native, disabled, mode => select({mode})))
+  }
+  return html`
+    ${renderDocumentLayoutCard("document", state, disabled, mode => select({mode}))}
+    ${layouts.map(({host, variant, member, label, preview}) => {
+      const current = host === state.widgetHost && variant === state.widgetVariant
+      const blocked = !current && !state.canStartWidgetLayout && (host !== state.widgetCandidate || variant !== state.widgetVariant)
+      const choice = {memberId: member.id}
+      return layoutCard(choice, label, current, blocked ? t("Requires an empty layout") : null, disabled, () => select(choice),
+        guard([host, preview, label, member.iconUrl], () => html`
+          <span class="layout-preset-icon" aria-hidden="true">${member.iconUrl
+            ? html`<img alt="" draggable="false" src=${member.iconUrl}>` : ribbonIcon("Packages")}</span>
+          <span class="layout-preset-preview document-layout-preview" aria-hidden="true">
+            ${ribbonIcon("Packages")}
+            ${preview ? html`<img alt="" draggable="false" src=${preview}
+              @load=${(event: Event) => (event.currentTarget as HTMLImageElement).hidden = false}
+              @error=${(event: Event) => (event.currentTarget as HTMLImageElement).hidden = true}>` : nothing}
+          </span>
+          <span class="layout-preset-name">${label}</span>`))
+    })}
+  `
 }

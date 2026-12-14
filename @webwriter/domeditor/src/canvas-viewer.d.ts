@@ -30,6 +30,7 @@ export function edgePanDelta(position: number, start: number, end: number): numb
 /** The JavaScript module is also embedded verbatim in exports. */
 export class CanvasViewer {
   constructor(slot: HTMLSlotElement, background: HTMLCanvasElement, controls: HTMLElement, panSurface?: HTMLElement | null, onChange?: () => void, loadSnapdom?: LoadSnapdom, isAuthoredMutation?: (record: MutationRecord) => boolean, t?: Translate, bind?: BindCopy)
+  readonly surface: HTMLElement
   readonly zoom: number
   readonly active: boolean
   items(): Element[]
@@ -59,5 +60,6 @@ export class CanvasViewer {
   destroy(): void
 }
 export const canvasControlsStyles: string
+export const canvasViewportStyles: string
 export const canvasReaderCopy: readonly string[]
 export function mountCanvasReader(loadSnapdom?: LoadSnapdom, translations?: Record<string, string>): {viewer: CanvasViewer, destroy(): void} | null

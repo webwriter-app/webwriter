@@ -17,6 +17,27 @@ beforeEach(async () => {
 })
 
 describe("document templates", () => {
+  it("tracks selection inside a layout for the appendix controls and clears it on exit", async () => {
+    document.body.innerHTML = '<example-board role="document"><section>Text</section></example-board>'
+    await Promise.resolve()
+    $.move(document.querySelector("section")!)
+    document.dispatchEvent(new Event("selectionchange"))
+    expect(hasPresentationState(document.body, "template-selection")).toBe(true)
+    // The selection feature would immediately restore a document caret.
+    editor.features.selection.disable()
+    try {
+      document.getSelection()!.removeAllRanges()
+      document.dispatchEvent(new Event("selectionchange"))
+      expect(hasPresentationState(document.body, "template-selection")).toBe(false)
+    }
+    finally { editor.features.selection.enable() }
+    $.move(document.querySelector("section")!)
+    document.dispatchEvent(new Event("selectionchange"))
+    document.body.replaceChildren()
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    expect(hasPresentationState(document.body, "template-selection")).toBe(false)
+  })
+
   it("derives a template only from a sole role=document widget", () => {
     document.body.innerHTML = '<main role="document"></main>'
     expect(getDocumentTemplate()).toBeNull()
@@ -76,7 +97,10 @@ describe("Fill viewport", () => {
     expect(document.body.querySelectorAll("p, div").length).toBeGreaterThan(0)
     expect(editor.features.manipulation.getStyleState([], target, false).target?.fillViewport).toBe(true)
     expect(editor.toHTML(true)).toContain('role="document group"')
-    expect(editor.toHTML(false)).toContain("100dvh")
+    const html = editor.toHTML(false)
+    expect(html).toContain("100dvh")
+    expect(html).toMatch(/html:has\(> body[^{}]+\[role~="document"\]\)\s*\{\s*overflow: clip !important;/)
+    expect(html).toMatch(/body[^{}]+ > \[role~="document"\]\s*\{[^{}]*overflow: auto;/)
     expect(toggle(false)).toBe(true)
     expect(target.getAttribute("role")).toBe("group")
   })

@@ -15,7 +15,7 @@ export class AttributionFeature extends EditorFeature {
   protected handlesFormControlInteractions = true
 
   private root(element: Element) {
-    return this.editor.features.slides.active && this.editor.features.slides.containingSlide(element.parentElement) || getDocumentRoot()
+    return this.editor.positioning.bounded && this.editor.positioning.surfaceAt(element.parentElement) || getDocumentRoot()
   }
 
   private canAttribute(element: Element) {

@@ -35,6 +35,7 @@ import {checkHeadingClipboard} from "./heading-clipboard"
 import {checkBottomPanelMotion, checkPanelMotion} from "./panel-motion"
 import {checkSlideMotion} from "./slide-motion"
 import {checkParagraphClipboard} from "./paragraph-clipboard"
+import {checkEditableSlots} from "./editable-slots"
 import {checkFormulaPaste} from "./formula-paste"
 import {checkListDeletion} from "./list-deletion"
 import {checkLineDeletion} from "./line-deletion"
@@ -311,6 +312,7 @@ await check("Panels animate without resizing document or drawer contents", check
 await check("Bottom panes slide without resizing document or pane contents", checkBottomPanelMotion)
 await check("Slide navigation is brief and respects disabled motion", checkSlideMotion)
 await check("paragraph clipboard preserves separate paragraphs at a text caret", checkParagraphClipboard)
+await check("named slot editing preserves projected card faces", checkEditableSlots)
 await check("formula paste avoids placeholder breaks", checkFormulaPaste)
 await check("list editing splits and indents selected items", checkListEditing)
 await check("soft breaks render a new line on the first press and accept native typing", checkSoftLineBreak)

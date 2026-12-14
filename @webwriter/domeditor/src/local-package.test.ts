@@ -128,6 +128,22 @@ describe("loadLocalPackage", () => {
     expect(result.warnings).toEqual(present ? [] : [expect.objectContaining({code: "missing-export", path: "assets/demo.svg"})])
   })
 
+  it.each([true, false])("loads a package layout with an optional SVG preview (present=%s)", async present => {
+    const definition = JSON.parse(manifest({"./layouts/demo.svg": "./assets/demo.svg"}))
+    definition.editingConfig["./widgets/demo-widget"].layout = {preview: "./layouts/demo.svg"}
+    const result = await loadLocalPackage(nestedDirectory({
+      files: {"package.json": JSON.stringify(definition), "icon.svg": "icon"},
+      directories: {
+        assets: {files: present ? {"demo.svg": "<svg/>"} : {}},
+        dist: {files: {"demo.js": "bundle"}},
+        snippets: {files: {"example.html": "<p>Example</p>"}},
+      },
+    }), {urlFor})
+    expect(result.package.members.find(member => member.tagName === "demo-widget")?.layoutPreviewUrl)
+      .toBe(present ? urlFor("assets/demo.svg") : undefined)
+    expect(result.warnings).toEqual(present ? [] : [expect.objectContaining({code: "missing-export", path: "assets/demo.svg"})])
+  })
+
   it("reports a missing configured bundle while returning usable metadata", async () => {
     const result = await loadLocalPackage(directory({files: {"package.json": manifest(), "icon.svg": "icon"}}), {urlFor})
     expect(result.package.members).toEqual([])
@@ -355,6 +371,26 @@ describe("readLocalPackageReadme", () => {
     expect(editingConfigWarnings({
       "./widgets/w-self": {split: "invalid" as never},
     }, contents)).toEqual([expect.objectContaining({code: "invalid-editing-option", path: "./widgets/w-self"})])
+  })
+
+  it("accepts named editable slots on widgets with a content expression", () => {
+    const metadata = {name: "@local/demo", version: "0.1.0", exports: {
+      "./widgets/demo-widget.js": "./widget.js", "./snippets/demo.html": "./demo.html",
+    }}
+    const key = "./widgets/demo-widget"
+    const editingConfig = {[key]: {content: "flow+", editableSlots: ["front", "back"]}}
+    const contents = packageContents(metadata, editingConfig, urlFor, undefined, "en")
+    expect(editingConfigWarnings(editingConfig, contents)).toEqual([])
+    expect(editingConfigWarnings({
+      [key]: {editableSlots: ["front"]},
+      "./snippets/demo": {content: "flow+", editableSlots: ["back"]},
+    }, contents).map(({message}) => message)).toEqual([
+      expect.stringContaining("requires a widget 'content' expression"),
+      expect.stringContaining("requires a widget 'content' expression"),
+    ])
+    expect(editingConfigWarnings({[key]: {content: "flow+", editableSlots: [""]}}, contents)).toEqual([
+      expect.objectContaining({code: "invalid-editing-option", path: key}),
+    ])
   })
 
   it("validates snippet dependencies and full compatible host export names", () => {

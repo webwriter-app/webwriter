@@ -1,4 +1,5 @@
 import {mathGreekLetters} from "./math-input"
+import {getWidgetSurface} from "./document-template"
 
 /** Formula tools describe commands, never a second document representation. */
 export const MATH_NAMESPACE = "http://www.w3.org/1998/Math/MathML"
@@ -85,6 +86,10 @@ export const mathCommandAliases: Record<string, string> = {
 }
 
 export const mathTokenNames = new Set(["mi", "mn", "mo", "mtext", "ms"])
+export const emptyMath = (node: Node): boolean => node instanceof Text ? !node.data.trim()
+  : node instanceof Element && node.namespaceURI === MATH_NAMESPACE
+    && (node.localName === "math" || node.localName === "mrow" || node.localName === "mstyle" || mathTokenNames.has(node.localName))
+    && Array.from(node.childNodes).every(emptyMath)
 export const mathRowNames = new Set(["math", "mrow", "msqrt", "mtd", "mstyle", "mpadded", "mphantom", "merror", "menclose"])
 export const mathArity: Record<string, number> = {mfrac: 2, mroot: 2, msup: 2, msub: 2, msubsup: 3, mover: 2, munder: 2, munderover: 3}
 export const mathElement = (name: string, ...children: (Node | string)[]) => {
@@ -97,8 +102,12 @@ export function mathRoot(node: Node | null): Element | null {
   let element = node instanceof Element ? node : node?.parentElement
   let root: Element | null = null
   while(element && element !== document.body) {
-    // Widgets, including contentful widgets, own their internal mathematics.
-    if(element.localName.includes("-") || element.hasAttribute("is")) return null
+    // A layout's public surface exposes authored content. Nested widgets
+    // still own their internal mathematics.
+    if(element.localName.includes("-") || element.hasAttribute("is")) {
+      if(root && element === getWidgetSurface(element)) break
+      return null
+    }
     if(element.namespaceURI === MATH_NAMESPACE && element.localName === "math") root = element
     element = element.parentElement
   }

@@ -1,7 +1,7 @@
 import {attributionReaderCopy, attributionSelector} from "./attribution.js"
 import {collectReferences, documentReaderCopy} from "./document-viewer.js"
-import {documentLayoutMode, ensurePortableLayoutStyles, portableLayoutStylesheetAttribute} from "./document-layout"
-import {getDocumentRoot} from "./document-template"
+import {boardBlockStyles, boardWidgetStyles, documentLayoutMode, ensurePortableLayoutStyles, portableLayoutStylesheetAttribute} from "./document-layout"
+import {boardBlockSelector, getDocumentRoot, isBoardRoot} from "./document-template"
 import {canvasFallbackId, canvasReaderCopy} from "./canvas-viewer.js"
 import {translationsFor} from "./site-translations"
 import {distributionReaderCopy} from "./distribution-reader"
@@ -170,6 +170,7 @@ function appendRuntimeScript(head: HTMLHeadElement, id: string, entry: keyof typ
     }
   }
   head.append(script)
+  return script
 }
 
 function appendCanvasFallback(head: HTMLHeadElement) {
@@ -222,7 +223,13 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
   documentElement.querySelectorAll('script[id="webwriter-scoped-registry"]').forEach(script => script.remove())
   // Replace an earlier export's runtime, including after a template change.
   const layout = documentLayoutMode(body)
-  const canvas = layout === "canvas"
+  const definitions = packageWidgetSchemaDefinitions(packages)
+  const surface = getDocumentRoot(body)
+  const canvas = layout === "canvas" || surface !== body && definitions.some(({tagName, editingConfig}) =>
+    tagName === surface.localName && editingConfig?.content && editingConfig.layout?.viewport === "infinite" && editingConfig.layout.viewportRuntime !== "widget")
+  const ownsStructure = (element: Element) => definitions.some(({tagName, editingConfig}) =>
+    tagName === element.localName && editingConfig?.content && editingConfig.structuralEditing === true)
+  const legacyBoard = isBoardRoot(surface, body) && !ownsStructure(surface)
   if(layout !== "document" && !inlineLayoutRuntime) {
     const {source, integrity} = layoutRuntime.stylesheets[layout]
     for(const style of head.querySelectorAll("style")) {
@@ -234,17 +241,18 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     appendRuntimeStylesheet(head, "webwriter-slide-fragment-styles", "slide-fragments", inlineLayoutRuntime)
   }
   if(canvas && !inlineLayoutRuntime) appendCanvasFallback(head)
-  if(layout === "board" || canvas && permissions.size) {
+  if(legacyBoard || canvas && permissions.size) {
     appendRuntimeScript(head, "webwriter-layout-print", "print", inlineLayoutRuntime)
   }
-  if(getDocumentRoot(body) === body && layout === "document") {
+  if(surface === body && layout === "document") {
     const entry = collectReferences(body).length ? "document-references" : "document"
     appendRuntimeScript(head, "webwriter-document-viewer", entry, inlineLayoutRuntime,
       {translations: translationsFor(documentElement.lang), keys: documentReaderCopy})
   }
   if(canvas && !permissions.size) {
-    appendRuntimeScript(head, "webwriter-canvas-viewer", "canvas", inlineLayoutRuntime,
+    const script = appendRuntimeScript(head, "webwriter-canvas-viewer", "canvas", inlineLayoutRuntime,
       {canvas, translations: translationsFor(documentElement.lang), keys: canvasReaderCopy})
+    if(surface !== body) script.dataset.webwriterSurface = surface.localName
   }
   const tags = new Set<string>()
   visitSerializableElements(documentElement, distribution, element => tags.add(element.localName))
@@ -252,7 +260,9 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     appendRuntimeScript(head, "webwriter-widget-effects", "widget-effects", inlineLayoutRuntime)
   }
   documentElement.querySelectorAll('style[id="webwriter-widget-sizing"]').forEach(style => style.remove())
-  const widgetSizing = documentWidgetStyleSource(packageWidgetSchemaDefinitions(packages))
+  const widgetSizing = documentWidgetStyleSource(definitions)
+    + (surface !== body && legacyBoard ? boardWidgetStyles : "")
+    + (Array.from(body.querySelectorAll(boardBlockSelector)).some(block => !ownsStructure(block)) ? boardBlockStyles : "")
   if(widgetSizing) {
     const style = owner.createElement("style")
     style.id = "webwriter-widget-sizing"
@@ -260,10 +270,10 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
     head.append(style)
   }
   if(permissions.size) {
-    const widgets = packageWidgetSchemaDefinitions(packages).filter(widget => tags.has(widget.tagName))
+    const widgets = definitions.filter(widget => tags.has(widget.tagName))
     appendRuntimeScript(head, "webwriter-distribution-reader", "distribution-reader", inlineLayoutRuntime, {
       canvas, widgets, insert: permissions.has("insert"), translations: translationsFor(documentElement.lang),
-      keys: [...portableControlCopy.common, ...portableControlCopy[layout]],
+      keys: [...portableControlCopy.common, ...portableControlCopy[canvas ? "canvas" : layout]],
     })
   }
   const known = new Set<string>()

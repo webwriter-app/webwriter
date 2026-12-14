@@ -70,6 +70,7 @@ import {
   type RibbonMenuName,
 } from "./ribbon-menu-config"
 import "./ribbon-tab"
+import {layoutKey, type WidgetLayout} from "./layout-preview"
 import "./settings-panel"
 import {type SettingsPanel, type SettingsTab} from "./settings-panel"
 import {EditingControls} from "./editing-controls"
@@ -190,6 +191,7 @@ export class AppRibbon extends EditingControls {
     interfaceLanguage: {attribute: false},
     documentLanguage: {attribute: false},
     editingSnippetId: {attribute: false},
+    widgetLayouts: {attribute: false},
     installedPackages: {attribute: false},
     recentDocuments: {attribute: false},
     localPackagesLoading: {type: Boolean, attribute: false},
@@ -1320,6 +1322,7 @@ export class AppRibbon extends EditingControls {
   documentLanguage = ""
   editingSnippetId: string | null = null
 
+  widgetLayouts: WidgetLayout[] = []
   installedPackages: WebWriterPackage[] = []
 
   recentDocuments: {id: string, title: string}[] = []
@@ -3328,8 +3331,15 @@ export class AppRibbon extends EditingControls {
 
   private fileButtonsForStorage(buttons: RibbonMenuButton[]) {
     if(this.embedded) return embeddedFileButtons(buttons)
-    return buttons.map(button => this.settings.activeCloudServiceId && typeof button !== "string" && ["Save", "Save as"].includes(button.label)
-      ? {...button, submenu: []} : button)
+    return buttons.map(button => {
+      if(typeof button === "string") return button
+      if(button.label === "New" && this.widgetLayouts.length) return {...button, submenu: [
+        {label: "Document", action: "new:document", icon: "Document"},
+        ...this.widgetLayouts.map(layout => ({label: layout.label, literalLabel: true, action: `new:${layoutKey(layout)}`,
+          iconUrl: layout.member.iconUrl, icon: "Packages"})),
+      ]}
+      return this.settings.activeCloudServiceId && ["Save", "Save as"].includes(button.label) ? {...button, submenu: []} : button
+    })
   }
 
   private renderFileDrawer(drawer: RibbonMenuGroup) {
@@ -3709,6 +3719,7 @@ export class AppRibbon extends EditingControls {
         </nav>
         <main id="settings-content" class="settings-dialog-main">
           <settings-panel
+            .widgetLayouts=${this.widgetLayouts}
             .settings=${this.settings}
             .tab=${this.settingsTab}
             @settings-change=${this.handleSettingsChange}

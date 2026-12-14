@@ -93,6 +93,16 @@ it.each([
   expect(preview.querySelector("details")?.getAttribute("style")).toBe("rotate:60deg")
 })
 
+it("updates the old generated column background in place and preserves authored board colours", () => {
+  const previous = boardStyles.replace("background: white;", "background: #f4f7fa;")
+  const custom = ".ww-board-column { background: lavender; }"
+  const authored = parse(`<head><style id="layout">${previous}</style><style id="custom">${custom}</style></head>
+    <body class="ww-board"><section class="ww-board-column"><h2>Topic</h2></section></body>`)
+  const preview = parse(previewFrameHTML(authored, previewOptions({executeScripts: false})))
+  expect(preview.getElementById("layout")?.textContent).toBe(boardStyles)
+  expect(preview.getElementById("custom")?.textContent).toBe(custom)
+})
+
 it("repairs an imported board while preserving authored card and widget content", () => {
   const source = '<body class="ww-board"><p>Loose note</p><!--keep--><section class="ww-board-column">'
     + '<article class="ww-board-card" id="saved"><test-widget value="7"><div>Private</div></test-widget></article></section></body>'

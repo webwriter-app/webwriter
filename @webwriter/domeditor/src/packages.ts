@@ -115,6 +115,8 @@ export type PackageEditingConfigEntry = WidgetEditingConfig & {
   uninsertable?: boolean
   /** Full widget tag whose icon is used for this snippet. */
   iconWidget?: string
+  /** Override the child label and ribbon icon under a specific parent widget. */
+  presentationByParent?: Record<string, {label: LocalizedText, icon: string}>
   /** Optional package names required when inserting this snippet. */
   dependencies?: string[]
   compatibleHosts?: string[]
@@ -130,7 +132,7 @@ export type PackageEditingConfigEntry = WidgetEditingConfig & {
 /** Options the editor reads from an editing-config entry. */
 export const packageEditingConfigOptions = [
   "label", "description", "category", "uninsertable", "group", "inline", "content", "isolating", "marks", "propagateEvents", "sharedData",
-  "split", "excludedDescendants", "importFormats", "exportFormats", "iconWidget", "dependencies",
+  "split", "editableSlots", "excludedDescendants", "derivedAttributes", "hoverOutline", "structuralEditing", "importFormats", "exportFormats", "iconWidget", "presentationByParent", "layout", "dependencies",
   "compatibleHosts", "equivalentTo", "compatibleSnippets",
 ] as const
 
@@ -198,6 +200,7 @@ export type PackageMember = {
   description?: string
   insertable: boolean
   iconUrl?: string
+  layoutPreviewUrl?: string
   tagName?: string
   htmlUrl?: string
   scriptUrl?: string
@@ -208,6 +211,7 @@ export type PackageMember = {
 export type PackageInsertionItem = {
   section: "Packages"
   name: string
+  presentationByParent?: PackageEditingConfigEntry["presentationByParent"]
   label?: LocalizedText
   packageName: string
   packageLabel?: LocalizedText
@@ -416,6 +420,20 @@ export const isPackageName = (value: unknown): value is string =>
 const isWidgetTag = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/.test(value)
 
+export const isPresentationByParent = (value: unknown): value is NonNullable<PackageEditingConfigEntry["presentationByParent"]> =>
+  isRecord(value) && Object.entries(value).every(([tag, entry]) => isWidgetTag(tag) && isRecord(entry)
+    && isLocalizedText(entry.label) && typeof entry.icon === "string" && entry.icon.length > 0)
+
+export const isPackageLayout = (value: unknown): value is NonNullable<PackageEditingConfigEntry["layout"]> =>
+  isRecord(value) && (value.host === undefined || isWidgetTag(value.host))
+    && (value.variant === undefined || typeof value.variant === "string" && value.variant.trim().length > 0)
+    && (value.order === undefined || Number.isFinite(value.order))
+    && (value.viewport === undefined || value.viewport === "infinite")
+    && (value.viewportRuntime === undefined || value.viewport === "infinite" && value.viewportRuntime === "widget")
+    && (value.legacy === undefined || value.legacy === "canvas" || value.legacy === "slides" || value.legacy === "board")
+    && (value.legacy === "slides" ? isWidgetTag(value.legacyPage) : value.legacyPage === undefined)
+    && (value.preview === undefined || typeof value.preview === "string" && value.preview.startsWith("./"))
+
 export function parsePackageWidgetReference(value: unknown) {
   if(typeof value !== "string") return
   const separator = value.lastIndexOf("/widgets/")
@@ -569,7 +587,7 @@ export function packageInsertionItems(packages: WebWriterPackage[], includeUnins
   return packages.flatMap(pkg => [...pkg.members, ...compatible.filter(member => member.packageName === pkg.name)]
     .filter(member => member.insertable || includeUninsertable)
     .map(member => {
-      const {category: configuredCategory, label} = packageMemberConfig(pkg, member) ?? {}
+      const {category: configuredCategory, label, presentationByParent} = packageMemberConfig(pkg, member) ?? {}
       const packageLabel = packageRootConfig(pkg)?.label
       const category = typeof configuredCategory === "string" ? configuredCategory.trim()
         : isLocalizedText(configuredCategory) ? configuredCategory : undefined
@@ -578,6 +596,7 @@ export function packageInsertionItems(packages: WebWriterPackage[], includeUnins
         name: member.kind === "widget" && member.tagName && (!member.label || member.label === member.tagName || member.label === titleCase(member.exportName))
           ? widgetNameLabel(member.tagName) : member.label,
         ...(label ? {label} : {}),
+        ...(member.kind === "widget" && isPresentationByParent(presentationByParent) ? {presentationByParent} : {}),
         packageName: member.packageName,
         ...(packageLabel ? {packageLabel} : {}),
         kind: member.kind,
@@ -666,8 +685,8 @@ export function customElementsManifestPath(manifest?: Pick<WebWriterPackageManif
   return path ? packageListingPath(path) : undefined
 }
 
-function packageMemberIconPath(manifest: WebWriterPackageManifest, tagName: string) {
-  const target = resolvePackageExport(manifest.exports?.[webWriterPackageExportName("widget-icon", tagName)])
+function packageSvgPath(manifest: WebWriterPackageManifest, name: string) {
+  const target = resolvePackageExport(manifest.exports?.[name])
   if(!target || !/^\.\/[^*?#\\]+\.svg$/i.test(target)) return
   try { return packagePath(target).join("/") }
   catch { return undefined }
@@ -828,6 +847,7 @@ export type PackageMemberSource = {
   inferredStylePath?: string
   /** Optional member icon. Its absence never makes a member unusable. */
   iconPath?: string
+  layoutPreviewPath?: string
 }
 
 export type PackageContents = {
@@ -874,7 +894,9 @@ export function packageContents(
     const config = editingConfig[key] ?? {}
     const tagName = key.split("/").at(-1)!
     const iconTag = isWidget ? tagName : config.iconWidget
-    const iconPath = typeof iconTag === "string" ? packageMemberIconPath(manifest, iconTag) : undefined
+    const iconPath = typeof iconTag === "string" ? packageSvgPath(manifest, webWriterPackageExportName("widget-icon", iconTag)) : undefined
+    const layoutPreviewPath = isPackageLayout(config.layout) && config.layout.preview
+      ? packageSvgPath(manifest, config.layout.preview) : undefined
     const base = {
       id: `${manifest.name}@${manifest.version}:${key}`,
       packageName: manifest.name,
@@ -884,16 +906,17 @@ export function packageContents(
       description: localizedText(config.description, locale),
       insertable: config.uninsertable !== true,
       iconUrl: iconPath ? urlFor(iconPath) : iconUrl,
+      ...(layoutPreviewPath ? {layoutPreviewUrl: urlFor(layoutPreviewPath)} : {}),
       editingConfig: config,
     }
     if(isSnippet) {
       const path = normalizePath(target)
-      members.push({member: {...base, kind: "snippet", htmlUrl: urlFor(path)}, requiredPaths: [path], iconPath})
+      members.push({member: {...base, kind: "snippet", htmlUrl: urlFor(path)}, requiredPaths: [path], iconPath, layoutPreviewPath})
       continue
     }
     let widget = widgets.get(key)
     if(!widget) {
-      widget = {source: {member: {...base, kind: "widget", tagName}, requiredPaths: [], iconPath}}
+      widget = {source: {member: {...base, kind: "widget", tagName}, requiredPaths: [], iconPath, layoutPreviewPath}}
       widgets.set(key, widget)
       members.push(widget.source)
     }

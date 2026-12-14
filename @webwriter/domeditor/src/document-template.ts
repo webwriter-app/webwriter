@@ -1,3 +1,4 @@
+import {isSnapshotMeasurement} from "./editor-artifacts"
 import {hasClass, type ReadableElement, type ReadableNode} from "./dom-readers"
 
 export const documentLayoutModes = ["document", "canvas", "slides", "board"] as const
@@ -9,12 +10,18 @@ export const boardClass = "ww-board"
 export const canvasClass = "ww-canvas"
 export const slidesClass = "ww-slides"
 
+/** Resolve the live, schema-checked surface for selection and content queries. */
+let widgetSurface: ((node: Node) => HTMLElement | null) | undefined
+export function setWidgetSurfaceResolver(resolve?: (node: Node) => HTMLElement | null) { widgetSurface = resolve }
+export function getWidgetSurface(node: Node) { return widgetSurface?.(node) ?? null }
+
 /** Empty text containers do not prevent a lone item from owning the viewport.
  * Widgets and native media remain content even without light-DOM text. */
 function hasDocumentContent(node: ReadableNode, body: ReadableElement): boolean {
   if(node.nodeType === 3) return Boolean(node.textContent?.trim())
   if(node.nodeType !== 1) return false
   const element = node as ReadableElement
+  if(isSnapshotMeasurement(element)) return false
   if(element.parentElement === body && hasViewportDocumentRole(element)) return true
   if(element.localName.includes("-") || element.hasAttribute("is")) return true
   if(["script", "style", "link", "meta", "template"].includes(element.localName)) return false
@@ -40,9 +47,14 @@ export function viewportStyleDisabled(name: string) {
 /** Authored CSS travels with role=document through collaboration and export. */
 export const viewportDocumentStyles = `
 @media screen {
+  html:has(> body:not(.ww-canvas, .ww-slides, .ww-board) > [role~="document"]) {
+    overflow: clip !important;
+    scrollbar-gutter: auto !important;
+  }
   body:not(.ww-canvas, .ww-slides, .ww-board):has(> [role~="document"]) {
     box-sizing: border-box; display: flow-root; position: relative;
-    width: 100% !important; inline-size: 100% !important; max-width: none !important; max-inline-size: none !important; min-height: 100dvh;
+    width: 100% !important; inline-size: 100% !important; max-width: none !important; max-inline-size: none !important;
+    height: 100dvh !important; min-height: 0 !important; overflow: clip !important;
     margin: 0 !important; padding: 0 !important;
   }
   body:not(.ww-canvas, .ww-slides, .ww-board) > [role~="document"] {
@@ -76,6 +88,16 @@ export function documentLayoutMode(body: ReadableElement = document.body): Docum
   const modes = ([["board", boardClass], ["slides", slidesClass], ["canvas", canvasClass]] as const).filter(([, name]) => hasClass(body, name))
   return modes.length === 1 && getDocumentRoot(body) === body ? modes[0][0] : "document"
 }
+
+/** A layout widget can opt into the same authored column/card structure as a native board. */
+export function isBoardRoot(element: ReadableElement | null, body = element?.ownerDocument.body) {
+  if(!element || !hasClass(element, boardClass)) return false
+  return Boolean(body && (element === body ? documentLayoutMode(body) === "board"
+    : hasViewportDocumentRole(element) ? getDocumentTemplate(body) === element : element.localName.includes("-")))
+}
+
+export const boardBlockSelector = 'body .ww-board:not([role~="document"])'
+export const boardWidgetSelector = 'body > [role~="document"].ww-board'
 
 /** Whether an element is the current body-equivalent editing root. */
 export function isDocumentRoot(element: Element | null | undefined): boolean {

@@ -4,6 +4,7 @@ import {getElementPresentation, imageMapPopupImage, imageMapPopups, popupDisplay
 import {elementAttributeState} from "./element-attributes"
 import {descendantElements, type ReadableElement} from "./dom-readers"
 import {language, setLanguage} from "./site-language"
+import {packageInsertionItems, type WebWriterPackage} from "./packages"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -39,6 +40,27 @@ describe("widget element presentation", () => {
     try {
       expect(getElementPresentation(prompt)).toEqual({name: "Aufgabenstellung", literalName: true, icon: "Packages", iconUrl: "https://example.test/quiz.svg"})
       expect(elementAttributeState(prompt, [0])).toMatchObject({name: "Aufgabenstellung", icon: "Packages", iconUrl: "https://example.test/quiz.svg"})
+    }
+    finally { setLanguage(originalLanguage, false) }
+  })
+
+  it("uses a contextual name and icon only under the configured direct parent", () => {
+    const pkg: WebWriterPackage = {
+      name: "demo", version: "1.0.0", label: "Demo", authors: [], keywords: [], links: {}, scripts: [], styles: [],
+      members: [{kind: "widget", packageName: "demo", packageVersion: "1.0.0", id: "page", label: "Page", insertable: false,
+        tagName: "demo-page", exportName: "./widgets/demo-page", iconUrl: "page.svg",
+        editingConfig: {label: "Page", presentationByParent: {"demo-deck": {label: {_: "Slide", de: "Folie"}, icon: "Rectangle"}}}}],
+    }
+    const items = packageInsertionItems([pkg], true)
+    const deck = document.createElement("demo-deck")
+    const page = deck.appendChild(document.createElement("demo-page"))
+    const originalLanguage = language()
+    setLanguage("de", false)
+    try {
+      expect(getElementPresentation(page, items)).toEqual({name: "Folie", literalName: true, icon: "Rectangle"})
+      expect(getElementPresentation("demo-page", items).name).toBe("Page")
+      deck.appendChild(document.createElement("demo-tabs")).append(page)
+      expect(getElementPresentation(page, items)).toMatchObject({name: "Page", iconUrl: "page.svg"})
     }
     finally { setLanguage(originalLanguage, false) }
   })
