@@ -8,6 +8,7 @@ import {documentThemeProperties} from "../document-theme-options"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {webcrypto} from "node:crypto"
 import {nothing} from "lit"
+import {createAIProvider, type AIProviderStore} from "../ai-provider"
 import {documentRecoveryMaxStalenessMs, documentRecoveryPollMs, documentRecoveryQuietMs, DomEditor} from "./dom-editor"
 import {excludedMarkNames} from "../marks"
 import {AppRibbon} from "./ribbon"
@@ -13157,6 +13158,46 @@ describe("DomEditor.execute()", () => {
       data: {type: "editor-frame-pointerdown", appendix: false, targetPath: [0]}}))
     expect(focus).toHaveBeenCalledOnce()
     ;(editor as any).editorOpaque = false
+  })
+
+  it.each(["same-origin", "isolated"])("closes the AI model picker on pointer input in a %s frame", async mode => {
+    const {editor, iframe, editorWindow} = await mountEditor()
+    const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
+    const store = (ribbon as unknown as {aiProviderStore: AIProviderStore}).aiProviderStore
+    const provider = store.upsert({...createAIProvider("ollama"), models: ["test-model"]})
+    const doc = iframe.contentDocument!
+    const input = doc.createElement("input")
+    doc.body.append(input)
+    const host = editor as unknown as {editorOpaque: boolean, bridgeNonce: string}
+    try {
+      ribbon.aiChatOpen = true
+      await vi.waitFor(() => expect(ribbon.aiToolboxTarget?.querySelector(".ai-model-menu")).toBeTruthy())
+      const picker = ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>(".ai-model-trigger")!
+      const menu = ribbon.aiToolboxTarget!.querySelector<RibbonMenu>(".ai-model-menu")!
+      for(const target of [doc.body, input]) {
+        picker.click()
+        await menu.updateComplete
+        menu.shadowRoot!.querySelector<HTMLButtonElement>(".submenu-toggle")!.click()
+        await menu.updateComplete
+        expect(menu.shadowRoot!.querySelector(".submenu")).toBeTruthy()
+        if(mode === "isolated") {
+          host.editorOpaque = true
+          window.dispatchEvent(new MessageEvent("message", {source: editorWindow,
+            data: {type: "editor-frame-pointerdown", bridgeNonce: host.bridgeNonce, formControl: target === input}}))
+          host.editorOpaque = false
+        }
+        else target.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, composed: true}))
+        await menu.updateComplete
+        expect(picker.getAttribute("aria-expanded")).toBe("false")
+        expect(menu.hidden).toBe(true)
+        expect(menu.shadowRoot!.querySelector(".submenu")).toBeNull()
+        expect(ribbon.aiChatOpen).toBe(true)
+      }
+    }
+    finally {
+      host.editorOpaque = false
+      store.remove(provider.id)
+    }
   })
 
   it.each(["canvas", "slides"])("dismisses transient menus before %s claims the pointer, preserving toolbox panes", async mode => {

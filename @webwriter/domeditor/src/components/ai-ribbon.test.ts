@@ -2,6 +2,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {AppRibbon, type AIEditReviewHandler} from "./ribbon"
 import {DomEditorToolbox} from "./toolbox"
+import type {RibbonMenu} from "./ribbon-menu"
 import {AI_KEYS_STORAGE_KEY, AI_PROVIDERS_STORAGE_KEY, createAIProvider, type AIProviderStore} from "../ai-provider"
 import {AIIncompleteTodoError} from "../ai-client"
 import {AIOutputLimitError} from "../ai-context"
@@ -859,7 +860,7 @@ describe("AI prompt ribbon", () => {
     expect(docked.firstElementChild?.classList.contains("ai-chat-brand-button")).toBe(true)
     expect(docked.querySelector('[aria-label="AI settings"]')).not.toBeNull()
     expect(docked.querySelector('[aria-label="Add attachments"]')).not.toBeNull()
-    expect(docked.querySelector<HTMLSelectElement>('[aria-label="AI model and effort"]')!.selectedOptions[0].textContent).toBe("test-model · Medium")
+    expect(docked.querySelector('[aria-label="AI model and effort"]')!.getAttribute("aria-description")).toBe("Test Model · Medium")
     expect(send.parentElement?.classList.contains("ai-composer-surface")).toBe(true)
     expect(getComputedStyle(send).position).toBe("absolute")
 
@@ -886,32 +887,52 @@ describe("AI prompt ribbon", () => {
     expect(docked.querySelectorAll(".ai-chat-message")).toHaveLength(2)
   })
 
-  it("selects a model and effort together and submits both from the combined picker", async () => {
+  it("groups current models by provider and picks medium directly or an effort from a submenu", async () => {
     const ribbon = await mountRibbon()
     const first = await configureProvider(ribbon)
     const store = (ribbon as unknown as {aiProviderStore: AIProviderStore}).aiProviderStore
-    store.upsert({...first, models: ["test-model", "test-model-2025", "whisper-1"], defaultModel: "test-model"}, false)
-    const second = store.upsert({...createAIProvider("ollama"), name: "Other provider", models: ["other-model"], defaultModel: "other-model"})
+    store.upsert({...first, models: ["test-model-v1", "test-model-v2", "whisper-1"], defaultModel: "test-model-v1"}, false)
+    const second = store.upsert({...createAIProvider("ollama"), name: "Other provider",
+      models: ["other-model-v2", "other-model-v3"], defaultModel: "other-model-v3", modelEfforts: {"other-model-v3": "high"}})
     ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".ai-chat-brand-button")!.click()
     await ribbon.updateComplete
     const docked = ribbon.aiToolboxTarget!
-    const picker = docked.querySelector<HTMLSelectElement>('[aria-label="AI model and effort"]')!
-    expect(docked.querySelectorAll(".ai-composer-select")).toHaveLength(1)
-    expect(picker.options).toHaveLength(9)
-    expect(Array.from(picker.querySelectorAll("optgroup"), group => group.label)).toEqual(["Test provider", "Other provider"])
-    expect(Array.from(picker.options, option => option.textContent)).not.toContain("whisper-1 · Medium")
-    expect(Array.from(picker.querySelectorAll("optgroup")[0].querySelectorAll("option"), option => option.textContent?.split(" · ")[0]))
-      .toEqual(["test-model-2025", "test-model-2025", "test-model-2025", "test-model", "test-model", "test-model"])
+    const picker = docked.querySelector<HTMLButtonElement>(".ai-model-trigger")!
+    const menu = docked.querySelector<RibbonMenu>(".ai-model-menu")!
+    picker.click()
+    await menu.updateComplete
+    const groups = menu.shadowRoot!.querySelectorAll('[role="group"]')
+    expect(Array.from(groups, group => group.getAttribute("aria-label"))).toEqual(["Test provider", "Other provider"])
+    const labels = (root: ParentNode) => Array.from(root.querySelectorAll(".item"), button => button.textContent?.trim())
+    expect(labels(groups[0])).toEqual(["Test Model V2", "Show more…"])
+    expect(labels(groups[1])).toEqual(["Other Model V3", "Show more…"])
+    expect(groups[0].querySelector(".item")!.getAttribute("title")).toBe("test-model-v2")
+    groups[1].querySelector<HTMLButtonElement>(".item")!.click()
+    await ribbon.updateComplete
+    expect(store.activeProvider?.id).toBe(second.id)
+    expect(picker.getAttribute("aria-description")).toBe("Other Model V3 · Medium")
+    expect(picker.title).toBe("other-model-v3")
+    expect(picker.getAttribute("aria-expanded")).toBe("false")
 
-    for(const [provider, model, effort] of [[second, "other-model", "high"], [first, "test-model", "low"]] as const) {
-      picker.value = JSON.stringify([provider.id, model, effort])
-      picker.dispatchEvent(new Event("change", {bubbles: true}))
-      await ribbon.updateComplete
-      expect(store.activeProvider?.id).toBe(provider.id)
-      expect(picker.value).toBe(JSON.stringify([provider.id, model, effort]))
-      expect(docked.querySelector(".ai-composer-model-label")!.textContent).toContain(model)
-      expect(docked.querySelector(".ai-composer-model-label")!.textContent).toContain(effort === "high" ? "High" : "Low")
-    }
+    picker.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}))
+    await menu.updateComplete
+    expect(menu.shadowRoot!.activeElement?.textContent?.trim()).toBe("Test Model V2")
+    groups[0].querySelectorAll<HTMLButtonElement>(".item")[1].click()
+    await ribbon.updateComplete
+    await menu.updateComplete
+    expect(labels(groups[0])).toEqual(["Test Model V2", "Test Model V1"])
+    expect(labels(groups[1])).toEqual(["Other Model V3", "Show more…"])
+    const olderModel = groups[0].querySelectorAll<HTMLButtonElement>(".item")[1]
+    expect(olderModel.title).toBe("test-model-v1")
+    olderModel.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true, composed: true}))
+    await menu.updateComplete
+    const low = menu.shadowRoot!.querySelector<HTMLButtonElement>('.submenu [aria-label="Low"]')!
+    expect(labels(low.parentElement!)).toEqual(["Low", "Medium", "High"])
+    low.click()
+    await ribbon.updateComplete
+    expect(store.activeProvider?.id).toBe(first.id)
+    expect(picker.getAttribute("aria-description")).toBe("Test Model V1 · Low")
+    expect(picker.title).toBe("test-model-v1")
 
     let finish!: (response: Response) => void
     vi.spyOn(globalThis, "fetch").mockReturnValue(new Promise(resolve => {finish = resolve}))
@@ -924,7 +945,7 @@ describe("AI prompt ribbon", () => {
     docked.querySelector<HTMLButtonElement>(".ai-chat-send")!.click()
     await vi.waitFor(() => expect(picker.disabled).toBe(true))
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({detail: expect.objectContaining({
-      providerId: first.id, model: "test-model", effort: "low",
+      providerId: first.id, model: "test-model-v1", effort: "low",
     })}))
     finish(assistantResponse("Explanation"))
     await vi.waitFor(() => expect(picker.disabled).toBe(false))
@@ -1284,12 +1305,15 @@ describe("default model effort", () => {
     store.upsert({...provider, modelEfforts: {"fast-model": "medium", "deep-model": "high"}})
     expect((ribbon as any).aiEffort).toBe("medium")
 
-    const select = ribbon.shadowRoot!.querySelector<HTMLSelectElement>(".ai-composer-select")!
-    const choose = (model: string, effort: string) => {
-      select.value = JSON.stringify([provider.id, model, effort])
-      select.dispatchEvent(new Event("change"))
-    }
-    choose("fast-model", "high")
+    ribbon.aiChatOpen = true
+    await ribbon.updateComplete
+    const picker = ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>(".ai-model-trigger")!
+    const menu = ribbon.aiToolboxTarget!.querySelector<RibbonMenu>(".ai-model-menu")!
+    picker.click()
+    await menu.updateComplete
+    menu.shadowRoot!.querySelector<HTMLButtonElement>('.item-row:has([title="fast-model"]) .submenu-toggle')!.click()
+    await menu.updateComplete
+    menu.shadowRoot!.querySelector<HTMLButtonElement>('.submenu [aria-label="High"]')!.click()
     store.upsert({...store.provider(provider.id)!, modelEfforts: {"fast-model": "low", "deep-model": "high"}})
     expect((ribbon as any).aiEffort).toBe("high")
 

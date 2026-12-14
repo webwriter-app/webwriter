@@ -3040,6 +3040,7 @@ export class DomEditor extends LitElement {
     const appendix = this.editorDocument?.body.shadowRoot
     if(isWidgetShadowInteraction(event) || appendix && event.composedPath().includes(appendix)
       || event.composedPath().some(node => (node as Element).matches?.("input, select, textarea"))) {
+      ribbon?.dismissAIModelMenu()
       this.textKeyboardDisplay = "inactive"
       return
     }
@@ -9566,6 +9567,7 @@ export class DomEditor extends LitElement {
       this.dismissFloatInfo()
       const ribbon = this.renderRoot.querySelector<AppRibbon>("app-ribbon")
       if(event.data.widgetShadow === true || event.data.appendix === true || event.data.formControl === true) {
+        ribbon?.dismissAIModelMenu()
         this.textKeyboardDisplay = "inactive"
         return
       }
