@@ -1527,4 +1527,111 @@ describe("signed-in Edumix catalog conversations", () => {
     expect(tools(requests[9]!)).toContain("queue_document_change")
     expect(step).toHaveBeenLastCalledWith(2, "done", undefined)
   })
+
+  it("blocks search_media until list_widgets has been called to consider widgets first", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("search-early", "search_media", {query: "nile satellite map", kind: "image"}))
+      .mockResolvedValueOnce(toolReply("widgets-1", "list_widgets", {query: "map"}))
+      .mockResolvedValueOnce(toolReply("search-after", "search_media", {query: "nile satellite map", kind: "image"}))
+      .mockResolvedValueOnce(toolReply("read-1", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("queue-1", "queue_document_change", {
+        summary: "Add a river map.",
+        operations: [{type: "insert_html", target: "body-target", position: "append", html: "<p>Done.</p>"}],
+      }))
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => {
+      if(call.name === "list_widgets") return {members: []}
+      if(call.name === "search_media") return {status: "ok", results: [{kind: "image", url: "https://media.example/nile.jpg", credit: {}}]}
+      if(call.name === "read_current_document") return {target: "body-target", tagName: "body"}
+      return {status: "queued"}
+    })
+    await expect(completeAIConversation({
+      provider, model, effort: "low", messages: [{role: "user", content: "Add a satellite map of the Nile."}],
+      fetch, toolHandler,
+    })).resolves.toBe("Queued: Add a river map.")
+    const handledNames = toolHandler.mock.calls.map(([call]) => call.name)
+    expect(handledNames).toEqual([
+      "read_editor_capabilities",
+      "list_widgets",
+      "search_media",
+      "read_current_document",
+      "check_document_change",
+      "queue_document_change",
+    ])
+    expect(handledNames.indexOf("list_widgets")).toBeLessThan(handledNames.indexOf("search_media"))
+    const secondBody = JSON.parse(String(fetch.mock.calls[1][1].body))
+    const deniedToolResult = secondBody.messages.find((m: {role: string, tool_call_id?: string}) => m.role === "tool" && m.tool_call_id === "search-early")
+    expect(deniedToolResult?.content).toContain("list_widgets")
+  })
+
+  it("instructs reviewAIConversation to ignore tool-order rules absent from exported HTML", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(toolReply("review-1", "submit_resource_review", {
+      met: ["Interactive map widget present."],
+      missing: [],
+      unverified: [],
+    }))
+    const review = await reviewAIConversation({
+      provider, model, effort: "low",
+      assignment: {completed: [], canEdit: () => true, availableTokens: () => 50_000, widgetReferences: new Map()},
+      messages: [{role: "user", content: "Create an interactive map resource."}],
+      fetch,
+      toolHandler: async (call) => {
+        if(call.name === "read_current_document") return {html: "<p>Test</p>", title: "Nile"}
+        return {}
+      },
+    })
+    expect(review).toEqual({findings: [], unverified: []})
+    const body = JSON.parse(String(fetch.mock.calls[0][1].body))
+    expect(body.messages[0].content).toContain("Ignore authoring process or tool-order rules")
+    expect(body.messages[0].content).toContain("does not require a widget when a clear SVG")
+    expect(body.messages[0].content).toContain("do not reject a clear, labeled schematic diagram")
+  })
+
+  it("instructs assignment authoring turns to keep inline SVGs concise and schematic", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(toolReply("queue-svg", "queue_document_change", {
+      summary: "Add concise schematic SVG diagram.",
+      operations: [{type: "insert_html", target: "body-target", position: "append", html: "<p>Done</p>"}],
+    }))
+    await completeAIConversation({
+      provider, model, effort: "low",
+      assignment: {completed: [], canEdit: () => true, availableTokens: () => 50_000, widgetReferences: new Map()},
+      messages: [{role: "user", content: "Create a Nile sketch."}],
+      fetch,
+      toolHandler: async (call) => call.name === "read_current_document" ? {target: "body-target", html: "<p></p>"} : {status: "queued"},
+    })
+    const body = JSON.parse(String(fetch.mock.calls[0][1].body))
+    expect(body.messages[0].content).toContain("Keep any inline SVG simple and schematic")
+  })
+
+  it("blocks repair_resource_block from appending a full document with title or 8+ blocks without target", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("dup-title", "repair_resource_block", {
+        summary: "Rewrite full document by accident.",
+        blocks: [{kind: "title", text: "Duplicate Title"}, {kind: "paragraph", text: "Body"}],
+      }))
+      .mockResolvedValueOnce(toolReply("dup-many", "repair_resource_block", {
+        summary: "Append eight blocks.",
+        blocks: Array.from({length: 8}, (_, i) => ({kind: "paragraph", text: `Line ${i + 1}`})),
+      }))
+      .mockResolvedValueOnce(toolReply("targeted", "repair_resource_block", {
+        summary: "Add the missing conclusion section.",
+        blocks: [{kind: "heading", text: "Conclusion"}, {kind: "paragraph", text: "Added missing answer line."}],
+      }))
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => {
+      if(call.name === "read_current_document") return {target: "body-target", html: "<p>Existing</p>"}
+      if(call.name === "queue_document_change") return {status: "queued"}
+      return {}
+    })
+    await expect(completeAIConversation({
+      provider, model, effort: "low",
+      assignment: {completed: ["Create resource"], ordinaryDocument: true, canEdit: () => true, availableTokens: () => 50_000, widgetReferences: new Map()},
+      messages: [{role: "user", content: "Fix the missing conclusion."}],
+      fetch, toolHandler,
+    })).resolves.toBe("Queued: Add the missing conclusion section.")
+    const secondBody = JSON.parse(String(fetch.mock.calls[1][1].body))
+    const errTitle = secondBody.messages.find((m: {role: string, tool_call_id?: string}) => m.tool_call_id === "dup-title")
+    expect(errTitle?.content).toContain("Do not append a whole document with a title block")
+    const thirdBody = JSON.parse(String(fetch.mock.calls[2][1].body))
+    const errMany = thirdBody.messages.find((m: {role: string, tool_call_id?: string}) => m.tool_call_id === "dup-many")
+    expect(errMany?.content).toContain("at most 7")
+  })
 })

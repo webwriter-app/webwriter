@@ -116,7 +116,7 @@ export const aiToolDefinitions = {
     parameters: object({query: string, ...pagination}),
   },
   search_media: {
-    kind: "read", description: "Search openly licensed media to insert: images and audio from Openverse, video from Wikimedia Commons. Returns each result's file address (url), title, size or duration, license, source page, and credit: the attribution attributes to set on the inserted element, or on the figure around it. Use only these addresses, never invented ones, and write an image's alt text from what it shows.",
+    kind: "read", description: "Search openly licensed media to insert: images and audio from Openverse, video from Wikimedia Commons. First call list_widgets to check whether an interactive WebWriter widget (such as a map widget with location and satellite tileset, chart, timeline, or diagram widget) can represent the content instead. Returns each result's file address (url), title, size or duration, license, source page, and credit: the attribution attributes to set on the inserted element, or on the figure around it. Use only these addresses, never invented ones, and write an image's alt text from what it shows.",
     parameters: object({query: {...string, description: "What to find, in a few words; English finds the most."}, kind: {type: "string", enum: ["image", "audio", "video"]},
       page: {type: "integer", minimum: 1, maximum: 10}, license: {type: "string", enum: ["any", "modify", "public-domain"], description: "modify: free to adapt; public-domain: no conditions."}}, ["query", "kind"]),
   },

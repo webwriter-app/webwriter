@@ -46,4 +46,23 @@ describe("delegated native resource composition", () => {
       expect(tools.map(t => t.function.name)).toEqual(compose ? ["compose_resource", "load_editor_tools"] : [])
     } finally { turn.cancel() }
   })
+
+  it("supports named colors and 3-digit hex in schematic diagram shapes with safe fallback", () => {
+    const batch = renderResourceBlocks([{
+      kind: "diagram",
+      text: "Nile regions",
+      shapes: [
+        {kind: "rect", x: 10, y: 10, width: 100, height: 60, color: "lightgreen", label: "Oase"},
+        {kind: "ellipse", x: 150, y: 20, width: 80, height: 50, color: "#0a0", label: "Niltal"},
+        {kind: "line", x: 250, y: 10, x2: 250, y2: 300, color: "blue", label: "Nil"},
+        {kind: "rect", x: 300, y: 40, width: 90, height: 60, color: "brown", label: "Stadt"},
+        {kind: "rect", x: 420, y: 40, width: 80, height: 60, color: "javascript:bad", label: "Fallback"},
+      ],
+    }])
+    expect(batch.html).toContain('fill="#86efac"')
+    expect(batch.html).toContain('fill="#00aa00"')
+    expect(batch.html).toContain('stroke="#3b82f6"')
+    expect(batch.html).toContain('fill="#92400e"')
+    expect(batch.html).toContain('fill="#d6e8ed"')
+  })
 })

@@ -42,6 +42,24 @@ export function resourceReviewEvidence(root: ParentNode) {
   }
 }
 
+const DIAGRAM_NAMED_COLORS: Record<string, string> = {
+  blue: "#3b82f6", lightblue: "#93c5fd", darkblue: "#1d4ed8",
+  green: "#22c55e", lightgreen: "#86efac", darkgreen: "#15803d",
+  yellow: "#eab308", gold: "#facc15", orange: "#f97316", red: "#ef4444",
+  brown: "#92400e", tan: "#d2b48c", beige: "#f5f5dc", sand: "#e7d3a8",
+  gray: "#9ca3af", grey: "#9ca3af", lightgray: "#d1d5db", lightgrey: "#d1d5db",
+  darkgray: "#4b5563", darkgrey: "#4b5563", white: "#ffffff", black: "#000000",
+  purple: "#a855f7", teal: "#14b8a6", cyan: "#06b6d4",
+}
+
+function diagramColor(value: unknown, fallback: string): string {
+  if(typeof value !== "string") return fallback
+  const trimmed = value.trim().toLowerCase()
+  if(/^#[0-9a-f]{6}$/.test(trimmed)) return trimmed
+  if(/^#[0-9a-f]{3}$/.test(trimmed)) return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`
+  return DIAGRAM_NAMED_COLORS[trimmed] ?? fallback
+}
+
 function renderDrawing(shapes: unknown, title: string) {
   if(!Array.isArray(shapes) || !shapes.length || shapes.length > 40) throw new Error("Provide diagram geometry with 1–40 shapes.")
   let geometry = 0, labels = 0
@@ -53,7 +71,7 @@ function renderDrawing(shapes: unknown, title: string) {
   for(const s of shapes) {
     if(!s || typeof s !== "object") throw new Error("Each diagram shape needs a kind and position.")
     const x = coord(s.x, 600), y = coord(s.y, 360)
-    const fill = typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : "#d6e8ed"
+    const fill = diagramColor(s.color, "#d6e8ed")
     let tx = x, ty = y
     let anchor = "start"
     if(s.kind === "rect" || s.kind === "ellipse") {
@@ -67,7 +85,7 @@ function renderDrawing(shapes: unknown, title: string) {
       const x2 = coord(s.x2, 600), y2 = coord(s.y2, 360), dx = x2 - x, dy = y2 - y
       const length = Math.hypot(dx, dy)
       if(!length) throw new Error("Diagram connections need distinct endpoints.")
-      const stroke = typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : "#344653"
+      const stroke = diagramColor(s.color, "#344653")
       marks.push(`<line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="2"/>`)
       if(s.kind === "arrow") {
         const u = dx / length, v = dy / length, tip = Math.min(12, length / 3)
