@@ -1567,6 +1567,14 @@ async function runAIConversation(options: AICompletionOptions, audit?: {messages
           if(typeof args.summary !== "string" || !args.summary.trim()) throw new Error("Summarize the document batch.")
           const {html, widgets} = renderResourceBlocks(args.blocks)
           if(args.target !== undefined && (name !== repairResourceTool.function.name || typeof args.target !== "string" || !args.target.trim())) throw new Error("Supply a current block target only when repairing that block.")
+          if(name === repairResourceTool.function.name && args.target === undefined) {
+            if(Array.isArray(args.blocks) && args.blocks.some((b: unknown) => isPlainObject(b) && b.kind === "title")) {
+              throw new Error("Do not append a whole document with a title block in repair_resource_block. Pass target from inspect_elements to replace the specific block needing repair, or omit title and append only the missing section.")
+            }
+            if(Array.isArray(args.blocks) && args.blocks.length >= 8) {
+              throw new Error("Pass target from inspect_elements to replace an existing block, or keep an append repair to only the missing blocks (at most 7). To rewrite multiple blocks, use inspect_elements and queue_document_change.")
+            }
+          }
           result = await queueResourceBlocks(id, args.summary, html, widgets, args.target as string | undefined)
           if(isPlainObject(result) && result.status === "queued") return `Queued: ${aiProposalSummary(args.summary)}`
         } catch(error) {

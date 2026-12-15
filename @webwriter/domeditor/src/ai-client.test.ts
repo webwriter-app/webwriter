@@ -1601,4 +1601,37 @@ describe("signed-in Edumix catalog conversations", () => {
     const body = JSON.parse(String(fetch.mock.calls[0][1].body))
     expect(body.messages[0].content).toContain("Keep any inline SVG simple and schematic")
   })
+
+  it("blocks repair_resource_block from appending a full document with title or 8+ blocks without target", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("dup-title", "repair_resource_block", {
+        summary: "Rewrite full document by accident.",
+        blocks: [{kind: "title", text: "Duplicate Title"}, {kind: "paragraph", text: "Body"}],
+      }))
+      .mockResolvedValueOnce(toolReply("dup-many", "repair_resource_block", {
+        summary: "Append eight blocks.",
+        blocks: Array.from({length: 8}, (_, i) => ({kind: "paragraph", text: `Line ${i + 1}`})),
+      }))
+      .mockResolvedValueOnce(toolReply("targeted", "repair_resource_block", {
+        summary: "Add the missing conclusion section.",
+        blocks: [{kind: "heading", text: "Conclusion"}, {kind: "paragraph", text: "Added missing answer line."}],
+      }))
+    const toolHandler = vi.fn(async (call: AIDocumentToolCall) => {
+      if(call.name === "read_current_document") return {target: "body-target", html: "<p>Existing</p>"}
+      if(call.name === "queue_document_change") return {status: "queued"}
+      return {}
+    })
+    await expect(completeAIConversation({
+      provider, model, effort: "low",
+      assignment: {completed: ["Create resource"], ordinaryDocument: true, canEdit: () => true, availableTokens: () => 50_000, widgetReferences: new Map()},
+      messages: [{role: "user", content: "Fix the missing conclusion."}],
+      fetch, toolHandler,
+    })).resolves.toBe("Queued: Add the missing conclusion section.")
+    const secondBody = JSON.parse(String(fetch.mock.calls[1][1].body))
+    const errTitle = secondBody.messages.find((m: {role: string, tool_call_id?: string}) => m.tool_call_id === "dup-title")
+    expect(errTitle?.content).toContain("Do not append a whole document with a title block")
+    const thirdBody = JSON.parse(String(fetch.mock.calls[2][1].body))
+    const errMany = thirdBody.messages.find((m: {role: string, tool_call_id?: string}) => m.tool_call_id === "dup-many")
+    expect(errMany?.content).toContain("at most 7")
+  })
 })
