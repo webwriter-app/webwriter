@@ -14225,7 +14225,7 @@ await check("narrow ribbons show only the AI sparkles button", async () => {
 await check("recent documents fit one layout card when space is limited", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "position:fixed;inset:0;width:1280px;height:900px;background:white"
-  frame.src = "/editor/"
+  frame.src = "/editor/?lang=en"
   document.body.append(frame)
   try {
     let app: DomEditor | null = null
@@ -14251,6 +14251,27 @@ await check("recent documents fit one layout card when space is limited", async 
     const nav = root.querySelector<HTMLElement>(".document-layouts-documents")!
     const list = () => nav.querySelector<HTMLElement>("ul")!
     assert(list()?.children.length === 10, "recent entries were lost")
+    const cards = bar.querySelector<HTMLElement>(".document-layout-cards")!
+    const original = cards.querySelector<HTMLElement>(".layout-preset")!
+    const preset = original.cloneNode(true) as HTMLElement
+    preset.dataset.layoutMember = "scenario"
+    const name = preset.querySelector<HTMLElement>(".layout-preset-name")!
+    name.textContent = "Branching scenario"
+    original.replaceWith(preset)
+    bar.style.width = "650px"
+    await layoutFrame()
+    const lineHeight = parseFloat(frame.contentWindow!.getComputedStyle(name).lineHeight)
+    assert(name.offsetWidth > preset.clientWidth / 2 && name.offsetHeight < 2 * lineHeight,
+      `overlay label wrapped despite room across the card: ${name.offsetWidth}×${name.offsetHeight} in ${preset.clientWidth}px with ${lineHeight}px lines`)
+    bar.style.width = "400px"
+    await layoutFrame()
+    assert(name.offsetWidth <= preset.clientWidth && name.scrollHeight <= name.clientHeight + 1,
+      "wrapped overlay label overflowed the card or clipped its second line")
+    preset.replaceWith(original)
+    // The following grid checks exercise the four native layout choices.
+    host.documentLayout = {...host.documentLayout, mode: "canvas"}
+    await app!.updateComplete
+    await layoutFrame()
     let singleRowHeight = 0
     for(const width of [1200, 1000, 950, 800, 680, 650, 600, 400, 800, 1200]) {
       bar.style.width = `${width}px`

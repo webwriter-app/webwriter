@@ -1449,7 +1449,11 @@ export class DomEditor extends LitElement {
       @media (min-height: 601px) {
         .document-layouts-bar .layout-preset {position: relative; padding: 0; gap: 0}
         .document-layouts-bar .document-layout-preview {position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: inherit}
-        .document-layouts-bar .layout-preset-name {position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: calc(100% - .5rem); box-sizing: border-box; padding: .2rem .35rem; border-radius: .25rem; background: rgb(255 255 255 / 85%)}
+        .document-layouts-bar .layout-preset-name {
+          position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%);
+          box-sizing: content-box; width: max-content; max-width: calc(100% - 1rem); text-align: center;
+          padding: .2rem .25rem; border-radius: .25rem; background: rgb(255 255 255 / 85%);
+        }
       }
     }
 
