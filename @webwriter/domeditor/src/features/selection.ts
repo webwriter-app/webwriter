@@ -2070,7 +2070,10 @@ export class SelectionFeature extends EditorFeature {
     this.#endDrag()
     this.clearSelectedSection()
     this.#touchSelection = ev.pointerType === "touch"
-    if(ev.pointerType === "touch") document.body.focus({preventScroll: true})
+    if(ev.pointerType === "touch") {
+      if(this.editor.features.table.hasCellSelection) this.editor.features.table.clearCellSelection(false)
+      document.body.focus({preventScroll: true})
+    }
     const graphic = graphicContainerForNode(ev.target instanceof Node ? ev.target : null)
     // The graphic feature enters capture on a selected canvas/shape. Native
     // caret hit testing must not replace that node selection with an outer gap.
@@ -2369,6 +2372,12 @@ export class SelectionFeature extends EditorFeature {
         }
         this.#endDrag()
         return
+      }
+      // On a single cell press the editor may switch from text to a cell
+      // rectangle. Native mouse selection would overwrite its parked caret
+      // after pointermove, even if mousemove itself is cancelled.
+      if(event.button === 0 && event.detail < 2 && this.editor.features.table.ownsCellPress(drag.pointerId, drag.focus.startContainer)) {
+        drag.nativeClick = false
       }
       if(!drag.nativeClick) event.preventDefault()
       else queueMicrotask(() => {
@@ -4263,8 +4272,9 @@ export class SelectionFeature extends EditorFeature {
     },
     "pointerdown": ev => this.#handlePointerDown(ev),
     "pointerup": event => {
-      if(event.pointerType === "touch" && event.isPrimary === false) return
-      this.isInDragSelection = false
+      // Capture finishes the owning pointer. A different pointer can be
+      // released while a drag or a deferred tap is still in progress.
+      if(this.#drag || this.#boxDrag || this.#touchTap || event.pointerType === "touch" && event.isPrimary === false) return
       if(getDocumentRoot().childNodes.length === 0) {
         $.selectDocumentStart()
         this.processSelection()

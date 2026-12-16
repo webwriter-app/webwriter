@@ -109,6 +109,7 @@ export class TableFeature extends EditorFeature {
   private gapTable: HTMLTableElement | null = null
   private readonly gapAnchors = createAnchorPositioner()
   private gapNeedsScrollRefresh = false
+  private readonly gapParentStyles = new WeakMap<HTMLElement, CSSStyleDeclaration>()
   private splitPreview = false
   private hoverTable: HTMLTableElement | null = null
   private gapControls: Array<{button: HTMLButtonElement, axis: "row" | "column", index: number, map: TableMap}> = []
@@ -355,6 +356,55 @@ export class TableFeature extends EditorFeature {
     this.gapAnchors.release(this.gapOverlay)
   }
 
+  /** The fixed appendix is outside the scroll containers that clip the
+   * authored table. Intersect their client boxes in overlay coordinates. */
+  private gapClip(table: HTMLTableElement, left: number, top: number) {
+    let clip: CellRectangle | undefined
+    for(let parent = table.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      // Computed styles are live. Reuse them while the same table scrolls.
+      let style = this.gapParentStyles.get(parent)
+      if(!style) {
+        style = getComputedStyle(parent)
+        this.gapParentStyles.set(parent, style)
+      }
+      const x = style.overflowX || style.overflow, y = style.overflowY || style.overflow
+      if((!x || x === "visible") && (!y || y === "visible")) continue
+      this.gapResizeObserver?.observe(parent)
+      const rect = parent.getBoundingClientRect()
+      clip ??= {left: -left, top: -top, right: window.innerWidth - left, bottom: window.innerHeight - top}
+      if(x && x !== "visible") {
+        const scale = parent.offsetWidth ? rect.width / parent.offsetWidth : 1
+        const start = rect.left + parent.clientLeft * scale - left
+        clip.left = Math.max(clip.left, start)
+        clip.right = Math.min(clip.right, start + parent.clientWidth * scale)
+      }
+      if(y && y !== "visible") {
+        const scale = parent.offsetHeight ? rect.height / parent.offsetHeight : 1
+        const start = rect.top + parent.clientTop * scale - top
+        clip.top = Math.max(clip.top, start)
+        clip.bottom = Math.min(clip.bottom, start + parent.clientHeight * scale)
+      }
+    }
+    return clip
+  }
+
+  private clipGapControls(overlay: HTMLElement, clip?: CellRectangle) {
+    if(!clip && !overlay.style.clipPath) return
+    if(clip) {
+      const {left, top} = clip
+      const right = Math.max(left, clip.right), bottom = Math.max(top, clip.bottom)
+      overlay.style.clipPath = `polygon(${left}px ${top}px, ${right}px ${top}px, ${right}px ${bottom}px, ${left}px ${bottom}px)`
+    }
+    else overlay.style.removeProperty("clip-path")
+    // Clip paths constrain painting and hit testing, but not Tab navigation.
+    // Button positions are already in the overlay's axes. No layout reads.
+    for(const {button} of [...this.gapControls, ...this.touchResizeControls]) {
+      const x = parseFloat(button.style.left), y = parseFloat(button.style.top)
+      const outside = Boolean(clip && (x < clip.left || x >= clip.right || y < clip.top || y >= clip.bottom))
+      if(button.inert !== outside) button.inert = outside
+    }
+  }
+
   private renderGaps() {
     // Keep the captured grip mounted and hit-testable for the full drag.
     if(this.touchResizeGrip) return
@@ -384,6 +434,7 @@ export class TableFeature extends EditorFeature {
     }
     const overlay = this.gapOverlay ?? this.createGapOverlay()
     const anchored = CSS.supports("position-anchor", "--ww-table")
+    const clip = this.gapClip(table, anchored ? rect.left : -fixedClientX(0), anchored ? rect.top : 0)
     // Sticky rows or cells can move relative to the table itself.
     const checked = new Set<Element>([table])
     let needsScrollRefresh = !anchored
@@ -509,6 +560,7 @@ export class TableFeature extends EditorFeature {
       }
     }
     this.touchResizeControls.splice(gripIndex).forEach(control => control.button.remove())
+    this.clipGapControls(overlay, clip)
   }
 
   private gapControl(event: Event) {
@@ -1473,6 +1525,10 @@ export class TableFeature extends EditorFeature {
     })
   }
 
+  ownsCellPress(pointerId: number | undefined, focus: Node) {
+    return this.dragPointerId === pointerId && this.pendingCell?.contains(focus)
+  }
+
   private captureTextDragAnchor() {
     if(this.textDragAnchor || !this.pendingCell || !this.editor.features.selection.isInDragSelection) return
     const node = $.anchor
@@ -1513,6 +1569,38 @@ export class TableFeature extends EditorFeature {
       if(!closest || distance < closest.distance) closest = {cell, distance}
     }
     return closest?.cell ?? null
+  }
+
+  /** An ordinary pointer move and a scroll under a stationary pointer use
+   * the same cell boundaries. Return false to hand back a text selection. */
+  extendCellDrag(event: PointerEvent, target: Node | null) {
+    const origin = this.pendingCell
+    if(!origin || event.pointerId !== this.dragPointerId) return false
+    if(!origin.isConnected) {
+      this.clearCellSelection()
+      return false
+    }
+    const rect = origin.getBoundingClientRect()
+    const insideOrigin = rect.right > rect.left || rect.bottom > rect.top
+      ? rect.left <= event.clientX && event.clientX <= rect.right && rect.top <= event.clientY && event.clientY <= rect.bottom
+      : origin.contains(target)
+    if(insideOrigin) {
+      if(!this.pointerSelecting || this.restoreTextDragSelection(false)) return false
+      if(this.anchorCell !== origin || this.focusCell !== origin) this.selectCells(origin)
+      return true
+    }
+    const cell = cellForNode(target)
+    const table = tableForNode(origin)
+    const tableRect = table?.getBoundingClientRect()
+    const hasTableBox = Boolean(tableRect && (tableRect.right > tableRect.left || tableRect.bottom > tableRect.top))
+    const pointInsideTable = !hasTableBox || Boolean(tableRect
+      && tableRect.left <= event.clientX && event.clientX <= tableRect.right
+      && tableRect.top <= event.clientY && event.clientY <= tableRect.bottom)
+    const focus = pointInsideTable && cell && tableForNode(cell) === table
+      ? cell : table ? this.edgeCellAtPoint(table, event.clientX, event.clientY) ?? origin : origin
+    this.pointerSelecting = true
+    if(this.anchorCell !== origin || this.focusCell !== focus) this.selectCells(origin, focus)
+    return true
   }
 
   private updatePendingResize(event: PointerEvent) {
@@ -1812,7 +1900,16 @@ export class TableFeature extends EditorFeature {
   } as const
 
   captureListeners = {
-    scroll: () => { if(this.gapNeedsScrollRefresh) this.scheduleGaps() },
+    scroll: (event: Event) => {
+      if(this.gapNeedsScrollRefresh) return this.scheduleGaps()
+      const table = this.gapTable, overlay = this.gapOverlay
+      if(!table || !overlay?.style.clipPath || this.touchResizeGrip
+        || !(event.target instanceof Node) || !event.target.contains(table)) return
+      // Anchors move the controls. Refresh only the visible area, without
+      // measuring the rows again or rewriting any button geometry.
+      const {left, top} = table.getBoundingClientRect()
+      this.clipGapControls(overlay, this.gapClip(table, left, top))
+    },
     contextmenu: () => { if(this.dragPointerId !== null) this.endPointerDrag() },
     pointermove: (event: PointerEvent) => {
       if(this.dragPointerId === event.pointerId && !(event.buttons & 1)) this.endPointerDrag()
@@ -1886,14 +1983,18 @@ export class TableFeature extends EditorFeature {
         }
         return
       }
-      if(popupContentAncestor(event.target instanceof Node ? event.target : null)) {
-        this.setResizeHover(null)
-        this.clearCellSelection(false)
-        return
-      }
       if(this.gapControl(event)) {
         event.preventDefault()
         this.finishResize()
+        return
+      }
+      // Only a resize grip owns a touch drag. A finger on the document may
+      // pan across several cells before the browser cancels the pointer.
+      // SelectionFeature clears the rectangle on a completed tap.
+      if(event.pointerType === "touch") return
+      if(popupContentAncestor(event.target instanceof Node ? event.target : null)) {
+        this.setResizeHover(null)
+        this.clearCellSelection(false)
         return
       }
       if(isAppendixInteraction(event)) return
@@ -1903,7 +2004,7 @@ export class TableFeature extends EditorFeature {
         this.clearCellSelection()
         return
       }
-      const edge = event.pointerType === "touch" ? null : this.resizeEdge(event, cell)
+      const edge = this.resizeEdge(event, cell)
       const resizeArmed = hasPresentationState(document.body, "table-column-edge")
         && this.sameResizeEdge(edge, this.resizeHover)
       if(event.shiftKey && this.hasCellSelection && tableForNode(this.anchorCell) === tableForNode(cell)) {
@@ -1950,39 +2051,10 @@ export class TableFeature extends EditorFeature {
         return
       }
       if(this.pendingCell) {
-        if(!this.pendingCell.isConnected) {
-          this.clearCellSelection()
-          return
+        if(this.extendCellDrag(event, event.target instanceof Node ? event.target : null)) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
         }
-        const target = event.target instanceof Node ? event.target : null
-        const originRect = this.pendingCell.getBoundingClientRect()
-        const hasOriginBox = originRect.right > originRect.left || originRect.bottom > originRect.top
-        const insideOrigin = hasOriginBox
-          ? originRect.left <= event.clientX && event.clientX <= originRect.right
-            && originRect.top <= event.clientY && event.clientY <= originRect.bottom
-          : target === this.pendingCell || Boolean(target && this.pendingCell.contains(target))
-        if(insideOrigin) {
-          if(this.pointerSelecting && !this.restoreTextDragSelection(false)) {
-            event.preventDefault()
-            event.stopImmediatePropagation()
-            if(this.anchorCell !== this.pendingCell || this.focusCell !== this.pendingCell) this.selectCells(this.pendingCell)
-          }
-          return
-        }
-        const cell = cellForNode(target)
-        const table = tableForNode(this.pendingCell)
-        const tableRect = table?.getBoundingClientRect()
-        const hasTableBox = Boolean(tableRect && (tableRect.right > tableRect.left || tableRect.bottom > tableRect.top))
-        const pointInsideTable = !hasTableBox || Boolean(tableRect
-          && tableRect.left <= event.clientX && event.clientX <= tableRect.right
-          && tableRect.top <= event.clientY && event.clientY <= tableRect.bottom)
-        const focus = pointInsideTable && cell && tableForNode(cell) === table
-          ? cell
-          : table ? this.edgeCellAtPoint(table, event.clientX, event.clientY) ?? this.pendingCell : this.pendingCell
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        this.pointerSelecting = true
-        if(this.anchorCell !== this.pendingCell || this.focusCell !== focus) this.selectCells(this.pendingCell, focus)
         return
       }
       const cell = cellForNode(event.target instanceof Node ? event.target : null)
@@ -1997,6 +2069,7 @@ export class TableFeature extends EditorFeature {
         this.deleteSelection()
         return
       }
+      if(event.key === "Escape" && this.pendingCell) this.endPointerDrag()
       if(event.key === "Escape" && this.hasCellSelection) {
         const cell = this.focusCell
         this.clearCellSelection(false)
