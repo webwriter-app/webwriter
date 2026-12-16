@@ -78,11 +78,16 @@ function editingLayoutChildren(element: Element, selectionRoot?: Element) {
   }).filter(({rect}) => rect.bottom > rect.top)
 }
 
+/** A selection outline needs both the anchor's position and its dimensions. */
+export function supportsBoxAnchors() {
+  return CSS.supports("position-anchor", "--ww-selection") && CSS.supports("width", "anchor-size(width)")
+}
+
 const fixedGutterOffsets = new WeakMap<Document, {key: string, offset: number}>()
 
-/** Client rects include the root's leading gutter; fixed CSS insets start
- * inside it. Keep hit-test geometry in client coordinates and convert only
- * when positioning fixed editor UI. */
+/** Keep hit tests in client coordinates. In some engines the root client
+ * width includes a leading gutter outside the fixed positioning area.
+ * When both gutters are already excluded, fixed left:0 is at client x=0. */
 export function fixedClientX(x: number, doc = document) {
   const view = doc.defaultView
   if(!view) return x
@@ -92,7 +97,7 @@ export function fixedClientX(x: number, doc = document) {
   if(cached?.key === key) return x - cached.offset
   const width = root.clientWidth
   const offset = width && view.getComputedStyle(root).scrollbarGutter?.includes("both-edges")
-    ? Math.max(0, view.innerWidth - width) : 0
+    ? Math.max(0, Math.min(view.innerWidth - width, width - root.offsetWidth)) : 0
   const entry = {key, offset}
   fixedGutterOffsets.set(doc, entry)
   // A refresh can position hundreds of affordances. Avoid flushing styles
