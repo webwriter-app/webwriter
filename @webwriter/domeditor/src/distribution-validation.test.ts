@@ -50,6 +50,23 @@ const fixture = (target: string, config: DistributionConfig): PolicyFixture => (
 const emptyRoot = '<html id="root"><head></head><body></body></html>'
 
 describe("validateDistributionChange", () => {
+  it("allows drawing inside an editable SVG without granting arbitrary markup, IDs or document insertion", () => {
+    const policies = [fixture("drawing", {...emptyDistributionConfig(), permissions: ["edit"]})]
+    const drawing = (content = "") => `<svg id="drawing">${content}</svg><p>Locked</p>`
+    const path = '<path d="M1 1L4 5" stroke="#334155" fill="none"></path>'
+    expect(validate(drawing(), drawing(path), policies)).toBe(true)
+    expect(validate(drawing(path), drawing(path.replace("4 5", "6 7")), policies)).toBe(true)
+    expect(validate(drawing(), drawing(path), [rootConfig(["move"])])).toBe(false)
+    expect(validate(drawing(), drawing(path) + "<svg></svg>", policies)).toBe(false)
+    for(const extra of ['<script></script>', '<foreignObject><p>HTML</p></foreignObject>',
+      '<g><path onclick="run()"></path></g>', '<path fill="url(https://other.example/paint)"></path>',
+      '<path style="display:none"></path>', '<path id="chosen"></path>', '<use href="#external"></use>']) {
+      expect(validate(drawing(), drawing(extra), policies), extra).toBe(false)
+    }
+    const restricted = [...policies, fixture("locked", emptyDistributionConfig())]
+    expect(validate(drawing('<g id="locked"></g>'), drawing(`<g id="locked">${path}</g>`), restricted)).toBe(false)
+  })
+
   it("accepts a widget submission in a view-only region and limits it to the boolean attribute", () => {
     const draft = '<x-quiz id="quiz" answer="true"></x-quiz><p>Text</p>'
     const submitted = draft.replace('answer="true"', 'answer="true" submitted=""')

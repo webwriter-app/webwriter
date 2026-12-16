@@ -10,6 +10,7 @@ import type {DistributionConfig, DistributionPermission} from "./distribution.js
 import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
 import {language, languageDirection, setReaderLanguage, t} from "./site-language"
 import {canvasFallbackId} from "./canvas-viewer.js"
+import {installReaderKeyboards} from "./distribution-keyboards"
 
 export const distributionReaderCopy = [
   "Insert elements",
@@ -38,7 +39,7 @@ export type DistributionReaderContext = {
   destroy: () => void
 }
 
-/** Only in-frame primitives are imported here. Authoring controls never enter this graph. */
+/** The standalone reader mounts the shared editing controls directly in its appendix. */
 export function mountDistributionReader(root: Document, options: Pick<DOMEditorOptions, "widgets" | "loadCanvasSnapdom"> = {}, translations: Record<string, string> = {}): DistributionReaderContext | null {
   hydrateDistributionInstructions(root)
   const configs = readDistributionConfigs(root)
@@ -78,6 +79,12 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     .◆distribution-reader button:disabled{opacity:.45}.◆distribution-reader button[aria-pressed=true]{background:#e0f2fe}
     .◆distribution-reader :focus-visible{outline:2px solid #2563eb;outline-offset:2px}
     .◆distribution-reader p{margin:6px 0 0;font-size:12px}
+    .◆reader-keyboard{position:fixed;inset:auto 0 0;z-index:2147483646;pointer-events:none}
+    .◆reader-keyboard > *{pointer-events:auto;max-height:55dvh}
+    .◆reader-keyboard > [hidden]{display:none}
+    .◆reader-keyboard > button{display:block;margin:0 auto 12px;padding:8px 12px;border:1px solid #c9d0d9;border-radius:6px;background:#f2f4f7;color:#26313d;font:14px system-ui;cursor:pointer}
+    .◆reader-keyboard > button:focus-visible{outline:2px solid #286bb3;outline-offset:2px}
+    .◆distribution-reader:has(~ .◆reader-keyboard:not([hidden])){display:none}
     @media print{.◆distribution-reader{display:none!important}}
   `
   dock.append(controls, status)
@@ -171,21 +178,30 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
   // and all appendix gestures then run through the same engine as authoring.
   const boundary = (event: Event) => {
     if(!editor || destroyed || isWidgetShadowInteraction(event, editor.schema) || isFormControlInteraction(event)) return
-    if(isAppendixInteraction(event)) return
+    const frameOwner = event instanceof MouseEvent && (event.type === "pointerdown" || event.type === "mousedown")
+      ? editor.features.selection.frameOwner(event) : null
+    if(isAppendixInteraction(event) && !frameOwner) return
     if(event.type === "pointerdown" || event.type === "mousedown") {
-      const target = event.target instanceof Element ? event.target : null
+      const target = frameOwner ?? (event.target instanceof Element ? event.target : null)
+      if(event.type === "pointerdown" && !editor.allows("select", target)) {
+        editor.features.selection.clearElementTargets()
+        editor.features.table.clearCellSelection(false)
+      }
       root.designMode = target && context.allows("edit", target) ? "on" : "off"
       return
     }
     if(event instanceof KeyboardEvent && event.key === "Escape") return
-    const whole = editor.features.selection.captureSelectedElement ?? editor.features.selection.selectedSectionElement ?? $.selectedElement
+    // Read-only players own their native keyboard controls. Tab must also
+    // remain a focus-navigation key outside an editing region.
+    if(event instanceof KeyboardEvent && (event.target instanceof HTMLMediaElement && !context.allows("edit", event.target)
+      || event.key === "Tab" && !editor.allowsSelection("edit"))) return
     const key = event instanceof KeyboardEvent ? event.key : ""
     const inputType = event instanceof InputEvent ? event.inputType : ""
     const deleting = ["Backspace", "Delete"].includes(key) || inputType.startsWith("delete") || event.type === "cut"
     const typing = event.type !== "keydown" || key.length === 1 && !((event as KeyboardEvent).ctrlKey || (event as KeyboardEvent).metaKey)
       || ["Enter", "Tab", "Backspace", "Delete"].includes(key)
     if(!typing) return
-    const permission = deleting && whole ? "delete" : "edit"
+    const permission = editor.readerInputPermission(deleting)
     if(!editor.allowsSelection(permission)) { event.preventDefault(); event.stopImmediatePropagation() }
   }
   for(const type of ["pointerdown", "mousedown", "keydown", "beforeinput", "paste", "cut", "compositionstart"]) {
@@ -242,7 +258,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     accepted = snapshot(root.documentElement)!
     ready = true
     // DOMEditor itself is shared with authoring; only its capability provider differs.
-    // No host ribbon, toolbox, bridge initialization or settings enter this path.
+    // The host ribbon, bridge and author-only settings stay outside this path.
     if(root === document) {
       // Keep the readable canvas until its editor can measure the authored positions.
       if(canvasFallback) canvasFallback.disabled = true
@@ -251,6 +267,9 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
         // Generic authoring add controls do not carry an approved insertion recipe.
         // Reader insertion continues through the exact items in its palette.
         : permission !== "insert" && context.allows(permission, element)}})
+      if([...configs.values()].some(config => config.permissions.includes("edit"))) {
+        installReaderKeyboards(context)
+      }
     }
     accepted = snapshot(root.documentElement)!
     observer.takeRecords(); position()

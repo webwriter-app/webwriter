@@ -520,6 +520,12 @@ export class SelectionFeature extends EditorFeature {
     this.#selectedSectionRange = null
   }
 
+  /** A new target can retain the same native caret as a section or capture. */
+  clearElementTargets() {
+    this.#releaseCaptureSelection()
+    this.clearSelectedSection()
+  }
+
   selectSectionElement(section: Element) {
     if(!this.editor.allows("select", section) || !section.isConnected || !getDocumentRoot().contains(section) || !isSectionElement(section) || slideLayoutRole(section) || boardLayoutRole(section)) return false
     this.#releaseCaptureSelection()
@@ -588,8 +594,7 @@ export class SelectionFeature extends EditorFeature {
       || slideLayoutRole(element) || this.editor.positioning.isSurface(element)) return
     const focused = document.activeElement === document.body ? this.editor.appendix.activeElement : null
     if(focused instanceof HTMLElement) focused.blur()
-    this.#releaseCaptureSelection()
-    this.clearSelectedSection()
+    this.clearElementTargets()
     this.editor.features.table.clearCellSelection(false)
     $.selectElement(element)
     this.processSelection()

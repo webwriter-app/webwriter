@@ -64,12 +64,10 @@ import signRight from "@tabler/icons/outline/sign-right.svg?raw"
 import gitBranch from "@tabler/icons/outline/git-branch.svg?raw"
 import pin from "@tabler/icons/outline/pin.svg?raw"
 import handClick from "@tabler/icons/outline/hand-click.svg?raw"
-import scribble from "@tabler/icons/outline/scribble.svg?raw"
-import arrowBigRight from "@tabler/icons/outline/arrow-big-right.svg?raw"
-import arrowRotaryRight from "@tabler/icons/outline/arrow-rotary-right.svg?raw"
 import userShare from "./assets/user-share.svg?raw"
 import userEdit from "@tabler/icons/outline/user-edit.svg?raw"
 import usersGroup from "@tabler/icons/outline/users-group.svg?raw"
+import {keyboardIcons} from "./keyboard-icons"
 import {unsafeSVG} from "lit/directives/unsafe-svg.js"
 export {captionIconSource} from "./caption-icon"
 
@@ -164,7 +162,6 @@ import photo from "@tabler/icons/outline/photo.svg?raw"
 import pilcrow from "@tabler/icons/outline/pilcrow.svg?raw"
 import playerPlay from "@tabler/icons/filled/player-play.svg?raw"
 import playerRecord from "@tabler/icons/outline/player-record.svg?raw"
-import plus from "@tabler/icons/outline/plus.svg?raw"
 import printer from "@tabler/icons/outline/printer.svg?raw"
 import packageIcon from "@tabler/icons/outline/package.svg?raw"
 import packagePlus from "@tabler/icons/outline/cube-plus.svg?raw"
@@ -184,7 +181,6 @@ import spacingHorizontal from "@tabler/icons/outline/spacing-horizontal.svg?raw"
 import spacingVertical from "@tabler/icons/outline/spacing-vertical.svg?raw"
 import superscript from "@tabler/icons/outline/superscript.svg?raw"
 import table from "@tabler/icons/outline/table.svg?raw"
-import trash from "@tabler/icons/outline/trash.svg?raw"
 import rowInsertBottom from "@tabler/icons/outline/row-insert-bottom.svg?raw"
 import layoutNavbar from "@tabler/icons/outline/layout-navbar.svg?raw"
 import layoutBottombar from "@tabler/icons/outline/layout-bottombar.svg?raw"
@@ -193,13 +189,11 @@ import textCaption from "@tabler/icons/outline/text-caption.svg?raw"
 import textSize from "@tabler/icons/outline/text-size.svg?raw"
 import typography from "@tabler/icons/outline/typography.svg?raw"
 import underline from "@tabler/icons/outline/underline.svg?raw"
-import vector from "@tabler/icons/outline/vector.svg?raw"
 import oval from "@tabler/icons/outline/oval.svg?raw"
 import triangle from "@tabler/icons/outline/triangle.svg?raw"
 import diamond from "@tabler/icons/outline/diamond.svg?raw"
 import hexagon from "@tabler/icons/outline/hexagon.svg?raw"
 import line from "@tabler/icons/outline/line.svg?raw"
-import vectorBezier from "@tabler/icons/outline/vector-bezier.svg?raw"
 import polygon from "@tabler/icons/outline/polygon.svg?raw"
 import rectangle from "@tabler/icons/outline/rectangle.svg?raw"
 import route from "@tabler/icons/outline/route.svg?raw"
@@ -240,7 +234,6 @@ import textGrammar from "@tabler/icons/outline/text-grammar.svg?raw"
 import textSpellcheck from "@tabler/icons/outline/text-spellcheck.svg?raw"
 import variable from "@tabler/icons/outline/variable.svg?raw"
 import vocabulary from "@tabler/icons/outline/vocabulary.svg?raw"
-import x from "@tabler/icons/outline/x.svg?raw"
 import search from "@tabler/icons/outline/search.svg?raw"
 import alertSquare from "@tabler/icons/outline/alert-square.svg?raw"
 import presentation from "@tabler/icons/outline/presentation.svg?raw"
@@ -327,6 +320,7 @@ const circledUndo = `
 const autoReloadIcon = (off = false) => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="icon-tabler-refresh">${iconContents(refresh)}</g><g class="icon-tabler-bolt" transform="translate(6 6) scale(.5)">${iconContents(bolt)}</g>${off ? '<path class="auto-reload-strike" d="M3 21L21 3" />' : ""}</svg>`
 
 const icons: Record<string, string> = {
+  ...keyboardIcons,
   Brush: brush,
   Migration: signRight,
   AutoReload: autoReloadIcon(),
@@ -344,9 +338,6 @@ const icons: Record<string, string> = {
   ArrowUp: arrowUp,
   ArrowDown: arrowDown,
   ArrowLeft: arrowLeft,
-  ArrowRight: arrowRight,
-  ArrowBigRight: arrowBigRight,
-  ArrowRotaryRight: arrowRotaryRight,
   Section: squareDashed,
   Article: article,
   Layout: layout,
@@ -359,7 +350,6 @@ const icons: Record<string, string> = {
   Text: typography,
   Preview: playerPlay,
   Presentation: presentation,
-  Plus: plus,
   Undo: arrowBackUp,
   AIPromptSubmit: arrowBack,
   Redo: arrowForwardUp,
@@ -371,7 +361,6 @@ const icons: Record<string, string> = {
   Previous: arrowLeft,
   Next: arrowRight,
   New: filePlus,
-  Delete: trash,
   Open: folderOpen,
   "Select file": folderOpen,
   "Capture screen": screenShare,
@@ -461,7 +450,6 @@ const icons: Record<string, string> = {
   TableBackground: bucket,
   Image: photo,
   "Image hotspot": handClick,
-  Graphic: vector,
   Shape: circleSquare,
   Rectangle: rectangle,
   Ellipse: oval,
@@ -470,13 +458,10 @@ const icons: Record<string, string> = {
   Hexagon: hexagon,
   Arrow: arrowRight,
   Line: line,
-  Lines: polygon,
-  Curves: vectorBezier,
   Connector: route,
   Polygon: polygon,
   Fill: colorSwatch,
   Stroke: line,
-  Geometry: rectangle,
   Rotate: rotate,
   Audio: volume,
   Video: video,
@@ -485,7 +470,6 @@ const icons: Record<string, string> = {
   Heading: heading,
   Theme: palette,
   Pencil: pencil,
-  Freehand: scribble,
   Develop: terminal2,
   Clear: clearFormatting,
   Family: typography,
@@ -501,7 +485,6 @@ const icons: Record<string, string> = {
   "New Comment": messagePlus,
   "Track Changes": historyToggle,
   Accept: check,
-  Reject: x,
   General: settings,
   Settings: settings,
   Language: language,

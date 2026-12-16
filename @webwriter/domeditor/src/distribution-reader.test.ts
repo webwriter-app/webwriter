@@ -8,6 +8,10 @@ import {mountDistributionReader} from "./distribution-reader"
 import {installInsert} from "./distribution-reader-actions"
 import {writeDistributionConfig} from "./distribution-dom"
 import {emptyDistributionConfig} from "./distribution.js"
+import {mathElement} from "./math"
+import {registerFrameArtifacts} from "./editor-artifacts"
+import type {ShapeKeyboard} from "./components/shape-keyboard"
+import type {MathKeyboard} from "./components/math-keyboard"
 import type {DistributionConfig} from "./distribution.js"
 import type {DistributionReaderContext} from "./distribution-reader"
 
@@ -143,6 +147,73 @@ describe("distribution reader runtime", () => {
     expect(document.body.shadowRoot!.querySelector('[part~="transform-overlay"]')).toBeNull()
     expect(document.body.querySelector('[class*="◆"]')).toBeNull()
     expect(Array.from(document.body.shadowRoot!.children).map(element => element.localName)).toEqual(["slot"])
+  })
+
+  it("enters an editable graphic from locked text on the first press and keeps its keyboard in the appendix", async () => {
+    const {context} = setup('<p>Locked</p><svg id="drawing" viewBox="0 0 640 300"></svg><svg id="locked"></svg>',
+      [], [at("drawing", config(["edit"]))])
+    const drawing = document.querySelector("#drawing")!
+    await waitForReady(context, drawing)
+    const {selection} = context.editor!.features
+    const appendix = context.editor!.appendix
+    $.move(document.querySelector("p")!.firstChild!, 0)
+    const press = (target: Element) => {
+      for(const type of ["pointerdown", "pointerup"]) target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, isPrimary: true,
+      }))
+    }
+    press(drawing)
+    expect(selection.captureSelectedElement).toBe(drawing)
+    const keys = appendix.querySelector<ShapeKeyboard>("dom-editor-shape-keyboard")!
+    expect(keys).toBeTruthy()
+    expect(document.body.querySelector("dom-editor-shape-keyboard")).toBeNull()
+    await keys.updateComplete
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", code: "Tab", bubbles: true, cancelable: true}))
+    await keys.updateComplete
+    expect(keys.activePage).toBe("Advanced")
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true}))
+    await keys.updateComplete
+    click(keys.shadowRoot!.querySelector(".close")!)
+    expect(keys.hidden).toBe(true)
+    click(keys.parentElement!.querySelector("button")!)
+    expect(keys.hidden).toBe(false)
+    click(keys.shadowRoot!.querySelector("button.key")!)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(drawing.querySelector("text")?.textContent).toBe("Text")
+    expect(selection.captureSelectedElement).toBe(drawing)
+    $.move(document.querySelector("p")!.firstChild!, 0)
+    document.dispatchEvent(new Event("selectionchange"))
+    press(document.querySelector("#locked")!)
+    expect(selection.captureSelectedElement).toBeNull()
+    expect(appendix.querySelector("dom-editor-shape-keyboard")).toBeNull()
+  })
+
+  it("routes an editable formula's keyboard to its native caret without granting document insertion", async () => {
+    const formula = mathElement("math", mathElement("mrow", mathElement("mi", "x")))
+    formula.setAttribute("display", "block")
+    document.documentElement.id = crypto.randomUUID()
+    document.head.innerHTML = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-preview' 'strict-dynamic'"><script nonce="preview"></script>`
+    document.body.append(formula)
+    writeDistributionConfig(formula, config(["edit"]))
+    context = mountDistributionReader(document)!
+    await waitForReady(context, formula)
+    // The preview bridge may not register the frame's scripts until the reader is ready.
+    registerFrameArtifacts(document)
+    $.move(formula.querySelector("mi")!.firstChild!, 1)
+    context.editor!.features.selection.captureElement(formula, {preserveNativeSelection: true})
+    context.editor!.postSelectionPath()
+    const keys = context.editor!.appendix.querySelector<MathKeyboard>("dom-editor-math-keyboard")!
+    expect(keys).toBeTruthy()
+    await keys.updateComplete
+    click(keys.shadowRoot!.querySelector('button[aria-label="7"]')!)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(formula.textContent).toBe("x7")
+    expect(context.editor!.features.selection.captureSelectedElement).toBe(formula)
+    expect(context.allows("insert", formula)).toBe(false)
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true}))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(formula.textContent).toBe("x")
+    expect(formula.isConnected).toBe(true)
   })
 
   it("applies resize styles and restores unsafe direct presentation changes", async () => {

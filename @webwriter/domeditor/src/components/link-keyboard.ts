@@ -1,6 +1,6 @@
 import {LitElement, css, html, nothing} from "lit"
-import {editorInteractionStyles} from "./editing-controls.styles"
-import {ribbonIcon} from "../ribbon-icons"
+import {editorInteractionStyles} from "./editor-interaction.styles"
+import {keyboardIcon} from "../keyboard-icons"
 import {parseReference} from "../document-viewer.js"
 import {linkKindFromAttributes, linkKindOptions, normalizeLinkHref, type AttachmentMediaPreview, type AttachmentSelectionState, type AttachmentSource, type InputLinkKind, type LinkEdit, type LinkSelectionState} from "../links"
 import {t, SiteLanguageController} from "../site-language"
@@ -153,7 +153,7 @@ export class LinkKeyboard extends LitElement {
             title=${kind === "citation" ? t("Add citation") : t("Apply link")}
             ?disabled=${kind === "cross-reference" && !values.length}
             @pointerdown=${this.#keepSelection} @click=${() => kind === "citation" ? this.#openReferenceDialog() : kind === "link" ? this.#applyWeb() : values[0] && this.#select(values[0], kind)}>
-            ${ribbonIcon(kind === "citation" ? "Plus" : "ArrowRight")}
+            ${keyboardIcon(kind === "citation" ? "Plus" : "ArrowRight")}
           </button>
         </div>
         <div class="targets" role="list" aria-label=${t("{label} suggestions", {label})}>
@@ -225,7 +225,7 @@ export class LinkKeyboard extends LitElement {
       attachment: "Close attachment keyboard",
     }[kind])
     return html`<button class="close" type="button" aria-label=${label} title=${label}
-      @pointerdown=${this.#keepSelection} @click=${this.#close}>${ribbonIcon("Reject")}</button>`
+      @pointerdown=${this.#keepSelection} @click=${this.#close}>${keyboardIcon("Reject")}</button>`
   }
 
   #attach(source: AttachmentSource) {
@@ -350,6 +350,7 @@ export class LinkKeyboard extends LitElement {
   }
 
   #readHistory() {
+    if(import.meta.env.MODE === "reader") return
     try {
       const data = JSON.parse(localStorage.getItem(linkHistoryKey) ?? "null")
       this.history = {
@@ -360,6 +361,7 @@ export class LinkKeyboard extends LitElement {
     } catch { /* Keep session history usable when persistent storage is unavailable. */ }
   }
   #rememberState(state: LinkSelectionState) {
+    if(import.meta.env.MODE === "reader") return
     if(!validHref(state.href)) return
     this.#readHistory()
     const data = parseReference(state.attributes["data-reference"] ?? "")

@@ -1,12 +1,12 @@
 import {LitElement, css, html, nothing, type PropertyValues} from "lit"
 import {graphicShapeDragType, defaultGraphicShapePaint, graphicShapeIsOpen, graphicShapeOptions, graphicShapeSections, type GraphicShapePaint, type GraphicMode} from "../graphic"
-import {ribbonIcon} from "../ribbon-icons"
+import {keyboardIcon} from "../keyboard-icons"
 import {themeColorColumns, colorHex} from "../css-color"
 import type {ShapeKeyboardInput} from "../editor-bridge"
 import {t, SiteLanguageController} from "../site-language"
 
 const shapePages = graphicShapeSections.map(section => section.label)
-const shapePageIcons = {Basic: "Geometry", Advanced: "Graphic", Arrows: "ArrowBigRight", Flowchart: "ArrowRotaryRight"}
+const shapePageIcons = {Basic: "Geometry", Advanced: "Graphic", Arrows: "ArrowBigRight", Flowchart: "ArrowRotaryRight"} as const
 const brushSizes = [1, 2, 4, 8]
 // The number row skips Backquote; each displayed row has at most 11 keys.
 const shapeKeyCodes = [
@@ -313,22 +313,22 @@ export class ShapeKeyboard extends LitElement {
       <div class="header">
         <div class="tabs" role="group" aria-label=${t("Shape pages")}>
           ${shapePages.map(page => html`<button type="button" aria-label=${page} title=${page} aria-pressed=${String(this.activePage === page)}
-            @pointerdown=${this.keepSelection} @click=${() => this.selectPage(page)}><span class="tab-icon" aria-hidden="true">${ribbonIcon(shapePageIcons[page])}</span><span class="tab-label">${page}</span></button>`)}
+            @pointerdown=${this.keepSelection} @click=${() => this.selectPage(page)}><span class="tab-icon" aria-hidden="true">${keyboardIcon(shapePageIcons[page])}</span><span class="tab-label">${page}</span></button>`)}
         </div>
         <div class="drawing-modes" role="group" aria-label=${t("Drawing modes")}>
           ${(["draw", "lines", "curves"] as const).map(mode => html`<button class="drawing-mode ${mode === "draw" ? "freehand" : ""}" type="button"
             aria-label=${this.modeLabel(mode)} aria-pressed=${String(this.activePage === this.modePage(mode))} title=${`${this.modeLabel(mode)}: ${this.modeHint(mode)}`} aria-description=${this.modeHint(mode)}
             @pointerdown=${this.keepSelection} @click=${() => this.selectPage(this.modePage(mode))}>
-            <span class="tab-icon" aria-hidden="true">${ribbonIcon(this.modeLabel(mode))}</span><strong class="tab-label">${this.modeLabel(mode)}</strong>
+            <span class="tab-icon" aria-hidden="true">${keyboardIcon(this.modeLabel(mode))}</span><strong class="tab-label">${this.modeLabel(mode)}</strong>
           </button>`)}
         </div>
         <button class="delete-selection" type="button" aria-label=${t("Delete selected shapes")} title=${t("Delete selected shapes")}
           ?disabled=${!this.canDeleteSelection} @pointerdown=${this.keepSelection}
           @click=${() => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
             detail: {label: "delete-graphic-shapes"}, bubbles: true, composed: true,
-          }))}><span class="tab-icon" aria-hidden="true">${ribbonIcon("Delete")}</span></button>
+          }))}><span class="tab-icon" aria-hidden="true">${keyboardIcon("Delete")}</span></button>
         <button class="close" type="button" aria-label=${t("Hide shape keyboard")} title=${t("Hide shape keyboard")}
-          @pointerdown=${this.keepSelection} @click=${() => { this.closeBrushDialog(); this.dispatchEvent(new CustomEvent("shape-keyboard-close", {bubbles: true, composed: true})) }}>${ribbonIcon("Reject")}</button>
+          @pointerdown=${this.keepSelection} @click=${() => { this.closeBrushDialog(); this.dispatchEvent(new CustomEvent("shape-keyboard-close", {bubbles: true, composed: true})) }}>${keyboardIcon("Reject")}</button>
       </div>
       ${this.isDrawingPage(this.activePage) ? html`<div class="drawing-panel" role="group" aria-label=${`${this.modeLabel(this.pageMode(this.activePage))} drawing`}>
         <div class="presets"><table class="brush-grid" aria-label=${t("Brush presets by color and size")}>
@@ -339,7 +339,7 @@ export class ShapeKeyboard extends LitElement {
         <div class="brush-footer"><div class="custom-brushes" role="group" aria-label=${t("Custom brushes")}>
           ${this.customBrushes.map(brush => this.brushButton(brush, true))}
           <button class="add-brush" type="button" aria-label=${t("Add brush")} title=${t("Add brush")}
-            @pointerdown=${this.keepSelection} @click=${this.openBrushDialog}>${ribbonIcon("Plus")}</button>
+            @pointerdown=${this.keepSelection} @click=${this.openBrushDialog}>${keyboardIcon("Plus")}</button>
         </div>
           <label class="opacity" title=${t("Opacity")}>
             <input type="range" aria-label=${t("Drawing opacity")} min="0" max="1" step="0.05"

@@ -26,6 +26,7 @@ import { TableFeature } from "./features/table"
 import {stripOfficeTablePlaceholders} from "./table"
 import { LayoutFeature } from "./features/layout"
 import { GraphicFeature } from "./features/graphic"
+import {graphicShapeDragType} from "./graphic"
 import { MathFeature } from "./features/math"
 import {mathRoot} from "./math"
 import { HeadFeature } from "./features/head"
@@ -50,6 +51,7 @@ import {
   attachmentConfirmationEvent,
   mediaSearchRequestEvent,
   shapeKeyboardInputEvent,
+  mathKeyboardTabEvent,
   textKeyboardRequestEvent,
   presenceChangeEvent,
   documentHeadStateChangeEvent,
@@ -753,6 +755,17 @@ export class DOMEditor {
       !range.intersectsNode(element) || this.allows(permission, element))
   }
 
+  /** Backspace at a formula caret edits the expression. A whole formula
+   * selection still requires permission to remove the document element. */
+  readerInputPermission(removing: boolean) {
+    if(!removing) return "edit"
+    const {selection, math} = this.features
+    if(this.features.table.hasCellSelection) return "edit"
+    const formula = math.activeMath
+    if(formula && math.selectedMath !== formula) return "edit"
+    return selection.captureSelectedElement || selection.selectedSectionElement || $.selectedElement || $.isMultiElementSelection ? "delete" : "edit"
+  }
+
   allowsFeatureEvent(feature: import("./features").EditorFeature, event: Event) {
     if(!this.options.reader || feature.readerPermission === "view") return true
     if(feature === this.features.widget && ["ww-transactionstart", "ww-transactionend"].includes(event.type)) return true
@@ -760,6 +773,10 @@ export class DOMEditor {
     if(feature.readerPermission === "select") {
       // Release/cleanup events must still finish a gesture outside its region.
       if(["pointerup", "pointermove", "mousemove", "pointercancel", "mouseup", "dragend", "dragleave", "lostpointercapture"].includes(event.type)) return true
+      if(feature === this.features.selection && event.type === "selectionchange") return true
+      // designMode targets BODY for keyboard input even when only the
+      // paragraph containing the caret is selectable.
+      if(event instanceof KeyboardEvent || event instanceof InputEvent) return this.allowsSelection("select")
       if(isAppendixInteraction(event)) {
         // A hover outline establishes a selection even when the previous
         // caret was in a locked region or there was no selection at all.
@@ -769,7 +786,13 @@ export class DOMEditor {
       return target && document.body.contains(target) ? this.allows("select", target) : this.allowsSelection("select")
     }
     if(isWidgetShadowInteraction(event, this.schema) || isFormControlInteraction(event)) return false
+    // The press establishes the selection and can start with the caret in a locked region.
+    if((event.type === "pointerdown" || event.type === "mousedown" || event.type === "dblclick")
+      && target && document.body.contains(target) && !isAppendixInteraction(event)) return this.allows("edit", target)
     if(["dragstart", "dragover", "drop", "dragend", "dragleave"].includes(event.type)) {
+      if(feature === this.features.graphic && (event as DragEvent).dataTransfer?.types.includes(graphicShapeDragType)) {
+        return this.allows("edit", this.features.selection.captureSelectedElement)
+      }
       // Drop previews replace the native selection with the destination gap.
       // Authorization continues to belong to the connected source of the drag.
       const source = this.features.manipulation.draggedElement
@@ -778,8 +801,7 @@ export class DOMEditor {
     const key = event instanceof KeyboardEvent ? event.key : ""
     const inputType = event instanceof InputEvent ? event.inputType : ""
     const removing = ["Backspace", "Delete"].includes(key) || inputType.startsWith("delete") || event.type === "cut"
-    const whole = this.features.selection.captureSelectedElement ?? this.features.selection.selectedSectionElement ?? $.selectedElement
-    return this.allowsSelection(removing && whole ? "delete" : "edit")
+    return this.allowsSelection(this.readerInputPermission(removing))
   }
 
   #handleInput = (ev: Event) => {
@@ -1185,7 +1207,12 @@ export class DOMEditor {
 
   /** Sends an authenticated message to the configured host window. */
   postHostMessage(message: object) {
-    if(this.options.reader) return
+    if(this.options.reader) {
+      if("type" in message && "detail" in message && (message.type === shapeKeyboardInputEvent || message.type === mathKeyboardTabEvent)) {
+        this.appendix.dispatchEvent(new CustomEvent(message.type, {detail: message.detail}))
+      }
+      return
+    }
     const send = () => {
       if(this.#destroyed) return
       if(this.options.documentReplicaId) this.doc?.flushDOMChanges()

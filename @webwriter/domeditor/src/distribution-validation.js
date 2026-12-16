@@ -1,6 +1,17 @@
 import {tokenize} from "@csstools/css-tokenizer"
 import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 
+// These are editing primitives inside an existing drawing or formula. Neither
+// vocabulary grants permission to insert another document element.
+const svg = "http://www.w3.org/2000/svg"
+const math = "http://www.w3.org/1998/Math/MathML"
+const shapes = new Set("g path rect circle ellipse line polyline polygon text tspan defs marker".split(" "))
+const geometry = new Set(("x y x1 y1 x2 y2 cx cy r rx ry width height d points dy transform fill-rule stroke-width "
+  + "stroke-linecap stroke-linejoin opacity vector-effect text-anchor dominant-baseline font-family font-size "
+  + "aria-label aria-roledescription viewBox refX refY markerWidth markerHeight markerUnits orient").split(" "))
+const tokens = new Set(("mi mn mo mtext ms mrow msqrt mtd mstyle mpadded mphantom merror menclose mspace "
+  + "mfrac mroot msup msub msubsup mover munder munderover mtable mtr").split(" "))
+
 /** DOM-shaped snapshots are transient inputs to validation, never document state.
  * Both the browser DOM and the server HTML parser use this same comparison. */
 export function validateDistributionChange(before, after, parseFragment) {
@@ -99,10 +110,29 @@ export function validateDistributionChange(before, after, parseFragment) {
     const unsafeStyleValue = value => /expression\s*\(|@import|javascript:/i.test(value)
       || tokenize({css: value}).some(([type, , , , data]) => type === "url-token" || type === "bad-url-token"
         || type === "function-token" && ["url", "expression"].includes(data.value.toLowerCase()))
+    const shapeAttribute = (name, value) => {
+      if(name === "fill" || name === "stroke") return /^(?:#[\da-f]{3,8}|[a-z-]+)$/i.test(value)
+      if(name === "marker-start" || name === "marker-end") return /^url\(#graphic-arrow-\d+\)$/.test(value)
+      return geometry.has(name)
+    }
+    const shapePart = node => node.namespace === svg && shapes.has(node.name) && !node.policy
+      && Object.entries(node.attrs).every(([name, value]) => {
+        if(name === "id") return node.name === "marker" && /^graphic-arrow-\d+$/.test(value) && !oldIds.has(value)
+        if(name === "style" && node.name === "text") {
+          const properties = styleMap(value)
+          return properties && [...properties].every(([key, css]) => ["white-space", "inline-size"].includes(key) && !unsafeStyleValue(css))
+        }
+        return shapeAttribute(name, value)
+      })
+      && node.children.every(child => child.name === "#text" || shapePart(child))
+    const formulaPart = node => node.name === "#text" || node.namespace === math && tokens.has(node.name) && !node.policy
+      && Object.keys(node.attrs).every(name => ["mathvariant", "linethickness", "notation"].includes(name))
+      && node.children.every(formulaPart)
     const attributes = (old, next) => {
       for(const name of new Set([...Object.keys(old.attrs), ...Object.keys(next.attrs)])) {
         if(old.attrs[name] === next.attrs[name]) continue
         if(name === "id") return false
+        if(old.namespace === svg && shapes.has(old.name) && allows(old, "edit") && shapeAttribute(name, next.attrs[name] ?? old.attrs[name])) continue
         // The reader records submission on the widget even in view-only regions.
         if(name === "submitted" && old.namespace === "http://www.w3.org/1999/xhtml"
           && old.name.includes("-") && (next.attrs[name] === "" || next.attrs[name] === undefined)) continue
@@ -178,6 +208,10 @@ export function validateDistributionChange(before, after, parseFragment) {
       if(!compatible(old, next)) return false
       if(!old.attrs) return old.name === "#text" && allows(parents.get(old), "edit")
       if(!attributes(old, next)) return false
+      // The formula keyboard wraps and unwraps tokens when editing structures.
+      // Fall through to the normal comparison for nested policies and foreign content.
+      if(old.namespace === math && old.name === "math" && allows(old, "edit")
+        && old.children.every(formulaPart) && next.children.every(formulaPart)) return true
       // Widget data has its own scoped binding and authorization contract.
       if(old.name === "script" && old.attrs.slot === "data" && !old.attrs.src
         && ["application/json", "application/xml"].includes(old.attrs.type)
@@ -222,7 +256,9 @@ export function validateDistributionChange(before, after, parseFragment) {
           const added = current.slice(i, i + template.length)
           if(added.length === template.length && !added.some(hasPolicy) && same(templateShape(added), templateShape(template))) { count = template.length; break }
         }
-        if(!count && allows(old, "edit") && (current[i].name === "#text" || prose(current[i], true))) count = 1
+        if(!count && allows(old, "edit") && (current[i].name === "#text" || prose(current[i], true)
+          || old.namespace === svg && (old.name === "svg" || shapes.has(old.name)) && shapePart(current[i])
+          || old.namespace === math && (old.name === "math" || tokens.has(old.name)) && formulaPart(current[i]))) count = 1
         if(!count && allows(old, "duplicate") && !hasPolicy(current[i])) {
           const candidate = [...oldIds.values()].find(node => allAllow(node, "duplicate")
             && policyOwner(node) === policyOwner(old) && same(templateShape([node]), templateShape([current[i]])))

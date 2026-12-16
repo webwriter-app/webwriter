@@ -1,6 +1,6 @@
 import {LitElement, css, html, nothing, svg} from "lit"
 import {mathKeyboardLayouts, type MathKeyboardKey} from "../math-input"
-import {ribbonIcon} from "../ribbon-icons"
+import {keyboardIcon} from "../keyboard-icons"
 import type {MathHandwritingRecognizer} from "../math-handwriting"
 import type {Stroke, StrokePoint} from "../math-handwriting-ocr"
 import {parseMathFragment} from "../math"
@@ -207,7 +207,8 @@ export class MathKeyboard extends LitElement {
   #ready: Promise<void> | undefined
 
   cycleLayout(backward = false) {
-    const layouts = [...mathKeyboardLayouts.map(layout => layout.id), "handwriting"]
+    const layouts: string[] = mathKeyboardLayouts.map(layout => layout.id)
+    if(import.meta.env.MODE !== "reader") layouts.push("handwriting")
     const index = layouts.indexOf(this.activeLayout)
     this.#selectLayout(layouts[(index + (backward ? -1 : 1) + layouts.length) % layouts.length])
   }
@@ -228,20 +229,20 @@ export class MathKeyboard extends LitElement {
                 <span class="compact-icon" aria-hidden="true">${layoutIcons[item.id] ?? item.label}</span></button>
             `)}
           </div>
-          <button class="freehand" type="button" aria-label=${t("Handwriting")} title=${t("Handwriting")}
+          ${import.meta.env.MODE === "reader" ? nothing : html`<button class="freehand" type="button" aria-label=${t("Handwriting")} title=${t("Handwriting")}
             aria-pressed=${String(this.activeLayout === "handwriting")}
             @pointerdown=${this.#keepSelection} @click=${() => this.#selectLayout("handwriting")}>
-            <span aria-hidden="true">${ribbonIcon("Freehand")}</span><strong class="handwriting-label">${t("Handwriting")}</strong>
-          </button>
+            <span aria-hidden="true">${keyboardIcon("Freehand")}</span><strong class="handwriting-label">${t("Handwriting")}</strong>
+          </button>`}
           <div class="controls" aria-label=${t("Keyboard controls")}>
-            ${(["inline", "block"] as const).map(display => html`<button type="button"
+            ${import.meta.env.MODE === "reader" ? nothing : (["inline", "block"] as const).map(display => html`<button type="button"
               aria-label=${`${display === "inline" ? "Inline" : "Block"} formula`} title=${`${display === "inline" ? "Inline" : "Block"} formula`}
               aria-pressed=${String(this.display === display)}
               @pointerdown=${this.#keepSelection} @click=${() => this.#dispatch(`display:${display}`)}
             ><span class="control-label">${display === "inline" ? t("Inline") : t("Block")}</span>
               <span class="control-icon" aria-hidden="true">${display === "inline" ? "x" : "∑"}</span></button>`)}
             <button type="button" class="close" aria-label=${t("Hide formula keyboard")} title=${t("Hide formula keyboard")}
-              @pointerdown=${this.#keepSelection} @click=${this.#hide}>${ribbonIcon("Reject")}</button>
+              @pointerdown=${this.#keepSelection} @click=${this.#hide}>${keyboardIcon("Reject")}</button>
           </div>
         </div>
         ${this.activeLayout === "handwriting" ? html`
@@ -266,7 +267,7 @@ export class MathKeyboard extends LitElement {
             </svg>
             <button class="clear-drawing" type="button" aria-label=${t("Clear drawing")} title=${t("Clear drawing")}
               ?disabled=${!this.strokes.length && !this.#stroke} @pointerdown=${this.#keepSelection}
-              @click=${this.#clearDrawing}>${ribbonIcon("Delete")}</button>
+              @click=${this.#clearDrawing}>${keyboardIcon("Delete")}</button>
           </div>` : layout ? html`<div class="grid" role="group" aria-label=${layout.label}
           style=${`grid-template-rows: repeat(${layout.rows.length}, minmax(0, 1fr))`}>
           ${layout.rows.flatMap(row => row.map(key => this.#key(key)))}
@@ -308,7 +309,8 @@ export class MathKeyboard extends LitElement {
     this.#stopHandwriting()
     this.activeLayout = id
     this.shifted = false
-    if(id === "handwriting") {
+    // The standalone reader has no recognition worker or model assets.
+    if(import.meta.env.MODE !== "reader" && id === "handwriting") {
       const session = this.#session
       this.handwritingBusy = true
       this.#ready = import("../math-handwriting").then(async ({MathHandwritingRecognizer}) => {

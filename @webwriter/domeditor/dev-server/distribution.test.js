@@ -17,6 +17,20 @@ const page = (body, policies = [], extraHead = "") => {
 }
 
 describe("host distribution validator", () => {
+  it("allows formula keyboard structures only within an editable MathML expression", () => {
+    const formula = (body, permissions = ["edit"]) => page(`<math id="formula">${body}</math>`, [config("formula", permissions)])
+    const start = "<mi>x</mi>"
+    const fraction = "<mfrac><mi>x</mi><mn>7</mn></mfrac>"
+    const validator = createDistributionValidator(formula(start))
+    expect(validator.validate(undefined, formula(fraction))).toBe(true)
+    expect(validator.validate(formula(fraction), formula(start))).toBe(true)
+    expect(createDistributionValidator(formula(start, [])).validate(undefined, formula(fraction, []))).toBe(false)
+    for(const content of ['<mi href="#other">x</mi>', '<mrow onclick="run()"></mrow>',
+      '<annotation-xml encoding="text/html"><input></annotation-xml>', '<mtext><img src="a.png"></mtext>']) {
+      expect(validator.validate(undefined, formula(content)), content).toBe(false)
+    }
+  })
+
   it("agrees with the browser on authored policies and legacy class markers", () => {
     const policy = config("box", ["edit"])
     const before = page('<div id="box"><p class="original">before</p></div>', [policy])

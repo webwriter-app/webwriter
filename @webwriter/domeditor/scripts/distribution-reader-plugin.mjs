@@ -8,10 +8,15 @@ import {documentThemeSourcesId, loadDocumentThemeSources} from "./document-theme
 const editingPreviewId = "virtual:live-example-editing"
 const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 
-const blockedInputs = [
-  /\/src\/components\/(?!media-capture\.ts$|media-source\.styles\.ts$)/,
-  /\/src\/app-settings(?:\.ts|\/|$)/,
+// Permit only the components shared with the standalone reader. Importing
+// a drawer must never bring in the host ribbon, toolbox, or settings.
+const readerComponents = new Set([
+  "media-capture", "media-source.styles", "shape-keyboard", "math-keyboard", "link-keyboard",
+  "editor-interaction.styles",
+].map(name => name + ".ts"))
 
+const blockedInputs = [
+  /\/src\/app-settings(?:\.ts|\/|$)/,
   /\/src\/domeditor\.ts$/,
   /\/src\/editor-entry\.ts$/,
 ]
@@ -24,7 +29,8 @@ function absoluteInput(input, projectRoot) {
 function assertAllowedInputs(result, projectRoot, label) {
   for (const input of Object.keys(result.metafile.inputs)) {
     const path = absoluteInput(input, projectRoot)
-    if (blockedInputs.some((pattern) => pattern.test(path))) {
+    const component = path.match(/\/src\/components\/(.+)$/)?.[1]
+    if (component && !readerComponents.has(component) || blockedInputs.some(pattern => pattern.test(path))) {
       throw new Error(`Distribution ${label} bundle includes prohibited source: ${relative(projectRoot, path)}`)
     }
   }
@@ -52,6 +58,7 @@ const readerBuildOptions = addWatchFile => ({
     "import.meta.env.MODE": '"reader"',
     "import.meta.env.BASE_URL": '"./"',
     "import.meta.glob": "undefined",
+    "import.meta.url": "document.baseURI",
   },
   tsconfigRaw: {compilerOptions: {experimentalDecorators: true, useDefineForClassFields: false}},
   plugins: [{name: "reader-raw-assets", setup(build) {
