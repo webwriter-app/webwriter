@@ -50,6 +50,40 @@ const fixture = (target: string, config: DistributionConfig): PolicyFixture => (
 const emptyRoot = '<html id="root"><head></head><body></body></html>'
 
 describe("validateDistributionChange", () => {
+  it("allows specific native options under Edit and keeps appearance, identity and embedding separate", () => {
+    const edit = [rootConfig(["edit"])]
+    for(const [tag, attribute] of [
+      ["ol", 'start="-3" reversed type="i"'], ["li", 'value="23"'], ["blockquote", 'cite="https://example.org"'],
+      ["audio", 'muted loop aria-label="Track"'], ["video", 'poster="./cover.jpg"'], ["iframe", 'aria-label="Map"'],
+      ["svg", 'aria-label="Chart"'], ["details", "open"],
+    ]) {
+      const before = `<${tag}></${tag}>`, after = `<${tag} ${attribute}></${tag}>`
+      expect(validate(before, after, edit), tag).toBe(true)
+      expect(validate(after, before, edit), tag).toBe(true)
+      expect(validate(before, after, [rootConfig(["style", "move"])]), tag).toBe(false)
+    }
+    for(const [tag, attribute] of [
+      ["blockquote", 'cite="javascript:alert(1)"'], ["ol", 'type="disc"'], ["ol", 'start="1.2"'],
+      ["li", 'value="many"'], ["iframe", 'src="https://example.org"'], ["iframe", 'allow="camera"'],
+      ["video", 'poster="data:fake"'], ["svg", 'id="replacement"'], ["p", 'style="color:red"'],
+    ]) expect(validate(`<${tag}></${tag}>`, `<${tag} ${attribute}></${tag}>`, edit), attribute).toBe(false)
+  })
+
+  it("limits heading and list conversions to native siblings within one inherited edit policy", () => {
+    for(const [before, after] of [
+      ['<h1 id="kept">Heading</h1>', '<h3 id="kept">Heading</h3>'],
+      ['<ul id="kept"><li>Item</li></ul>', '<ol id="kept"><li>Item</li></ol>'],
+    ]) {
+      const edit = rootConfig(["edit"])
+      expect(validate(before, after, [edit])).toBe(true)
+      expect(validate(before, after, [rootConfig(["style"])])).toBe(false)
+      expect(validate(before, after, [edit, fixture("kept", edit.config)])).toBe(false)
+      expect(validate(before, after.replace("kept", "other"), [edit])).toBe(false)
+      expect(validate(before, after.replace('id="kept"', 'id="kept" is="custom-element"'), [edit])).toBe(false)
+      expect(validate(before, '<div id="kept"></div>', [edit])).toBe(false)
+    }
+  })
+
   it("allows drawing inside an editable SVG without granting arbitrary markup, IDs or document insertion", () => {
     const policies = [fixture("drawing", {...emptyDistributionConfig(), permissions: ["edit"]})]
     const drawing = (content = "") => `<svg id="drawing">${content}</svg><p>Locked</p>`

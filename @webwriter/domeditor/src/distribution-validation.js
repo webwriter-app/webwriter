@@ -5,12 +5,33 @@ import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 // vocabulary grants permission to insert another document element.
 const svg = "http://www.w3.org/2000/svg"
 const math = "http://www.w3.org/1998/Math/MathML"
+const html = "http://www.w3.org/1999/xhtml"
 const shapes = new Set("g path rect circle ellipse line polyline polygon text tspan defs marker".split(" "))
 const geometry = new Set(("x y x1 y1 x2 y2 cx cy r rx ry width height d points dy transform fill-rule stroke-width "
   + "stroke-linecap stroke-linejoin opacity vector-effect text-anchor dominant-baseline font-family font-size "
   + "aria-label aria-roledescription viewBox refX refY markerWidth markerHeight markerUnits orient").split(" "))
 const tokens = new Set(("mi mn mo mtext ms mrow msqrt mtd mstyle mpadded mphantom merror menclose mspace "
   + "mfrac mroot msup msub msubsup mover munder munderover mtable mtr").split(" "))
+
+const editableAttributes = {
+  img: ["src", "alt"], source: ["src", "type", "media"], video: ["src", "poster", "controls", "muted", "loop", "aria-label"],
+  audio: ["src", "controls", "muted", "loop", "aria-label"], iframe: ["aria-label"], svg: ["aria-label"],
+  a: ["href", "title"], input: ["value", "checked"], option: ["selected", "value"], details: ["open"], textarea: ["value"],
+  blockquote: ["cite"], ol: ["start", "reversed", "type"], li: ["value"],
+}
+const safeAttribute = (name, value) => !/^on|^contenteditable$|^srcdoc$|^nonce$|^is$/i.test(name)
+  && (!/^(?:href|src|poster|cite)$/i.test(name) || !/^[\s\u0000-\u0020]*(?:javascript|vbscript|data):/i.test(value))
+  && !/[\u0000-\u001f]/.test(value)
+
+/** Shared by the reader's fields and the browser/server change validator. */
+export function canEditDistributionAttribute(tag, name, value = null) {
+  if(!Object.hasOwn(editableAttributes, tag) || !editableAttributes[tag].includes(name)) return false
+  if(value === null) return true
+  if(tag === "ol" && name === "type") return ["1", "a", "A", "i", "I"].includes(value)
+  if(tag === "ol" && name === "start" || tag === "li" && name === "value") return /^-?\d+$/.test(value)
+  if(tag === "ol" && name === "reversed") return value === ""
+  return safeAttribute(name, value)
+}
 
 /** DOM-shaped snapshots are transient inputs to validation, never document state.
  * Both the browser DOM and the server HTML parser use this same comparison. */
@@ -61,15 +82,6 @@ export function validateDistributionChange(before, after, parseFragment) {
         .map(item => parseFragment(item.html)))
       return templateCache.get(config)
     }
-    const editableAttribute = (tag, name) => {
-      const names = {img: ["src", "alt"], source: ["src", "type", "media"], video: ["src", "poster", "controls", "muted", "loop"],
-        audio: ["src", "controls", "muted", "loop"], a: ["href", "title"], input: ["value", "checked"],
-        option: ["selected", "value"], details: ["open"], textarea: ["value"]}
-      return names[tag]?.includes(name) ?? false
-    }
-    const safeAttribute = (name, value) => !/^on|^contenteditable$|^srcdoc$|^nonce$|^is$/i.test(name)
-      && (!/^(?:href|src|poster)$/i.test(name) || !/^[\s\u0000-\u0020]*(?:javascript|vbscript|data):/i.test(value))
-      && !/[\u0000-\u001f]/.test(value)
     const styleMap = text => {
       const map = new Map()
       let depth = 0, property = null, value = [], expectColon = false
@@ -146,7 +158,7 @@ export function validateDistributionChange(before, after, parseFragment) {
             if(!allows(old, "style") && !/^(?:left|top|right|bottom|translate|z-index|inset(?:-(?:inline|block)(?:-(?:start|end))?)?)$/.test(key)) return false
           }
         }
-        else if(!allows(old, "edit") || !editableAttribute(old.name, name) || !safeAttribute(name, next.attrs[name] ?? "")) return false
+        else if(!allows(old, "edit") || !canEditDistributionAttribute(old.name, name, next.attrs[name])) return false
       }
       return true
     }
@@ -214,9 +226,16 @@ export function validateDistributionChange(before, after, parseFragment) {
       const old = signatures.get(JSON.stringify(next))?.shift()
       if(old) { unchanged.set(next, old); reused.add(old) }
     }
-    const compatible = (a, b) => a.name === b.name && a.namespace === b.namespace
+    // Level and numbering changes replace the native tag. A configured root
+    // must keep its identity and a protected subtree cannot be converted.
+    const changeType = (a, b) => native(a) && native(b)
+      && (/^h[1-6]$/.test(a.name) && /^h[1-6]$/.test(b.name)
+        || ["ol", "ul"].includes(a.name) && ["ol", "ul"].includes(b.name))
+      && !hasPolicy(a) && !hasPolicy(b) && allows(a, "edit") && allows(parents.get(a), "edit")
+    const compatible = (a, b) => a.namespace === b.namespace && (a.name === b.name || changeType(a, b))
       && (a.attrs?.id || b.attrs?.id ? a.attrs?.id === b.attrs?.id : true) && same(a.policy, b.policy)
     const hasPolicy = node => Boolean(node.policy || node.children?.some(hasPolicy))
+    const native = node => node.namespace === html && !Object.hasOwn(node.attrs, "is") && node.attrs.contenteditable !== "false"
     const compare = (old, next) => {
       if(same(old, next)) return true
       if(!compatible(old, next)) return false
