@@ -168,6 +168,7 @@ import {
   type ShapeKeyboardInput,
   type ElementStyleMutation,
   type ElementStyleState,
+  type ElementSelectionType,
   type SelectedElementTypeState,
   isElementSelectionType,
   type ExecuteCompleteDetail,
@@ -1502,8 +1503,8 @@ export class DomEditor extends LitElement {
     }
 
     iframe.editor-frame.root-hovered {
-      outline: 1px solid rgb(56 189 248 / 40%);
-      outline-offset: -1px;
+      outline: 2px dotted var(--sl-color-gray-400, #94a3b8);
+      outline-offset: -2px;
     }
 
     /* Touch must be able to focus the frame even while DevTools owns focus.
@@ -8966,12 +8967,16 @@ export class DomEditor extends LitElement {
 
   private handleBreadcrumbSectionSelect = (event: Event) => this.selectBreadcrumbTarget(event, "selectSection")
 
+  private updateDocumentRootHover(path: number[] | null) {
+    const rootPath = this.selectionPath[0]?.path ?? []
+    this.documentRootHovered = path !== null && path.length === rootPath.length && path.every((value, index) => value === rootPath[index])
+  }
+
   private handleBreadcrumbItemHover = (event: Event) => {
     const item = (event as CustomEvent<SelectionPathItem | null>).detail
     const path = item && Array.isArray(item.path) ? [...item.path] : null
     this.breadcrumbHoverPath = path
-    const rootPath = this.selectionPath[0]?.path ?? []
-    this.documentRootHovered = path !== null && path.length === rootPath.length && path.every((value, index) => value === rootPath[index])
+    this.updateDocumentRootHover(path)
     void this.execute({
       type: "hoverNode",
       path,
@@ -10906,7 +10911,13 @@ export class DomEditor extends LitElement {
         ?hidden=${!this.previewActive && ((!this.breadcrumbVisible && !this.aiToolboxOpen && !this.documentRecoveryNoticeOpen) || this.liveSessionActive)}
         @toolbox-change=${this.handleToolboxChange}
         @breadcrumb-item-select=${this.handleBreadcrumbItemSelect}
-        @toolbox-element-select=${(event: CustomEvent<{selectionTypes: import("../editor-bridge").ElementSelectionType[]}>) => {
+        @toolbox-element-hover=${(event: CustomEvent<{selectionTypes: ElementSelectionType[]} | {path: number[]} | null>) => {
+          this.updateDocumentRootHover(event.detail && "path" in event.detail ? event.detail.path : null)
+          void this.execute({type: "hoverElementTypes", target: event.detail}).catch(() => {
+            // The frame may be unloading as the pointer leaves.
+          })
+        }}
+        @toolbox-element-select=${(event: CustomEvent<{selectionTypes: ElementSelectionType[]}>) => {
           void this.execute({type: "selectElementTypes", selectionTypes: event.detail.selectionTypes}).finally(() => this.focusEditor())
         }}
         @popup-delete=${(event: CustomEvent<{path: number[]}>) => {

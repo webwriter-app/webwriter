@@ -920,13 +920,40 @@ describe("processSelection()", () => {
     expect(editor.appendix.querySelectorAll(".◆hover-caret")).toHaveLength(1)
     expect(feature.hoverCaret).toHaveAttribute("part", "hover-caret")
   })
+  it("previews the drawer heading's live element without selecting it or its parent", () => {
+    document.body.innerHTML = "<blockquote><p>First</p><p>Second</p></blockquote>"
+    const quote = document.querySelector("blockquote")!
+    const first = quote.firstElementChild!
+    $.selectRange(first.firstChild!, 2)
+    const hover = (element: Element, path: number[]) => feature.actions.hoverElementTypes({
+      type: "hoverElementTypes", target: {selectionTypes: [{localName: element.localName, namespaceURI: element.namespaceURI, path}]},
+    })
+    hover(quote, [0])
+    expect(hasPresentationState(quote, "style-target-hovered")).toBe(true)
+    expect(hasPresentationState(quote, "toolbox-heading-hovered")).toBe(true)
+    hover(first, [0, 0])
+    expect(hasPresentationState(quote, "style-target-hovered")).toBe(false)
+    expect(presentationStateElements(document, "toolbox-heading-hovered")).toEqual([first])
+    expect(hasPresentationState(first, "style-target-hovered")).toBe(true)
+    hover(first, [0, 1])
+    expect(presentationStateElements(document, "style-target-hovered")).toHaveLength(0)
+    hover(first, [0, 0])
+    feature.actions.hoverElementTypes({type: "hoverElementTypes", target: null})
+    expect(hasPresentationState(first, "style-target-hovered")).toBe(false)
+    expect(presentationStateElements(document, "toolbox-heading-hovered")).toHaveLength(0)
+    expect(document.getSelection()?.anchorNode).toBe(first.firstChild)
+    expect(document.getSelection()?.anchorOffset).toBe(2)
+  })
   it("shows the thin hover preview on the live style target", () => {
     const p = el("p", "hello")
     $.selectRange(p.firstChild!, 2)
 
+    feature.actions.hoverElementTypes({type: "hoverElementTypes", target: {path: [0]}})
+    expect(hasPresentationState(p, "toolbox-heading-hovered")).toBe(true)
     feature.actions.hoverStyleTarget({type: "hoverStyleTarget", hovered: true})
 
     expect(hasPresentationState(p, "style-target-hovered")).toBe(true)
+    expect(hasPresentationState(p, "toolbox-heading-hovered")).toBe(false)
     expect(hasPresentationState(p, "element-hovered")).toBe(false)
 
     feature.actions.hoverStyleTarget({type: "hoverStyleTarget", hovered: false})

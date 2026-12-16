@@ -300,43 +300,48 @@ export class DomEditorBreadcrumb extends LitElement {
       outline-offset: -1px;
     }
 
-    .section-item.section-selected {
-      color: #174f87;
+    .section-item:where(:hover, .section-selected),
+    .item:where(:hover, .node-selected, .capture-selected) .item-label {
       text-decoration: underline;
-      text-decoration-color: var(--sl-color-primary-400, #38bdf8);
+      text-decoration-color: var(--sl-color-gray-400, #94a3b8);
       text-decoration-style: dotted;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 3px;
+    }
+
+    .section-item:where(:hover, .section-selected) {
       text-decoration-thickness: 1.5px;
       text-underline-offset: 2px;
     }
 
-    .item.node-selected .item-label {
-      text-decoration: underline;
+    .section-item.section-selected {
+      color: #174f87;
+    }
+
+    .section-item.section-selected,
+    .item:is(.node-selected, .capture-selected) .item-label {
       text-decoration-color: var(--sl-color-primary-400, #38bdf8);
-      text-decoration-style: dotted;
-      text-decoration-thickness: 2px;
-      text-underline-offset: 3px;
     }
 
     .item.capture-selected .item-label {
-      text-decoration: underline;
-      text-decoration-color: var(--sl-color-primary-400, #38bdf8);
       text-decoration-style: solid;
-      text-decoration-thickness: 2px;
-      text-underline-offset: 3px;
     }
 
     .item.icon-only {
       position: relative;
     }
 
-    .item.icon-only.node-selected::after,
-    .item.icon-only.capture-selected::after {
+    .item.icon-only:where(:hover, .node-selected, .capture-selected)::after {
       position: absolute;
       right: 0.25rem;
       bottom: 1px;
       left: 0.25rem;
-      border-bottom: 2px dotted var(--sl-color-primary-400, #38bdf8);
+      border-bottom: 2px dotted var(--sl-color-gray-400, #94a3b8);
       content: "";
+    }
+
+    .item.icon-only:is(.node-selected, .capture-selected)::after {
+      border-bottom-color: var(--sl-color-primary-400, #38bdf8);
     }
 
     .item.icon-only.capture-selected::after {

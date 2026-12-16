@@ -2649,11 +2649,23 @@ export class SelectionFeature extends EditorFeature {
       ? null : figureSelectionTarget(targetElement)
   }
 
+  #elementsOfTypes(selectionTypes: ElementSelectionType[]) {
+    return [...new Set(selectionTypes.flatMap(type => this.editor.features.manipulation.selectedElementsOfType(type)))]
+      .filter(element => this.editor.allows("select", element))
+  }
+
   /** Selects the element addressed by a child-node path from BODY. */
   actions = {
+    hoverElementTypes: ({target}: {type: "hoverElementTypes", target: {selectionTypes: ElementSelectionType[]} | {path: number[]} | null}) => {
+      if(target && "path" in target) {
+        const element = nodeAtPath(document.body, target.path)
+        this.showStyleTargetHover(element instanceof Element ? element : null, "heading")
+        return
+      }
+      this.showStyleTargetHover(target ? this.#elementsOfTypes(target.selectionTypes) : null, "heading")
+    },
     selectElementTypes: ({selectionTypes}: {type: "selectElementTypes", selectionTypes: ElementSelectionType[]}) => {
-      const elements = [...new Set(selectionTypes.flatMap(type => this.editor.features.manipulation.selectedElementsOfType(type)))]
-        .filter(element => this.editor.allows("select", element))
+      const elements = this.#elementsOfTypes(selectionTypes)
       if(!elements.length) return
       if(elements.length === 1) {
         if(isSectionElement(elements[0]) && !popupElementRole(elements[0])) this.selectSectionElement(elements[0])
@@ -2737,7 +2749,7 @@ export class SelectionFeature extends EditorFeature {
       || this.editor.schema.get(element)?.hoverOutline === false
   }
 
-  showStyleTargetHover(targets: Element | Element[] | null) {
+  showStyleTargetHover(targets: Element | Element[] | null, source: "heading" | "control" = "control") {
     // Crossing the iframe directly into the toolbox can leave a stale native hover.
     if(targets) this.#nativeBodyHover = this.#nativeHoverTarget = null
     this.#clearStyleTargetHover()
@@ -2746,7 +2758,8 @@ export class SelectionFeature extends EditorFeature {
         && !this.#omitHoverOutline(element) && this.editor.allows("select", element)))
     if(!target) return
     this.#clearElementHover()
-    setPresentationState(target, "style-target-hovered")
+    if(source === "heading") setPresentationStates(target, "style-target-hovered", "toolbox-heading-hovered")
+    else setPresentationState(target, "style-target-hovered")
     this.#refreshHoverGeometry()
     for(const element of additionalTargets) {
       if(element === target || this.#additionalHoverOutlines.has(element)) continue
@@ -2829,7 +2842,7 @@ export class SelectionFeature extends EditorFeature {
   #clearHoverGeometry(releaseAnchor = true) {
     if(this.#hoverFrame !== null) cancelAnimationFrame(this.#hoverFrame)
     this.#hoverFrame = null
-    if(this.#hoverOwner && !this.#hoverOwner.isConnected) clearPresentationState(this.#hoverOwner, "element-hovered", "style-target-hovered", "snippet-hovered")
+    if(this.#hoverOwner && !this.#hoverOwner.isConnected) clearPresentationState(this.#hoverOwner, "element-hovered", "style-target-hovered", "toolbox-heading-hovered", "snippet-hovered")
     this.#hoverOwner = null
     const caret = this.hoverCaret
     if(!caret) return
@@ -2875,7 +2888,7 @@ export class SelectionFeature extends EditorFeature {
       setPart(this.#ensureHoverCaret(), "hover-caret-board", true)
       return
     }
-    if(this.#hoverOwner && this.#hoverOwner !== target && !this.#hoverOwner.isConnected) clearPresentationState(this.#hoverOwner, "element-hovered", "style-target-hovered", "snippet-hovered")
+    if(this.#hoverOwner && this.#hoverOwner !== target && !this.#hoverOwner.isConnected) clearPresentationState(this.#hoverOwner, "element-hovered", "style-target-hovered", "toolbox-heading-hovered", "snippet-hovered")
     const caret = this.#ensureHoverCaret()
     if(explicit || this.#hoverOwner !== target || this.#drag || this.#boxDrag
       || hasPresentationState(target, "element-selected") || this.editor.isEditingLocked) setPart(caret, "hover-caret-selectable", false)
@@ -3218,8 +3231,7 @@ export class SelectionFeature extends EditorFeature {
   #clearHoverState(state: "element-hovered" | "style-target-hovered") {
     batchPresentationStates(document, () => {
       for(const element of presentationStateElements(document, state)) {
-        clearPresentationState(element, state)
-        if(state === "element-hovered") clearPresentationState(element, "snippet-hovered")
+        clearPresentationState(element, state, state === "element-hovered" ? "snippet-hovered" : "toolbox-heading-hovered")
       }
     })
     this.#refreshHoverGeometry()

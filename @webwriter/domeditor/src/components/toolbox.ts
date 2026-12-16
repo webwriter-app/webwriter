@@ -1175,6 +1175,15 @@ export class DomEditorToolbox extends EditingControls {
     this.renderRoot.querySelectorAll<DistributionControls>("distribution-controls").forEach(control => control.closePopup())
   }
 
+  private hoveredHeading: RibbonDrawer | null = null
+
+  private previewHeading(event: CustomEvent<{hovered: boolean}>, target: {selectionTypes: ElementSelectionType[]} | {path: number[]}) {
+    this.hoveredHeading = event.detail.hovered ? event.currentTarget as RibbonDrawer : null
+    this.dispatchEvent(new CustomEvent("toolbox-element-hover", {
+      detail: this.hoveredHeading ? target : null, bubbles: true, composed: true,
+    }))
+  }
+
   private hoveredDistributionBar: DistributionControls | null = null
   private hoveredDistributionTargets: string[] = []
 
@@ -1215,6 +1224,7 @@ export class DomEditorToolbox extends EditingControls {
       || attributes.name === "Popup Content") && attributes.path
     if(popupPart) return html`<ribbon-drawer label=${attributes.name} icon="Popup" layout="popup"
       .elementCount=${group?.count ?? 1} show-pane-icon selectable-heading data-specialized=${attributes.localName}
+      @drawer-heading-hover=${(event: CustomEvent) => this.previewHeading(event, {path: popupPart})}
       @drawer-heading-select=${() => this.dispatchEvent(new CustomEvent("toolbox-element-select", {
         detail: {selectionTypes: [{localName: attributes.localName, namespaceURI: attributes.namespaceURI, path: attributes.path}]},
         bubbles: true, composed: true,
@@ -1274,13 +1284,16 @@ export class DomEditorToolbox extends EditingControls {
       style = {...style, inline, computed: {...style.computed, "object-view-box": "none"}}
     }
     if(!localName || localName === "body" || !group && !rootWidget && style.target?.documentRoot) return nothing
-    const namespaceURI = attributes?.namespaceURI ?? style.target?.namespaceURI
+    const namespaceURI = attributes?.namespaceURI ?? style.target?.namespaceURI ?? null
     if(!this.isElementDrawerVisible(localName, namespaceURI, attributes?.name)) return nothing
     const heading = namespaceURI === "http://www.w3.org/1999/xhtml" && /^h[1-6]$/.test(localName)
     const details = namespaceURI === "http://www.w3.org/1999/xhtml" && localName === "details"
     const list = namespaceURI === "http://www.w3.org/1999/xhtml" && (localName === "ul" || localName === "ol")
     const listScopes = listGroups?.map(list => ({localName: list.element.localName, namespaceURI: list.element.namespaceURI}))
       ?? [selectionType ?? {localName, namespaceURI}]
+    const headingScopes = listGroups && listGroups.length > 1 ? listScopes : [{localName, namespaceURI,
+      ...((group?.count ?? 1) === 1 && attributes?.path ? {path: attributes.path} : {}),
+    }]
     const profile = specializedElementStyle(localName)
     const widget = Boolean(widgetOptions || localName.includes("-"))
     if(!profile && !widget && !group && !attributes) return nothing
@@ -1312,12 +1325,11 @@ export class DomEditorToolbox extends EditingControls {
     const iconUrl = heading || list ? "" : attributes?.iconUrl ?? ""
     return html`<ribbon-drawer label=${label} icon=${icon} .iconUrl=${iconUrl} layout="element-style"
       .elementCount=${group?.count ?? 1} show-pane-icon selectable-heading ?expandable=${hasOptions} .advancedCount=${count} data-specialized=${localName}
+      @drawer-heading-hover=${(event: CustomEvent) => this.previewHeading(event, rootWidget ? {path: rootWidget.path} : {selectionTypes: headingScopes})}
       @drawer-heading-select=${() => rootWidget
         ? this.dispatchEvent(new CustomEvent("breadcrumb-item-select", {detail: {path: rootWidget.path}, bubbles: true, composed: true}))
         : this.dispatchEvent(new CustomEvent("toolbox-element-select", {
-        detail: {selectionTypes: listGroups && listGroups.length > 1 ? listScopes : [{localName, namespaceURI,
-          ...((group?.count ?? 1) === 1 && attributes?.path ? {path: attributes.path} : {}),
-        }]}, bubbles: true, composed: true,
+        detail: {selectionTypes: headingScopes}, bubbles: true, composed: true,
       }))}
       @element-style-change=${scopeChange} @element-attribute-change=${scopeChange}>
       ${conversionPicker(label, icon, iconUrl)}
@@ -1591,6 +1603,7 @@ export class DomEditorToolbox extends EditingControls {
     const resettableLayout = this.documentLayout.mode !== "document" && this.documentLayout.canConvert
     const advancedCount = Number(Boolean(this.documentHead.description)) + Number(Boolean(this.documentHead.keywords)) + Number(hasCaptions)
     return html`<ribbon-drawer label="Document" .displayLabel=${t("Document")} icon="Document" layout="element-style" show-pane-icon selectable-heading expandable
+      @drawer-heading-hover=${(event: CustomEvent) => this.previewHeading(event, {path: this.selectionPath[0]?.path ?? []})}
       @drawer-heading-select=${() => this.dispatchEvent(new CustomEvent("breadcrumb-item-select", {
         detail: this.selectionPath[0] ?? {path: [], name: "Document"}, bubbles: true, composed: true,
       }))}
@@ -1892,6 +1905,10 @@ export class DomEditorToolbox extends EditingControls {
   protected updated(changed: Map<string, unknown>) {
     super.updated(changed)
     // A selection change can retarget or remove a drawer without a mouseleave.
+    if(this.hoveredHeading && (!this.hoveredHeading.isConnected || this.collapsed)) {
+      this.hoveredHeading = null
+      this.dispatchEvent(new CustomEvent("toolbox-element-hover", {detail: null, bubbles: true, composed: true}))
+    }
     if(this.hoveredDistributionBar) {
       this.previewDistributionBar(this.hoveredDistributionBar.isConnected && !this.collapsed ? this.hoveredDistributionBar : null)
     }

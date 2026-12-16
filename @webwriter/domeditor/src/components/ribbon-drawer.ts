@@ -1598,6 +1598,12 @@ export class RibbonDrawer extends LitElement {
     else this.finishDrawerClose()
   }
 
+  private handleHeadingHover(event: MouseEvent) {
+    if(this.selectableHeading) this.dispatchEvent(new CustomEvent("drawer-heading-hover", {
+      detail: {hovered: event.type === "mouseenter"}, bubbles: true, composed: true,
+    }))
+  }
+
   render() {
     const label = this.displayLabel || (["element-style", "popup"].includes(this.layout) ? this.label : t(this.label))
     const baseIcon = this.iconUrl ? html`<span class="image-icon" style=${styleMap({"--ribbon-drawer-image": `url(${JSON.stringify(this.iconUrl)})`})}><img src=${this.iconUrl} alt=""></span>`
@@ -1644,7 +1650,7 @@ export class RibbonDrawer extends LitElement {
           <span class="summary-label">${label}${elementCount}</span>
         </div>
        <span class="pane-label">
-         <slot name="heading-label">
+         <slot name="heading-label" @mouseenter=${this.handleHeadingHover} @mouseleave=${this.handleHeadingHover}>
            ${this.selectableHeading ? html`<button type="button" class="pane-label-button"
              @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
              @click=${() => this.dispatchEvent(new CustomEvent("drawer-heading-select", {bubbles: true, composed: true}))}>

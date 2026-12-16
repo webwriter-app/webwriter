@@ -757,7 +757,7 @@ export class BoardFeature extends EditorFeature {
     const owner = explicit ?? selection?.anchorNode ?? null
     const target = this.active ? (this.partRole(owner) === "group" ? owner
       : this.containingCard(owner) ?? this.containingColumn(owner) ?? this.editingScope(owner)?.parentElement) : null
-    const hovered = presentationStateElements(document, "element-hovered")[0] ?? null
+    const hovered = presentationStateElements(document, "element-hovered", "toolbox-heading-hovered")[0] ?? null
     const hoverTarget = hovered instanceof HTMLElement && this.partRole(hovered) ? hovered : null
     const targets = (this.active && (this.drag || this.pressedHandle)
       ? Array.from(this.transformOverlays.keys()) : [hoverTarget ?? target])

@@ -183,13 +183,21 @@ describe("specialized element toolbox", () => {
     const toolbox = await mountElement("p")
     const drawer = toolbox.shadowRoot!.querySelector<RibbonDrawer>('[data-specialized="p"]')!
     await drawer.updateComplete
-    const select = vi.fn()
+    const select = vi.fn(), hover = vi.fn()
     toolbox.addEventListener("toolbox-element-select", select)
+    toolbox.addEventListener("toolbox-element-hover", hover)
+    const heading = drawer.shadowRoot!.querySelector('slot[name="heading-label"]')!
+    heading.dispatchEvent(new MouseEvent("mouseenter"))
+    expect(hover.mock.calls[0][0].detail.selectionTypes).toEqual([{localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml", path: [0]}])
+    expect(select).not.toHaveBeenCalled()
+    heading.dispatchEvent(new MouseEvent("mouseleave"))
+    expect(hover.mock.calls[1][0].detail).toBeNull()
     drawer.shadowRoot!.querySelector<HTMLButtonElement>(".pane-label-button")!.click()
     expect(select).toHaveBeenCalledOnce()
     expect(select.mock.calls[0][0].detail.selectionTypes).toEqual([{localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml", path: [0]}])
     drawer.querySelector<HTMLButtonElement>(".style-reset")!.click()
     expect(select).toHaveBeenCalledOnce()
+    expect(hover).toHaveBeenCalledTimes(2)
   })
 
   it.each(["ul", "ol", "menu", "table", "section", "div", "article", "aside", "main", "nav", "header", "footer", "search", "blockquote"])("does not offer break inside for %s", async localName => {

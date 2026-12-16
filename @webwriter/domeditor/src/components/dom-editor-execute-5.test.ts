@@ -528,6 +528,18 @@ describe("DomEditor.execute() (part 5)", () => {
     expect(execute).toHaveBeenNthCalledWith(2, {type: "hoverNode", path: null})
   })
 
+  it("outlines the document while its toolbox drawer heading is hovered", async () => {
+    const {editor, iframe} = await mountEditor()
+    vi.spyOn(editor, "execute").mockResolvedValue(undefined)
+    const toolbox = editor.shadowRoot!.querySelector<DomEditorToolbox>("dom-editor-toolbox")!
+    toolbox.dispatchEvent(new CustomEvent("toolbox-element-hover", {detail: {path: []}}))
+    await editor.updateComplete
+    expect(iframe.classList.contains("root-hovered")).toBe(true)
+    toolbox.dispatchEvent(new CustomEvent("toolbox-element-hover", {detail: null}))
+    await editor.updateComplete
+    expect(iframe.classList.contains("root-hovered")).toBe(false)
+  })
+
   it("hides the AI bar, tab, and open sidebar when AI is disabled in settings", async () => {
     const {editor} = await mountEditor(editor => Object.assign(editor, {backendState: "connected"}))
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!

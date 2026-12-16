@@ -708,6 +708,7 @@ body::part(hover-caret-selectable)::after {
 }
 
 body:has(:state(ww-element-hovered))::part(hover-caret),
+body:has(:state(ww-toolbox-heading-hovered))::part(hover-caret),
 body::part(hover-caret-selectable):hover {
   --hover-edge-color: var(--sl-color-gray-400, #94a3b8);
   --hover-edge-width: 2px;

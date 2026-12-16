@@ -421,7 +421,7 @@ describe("DOMEditor stylesheets", () => {
     expect(editorStyleString).toContain("anchor-name: --ww-popup-bubble, --selection-anchor, --hover-anchor;")
     expect(editorStyleString).toMatch(/body::part\(hover-caret\)\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?position-anchor:\s*--hover-anchor;[\s\S]*?width:\s*anchor-size\(width\);[\s\S]*?outline:\s*1px dotted var\(--sl-color-gray-400, #94a3b8\);[\s\S]*?outline-offset:\s*2px;/)
     expect(editorStyleString).toMatch(/body:has\(:state\(ww-style-target-hovered\)\)::part\(hover-caret\),\s*body:state\(ww-style-target-hovered\)::part\(hover-caret\)\s*\{[\s\S]*?display:\s*block;/)
-    expect(editorStyleString).toMatch(/body:has\(:state\(ww-element-hovered\)\)::part\(hover-caret\),\s*body::part\(hover-caret-selectable\):hover\s*\{[^}]*--hover-edge-color:\s*var\(--sl-color-gray-400, #94a3b8\);[^}]*--hover-edge-width:\s*2px;/)
+    expect(editorStyleString).toMatch(/body:has\(:state\(ww-element-hovered\)\)::part\(hover-caret\),\s*body:has\(:state\(ww-toolbox-heading-hovered\)\)::part\(hover-caret\),\s*body::part\(hover-caret-selectable\):hover\s*\{[^}]*--hover-edge-color:\s*var\(--sl-color-gray-400, #94a3b8\);[^}]*--hover-edge-width:\s*2px;/)
     expect(editorStyleString).toMatch(/body:state\(ww-element-hovered\)::part\(hover-caret\)\s*\{[\s\S]*?position-anchor:\s*auto;[\s\S]*?inset:\s*0;[\s\S]*?background:\s*transparent;/)
     expect(editorStyleString).not.toContain("body:state(ww-element-hovered)::after")
     expect(editorStyleString).toMatch(/body:state\(ww-element-selected\)::part\(selection-caret-node\)\s*\{[\s\S]*?inset:\s*0;[\s\S]*?outline:\s*none;[\s\S]*?background:\s*transparent;/)
