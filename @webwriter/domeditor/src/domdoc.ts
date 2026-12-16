@@ -910,7 +910,7 @@ export class SharedDOMDoc {
     const pending = this.#isObserving ? this.#observer.takeRecords() : undefined
     let records = mutations ? [...mutations, ...(pending ?? [])] : pending
     if(records) records = records.filter(record => !this.#insideScopeBoundary(record.target))
-    if(records) this.#markTemporaryDetailsChanges(records)
+    if(records) this.markTemporaryDetailsChanges(records)
     // Explicit synchronization without pending records still discovers upgrades
     // and retries invalid data. Ordinary edits inspect only affected bindings.
     const discover = !mutations && !records?.length
@@ -964,7 +964,9 @@ export class SharedDOMDoc {
     finally { this.#authoredDetailsChanges.delete(element) }
   }
 
-  #markTemporaryDetailsChanges(records: MutationRecord[]) {
+  /** Reader validation runs before mirror observation. Classify live
+   * disclosure toggles the same way before either projects the DOM. */
+  markTemporaryDetailsChanges(records: MutationRecord[]) {
     const defaults = new Map<Element, boolean>()
     for(const record of records) {
       if(record.type !== "attributes" || record.attributeName !== "open" || !isElement(record.target)

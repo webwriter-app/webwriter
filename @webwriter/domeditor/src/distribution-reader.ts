@@ -132,8 +132,9 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     catch { return false }
   }
   // Register validation first so invalid mutations are restored before scope mirrors observe them.
-  const observer = new view.MutationObserver(() => {
+  const observer = new view.MutationObserver(records => {
     if(!ready || destroyed) return
+    editor?.doc.markTemporaryDetailsChanges(records)
     if(!validate()) { restore(); status.textContent = translate("This change is not permitted. The accepted document was restored."); return }
     accepted = snapshot(root.documentElement)!
     position()

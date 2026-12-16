@@ -1,7 +1,7 @@
 import type {DistributionNode} from "./distribution-validation.js"
 import {validateDistributionChange} from "./distribution-validation.js"
 import {localDistributionInstruction, readDistributionConfigs} from "./distribution-dom"
-import {authoredClassValue, editorWidgetLookup, isEditorOnlyNode, isEditorOwnedAttribute, registerFrameArtifacts} from "./editor-artifacts"
+import {authoredClassValue, authoredDetailsOpen, editorWidgetLookup, isEditorOnlyNode, isEditorOwnedAttribute, isHTMLDetailsElement, registerFrameArtifacts} from "./editor-artifacts"
 
 /** Stable, artifact-free validation projection; never stored as an editor model. */
 export function distributionSnapshot(node: Node, isWidget = editorWidgetLookup(node)): DistributionNode | null {
@@ -15,11 +15,14 @@ export function distributionSnapshot(node: Node, isWidget = editorWidgetLookup(n
   const element = node as Element
   if(isEditorOnlyNode(element)) return null
   const attrs: Record<string, string> = {}
+  const details = isHTMLDetailsElement(element)
   for(const attribute of Array.from(element.attributes).sort((a, b) => a.name.localeCompare(b.name))) {
     if(attribute.namespaceURI === null && isEditorOwnedAttribute(element, attribute.name, isWidget)) continue
+    if(details && attribute.name === "open" && attribute.namespaceURI === null) continue
     const value = attribute.name === "class" ? authoredClassValue(attribute.value) : attribute.value
     if(attribute.name !== "class" || value) attrs[attribute.name] = value
   }
+  if(details && authoredDetailsOpen(element)) attrs.open = ""
   const container = element.localName === "template" && "content" in element ? (element as HTMLTemplateElement).content : element
   const policy = localDistributionInstruction(element)
   return {name: element.localName, namespace: element.namespaceURI ?? undefined, attrs,
