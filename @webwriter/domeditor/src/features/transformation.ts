@@ -11,7 +11,7 @@ import {captionIconSource} from "../caption-icon"
 import {mathRoot} from "../math"
 import {captionedFigureContent} from "../figure-layout.js"
 import {isCanvasStartingView} from "../canvas-viewer.js"
-import {createAnchorPositioner, cssZoomFactor, isWidgetShadowInteraction, renderedBoxNodes, renderedClientRect} from "../utility"
+import {createAnchorPositioner, cssZoomFactor, isWidgetShadowInteraction, renderedBoxNodes, renderedClientRect, supportsBoxAnchors} from "../utility"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {popupElementRole} from "../element-names"
 import groupIcon from "@tabler/icons/outline/layers-union.svg?raw"
@@ -1028,7 +1028,7 @@ export class TransformationFeature extends EditorFeature {
     const media = this.editor.features.media.cropTargetFor(target)
     const crop = media ? getComputedStyle(media).getPropertyValue("object-view-box") : "none"
     const flowResize = this.#gesture?.mode === "scale" && this.#isTextContainer(target)
-    const anchored = getComputedStyle(target).display !== "contents" && !this.#isFreeformItem(target) && !floats.length && (!crop || crop === "none")
+    const anchored = supportsBoxAnchors() && getComputedStyle(target).display !== "contents" && !this.#isFreeformItem(target) && !floats.length && (!crop || crop === "none")
       && (flowResize ? matrix.isIdentity : !this.#gesture && !this.boxTransformed(target, matrices))
     const style = getComputedStyle(target)
     const {float, zIndex} = style

@@ -13,7 +13,7 @@ import {inlineMathRoot, mathOutsidePoint, mathRoot} from "../math"
 import {isAuthoredMutation, isInsideEditorOnlyNode} from "../editor-artifacts"
 import {frameLinkTarget, retargetFrameLink} from "../frame-links"
 import {isTextFieldInteraction} from "../utility"
-import {createAnchorPositioner} from "../utility"
+import {createAnchorPositioner, supportsBoxAnchors} from "../utility"
 import {adjacentElement, childNodesInRange, getInertDocument, nodeAtPath} from "../utility"
 import {isParagraphContent, renderedClientRect, renderedParentElement, widgetSlotContentFromCoords} from "../utility"
 import {textKeyboardRequestEvent, type ElementSelectionType} from "../editor-bridge"
@@ -323,6 +323,7 @@ export class SelectionFeature extends EditorFeature {
       return
     }
     let measured = false
+    const canAnchor = supportsBoxAnchors()
     const spatialSelection = $.isMultiElementSelection && (this.editor.positioning.active)
     const updates: (() => void)[] = []
     // Measure every outline before changing styles or anchor markers. A
@@ -345,6 +346,14 @@ export class SelectionFeature extends EditorFeature {
         const right = (parseFloat(style.borderRightWidth) || 0) + (parseFloat(style.paddingRight) || 0)
         const top = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.paddingTop) || 0)
         const bottom = (parseFloat(style.borderBottomWidth) || 0) + (parseFloat(style.paddingBottom) || 0)
+        if(!canAnchor) {
+          measured = true
+          const rect = element.getBoundingClientRect()
+          const x = fixedClientX(style.direction === "rtl" ? rect.right - right - width : rect.left + left)
+          updates.push(() => Object.assign(overlay.style, {left: `${x}px`, top: `${rect.top + top}px`,
+            width: `${width}px`, height: `${Math.max(lineHeight, rect.height - top - bottom)}px`}))
+          return
+        }
         const inline = style.direction === "rtl" ? `anchor(right) - ${right + width}px` : `anchor(left) + ${left}px`
         updates.push(() => {
           this.#atomicAnchors.bind(overlay, element, `left:calc(${inline}) !important;top:calc(anchor(top) + ${top}px);width:${width}px;min-width:4px;height:max(${lineHeight}px, calc(anchor-size(height) - ${top + bottom}px));position-visibility:anchors-visible;`)
@@ -377,7 +386,7 @@ export class SelectionFeature extends EditorFeature {
         })
         return
       }
-      if(!cropped && !transformed) {
+      if(canAnchor && !cropped && !transformed) {
         updates.push(() => {
           for(const property of ["transform", "left", "top", "width", "height"]) overlay.style.removeProperty(property)
           this.#atomicAnchors.bind(overlay, element)
@@ -2898,7 +2907,7 @@ export class SelectionFeature extends EditorFeature {
     if(explicit || this.#hoverOwner !== target || this.#drag || this.#boxDrag
       || hasPresentationState(target, "element-selected") || this.editor.isEditingLocked) setPart(caret, "hover-caret-selectable", false)
     this.#hoverOwner = target
-    if(!freeform && getComputedStyle(target).display !== "contents") {
+    if(!freeform && getComputedStyle(target).display !== "contents" && supportsBoxAnchors()) {
       const rect = target.getBoundingClientRect()
       const floats = this.floatExclusions(target, rect)
       if(!floats.length) {
@@ -3151,7 +3160,7 @@ export class SelectionFeature extends EditorFeature {
       this.clearTransformCaret()
       return
     }
-    if(getComputedStyle(target).display === "contents" || this.editor.features.transformation.boxTransformed(target)) {
+    if(!supportsBoxAnchors() || getComputedStyle(target).display === "contents" || this.editor.features.transformation.boxTransformed(target)) {
       const {styles} = this.editor.features.transformation.boxGeometry(target)
       this.positionTransformCaret(element, {...styles, left: `${fixedClientX(parseFloat(styles.left))}px`}, [])
       return
@@ -3274,7 +3283,8 @@ export class SelectionFeature extends EditorFeature {
     caret.style.setProperty("--gap-caret-inline-position", transformed
       ? `${fixedClientX(transformed.x)}px` : this.gapCaretInlinePosition(element))
     caret.style.setProperty("--gap-caret-block-offset", `${transformed ? 0 : margin}px`)
-    caret.style.setProperty("--gap-caret-block-position", transformed ? `${transformed.y}px` : "")
+    const y = transformed?.y ?? (supportsBoxAnchors() ? null : element.getBoundingClientRect()[placement === "after" ? "bottom" : "top"])
+    caret.style.setProperty("--gap-caret-block-position", y === null ? "" : `${y}px`)
     caret.style.setProperty("--gap-caret-transform", transformed?.transform ?? "")
   }
 

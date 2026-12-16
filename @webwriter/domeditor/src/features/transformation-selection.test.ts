@@ -29,6 +29,26 @@ afterEach(() => {
 })
 
 describe("selection-owned transformation", () => {
+  it("uses the measured box for both frame and selection when anchor sizing is unavailable", ({onTestFinished}) => {
+    vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {supports: (_property: string, value?: string) => value !== "anchor-size(width)"}))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const paragraph = targetElement()
+    mockRect(paragraph, {left: 52, top: 85, width: 231, height: 48})
+    selectNode(paragraph)
+    expect(feature.target).toBe(paragraph)
+    const check = (top: number) => {
+      for(const outline of [feature.overlay, editor.features.selection.selectionCaret!]) {
+        expect([outline.style.left, outline.style.top, outline.style.width, outline.style.height], outline.getAttribute("part")!)
+          .toEqual(["52px", `${top}px`, "231px", "48px"])
+      }
+    }
+    check(85)
+    paragraph.style.top = "-20px"
+    feature.refreshGeometry()
+    flushAnimationFrame()
+    check(65)
+  })
+
   it.each(["img", "video"])("reveals and restores previously cropped %s content outside its frame", tag => {
     const media = targetElement(tag) as HTMLImageElement | HTMLVideoElement
     media.setAttribute("src", "media.mp4")
