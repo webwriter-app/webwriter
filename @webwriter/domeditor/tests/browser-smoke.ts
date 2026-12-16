@@ -1,9 +1,11 @@
-import {setPresentationState} from "../src/presentation-state.js"
-import {$} from "../src/utility"
+import {hasPresentationState, setPresentationState} from "../src/presentation-state.js"
 import * as Y from "yjs"
 import {DOMEditor} from "../src/domeditor"
 import {sharedDOMBody} from "../src/domdoc"
 import {defaultDocumentTheme} from "../src/document-themes"
+import {filterLiveSessionDocument, writeDistributionConfig} from "../src/distribution-dom"
+import {$, isOnApple} from "../src/utility"
+import {checkCaptureGesture, endings, glyph, privateCellSelection, textDragFixture} from "./selection-gestures"
 
 type Check = {name: string, error?: string}
 const checks: Check[] = []
@@ -17,6 +19,14 @@ const check = async (name: string, run: () => void | Promise<void>) => {
 }
 const assert = (condition: unknown, message: string) => { if(!condition) throw new Error(message) }
 const editor = new DOMEditor()
+const selectionDetails = () => {
+  const selection = document.getSelection()!
+  return `${selection.anchorNode?.nodeName}:${selection.anchorOffset} through ${selection.focusNode?.nodeName}:${selection.focusOffset} (${document.activeElement?.localName}, ${editor.features.selection.captureSelectedElement?.localName ?? "no capture"})`
+}
+// Selection changes are dispatched as tasks. A WKWebView can suspend
+// animation frames while obscured, even while it continues editing.
+const nextTask = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+
 // Geometry checks need a real paint opportunity. Report a suspended view at
 // the affected step instead of hanging until the entire browser run expires.
 function layoutFrame(step: string) {
@@ -41,6 +51,8 @@ await check("native Range and Selection", () => {
 })
 
 await check("designMode editing", () => {
+  const text = document.querySelector("#baseline")!.firstChild!
+  document.getSelection()!.setBaseAndExtent(text, 1, text, 2)
   assert(document.designMode === "on", `expected designMode on, got ${document.designMode}`)
   assert(document.execCommand("insertText", false, "!") , "insertText was rejected")
   assert(document.querySelector("#baseline")!.textContent === "S!art", "native editing did not change the selected text")
@@ -93,21 +105,27 @@ await check("shadow appendix stays out of authored serialization", () => {
 await check("Yjs remote updates and local undo", () => {
   const remote = new Y.Doc()
   try {
+    const original = document.querySelector("#baseline")!.textContent
+    editor.doc.syncFromDOM()
     Y.applyUpdate(remote, Y.encodeStateAsUpdate(editor.doc.doc), "initial-sync")
     const body = sharedDOMBody(remote)
     const paragraph = body.firstChild as Y.XmlElement
-    body.insert(body.length, [new Y.XmlElement("aside")])
-    const aside = body.get(body.length - 1) as Y.XmlElement
-    aside.insert(0, [new Y.XmlText("Remote")])
+    // Generic section wrappers (including aside) are unwrapped on receipt.
+    // Use a supported block so we can check both structure and text after undo.
+    const block = new Y.XmlElement("p")
+    block.setAttribute("id", "remote")
+    block.insert(0, [new Y.XmlText("Remote")])
+    body.insert(body.length, [block])
     Y.applyUpdate(editor.doc.doc, Y.encodeStateAsUpdate(remote), "remote-client")
-    assert(editor.toHTML(true).includes("Remote"), "remote Yjs update did not reach the live document")
+    const remoteVisible = () => document.body.querySelector("p#remote")?.textContent === "Remote"
+    assert(editor.toHTML(true).includes("Remote") && remoteVisible(), "remote Yjs update did not reach the live document")
     editor.doc.stopCapturing()
     document.querySelector("#baseline")!.textContent = "Local"
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
     editor.doc.undo()
-    assert(document.querySelector("#baseline")!.textContent === "S!art", "local undo did not restore the state before the local edit")
-    assert(document.body.contains(document.querySelector("aside")), "undo removed remote content")
+    assert(document.querySelector("#baseline")!.textContent === original, "local undo did not restore the state before the local edit")
+    assert(remoteVisible(), "undo removed remote content")
     assert(paragraph.length > 0, "remote document was not initialized")
   }
   finally { remote.destroy() }
@@ -126,6 +144,510 @@ await check("SVG and MathML namespaces survive serialization", () => {
   const parsed = new DOMParser().parseFromString(editor.toHTML(), "text/html")
   assert(parsed.querySelector("svg")?.namespaceURI === "http://www.w3.org/2000/svg", "SVG namespace changed")
   assert(parsed.querySelector("math")?.namespaceURI === "http://www.w3.org/1998/Math/MathML", "MathML namespace changed")
+})
+
+await check("widget controls retain their selection across cancelled gestures and fresh focus", () => {
+  const widget = document.createElement("answer-widget")
+  document.body.replaceChildren(widget)
+  for(const ending of endings) for(const optOut of [false, true]) {
+    checkCaptureGesture(editor, widget, {ending, optOut, backwards: true, nested: true, refresh: true})
+  }
+})
+
+function pointer(target: Element, type: string, device: "mouse" | "pen" | "touch", at: ReturnType<typeof glyph>) {
+  const event = new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, isPrimary: true,
+    pointerType: device, pointerId: device === "mouse" ? 1 : device === "pen" ? 2 : 3,
+    button: type === "pointermove" ? -1 : 0, buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0, ...at})
+  target.dispatchEvent(event)
+  return event
+}
+
+await check("drag selection follows a stationary pointer through nested scrolling and reverses before typing", async () => {
+  const {scroller, rows, original, before, expectFocus} = textDragFixture(editor)
+  await layoutFrame("text drag layout")
+  const forward = glyph(rows[3].firstChild!, 6)
+  pointer(rows[2], "pointerdown", "mouse", glyph(rows[2].firstChild!, 3))
+  try {
+    pointer(document.body, "pointermove", "mouse", forward)
+    expectFocus(3, 6)
+    const transfer = new DragEvent("dragstart", {bubbles: true, cancelable: true})
+    rows[2].firstChild!.dispatchEvent(transfer)
+    assert(transfer.defaultPrevented, "a held press started moving the newly selected text")
+    pointer(document.body, "pointerup", "pen", forward)
+    assert(editor.features.selection.isInDragSelection, "a different pointer ended the drag")
+    scroller.scrollTop = rows[4].getBoundingClientRect().top - rows[3].getBoundingClientRect().top
+    await layoutFrame("scroll beneath the pointer")
+    await layoutFrame("scrolled drag selection")
+    expectFocus(4, 6)
+    const reverse = glyph(rows[1].firstChild!, 2)
+    pointer(document.body, "pointermove", "mouse", reverse)
+    expectFocus(1, 2)
+    pointer(document.body, "pointerup", "mouse", reverse)
+  }
+  finally {
+    if(editor.features.selection.isInDragSelection) pointer(document.body, "pointercancel", "mouse", forward)
+  }
+  await nextTask()
+  expectFocus(1, 2)
+  assert(scroller.innerHTML === original && !editor.features.selection.isInDragSelection, "drag left active state or changed content")
+  const edit = new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data: "X"})
+  document.body.dispatchEvent(edit)
+  assert(edit.defaultPrevented && scroller.textContent === before.replace("avo textCha", "X"),
+    `reversed selection replaced the wrong text: ${scroller.textContent}`)
+})
+
+await check("Escape keeps a text selection without starting a transfer on the next held move", async () => {
+  document.body.innerHTML = "<p>Drop here</p><p>Start here</p><p>End here</p>"
+  editor.doc.syncFromDOM()
+  const [outside, from, to] = document.querySelectorAll("p")
+  const original = document.body.innerHTML
+  await layoutFrame("Escape drag targets")
+  const end = glyph(to.firstChild!, 3), late = glyph(outside.firstChild!, 1)
+  pointer(from, "pointerdown", "mouse", glyph(from.firstChild!, 2))
+  const transfer = () => from.dispatchEvent(new DragEvent("dragstart", {bubbles: true, cancelable: true}))
+  try {
+    pointer(document.body, "pointermove", "mouse", end)
+    const escape = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})
+    document.body.dispatchEvent(escape)
+    assert(escape.defaultPrevented && !editor.features.selection.isInDragSelection, "Escape did not cancel the text drag")
+    pointer(document.body, "lostpointercapture", "mouse", end)
+    pointer(outside, "pointermove", "mouse", late)
+    assert(!transfer(), "the cancelled drag could still drop a copy on release")
+    from.draggable = true
+    try { assert(transfer(), "the cancelled drag blocked an intentional element transfer") }
+    finally { from.removeAttribute("draggable") }
+    await layoutFrame("held pointer after Escape")
+    await layoutFrame("late native selection")
+    // WebKit can extend the live range to the held pointer without a
+    // new pointermove, well after the last move has been painted.
+    document.getSelection()!.setBaseAndExtent(from.firstChild!, 2, outside.firstChild!, 1)
+  }
+  finally { pointer(outside, "pointerup", "mouse", late) }
+  await nextTask()
+  const selection = document.getSelection()!
+  assert(selection.anchorNode === from.firstChild && selection.anchorOffset === 2
+    && selection.focusNode === to.firstChild && selection.focusOffset === 3 && original === document.body.innerHTML,
+    `a cancelled drag changed the selection or document: ${selectionDetails()}`)
+  assert(transfer(), "a later transfer was suppressed after button release")
+})
+
+await check("typing after Escape uses the selection from before an unreported native move", async () => {
+  const {rows, expectFocus, expectEdit} = textDragFixture(editor)
+  await layoutFrame("Escape edit targets")
+  const end = glyph(rows[3].firstChild!, 6), late = glyph(rows[1].firstChild!, 2)
+  pointer(rows[2], "pointerdown", "mouse", glyph(rows[2].firstChild!, 3))
+  try {
+    pointer(document.body, "pointermove", "mouse", end)
+    expectFocus(3, 6)
+    document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}))
+    pointer(rows[1], "pointermove", "mouse", late)
+    // Simulate the default action synchronously, before selectionchange
+    // can report the browser's new caret. A soft keyboard can omit keydown.
+    document.getSelection()!.collapse(rows[1].firstChild, 2)
+    const edit = new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data: "X"})
+    document.body.dispatchEvent(edit)
+    assert(edit.defaultPrevented, "typing ignored the selection before Escape")
+  }
+  finally { pointer(document.body, "pointerup", "mouse", late) }
+  await layoutFrame("typing after Escape")
+  expectEdit()
+})
+
+await check("a backward text selection preserves the private paragraph through replacement and undo", async () => {
+  document.body.innerHTML = "<p>Hidden</p><p>Visible</p>"
+  const [first, second] = document.querySelectorAll("p")
+  writeDistributionConfig(first, {version: 1, scope: "individual", permissions: [], add: [], view: false, items: []})
+  editor.doc.syncFromDOM()
+  editor.doc.stopCapturing()
+  const selection = document.getSelection()!
+  selection.setBaseAndExtent(second.firstChild!, 3, first.firstChild!, 0)
+  editor.doc.updateLocalSelection()
+  const checkReader = (text: string) => {
+    const live = new DOMParser().parseFromString(editor.toHTML(true), "text/html")
+    assert(filterLiveSessionDocument(live) && live.body.textContent === text, "unexpected text in the live copy")
+  }
+  document.body.dispatchEvent(new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data: "X"}))
+  editor.doc.syncFromDOM()
+  await nextTask()
+  assert(first.textContent === "X" && second.textContent === "ible" && first.contains(selection.anchorNode),
+    `typing moved outside the private paragraph at ${selectionDetails()}`)
+  checkReader("ible")
+  editor.doc.undo()
+  checkReader("Visible")
+  editor.doc.redo()
+  checkReader("ible")
+})
+
+await check("cut and soft keyboard edits keep a styled selection inside its private paragraph", async () => {
+  for(const action of ["cut", "deleteContentForward", "deleteContentBackward", "insertReplacementText"]) {
+    document.body.innerHTML = '<p>Keep<span style="color: red">Remove</span></p><p>After</p>'
+    const [left, right] = document.querySelectorAll("p")
+    writeDistributionConfig(left, {version: 1, scope: "individual", permissions: [], add: [], view: false, items: []})
+    editor.doc.syncFromDOM()
+    // Edit before an observer has had a chance to move the policy to the end.
+    left.append(" this")
+    const selection = document.getSelection()!
+    selection.setBaseAndExtent(left.firstElementChild!.firstChild!, 0, right.firstChild!, 2)
+    const typing = action === "insertReplacementText"
+    const event = action === "cut" ? new ClipboardEvent("cut", {bubbles: true, cancelable: true, clipboardData: new DataTransfer()})
+      : new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: action, data: typing ? "X" : null})
+    document.body.dispatchEvent(event)
+    assert(event.defaultPrevented, `${action} left the edit to the browser`)
+    if(event instanceof ClipboardEvent) {
+      const text = event.clipboardData?.getData("text/plain").replace(/\s/g, "")
+      assert(text === "RemovethisAf", `cut copied "${text}"`)
+    }
+    editor.doc.syncFromDOM()
+    await nextTask()
+    assert(left.textContent === (typing ? "KeepX" : "Keep") && right.textContent === "ter"
+      && selection.isCollapsed && left.contains(selection.anchorNode), `${action} moved outside the selection at ${selectionDetails()}`)
+    const live = new DOMParser().parseFromString(editor.toHTML(true), "text/html")
+    assert(filterLiveSessionDocument(live) && live.body.textContent === "ter", `${action} changed the live copy's visibility`)
+  }
+})
+
+await check("typing into a reversed cell selection keeps a private header out of the learner copy", async () => {
+  const replay = privateCellSelection(editor)
+  await nextTask()
+  const input = new InputEvent("beforeinput", {inputType: "insertText", data: "秘密", bubbles: true, cancelable: true})
+  document.body.dispatchEvent(input)
+  assert(input.defaultPrevented, "typing ignored the rectangle")
+  replay.check("秘密")
+  replay.history("秘密")
+})
+
+await check("promoting a private row keeps its selection and the next edit private", async () => {
+  document.body.innerHTML = "<table><tbody><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></tbody><tbody><tr><td>E</td><td>F</td></tr></tbody></table>"
+  const grid = document.querySelector("table")!, table = editor.features.table
+  writeDistributionConfig(grid.tBodies[0], {version: 1, scope: "individual", permissions: [], add: [], view: false, items: []})
+  editor.doc.syncFromDOM()
+  const [first, second] = grid.rows[0].cells
+  assert(table.selectCells(second, first), "could not select the private row")
+  assert(table.actions.toggleTableHeader({type: "toggleTableHeader"}), "could not create the header")
+  await nextTask()
+  assert(grid.tHead?.textContent === "AB" && table.selectedCells.length === 2
+    && table.selectionFocusCell === grid.tHead.rows[0].cells[0], "the reversed selection did not follow the new header")
+  const input = new InputEvent("beforeinput", {inputType: "insertText", data: "X", bubbles: true, cancelable: true})
+  document.body.dispatchEvent(input)
+  editor.doc.syncFromDOM()
+  assert(input.defaultPrevented && grid.textContent === "XBCDEF", "typing missed the new header")
+  const live = new DOMParser().parseFromString(editor.toHTML(true), "text/html")
+  filterLiveSessionDocument(live)
+  assert(live.body.textContent === "EF", "the promoted header or the remaining private body became visible")
+})
+
+await check("table selection survives an interrupted touch pan and yields to the next tap", async () => {
+  // Keep the focused cell in view. Adding side margins to a full-width table
+  // starts a smooth horizontal reveal that continues into the next check.
+  document.body.innerHTML = '<table style="margin:48px auto;font:20px monospace"><tbody><tr><td>Alpha</td><td>Bravo</td></tr></tbody></table>'
+  editor.doc.syncFromDOM()
+  const [first, second] = document.querySelectorAll("td"), table = editor.features.table
+  assert(table.selectCells(first, second), "could not select both cells")
+  const start = glyph(first.firstChild!, 1), end = glyph(second.firstChild!, 2)
+  pointer(first, "pointerdown", "touch", start)
+  assert(table.selectedCells.length === 2, "touch press cleared the rectangle")
+  const move = pointer(first, "pointermove", "touch", end)
+  assert(!move.defaultPrevented && table.selectedCells.length === 2, "pan was interpreted as a drag")
+  pointer(first, "pointercancel", "touch", end)
+  await nextTask()
+  assert(table.selectedCells.length === 2 && hasPresentationState(first, "table-cell-selected")
+    && hasPresentationState(second, "table-cell-selected"), "cancelled pan lost the rectangle")
+  pointer(second, "pointerdown", "touch", end)
+  pointer(second, "pointerup", "touch", end)
+  await nextTask()
+  const selection = document.getSelection()!
+  assert(!table.hasCellSelection && !hasPresentationState(document.body, "table-cell-selection")
+    && selection.isCollapsed && selection.anchorNode === second.firstChild && selection.anchorOffset === 2,
+    `tap did not place a text caret at ${selectionDetails()}`)
+  assert(document.execCommand("insertText", false, "!") && first.textContent === "Alpha" && second.textContent === "Br!avo",
+    "typing after a cancelled pan changed the wrong cell")
+})
+
+await check("cell selection follows scrolling from text to a rectangle and stops on Escape", async () => {
+  const scroller = document.createElement("details")
+  scroller.open = true
+  scroller.style.cssText = "height:240px;overflow:auto;margin:48px"
+  scroller.innerHTML = "<summary>Scrollable answers</summary><table><tbody>"
+    + '<tr><td style="height:44px">Answer</td><td>Response</td></tr>'.repeat(8) + "</tbody></table>"
+  document.body.replaceChildren(scroller)
+  editor.doc.syncFromDOM()
+  await layoutFrame("initial row positions")
+  const rows = scroller.querySelector("table")!.rows, origin = rows[1].cells[0]
+  const feature = editor.features.table, selection = document.getSelection()!
+  const start = glyph(origin.firstChild!, 2), end = glyph(origin.firstChild!, 5)
+  const down = (detail: number) => {
+    pointer(origin, "pointerdown", "mouse", start)
+    const event = new MouseEvent("mousedown", {...start, bubbles: true, cancelable: true, button: 0, buttons: 1, detail})
+    origin.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const scroll = async (count: number) => {
+    scroller.scrollTop = rows[count].getBoundingClientRect().top - rows[0].getBoundingClientRect().top
+    await layoutFrame("scroll beneath cell selection")
+    await layoutFrame("refresh cell selection")
+  }
+  try {
+    assert(down(1), "native mouse selection can overwrite the rectangle")
+    pointer(document.body, "pointermove", "mouse", end)
+    assert(selection.toString() === "swe", `incorrect starting text at ${selectionDetails()}`)
+    await scroll(1)
+    assert(feature.selectedCells.length === 2 && feature.selectionFocusCell === rows[2].cells[0], "scroll missed the next row")
+    await scroll(0)
+    assert(!feature.hasCellSelection && selection.toString() === "swe",
+      `returning to the first cell lost the text range at ${selectionDetails()}: ${JSON.stringify({
+        text: selection.toString(), cells: feature.selectedCells.length, dragging: editor.features.selection.isInDragSelection,
+        end, origin: origin.getBoundingClientRect(), scroll: scroller.scrollTop, page: [scrollX, scrollY], viewport: [innerWidth, innerHeight],
+      })}`)
+    pointer(document.body, "pointermove", "mouse", glyph(rows[2].cells[1].firstChild!, 3))
+    assert(feature.selectedCells.length === 4, "failed to extend into the next column")
+    await scroll(1)
+    const last = rows[3].cells[1]
+    assert(feature.selectedCells.length === 6 && feature.selectionFocusCell === last, "rectangle did not grow on scroll")
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}))
+    pointer(document.body, "pointermove", "mouse", end)
+    pointer(document.body, "pointerup", "mouse", end)
+    assert(!feature.hasCellSelection && !editor.features.selection.isInDragSelection && selection.isCollapsed
+      && selection.anchorNode === last, `a late move revived the rectangle at ${selectionDetails()}`)
+    await scroll(0)
+    assert(!down(2), "the table drag handler suppressed native double-click selection")
+    pointer(origin, "pointerup", "mouse", start)
+  }
+  finally {
+    if(editor.features.selection.isInDragSelection) pointer(document.body, "pointercancel", "mouse", start)
+  }
+})
+
+await check("table selection controls only receive hits inside their scroller", async () => {
+  const scroller = document.createElement("details")
+  scroller.open = true
+  scroller.style.cssText = "height:200px;overflow:auto;margin:80px 48px;padding:0 32px"
+  scroller.innerHTML = "<summary>Scrollable table</summary><table><tbody>"
+    + '<tr><td style="height:44px">First</td><td>Second</td></tr>'.repeat(10) + "</tbody></table>"
+  document.body.replaceChildren(scroller)
+  editor.doc.syncFromDOM()
+  const table = scroller.querySelector("table")!
+  assert(editor.features.table.selectCells(table.rows[0].cells[0], table.rows[1].cells[1]), "could not select first four cells")
+  const original = scroller.innerHTML
+  await nextTask()
+  await layoutFrame("table controls")
+  await layoutFrame("table controls after selectionchange")
+  const gaps = editor.appendix.querySelectorAll<HTMLButtonElement>('.◆table-gaps button[data-axis="row"]')
+  assert(gaps.length === 11, `missing row controls (${gaps.length}, ${selectionDetails()})`)
+  const checkHit = (button: HTMLButtonElement, visible: boolean) => {
+    const box = button.getBoundingClientRect(), port = scroller.getBoundingClientRect()
+    const x = box.left + box.width / 2, y = box.top + box.height / 2
+    assert(box.width > 0 && x > port.left && x < port.right && y > 0 && y < window.innerHeight
+      && (y > port.top && y < port.bottom) === visible, `invalid scroll fixture at ${x},${y} in ${port.top}..${port.bottom}`)
+    const target = editor.appendix.elementFromPoint(x, y)
+    assert((target === button || button.contains(target)) === visible,
+      `row control at ${x},${y} should be ${visible ? "reachable" : "clipped"}`)
+    assert(button.inert !== visible, "offscreen controls must leave the tab order")
+    if(!visible) {
+      button.focus({preventScroll: true})
+      assert(editor.appendix.activeElement !== button, "a clipped row control took focus")
+    }
+  }
+  checkHit(gaps[1], true)
+  checkHit(gaps[4], false)
+  scroller.scrollTop = table.rows[3].getBoundingClientRect().top - table.rows[0].getBoundingClientRect().top
+  await layoutFrame("table scroll")
+  await layoutFrame("table control clipping")
+  checkHit(gaps[1], false)
+  checkHit(gaps[4], true)
+  assert(scroller.innerHTML === original && editor.features.table.selectedCells.length === 4,
+    "scrolling changed the table or its selection")
+})
+
+await check("reversing a Shift-arrow selection around an image restores the original caret", async () => {
+  const quote = document.createElement("blockquote")
+  quote.innerHTML = '<p><b>Before</b></p><!--keep--><img alt="Example" style="display:block;width:96px;height:40px"><!--keep--><p><b>After</b></p>'
+  document.body.replaceChildren(quote)
+  editor.doc.syncFromDOM()
+  const selection = document.getSelection()!
+  const before = quote.firstElementChild!.firstChild!.firstChild!, after = quote.lastElementChild!.firstChild!.firstChild!
+  const image = quote.querySelector("img")!
+  const press = (key: string) => {
+    const event = new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, shiftKey: true})
+    document.dispatchEvent(event)
+    assert(event.defaultPrevented, `editor did not handle Shift+${key} at ${selectionDetails()}`)
+  }
+  for(const [node, offset, right] of [[quote, 1, true], [before, 6, true], [quote, 4, false], [after, 0, false]] as const) {
+    selection.collapse(node, offset)
+    editor.features.selection.processSelection()
+    press(right ? "ArrowRight" : "ArrowLeft")
+    assert(selection.getRangeAt(0).intersectsNode(image), "extension missed the image")
+    await nextTask()
+    const overlay = editor.appendix.querySelector('[part~="atomic-selection-overlay"]')?.getBoundingClientRect()
+    const target = image.getBoundingClientRect()
+    assert(overlay && target.width > 0 && (["left", "top", "width", "height"] as const).every(k => Math.abs(overlay[k] - target[k]) < 2),
+      `image highlight missed the selected image: ${JSON.stringify({overlay, target})}`)
+    press(right ? "ArrowLeft" : "ArrowRight")
+    await nextTask()
+    assert(selection.isCollapsed && selection.anchorNode === node && selection.anchorOffset === offset,
+      `reverse left a range at ${selectionDetails()}`)
+    assert(!editor.appendix.querySelector('[part~="atomic-selection-overlay"]'), "image still highlighted after return")
+  }
+  $.selectGap(image, "before")
+  editor.features.selection.processSelection(false, {scrollIntoView: false})
+  const gap = editor.features.selection.gapCaret?.getBoundingClientRect(), target = image.getBoundingClientRect()
+  assert(gap && Math.abs(gap.top - target.top) < 2, `gap caret missed the image: ${JSON.stringify({gap, target})}`)
+})
+
+await check("repeated Select All keeps the selection inside the same named slot", async () => {
+  editor.schema.extendWidgets([{tagName: "smoke-card", editingConfig: {content: "flow*", editableSlots: ["front", "back"]}}])
+  const card = document.createElement("smoke-card")
+  card.innerHTML = '<p slot="front">A</p><p slot="back">B</p><p slot="front">C</p><p slot="front">D</p>'
+  card.attachShadow({mode: "open"}).innerHTML = '<slot name="front"></slot><slot name="back"></slot>'
+  document.body.replaceChildren(card)
+  editor.doc.syncFromDOM()
+  const selection = document.getSelection()!
+  selection.collapse(card.lastChild!.firstChild!, 0)
+  for(let i = 0; i < 2; i++) {
+    const event = new KeyboardEvent("keydown", {key: "a", ctrlKey: !isOnApple(), metaKey: isOnApple(), bubbles: true, cancelable: true})
+    document.dispatchEvent(event)
+    await nextTask()
+    assert(event.defaultPrevented && selection.anchorNode === card && selection.focusNode === card
+      && selection.anchorOffset === 2 && selection.focusOffset === 4,
+      `Select All #${i + 1} left the last run of the front slot at ${selectionDetails()}, handled=${event.defaultPrevented}`)
+  }
+})
+
+await check("reversing a text selection releases the selected quote before typing", async () => {
+  const quote = document.createElement("blockquote")
+  quote.innerHTML = "<p>First</p><p>Second</p>"
+  document.body.replaceChildren(quote)
+  editor.doc.syncFromDOM()
+  const text = quote.firstChild!.firstChild!, selection = document.getSelection()!
+  selection.setBaseAndExtent(text, 1, text, 4)
+  assert(editor.features.selection.selectSectionElement(quote), "could not select the quote")
+  await nextTask()
+  assert(editor.features.selection.selectedSectionElement === quote, "a queued event cleared the quote selection")
+  selection.setBaseAndExtent(text, 4, text, 1)
+  assert(!editor.features.selection.selectedSectionElement, "a command before selectionchange would still target the quote")
+  await nextTask()
+  assert(!editor.features.selection.selectedSectionElement, "reversing a range left the quote selected")
+  assert(selection.anchorOffset === 4 && selection.focusOffset === 1, "selection lost its direction")
+  assert(document.execCommand("insertText", false, "oo"), "native replacement was rejected")
+  assert(quote.isConnected && quote.firstChild?.textContent === "Foot" && quote.lastChild?.textContent === "Second",
+    "typing replaced more than the selected text")
+})
+
+await check("popup word selection spans formatting without taking the next object", async () => {
+  document.body.innerHTML = '<p><span class="ww-popup"><button popovertarget="note">Note</button></span></p>'
+    + '<div class="ww-popup-content" id="note" popover="auto"><p>Vor<br><b>S</b><!--keep--><i>traße</i><img alt="Map">Danach</p></div>'
+  editor.doc.syncFromDOM()
+  const popup = document.querySelector("#note")!, bold = popup.querySelector("b")!, image = popup.querySelector("img")!
+  const selection = document.getSelection()!
+  selection.collapse(bold.firstChild!, 0)
+  editor.features.selection.processSelection()
+  editor.features.dialog.refresh()
+  bold.dispatchEvent(new MouseEvent("dblclick", {button: 0, detail: 2, bubbles: true}))
+  await nextTask()
+  assert(selection.toString() === "Straße" && !selection.getRangeAt(0).intersectsNode(image),
+    `unexpected popup word "${selection}" at ${selectionDetails()}`)
+  const edit = new InputEvent("beforeinput", {inputType: "insertText", data: "Weg", bubbles: true, cancelable: true})
+  if(bold.dispatchEvent(edit)) assert(document.execCommand("insertText", false, "Weg"), "native replacement was rejected")
+  assert(popup.textContent === "VorWegDanach"
+    && popup.contains(image) && popup.querySelector("br"), "replacement changed the break or adjacent image")
+})
+
+await check("a merged table selection survives clearing and yields to a new text range", async () => {
+  document.body.innerHTML = '<blockquote><table id="grid"><tbody><tr><td>A</td><td rowspan="2">B</td><td>Keep</td></tr><tr><td>C</td><td>D</td></tr><tr><td>E</td><td>F</td><td>G</td></tr></tbody></table></blockquote>'
+  editor.doc.syncFromDOM()
+  const [a, b, keep, c] = Array.from(document.querySelectorAll("td"))
+  const table = editor.features.table
+  assert(table.selectCells(a, b), "could not select the merged cells")
+  await nextTask()
+  const quote = document.querySelector("blockquote")!
+  assert(editor.features.selection.selectSectionElement(quote), "could not target the enclosing quote")
+  assert(!table.deleteSelection() && a.textContent === "A", "the old cells still accepted Delete")
+  assert(table.selectCells(a, b), "could not reselect the cells at the same caret")
+  await nextTask()
+  assert(!editor.features.selection.selectedSectionElement && !hasPresentationState(quote, "element-selected"),
+    "returning to the same rectangle left the quote selected")
+  assert(table.deleteSelection(), `the rectangle disappeared before clearing at ${selectionDetails()}`)
+  await nextTask()
+  assert(table.selectedCells.length === 3 && [a, b, c].every(cell => table.selectedCells.includes(cell)
+    && !cell.textContent && hasPresentationState(cell, "table-cell-selected")), "clearing changed the highlighted rectangle")
+  const text = keep.firstChild!
+  document.getSelection()!.setBaseAndExtent(text, 3, text, 1)
+  assert(!table.deleteSelection(), "a stale rectangle consumed a text command")
+  await nextTask()
+  assert(!table.hasCellSelection && !hasPresentationState(document.body, "table-cell-selection"), "stale table highlight")
+  assert(document.execCommand("insertText", false, "i") && keep.textContent === "Kip", "typing targeted the old rectangle")
+})
+
+await check("peer edits preserve the original canvas selection in single and multi-range browsers", async () => {
+  const peer = new Y.Doc()
+  try {
+    document.body.classList.add("ww-canvas")
+    document.body.innerHTML = "<p>A</p><p>B</p><p>C</p>"
+    editor.doc.syncFromDOM()
+    const [a, , c] = Array.from(document.body.children)
+    $.selectElements([a, c])
+    const saved = editor.doc.snapshot().selection
+    assert(saved?.ranges?.length === 2, "snapshot lost a selected item")
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(editor.doc.doc))
+    const body = sharedDOMBody(peer)
+    const neighbor = new Y.XmlElement("p")
+    neighbor.insert(0, [new Y.XmlText("New")])
+    body.insert(1, [neighbor])
+    Y.applyUpdate(editor.doc.doc, Y.encodeStateAsUpdate(peer), "remote-client")
+    await nextTask()
+    assert($.selectedElements.length === 2 && $.selectedElements[0] === a && $.selectedElements[1] === c
+      && $.copy().textContent === "AC", "peer insertion changed the items targeted by copy")
+    body.delete(0, 1)
+    Y.applyUpdate(editor.doc.doc, Y.encodeStateAsUpdate(peer), "remote-client")
+    editor.doc.restoreSelection(saved)
+    await nextTask()
+    assert($.selectedElements.length === 1 && $.selectedElements[0] === c && $.copy().textContent === "C",
+      "restoring after deletion retargeted the missing item")
+    assert(document.body.textContent === "NewBC", "selection restoration changed the shared content")
+  }
+  finally {
+    peer.destroy()
+    $.clearLayoutRanges()
+    document.body.classList.remove("ww-canvas")
+  }
+})
+
+await check("a pending clipboard command cannot switch to an identical secondary canvas selection", async () => {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+  let requests = 0
+  try {
+    // Keep these commands inside the fixture, including on a desktop with
+    // real clipboard permission. The selection and ranges are browser-owned.
+    Object.defineProperty(navigator, "clipboard", {configurable: true, value: {
+      async read() { requests++; return [new ClipboardItem({"text/plain": "Z"})] },
+      async write() { requests++ },
+    }})
+    document.body.classList.add("ww-canvas")
+    document.body.innerHTML = "<p>A</p><p>Gap</p><p>B</p><p>B</p>"
+    editor.doc.syncFromDOM()
+    const [a, gap, b, identical] = Array.from(document.body.children)
+    for(const command of ["cut", "paste"] as const) {
+      $.selectElements([a, b])
+      const before = editor.toHTML(true)
+      const pending = editor.features.manipulation[command]()
+      $.selectElements([a, identical])
+      assert(!await pending, `${command} accepted a different item with the same markup`)
+      await nextTask()
+      assert(editor.toHTML(true) === before && $.selectedElements[1] === identical, `${command} changed a later selection`)
+    }
+    const cut = editor.features.manipulation.cut()
+    gap.textContent = "Still here"
+    const accepted = await cut
+    assert(accepted && requests === 3 && !a.isConnected && !identical.isConnected
+      && b.isConnected && gap.textContent === "Still here",
+      `Cut after an unrelated edit: ${JSON.stringify({requests, accepted, item: typeof ClipboardItem, text: document.body.textContent,
+        primary: a.isConnected, original: b.isConnected, secondary: identical.isConnected, selection: selectionDetails()})}`)
+  }
+  finally {
+    if(clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
+    else Reflect.deleteProperty(navigator, "clipboard")
+    $.clearLayoutRanges()
+    document.body.classList.remove("ww-canvas")
+  }
 })
 
 await check("document template serialization", () => {
@@ -283,6 +805,7 @@ await check("editor frame loads widgets with a native import map", async () => {
       await new Promise(resolve => setTimeout(resolve, 100))
     }
     assert(host?.frameStarted, "the editor frame did not start")
+    await host.layoutPackagesReady
     await host.waitForEditorWindow()
     host.packageImportMap = importMap
     host.packageImportMapPackageSetKey = host.packageSetKey([pkg])
