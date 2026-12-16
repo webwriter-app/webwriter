@@ -3528,7 +3528,11 @@ export class ManipulationFeature extends EditorFeature {
       const styles = elements.map(element => this.getStyleState(requested, element, false))
       const widgets = elements.map(element => this.editor.features.widget.getOptionsState([element]))
       const widget = widgets[0]
+      // Each visible drawer can represent a container, a text selection or several siblings.
+      const distributions = elements.map(element => this.editor.features.distribution.getState(element)
+        ?? (element.parentElement?.localName === "figure" ? this.editor.features.distribution.getState(element.parentElement, element) : null))
       return {
+        distributions: distributions.every(state => state !== null) ? distributions : [],
         element: {...states[0], attributes: commonValues(states.map(state => state.attributes))},
         style: {...styles[0], inline: commonValues(styles.map(state => state.inline)),
           authoredProperties: [...(styles[0].authoredProperties ?? [])].filter(name => styles.every(state => state.authoredProperties?.includes(name))),

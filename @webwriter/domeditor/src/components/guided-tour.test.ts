@@ -40,13 +40,18 @@ it("walks forwards and backwards, then finishes without changing the document or
   back().click()
   await tour.updateComplete
   expect(root.textContent).toContain("Content")
-  for(const title of ["Formatting", "Elements", "Widgets", "Edit", "Ask AI", "Review", "Distribute", "Layouts", "Play"]) {
+  for(const title of ["Formatting", "Elements", "Widgets", "Edit", "Ask AI", "Review", "Permissions", "Layouts", "Play"]) {
     next(); await tour.updateComplete
     expect(root.querySelector("h2")!.textContent).toBe(title)
     expect(root.querySelector(".demo")!.children.length).toBeGreaterThan(0)
     const drawers = [...root.querySelectorAll<HTMLElement>(".demo ribbon-drawer")]
     if(title === "Layouts") {
       expect(root.querySelectorAll(".layouts-cards .document-layout-preview")).toHaveLength(4)
+    }
+    if(title === "Permissions") {
+      const permissions = root.querySelector(".distribution-after distribution-controls")!
+      expect(permissions.shadowRoot!.querySelector("#access-summary")!.textContent).toBe("Each reader can view and edit this heading.")
+      expect(root.querySelector('[data-tool="Distribute"]')).toBeNull()
     }
     if(title === "Edit") {
       expect(root.querySelector(".pane-title")!.textContent).toContain("Heading")
@@ -61,13 +66,13 @@ it("walks forwards and backwards, then finishes without changing the document or
       const searches = root.querySelectorAll<HTMLElement>("package-search")
       expect(Array.from(searches, search => search.getAttribute("query") ?? "")).toEqual(["", "q", "qu", "qui", "quiz"])
     }
-    if(["Edit", "Ask AI", "Review", "Distribute", "Layouts"].includes(title)) {
+    if(["Edit", "Ask AI", "Review", "Permissions", "Layouts"].includes(title)) {
       expect(drawers).toHaveLength(0)
-      expect(root.querySelectorAll(".mock-tab")).toHaveLength(5)
+      expect(root.querySelectorAll(".mock-tab")).toHaveLength(4)
       const active = root.querySelector<HTMLElement>(".mock-tab.active")
-      expect(active?.dataset.tool ?? null).toBe(({Edit: "Edit", "Ask AI": "AI", Review: "Review", Distribute: "Distribute"} as Record<string, string>)[title] ?? null)
+      expect(active?.dataset.tool ?? null).toBe(({Edit: "Edit", "Ask AI": "AI", Review: "Review", Permissions: "Edit"} as Record<string, string>)[title] ?? null)
       if(active) {
-        expect(active.querySelector(".mock-tab-label")!.textContent).toBe(title === "Edit" ? "Heading" : title)
+        expect(active.querySelector(".mock-tab-label")!.textContent).toBe(title === "Edit" || title === "Permissions" ? "Heading" : title)
         expect(active.querySelector(".mock-tab-close")).not.toBeNull()
       }
     }

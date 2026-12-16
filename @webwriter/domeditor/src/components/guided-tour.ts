@@ -21,7 +21,7 @@ const steps = [
   {title: "Edit", text: "Style and change what you currently selected."},
   {title: "Ask AI", text: "Ask AI to make any change."},
   {title: "Review", text: "Find language/accessibility issues and make comments."},
-  {title: "Distribute", text: "Decide how readers can use your content."},
+  {title: "Permissions", text: "Decide how readers can use your content."},
   {title: "Layouts", text: "Make any kind of content."},
   {title: "Play", text: "Share your content and see live results."},
 ]
@@ -143,13 +143,12 @@ export class GuidedTour extends LitElement {
     .ai-prompt { margin-top: auto; padding: .25rem; border: 1px solid #c8d2df; border-radius: .3rem; background: white; }
     .ai-review { display: flex; gap: .15rem; margin-top: .25rem; animation: reveal 5s infinite; }
     .ai-review span { padding: .1rem .2rem; border: 1px solid #c8d2df; border-radius: .2rem; background: white; }
-    .review-pane, .distribution-pane { width: 9rem; }
+    .review-pane { width: 9rem; }
     .review-issue, .review-comment { margin-top: .25rem; padding: .2rem .3rem; border: 1px solid #d8dee6; border-radius: .2rem; background: white; animation: reveal 5s infinite; }
     .review-issue { color: #a15300; }
     .review-comment { animation-delay: .7s; }
     .issue-text { text-decoration: underline wavy #d25a4a; animation: select-text 5s infinite; }
-    .distribution-scale { width: 166.7%; transform: scale(.6); transform-origin: top left; pointer-events: none; }
-    .distribution-pane { overflow: hidden; }
+    .distribution-scale { margin-top: .35rem; width: 200%; transform: scale(.5); transform-origin: top left; pointer-events: none; }
     .distribution-before { animation: before-change 5s infinite; }
     .distribution-after { display: none; animation: after-change 5s infinite; }
     .play-demo { position: relative; height: 100%; background: #f2f2f2; }
@@ -355,8 +354,8 @@ export class GuidedTour extends LitElement {
       ${quiz ? packageButton(quiz, "package-selected") : ""}
       ${otherPackages.map(pkg => packageButton(pkg, quiz ? "package-other" : ""))}
     </ribbon-drawer>`
-    const tabNames = [{name: "Edit", icon: "Pencil"}, {name: "Style", icon: "Theme"}, {name: "AI", icon: "AI"}, {name: "Review", icon: "Grammar"}, {name: "Distribute", icon: "users-group"}]
-    const activeTab = ["Edit", "AI", "Review", "Distribute"][this.step - 4]
+    const tabNames = [{name: "Edit", icon: "Pencil"}, {name: "Style", icon: "Theme"}, {name: "AI", icon: "AI"}, {name: "Review", icon: "Grammar"}]
+    const activeTab = ["Edit", "AI", "Review", "Edit"][this.step - 4]
     const tabs = html`<div class=${`mock-tabs ${this.step === 5 ? "wide" : this.step >= 6 ? "wider" : ""}`}><div class=${`mock-tabs-inner ${activeTab ? "has-active" : ""}`}>
       ${tabNames.map(tab => html`<span class=${`mock-tab ${tab.name === activeTab ? "active" : ""}`} data-tool=${tab.name}>
         <span class="mock-tab-button"><span class="mock-tab-icon">${ribbonIcon(tab.icon)}</span>${tab.name === activeTab ? html`<span class="mock-tab-label">${tab.name === "Edit" ? t("Heading") : tab.name === "AI" ? t("Ask AI") : t(tab.name)}</span>` : ""}</span>
@@ -369,10 +368,16 @@ export class GuidedTour extends LitElement {
       case 1: return html`${ribbon}<div class="mock-document"><p><span class="selected-text bold-text">${t("A useful idea")}</span></p><p>${t("More text follows here.")}</p></div>`
       case 2: return html`${ribbon}<div class="mock-document"><h3 class="insert-heading">${t("Heading")}</h3><p>${t("Start writing here.")}</p></div>`
       case 3: return html`${ribbon}<div class="mock-document">${quiz ? html`<div class="widget-result"><div class="quiz-question">${t("What is 2 + 2?")}</div><div class="quiz-option"><span class="quiz-checkbox"></span>3</div><div class="quiz-option"><span class="quiz-checkbox"></span>4</div></div>` : html`<div class="package-unavailable">${t("Quiz package unavailable")}</div>`}</div>`
-      case 4: return html`<div class="toolbox-demo">${tabs}<div class="mock-document edit-document"><div class="edit-selected"><h3>${t("My heading")}</h3></div></div><div class="mock-pane"><div class="pane-title">${ribbonIcon("Heading")} ${t("Heading")}</div><div class="pane-field">${t("Level")}</div><div class="heading-choices">${[1, 2, 3, 4, 5, 6].map(level => html`<span class="heading-choice">${ribbonIcon(`Heading ${level}`)}</span>`)}</div></div></div>`
+      case 4:
+      case 7: return html`<div class="toolbox-demo">${tabs}<div class="mock-document edit-document"><div class="edit-selected"><h3>${t("My heading")}</h3></div></div><div class="mock-pane"><div class="pane-title">${ribbonIcon("Heading")} ${t("Heading")}</div><div class="pane-field">${t("Level")}</div><div class="heading-choices">${[1, 2, 3, 4, 5, 6].map(level => html`<span class="heading-choice">${ribbonIcon(`Heading ${level}`)}</span>`)}</div>
+        <div class="distribution-scale" inert>
+          ${(this.step === 7 ? [[], ["edit", "style"]] : [[]]).map((permissions, index) => html`
+            <div class=${this.step === 4 ? "" : index ? "distribution-after" : "distribution-before"}>
+              <distribution-controls element-name="heading" .state=${{identity: "heading", local: {version: 1, scope: "individual", permissions, add: [], items: []}, effective: null}}></distribution-controls>
+            </div>`)}
+        </div></div></div>`
       case 5: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p class="ai-heading">${t("My heading")}</p></div><div class="mock-pane ai-pane"><div class="pane-title">${ribbonIcon("AI")} ${t("Ask AI")}</div><div class="ai-review"><span>${t("Accept")}</span><span>${t("Reject")}</span></div><div class="ai-prompt">${t("Make this a heading")}</div></div></div>`
       case 6: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p><span class="issue-text">${t("A sentance")}</span></p></div><div class="mock-pane review-pane"><div class="pane-title">${ribbonIcon("Comments")} ${t("Comments")}</div><div class="review-comment">${t("Add a comment…")}</div><div class="pane-title">${ribbonIcon("Spelling")} ${t("Issues")}</div><div class="review-issue">${t("sentence")}</div></div></div>`
-      case 7: return html`<div class="toolbox-demo">${tabs}<div class="mock-document ai-document"><p>${t("Reader content")}</p></div><div class="mock-pane distribution-pane"><div class="pane-title">${ribbonIcon("Document")} ${t("Document permissions")}</div><div class="distribution-scale" inert>${[[], ["edit"]].map((permissions, index) => html`<div class=${index ? "distribution-after" : "distribution-before"}><distribution-controls general hide-heading .state=${{identity: "document", local: {version: 1, scope: "individual", permissions, add: [], items: []}, effective: null}}></distribution-controls></div>`)}</div></div></div>`
       case 8: return html`${tabs}<div class="layouts-demo"><div class="layouts-label">${t("Layouts")}</div><div class="layouts-cards" inert>${documentLayoutModes.map(mode => renderDocumentLayoutCard(mode, {mode: "document", canConvert: true, zoom: 100}, false, () => {}))}</div></div>`
       default: return html`<div class="play-demo">
         <div class="play-topbar"><span class="play-preview">${ribbonIcon("Preview")}</span></div>

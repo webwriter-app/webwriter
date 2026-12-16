@@ -1699,7 +1699,10 @@ describe("DomEditor iframe setup", () => {
     iframe.contentDocument!.dispatchEvent(oldStyleShortcut)
     expect(oldStyleShortcut.defaultPrevented).toBe(false)
     expect(toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[data-tool="Style"]')!.title).toBe("Style")
-    for(const [key, tool] of [["1", "Edit"], ["3", "AI"], ["4", "Review"], ["5", "Distribute"]]) {
+    const oldDistributeShortcut = new KeyboardEvent("keydown", {key: "5", code: "Digit5", altKey: true, shiftKey: true, cancelable: true})
+    iframe.contentDocument!.dispatchEvent(oldDistributeShortcut)
+    expect(oldDistributeShortcut.defaultPrevented).toBe(false)
+    for(const [key, tool] of [["1", "Edit"], ["3", "AI"], ["4", "Review"]]) {
       press(key, `Digit${key}`)
       expect(toolbox.activeTool).toBe(tool)
       await toolbox.updateComplete

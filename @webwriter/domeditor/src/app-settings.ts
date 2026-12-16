@@ -38,7 +38,6 @@ export const toolboxTools = [
   {label: "Style", icon: "Theme", shortcutKey: null},
   {label: "AI", icon: "AI", shortcutKey: "3"},
   {label: "Review", icon: "Grammar", shortcutKey: "4"},
-  {label: "Distribute", icon: "users-group", shortcutKey: "5"},
   {label: "Feedback", icon: "Comments", shortcutKey: "0"},
 ] as const
 export type ToolboxTool = typeof toolboxTools[number]["label"]

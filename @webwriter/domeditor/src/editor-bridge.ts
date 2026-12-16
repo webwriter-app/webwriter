@@ -553,6 +553,7 @@ export type SelectedElementTypeState = {
   styleProperties: string[]
   configuredWidgetOptions: string[]
   widget?: WidgetOptionsState
+  distributions?: DistributionSelection[]
 }
 
 export type ElementSelectionType = Pick<ElementAttributeState, "localName" | "namespaceURI"> & {
@@ -1117,6 +1118,7 @@ export function isSelectionChangeMessage(value: unknown): value is SelectionChan
           && isString(value.value) && (value.priority === "" || value.priority === "important"))
         && isStringRecord(group.style.computed) && isRecord(group.style.context)
         && isString(group.style.context.display) && isString(group.style.context.parentDisplay)
+        && (group.distributions === undefined || Array.isArray(group.distributions) && group.distributions.every(isDistributionSelection))
         && (group.widget === undefined || isWidgetOptionsState(group.widget))))
     && (detail.widget === undefined || isWidgetOptionsState(detail.widget))
     && isOptionalFeature(detail.widgetConversion, conversion => isString(conversion.sourceId)
@@ -1276,6 +1278,7 @@ function isDistributionSelection(value: unknown): boolean {
   if(!isRecord(value) || typeof value.identity !== "string"
     || !(value.path === null || Array.isArray(value.path) && value.path.every(isNonnegativeInteger))
     || !(value.hiddenByAncestor === undefined || typeof value.hiddenByAncestor === "boolean")
+    || !(value.canHaveContent === undefined || typeof value.canHaveContent === "boolean")
     || !(value.error === undefined || typeof value.error === "string")
     || !(value.widgetPermissions === undefined || Array.isArray(value.widgetPermissions) && value.widgetPermissions.every(permission =>
       isRecord(permission) && typeof permission.name === "string" && typeof permission.label === "string"

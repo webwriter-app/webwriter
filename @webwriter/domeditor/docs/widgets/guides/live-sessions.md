@@ -85,19 +85,16 @@ customElements.define("ww-workshop-poll", WorkshopPoll)
 
 Declare `static permissions` to give the author control over an optional interaction. For example, an author can give workshop participants access to a glossary.
 
-The author checkbox adds or removes `allow-glossary` on the widget. Open the glossary in the participant view. Clear **Allow glossary**. Make sure that the glossary closes and that the control disappears.
+In the example, the author checkbox simulates adding or removing `allow-glossary` on the widget. Open the glossary in the participant view. Clear **Allow glossary**. Make sure that the glossary closes and that the control disappears.
 
 1. Select the widget in the authoring tool.
-2. Open **Distribute**.
-3. Open the permissions drawer for the selected widget.
-4. Under **Permissions**, select **Allow glossary** below **Edit**.
-5. Start a live session from **Preview**.
-6. Join the live session as a participant.
-7. Make sure that the glossary control is available.
+2. Open **Edit**.
+3. In the permissions box, turn on **View** and **Edit**. The pencil button enables content editing, styling, and all editable widget permissions together.
+4. Start a live session from **Preview**.
+5. Join the live session as a participant.
+6. Make sure that the glossary control is available.
 
-**Allow glossary** works independently of **Edit**. It is available when **View** is on.
-
-Use the Boolean property name as the key in the declaration. Specify the HTML attribute for that property. The authoring tool adds an empty attribute when the author selects the checkbox. It removes the attribute when the author clears the checkbox. Reflect the widget property to the attribute. Observe attribute changes to update the participant view.
+Use the Boolean property name as the key in the declaration. Specify the HTML attribute for that property. The authoring tool adds an empty attribute when the author enables **Edit** and removes it when the author disables **Edit**. Reflect the widget property to the attribute. Observe attribute changes to update the participant view.
 
 ```js
 static permissions = {

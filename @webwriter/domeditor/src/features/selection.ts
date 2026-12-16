@@ -166,6 +166,7 @@ export class SelectionFeature extends EditorFeature {
     pointerId?: number, pointerType: string, overlay: HTMLElement, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
   #selectionMarkers = new Set<Element>()
   #atomicOverlays = new Map<Element, HTMLElement>()
+  #additionalHoverOutlines = new Map<Element, HTMLElement>()
   #atomicOverlayFrame: number | null = null
   #atomicAnchors = createAnchorPositioner()
   #transformCaretTarget: Element | null = null
@@ -195,7 +196,7 @@ export class SelectionFeature extends EditorFeature {
           || (record.target as HTMLElement).style?.getPropertyValue("anchor-name")))) {
         this.#atomicAnchors.refresh()
       }
-      if(this.#atomicOverlays.size || this.#boxDrag?.previews.size) this.#positionAtomicOverlays()
+      if(this.#atomicOverlays.size || this.#boxDrag?.previews.size || this.#additionalHoverOutlines.size) this.#positionAtomicOverlays()
     }
   }
 
@@ -322,7 +323,7 @@ export class SelectionFeature extends EditorFeature {
     const updates: (() => void)[] = []
     // Measure every outline before changing styles or anchor markers. A
     // group rotation otherwise invalidates layout before each sibling read.
-    for(const overlays of [this.#atomicOverlays, this.#boxDrag?.previews]) overlays?.forEach((overlay, element) => {
+    for(const overlays of [this.#atomicOverlays, this.#boxDrag?.previews, this.#additionalHoverOutlines]) overlays?.forEach((overlay, element) => {
       if(!document.body.contains(element)) {
         updates.push(() => {
           this.#atomicAnchors.release(overlay)
@@ -465,6 +466,14 @@ export class SelectionFeature extends EditorFeature {
   /** The connected authored element that currently owns capture. */
   get captureSelectedElement() {
     return this.#capturedElement && document.body.contains(this.#capturedElement) ? this.#capturedElement : null
+  }
+
+  /** Use the same live selection kind as the outline. Native ranges during
+   * text drags and cell selections can temporarily span a whole element. */
+  get selectedOrCapturedElement() {
+    const captured = this.captureSelectedElement
+    const kind = this.#selectionKind(this.isInDragSelection, captured)
+    return kind === "capture" ? captured : kind === "element" ? $.selectedElement ?? null : null
   }
 
   /** The connected widget whose interaction is currently captured. Native
@@ -2643,12 +2652,25 @@ export class SelectionFeature extends EditorFeature {
       || this.editor.schema.get(element)?.hoverOutline === false
   }
 
-  showStyleTargetHover(target: Element | null) {
+  showStyleTargetHover(targets: Element | Element[] | null) {
+    // Crossing the iframe directly into the toolbox can leave a stale native hover.
+    if(targets) this.#nativeBodyHover = this.#nativeHoverTarget = null
     this.#clearStyleTargetHover()
-    if(!target || !document.body.contains(target) || this.#omitHoverOutline(target)) return
+    const [target, ...additionalTargets] = (Array.isArray(targets) ? targets : [targets])
+      .filter((element): element is Element => Boolean(element && document.body.contains(element)
+        && !this.#omitHoverOutline(element) && this.editor.allows("select", element)))
+    if(!target) return
     this.#clearElementHover()
     setPresentationState(target, "style-target-hovered")
     this.#refreshHoverGeometry()
+    for(const element of additionalTargets) {
+      if(element === target || this.#additionalHoverOutlines.has(element)) continue
+      this.#additionalHoverOutlines.set(element, this.#createHoverCaret(false))
+    }
+    if(this.#additionalHoverOutlines.size) {
+      this.#syncHoverParts()
+      this.#positionAtomicOverlays()
+    }
   }
 
   #snippetHoverTarget: Element | null = null
@@ -2695,9 +2717,10 @@ export class SelectionFeature extends EditorFeature {
   }
 
   /** Creates the shared ordinary/breadcrumb hover outline in BODY's shadow tree. */
-  #createHoverCaret() {
+  #createHoverCaret(shared = true) {
     const node = document.createElement("div")
-    node.classList.add("◆", "◆editor-only", "◆hover-caret")
+    node.classList.add("◆", "◆editor-only")
+    if(shared) node.classList.add("◆hover-caret")
     node.setAttribute("part", "hover-caret")
     node.setAttribute("aria-hidden", "true")
     node.contentEditable = "false"
@@ -2742,7 +2765,9 @@ export class SelectionFeature extends EditorFeature {
       || Boolean(this.editor.positioning.surfaceAt(explicit ?? native))
     const candidate = explicit ?? (freeform ? this.#layoutSelectionItem(native, native)
       : atomicEditingContainer(native, this.editor.schema) ?? (native ? mediaContainerForNode(native) ?? graphicContainerForNode(native) : null) ?? this.#hoverSelectionTarget(native))
-    const target = candidate ? figureSelectionTarget(candidate) : null
+    // Toolbox controls can address a figure's contents separately from the figure.
+    const target = explicit && hasPresentationState(explicit, "style-target-hovered") ? explicit
+      : candidate ? figureSelectionTarget(candidate) : null
     const boardHover = explicit && (this.editor.features.board.structuralPart(explicit) || boardLayoutRole(explicit)) ? explicit : null
     const wasBoardHover = this.hoverCaret?.matches('[part~="hover-caret-board"]')
     if(boardHover || wasBoardHover) this.editor.features.board.refresh()
@@ -3066,6 +3091,11 @@ export class SelectionFeature extends EditorFeature {
   }
 
   #clearStyleTargetHover() {
+    this.#additionalHoverOutlines.forEach(overlay => {
+      this.#atomicAnchors.release(overlay)
+      overlay.remove()
+    })
+    this.#additionalHoverOutlines.clear()
     this.#clearHoverState("style-target-hovered")
   }
 

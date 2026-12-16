@@ -46,14 +46,14 @@ describe("distribution updates", () => {
     return {host, execute}
   }
 
-  it.each(["element:p", "package-member:sample/widget", "user-snippet:quote"])("enables Insert and adds the exact %s recipe without duplicates", async id => {
+  it.each(["element:p", "package-member:sample/widget", "user-snippet:quote"])("enables Add and adds the exact %s recipe without duplicates", async id => {
     const {host, execute} = dropHost()
     const item = {id, label: "Choice", html: "<p>template</p>"}
     host.distributionItems = [item]
     await host.handleDistributionInsertDrop(drop({action: id}))
     await host.handleDistributionInsertDrop(drop({action: id}))
     expect(execute).toHaveBeenCalledTimes(2)
-    expect(host.distributionGeneral.local).toMatchObject({permissions: ["insert"], add: [id], items: [item]})
+    expect(host.distributionGeneral.local).toMatchObject({permissions: ["duplicate", "insert"], add: [id], items: [item]})
   })
 
   it("can drop a builtin while the insertion catalog is still loading", async () => {
@@ -64,7 +64,7 @@ describe("distribution updates", () => {
     execute.mockImplementation(async (command: any) => command.type === "getDistributionInsertionItems" ? [item] : original(command))
     await host.handleDistributionInsertDrop(drop({action: item.id}))
     expect(host.distributionGeneral.local.items).toEqual([item])
-    expect(host.distributionGeneral.local.permissions).toEqual(["insert"])
+    expect(host.distributionGeneral.local.permissions).toEqual(["duplicate", "insert"])
   })
 
   it("creates a complete local policy from inherited settings when dropping onto selection permissions", async () => {
@@ -75,7 +75,7 @@ describe("distribution updates", () => {
     host.distributionItems = [item]
     await host.handleDistributionInsertDrop(drop({target: "element-child", general: false, action: item.id}))
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({type: "setDistributionConfig", identity: "element-child", path: [0],
-      config: expect.objectContaining({scope: "group", groupSize: 4, permissions: ["edit", "insert"], add: [item.id], items: [item]})}))
+      config: expect.objectContaining({scope: "group", groupSize: 4, permissions: ["edit", "duplicate", "insert"], add: [item.id], items: [item]})}))
   })
 
   it("saves dragged editor content as a personal snippet and reuses it on another drop", async () => {
@@ -88,7 +88,7 @@ describe("distribution updates", () => {
     expect(host.settings.userSnippets).toHaveLength(1)
     const saved = host.settings.userSnippets[0]
     expect(saved).toMatchObject(snippet)
-    expect(host.distributionGeneral.local).toMatchObject({permissions: ["insert"], add: [`user-snippet:${saved.id}`],
+    expect(host.distributionGeneral.local).toMatchObject({permissions: ["duplicate", "insert"], add: [`user-snippet:${saved.id}`],
       items: [{id: `user-snippet:${saved.id}`, ...snippet}]})
     expect(localStorage.length).toBeGreaterThan(0)
   })
@@ -102,7 +102,7 @@ describe("distribution updates", () => {
     host.distributionGeneral = host.projectDistributionState({...state(), local: {...state().local!, permissions: ["edit"]}})
     finish({html: "<p>content</p>", label: "Content"})
     await pending
-    expect(host.distributionGeneral.local.permissions).toEqual(["edit", "insert"])
+    expect(host.distributionGeneral.local.permissions).toEqual(["edit", "duplicate", "insert"])
   })
 
   it("ignores a stale target and does not save a snippet when a policy write fails", async () => {
@@ -137,7 +137,7 @@ describe("distribution updates", () => {
       return pkg
     })
     await host.handleDistributionInsertDrop(drop({action: "package:sample"}))
-    expect(host.distributionGeneral.local.permissions).toEqual(["insert"])
+    expect(host.distributionGeneral.local.permissions).toEqual(["duplicate", "insert"])
     expect(host.distributionGeneral.local.items[0].html).toBe("<sample-widget></sample-widget>")
     expect(install).toHaveBeenCalledWith(pkg, true)
   })
@@ -176,7 +176,36 @@ describe("distribution updates", () => {
     }))
   })
 
-  it("keeps the permission cards checked and enabled while the frame saves", async () => {
+  it("routes changes and drops to a visible container without changing the exact selection", async () => {
+    const {host, execute} = dropHost()
+    const container = {...state(), path: [0], identity: "section"}
+    const child = {...state(), path: [0, 0], identity: "paragraph"}
+    host.distributionSelection = host.projectDistributionState(child)
+    host.selectedElementTypes = [
+      {distributions: [host.projectDistributionState(container)]}, {distributions: [host.distributionSelection]},
+    ]
+    execute.mockImplementation(async (command: any) => {
+      const current = host.selectedElementTypes[0].distributions[0]
+      host.projectDistributionState({...current, local: command.config, effective: command.config})
+      return true
+    })
+    const config = {...container.local!, permissions: ["style"]}
+    host.handleDistributionConfigChange(new CustomEvent("distribution-config-change", {detail: {target: "section", config}}))
+    expect(host.selectedElementTypes[0].distributions[0].local).toEqual(config)
+    await host.distributionWriteQueue
+    expect(execute).toHaveBeenCalledWith({type: "setDistributionConfig", path: [0], identity: "section", config})
+    const item = {id: "element:p", label: "Paragraph", html: "<p></p>"}
+    host.distributionItems = [item]
+    await host.handleDistributionInsertDrop(drop({general: false, target: "section", action: item.id}))
+    expect(host.selectedElementTypes[0].distributions[0].local).toMatchObject({permissions: ["style", "duplicate", "insert"], items: [item]})
+    expect(host.distributionSelection).toEqual(child)
+    host.selectedElementTypes = []
+    host.handleDistributionConfigChange(new CustomEvent("distribution-config-change", {detail: {target: "section", config}}))
+    await host.distributionWriteQueue
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps permission buttons pressed and enabled while the frame saves", async () => {
     const host = new DomEditor() as any
     const initial = state()
     host.distributionGeneral = host.projectDistributionState(initial)
@@ -186,20 +215,18 @@ describe("distribution updates", () => {
     controls.general = true; controls.state = initial
     document.body.append(controls)
     await controls.updateComplete
-    const card = controls.shadowRoot!.querySelector(".permission")!
-    const checkbox = card.querySelector<HTMLInputElement>("input")!
+    const button = controls.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!
     controls.addEventListener("distribution-config-change", event => {
       host.handleDistributionConfigChange(event)
       controls.state = host.distributionGeneral
       controls.pending = host.distributionPending
     })
-    checkbox.click()
+    button.click()
     await controls.updateComplete
     await tick()
-    expect(controls.shadowRoot!.querySelector(".permission")).toBe(card)
-    expect(card.querySelector("input")).toBe(checkbox)
-    expect(checkbox.checked).toBe(true)
-    expect(checkbox.disabled).toBe(false)
+    expect(controls.shadowRoot!.querySelector('[data-permission="edit"]')).toBe(button)
+    expect(button.getAttribute("aria-pressed")).toBe("true")
+    expect(button.disabled).toBe(false)
     expect(host.distributionPending).toBe(false)
     const committed = {...initial, local: host.distributionGeneral.local, effective: host.distributionGeneral.local}
     host.distributionGeneral = host.projectDistributionState(committed)
@@ -207,8 +234,8 @@ describe("distribution updates", () => {
     await host.distributionWriteQueue
     controls.state = host.distributionGeneral
     await controls.updateComplete
-    expect(checkbox.checked).toBe(true)
-    expect(checkbox.disabled).toBe(false)
+    expect(button.getAttribute("aria-pressed")).toBe("true")
+    expect(button.disabled).toBe(false)
   })
 
   it("serializes rapid toggles and keeps newer choices through an older acknowledgement", async () => {

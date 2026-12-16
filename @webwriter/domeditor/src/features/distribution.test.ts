@@ -5,6 +5,7 @@ import {decodeDistributionConfig, distributionTarget, encodeDistributionConfig, 
 import type {DistributionConfig} from "../distribution.js"
 import {$, pathFromNode} from "../utility"
 import {hasAnchorTarget} from "../anchor-positioning.test-utils"
+import {hasPresentationState} from "../presentation-state.js"
 import {elementAttributeTargetId} from "../element-attributes"
 
 let editor: DOMEditor
@@ -34,6 +35,41 @@ afterEach(() => {
 })
 
 describe("DistributionFeature", () => {
+  it("previews only the live permission targets and clears the outlines without changing the selection", () => {
+    document.body.innerHTML = "<blockquote><p>First</p><p>Second</p></blockquote>"
+    const quote = document.querySelector("blockquote")!
+    const [first, second] = document.querySelectorAll("p")
+    const selection = document.getSelection()!
+    selection.setBaseAndExtent(first.firstChild!, 1, second.firstChild!, 2)
+    const before = document.body.innerHTML
+    const targets = [first, second].map(element => feature().getState(element)!)
+    const hover = (states: typeof targets) => feature().actions.hoverDistributionTargets({type: "hoverDistributionTargets", targets: states})
+    hover([feature().getState(quote)!])
+    expect(hasPresentationState(quote, "style-target-hovered")).toBe(true)
+    hover(targets)
+    expect(hasPresentationState(quote, "style-target-hovered")).toBe(false)
+    expect(hasPresentationState(first, "style-target-hovered")).toBe(true)
+    expect(hasAnchorTarget(second)).toBe(true)
+    expect(editor.appendix.querySelectorAll('[part~="hover-caret"]')).toHaveLength(2)
+    hover([])
+    expect(hasPresentationState(first, "style-target-hovered")).toBe(false)
+    expect(hasAnchorTarget(second)).toBe(false)
+    expect(editor.appendix.querySelectorAll('[part~="hover-caret"]')).toHaveLength(1)
+    expect(document.body.innerHTML).toBe(before)
+    expect(selection.anchorNode).toBe(first.firstChild)
+    expect(selection.focusNode).toBe(second.firstChild)
+
+    selection.removeAllRanges()
+    const replacement = first.cloneNode(true) as Element
+    first.replaceWith(replacement)
+    hover([targets[0]])
+    expect(hasPresentationState(replacement, "style-target-hovered")).toBe(false)
+    hover([feature().getState(document.documentElement)!])
+    expect(hasPresentationState(document.body, "style-target-hovered")).toBe(true)
+    hover([])
+    expect(hasPresentationState(document.body, "style-target-hovered")).toBe(false)
+  })
+
   it("uses the current selection identity and appends an instruction without assigning an ID", async () => {
     document.body.innerHTML = '<section data-keep="yes"><p><!--keep--><em>Authored</em></p><br></section>'
     editor.doc.syncFromDOM()
@@ -58,6 +94,52 @@ describe("DistributionFeature", () => {
     target.append(document.createTextNode(" More"))
     await settle()
     expect(target.lastChild).toBe(instruction)
+  })
+
+  it("projects each drawer’s own policy for nested text and multiple selected siblings", () => {
+    document.body.innerHTML = "<blockquote><p>First</p><p>Second</p></blockquote>"
+    const blockquote = document.querySelector("blockquote")!
+    const [first, second] = document.querySelectorAll("p")
+    editor.doc.syncFromDOM()
+    setConfig(blockquote, makeConfig(["edit"]))
+    setConfig(second, makeConfig(["style"]))
+    document.getSelection()!.collapse(first.firstChild, 2)
+    const groups = () => editor.features.manipulation.getSelectedElementTypes()
+    expect(groups().map(group => group.distributions)).toEqual([[feature().getState(blockquote)], [feature().getState(first)]])
+    $.selectRange(blockquote, 0, blockquote, 2)
+    expect(groups().find(group => group.element.localName === "p")!.distributions)
+      .toEqual([feature().getState(first), feature().getState(second)])
+  })
+
+  it("uses the schema to distinguish empty containers from elements that cannot have content", () => {
+    editor.schema.extendWidgets([
+      {tagName: "opaque-widget"},
+      {tagName: "empty-widget", editingConfig: {content: ""}},
+      {tagName: "group-widget", editingConfig: {content: "flow*"}},
+    ])
+    document.body.innerHTML = "<iframe></iframe><opaque-widget></opaque-widget><empty-widget></empty-widget>"
+      + "<group-widget></group-widget><p></p>"
+    for(const element of document.body.children) {
+      expect(feature().getState(element)?.canHaveContent !== false, element.localName)
+        .toBe(element.matches("group-widget,p"))
+    }
+    expect(feature().getState(document.documentElement)?.canHaveContent).not.toBe(false)
+  })
+
+  it("uses the figure as the policy owner for a void image and never targets an unrelated ancestor", () => {
+    document.body.innerHTML = '<figure><img alt="Diagram"></figure><section><img alt="Standalone"></section>'
+    const [image, standalone] = document.querySelectorAll("img")
+    const imageTargets = () => editor.features.manipulation.getSelectedElementTypes().find(group => group.element.localName === "img")?.distributions
+    $.selectElement(image)
+    expect(imageTargets()).toEqual([{...feature().getState(document.querySelector("figure")), canHaveContent: false}])
+    editor.features.selection.actions.hoverElementTypes({type: "hoverElementTypes",
+      target: {selectionTypes: [{localName: "img", namespaceURI: image.namespaceURI, path: [0, 0]}]}})
+    expect(hasAnchorTarget(image)).toBe(true)
+    feature().actions.hoverDistributionTargets({type: "hoverDistributionTargets", targets: imageTargets()!})
+    expect(hasAnchorTarget(document.querySelector("figure")!)).toBe(true)
+    feature().actions.hoverDistributionTargets({type: "hoverDistributionTargets", targets: []})
+    $.selectElement(standalone)
+    expect(imageTargets()).toEqual([])
   })
 
   it("inherits the nearest whole config and removes a local config to resume inheritance", () => {

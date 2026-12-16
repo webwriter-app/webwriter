@@ -7,13 +7,22 @@ import {supportsDistribution, validateDistributionConfig, type DistributionConfi
 import {elementAttributeTargetId} from "../element-attributes"
 import {observePrivateDistributionRegions} from "../distribution-presentation"
 import {nodeAtPath, pathFromNode} from "../dom-readers"
+import {getDocumentRoot} from "../document-template"
 import type {WidgetPermissionState} from "../widget-options"
 import {createRelativePositionFromJSON, relativePositionToJSON} from "yjs"
 
 export type DistributionSelection = ReturnType<typeof getDistributionSelection> & {
   path: number[] | null
   identity: string
+  canHaveContent?: boolean
   widgetPermissions?: WidgetPermissionState[]
+}
+
+type DistributionTarget = Pick<DistributionSelection, "path" | "identity">
+
+function resolveDistributionTarget({path, identity}: DistributionTarget) {
+  const element = path === null ? document.documentElement : nodeAtPath(document.body, path)
+  return element instanceof Element && element.isConnected && elementAttributeTargetId(element) === identity ? element : null
 }
 
 /** Authored session policy. Reading selection state never changes the document. */
@@ -38,20 +47,28 @@ export class DistributionFeature extends EditorFeature {
     super.disable()
   }
 
-  getState(element: Element | null): DistributionSelection | null {
+  getState(element: Element | null, selected = element): DistributionSelection | null {
     if(!element || !supportsDistribution(element.localName, element.namespaceURI)) return null
     const widgetPermissions = this.editor.features.widget.getPermissions(element)
     return {...getDistributionSelection(element),
       path: element === document.documentElement ? null : pathFromNode(document.body, element),
       identity: elementAttributeTargetId(element),
+      ...(selected && !this.editor.schema.canHaveContent(selected) ? {canHaveContent: false} : {}),
       ...(widgetPermissions.length ? {widgetPermissions} : {})}
   }
 
   actions = {
-    captureDistributionTarget: ({path, identity}: {type: "captureDistributionTarget", path: number[] | null, identity: string}) => {
-      const element = path === null ? document.documentElement : nodeAtPath(document.body, path)
-      if(!(element instanceof Element) || !element.isConnected || elementAttributeTargetId(element) !== identity) return
-      if(path === null) return null
+    hoverDistributionTargets: ({targets}: {type: "hoverDistributionTargets", targets: DistributionTarget[]}) => {
+      const elements = targets.flatMap(target => {
+        const element = resolveDistributionTarget(target)
+        return element === document.documentElement ? [getDocumentRoot()] : element ? [element] : []
+      })
+      this.editor.features.selection.showStyleTargetHover(elements.length ? elements : null)
+    },
+    captureDistributionTarget: (target: {type: "captureDistributionTarget"} & DistributionTarget) => {
+      const element = resolveDistributionTarget(target)
+      if(!element) return
+      if(target.path === null) return null
       this.editor.doc.syncFromDOM()
       const anchor = this.editor.doc.relativePositionFromDOMPoint(element)
       if(anchor) return relativePositionToJSON(anchor)
@@ -68,8 +85,8 @@ export class DistributionFeature extends EditorFeature {
     setWidgetPermission: ({path, identity, name, value}: {
       type: "setWidgetPermission", path: number[], identity: string, name: string, value: boolean,
     }) => {
-      const element = nodeAtPath(document.body, path)
-      if(!(element instanceof Element) || !element.isConnected || elementAttributeTargetId(element) !== identity) return false
+      const element = resolveDistributionTarget({path, identity})
+      if(!element) return false
       const {local, effective, hiddenByAncestor, error} = getDistributionSelection(element)
       if(error || hiddenByAncestor || (local ?? effective)?.view === false) return false
       return this.editor.features.widget.setPermission(element, name, value)
@@ -92,9 +109,8 @@ export class DistributionFeature extends EditorFeature {
       type: "setDistributionConfig", path: number[] | null, identity: string, config: DistributionConfig | null,
     }) => {
       if(this.editor.isEditingLocked) return false
-      const element = path === null ? document.documentElement : nodeAtPath(document.body, path)
-      if(!(element instanceof Element) || !element.isConnected || elementAttributeTargetId(element) !== identity
-        || !supportsDistribution(element.localName, element.namespaceURI)) return false
+      const element = resolveDistributionTarget({path, identity})
+      if(!element || !supportsDistribution(element.localName, element.namespaceURI)) return false
       // Validate before writing any authored state.
       const checked = config === null ? null : validateDistributionConfig(config)
       if(checked) for(const item of checked.items) {

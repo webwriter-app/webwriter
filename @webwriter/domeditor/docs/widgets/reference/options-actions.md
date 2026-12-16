@@ -181,7 +181,7 @@ Visibility and availability control the widget interface only. Use participant p
 
 ## Element permissions
 
-Declare `permissions` on the class or instance. Use the boolean property names as keys. The authoring tool shows the checkboxes under **Distribute → selected element permissions → Edit**. Each checkbox works independently of **Edit**. If the element is hidden from participants, the authoring tool disables these checkboxes. The checkboxes appear only in the element permissions controls.
+Declare `permissions` on the class or instance. Use the boolean property names as keys. In the **Edit** toolbox, the pencil button toggles content editing, styling, and all editable widget permissions together. Hiding the element from participants disables this button.
 
 ```js
 class QuizWidget extends LitElementWw {

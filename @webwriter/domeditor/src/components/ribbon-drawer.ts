@@ -1023,7 +1023,7 @@ export class RibbonDrawer extends LitElement {
     :host([pane][layout="graphic"]) .controls,
     :host([pane][layout="document-head"]) .controls,
     :host([pane][layout="metadata"]) .controls,
-    :host([pane][layout="distribution"]) .controls,
+    :host([pane][layout="popup"]) .controls,
     :host([pane][layout="packages"][single-column]) .controls {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -1599,7 +1599,7 @@ export class RibbonDrawer extends LitElement {
   }
 
   render() {
-    const label = this.displayLabel || (["element-style", "distribution", "popup"].includes(this.layout) ? this.label : t(this.label))
+    const label = this.displayLabel || (["element-style", "popup"].includes(this.layout) ? this.label : t(this.label))
     const baseIcon = this.iconUrl ? html`<span class="image-icon" style=${styleMap({"--ribbon-drawer-image": `url(${JSON.stringify(this.iconUrl)})`})}><img src=${this.iconUrl} alt=""></span>`
       : this.iconPath ? html`<svg viewBox="-10 -10 120 120" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"><path d=${this.iconPath}></path></svg>`
         : ribbonIcon(this.icon || this.label)

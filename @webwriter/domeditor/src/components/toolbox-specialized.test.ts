@@ -108,10 +108,13 @@ describe("specialized element toolbox", () => {
     const element = root.querySelector(selector)!
     const toolbox = await mountElement("span")
     toolbox.elementAttributes = elementAttributeState(element, [0])
+    toolbox.distribution = {identity: selector, local: null, effective: null}
     await toolbox.updateComplete
     const drawer = toolbox.shadowRoot!.querySelector<RibbonDrawer>(`[data-specialized="${element.localName}"]`)
     expect(drawer?.label).toBe(label)
     await drawer!.updateComplete
+    const permissions = drawer!.querySelector("distribution-controls")!
+    expect(permissions.shadowRoot!.querySelector("#access-summary")!.textContent).toBe(`Each reader can view this ${label.toLowerCase()}.`)
     expect(drawer!.shadowRoot!.querySelector(".drawer-toggle")).toHaveAttribute("hidden")
     expect(drawer!.querySelectorAll("element-style-editor, element-attribute-editor")).toHaveLength(0)
     expect(drawer!.querySelectorAll("button")).toHaveLength(1)
@@ -620,6 +623,29 @@ describe("specialized element toolbox", () => {
       expect(toolbox.shadowRoot!.querySelector("[data-specialized]")).toBeNull()
       expect(toolbox.shadowRoot!.querySelector('ribbon-drawer[label="Attributes"]')).toBeNull()
       expect(toolbox.shadowRoot!.querySelector('[data-tool="Edit"]')?.getAttribute("aria-label")).toBe("Edit")
+    }
+  })
+
+  it("shows View with an eye in every drawer, including media, websites and widgets", async () => {
+    const toolbox = new DomEditorToolbox()
+    toolbox.activeTool = "Edit"
+    toolbox.activeMenu = "Edit"
+    const elements = {p: "paragraph", img: "image", audio: "audio", video: "video", iframe: "website", embed: "website", object: "website",
+      h2: "heading", ol: "list", "course-quiz": "GeoGebra Quiz"}
+    toolbox.selectedElementTypes = Object.keys(elements).map((localName, index) => ({
+      element: {...selectedElement(localName), name: localName === "course-quiz" ? "GeoGebra Quiz" : getElementPresentation(localName).name},
+      style: styleState(localName), count: 1,
+      styleProperties: [], configuredWidgetOptions: [],
+      distributions: [{identity: localName, path: [index], local: null, effective: null}],
+    }))
+    document.body.append(toolbox)
+    await toolbox.updateComplete
+    for(const [localName, name] of Object.entries(elements)) {
+      const bar = toolbox.shadowRoot!.querySelector(`[data-specialized="${localName}"] distribution-controls`)!
+      const button = bar.shadowRoot!.querySelector('[data-permission="view"]')!
+      expect(button.getAttribute("aria-label")).toBe("View")
+      expect(button.querySelector(".icon-tabler-eye")).not.toBeNull()
+      expect(bar.shadowRoot!.querySelector("#access-summary")!.textContent).toBe(`Each reader can view this ${name}.`)
     }
   })
 

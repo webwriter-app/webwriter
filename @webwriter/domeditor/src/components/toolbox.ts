@@ -1,6 +1,6 @@
 import {normalizeURLInput} from "../url-input.js"
 import "./distribution-controls"
-import type {DistributionSelectionState} from "./distribution-controls"
+import type {DistributionControls, DistributionSelectionState} from "./distribution-controls"
 import type {DistributionItem} from "../distribution.js"
 import type {DocumentRecovery} from "../document-recovery"
 import type {LiveSessionFeedback, LiveSessionLearner} from "../live-session"
@@ -27,7 +27,7 @@ import {EditingControls} from "./editing-controls"
 import {contextDrawerPolicy} from "./ribbon-menu-config"
 import type {RibbonDrawer} from "./ribbon-drawer"
 import type {RibbonMenuGroup} from "./ribbon-menu"
-import {documentLayoutPreviewStyles, renderLayoutCards, type WidgetLayout, documentLayoutLabel, documentLayoutIcon} from "./layout-preview"
+import {documentLayoutPreviewStyles, renderLayoutCards, type WidgetLayout} from "./layout-preview"
 import {choiceGroupStyles, defaultChoiceBackground} from "./choice-group.styles"
 import type {DocumentLayoutMode, DocumentLayoutState} from "../document-layout"
 import {floatSideFromStyles, elementStyleCategories, listMarkerImageProperty, specializedStyleDefinitions, specializedElementStyle, type FloatSide} from "../element-styles"
@@ -55,7 +55,7 @@ export class DomEditorToolbox extends EditingControls {
   protected get headingLevelEditable() { return !this.boardLayout }
 
   protected usesNativePointerInteraction(event: MouseEvent) {
-    return event.composedPath().some(target => target instanceof HTMLElement && (target.classList.contains("ai-toolbox-content") || target.classList.contains("feedback-content") || target.localName === "distribution-controls"))
+    return event.composedPath().some(target => target instanceof HTMLElement && (target.classList.contains("ai-toolbox-content") || target.classList.contains("feedback-content")))
   }
 
   protected renderGraphicDrawer() {
@@ -135,8 +135,7 @@ export class DomEditorToolbox extends EditingControls {
   aiSidebar = false
 
   static styles = css`
-    .distribution-drawer {--ribbon-drawer-icon-background: #f2f2f2;}
-    .distribution-drawer[data-selected] {--ribbon-drawer-heading-color: var(--sl-color-primary-400, #38bdf8);}
+    distribution-controls {grid-column: 1 / -1; margin: .35rem -.35rem 0;}
     ${aiChatStyles}
     ${proofreadingCardStyles}
     ${EditingControls.styles}
@@ -960,7 +959,7 @@ export class DomEditorToolbox extends EditingControls {
   }
 
   protected get currentMenuGroups(): RibbonMenuGroup[] {
-    if(this.activeTool === "AI" || this.activeTool === "Feedback" || this.activeTool === "Distribute") return []
+    if(this.activeTool === "AI" || this.activeTool === "Feedback") return []
     return contextDrawerPolicy({
       menu: "Edit",
       surface: "toolbox",
@@ -1171,6 +1170,38 @@ export class DomEditorToolbox extends EditingControls {
       || namespaceURI === SVG_NAMESPACE && localName !== "svg")
   }
 
+  override dismissMenus() {
+    super.dismissMenus()
+    this.renderRoot.querySelectorAll<DistributionControls>("distribution-controls").forEach(control => control.closePopup())
+  }
+
+  private hoveredDistributionBar: DistributionControls | null = null
+  private hoveredDistributionTargets: string[] = []
+
+  private previewDistributionBar(bar: DistributionControls | null) {
+    this.hoveredDistributionBar = bar
+    const targets = bar?.state && !bar.disabled ? [bar.state, ...bar.additionalStates].map(state => state.identity) : []
+    if(targets.length === this.hoveredDistributionTargets.length && targets.every((id, i) => id === this.hoveredDistributionTargets[i])) return
+    this.hoveredDistributionTargets = targets
+    this.dispatchEvent(new CustomEvent("distribution-target-hover", {
+      detail: {targets, general: Boolean(bar?.general)}, bubbles: true, composed: true,
+    }))
+  }
+
+  private renderDistributionBar({elementName = "", targets, general = false}: {
+    elementName?: string, targets?: DistributionSelectionState[], general?: boolean
+  }) {
+    const [state, ...additionalStates] = targets ?? []
+    return html`<distribution-controls ?general=${general} .elementName=${elementName}
+      @mouseenter=${(event: MouseEvent) => this.previewDistributionBar(event.currentTarget as DistributionControls)}
+      @mouseleave=${() => this.previewDistributionBar(null)}
+      .state=${targets ? state ?? null : general ? this.distributionGeneral : this.distribution}
+      .additionalStates=${additionalStates}
+      .insertDragActive=${this.distributionInsertDragActive}
+      .items=${this.distributionItems} .pending=${this.distributionPending}
+      .disabled=${this.htmlPending || this.historyState.preview !== null}></distribution-controls>`
+  }
+
   private renderSpecializedDrawer(group?: SelectedElementTypeState, listGroups?: SelectedElementTypeState[]) {
     const rootWidget = group ? null : this.rootWidget
     const attributes = group?.element ?? (rootWidget && this.elementAttributes?.localName !== rootWidget.localName ? null : this.elementAttributes)
@@ -1194,6 +1225,7 @@ export class DomEditorToolbox extends EditingControls {
         @click=${() => this.dispatchEvent(new CustomEvent("popup-delete", {
           detail: {path: attributes.path}, bubbles: true, composed: true,
         }))}>${ribbonIcon("Delete")}${t("Delete")}</button>
+      ${this.renderDistributionBar({elementName: attributes.name.toLowerCase(), targets: group?.distributions})}
     </ribbon-drawer>`
     let style = group && (isWebsiteType(group.element.localName) || ["td", "th"].includes(group.element.localName))
       ? group.style : this.elementStyle
@@ -1368,6 +1400,7 @@ export class DomEditorToolbox extends EditingControls {
           : [[namespaceURI, localName, attributes?.path, 1]])}
         .state=${list ? {...style, target: {...style.target, localName, namespaceURI}} : style}></element-style-editor>`}
       ${this.graphic?.active && localName === "svg" && (!group || singleTarget) ? this.renderGraphicAlternativeTextField() : nothing}
+      ${this.renderDistributionBar({elementName: widget ? label : label.toLowerCase(), targets: group?.distributions})}
       ${hasOptions ? html`<div slot="more" class="specialized-options">
         ${advanced.length ? html`<element-style-editor mode="compact" dense-choices .definitions=${definitions} .propertyNames=${advanced} .state=${style}></element-style-editor>` : nothing}
         ${commands}
@@ -1587,6 +1620,7 @@ export class DomEditorToolbox extends EditingControls {
             ${this.documentLayoutError ? html`<p class="document-layout-error" role="alert">${this.documentLayoutError}</p>` : nothing}
           </div>
       </div>
+      ${this.renderDistributionBar({general: true})}
       <div slot="more" class="specialized-options document-options">
         <document-head-editor mode="advanced" compact .state=${this.documentHead}></document-head-editor>
       </div>
@@ -1607,6 +1641,7 @@ export class DomEditorToolbox extends EditingControls {
         const attributes = Object.fromEntries(Object.entries(group.element.attributes)
           .filter(([name, value]) => lists.every(list => list.element.attributes[name] === value)))
         return this.renderSpecializedDrawer({...group,
+          distributions: lists.flatMap(list => list.distributions ?? []),
           count: lists.reduce((count, list) => count + list.count, 0),
           element: {...group.element, attributes},
           styleProperties: [...new Set(lists.flatMap(list => list.styleProperties))],
@@ -1801,7 +1836,7 @@ export class DomEditorToolbox extends EditingControls {
     const previousMenu = this.activeMenu
     this.activeTool = nextTool
     if(nextTool) {
-      this.activeMenu = nextTool === "Review" || nextTool === "AI" || nextTool === "Feedback" || nextTool === "Distribute" ? "Edit" : nextTool
+      this.activeMenu = nextTool === "Review" || nextTool === "AI" || nextTool === "Feedback" ? "Edit" : nextTool
       if(nextTool !== "Feedback" && nextTool !== "AI" && (nextTool !== "Style" || previousMenu === nextTool)) {
         this.dispatchEvent(new Event("element-style-state-request", {bubbles: true, composed: true}))
       }
@@ -1833,6 +1868,7 @@ export class DomEditorToolbox extends EditingControls {
 
   protected willUpdate(changed: Map<string, unknown>) {
     super.willUpdate(changed)
+    if(changed.has("collapsed") && this.collapsed) this.dismissMenus()
     if(changed.has("preview")) {
       if(this.preview) {
         this.normalTool = this.activeTool === "Feedback" ? null : this.activeTool
@@ -1855,6 +1891,10 @@ export class DomEditorToolbox extends EditingControls {
 
   protected updated(changed: Map<string, unknown>) {
     super.updated(changed)
+    // A selection change can retarget or remove a drawer without a mouseleave.
+    if(this.hoveredDistributionBar) {
+      this.previewDistributionBar(this.hoveredDistributionBar.isConnected && !this.collapsed ? this.hoveredDistributionBar : null)
+    }
     if(changed.has("documentRecoveryNoticeOpen")) {
       if(this.documentRecoveryNoticeOpen) window.addEventListener("resize", this.positionDocumentRecoveryNotice)
       else window.removeEventListener("resize", this.positionDocumentRecoveryNotice)
@@ -2080,10 +2120,6 @@ export class DomEditorToolbox extends EditingControls {
   }
 
   render() {
-    const distributionElement = this.elementAttributes ?? this.selectionPath.at(-1)
-    const distributionPresentation = distributionElement ?? {name: "element", icon: "Section", iconUrl: undefined}
-    const distributionIcon = distributionPresentation.icon ?? (this.elementAttributes ? getElementPresentation(this.elementAttributes.localName).icon : "Section")
-    const distributionSelected = this.elementSelected && Boolean(this.distribution)
     const popupPartSelected = this.elementSelected && Boolean(this.elementAttributes
       && (this.elementAttributes.name === "Popup" && (this.elementAttributes.localName === "button" || "popover" in this.elementAttributes.attributes)
         || this.elementAttributes.name === "Popup Content"))
@@ -2110,24 +2146,6 @@ export class DomEditorToolbox extends EditingControls {
           ?hidden=${this.activeTool === null || this.collapsed}
         >
           <div class="toolbox-pane-content" ?inert=${this.htmlPending || this.historyState.preview !== null && this.activeTool !== "Review"}>
-            ${this.activeTool === "Distribute" ? html`<ribbon-drawer class="distribution-drawer" label=${t("{label} permissions", {label: t(documentLayoutLabel(this.documentLayout.mode))})}
-              icon=${documentLayoutIcon(this.documentLayout.mode)} icon-badge="Checkbox" layout="distribution" show-pane-icon>
-            <distribution-controls general hide-heading .state=${this.distributionGeneral}
-              .insertDragActive=${this.distributionInsertDragActive}
-              .items=${this.distributionItems} .pending=${this.distributionPending}
-              .disabled=${this.htmlPending || this.historyState.preview !== null}></distribution-controls>
-            </ribbon-drawer>
-            <ribbon-drawer class="distribution-drawer" label=${distributionSelected ? t("{label} permissions", {label: distributionPresentation.name}) : t("Permissions")}
-              icon=${distributionSelected ? distributionIcon : "Section"} .iconUrl=${distributionSelected ? distributionPresentation.iconUrl ?? "" : ""}
-              icon-badge="Checkbox" ?data-selected=${distributionSelected} layout="distribution" show-pane-icon>
-            <distribution-controls heading=${t("Grouping")} view="grouping" .state=${this.distribution}
-              .items=${this.distributionItems} .pending=${this.distributionPending}
-              .disabled=${!this.elementSelected || this.htmlPending || this.historyState.preview !== null}></distribution-controls>
-            <distribution-controls heading=${t("Permissions")} view="permissions" compact .state=${this.distribution}
-              .insertDragActive=${this.distributionInsertDragActive}
-              .items=${this.distributionItems} .pending=${this.distributionPending}
-              .disabled=${!this.elementSelected || this.htmlPending || this.historyState.preview !== null}></distribution-controls>
-            </ribbon-drawer>` : ""}
             ${this.activeTool === "Feedback" ? this.renderFeedback() : ""}
             ${this.activeTool === "Review" ? html`
               <div class="review-section review-comments">${this.renderCommentDrawer()}</div>
@@ -2138,7 +2156,7 @@ export class DomEditorToolbox extends EditingControls {
             ` : ""}
             ${this.activeTool === "Edit" ? this.renderUniversalStyleDrawer() : ""}
             ${this.activeTool === "Edit" && (!this.documentSelected || this.rootWidget) && !popupPartSelected ? this.renderWidgetSharing() : ""}
-            ${this.activeTool && this.activeTool !== "AI" && this.activeTool !== "Review" && this.activeTool !== "Distribute" ? this.renderDrawers() : ""}
+            ${this.activeTool && this.activeTool !== "AI" && this.activeTool !== "Review" ? this.renderDrawers() : ""}
             ${this.activeTool === "Edit" && !this.documentSelected ? this.renderShapeDrawer() : ""}
             <div class="ai-toolbox-content" ?hidden=${this.activeTool !== "AI"}></div>
           </div>

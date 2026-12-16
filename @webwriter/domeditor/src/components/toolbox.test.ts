@@ -801,7 +801,7 @@ describe("toolbox", () => {
     expect(toolbox.shadowRoot!.querySelector<HTMLElement>("#toolbox-pane")!.hidden).toBe(true)
   })
 
-  it("renders Edit, Style, Ask AI, Review, and Distribute as icon-only tabs on the breadcrumb baseline", async () => {
+  it("renders Edit, Style, Ask AI and Review as icon-only tabs on the breadcrumb baseline", async () => {
     const toolbox = await mountToolbox()
     const tablist = toolbox.shadowRoot!.querySelector<HTMLElement>(".toolbox-tabs")!
     const tabs = Array.from(toolbox.shadowRoot!.querySelectorAll<HTMLElement>(".toolbox-tab"))
@@ -809,12 +809,12 @@ describe("toolbox", () => {
     const labels = Array.from(toolbox.shadowRoot!.querySelectorAll<HTMLElement>(".toolbox-tab-label"))
 
     expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual([
-      "Edit", "Style", "Ask AI", "Review", "Distribute",
+      "Edit", "Style", "Ask AI", "Review",
     ])
     expect(buttons.map(button => button.getAttribute("aria-selected"))).toEqual([
-      "false", "false", "false", "false", "false",
+      "false", "false", "false", "false",
     ])
-    expect(labels.map(label => label.textContent)).toEqual(["Edit", "Style", "Ask AI", "Review", "Distribute"])
+    expect(labels.map(label => label.textContent)).toEqual(["Edit", "Style", "Ask AI", "Review"])
     expect(labels.every(label => getComputedStyle(label).opacity === "0")).toBe(true)
     expect(tabs.every(tab => getComputedStyle(tab).width === "28px")).toBe(true)
     expect(getComputedStyle(tablist).borderBottomWidth).toBe("0.5px")
@@ -823,10 +823,10 @@ describe("toolbox", () => {
     expect(buttons[1].querySelector("svg")).not.toBeNull()
     expect(buttons[1].querySelector(".icon-tabler-palette")).not.toBeNull()
     expect(buttons[3].querySelector(".icon-tabler-text-grammar")).not.toBeNull()
-    expect(buttons[4].querySelector(".icon-tabler-users-group")).not.toBeNull()
+    expect(toolButton(toolbox, "Distribute")).toBeNull()
   })
 
-  it("shows distribution controls with host state and pending status, without authoring drawers", async () => {
+  it("places a single permission bar last in the primary Edit options and forwards pending and drag state", async () => {
     const toolbox = await mountToolbox()
     const local: DistributionConfig = {
       version: 1,
@@ -851,63 +851,29 @@ describe("toolbox", () => {
     toolbox.distributionItems = items
     toolbox.distributionPending = true
     toolbox.distributionInsertDragActive = true
-    toolButton(toolbox, "Distribute").click()
+    toolbox.selectTool("Edit")
     await toolbox.updateComplete
-    const controls = Array.from(toolbox.shadowRoot!.querySelectorAll("distribution-controls")) as Array<HTMLElement & {
-      state: DistributionSelectionState | null
-      items: DistributionItem[]
-      pending: boolean
-      insertDragActive: boolean
-      view: string
-      compact: boolean
-      disabled: boolean
-    }>
-    await Promise.all(controls.map((control) => (control as unknown as {updateComplete: Promise<unknown>}).updateComplete))
-    expect(controls).toHaveLength(3)
-    expect(controls[0].state).toBe(state)
-    expect(controls[0].items).toBe(items)
-    expect(controls[0].pending).toBe(true)
-    expect(controls[0].insertDragActive).toBe(true)
-    expect(controls[1].state).toBe(state)
-    expect(controls[1].items).toBe(items)
-    expect(controls[1].pending).toBe(true)
-    expect(controls[1].view).toBe("grouping")
-    expect(controls[2].state).toBe(state)
-    expect(controls[2].view).toBe("permissions")
-    expect(controls[2].compact).toBe(true)
-    expect(controls[2].insertDragActive).toBe(true)
-    const permissionsDrawer = toolbox.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Document permissions"]')!
-    expect(permissionsDrawer).not.toBeNull()
-    expect(permissionsDrawer.icon).toBe("Document")
-    expect(permissionsDrawer.iconBadge).toBe("Checkbox")
-    expect(permissionsDrawer.layout).toBe("distribution")
-    expect(permissionsDrawer.showPaneIcon).toBe(true)
-    expect(permissionsDrawer.querySelector("distribution-controls")).toBe(controls[0])
-    const sharingDrawer = toolbox.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Paragraph permissions"]')!
-    expect(sharingDrawer).not.toBeNull()
-    expect(sharingDrawer.icon).toBe("Paragraph")
-    expect(sharingDrawer.iconBadge).toBe("Checkbox")
-    expect(sharingDrawer.layout).toBe("distribution")
-    expect(sharingDrawer.showPaneIcon).toBe(true)
-    expect(sharingDrawer.querySelector("distribution-controls")).toBe(controls[1])
-    expect(controls[1].shadowRoot!.querySelector("h2")?.textContent).toBe("Grouping")
-    expect(controls[2].shadowRoot!.querySelector("h2")?.textContent).toBe("Permissions")
-    expect(sharingDrawer.hasAttribute("data-selected")).toBe(true)
-    expect([...sharingDrawer.querySelectorAll("distribution-controls")]).toEqual([controls[1], controls[2]])
-    expect(toolbox.shadowRoot!.querySelector("details")).toBeNull()
-    toolbox.elementSelected = false
+    const bars = toolbox.shadowRoot!.querySelectorAll<DistributionControls>("distribution-controls")
+    expect(bars).toHaveLength(1)
+    const bar = bars[0]
+    await bar.updateComplete
+    expect(bar.parentElement?.dataset.specialized).toBe("p")
+    expect(bar.shadowRoot!.querySelector("#access-summary")!.textContent).toBe("Each group of 3 can view and edit this paragraph.")
+    expect(bar.slot).toBe("")
+    expect(bar.nextElementSibling?.slot).toBe("more")
+    expect(bar.state).toBe(state)
+    expect(bar.items).toBe(items)
+    expect(bar.insertDragActive).toBe(true)
+    expect(bar.pending).toBe(true)
+    expect(bar.shadowRoot!.querySelector<HTMLButtonElement>(".grouping")!.disabled).toBe(true)
+    toolbox.selectTool("Style")
     await toolbox.updateComplete
-    expect(sharingDrawer.label).toBe("Permissions")
-    expect(sharingDrawer.hasAttribute("data-selected")).toBe(false)
-    expect(controls[1].disabled).toBe(true)
-    expect(controls[2].disabled).toBe(true)
-    expect(toolbox.shadowRoot!.querySelector("element-style-editor, .widget-sharing, .specialized-widget-primary")).toBeNull()
-    expect(toolbox.activeTool).toBe("Distribute")
+    expect(toolbox.shadowRoot!.querySelector("distribution-controls")).toBeNull()
   })
 
-  it("places widget permissions under element Edit and keeps them out of the widget drawer", async () => {
+  it("toggles widget permissions from the single Edit button in the widget drawer", async () => {
     const toolbox = await mountToolbox()
-    const local: DistributionConfig = {version: 1, scope: "individual", permissions: [], add: [], items: []}
+    const local: DistributionConfig = {version: 1, scope: "individual", permissions: ["edit", "style"], add: [], items: []}
     toolbox.elementSelected = true
     toolbox.elementAttributes = {path: [0], localName: "my-widget", namespaceURI: "http://www.w3.org/1999/xhtml", name: "My widget", attributes: {}}
     toolbox.widgetOptions = {path: [0], localName: "my-widget", options: [
@@ -923,59 +889,116 @@ describe("toolbox", () => {
     expect(toolbox.shadowRoot!.textContent).toContain("Activity title")
     expect(toolbox.shadowRoot!.textContent).not.toContain("Allow retry")
 
-    toolbox.selectTool("Distribute")
-    await toolbox.updateComplete
-    const general = toolbox.shadowRoot!.querySelector<DistributionControls>("distribution-controls[general]")!
-    const controls = toolbox.shadowRoot!.querySelector<DistributionControls>('distribution-controls[view="permissions"]')!
-    await Promise.all([general.updateComplete, controls.updateComplete])
-    expect(general.shadowRoot!.textContent).not.toContain("Allow retry")
-    const group = controls.shadowRoot!.querySelector('[aria-label="Widget editing permissions"]')!
-    expect(group.previousElementSibling?.getAttribute("data-permission")).toBe("edit")
-    expect(group.nextElementSibling?.getAttribute("data-permission")).toBe("move")
-    const [retry, hints] = group.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
-    expect(retry.disabled).toBe(false)
-    expect(hints.checked).toBe(true)
-    expect(hints.disabled).toBe(true)
+    const controls = toolbox.shadowRoot!.querySelector<DistributionControls>('[data-specialized="my-widget"] distribution-controls')!
+    await controls.updateComplete
+    const edit = controls.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!
+    expect(edit.getAttribute("aria-pressed")).toBe("true")
+    expect(edit.hasAttribute("popovertarget")).toBe(false)
+    expect(controls.shadowRoot!.querySelector("input[type=checkbox]")).toBeNull()
     const change = vi.fn()
     toolbox.addEventListener("widget-permission-change", change)
-    retry.click()
+    edit.click()
+    expect(change).not.toHaveBeenCalled()
+    toolbox.distribution = {...toolbox.distribution, local: {...local, permissions: []}}
+    await toolbox.updateComplete
+    await controls.updateComplete
+    edit.click()
     expect(change.mock.calls[0][0].detail).toEqual({target: "widget", name: "allowRetry", value: true})
 
     toolbox.distribution = {...toolbox.distribution, local: {...local, view: false}}
     await toolbox.updateComplete
     await controls.updateComplete
-    expect(retry.disabled).toBe(true)
+    expect(edit.disabled).toBe(true)
   })
 
-  it.each([
-    ["document", "Document", "Document"], ["canvas", "Canvas", "Canvas"],
-    ["slides", "Slides", "Presentation"], ["board", "Board", "Columns"],
-  ] as const)("uses the %s layout name and icon for document distribution", async (mode, label, icon) => {
+  it("shows a permanently active View button beside editable document defaults", async () => {
     const toolbox = await mountToolbox()
-    toolbox.documentLayout = {mode, canConvert: true, zoom: 100}
-    toolButton(toolbox, "Distribute").click()
+    toolbox.documentSelected = true
+    toolbox.distributionGeneral = {identity: "document", local: null, effective: null}
+    toolbox.selectTool("Edit")
     await toolbox.updateComplete
-    const drawers = [...toolbox.shadowRoot!.querySelectorAll<RibbonDrawer>('ribbon-drawer[layout="distribution"]')]
-    expect(drawers).toHaveLength(2)
-    expect(drawers[0].label).toBe(`${label} permissions`)
-    expect(drawers[0].icon).toBe(icon)
-    expect(drawers[0].iconBadge).toBe("Checkbox")
-    expect(drawers[1].label).toBe("Permissions")
-    expect(drawers[1].iconBadge).toBe("Checkbox")
+    const bar = toolbox.shadowRoot!.querySelector<DistributionControls>('[data-specialized="document"] distribution-controls')!
+    await bar.updateComplete
+    expect(bar.general).toBe(true)
+    expect(bar.shadowRoot!.querySelector("#access-summary")!.textContent).toBe("Each reader can view this document.")
+    expect(bar.previousElementSibling?.classList.contains("document-primary")).toBe(true)
+    expect(bar.nextElementSibling?.slot).toBe("more")
+    expect(bar.shadowRoot!.querySelector('[data-permission="view"][aria-pressed="true"]:disabled')).not.toBeNull()
+    const change = vi.fn()
+    toolbox.addEventListener("distribution-config-change", change)
+    bar.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="move"]')!.click()
+    expect(change.mock.calls[0][0].detail).toMatchObject({general: true, target: "document", config: {permissions: ["move"]}})
   })
 
-  it("keeps the Grouping control visible and disabled when no element is selected", async () => {
+  it("targets each visible Edit drawer independently, including a container around a text selection", async () => {
     const toolbox = await mountToolbox()
-    toolButton(toolbox, "Distribute").click()
+    toolbox.selectedElementTypes = ["section", "p"].map((localName, index) => ({
+      element: {localName, namespaceURI: "http://www.w3.org/1999/xhtml", name: localName, path: [index], attributes: {}},
+      style: toolbox.elementStyle, styleProperties: [], configuredWidgetOptions: [], count: 1,
+      distributions: [{identity: localName, path: [index], local: null, effective: null}],
+    }))
+    toolbox.selectTool("Edit")
     await toolbox.updateComplete
-    const grouping = toolbox.shadowRoot!.querySelector<HTMLElement & {disabled: boolean, updateComplete: Promise<unknown>}>('distribution-controls[view="grouping"]')!
-    await grouping.updateComplete
-    expect(grouping.disabled).toBe(true)
-    const control = grouping.shadowRoot!.querySelector('.grouping')!
-    expect(control.getAttribute("aria-disabled")).toBe("true")
-    expect(grouping.shadowRoot!.textContent).toContain("single")
-    expect(grouping.shadowRoot!.textContent).not.toContain("Select an element")
-    expect([...grouping.shadowRoot!.querySelectorAll("button")].every(button => button.disabled)).toBe(true)
+    const bars = [...toolbox.shadowRoot!.querySelectorAll<DistributionControls>("distribution-controls")]
+    expect(bars).toHaveLength(2)
+    const change = vi.fn()
+    toolbox.addEventListener("distribution-config-change", change)
+    for(const bar of bars) {
+      await bar.updateComplete
+      bar.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="move"]')!.click()
+    }
+    expect(change.mock.calls.map(([event]) => event.detail.target)).toEqual(["section", "p"])
+  })
+
+  it("previews the hovered permission box, including when a selection changes under the pointer", async () => {
+    const toolbox = await mountToolbox()
+    const group = (ids: string[]) => ({
+      element: {localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml", name: "Paragraph", path: [0], attributes: {}},
+      style: toolbox.elementStyle, styleProperties: [], configuredWidgetOptions: [], count: ids.length,
+      distributions: ids.map((identity, index) => ({identity, path: [index], local: null, effective: null})),
+    })
+    toolbox.selectedElementTypes = [group(["a", "b"])]
+    toolbox.selectTool("Edit")
+    await toolbox.updateComplete
+    const bar = toolbox.shadowRoot!.querySelector<DistributionControls>("distribution-controls")!
+    await bar.updateComplete
+    expect(bar.shadowRoot!.querySelector("#access-summary")!.textContent).toBe("Each reader can view each selected paragraph.")
+    const hover = vi.fn()
+    toolbox.addEventListener("distribution-target-hover", hover)
+    bar.dispatchEvent(new MouseEvent("mouseenter"))
+    expect(hover.mock.calls.at(-1)![0].detail.targets).toEqual(["a", "b"])
+    bar.dispatchEvent(new MouseEvent("mouseleave"))
+    expect(hover.mock.calls.at(-1)![0].detail.targets).toEqual([])
+    bar.dispatchEvent(new MouseEvent("mouseenter"))
+    toolbox.selectedElementTypes = [group(["b", "c"])]
+    await toolbox.updateComplete
+    expect(hover.mock.calls.at(-1)![0].detail.targets).toEqual(["b", "c"])
+    toolbox.selectTool(null)
+    await toolbox.updateComplete
+    expect(hover.mock.calls.at(-1)![0].detail.targets).toEqual([])
+  })
+
+  it("keeps pointer clicks on permission buttons and options from moving focus, while allowing text entry", async () => {
+    const toolbox = await mountToolbox()
+    toolbox.distributionGeneral = {identity: "document", local: null, effective: null}
+    toolbox.documentSelected = true
+    toolbox.selectTool("Edit")
+    await toolbox.updateComplete
+    const bar = toolbox.shadowRoot!.querySelector<DistributionControls>("distribution-controls")!
+    await bar.updateComplete
+    const root = bar.shadowRoot!
+    const start = vi.fn()
+    toolbox.addEventListener("ribbon-input-pointerdown", start)
+    for(const type of ["pointerdown", "mousedown"]) {
+      for(const button of root.querySelectorAll(".permission, .grouping")) {
+        expect(button.dispatchEvent(new MouseEvent(type, {composed: true, cancelable: true, bubbles: true}))).toBe(false)
+      }
+    }
+    expect(start).not.toHaveBeenCalled()
+    root.querySelector<HTMLButtonElement>('.grouping-options > button:last-of-type')!.click()
+    await bar.updateComplete
+    expect(root.querySelector("input[type=number]")!.dispatchEvent(new MouseEvent("pointerdown", {composed: true, cancelable: true, bubbles: true}))).toBe(true)
+    expect(start).toHaveBeenCalledOnce()
   })
 
   it("does not install app-only AI or resize listeners across reconnects", async () => {
@@ -1048,7 +1071,7 @@ describe("toolbox", () => {
     expect(getComputedStyle(tablist).paddingRight).toBe("4px")
     expect(getComputedStyle(tablist).paddingLeft).toBe("0px")
     expect(Array.from(tablist.querySelectorAll<HTMLElement>(".toolbox-tab"))
-      .map(tab => getComputedStyle(tab).flexGrow)).toEqual(["1", "0", "0", "0", "0"])
+      .map(tab => getComputedStyle(tab).flexGrow)).toEqual(["1", "0", "0", "0"])
     expect(getComputedStyle(style).width).toBe("28px")
     expect(getComputedStyle(editTab).transition).not.toContain("width")
     expect(getComputedStyle(toolbox).transition).not.toContain("width")
@@ -1066,7 +1089,7 @@ describe("toolbox", () => {
     expect(getComputedStyle(editTab).width).toBe("28px")
     expect(getComputedStyle(styleTab).width).toBe("128px")
     expect(Array.from(tablist.querySelectorAll<HTMLElement>(".toolbox-tab"))
-      .map(tab => getComputedStyle(tab).flexGrow)).toEqual(["0", "1", "0", "0", "0"])
+      .map(tab => getComputedStyle(tab).flexGrow)).toEqual(["0", "1", "0", "0"])
     expect(editClose.disabled).toBe(true)
 
     const pane = toolbox.shadowRoot!.querySelector<HTMLElement>(".toolbox-pane")!

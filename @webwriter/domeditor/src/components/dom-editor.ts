@@ -18,7 +18,7 @@ import {LiveSessionRecovery, listRecoveredSessions, readRecoveredSession, delete
 import {deleteDocumentRecovery, discardedDocumentRecoveryIds, listDocumentRecoveries, markDocumentRecoveryDiscarded, readDocumentRecoverySnapshot, writeDocumentRecovery, type DocumentRecovery, type DocumentRecoverySnapshot} from "../document-recovery"
 import type {DistributionConfig, DistributionItem} from "../distribution.js"
 import {emptyDistributionConfig} from "../distribution.js"
-import type {DistributionInsertDrop, WidgetPermissionChange} from "./distribution-controls"
+import {updatePermission, type DistributionInsertDrop, type WidgetPermissionChange} from "./distribution-controls"
 import type {FloatInfo} from "./float-info"
 import type {DOMEditor} from "../domeditor"
 import type {LiveWidgetAggregateInput} from "../widget-aggregate"
@@ -4445,7 +4445,7 @@ export class DomEditor extends LitElement {
     const ribbon = this.renderRoot.querySelector("app-ribbon")?.shadowRoot
     const toolbox = this.renderRoot.querySelector("dom-editor-toolbox")?.shadowRoot
     const selectors = ["", 'ribbon-drawer[label="Marks"]', 'ribbon-drawer[label="Elements"]', 'ribbon-drawer[label="Packages"]']
-    const tools = ["Edit", "AI", "Review", "Distribute"]
+    const tools = ["Edit", "AI", "Review", "Edit"]
     const anchor = step === 9
       ? ribbon?.querySelector<HTMLElement>(".preview-button")
       : step === 8
@@ -8054,7 +8054,7 @@ export class DomEditor extends LitElement {
     else if(toolbox?.activeTool === "AI") toolbox.selectTool(null)
   }
 
-  private async loadDistributionItems() {
+  private async loadDistributionItems(target: string) {
     const generation = ++this.distributionGeneration
     this.distributionPending = true
     try {
@@ -8073,9 +8073,7 @@ export class DomEditor extends LitElement {
         ...this.settings.userSnippets.map(snippet => ({id: `user-snippet:${snippet.id}`, label: snippet.label, html: snippet.html}))]
     }
     catch(error) {
-      if(generation === this.distributionGeneration && this.distributionSelection) this.distributionSelection = {
-        ...this.distributionSelection, error: error instanceof Error ? error.message : String(error),
-      }
+      if(generation === this.distributionGeneration) this.refreshDistributionState(target, error instanceof Error ? error.message : String(error))
     }
     finally { if(generation === this.distributionGeneration) this.distributionPending = false }
   }
@@ -8095,23 +8093,50 @@ export class DomEditor extends LitElement {
     const projected = this.projectDistributionState({...accepted, ...(error ? {error} : {})})
     if(this.distributionGeneral?.identity === identity) this.distributionGeneral = projected
     if(this.distributionSelection?.identity === identity) this.distributionSelection = projected
+    if(projected && this.selectedElementTypes.some(group => group.distributions?.some(state => state.identity === identity))) {
+      this.selectedElementTypes = this.selectedElementTypes.map(group => ({...group,
+        distributions: group.distributions?.map(state => state.identity === identity ? projected : state),
+      }))
+    }
+  }
+
+  private distributionTarget(identity: string, general = false) {
+    if(general) return this.distributionGeneral?.identity === identity ? this.distributionGeneral : null
+    if(this.distributionSelection?.identity === identity) return this.distributionSelection
+    for(const group of this.selectedElementTypes) {
+      const target = group.distributions?.find(state => state.identity === identity)
+      if(target) return target
+    }
+    return null
+  }
+
+  private handleDistributionTargetHover = (event: CustomEvent<{targets: string[], general: boolean}>) => {
+    const {targets, general} = event.detail
+    const current = targets.flatMap(identity => {
+      const state = this.distributionTarget(identity, general)
+      return state ? [{identity, path: state.path}] : []
+    })
+    void this.execute({type: "hoverDistributionTargets", targets: current}).catch(() => {
+      // The frame may be unloading as the pointer leaves.
+    })
   }
 
   private handleDistributionConfigChange = (event: CustomEvent<{target: string, config: DistributionConfig | null, general?: boolean}>) => {
-    const state = event.detail.general ? this.distributionGeneral : this.distributionSelection
-    if(!state || this.distributionPending || event.detail.target !== state.identity) return
+    const state = this.distributionTarget(event.detail.target, event.detail.general)
+    if(!state || this.distributionPending) return
     void this.writeDistributionConfig(state, event.detail.config)
   }
 
   private handleWidgetPermissionChange = async (event: CustomEvent<WidgetPermissionChange>) => {
-    const state = this.distributionSelection
     const detail = event.detail
-    if(!state?.path || this.distributionPending || detail?.target !== state.identity
+    const state = this.distributionTarget(detail?.target)
+    if(!state?.path || this.distributionPending
       || typeof detail.name !== "string" || typeof detail.value !== "boolean") return
     const frame = this.frameRevision
     await this.distributionWriteQueue
-    if(frame !== this.frameRevision || this.distributionSelection?.identity !== state.identity) return
-    const applied = await this.execute({type: "setWidgetPermission", path: state.path, identity: state.identity, name: detail.name, value: detail.value})
+    const current = this.distributionTarget(state.identity)
+    if(frame !== this.frameRevision || !current?.path) return
+    const applied = await this.execute({type: "setWidgetPermission", path: current.path, identity: state.identity, name: detail.name, value: detail.value})
     if(applied === false && frame === this.frameRevision) this.refreshDistributionState(state.identity)
   }
 
@@ -8120,7 +8145,7 @@ export class DomEditor extends LitElement {
     const revision = ++this.distributionWriteRevision
     const frame = this.frameRevision
     this.distributionPendingConfigs.set(state.identity, {revision, config})
-    // Keep cards enabled and preserve the newest local choice through older frame acknowledgements.
+    // Keep the buttons enabled and preserve the newest local choice through older frame acknowledgements.
     this.refreshDistributionState(state.identity)
     const write = this.distributionWriteQueue.then(async () => {
       if(frame !== this.frameRevision) return false
@@ -8144,10 +8169,10 @@ export class DomEditor extends LitElement {
 
   private handleDistributionInsertDrop = async (event: CustomEvent<DistributionInsertDrop>) => {
     const {general, target, action, token} = event.detail
-    const activeTarget = () => general ? this.distributionGeneral : this.distributionSelection
+    const activeTarget = () => this.distributionTarget(target, general)
     const initial = activeTarget()
     if(!initial || initial.identity !== target || this.htmlPending || this.historyState.preview !== null
-      || !general && (initial.hiddenByAncestor || (initial.local ?? initial.effective)?.view === false)) return
+      || !general && (initial.canHaveContent === false || initial.hiddenByAncestor || (initial.local ?? initial.effective)?.view === false)) return
     this.handleRibbonDragEnd()
     let frame = this.frameRevision
     try {
@@ -8206,8 +8231,8 @@ export class DomEditor extends LitElement {
       const current = restoredTarget ?? activeTarget()
       if(!item?.html || !current || !restoredTarget && current.identity !== initial.identity || frame !== this.frameRevision) return
       const config = current.local ?? current.effective ?? emptyDistributionConfig()
-      if(!general && (current.hiddenByAncestor || config.view === false)) return
-      const next: DistributionConfig = {...config, permissions: config.permissions.includes("insert") ? [...config.permissions] : [...config.permissions, "insert"],
+      if(!general && (current.canHaveContent === false || current.hiddenByAncestor || config.view === false)) return
+      const next: DistributionConfig = {...updatePermission(config, "add", true),
         add: config.add.includes(item.id) ? [...config.add] : [...config.add, item.id],
         items: [...config.items.filter(candidate => candidate.id !== item!.id), item]}
       if(!await this.writeDistributionConfig(current, next)) return
@@ -8221,7 +8246,6 @@ export class DomEditor extends LitElement {
 
   private handleToolboxChange = (event: Event) => {
     const tool = (event as CustomEvent<{tool?: unknown}>).detail?.tool
-    if(tool === "Distribute") void this.loadDistributionItems()
     const expandDockedToolbox = !this.fullscreenEditing && this.narrowLayout && this.bottomPanelOpen
     if(expandDockedToolbox) {
       if(this.textKeyboardDisplay === "open") this.textKeyboardDisplay = "closed"
@@ -8631,7 +8655,6 @@ export class DomEditor extends LitElement {
       && !(changed.get("graphicSelection") as GraphicSelectionState | null)?.capture) this.shapeKeyboardHidden = false
     const ribbon = this.renderRoot.querySelector<AppRibbon>("app-ribbon")
     const toolbox = this.renderRoot.querySelector<DomEditorToolbox>("dom-editor-toolbox")
-    if(changed.has("installedPackages") && toolbox?.activeTool === "Distribute") void this.loadDistributionItems()
     if(ribbon && toolbox) void toolbox.updateComplete.then(() => {
       if(this.isConnected) ribbon.aiToolboxTarget = toolbox.renderRoot.querySelector<HTMLElement>(".ai-toolbox-content")
     })
@@ -9891,6 +9914,7 @@ export class DomEditor extends LitElement {
       const selectionGap = gap
         ? {parentPath: [...gap.parentPath], offset: gap.offset}
         : null
+      this.distributionAcceptedStates.clear()
       this.distributionSelection = this.projectDistributionState(event.data.detail.distribution ?? null)
       this.distributionGeneral = this.projectDistributionState(event.data.detail.distributionGeneral ?? null)
       this.textKeyboardEligible = event.data.detail.textKeyboard === true
@@ -9963,7 +9987,9 @@ export class DomEditor extends LitElement {
         attributes: {...event.data.detail.element.attributes},
       } : null
       this.selectedElementTypes = structuredClone(event.data.detail.selectedElementTypes ?? [])
-        .map(group => ({...group, element: hostIcon(group.element)}))
+        .map(group => ({...group, element: hostIcon(group.element),
+          distributions: group.distributions?.map(state => this.projectDistributionState(state)!),
+        }))
         this.widgetOptions = event.data.detail.widget ? structuredClone(event.data.detail.widget) : null
       const conversion = event.data.detail.widgetConversion ? structuredClone(event.data.detail.widgetConversion) : null
       this.widgetConversion = conversion ? {...conversion, targets: conversion.targets.map(hostIcon)} : null
@@ -10312,6 +10338,7 @@ export class DomEditor extends LitElement {
     this.invalidateDocumentTree()
     this.presenceUsers = []
     this.distributionGeneration++
+    this.distributionPending = false
     this.distributionPendingConfigs.clear()
     this.distributionAcceptedStates.clear()
     this.distributionGeneral = null
@@ -10849,6 +10876,8 @@ export class DomEditor extends LitElement {
         .distributionItems=${this.distributionItems}
         .distributionPending=${this.distributionPending}
         .distributionInsertDragActive=${Boolean(this.ribbonDrag)}
+        @distribution-items-request=${(event: CustomEvent<string>) => this.loadDistributionItems(event.detail)}
+        @distribution-target-hover=${this.handleDistributionTargetHover}
         @distribution-config-change=${this.handleDistributionConfigChange}
         @widget-permission-change=${this.handleWidgetPermissionChange}
         @distribution-insert-drop=${this.handleDistributionInsertDrop}

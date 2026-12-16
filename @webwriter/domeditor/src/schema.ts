@@ -794,6 +794,12 @@ export class Schema {
     return clone? structuredClone(rule): rule
   }
 
+  /** Whether the type accepts any children, regardless of its current contents. */
+  canHaveContent(element: Element) {
+    const rule = this.getContentRule(element, false)
+    return !!rule && this.hasRuleRemainingMax(rule)
+  }
+
   /** Whether the (partially consumed) rule still requires more nodes. */
   private hasRuleRemainingMin(rule: ContentRule) {
     if("expression" in rule) {

@@ -66,18 +66,60 @@ const chooseFromPicker = async (control: DistributionControls, label: string) =>
   await control.updateComplete
 }
 
-afterEach(() => document.body.replaceChildren())
+afterEach(() => {
+  document.body.replaceChildren()
+})
 
 describe("distribution controls", () => {
-  it("highlights the inactive Insert card for the whole ribbon drag and clears it on dragend", async () => {
+  it("disables Add and rejects palette drops for elements without a content model in both layouts", async () => {
+    const leaf = makeState({effective: inheritedConfig, canHaveContent: false})
+    const control = await mount(leaf)
+    const received = changes(control)
+    const drops: Event[] = []
+    control.addEventListener("distribution-insert-drop", event => drops.push(event))
+    control.insertDragActive = true
+    await control.updateComplete
+    const root = control.shadowRoot!
+    const add = () => root.querySelector<HTMLButtonElement>('[data-permission="add"]')!
+    expect(add().disabled).toBe(true)
+    expect(add().title).toContain("cannot contain")
+    expect(add().getAttribute("aria-pressed")).toBe("false")
+    expect(root.querySelector("#access-summary")?.textContent).not.toContain("add to")
+    expect(root.querySelector(".drop-active, .insert-options")).toBeNull()
+    expect(root.querySelector<HTMLButtonElement>('[data-permission="edit"]')!.disabled).toBe(false)
+    const data = new DataTransfer()
+    data.setData(ribbonInsertionDragType, "element:p")
+    for(const name of ["dragover", "drop"]) {
+      const event = dragEvent(name, data)
+      add().dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+    expect(drops).toEqual([])
+    control.state = makeState({identity: "container"})
+    control.additionalStates = [leaf]
+    await control.updateComplete
+    expect(add().disabled).toBe(true)
+    control.vertical = true
+    await control.updateComplete
+    expect(add().getAttribute("aria-disabled")).toBe("true")
+    add().click()
+    expect(received).toEqual([])
+    control.additionalStates = []
+    await control.updateComplete
+    expect(add().hasAttribute("aria-disabled")).toBe(false)
+    add().click()
+    expect(received[0].config?.permissions).toEqual(["duplicate", "insert"])
+  })
+
+  it("highlights the inactive Add icon for the whole ribbon drag and clears it on dragend", async () => {
     const control = await mount(makeState())
     control.general = true
     control.insertDragActive = true
     await control.updateComplete
     expect(control.shadowRoot!.querySelectorAll(".drop-active")).toHaveLength(1)
-    const card = control.shadowRoot!.querySelector('[data-permission="insert"]')!
+    const card = control.shadowRoot!.querySelector('[popovertarget="add"]')!
     expect(card.classList.contains("drop-active")).toBe(true)
-    expect(card.querySelector<HTMLInputElement>("input")!.checked).toBe(false)
+    expect(card.getAttribute("aria-pressed")).toBe("false")
     control.pending = true
     await control.updateComplete
     expect(card.classList.contains("drop-active")).toBe(true)
@@ -90,11 +132,11 @@ describe("distribution controls", () => {
     expect(card.classList.contains("drop-active")).toBe(false)
   })
 
-  it.each([ribbonInsertionDragType, nodeDragType])("accepts %s on the inactive Insert card and highlights only that card", async type => {
+  it.each([ribbonInsertionDragType, nodeDragType])("accepts %s on the inactive Add icon and highlights only that icon", async type => {
     const control = await mount(makeState())
     control.general = true
     await control.updateComplete
-    const card = control.shadowRoot!.querySelector('[data-permission="insert"]')!
+    const card = control.shadowRoot!.querySelector('[popovertarget="add"]')!
     const data = new DataTransfer()
     data.setData(type, type === nodeDragType ? "drag-token" : "element:p")
     const over = dragEvent("dragover", data)
@@ -113,11 +155,11 @@ describe("distribution controls", () => {
     expect(card.classList.contains("drop-active")).toBe(false)
   })
 
-  it("ignores arbitrary HTML drops and locked cards", async () => {
+  it("ignores arbitrary HTML drops and locked controls", async () => {
     const control = await mount(makeState())
     control.general = true
     await control.updateComplete
-    const card = control.shadowRoot!.querySelector('[data-permission="insert"]')!
+    const card = control.shadowRoot!.querySelector('[popovertarget="add"]')!
     const data = new DataTransfer()
     data.setData("text/html", "<p>foreign</p>")
     const received: unknown[] = []
@@ -136,7 +178,7 @@ describe("distribution controls", () => {
     const control = await mount(makeState())
     control.general = true
     await control.updateComplete
-    const card = control.shadowRoot!.querySelector('[data-permission="insert"]')!
+    const card = control.shadowRoot!.querySelector('[popovertarget="add"]')!
     const data = new DataTransfer()
     data.setData(nodeDragType, "token")
     const over = () => card.dispatchEvent(dragEvent("dragover", data))
@@ -159,46 +201,217 @@ describe("distribution controls", () => {
     expect(menu.filteredItems.some((item) => item.tag === "p")).toBe(true)
   })
 
-  it("can hide its internal heading when a surrounding ribbon drawer provides one", async () => {
-    const control = await mount(makeState({ local: { version: 1, scope: "individual", permissions: [], add: [], items: [] } }))
-    control.heading = "Permissions for readers"
-    control.hideHeading = true
+  it("distinguishes active defaults and inherited permissions from local grants", async () => {
+    const control = await mount(makeState())
+    const root = control.shadowRoot!
+    const defaults = () => [...root.querySelectorAll<HTMLButtonElement>(".bar button[data-default]")]
+      .map(button => button.dataset.permission ?? button.getAttribute("popovertarget"))
+    expect(defaults()).toEqual(["grouping", "view"])
+    const policy = {...inheritedConfig, permissions: ["edit", "move", "delete", "insert"]} satisfies DistributionConfig
+    control.state = makeState({effective: policy})
     await control.updateComplete
-    expect(control.shadowRoot!.querySelector("h2")).toBeNull()
-    control.hideHeading = false
+    expect(defaults()).toEqual(["grouping", "view", "edit", "move", "delete", "add"])
+    control.state = makeState({local: policy, effective: policy})
     await control.updateComplete
-    expect(control.shadowRoot!.querySelector("h2")?.textContent).toBe("Permissions for readers")
+    expect(defaults()).toEqual(["view"])
+    control.state = makeState({local: {...policy, view: false}})
+    await control.updateComplete
+    expect(defaults()).toEqual([])
   })
 
-  it("renders permissions in the canonical order and uses their concise labels", async () => {
-    const control = await mount(makeState({ local: { version: 1, scope: "individual", permissions: [], add: [], items: [] } }))
-    const labels = [...control.shadowRoot!.querySelectorAll(".permissions label")]
-      .map((label) => label.textContent?.trim())
-    expect(labels).toEqual(["View", "Edit", "Move", "Delete", "Duplicate", "Style", "Insert"])
-  })
-
-  it("renders one card per permission with a leading icon and a trailing large native checkbox", async () => {
+  it("places the grouping dropdown before five labeled hexagons in one outlined row", async () => {
     const control = await mount(makeState({local: {...inheritedConfig}}))
-    const cards = [...control.shadowRoot!.querySelectorAll<HTMLElement>(".permission-card")]
-    expect(cards).toHaveLength(7)
-    expect(getComputedStyle(control.shadowRoot!.querySelector(".permissions")!).gridTemplateColumns).toBe("minmax(0, 1fr)")
-    for(const card of cards) {
-      const label = card.querySelector(".permission")!
-      expect(label.querySelector(".permission-icon")?.getAttribute("aria-hidden")).toBe("true")
-      expect(label.querySelector(".permission-icon svg")).not.toBeNull()
-      const checkbox = label.querySelector<HTMLInputElement>("input[type=checkbox]")!
-      expect(checkbox.localName).toBe("input")
-      expect(getComputedStyle(checkbox).width).toBe("20px")
+    const root = control.shadowRoot!
+    expect(getComputedStyle(control).borderTopStyle).toBe("solid")
+    expect(getComputedStyle(control).backgroundColor).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))?$/)
+    expect(root.querySelector("#access-summary")!.textContent).toBe("Each group of 3 can view, edit, and add to this element.")
+    expect(getComputedStyle(root.querySelector("#access-summary")!).whiteSpace).toBe("normal")
+    expect(root.querySelector(".bar")?.getAttribute("aria-labelledby")).toBe("access-summary")
+    expect(root.querySelector(".bar")?.firstElementChild?.getAttribute("popovertarget")).toBe("grouping")
+    const icons = [...root.querySelectorAll<HTMLButtonElement>(".permissions > .permission")]
+    expect(icons.map(icon => icon.getAttribute("aria-label"))).toEqual(["View", "Edit", "Move", "Delete", "Add"])
+    expect(icons.map(icon => icon.getAttribute("popovertarget"))).toEqual([null, null, null, null, "add"])
+    for(const icon of icons) {
+      expect(icon.querySelector(".permission-icon")?.getAttribute("aria-hidden")).toBe("true")
+      expect(icon.querySelector(".permission-icon > path.hexagon")).not.toBeNull()
+      expect(icon.querySelector(".permission-icon svg.icon-tabler")).not.toBeNull()
     }
+    expect(root.querySelector('#edit, input[type="checkbox"]')).toBeNull()
+    expect(icons[1].getAttribute("aria-pressed")).toBe("true")
+    expect(icons[4].getAttribute("aria-pressed")).toBe("true")
+    expect(icons[2].getAttribute("aria-pressed")).toBe("false")
+    expect(getComputedStyle(root.querySelector(".bar")!).display).toBe("flex")
+  })
+
+  it("only exposes a title on hover when the summary exceeds its two reserved lines", async () => {
+    const control = await mount(makeState({local: inheritedConfig}))
+    const summary = control.shadowRoot!.querySelector<HTMLElement>("#access-summary")!
+    const text = summary.querySelector("span")!
+    let height = 10
+    Object.defineProperty(summary, "clientHeight", {value: 26})
+    Object.defineProperty(text, "scrollHeight", {get: () => height})
+    for(height of [10, 26, 39, 26]) {
+      summary.dispatchEvent(new MouseEvent("mouseenter"))
+      expect(summary.getAttribute("title")).toBe(height > 26 ? summary.textContent : null)
+      summary.dispatchEvent(new MouseEvent("mouseleave"))
+      expect(summary.hasAttribute("title")).toBe(false)
+    }
+  })
+
+  it("updates one sentence in button order as grouping and permission choices change", async () => {
+    const control = await mount(makeState())
+    control.elementName = "paragraph"
+    await control.updateComplete
+    const root = control.shadowRoot!
+    const summary = root.querySelector("#access-summary")!
+    control.addEventListener("distribution-config-change", event => {
+      control.state = makeState({local: (event as CustomEvent<DistributionChangeDetail>).detail.config})
+    })
+    const click = async (selector: string) => {
+      root.querySelector<HTMLButtonElement>(selector)!.click()
+      await control.updateComplete
+    }
+    expect(summary.textContent).toBe("Each reader can view this paragraph.")
+    await click('[data-permission="add"]')
+    expect(summary.textContent).toBe("Each reader can view and add to this paragraph.")
+    await click('[data-permission="delete"]')
+    await click('[data-permission="move"]')
+    await click('[data-permission="edit"]')
+    expect(summary.textContent).toBe("Each reader can view, edit, move, delete, and add to this paragraph.")
+    await click(".grouping-options > button:nth-child(2)")
+    expect(summary.textContent).toBe("Each group of 2 can view, edit, move, delete, and add to this paragraph.")
+    await click(".grouping-options > button:nth-child(6)")
+    expect(summary.textContent).toBe("Everyone can view, edit, move, delete, and add to this paragraph.")
+    await click('[data-permission="view"]')
+    expect(summary.textContent).toBe("Only authors can view this paragraph.")
+    await click('[data-permission="view"]')
+    expect(summary.textContent).toBe("Everyone can view, edit, move, delete, and add to this paragraph.")
+  })
+
+  it("summarizes inherited and grouped permissions without claiming mixed or hidden access", async () => {
+    const control = await mount(makeState({effective: {...inheritedConfig, groupSize: 12, permissions: ["style", "duplicate"]}}))
+    control.elementName = "table cell"
+    await control.updateComplete
+    const summary = control.shadowRoot!.querySelector("#access-summary")!
+    expect(summary.textContent).toBe("Each group of 12 can view, edit, and add to this table cell.")
+    control.additionalStates = [makeState({identity: "second", local: {...inheritedConfig, groupSize: 12, permissions: ["edit"]}})]
+    await control.updateComplete
+    expect(summary.textContent).toBe("Access varies by table cell.")
+    control.additionalStates = []
+    control.state = makeState({hiddenByAncestor: true, local: inheritedConfig})
+    await control.updateComplete
+    expect(summary.textContent).toBe("Only authors can view this table cell.")
+    control.elementName = "Quiz"
+    control.state = makeState({widgetPermissions: [{name: "retry", label: "Retry", value: true}]})
+    await control.updateComplete
+    expect(summary.textContent).toBe("Each reader can view and edit this Quiz.")
+  })
+
+  it("toggles View without changing other permissions", async () => {
+    const local: DistributionConfig = {...inheritedConfig, scope: "individual", permissions: ["move"]}
+    const control = await mount(makeState({local}))
+    const root = control.shadowRoot!
+    const summary = root.querySelector("#access-summary")!
+    const button = root.querySelector<HTMLButtonElement>('[data-permission="view"]')!
+    const received = changes(control)
+    expect(summary.textContent).toBe("Each reader can view and move this element.")
+    button.click()
+    expect(received).toEqual([{target: "selection-1", config: {...local, view: false}}])
+    control.state = makeState({local: received[0].config})
+    await control.updateComplete
+    expect(summary.textContent).toBe("Only authors can view this element.")
+    expect(button.getAttribute("aria-pressed")).toBe("false")
+    button.click()
+    expect(received[1].config).toEqual(local)
+  })
+
+  it("explains each permission on hover and makes the same help available to screen readers", async () => {
+    const control = await mount(makeState())
+    const root = control.shadowRoot!
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".permission")]
+    const meanings = ["see this element", "edit content", "drag elements", "remove entire elements", "duplicate existing elements"]
+    buttons.forEach((button, index) => {
+      expect(button.title).toContain(meanings[index])
+      expect(button.title).toContain(button.getAttribute("aria-description"))
+    })
+    control.state = makeState({hiddenByAncestor: true})
+    await control.updateComplete
+    expect(buttons[0].title).toContain("Show the container first")
+  })
+
+  it("closes a permission dropdown when focus moves to the next button in the same bar", async () => {
+    const control = await mount(makeState({local: inheritedConfig}))
+    const root = control.shadowRoot!
+    const popup = root.querySelector<HTMLElement>("#add")!
+    popup.dispatchEvent(Object.assign(new Event("beforetoggle"), {newState: "open"}))
+    addButton(control).click()
+    await control.updateComplete
+    const search = root.querySelector<HTMLInputElement>(".picker-search")!
+    search.dispatchEvent(new FocusEvent("focusout", {bubbles: true, relatedTarget: addButton(control)}))
+    expect(control.pickerOpen).toBe(true)
+    addButton(control).dispatchEvent(new FocusEvent("focusout", {bubbles: true, relatedTarget: root.querySelector('[data-permission="delete"]')}))
+    expect(control.pickerOpen).toBe(false)
+  })
+
+  it.each([
+    ["edit", ["edit", "style"]],
+    ["add", ["duplicate", "insert"]],
+  ] as const)("toggles the entire %s permission in one change, with an element picker only for Add", async (group, permissions) => {
+    const initial: DistributionConfig = {...inheritedConfig, permissions: ["move"]}
+    const control = await mount(makeState({effective: initial}))
+    const received = changes(control)
+    control.addEventListener("distribution-config-change", event => {
+      control.state = makeState({local: (event as CustomEvent<DistributionChangeDetail>).detail.config})
+    })
+    const root = control.shadowRoot!
+    const trigger = root.querySelector<HTMLButtonElement>(`[data-permission="${group}"]`)!
+    expect(trigger.getAttribute("popovertarget")).toBe(group === "add" ? "add" : null)
+    expect(trigger.getAttribute("popovertargetaction")).toBe(group === "add" ? "show" : null)
+    trigger.click()
+    await control.updateComplete
+    expect(received).toEqual([{target: "selection-1", config: {...initial, permissions: ["move", ...permissions]}}])
+    expect(trigger.getAttribute("aria-pressed")).toBe("true")
+    trigger.click()
+    await control.updateComplete
+    expect(received).toHaveLength(2)
+    expect(received[1].config).toEqual(initial)
+    expect(trigger.getAttribute("aria-pressed")).toBe("false")
+  })
+
+  it("toggles editable widget permissions with Edit and leaves locked permissions alone", async () => {
+    const control = await mount(makeState({widgetPermissions: [
+      {name: "retry", label: "Retry", value: false},
+      {name: "locked", label: "Locked", value: true, disabled: true},
+      {name: "readonly", label: "Read-only", value: false, readOnly: true},
+    ]}))
+    const received = changes(control)
+    const widgetChanges: unknown[] = []
+    control.addEventListener("widget-permission-change", event => widgetChanges.push((event as CustomEvent).detail))
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!.click()
+    expect(received[0].config?.permissions).toEqual(["edit", "style"])
+    expect(widgetChanges).toEqual([{target: "selection-1", name: "retry", value: true}])
+  })
+
+  it.each([
+    ["edit", "style"], ["add", "duplicate"], ["add", "insert"],
+  ] as const)("shows %s for an older %s grant without rewriting it on an unrelated change", async (button, key) => {
+    const control = await mount(makeState({local: {...inheritedConfig, permissions: [key]}}))
+    const received = changes(control)
+    const trigger = control.shadowRoot!.querySelector<HTMLButtonElement>(`[data-permission="${button}"]`)!
+    expect(trigger.getAttribute("aria-pressed")).toBe("true")
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="move"]')!.click()
+    expect(received[0].config?.permissions).toEqual([key, "move"])
+    trigger.click()
+    expect(received[1].config?.permissions).toEqual([])
   })
 
   it("defaults View to on and restores nested permissions when it is turned back on", async () => {
     const control = await mount(makeState())
     const root = control.shadowRoot!
-    const view = root.querySelector<HTMLInputElement>('[data-permission="view"] input')!
-    const nested = root.querySelector(".nested-permissions")!
-    expect(view.checked).toBe(true)
-    expect(nested.querySelectorAll(".permission-card")).toHaveLength(6)
+    const view = root.querySelector<HTMLButtonElement>('[data-permission="view"]')!
+    const nested = root.querySelector(".permissions")!
+    expect(view.getAttribute("aria-pressed")).toBe("true")
+    expect(nested.querySelectorAll(".permission")).toHaveLength(5)
 
     const local = {...inheritedConfig}
     control.state = makeState({local})
@@ -213,40 +426,37 @@ describe("distribution controls", () => {
     await control.updateComplete
     expect(received[0].config).toEqual({...local, view: false})
     expect(view.disabled).toBe(false)
-    expect(nested.hasAttribute("data-hidden")).toBe(true)
-    expect([...nested.querySelectorAll("input, button")].every(control => (control as HTMLInputElement).disabled)).toBe(true)
+    expect([...nested.querySelectorAll('input, button:not([data-permission="view"])')].every(control => (control as HTMLInputElement).disabled)).toBe(true)
     expect(nested.querySelector(".picker")).toBeNull()
     const data = new DataTransfer()
     data.setData(ribbonInsertionDragType, "element:p")
     const drop = dragEvent("drop", data)
-    nested.querySelector('[data-permission="insert"]')!.dispatchEvent(drop)
+    nested.querySelector('[popovertarget="add"]')!.dispatchEvent(drop)
     expect(drop.defaultPrevented).toBe(false)
 
     view.click()
     await control.updateComplete
     expect(received[1].config).toEqual(local)
-    expect(nested.hasAttribute("data-hidden")).toBe(false)
-    expect(nested.querySelectorAll("input:checked")).toHaveLength(3)
+    expect(nested.querySelectorAll('.permission[aria-pressed=true]')).toHaveLength(3)
     expect(addButton(control).disabled).toBe(false)
 
     control.state = makeState({local, hiddenByAncestor: true})
     await control.updateComplete
-    expect(view.checked).toBe(false)
+    expect(view.getAttribute("aria-pressed")).toBe("false")
     expect(view.disabled).toBe(true)
-    expect(nested.querySelectorAll("input:disabled")).toHaveLength(6)
+    expect(nested.querySelectorAll(".permission:disabled")).toHaveLength(5)
   })
 
-  it("keeps allowed additions dormant until Insert is enabled and preserves them when disabled", async () => {
+  it("keeps allowed additions dormant until Add is enabled and preserves them when disabled", async () => {
     const local: DistributionConfig = {...inheritedConfig, permissions: []}
     const control = await mount(makeState({local}))
     const received = changes(control)
-    const card = control.shadowRoot!.querySelector<HTMLElement>('[data-permission="insert"]')!
-    const toggle = card.querySelector<HTMLInputElement>(".permission input")!
+    const card = control.shadowRoot!.querySelector<HTMLElement>("#add")!
+    const toggle = control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="add"]')!
     expect(card.querySelector(".insert-options")).toBeNull()
 
-    toggle.checked = true
-    toggle.dispatchEvent(new Event("change", {bubbles: true}))
-    expect(received[0].config?.permissions).toEqual(["insert"])
+    toggle.click()
+    expect(received[0].config?.permissions).toEqual(["duplicate", "insert"])
     expect(received[0].config?.add).toEqual(local.add)
     expect(received[0].config?.items).toEqual(local.items)
     control.state = {...makeState({local: received[0].config})}
@@ -258,8 +468,7 @@ describe("distribution controls", () => {
     card.querySelector<HTMLButtonElement>(".insert-add")!.click()
     await control.updateComplete
     expect(card.querySelector("domeditor-insertion-menu")).not.toBeNull()
-    toggle.checked = false
-    toggle.dispatchEvent(new Event("change", {bubbles: true}))
+    toggle.click()
     expect(received[1].config?.permissions).toEqual([])
     expect(received[1].config?.add).toEqual(local.add)
     expect(received[1].config?.items).toEqual(local.items)
@@ -268,8 +477,7 @@ describe("distribution controls", () => {
     expect(card.querySelector(".insert-options")).toBeNull()
     expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).toBeNull()
 
-    toggle.checked = true
-    toggle.dispatchEvent(new Event("change", {bubbles: true}))
+    toggle.click()
     control.state = {...makeState({local: received[2].config})}
     await control.updateComplete
     expect(card.querySelector('ul[aria-label="Allowed additions"] li')).not.toBeNull()
@@ -284,7 +492,7 @@ describe("distribution controls", () => {
     control.state = makeState({local: {...local, permissions: ["edit", "style"]}})
     await control.updateComplete
     expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).toBeNull()
-    expect(control.shadowRoot!.querySelector('[data-permission="insert"] .insert-options')).toBeNull()
+    expect(control.shadowRoot!.querySelector('#add .insert-options')).toBeNull()
   })
 
   it("edits inherited permissions directly, copying the complete effective policy without inheritance controls", async () => {
@@ -292,57 +500,58 @@ describe("distribution controls", () => {
     const received = changes(control)
     expect(control.shadowRoot!.textContent).not.toContain("Inherited from")
     expect(control.shadowRoot!.textContent).not.toContain("configuration")
-    control.shadowRoot!.querySelector<HTMLInputElement>('[data-permission="move"] input')!.click()
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="move"]')!.click()
     expect(received).toEqual([{ target: "selection-1", config: { ...inheritedConfig, permissions: ["edit", "style", "insert", "move"], add: ["user-snippet:quote"], items: [{ ...inheritedConfig.items[0] }] } }])
   })
 
-  it("creates an empty, explicit override when no configuration is effective", async () => {
+  it("enables Edit for a new local policy when no configuration is effective", async () => {
     const control = await mount(makeState())
     const received = changes(control)
     expect(control.shadowRoot!.querySelectorAll("ul li")).toHaveLength(0)
-    control.shadowRoot!.querySelector<HTMLInputElement>('[data-permission="edit"] input')!.click()
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!.click()
     expect(received[0]).toEqual({
       target: "selection-1",
-      config: { version: 1, scope: "individual", permissions: ["edit"], add: [], items: [] },
+      config: { version: 1, scope: "individual", permissions: ["edit", "style"], add: [], items: [] },
     })
   })
 
   it("edits a selection without an authored id using its transient identity", async () => {
     const control = await mount(makeState({identity: "selection-without-authored-id"}))
     const received = changes(control)
-    control.shadowRoot!.querySelector<HTMLInputElement>('[data-permission="edit"] input')!.click()
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!.click()
     expect(received[0].target).toBe("selection-without-authored-id")
     expect(received[0].config).not.toHaveProperty("target")
   })
 
-  it("renders general permissions without selection controls and edits a local-or-empty root config", async () => {
+  it("keeps document View on and locked while editing the other permissions", async () => {
     const state = makeState({ effective: inheritedConfig })
     const control = await mount(state)
     control.general = true
-    control.heading = ""
     await control.updateComplete
     const received = changes(control)
-    expect(control.shadowRoot!.querySelector("h2")?.textContent).toBe("Permissions for readers")
-    expect(control.shadowRoot!.querySelector('[data-permission="view"]')).toBeNull()
+    const view = control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="view"]')!
+    expect(view.getAttribute("aria-pressed")).toBe("true")
+    expect(view.disabled).toBe(true)
+    expect(view.title).toContain("always view the document")
+    view.click()
+    expect(received).toHaveLength(0)
+    expect(control.shadowRoot!.querySelector("#access-summary")!.textContent).toBe("Each reader can view this document.")
     expect(control.shadowRoot!.querySelector("select")).toBeNull()
-    expect([...control.shadowRoot!.querySelectorAll("button")].map((button) => button.textContent?.trim())).toEqual([])
-    expect([...control.shadowRoot!.querySelectorAll<HTMLInputElement>("input")].every((input) => !input.disabled)).toBe(true)
+    expect(control.shadowRoot!.querySelectorAll(".permission")).toHaveLength(5)
+    expect([...control.shadowRoot!.querySelectorAll<HTMLButtonElement>(".permission")].map(button => button.disabled))
+      .toEqual([true, false, false, false, false])
 
-    const edit = control.shadowRoot!.querySelector<HTMLInputElement>(".permissions input[type=checkbox]")!
-    edit.checked = true
-    edit.dispatchEvent(new Event("change", { bubbles: true }))
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!.click()
     expect(received[0]).toEqual({
       target: "selection-1",
       general: true,
-      config: { version: 1, scope: "individual", permissions: ["edit"], add: [], items: [] },
+      config: { version: 1, scope: "individual", permissions: ["edit", "style"], add: [], items: [] },
     })
 
     control.state = { ...state, local: received[0].config }
     await control.updateComplete
-    const insertPermission = control.shadowRoot!.querySelector<HTMLInputElement>('[data-permission="insert"] input')!
     expect(addButton(control)).toBeNull()
-    insertPermission.checked = true
-    insertPermission.dispatchEvent(new Event("change", { bubbles: true }))
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="add"]')!.click()
     control.state = { ...state, local: received[1].config }
     await control.updateComplete
     addButton(control).click()
@@ -358,7 +567,7 @@ describe("distribution controls", () => {
     const snippet = [...menu.shadowRoot!.querySelectorAll<HTMLButtonElement>(".item")].find((button) => button.textContent?.includes("Quote snippet"))!
     snippet.click()
     expect(received[1].general).toBe(true)
-    expect(received[2].config?.permissions).toEqual(["edit", "insert"])
+    expect(received[2].config?.permissions).toEqual(["edit", "style", "duplicate", "insert"])
     expect(received[2].config?.add).toEqual(["user-snippet:quote"])
     expect(received[2].config?.items).toEqual([choices[2]])
   })
@@ -371,123 +580,140 @@ describe("distribution controls", () => {
     expect(received).toEqual([])
   })
 
-  it("emits grouping and permission edits against the current local configuration", async () => {
-    const control = await mount(makeState({ local: { ...inheritedConfig } }))
+  it("places grouping first in the floating toolbar and skips its closed picker during arrow navigation", async () => {
+    const control = await mount(makeState())
+    control.vertical = true
+    await control.updateComplete
+    const root = control.shadowRoot!
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".permissions > button")]
+    expect(buttons.map(button => button.dataset.permission ?? button.className))
+      .toEqual(["grouping", "view", "edit", "move", "delete", "add"])
+    const grouping = buttons[0]
+    expect(grouping.hasAttribute("data-default")).toBe(true)
+    expect(grouping.querySelector(".hexagon")).not.toBeNull()
+    expect(grouping.querySelector(".strike")).toBeNull()
+    expect(grouping.hasAttribute("aria-pressed")).toBe(false)
+    grouping.focus()
+    grouping.dispatchEvent(new KeyboardEvent("keydown", {key: "End", bubbles: true}))
+    expect(root.activeElement).toBe(buttons[5])
+    buttons[5].dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}))
+    expect(root.activeElement).toBe(grouping)
+    grouping.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}))
+    expect(root.activeElement).toBe(buttons[1])
+    control.state = makeState({effective: {...inheritedConfig, groupSize: 123}})
+    await control.updateComplete
+    expect(grouping.hasAttribute("data-default")).toBe(false)
+    expect(grouping.textContent).toContain("×123")
+    expect(grouping.title).toContain("Group of 123")
+  })
+
+  it("offers the presets in order and preserves permissions and additions when switching groups", async () => {
+    const control = await mount(makeState({local: inheritedConfig}))
+    const root = control.shadowRoot!
     const received = changes(control)
-    control.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Bigger group"]')!.click()
-    const editPermission = control.shadowRoot!.querySelector<HTMLInputElement>('[data-permission="edit"] input')!
-    editPermission.checked = false
-    editPermission.dispatchEvent(new Event("change", { bubbles: true }))
-    expect(received[0].config).toMatchObject({scope: "group", groupSize: 4})
-    expect(received[1].config?.permissions).toEqual(["style", "insert"])
-  })
-
-  it("renders just the white bordered grouping control without a label in grouping view", async () => {
-    const control = await mount(makeState({effective: inheritedConfig}))
-    const received = changes(control)
-    control.view = "grouping"
-    control.hideHeading = true
-    await control.updateComplete
-    expect(control.shadowRoot!.querySelector(".permissions, h2, label")).toBeNull()
-    expect(control.shadowRoot!.textContent).not.toMatch(/Inherited|configuration|Grouping/)
-    const grouping = control.shadowRoot!.querySelector(".grouping")!
-    expect(getComputedStyle(grouping).backgroundColor).toBe("#fff")
-    expect(getComputedStyle(grouping).borderTopColor).toBe("#c5ccd5")
-    control.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Bigger group"]')!.click()
-    expect(received[0].config).toMatchObject({groupSize: 4, items: inheritedConfig.items, permissions: inheritedConfig.permissions})
-  })
-
-  it("renders half-height permission cards without grouping in compact permission view", async () => {
-    const control = await mount(makeState({local: {...inheritedConfig}}))
-    control.view = "permissions"
-    control.compact = true
-    await control.updateComplete
-    expect(control.shadowRoot!.querySelector(".grouping")).toBeNull()
-    expect(control.shadowRoot!.querySelectorAll(".permission-card")).toHaveLength(7)
-    expect(getComputedStyle(control.shadowRoot!.querySelector(".permission")!).minHeight).toBe("18.4px")
-    expect(getComputedStyle(control.shadowRoot!.querySelector(".permission input")!).width).toBe("12.8px")
-  })
-
-  it("keeps grouping visible but greyed out without a target", async () => {
-    const control = await mount(null)
-    control.view = "grouping"
-    control.hideHeading = true
-    await control.updateComplete
-    const grouping = control.shadowRoot!.querySelector(".grouping")!
-    expect(grouping.getAttribute("aria-disabled")).toBe("true")
-    expect(getComputedStyle(grouping).opacity).toBe("0.5")
-    expect(getComputedStyle(grouping).filter).toBe("grayscale(1)")
-    expect([...grouping.querySelectorAll("button")].every(button => button.disabled)).toBe(true)
-    const received = changes(control)
-    grouping.querySelector<HTMLButtonElement>('[aria-label="Bigger group"]')!.click()
-    expect(received).toEqual([])
-  })
-
-  it("keeps the compact permission cards visible and disabled without a target", async () => {
-    const control = await mount(null)
-    control.view = "permissions"
-    control.compact = true
-    control.hideHeading = true
-    await control.updateComplete
-    expect(control.shadowRoot!.querySelectorAll(".permission-card")).toHaveLength(7)
-    expect([...control.shadowRoot!.querySelectorAll("input")].every(input => input.disabled)).toBe(true)
-    expect(control.shadowRoot!.textContent).not.toContain("Select an element")
-  })
-
-  it("selects groups or All as separate segments while remembering and adjusting the group count", async () => {
-    const control = await mount(makeState({local: {...inheritedConfig, scope: "individual"}}))
-    let writes = 0
     control.addEventListener("distribution-config-change", event => {
-      writes++
-      const config = (event as CustomEvent<DistributionChangeDetail>).detail.config!
-      control.state = makeState({local: config, effective: config})
+      control.state = makeState({local: (event as CustomEvent<DistributionChangeDetail>).detail.config})
     })
-    const smaller = control.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Smaller group"]')!
-    const bigger = control.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Bigger group"]')!
-    const output = () => control.shadowRoot!.querySelector<HTMLButtonElement>(".grouping-select")!
-    expect(smaller.disabled).toBe(true)
-    expect(output().textContent).toContain("single")
-    expect(output().querySelectorAll("svg")).toHaveLength(1)
-    for(let size = 2; size <= 7; size++) {
-      bigger.click()
+    const trigger = root.querySelector<HTMLButtonElement>(".grouping")!
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".grouping-options > button")]
+    expect(buttons.map(button => button.querySelector(".option-name")?.textContent ?? button.textContent?.trim()))
+      .toEqual(["single", "pair", "Group of 3", "Group of 4", "Group of 5", "Everyone", "Custom…"])
+    expect(root.querySelector("#size")).toBeNull()
+    const [single, pair, three, four, five, everyone] = buttons
+    expect(trigger.textContent).toContain("×3")
+    expect(three.getAttribute("aria-pressed")).toBe("true")
+    for(const [button, groupSize] of [[four, 4], [five, 5], [three, 3]] as const) {
+      button.click()
       await control.updateComplete
-      expect(control.state!.local).toMatchObject({scope: "group", groupSize: size})
-      expect(output().textContent).toContain(size === 2 ? "pair" : "groups")
-      if(size > 2) expect(output().querySelector(".grouping-multiplier")?.textContent).toBe(`×${size}`)
-      expect(output().querySelectorAll("svg")).toHaveLength(size === 2 ? 2 : 1)
+      expect(control.state!.local).toEqual({...inheritedConfig, groupSize})
+      expect(trigger.textContent).toContain(`×${groupSize}`)
+      expect(button.getAttribute("aria-pressed")).toBe("true")
     }
-    const all = control.shadowRoot!.querySelector<HTMLButtonElement>('.grouping-all')!
-    expect(all.textContent).toBe("All")
-    expect(all.parentElement!.lastElementChild).toBe(all)
-    expect(output().getAttribute("aria-pressed")).toBe("true")
-    all.click()
+    everyone.click()
     await control.updateComplete
-    expect(control.state!.local!.scope).toBe("all")
-    expect(control.state!.local!.groupSize).toBeUndefined()
-    expect(all.getAttribute("aria-pressed")).toBe("true")
-    expect(output().getAttribute("aria-pressed")).toBe("false")
-    expect(output().textContent).toContain("×7")
-    expect(bigger.disabled).toBe(false)
-    const savedWrites = writes
-    all.click()
-    expect(writes).toBe(savedWrites)
-    output().click()
+    expect(control.state!.local).toEqual({...inheritedConfig, scope: "all"})
+    expect(trigger.querySelector(".icon-tabler-users-group")).not.toBeNull()
+    expect(trigger.title).toContain("Everyone")
+    everyone.click()
+    expect(received).toHaveLength(4)
+    pair.click()
     await control.updateComplete
-    expect(control.state!.local).toMatchObject({scope: "group", groupSize: 7})
-    expect(all.getAttribute("aria-pressed")).toBe("false")
-    expect(output().getAttribute("aria-pressed")).toBe("true")
-    all.click()
+    expect(control.state!.local).toEqual({...inheritedConfig, groupSize: 2})
+    expect(trigger.querySelectorAll("svg")).toHaveLength(2)
+    single.click()
     await control.updateComplete
-    const beforeIncrement = writes
-    bigger.click()
+    expect(control.state!.local).toEqual({...inheritedConfig, scope: "individual"})
+    expect(trigger.title).toContain("single")
+    expect(received).toHaveLength(6)
+  })
+
+  it("only reveals the size field on Custom and saves valid whole numbers on submit", async () => {
+    const control = await mount(makeState({local: inheritedConfig}))
+    const root = control.shadowRoot!
+    const received = changes(control)
+    control.addEventListener("distribution-config-change", event => {
+      control.state = makeState({local: (event as CustomEvent<DistributionChangeDetail>).detail.config})
+    })
+    const custom = root.querySelector<HTMLButtonElement>(".grouping-options > button:last-of-type")!
+    expect(custom.getAttribute("aria-expanded")).toBe("false")
+    custom.click()
     await control.updateComplete
-    expect(writes).toBe(beforeIncrement + 1)
-    expect(control.state!.local).toMatchObject({scope: "group", groupSize: 8})
-    expect(control.state!.local!.items).toEqual(inheritedConfig.items)
-    const edit = control.shadowRoot!.querySelector<HTMLInputElement>('.permission input')!
-    edit.click()
+    const input = root.querySelector<HTMLInputElement>("#size")!
+    expect(root.activeElement).toBe(input)
+    expect(custom.getAttribute("aria-expanded")).toBe("true")
+    for(const value of ["", "0", "1", "3.5", "1000"]) {
+      input.value = value
+      input.form!.dispatchEvent(new Event("submit", {cancelable: true}))
+    }
+    expect(received).toHaveLength(0)
+    input.value = "7"
+    input.form!.dispatchEvent(new Event("submit", {cancelable: true}))
     await control.updateComplete
-    expect(control.state!.local!.groupSize).toBe(8)
+    expect(received).toEqual([{target: "selection-1", config: {...inheritedConfig, groupSize: 7}}])
+    expect(root.querySelector(".grouping")!.textContent).toContain("×7")
+    expect(custom.getAttribute("aria-pressed")).toBe("true")
+    expect(root.querySelector("#size")).toBeNull()
+    custom.click()
+    await control.updateComplete
+    expect(root.querySelector<HTMLInputElement>("#size")!.value).toBe("7")
+    control.closePopup()
+    await control.updateComplete
+    expect(root.querySelector("#size")).toBeNull()
+    expect(received).toHaveLength(1)
+  })
+
+  it("applies a mixed selection toggle to each target while preserving its own policy", async () => {
+    const control = await mount(makeState({effective: inheritedConfig}))
+    control.additionalStates = [makeState({identity: "second", local: {...inheritedConfig, scope: "all", permissions: ["move"]}})]
+    await control.updateComplete
+    const received = changes(control)
+    const root = control.shadowRoot!
+    expect(root.querySelector<HTMLButtonElement>(".grouping")!.title).toContain("Mixed")
+    expect(root.querySelector("#access-summary")!.textContent).toBe("Access varies across selected elements.")
+    expect(root.querySelector('[data-permission="edit"]')!.getAttribute("aria-pressed")).toBe("mixed")
+    const move = root.querySelector<HTMLButtonElement>('[data-permission="move"]')!
+    expect(move.getAttribute("aria-pressed")).toBe("mixed")
+    move.click()
+    expect(received).toEqual([
+      {target: "selection-1", config: {...inheritedConfig, permissions: [...inheritedConfig.permissions, "move"]}},
+      {target: "second", config: {...inheritedConfig, scope: "all", permissions: ["move"]}},
+    ])
+  })
+
+  it("shows additions from every target and only changes targets missing a chosen item", async () => {
+    const control = await mount(makeState({effective: inheritedConfig}))
+    const second: DistributionConfig = {...inheritedConfig, add: [choices[3].id], items: [choices[3]]}
+    control.additionalStates = [makeState({identity: "second", local: second})]
+    await control.updateComplete
+    const received = changes(control)
+    const labels = control.shadowRoot!.querySelectorAll(".allowed-name")
+    expect([...labels].map(label => label.textContent)).toEqual(["Quote snippet (Mixed)", "Sample widget (Mixed)"])
+    await chooseFromPicker(control, "Quote snippet")
+    expect(received).toEqual([{target: "second", config: {...second,
+      add: [choices[3].id, choices[2].id], items: [choices[3], choices[2]],
+    }}])
+    control.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Remove Sample widget (Mixed)"]')!.click()
+    expect(received.slice(1)).toEqual([{target: "second", config: {...second, add: [], items: []}}])
   })
 
   it("adds exact widget and snippet choices, then removes them without showing action ids", async () => {
@@ -593,7 +819,7 @@ describe("distribution controls", () => {
 
   it("keeps inherited fields editable and disables all controls while locked", async () => {
     const inherited = await mount(makeState({ effective: inheritedConfig }))
-    expect([...inherited.shadowRoot!.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].every((field) => !field.disabled)).toBe(true)
+    expect([...inherited.shadowRoot!.querySelectorAll<HTMLButtonElement>(".permission")].every((field) => !field.disabled)).toBe(true)
     inherited.remove()
 
     const local = await mount(makeState({ local: { ...inheritedConfig } }))
@@ -602,11 +828,14 @@ describe("distribution controls", () => {
     expect([...local.shadowRoot!.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")].every((field) => field.disabled)).toBe(true)
   })
 
-  it("renders an empty state with no target and emits no edits", async () => {
+  it("disables the whole row without a supported target", async () => {
     const control = await mount(null)
+    expect(control.shadowRoot!.querySelector("#access-summary")!.textContent).toBe("Access settings unavailable.")
     const received = changes(control)
-    expect(control.shadowRoot!.textContent).toContain("Select an element")
-    expect(control.shadowRoot!.querySelectorAll("button, input, select")).toHaveLength(0)
+    const buttons = [...control.shadowRoot!.querySelectorAll<HTMLButtonElement>("button")]
+    expect(buttons.length).toBeGreaterThan(5)
+    expect(buttons.every(button => button.disabled)).toBe(true)
+    buttons.forEach(button => button.click())
     expect(received).toEqual([])
   })
 })
