@@ -1558,16 +1558,7 @@ export class SharedDOMDoc {
     if(node.namespaceURI !== this.#document.documentElement.namespaceURI) {
       yElement.setAttribute(INTERNAL_NAMESPACE, node.namespaceURI ?? "")
     }
-    for(const attribute of Array.from(node.attributes)) {
-      if(this.#isIgnoredAttribute(attribute.name, attribute.namespaceURI === null ? node : undefined)) continue
-      if(attribute.namespaceURI === null && attribute.name.toLowerCase() === "class") {
-        const className = this.#filteredClassValue(attribute.value)
-        if(className) yElement.setAttribute("class", className)
-      }
-      else {
-        yElement.setAttribute(this.#encodeDOMAttribute(attribute), attribute.value)
-      }
-    }
+    this.#forEachAuthoredAttribute(node, (name, value) => yElement.setAttribute(name, value))
     const children = this.widgetData.isBlock(node)
       ? [new Y.XmlText(this.widgetData.defaults(node))]
       : Array.from(childContainer(node).childNodes).flatMap(child => {
@@ -1648,21 +1639,25 @@ export class SharedDOMDoc {
     return element
   }
 
-  #copyDOMAttributesToY(element: Element, yElement: Y.XmlElement, excluded: string[] = []) {
-    const desired = new Map<string, string>()
+  // Moves create new Y subtrees. Use the same authored values as an in-place
+  // edit, including the default of a temporarily toggled disclosure.
+  #forEachAuthoredAttribute(element: Element, set: (name: string, value: string) => void, excluded?: string[]) {
+    const details = isHTMLDetailsElement(element)
     for(const attribute of Array.from(element.attributes)) {
-      if(isHTMLDetailsElement(element) && attribute.name === "open") continue
-      if(this.#isIgnoredAttribute(attribute.name, attribute.namespaceURI === null ? element : undefined) || excluded.includes(attribute.name)) continue
-      const key = this.#encodeDOMAttribute(attribute)
+      if(details && attribute.namespaceURI === null && attribute.name === "open") continue
+      if(this.#isIgnoredAttribute(attribute.name, attribute.namespaceURI === null ? element : undefined) || excluded?.includes(attribute.name)) continue
       if(attribute.namespaceURI === null && attribute.name.toLowerCase() === "class") {
         const className = this.#filteredClassValue(attribute.value)
-        if(className) desired.set("class", className)
+        if(className) set("class", className)
       }
-      else {
-        desired.set(key, attribute.value)
-      }
+      else set(this.#encodeDOMAttribute(attribute), attribute.value)
     }
-    if(isHTMLDetailsElement(element) && authoredDetailsOpen(element)) desired.set("open", "")
+    if(details && authoredDetailsOpen(element)) set("open", "")
+  }
+
+  #copyDOMAttributesToY(element: Element, yElement: Y.XmlElement, excluded?: string[]) {
+    const desired = new Map<string, string>()
+    this.#forEachAuthoredAttribute(element, (name, value) => desired.set(name, value), excluded)
 
     const current = yElement.getAttributes()
     for(const name of Object.keys(current)) {

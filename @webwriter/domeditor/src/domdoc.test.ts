@@ -94,6 +94,18 @@ describe("temporary details disclosure", () => {
     expect(hasTemporaryDetailsState(details)).toBe(false)
   })
 
+  it.each([false, true])("preserves the authored default %s when a temporarily toggled disclosure moves", defaultOpen => {
+    const {root, shared} = createShared(`<details${defaultOpen ? " open" : ""}><summary>Question</summary></details><blockquote></blockquote>`)
+    const details = root.querySelector("details")!
+    details.open = !defaultOpen
+    shared.flushDOMChanges()
+    root.querySelector("blockquote")!.append(details)
+    shared.flushDOMChanges()
+
+    expect(details.open).toBe(!defaultOpen)
+    expect(cloneShared(shared).root.querySelector<HTMLDetailsElement>("blockquote > details")!.open).toBe(defaultOpen)
+  })
+
   it("commits the checkbox default, and remote edits replace an earlier temporary state", async () => {
     const {root, shared} = createShared("<details><summary>Question</summary></details>")
     const details = root.querySelector("details")!
