@@ -6,6 +6,8 @@ import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 const svg = "http://www.w3.org/2000/svg"
 const math = "http://www.w3.org/1998/Math/MathML"
 const html = "http://www.w3.org/1999/xhtml"
+const listItems = {ul: ["li"], ol: ["li"], menu: ["li"], dl: ["dt", "dd"]}
+const tableParts = {table: ["tbody", "tr"], tbody: ["tr"], thead: ["tr"], tfoot: ["tr"], tr: ["td", "th"]}
 const shapes = new Set("g path rect circle ellipse line polyline polygon text tspan defs marker".split(" "))
 const geometry = new Set(("x y x1 y1 x2 y2 cx cy r rx ry width height d points dy transform fill-rule stroke-width "
   + "stroke-linecap stroke-linejoin opacity vector-effect text-anchor dominant-baseline font-family font-size "
@@ -145,6 +147,7 @@ export function validateDistributionChange(before, after, parseFragment) {
         if(old.attrs[name] === next.attrs[name]) continue
         if(name === "id") return false
         if(old.namespace === svg && shapes.has(old.name) && allows(old, "edit") && shapeAttribute(name, next.attrs[name] ?? old.attrs[name])) continue
+        if(allows(old, "edit") && tableSpan(old, next, name)) continue
         // The reader records submission on the widget even in view-only regions.
         if(name === "submitted" && old.namespace === "http://www.w3.org/1999/xhtml"
           && old.name.includes("-") && (next.attrs[name] === "" || next.attrs[name] === undefined)) continue
@@ -236,6 +239,143 @@ export function validateDistributionChange(before, after, parseFragment) {
       && (a.attrs?.id || b.attrs?.id ? a.attrs?.id === b.attrs?.id : true) && same(a.policy, b.policy)
     const hasPolicy = node => Boolean(node.policy || node.children?.some(hasPolicy))
     const native = node => node.namespace === html && !Object.hasOwn(node.attrs, "is") && node.attrs.contenteditable !== "false"
+    const list = node => native(node) && Object.hasOwn(listItems, node.name)
+    const listItem = (parent, node) => native(node) && listItems[parent.name]?.includes(node.name)
+    const emptyAttributes = node => !Object.keys(node.attrs).length
+    const copyableAttribute = (name, value) => {
+      if(name === "style") {
+        const properties = styleMap(value)
+        return properties && [...properties.values()].every(css => !unsafeStyleValue(css))
+      }
+      return /^(?:class|title|lang|dir|role|aria-[a-z-]+|type|reversed|headers|abbr|scope|rowspan|colspan)$/.test(name) && safeAttribute(name, value)
+    }
+    const continuation = (source, node, omit = []) => !node.policy && Object.entries(node.attrs)
+      .every(([name, value]) => !omit.includes(name) && source.attrs[name] === value && copyableAttribute(name, value))
+    const tableOf = node => {
+      for(let current = node; current; current = parents.get(current)) if(current.name === "table" && native(current)) return current
+      return null
+    }
+    const tableWidths = new Map()
+    const occupiedWidths = table => {
+      if(tableWidths.has(table)) return tableWidths.get(table)
+      const rows = group => group.children.filter(node => node.name === "tr")
+      const groups = [rows(table), ...table.children.filter(node => ["thead", "tbody", "tfoot"].includes(node.name)).map(rows)]
+      const widths = groups.flatMap(group => {
+        const changes = Array(group.length + 1).fill(0)
+        group.forEach((row, index) => {
+          for(const cell of row.children) if(tableParts.tr.includes(cell.name)) {
+            const span = Math.min(1000, Math.max(1, Number.parseInt(cell.attrs.colspan, 10) || 1))
+            const end = cell.attrs.rowspan === "0" ? group.length
+              : Math.min(group.length, index + Math.max(1, Number.parseInt(cell.attrs.rowspan, 10) || 1))
+            changes[index] += span
+            changes[end] -= span
+          }
+        })
+        let width = 0
+        return changes.slice(0, -1).map(change => width += change)
+      })
+      tableWidths.set(table, widths)
+      return widths
+    }
+    // A gap crossing a merged cell extends its span by the inserted slot.
+    const tableSpan = (old, next, name) => {
+      if(!["rowspan", "colspan"].includes(name) || !tableParts.tr.includes(old.name) || !native(old)) return false
+      const value = Number(old.attrs[name])
+      if(!Number.isInteger(value) || value < 2 || next.attrs[name] !== String(value + 1)
+        || value >= (name === "rowspan" ? 65534 : 1000)) return false
+      const table = tableOf(old), row = parents.get(old), newRow = parents.get(next)
+      if(!table || !allows(table, "edit") || row?.name !== "tr" || newRow?.name !== "tr") return false
+      if(name === "colspan") {
+        const newTable = tableOf(next)
+        if(!newTable) return false
+        const previous = occupiedWidths(table), current = occupiedWidths(newTable)
+        return previous.length === current.length && current.every((width, index) => width > previous[index])
+      }
+      const rows = row => parents.get(row).children.filter(child => child.name === "tr").length
+      return rows(newRow) === rows(row) + 1
+    }
+    const tableAddition = (parent, node, table) => !node.policy && native(node) && tableParts[parent.name]?.includes(node.name)
+      && (node.name === "td" || node.name === "th"
+        ? !node.children.length && (emptyAttributes(node) || oldElements.some(source => (source.name === "td" || source.name === "th")
+          && allows(source, "edit") && policyOwner(source) === policyOwner(table) && tableOf(source) === table
+          && continuation(source, node, ["rowspan", "colspan"])))
+        : emptyAttributes(node) && node.children.every(child => tableAddition(node, child, table)))
+    // Keep the text sequence and opaque descendants across an item or cell
+    // split. Comments and authored identities take part in the comparison.
+    const textParts = nodes => {
+      const parts = []
+      let text = ""
+      const visit = node => {
+        if(node.name === "#text") text += node.value
+        else if(node.attrs && !node.attrs.id && !node.policy && native(node) && proseTags.has(node.name)) node.children.forEach(visit)
+        else { parts.push(text, node); text = "" }
+      }
+      nodes.forEach(node => node.children.forEach(visit))
+      return [...parts, text]
+    }
+    const proseContinuation = node => prose(node, true) && Object.entries(node.attrs ?? {}).every(([name, value]) =>
+      markAttributes(node) || copyableAttribute(name, value)) && (node.children ?? []).every(proseContinuation)
+    const editItems = (old, next, kind) => {
+      const isList = kind === "list"
+      const previous = old.children, current = next.children
+      let start = 0, end = 0
+      while(start < Math.min(previous.length, current.length) && same(previous[start], current[start])) start++
+      while(end < Math.min(previous.length, current.length) - start && same(previous.at(-end - 1), current.at(-end - 1))) end++
+      const removed = previous.slice(start, previous.length - end), added = current.slice(start, current.length - end)
+      const isItem = node => node.attrs && native(node) && (isList ? listItem(old, node)
+        : kind === "cell" ? tableParts.tr.includes(node.name) : node.name === "pre")
+      if(!removed.every(isItem) || !added.every(isItem)) return false
+      const blank = nodes => same(textParts(nodes), [""])
+      const plain = node => !node.policy && emptyAttributes(node)
+      if(isList && !removed.length) return added.length <= (old.name === "dl" ? 2 : 1)
+        && added.every(node => plain(node) && node.children.every(proseContinuation))
+        && (blank(added) || !previous.some(isItem))
+      if(isList && !added.length) return removed.every(node => plain(node) && allAllow(node, "edit") && node.children.every(child => prose(child)))
+        && blank(removed)
+      if(removed.length === 1 && added.length === 2) {
+        const [source] = removed, [left, right] = added
+        return allAllow(source, "edit") && !source.children.some(hasPolicy) && right.name === source.name
+          && continuation(source, right) && right.children.every(proseContinuation)
+          && same(textParts(removed), textParts(added)) && compare(source, left)
+      }
+      if(kind !== "cell" && removed.length === 2 && added.length === 1 && same(textParts(removed), textParts(added))) {
+        return removed.some((retained, index) => {
+          const discarded = removed[1 - index]
+          return allAllow(retained, "edit") && allAllow(discarded, "edit") && plain(discarded)
+            && discarded.children.every(child => prose(child)) && compare(retained, added[0])
+        })
+      }
+      return false
+    }
+    // Indenting only changes list-item depth. Keep the order, contents and
+    // attributes of every item, and keep configured or foreign content in place.
+    const indentation = (old, next) => {
+      const entries = root => {
+        const items = [], trivia = [], groups = new Map()
+        const visit = (group, path) => {
+          if(path.length) groups.set(JSON.stringify(path), group.attrs)
+          for(const node of group.children) {
+            if(!node.attrs && (node.name === "#comment" || node.name === "#text" && !node.value.trim())) {
+              trivia.push({node, path}); continue
+            }
+            if(!node.attrs || !listItem(group, node) || node.policy) { items.push({node, fixed: path}); continue }
+            const lastContent = node.children.findLastIndex(child => child.attrs ? !list(child) : child.name === "#text" && child.value.trim())
+            const nested = node.children.filter((child, index) => index > lastContent && child.attrs && list(child) && child.name === root.name
+              && child.children.some(item => item.attrs && listItem(child, item)) && continuation(root, child))
+            const content = node.children.filter(child => !nested.includes(child))
+            const itemIndex = items.length
+            items.push({node: {...node, children: content},
+              ...(content.some(child => !prose(child)) ? {fixed: path} : {})})
+            nested.forEach((child, index) => visit(child, [...path, itemIndex, index]))
+          }
+        }
+        visit(root, [])
+        return {items, trivia, groups}
+      }
+      const before = entries(old), after = entries(next)
+      return same(before.items, after.items) && same(before.trivia, after.trivia)
+        && [...before.groups].every(([path, attrs]) => !after.groups.has(path) || same(attrs, after.groups.get(path)))
+    }
     const compare = (old, next) => {
       if(same(old, next)) return true
       if(!compatible(old, next)) return false
@@ -245,6 +385,13 @@ export function validateDistributionChange(before, after, parseFragment) {
       // Fall through to the normal comparison for nested policies and foreign content.
       if(old.namespace === math && old.name === "math" && allows(old, "edit")
         && old.children.every(formulaPart) && next.children.every(formulaPart)) return true
+      if(native(old) && allows(old, "edit")) {
+        if(list(old) && (editItems(old, next, "list") || indentation(old, next))) return true
+        if(old.name === "tr" && tableOf(old) && editItems(old, next, "cell")) return true
+        // Imported preformatted blocks split like list items. Do not make
+        // PRE a generally insertable inline formatting element.
+        if(old.children.some(child => child.name === "pre") && editItems(old, next, "pre")) return true
+      }
       // Widget data has its own scoped binding and authorization contract.
       if(old.name === "script" && old.attrs.slot === "data" && !old.attrs.src
         && ["application/json", "application/xml"].includes(old.attrs.type)
@@ -294,7 +441,8 @@ export function validateDistributionChange(before, after, parseFragment) {
         }
         if(!count && allows(old, "edit") && (current[i].name === "#text" || prose(current[i], true)
           || old.namespace === svg && (old.name === "svg" || shapes.has(old.name)) && shapePart(current[i])
-          || old.namespace === math && (old.name === "math" || tokens.has(old.name)) && formulaPart(current[i]))) count = 1
+          || old.namespace === math && (old.name === "math" || tokens.has(old.name)) && formulaPart(current[i])
+          || native(old) && Object.hasOwn(tableParts, old.name) && tableOf(old) && tableAddition(old, current[i], tableOf(old)))) count = 1
         if(!count && allows(old, "duplicate") && !hasPolicy(current[i])) {
           const candidate = [...oldIds.values()].find(node => allAllow(node, "duplicate")
             && policyOwner(node) === policyOwner(old) && same(templateShape([node]), templateShape([current[i]])))

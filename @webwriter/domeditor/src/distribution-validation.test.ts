@@ -291,6 +291,96 @@ describe("validateDistributionChange", () => {
     expect(validate(before, after.replace("<!--keep-->", "<!--changed-->"), configs)).toBe(false)
   })
 
+  it("splits preformatted text without allowing a new preformatted block elsewhere", () => {
+    const edit = [rootConfig(["edit"])]
+    const before = '<pre id="code">Alpha</pre>'
+    const split = '<pre id="code">Al</pre><pre>pha</pre>'
+    expect(validate(before, split, edit)).toBe(true)
+    expect(validate(split, before, edit)).toBe(true)
+    expect(validate(before, split, [...edit, fixture("code", emptyDistributionConfig())])).toBe(false)
+    expect(validate(before, split.replace("pha", "Changed"), edit)).toBe(false)
+    expect(validate(before, before + "<pre>New</pre>", edit)).toBe(false)
+    expect(validate("", before, edit)).toBe(false)
+  })
+
+  it.each(["ul", "ol", "menu"])("edits items in an existing %s without granting insertion or deletion of the list", tag => {
+    const list = (items: string) => `<${tag}>${items}</${tag}>`
+    const edit = [rootConfig(["edit"])]
+    const before = list('<li id="first">Al<!--keep--><b>pha</b></li><li>Beta</li>')
+    const split = list('<li id="first">Al</li><li><!--keep--><b>pha</b></li><li>Beta</li>')
+    expect(validate(list(""), list("<li>First</li>"), edit)).toBe(true)
+    expect(validate(before, split, edit)).toBe(true)
+    expect(validate(split, before, edit)).toBe(true)
+    expect(validate(before, before.replace("<li>Beta", "<li></li><li>Beta"), edit)).toBe(true)
+    expect(validate(before, split, [rootConfig(["move", "insert"])])).toBe(false)
+    expect(validate("", list("<li>First</li>"), edit)).toBe(false)
+    expect(validate(before, "", edit)).toBe(false)
+    expect(validate(before, list('<li id="first">Al<!--keep--><b>pha</b></li>'), edit)).toBe(false)
+    expect(validate(before, split.replace(' id="first"', ""), edit)).toBe(false)
+    expect(validate(before, split.replace("<!--keep-->", ""), edit)).toBe(false)
+    expect(validate(before, split.replace("<li><!--keep-->", '<li onclick="run()"><!--keep-->'), edit)).toBe(false)
+    expect(validate(before, split.replace("<b>pha</b>", '<img src="https://example.org/pha.png">'), edit)).toBe(false)
+    const restricted = [...edit, fixture("first", emptyDistributionConfig())]
+    expect(validate(before, split, restricted)).toBe(false)
+    expect(validate(before, before.replace("<li>Beta", "<li>Be</li><li>ta"), restricted)).toBe(true)
+  })
+
+  it("changes list-item depth while keeping list boundaries, content and nested policies intact", () => {
+    const before = '<ol class="steps"><li>First</li>\n<!--keep--><li id="second"><b>Second</b></li><li>Third</li></ol>'
+    const indented = '<ol class="steps"><li>First<ol class="steps"><li id="second"><b>Second</b></li></ol></li>\n<!--keep--><li>Third</li></ol>'
+    const edit = [rootConfig(["edit"])]
+    expect(validate(before, indented, edit)).toBe(true)
+    expect(validate(indented, before, edit)).toBe(true)
+    expect(validate(before, indented.replace("<!--keep-->", ""), edit)).toBe(false)
+    expect(validate(before, indented.replace('<ol class="steps"><li id=', '<ol id="forged"><li id='), edit)).toBe(false)
+    expect(validate(indented, indented.replace('<ol class="steps"><li id=', '<ol><li id='), edit)).toBe(false)
+    expect(validate(before, indented.replace('<b>Second</b>', '<img src="https://example.org/second.png">'), edit)).toBe(false)
+    expect(validate(before, indented, [...edit, fixture("second", emptyDistributionConfig())])).toBe(false)
+    expect(validate(before, indented, [...edit, fixture("second", {...emptyDistributionConfig(), permissions: ["edit"]})])).toBe(false)
+    expect(validate(before, '<ol class="steps"><li>First</li>\n<!--keep--><li>Third</li></ol><ol><li id="second"><b>Second</b></li></ol>', edit)).toBe(false)
+    expect(validate(before, before.replace('<li id="second"><b>Second</b></li><li>Third</li>', '<li>Third</li><li id="second"><b>Second</b></li>'), edit)).toBe(false)
+  })
+
+  it.each([["tbody", "td"], ["thead", "th"]])("splits an editable %s cell in place", (group, cell) => {
+    const part = (text: string, attrs = "") => `<${cell}${attrs}>${text}</${cell}>`
+    const table = (contents: string) => `<table id="table"><${group}><tr>${contents}</tr></${group}></table>`
+    const before = table(part("Al<!--keep--><b>pha</b>", ' id="cell"') + part("Beta"))
+    const after = table(part("Al", ' id="cell"') + part("<!--keep--><b>pha</b>") + part("Beta"))
+    const edit = [fixture("table", {...emptyDistributionConfig(), permissions: ["edit"]})]
+    expect(validate(before, after, edit)).toBe(true)
+    expect(validate(before, after.replace("<!--keep-->", ""), edit)).toBe(false)
+    expect(validate(before, after.replace("<b>pha</b>", "<b>different</b>"), edit)).toBe(false)
+    expect(validate(before, after.replace(`><${cell}><!--keep-->`, `><${cell} id="forged"><!--keep-->`), edit)).toBe(false)
+    expect(validate(before, after, [...edit, fixture("cell", emptyDistributionConfig())])).toBe(false)
+  })
+
+  it("grows an editable table with blank cells and rows while preserving existing cells and policies", () => {
+    const table = (rows: string) => `<table id="table"><tbody>${rows}</tbody></table>`
+    const first = '<tr><td class="name">First</td><td>Second</td></tr>'
+    const last = '<tr id="last"><td>Third</td><td>Fourth</td></tr>'
+    const before = table(first + last)
+    const edit = [fixture("table", {...emptyDistributionConfig(), permissions: ["edit"]})]
+    const row = table(first + '<tr><td class="name"></td><td></td></tr>' + last)
+    const column = table(first.replace("<td>Second", '<td class="name"></td><td>Second') + last.replace("<td>Fourth", "<td></td><td>Fourth"))
+    expect(validate(before, row, edit)).toBe(true)
+    expect(validate(before, column, edit)).toBe(true)
+    expect(validate(before, row, [])).toBe(false)
+    expect(validate("", before, [rootConfig(["edit"])])).toBe(false)
+    expect(validate(before, row.replace('<td class="name"></td>', '<td class="other"></td>'), edit)).toBe(false)
+    expect(validate(before, row.replace('<td class="name"></td>', '<td class="name">Injected</td>'), edit)).toBe(false)
+    expect(validate(before, row.replace('<td class="name"></td>', '<td class="name"><x-widget></x-widget></td>'), edit)).toBe(false)
+    expect(validate(before, column, [...edit, fixture("last", emptyDistributionConfig())])).toBe(false)
+    expect(validate(before, row, [...edit, fixture("last", emptyDistributionConfig())])).toBe(true)
+    const merged = table('<tr><td rowspan="2">First</td><td>Second</td></tr><tr><td>Third</td></tr>')
+    const expanded = table('<tr><td rowspan="3">First</td><td>Second</td></tr><tr><td></td></tr><tr><td>Third</td></tr>')
+    expect(validate(merged, expanded, edit)).toBe(true)
+    expect(validate(merged, merged.replace('rowspan="2"', 'rowspan="3"'), edit)).toBe(false)
+    const spanningColumn = table('<tr><td colspan="2">First</td></tr><tr><td>Second</td><td>Third</td></tr>')
+    const widened = spanningColumn.replace('colspan="2"', 'colspan="3"')
+    expect(validate(spanningColumn, widened.replace("<td>Third", "<td></td><td>Third"), edit)).toBe(true)
+    expect(validate(spanningColumn, widened, edit)).toBe(false)
+  })
+
   it("moves elements without authored IDs, within and between valid containers", () => {
     const before = '<html id="root"><head></head><body><section><p>First</p><p>Second</p></section><section><p>Third</p></section></body></html>'
     const reordered = '<html id="root"><head></head><body><section><p>Second</p><p>First</p></section><section><p>Third</p></section></body></html>'
