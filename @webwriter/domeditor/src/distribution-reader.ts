@@ -122,8 +122,8 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     if(previous !== selected) view.dispatchEvent(new Event("webwriter-distribution-selection"))
   }
   const restore = () => {
-    if(baseMirror) { baseMirror.pauseDOMSync(); baseMirror.resumeDOMSync() }
-    for(const {mirror} of mirrors.values()) { mirror.pauseDOMSync(); mirror.resumeDOMSync() }
+    if(baseMirror) { baseMirror.pauseDOMSync({discardPending: true}); baseMirror.resumeDOMSync() }
+    for(const {mirror} of mirrors.values()) { mirror.pauseDOMSync({discardPending: true}); mirror.resumeDOMSync() }
     observer.takeRecords()
     position()
   }

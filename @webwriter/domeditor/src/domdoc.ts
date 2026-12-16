@@ -525,11 +525,11 @@ export class SharedDOMDoc {
     this.#observedTemplates.clear()
   }
 
-  /** Commit edits queued before disconnecting the observer. DOM mutations
-   * during the pause are temporary. Remote Y changes are rendered together
-   * on the final resume. */
-  pauseDOMSync() {
-    this.#commitPendingDOMChanges()
+  /** Commit edits queued before disconnecting the observer, unless a caller
+   * is rolling back a rejected mutation. DOM mutations during the pause are
+   * temporary; remote Y changes are rendered together on the final resume. */
+  pauseDOMSync({discardPending = false}: {discardPending?: boolean} = {}) {
+    if(!discardPending) this.#commitPendingDOMChanges()
     this.#domSyncPauseDepth++
     if(this.#domSyncPauseDepth === 1) {
       this.#wasObservingBeforePause = this.#isObserving
