@@ -1731,34 +1731,41 @@ export class SelectionFeature extends EditorFeature {
   #positionedTextUnit(scope: Element, node: Node, offset: number, kind: "word" | "paragraph") {
     const block = getContainer(node)
     if(!block || !scope.contains(block) || editingFlowRoot(block) !== scope) return
+    if(kind === "word") return this.#wordRange(block, node, offset)
     const range = document.createRange()
-    if(kind === "paragraph") {
-      const first = textPointAtOffset(block, 0, undefined, "forward")
-      const last = textPointAtOffset(block, block.textContent?.length ?? 0)
-      range.setStart(...first)
-      range.setEnd(...last)
+    range.setStart(...textPointAtOffset(block, 0, undefined, "forward"))
+    range.setEnd(...textPointAtOffset(block, block.textContent?.length ?? 0))
+    return range
+  }
+
+  /** Formatting can split a word across several text nodes. A hard break,
+   * embedded object or separate editing flow always ends the run. */
+  #wordRange(block: Element, node: Node, offset: number, nearestWord = false) {
+    const line = document.createRange(), range = document.createRange()
+    line.selectNodeContents(block)
+    for(const element of block.querySelectorAll("*")) {
+      if(!line.intersectsNode(element) || element.contains(node)) continue
+      if((isMarkElement(element) || element.localName === "wbr") && !element.matches("[is],[hidden],[inert],[contenteditable=false]")
+        && !isOutOfFlow(element) && !popupElementRole(element)) continue
+      range.selectNode(element)
+      if(range.comparePoint(node, offset) > 0) line.setStartAfter(element)
+      else { line.setEndBefore(element); break }
     }
-    else {
-      // textContent joins words on opposite sides of BRs. Segment only the
-      // current hard line, retaining DOM offsets across inline formatting.
-      const line = document.createRange()
-      line.selectNodeContents(block)
-      for(const br of block.querySelectorAll("br")) {
-        if(atomicEditingContainer(br, this.editor.schema)) continue
-        const boundary = document.createRange()
-        boundary.selectNode(br)
-        if(boundary.comparePoint(node, offset) > 0) line.setStartAfter(br)
-        else { line.setEndBefore(br); break }
-      }
-      const start = textOffsetIn(block, line.startContainer, line.startOffset)
-      const position = textOffsetIn(block, node, offset)
-      if(start === null || position === null) return
-      const segments = new Intl.Segmenter(undefined, {granularity: "word"}).segment(line.toString())
-      const unit = segments.containing(position - start) ?? segments.containing(position - start - 1)
-      if(!unit) return
-      range.setStart(...textPointAtOffset(block, start + unit.index, undefined, "forward"))
-      range.setEnd(...textPointAtOffset(block, start + unit.index + unit.segment.length))
+    const start = textOffsetIn(block, line.startContainer, line.startOffset)
+    const position = textOffsetIn(block, node, offset)
+    if(start === null || position === null) return
+    const segments = new Intl.Segmenter(undefined, {granularity: "word"}).segment(line.toString())
+    const index = position - start
+    let unit = segments.containing(index) ?? segments.containing(index - 1)
+    // Slot padding and popups can hit whitespace. Prefer the next word in
+    // that run, or its last word when the click was beyond the text.
+    if(nearestWord && !unit?.isWordLike) {
+      const words = Array.from(segments).filter(segment => segment.isWordLike)
+      unit = words.find(segment => segment.index >= index) ?? words.at(-1)
     }
+    if(!unit) return
+    range.setStart(...textPointAtOffset(block, start + unit.index, undefined, "forward"))
+    range.setEnd(...textPointAtOffset(block, start + unit.index + unit.segment.length))
     return range
   }
 
@@ -2030,14 +2037,11 @@ export class SelectionFeature extends EditorFeature {
     if(!selection?.focusNode || !content || !content.isConnected || !selection.isCollapsed && granularity === "word") return
     if(granularity === "word") {
       const text = selection.focusNode
-      if(!(text instanceof Text)) return
-      const offset = selection.focusOffset
-      const words = Array.from(new Intl.Segmenter(undefined, {granularity: "word"}).segment(text.data))
-        .filter(segment => segment.isWordLike)
-      const word = words.find(segment => segment.index <= offset && offset < segment.index + segment.segment.length)
-        ?? words.find(segment => segment.index >= offset) ?? words.at(-1)
-      if(!word) return
-      $.selectRange(text, word.index, text, word.index + word.segment.length)
+      if(!(text instanceof Text) || !content.contains(text) || atomicEditingContainer(text, this.editor.schema)) return
+      const block = getContainer(text)
+      const range = this.#wordRange(content.contains(block) ? block : content, text, selection.focusOffset, true)
+      if(!range) return
+      $.selectRange(range.startContainer, range.startOffset, range.endContainer, range.endOffset)
     }
     else {
       const block = getContainer(selection.focusNode)
@@ -4168,7 +4172,10 @@ export class SelectionFeature extends EditorFeature {
         const owner = $.selectedElement ?? $.anchor
         const flow = editingFlowRoot(owner)
         const isolated = this.#isolatingSelectionRoot($.anchor)
-        const slot = editableSlotAt(this.editor.schema, owner, owner === $.anchor ? $.anchorOffset : undefined)
+        // At a shared gap, resolve the slot on the selected side. A caret
+        // still belongs to the preceding slot when both sides are editable.
+        const bias = !$.isEmpty && !$.isBackwards ? "after" : "before"
+        const slot = editableSlotAt(this.editor.schema, owner, owner === $.anchor ? $.anchorOffset : undefined, bias)
         if(slot && (!isolated || isolated.contains(slot.host))) {
           const {range} = editableSlotRun(slot)
           $.selectRange(range.startContainer, range.startOffset, range.endContainer, range.endOffset)
