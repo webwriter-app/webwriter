@@ -954,12 +954,15 @@ export class DomEditorToolbox extends EditingControls {
   private get editTypeLabel() {
     const widget = this.rootWidget
     if(widget) return this.elementAttributes?.localName === widget.localName ? this.elementAttributes.name : getElementPresentation(widget.localName).name
-    if(this.documentSelected) return "Document"
-    if(this.sectionSelected && this.sectionType) return getSectionOption(this.sectionType).label
+    if(this.documentSelected) return t("Document")
+    if(this.sectionSelected && this.sectionType) return t(getSectionOption(this.sectionType).label)
     if(!this.elementSelected) return null
-    if(this.selectedElementTypes.length) return this.selectedElementTypes.reduce((inner, group) =>
-      (group.element.path?.length ?? -1) > (inner.element.path?.length ?? -1) ? group : inner).element.name
-    return this.elementAttributes?.name ?? this.selectionPath.at(-1)?.name ?? null
+    const element = this.selectedElementTypes.length ? this.selectedElementTypes.reduce((inner, group) =>
+      (group.element.path?.length ?? -1) > (inner.element.path?.length ?? -1) ? group : inner).element : this.elementAttributes
+    if(element) return element.localName.includes("-") ? element.name : t(element.name)
+    const item = this.selectionPath.at(-1)
+    if(!item) return null
+    return item.literalName ? item.name : t(item.name)
   }
 
   protected get currentMenuGroups(): RibbonMenuGroup[] {
@@ -1226,7 +1229,7 @@ export class DomEditorToolbox extends EditingControls {
     ` : nothing
     const popupPart = attributes && (attributes.name === "Popup" && (attributes.localName === "button" || "popover" in attributes.attributes)
       || attributes.name === "Popup Content") && attributes.path
-    if(popupPart) return html`<ribbon-drawer label=${attributes.name} icon="Popup" layout="popup"
+    if(popupPart) return html`<ribbon-drawer label=${attributes.name} .displayLabel=${t(attributes.name)} icon="Popup" layout="popup"
       .elementCount=${group?.count ?? 1} show-pane-icon selectable-heading data-specialized=${attributes.localName}
       @drawer-heading-hover=${(event: CustomEvent) => this.previewHeading(event, {path: popupPart})}
       @drawer-heading-select=${() => this.dispatchEvent(new CustomEvent("toolbox-element-select", {
@@ -1327,7 +1330,7 @@ export class DomEditorToolbox extends EditingControls {
     const hasOptions = advanced.length > 0 || mediaStyles.length > 0 || commands !== nothing
     const icon = heading ? "Heading" : list ? "List" : attributes?.icon ?? label
     const iconUrl = heading || list ? "" : attributes?.iconUrl ?? ""
-    return html`<ribbon-drawer label=${label} icon=${icon} .iconUrl=${iconUrl} layout="element-style"
+    return html`<ribbon-drawer label=${label} .displayLabel=${widget ? label : t(label)} icon=${icon} .iconUrl=${iconUrl} layout="element-style"
       .elementCount=${group?.count ?? 1} show-pane-icon selectable-heading ?expandable=${hasOptions} .advancedCount=${count} data-specialized=${localName}
       @drawer-heading-hover=${(event: CustomEvent) => this.previewHeading(event, rootWidget ? {path: rootWidget.path} : {selectionTypes: headingScopes})}
       @drawer-heading-select=${() => rootWidget
@@ -2069,7 +2072,7 @@ export class DomEditorToolbox extends EditingControls {
               const tabId = `toolbox-tab-${tool.label.toLowerCase()}`
               const contextualLabel = tool.label === "Edit" ? this.editTypeLabel : null
               const toolLabel = t(tool.label === "AI" ? "Ask AI" : tool.label)
-              const label = contextualLabel ? this.documentSelected && !this.rootWidget ? t(contextualLabel) : contextualLabel : toolLabel
+              const label = contextualLabel ?? toolLabel
               const accessibleLabel = contextualLabel ? t("Edit {element}", {element: label}) : toolLabel
               const commentCount = tool.label === "Review" ? this.commentState.count : 0
               const accessibilityCount = tool.label === "Review" && this.proofreadingState.enabled

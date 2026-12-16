@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { DistributionConfig, DistributionItem } from "../distribution.js"
 import { InsertionMenu, ribbonInsertionDragType, nodeDragType } from "./insertion-menu"
 import { DistributionControls, type DistributionSelectionState } from "./distribution-controls"
+import {setLanguage} from "../site-language"
 
 const inheritedConfig: DistributionConfig = {
   version: 1,
@@ -68,9 +69,60 @@ const chooseFromPicker = async (control: DistributionControls, label: string) =>
 
 afterEach(() => {
   document.body.replaceChildren()
+  setLanguage("en-US", false)
 })
 
 describe("distribution controls", () => {
+  it("updates German permission sentences, grouping options and tooltips when the language changes", async () => {
+    const control = await mount(makeState())
+    control.elementName = "paragraph"
+    const root = control.shadowRoot!
+    const summary = () => root.querySelector("#access-summary")!.textContent
+    setLanguage("de-DE", false)
+    await control.updateComplete
+    expect(summary()).toBe("Jeder Leser kann diesen Absatz ansehen.")
+    expect([...root.querySelectorAll(".permission")].map(button => button.getAttribute("aria-label")))
+      .toEqual(["Ansehen", "Bearbeiten", "Verschieben", "Löschen", "Hinzufügen"])
+    expect(root.querySelector('[data-permission="edit"]')!.getAttribute("aria-description")).toContain("Gestaltung")
+    expect(root.querySelector(".grouping")!.getAttribute("title")).toContain("Gruppierung")
+    expect([...root.querySelectorAll(".option-name")].map(option => option.textContent))
+      .toEqual(["einzeln", "Paar", "3er-Gruppe", "4er-Gruppe", "5er-Gruppe", "Alle"])
+    control.elementName = "table cell"
+    control.state = makeState({effective: inheritedConfig})
+    await control.updateComplete
+    expect(summary()).toBe("Jede 3er-Gruppe kann diese Tabellenzelle ansehen, bearbeiten und ergänzen.")
+    control.elementName = "image"
+    control.state = makeState({hiddenByAncestor: true})
+    await control.updateComplete
+    expect(summary()).toBe("Nur Autoren können dieses Bild ansehen.")
+    expect(root.querySelector('[data-permission="view"]')!.getAttribute("title")).toContain("übergeordnete Element")
+    control.general = true
+    control.state = makeState({local: {...inheritedConfig, scope: "all", permissions: ["edit"]}})
+    await control.updateComplete
+    expect(summary()).toBe("Alle können dieses Dokument ansehen und bearbeiten.")
+    setLanguage("en-US", false)
+    await control.updateComplete
+    expect(summary()).toBe("Everyone can view and edit this document.")
+  })
+
+  it.each(["de-AT", "de-CH"])("localizes selections and standard additions in %s without renaming custom content", async locale => {
+    setLanguage(locale, false)
+    const items = [choices[1], {...choices[2], label: "Paragraph"}]
+    const state = makeState({local: {...inheritedConfig, items, add: items.map(item => item.id)}})
+    const control = await mount(state)
+    control.elementName = "paragraph"
+    control.additionalStates = [{...state, identity: "second"}]
+    await control.updateComplete
+    const root = control.shadowRoot!
+    expect(root.querySelector("#access-summary")!.textContent).toBe("Jede 3er-Gruppe kann jeden ausgewählten Absatz ansehen, bearbeiten und ergänzen.")
+    expect([...root.querySelectorAll(".allowed-name")].map(label => label.textContent)).toEqual(["Absatz", "Paragraph"])
+    expect(root.querySelector(".remove")!.getAttribute("aria-label")).toBe("Absatz entfernen")
+    control.additionalStates = []
+    control.elementName = "GeoGebra Quiz"
+    await control.updateComplete
+    expect(root.querySelector("#access-summary")!.textContent).toContain("das Element „GeoGebra Quiz“")
+  })
+
   it("disables Add and rejects palette drops for elements without a content model in both layouts", async () => {
     const leaf = makeState({effective: inheritedConfig, canHaveContent: false})
     const control = await mount(leaf)
@@ -296,7 +348,7 @@ describe("distribution controls", () => {
     expect(summary.textContent).toBe("Each group of 12 can view, edit, and add to this table cell.")
     control.additionalStates = [makeState({identity: "second", local: {...inheritedConfig, groupSize: 12, permissions: ["edit"]}})]
     await control.updateComplete
-    expect(summary.textContent).toBe("Access varies by table cell.")
+    expect(summary.textContent).toBe("Access varies for each selected table cell.")
     control.additionalStates = []
     control.state = makeState({hiddenByAncestor: true, local: inheritedConfig})
     await control.updateComplete

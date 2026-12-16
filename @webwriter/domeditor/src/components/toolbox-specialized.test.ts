@@ -11,6 +11,7 @@ import type {RibbonButton} from "./ribbon-button"
 import type {WidgetOptionsState} from "../widget-options"
 import {markNames} from "../marks"
 import {getElementPresentation} from "../element-names"
+import {setLanguage} from "../site-language"
 
 afterEach(() => document.body.replaceChildren())
 
@@ -42,6 +43,31 @@ async function mountElement(localName: string, attributes: Record<string, string
 }
 
 describe("specialized element toolbox", () => {
+  it("uses the German element name in the drawer and permission box while keeping widget names literal", async () => {
+    const toolbox = await mountElement("p")
+    toolbox.elementSelected = true
+    toolbox.distribution = {identity: "p", local: null, effective: null}
+    toolbox.elementAttributes = {...selectedElement("p"), name: "Paragraph"}
+    try {
+      setLanguage("de-DE", false)
+      await toolbox.updateComplete
+      const drawer = toolbox.shadowRoot!.querySelector<RibbonDrawer>('[data-specialized="p"]')!
+      await drawer.updateComplete
+      expect(drawer.displayLabel).toBe("Absatz")
+      expect(toolbox.shadowRoot!.querySelector('[data-tool="Edit"]')!.getAttribute("aria-label")).toBe("Absatz bearbeiten")
+      const bar = drawer.querySelector("distribution-controls")!
+      expect(bar.shadowRoot!.querySelector("#access-summary")!.textContent).toBe("Jeder Leser kann diesen Absatz ansehen.")
+      toolbox.elementAttributes = {...selectedElement("sample-widget"), name: "Paragraph"}
+      toolbox.elementStyle = styleState("sample-widget")
+      await toolbox.updateComplete
+      const widget = toolbox.shadowRoot!.querySelector<RibbonDrawer>('[data-specialized="sample-widget"]')!
+      expect(widget.displayLabel).toBe("Paragraph")
+      expect(widget.querySelector("distribution-controls")!.shadowRoot!.querySelector("#access-summary")!.textContent)
+        .toBe("Jeder Leser kann das Element „Paragraph“ ansehen.")
+    }
+    finally { setLanguage("en-US", false) }
+  })
+
   it("opens conversion choices from the element type and chevron in the drawer heading", async () => {
     const toolbox = await mountElement("course-quiz")
     toolbox.elementAttributes = {...toolbox.elementAttributes!, targetId: "element-1", name: "Course quiz"}

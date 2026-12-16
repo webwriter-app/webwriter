@@ -70,6 +70,16 @@ function groupingName(size: number) {
   return t("Group of {size}", {size})
 }
 
+// Translate the complete noun phrase so the article agrees with the element.
+// Package labels and other literal names use the generic template.
+function permissionTarget(name: string, multiple: boolean) {
+  const numbered = /^(slide|column|card) (\d+)$/.exec(name)
+  const noun = numbered ? numbered[1] + (multiple ? "" : " {number}") : name
+  const source = multiple ? `each selected ${noun}` : `this ${noun}`
+  const phrase = t(source, numbered ? {number: numbered[2]} : {})
+  return phrase !== source ? phrase : t(multiple ? "each selected {name}" : "this {name}", {name})
+}
+
 export class DistributionControls extends LitElement {
   private readonly locale = new SiteLanguageController(this)
   static properties = {
@@ -637,7 +647,7 @@ export class DistributionControls extends LitElement {
       const item = items.find(entry => entry.id === id) ?? this.items.find(entry => entry.id === id)
       const label = id === "element:*" ? t("All standard elements")
         : !item ? t(labels[id.split(":")[0]] ?? "Allowed item")
-        : item.label
+        : standardInsertion(id) ? t(item.label) : item.label
       const mixed = configs.some(config => !config.add.includes(id))
       const displayLabel = mixed ? `${label} (${t("Mixed")})` : label
       return {id, label: displayLabel, removeLabel: t("Remove {name}", {name: displayLabel})}
@@ -787,11 +797,11 @@ export class DistributionControls extends LitElement {
   private get accessSummary() {
     if(!this.state) return t("Access settings unavailable.")
     const name = this.general ? "document" : this.elementName
-    const target = t(this.additionalStates.length ? "each selected {name}" : "this {name}", {name: name || "element"})
+    const target = permissionTarget(name || "element", this.additionalStates.length > 0)
     if(this.permissionState("view") === "false") return t("Only authors can view {target}.", {target})
     const size = this.groupingSize
     if(size < 0 || this.additionalStates.length && permissionButtons.some(key => this.permissionState(key) === "mixed")) {
-      return name ? t("Access varies by {name}.", {name}) : t("Access varies across selected elements.")
+      return name ? t("Access varies for {target}.", {target}) : t("Access varies across selected elements.")
     }
 
     const actions = permissionButtons.filter(key => this.permissionState(key) === "true")
