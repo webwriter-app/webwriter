@@ -21,7 +21,7 @@ type HistoryHost = {
   captureTransaction(transaction: Y.Transaction): boolean
   sync(origin?: unknown): void
   commitPendingChanges(): void
-  transact(change: () => void, origin: unknown): void
+  transact(change: (transaction: Y.Transaction) => void, origin: unknown): void
   selection(): RelativeSelection | null
   restoreSelection(selection: RelativeSelection): boolean
   isObserving(): boolean
@@ -276,7 +276,14 @@ export class SharedDOMHistory {
       captureTimeout: 0,
     })
     try {
-      this.host.transact(() => Y.applyUpdate(this.doc, update, origin), origin)
+      this.host.transact(transaction => {
+        // applyUpdate marks its enclosing transaction as remote. Accepting our
+        // own private branch also writes a local author stamp, which Yjs would
+        // otherwise mistake for a client ID collision.
+        const {local} = transaction
+        try { Y.applyUpdate(this.doc, update, origin) }
+        finally { transaction.local = local }
+      }, origin)
       undoManager.stopCapturing()
       this.#capturedChanges.set(changeId, undoManager)
     }

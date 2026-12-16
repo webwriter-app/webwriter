@@ -525,10 +525,11 @@ export class SharedDOMDoc {
     this.#observedTemplates.clear()
   }
 
-  /** Keeps the shared Y tree live while temporarily preventing it from
-   * rendering into the authored DOM. DOM mutations are ignored until the
-   * matching resume, and remote Y changes are rendered together on resume. */
+  /** Commit edits queued before disconnecting the observer. DOM mutations
+   * during the pause are temporary. Remote Y changes are rendered together
+   * on the final resume. */
   pauseDOMSync() {
+    this.#commitPendingDOMChanges()
     this.#domSyncPauseDepth++
     if(this.#domSyncPauseDepth === 1) {
       this.#wasObservingBeforePause = this.#isObserving
@@ -654,9 +655,9 @@ export class SharedDOMDoc {
     return typeof user?.name === "string" && user.name.trim() ? [[recent[0], user]] : []
   }
 
-  #transactDOMChange(change: () => void, origin: unknown) {
+  #transactDOMChange(change: (transaction: Y.Transaction) => void, origin: unknown) {
     this.doc.transact(transaction => {
-      change()
+      change(transaction)
       if(!this.#documentAuthors || origin === this.#initialOrigin || origin === this.#remoteReactionOrigin) return
       const scopes = this.#documentScopes()
       for(const type of transaction.changed.keys()) {
