@@ -5177,6 +5177,23 @@ export class ManipulationFeature extends EditorFeature {
     return true
   }
 
+  /** Gecko can consume a preceding BR when replacing text across two
+   * inline marks. Keep the break and type into the first selected run. */
+  private replaceAfterLineBreak(text: string) {
+    const {startContainer, startOffset, endContainer} = $.range
+    if(startOffset || !(startContainer instanceof Text) || !(endContainer instanceof Text)
+      || startContainer === endContainer) return false
+    let first: Node = startContainer
+    while(!first.previousSibling && first.parentElement && isMarkElement(first.parentElement)) first = first.parentElement
+    if(!(first.previousSibling instanceof HTMLBRElement) || getContainer(startContainer) !== getContainer(endContainer)) return false
+    this.withNormalization(() => {
+      this.deleteSelectedContent(true)
+      if(startContainer.isConnected) $.move(startContainer, 0)
+      this.insertAtSelection(document.createTextNode(text))
+    })
+    return true
+  }
+
   private replaceStructuredSelectionWithText(text: string) {
     const range = $.range
     const start = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement
@@ -5443,6 +5460,12 @@ export class ManipulationFeature extends EditorFeature {
         && ev.data !== null && this.replacesStructureWithText()) {
         ev.preventDefault()
         this.replaceStructuredSelectionWithText(ev.data)
+        return
+      }
+      if(ev.cancelable && !ev.isComposing && ev.data && !$.isEmpty
+        && (ev.inputType === "insertText" || ev.inputType === "insertReplacementText")
+        && this.replaceAfterLineBreak(ev.data)) {
+        ev.preventDefault()
         return
       }
 

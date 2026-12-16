@@ -893,6 +893,27 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
     expect(Array.from(document.body.childNodes).every(node => node instanceof Element)).toBe(true)
   })
 
+  it.each(["insertText", "insertReplacementText"])("keeps a soft break when %s replaces a word across marks", inputType => {
+    document.body.innerHTML = '<p>Vor<br><b>S</b><!--keep--><i>traße</i><img alt="Map">Danach</p>'
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+    const p = document.querySelector("p")!, br = p.querySelector("br"), img = p.querySelector("img")
+    $.selectRange(p.querySelector("i")!.firstChild!, 5, p.querySelector("b")!.firstChild!, 0)
+    editor.doc.updateLocalSelection()
+    const event = new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType, data: "Weg"})
+    document.body.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(p.querySelector("br") === br && p.querySelector("img") === img).toBe(true)
+    expect(p.textContent).toBe("VorWegDanach")
+    expect(p.querySelector("b")?.textContent).toBe("Weg")
+    expect($.isEmpty && $.anchor === p.querySelector("b")!.firstChild && $.anchorOffset === 3).toBe(true)
+    editor.doc.syncFromDOM()
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    expect(document.getSelection()?.toString()).toBe("Straße")
+  })
+
   it.each([false, true])("joins partial paragraph selections in a single undo step (backward: %s)", backwards => {
     document.body.innerHTML = '<p id="first">Charm</p><p>Delta</p><p>Keep</p>'
     const [first, second, other] = document.querySelectorAll("p")
