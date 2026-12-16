@@ -7531,13 +7531,14 @@ await check("middle clicks cycle from table contents through authored ancestors"
 })
 
 await check("table insertion controls follow rotated edges and preview lines", async () => {
-  const parent = document.createElement("div")
-  parent.style.cssText = "width:480px;margin:180px auto"
-  parent.innerHTML = '<table style="width:320px;border-spacing:8px;border:2px solid black"><caption>Rotated table</caption><tbody><tr><th colspan="2">Merged heading</th></tr><tr><td>Left cell</td><td>Right cell</td></tr></tbody></table>'
+  // Schema repair unwraps generic divs, including the scroll container.
+  const parent = document.createElement("blockquote")
+  parent.style.cssText = "width:580px;max-width:none;margin:220px auto;padding:0;border:0"
+  parent.innerHTML = '<table style="width:320px;margin:auto;border-spacing:8px;border:2px solid black"><caption>Rotated table</caption><tbody><tr><th colspan="2">Merged heading</th></tr><tr><td>Left cell</td><td>Right cell</td></tr></tbody></table>'
   const table = parent.querySelector("table")!
   table.querySelectorAll<HTMLElement>("td, th").forEach(cell => cell.style.cssText = "height:48px;padding:12px;border:1px solid black;background:#f1f5f9")
-  const scroller = document.createElement("div")
-  scroller.style.cssText = "width:440px;height:360px;overflow:auto;overflow-anchor:none"
+  const scroller = document.createElement("blockquote")
+  scroller.style.cssText = "width:520px;height:500px;overflow:auto;overflow-anchor:none;margin:0;padding:0;border:0"
   scroller.append(parent)
   fixture.append(scroller)
   const near = (actual: number, expected: number, label: string) => assert(Math.abs(actual - expected) < 1.5, `${label}: ${actual} != ${expected}`)
@@ -7560,7 +7561,7 @@ await check("table insertion controls follow rotated edges and preview lines", a
       parent.style.transform = `scale(${scale})`
       $.selectElement(table)
       editor.features.selection.processSelection()
-      table.scrollIntoView({block: "center"})
+      table.scrollIntoView({block: "center", inline: "center", behavior: "instant"})
       table.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, composed: true}))
       await layoutFrame()
       const live = table.getBoundingClientRect()
@@ -7592,7 +7593,11 @@ await check("table insertion controls follow rotated edges and preview lines", a
         await layoutFrame()
         const after = table.getBoundingClientRect()
         const dx = after.left - beforeTable.left, dy = after.top - beforeTable.top
-        assert(dy !== 0 && (!horizontal || dx !== 0), "fixture must scroll the table")
+        assert(dy !== 0 && (!horizontal || dx !== 0), `fixture must scroll the table: ${JSON.stringify({
+          horizontal, angle, rtl, dx, dy, connected: scroller.isConnected, viewport: [innerWidth, innerHeight],
+          client: [scroller.clientWidth, scroller.clientHeight], extent: [scroller.scrollWidth, scroller.scrollHeight],
+          windowY: window.scrollY, documentHeight: document.documentElement.scrollHeight,
+        })}`)
         buttons.forEach((button, index) => {
           const rect = button.getBoundingClientRect()
           assert(button.style.cssText === offsets[index], "scroll rewrote table-relative button geometry")
@@ -7606,7 +7611,9 @@ await check("table insertion controls follow rotated edges and preview lines", a
       assert(!editor.toHTML(true).includes("table-gaps"), "insertion UI leaked into serialization")
     }
     const before = table.rows.length
-    editor.appendix.querySelector<HTMLButtonElement>('.◆table-gaps button[aria-label="Insert row 2"]')!.click()
+    const insertRow = editor.appendix.querySelectorAll<HTMLButtonElement>('.◆table-gaps button[data-axis="row"]')[1]
+    assert(insertRow?.getAttribute("aria-label") && !insertRow.inert, "rotated row control is unavailable")
+    insertRow.click()
     assert(table.rows.length === before + 1, "rotated row control did not insert a row")
   }
   finally {
@@ -7630,7 +7637,8 @@ await check("table insertion controls follow rotated edges and preview lines", a
     canvasEditor.features.selection.selectElement(table)
     table.dispatchEvent(new view.PointerEvent("pointermove", {bubbles:true, composed:true}))
     await layoutFrame()
-    const button = canvasEditor.appendix.querySelector<HTMLButtonElement>('.◆table-gaps button[aria-label="Insert column 1"]')!
+    const button = canvasEditor.appendix.querySelector<HTMLButtonElement>('.◆table-gaps button[data-axis="column"]')!
+    assert(button?.getAttribute("aria-label"), "missing Canvas column control label")
     const assertGap = (label: string) => {
       const gap = button.getBoundingClientRect(), cellRect = cell.getBoundingClientRect()
       near(gap.left + gap.width / 2, cellRect.left, `${label} x`)
