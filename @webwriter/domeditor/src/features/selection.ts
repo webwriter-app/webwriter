@@ -1355,7 +1355,7 @@ export class SelectionFeature extends EditorFeature {
 
   readonly #handleWindowBlur = () => {
     this.#middlePress = null
-    this.#touchGap = null
+    this.cancelTouchDrag()
     this.#endDrag()
   }
 
@@ -1529,7 +1529,7 @@ export class SelectionFeature extends EditorFeature {
     if(tap) {
       if(tap.pointerId !== event.pointerId) return
       this.#touchTap = null
-      if(event.type !== "pointerup" || event.defaultPrevented || !tap.target.isConnected || this.editor.isEditingLocked
+      if(event.type !== "pointerup" || event.defaultPrevented || tap.target.getRootNode({composed: true}) !== document || this.editor.isEditingLocked
         || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8) return
       if(tap.box) {
         const canvas = this.editor.features.canvas
@@ -1770,6 +1770,10 @@ export class SelectionFeature extends EditorFeature {
   cancelTouchDrag() {
     this.#touchTap = null
     this.#touchGap = null
+    // A pinch may reach this document as touchstart alone. Its compatibility
+    // click must not capture the widget whose control received the first tap.
+    const capture = this.#captureClick
+    if(capture && !capture.released && capture.event.pointerType === "touch") capture.cancelled = true
     if(this.#drag?.pointerType === "touch" || this.#boxDrag?.pointerType === "touch") this.#endDrag()
   }
 
@@ -2246,7 +2250,7 @@ export class SelectionFeature extends EditorFeature {
       })
     },
     contextmenu: event => {
-      this.#touchGap = null
+      this.cancelTouchDrag()
       if(this.#touchTap || this.#drag || this.#boxDrag) this.#endDrag()
       if(isAppendixInteraction(event) && !isTextFieldInteraction(event)) event.preventDefault()
     },
@@ -2257,7 +2261,6 @@ export class SelectionFeature extends EditorFeature {
     pointerdown: event => {
       this.#touchGap = null
       if(event.pointerType === "touch" && event.isPrimary === false) {
-        if(this.#captureClick) this.#captureClick.cancelled = true
         this.cancelTouchDrag(); return
       }
       this.#middlePress = null
@@ -2351,6 +2354,11 @@ export class SelectionFeature extends EditorFeature {
       this.#finishDrag(event)
     },
     lostpointercapture: event => {
+      // Implicit capture is also released after a successful touch pointerup,
+      // before the control's click. Only an early loss cancels that click.
+      const capture = this.#captureClick
+      if(capture && !capture.released && capture.pointerId === event.pointerId
+        && capture.event.pointerType === "touch") capture.cancelled = true
       this.#finishDrag(event)
     },
     dragstart: () => { if(this.#captureClick) this.#captureClick.cancelled = true },
@@ -2476,7 +2484,7 @@ export class SelectionFeature extends EditorFeature {
     keydown: event => {
       this.#touchGap = null
       if(this.#captureClick && (event.key === "Tab" || this.#captureClick.released && !this.editor.features.manipulation.hasNodeDrag)) this.#captureClick = null
-      if(event.key === "Escape" && this.#touchTap) this.#endDrag()
+      if(event.key === "Escape") this.cancelTouchDrag()
       if(!isAppendixInteraction(event) && !isWidgetShadowInteraction(event, this.editor.schema)
         && ["toggle", "content"].includes(popupElementRole($.selectedElement ?? document.body) ?? "")
         && (event.key === "Enter" || event.key.length === 1 && !modifierKeyDown(event))) event.preventDefault()
@@ -2509,8 +2517,7 @@ export class SelectionFeature extends EditorFeature {
     scroll: event => {
       this.#handleWidgetScroll(event)
       if(!isWidgetShadowInteraction(event, this.editor.schema) && !isAppendixInteraction(event)) {
-        this.#touchTap = null
-        this.#touchGap = null
+        this.cancelTouchDrag()
         this.#refreshGapCaretPosition()
         if(this.#boxDrag && event.target instanceof Node && event.target.contains(this.#boxDrag.root)) this.refreshBoxSelection()
       }
