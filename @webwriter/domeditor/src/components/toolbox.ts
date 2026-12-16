@@ -313,12 +313,8 @@ export class DomEditorToolbox extends EditingControls {
     }
     .ai-toolbox-content .ai-chat-brand-button {display: none}
     .ai-toolbox-content .ai-chat-header {
-      position: static; flex: 0 0 auto; height: auto; padding: .5rem;
-      background: #f2f2f2;
+      position: static; flex: 0 0 auto; padding: 0;
     }
-    .ai-toolbox-content .ai-chat-header-button-label {display: none}
-    .ai-toolbox-content .ai-chat-header-button {width: 2rem; padding: 0}
-    .ai-toolbox-content .ai-chat-switcher {padding-right: 1.75rem; background-position: right .5rem center}
     .ai-toolbox-content .ai-chat-messages {
       position: static; flex: 1 1 0; min-height: 0; padding: .65rem; background: #f2f2f2;
     }
@@ -344,10 +340,12 @@ export class DomEditorToolbox extends EditingControls {
       :host([active-tool="AI"]) .toolbox-pane-content,
       :host([active-tool="AI"]) .ai-toolbox-content,
       :host([active-tool="AI"]) .ai-chat-panel[data-open] {overflow: visible}
-      :host([active-tool="AI"]) .ai-chat-header {position: absolute; z-index: 3; top: -30px; left: auto; right: 28px; height: 30px; gap: .15rem; padding: 0; border: 0; background: transparent}
-      :host([active-tool="AI"]) .ai-chat-header-button {width: 24px; height: 24px}
-      :host([active-tool="AI"]) .ai-chat-switcher {flex: 0 0 24px; width: 24px; height: 24px; padding: 0; color: transparent; background-position: center; background-size: .9rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3 2.5h10v8H7l-4 3v-11Z' stroke='%23526b86' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E")}
-      :host([active-tool="AI"]) .ai-chat-switcher option {color: #2f3742}
+      /* Keep the chat header above the tabs while the pane is transitioning. */
+      :host([active-tool="AI"]) .toolbox-pane {z-index: 3}
+      :host([active-tool="AI"]) .ai-chat-header {
+        position: absolute; z-index: 3; top: -30px; left: 5.75rem; right: 28px; height: 30px;
+      }
+      :host([active-tool="AI"]) .toolbox-tab-button[data-tool="AI"] .toolbox-tab-label {max-width: 3.6rem; text-overflow: ellipsis}
       :host([active-tool="AI"]) .ai-chat-panel[data-open] .ai-chat-composer {height: 5.5rem}
     }
 

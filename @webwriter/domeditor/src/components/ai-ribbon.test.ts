@@ -146,29 +146,99 @@ describe("AI prompt ribbon", () => {
     expect(messages()).toContain("Unsaved document conversation")
   })
 
-  it("resets the selected chat in place and deletes only the selected chat", async () => {
+  it("resets only the current document chat and clears its draft, attachments and memory", async () => {
     const ribbon = await mountRibbon()
+    const host = ribbon as any
     const toolbox = ribbon.aiToolboxTarget!
-    const control = (label: string) => toolbox.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+    const reset = () => toolbox.querySelector<HTMLButtonElement>('[aria-label="Reset chat"]')!
     ribbon.aiChatOpen = true
-    ribbon.appendAIResponse("First conversation")
+    ribbon.switchAIDocument("first")
+    ribbon.appendAIResponse("First document conversation")
+    ribbon.switchAIDocument("second")
+    ribbon.appendAIResponse("Second document conversation")
+    host.aiPrompt = "An unsent draft"
+    host.aiAttachments = [{id: "notes", name: "notes.txt", mimeType: "text/plain", size: 5, kind: "text", data: "Notes"}]
+    host.aiError = "Old error"
+    host.updateAIChat(host.activeAIChatId, {memory: {summary: "Old context"}})
     await ribbon.updateComplete
-    control("New chat").click()
-    ribbon.appendAIResponse("Second conversation")
+    const oldChatId = host.activeAIChatId
+    expect(reset().disabled).toBe(false)
+    expect(toolbox.querySelector(".ai-chat-header select")).toBeNull()
+    expect(toolbox.querySelector('[aria-label="Delete chat"], [aria-label="New chat"]')).toBeNull()
+    expect(reset().querySelector(".icon-tabler-trash")).not.toBeNull()
+    reset().click()
     await ribbon.updateComplete
-    control("Reset chat").click()
+    ribbon.appendAIResponse("Late reply", oldChatId)
+    expect(host.activeAIChatId).not.toBe(oldChatId)
+    expect(host.activeAIChat.messages).toEqual([])
+    expect(host.activeAIChat.memory).toBeUndefined()
+    expect(host.aiPrompt).toBe("")
+    expect(host.aiAttachments).toEqual([])
+    expect(host.aiError).toBe("")
+    expect(reset().disabled).toBe(true)
+    ribbon.switchAIDocument("first")
     await ribbon.updateComplete
-    expect(toolbox.querySelectorAll(".ai-chat-switcher option")).toHaveLength(2)
-    expect(toolbox.textContent).not.toContain("Second conversation")
-    ribbon.appendAIResponse("Reset conversation")
+    expect(toolbox.textContent).toContain("First document conversation")
+    ribbon.switchAIDocument("second")
     await ribbon.updateComplete
-    control("Delete chat").click()
-    await ribbon.updateComplete
-    expect(toolbox.querySelectorAll(".ai-chat-switcher option")).toHaveLength(1)
-    expect(toolbox.textContent).toContain("First conversation")
+    expect(toolbox.querySelector(".ai-chat-empty")).not.toBeNull()
   })
 
-  it.each(["accept", "reject"] as const)("runs the next todo against the accepted edit and handles %s", async decision => {
+  it("searches the current chat without changing its conversation", async () => {
+    const ribbon = await mountRibbon()
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    ribbon.switchAIDocument("lesson")
+    const chatId = host.activeAIChatId
+    host.appendAIMessage("user", "Make a quiz", chatId, [
+      {id: "notes", name: "plant-notes.txt", mimeType: "text/plain", size: 5, kind: "text", data: "Notes"},
+    ])
+    ribbon.appendAIResponse("A quiz about plants.")
+    host.appendAIMessage("event", "", chatId, [], undefined, [{title: "Add photosynthesis examples", state: "done"}])
+    await ribbon.updateComplete
+
+    const toolbox = ribbon.aiToolboxTarget!
+    const search = toolbox.querySelector<HTMLInputElement>('.ai-chat-header input[type="search"]')!
+    const content = () => [...toolbox.querySelectorAll(".ai-chat-message-content")].map(message => message.textContent)
+    const query = async (value: string) => {
+      search.value = value
+      search.dispatchEvent(new Event("input", {bubbles: true, composed: true}))
+      await ribbon.updateComplete
+    }
+
+    await query("  PLANT-NOTES  ")
+    expect(content()).toEqual(["Make a quiz"])
+    await query("photosynthesis")
+    expect(toolbox.querySelector(".ai-plan-todos")?.textContent).toContain("Add photosynthesis examples")
+    expect(content()).toEqual([])
+    await query("quiz about")
+    expect(content()).toEqual(["A quiz about plants."])
+    await query("mineral")
+    expect(toolbox.querySelector(".ai-chat-messages")?.textContent).toContain("No matching messages")
+    expect(host.conversationFor(chatId).map((message: {content: string}) => message.content))
+      .toEqual(["Make a quiz", "A quiz about plants."])
+
+    search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, composed: true, cancelable: true}))
+    await ribbon.updateComplete
+    expect(search.value).toBe("")
+    expect(ribbon.aiChatOpen).toBe(true)
+    expect(content()).toEqual(["Make a quiz", "A quiz about plants."])
+
+    await query("quiz")
+    ribbon.switchAIDocument("another-lesson")
+    await ribbon.updateComplete
+    expect(search.value).toBe("")
+    expect(toolbox.querySelectorAll(".ai-chat-message")).toHaveLength(0)
+    ribbon.switchAIDocument("lesson")
+    await ribbon.updateComplete
+    await query("quiz")
+    toolbox.querySelector<HTMLButtonElement>('[aria-label="Reset chat"]')!.click()
+    await ribbon.updateComplete
+    expect(search.value).toBe("")
+    expect(toolbox.querySelectorAll(".ai-chat-message")).toHaveLength(0)
+  })
+
+  it.each(["accept", "reject", "auto"] as const)("runs the next todo against the accepted edit in %s mode", async decision => {
     const ribbon = await mountRibbon()
     await configureProvider(ribbon)
     const host = ribbon as any
@@ -186,6 +256,7 @@ describe("AI prompt ribbon", () => {
         return {status: "previewing"}
       }
       if(action === "reject") return {status: "rejected"}
+      if(action === "undo") return {status: "undone"}
       documentText += preview
       return {status: "applied"}
     })
@@ -203,9 +274,34 @@ describe("AI prompt ribbon", () => {
       .mockResolvedValueOnce(finalReviewResponse(false))
       .mockResolvedValueOnce(proposal("repair", "Add the missing example"))
       .mockResolvedValueOnce(finalReviewResponse())
-    const run = host.runAIPrompt("Add an outline, then add examples.")
     const toolbox = ribbon.aiToolboxTarget!
+    await ribbon.updateComplete
+    const auto = toolbox.querySelector<HTMLButtonElement>('[aria-label="Auto mode"]')!
+    expect(auto.getAttribute("aria-pressed")).toBe("false")
+    expect(auto.previousElementSibling?.getAttribute("aria-label")).toBe("Add attachments")
+    if(decision === "auto") auto.click()
+    const run = host.runAIPrompt("Add an outline, then add examples.")
     const states = () => [...toolbox.querySelectorAll<HTMLElement>(".ai-plan-todos > li")].map(li => li.dataset.state)
+    if(decision === "auto") {
+      await run
+      await ribbon.updateComplete
+      expect(documentReads).toEqual(["", "Add an outline.", "Add an outline.Add examples.",
+        "Add an outline.Add examples.", "Add an outline.Add examples.Add the missing example."])
+      expect(states()).toEqual(["done", "done", "done"])
+      expect(review.mock.calls.filter(([action]) => action === "accept")).toHaveLength(3)
+      const currentAuto = toolbox.querySelector<HTMLButtonElement>('[aria-label="Auto mode"]')!
+      expect(currentAuto.getAttribute("aria-pressed")).toBe("true")
+      const undo = toolbox.querySelector<HTMLButtonElement>('[data-kind="undo"]')!
+      undo.click()
+      await vi.waitFor(() => expect(toolbox.querySelector('[data-kind="redo"]')).not.toBeNull())
+      currentAuto.click()
+      const manual = {id: "manual", name: "replace_current_document", arguments: {summary: "Add a title.", html: "<h1>Title</h1>"}}
+      await host.handleAIDocumentTool(manual, host.activeAIChatId)
+      await ribbon.updateComplete
+      expect(toolbox.querySelector('[data-kind="approve"]')).not.toBeNull()
+      expect(review.mock.calls.filter(([action]) => action === "accept")).toHaveLength(3)
+      return
+    }
     const lastPending = decision === "reject" ? ["pending", "pending"] : ["pending"]
     await vi.waitFor(() => expect(states()).toEqual(["review", "pending", ...lastPending]))
     expect(fetch).toHaveBeenCalledTimes(2)
@@ -409,175 +505,19 @@ describe("AI prompt ribbon", () => {
     expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-panel")!.hasAttribute("inert")).toBe(true)
   })
 
-  it("allows navigation during Thinking and runs queued messages in their original chats without changing the selected chat", async () => {
-    const ribbon = await mountRibbon()
-    await configureProvider(ribbon)
-    ribbon.aiChatOpen = true
-    await ribbon.updateComplete
-    const host = ribbon as any
-    const replies: ((response: Response) => void)[] = []
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(resolve => replies.push(resolve)))
-    const send = async (prompt: string) => {
-      const input = ribbon.aiToolboxTarget!.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
-      input.value = prompt
-      input.dispatchEvent(new InputEvent("input", {bubbles: true}))
-      await ribbon.updateComplete
-      ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>(".ai-prompt-submit")!.click()
-      await ribbon.updateComplete
-    }
-    const switchTo = async (chatId: string) => {
-      const select = ribbon.aiToolboxTarget!.querySelector<HTMLSelectElement>(".ai-chat-switcher")!
-      expect(select.disabled).toBe(false)
-      select.value = chatId
-      select.dispatchEvent(new Event("change", {bubbles: true}))
-      await ribbon.updateComplete
-    }
-    await send("First, explain only")
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-    await send("First queued, explain only")
-    const newChat = ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!
-    expect(newChat.disabled).toBe(false)
-    newChat.click()
-    await ribbon.updateComplete
-    const secondId = host.activeAIChatId
-    expect(secondId).not.toBe("chat-1")
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-working")).toBeNull()
-    expect(ribbon.shadowRoot!.querySelector(".ai-bar-status")).toBeNull()
-    expect(ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>(".ai-prompt-submit")!.disabled).toBe(true)
-    await send("Second queued, explain only")
-    expect(fetch).toHaveBeenCalledOnce()
-    await switchTo("chat-1")
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-working")).not.toBeNull()
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!.textContent).not.toContain("Second queued")
-    await switchTo(secondId)
-    host.aiPrompt = "Unsent second draft"
-    replies[0](assistantResponse("First answer"))
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-    expect(host.activeAIChatId).toBe(secondId)
-    expect(host.aiPrompt).toBe("Unsent second draft")
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-working")).toBeNull()
-    const context = (index: number) => JSON.parse(fetch.mock.calls[index][1]!.body as string).messages
-      .filter((message: {role: string}) => ["user", "assistant"].includes(message.role))
-    expect(context(1)).toEqual([
-      {role: "user", content: "First, explain only"}, {role: "assistant", content: "First answer"}, {role: "user", content: "First queued, explain only"},
-    ])
-    replies[1](assistantResponse("First queued answer"))
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
-    expect(context(2)).toEqual([{role: "user", content: "Second queued, explain only"}])
-    expect(host.aiPrompt).toBe("Unsent second draft")
-    replies[2](assistantResponse("Second answer"))
-    await vi.waitFor(() => expect(host.aiBusy).toBe(false))
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!.textContent).not.toContain("First answer")
-    await switchTo("chat-1")
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!.textContent).toContain("First queued answer")
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!.textContent).not.toContain("Second answer")
-  })
-
-  it("keeps a background document review in its originating chat without selecting it", async () => {
-    const ribbon = await mountRibbon()
-    await configureProvider(ribbon)
-    const host = ribbon as any
-    ribbon.appendAIResponse("First chat")
-    host.aiBusy = true
-    host.startNewAIChat()
-    const secondId = host.activeAIChatId
-    ribbon.aiEditReviewHandler = vi.fn(async action => ({status: action === "preview" ? "previewing" : "rejected"}))
-    await host.handleAIDocumentTool({id: "background-edit", name: "queue_document_change", arguments: {summary: "Add heading", operations: []}}, "chat-1")
-    host.aiBusy = false
-    await ribbon.updateComplete
-    expect(host.activeAIChatId).toBe(secondId)
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-toolbox-review")).toBeNull()
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!.textContent).not.toContain("Add heading")
-    host.switchAIChat({currentTarget: {value: "chat-1"}})
-    await ribbon.updateComplete
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-toolbox-review")).not.toBeNull()
-    ribbon.reviewPendingAIEdit("reject", "background-edit")
-    await vi.waitFor(() => expect(host.pendingAIEdit).toBeNull())
-  })
-
-  it("keeps histories, request context, drafts, attachments and errors distinct between chats", async () => {
-    const ribbon = await mountRibbon()
-    await configureProvider(ribbon)
-    const host = ribbon as any
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(assistantResponse("First reply"))
-      .mockResolvedValueOnce(assistantResponse("Second reply"))
-    await host.runAIPrompt("First message, explain only")
-    host.aiPrompt = "First draft"
-    host.aiAttachments = [{id: "first-file", name: "first.txt", mimeType: "text/plain", size: 1, kind: "text", data: "A"}]
-    host.aiError = "First chat error"
-    host.startNewAIChat()
-    await ribbon.updateComplete
-    const secondId = host.activeAIChatId
-    expect(secondId).not.toBe("chat-1")
-    expect(host.aiPrompt).toBe("")
-    expect(host.aiAttachments).toEqual([])
-    expect(ribbon.aiToolboxTarget!.querySelectorAll(".ai-chat-message")).toHaveLength(0)
-    expect(ribbon.aiToolboxTarget!.textContent).not.toContain("First chat error")
-    expect(ribbon.shadowRoot!.querySelector(".ai-bar-reply")).toBeNull()
-    await host.runAIPrompt("Second message, explain only")
-    const request = JSON.parse(fetch.mock.calls[1][1]!.body as string).messages
-    expect(request.filter((message: {role: string}) => message.role === "user" || message.role === "assistant"))
-      .toEqual([{role: "user", content: "Second message, explain only"}])
-    host.aiPrompt = "Second draft"
-    const switchTo = async (id: string) => {
-      const select = ribbon.aiToolboxTarget!.querySelector<HTMLSelectElement>(".ai-chat-switcher")!
-      select.value = id
-      select.dispatchEvent(new Event("change", {bubbles: true}))
-      await ribbon.updateComplete
-    }
-    await switchTo("chat-1")
-    expect(host.aiPrompt).toBe("First draft")
-    expect(host.aiAttachments[0].name).toBe("first.txt")
-    expect(ribbon.aiToolboxTarget!.textContent).toContain("First chat error")
-    expect(ribbon.aiToolboxTarget!.textContent).not.toContain("Second reply")
-    await switchTo(secondId)
-    ribbon.appendAIResponse("Late first reply", "chat-1")
-    await ribbon.updateComplete
-    expect(host.aiPrompt).toBe("Second draft")
-    expect(host.aiAttachments).toEqual([])
-    expect(ribbon.aiToolboxTarget!.querySelector(".ai-chat-messages")!.textContent).not.toContain("First")
-    expect(ribbon.aiToolboxTarget!.textContent).not.toContain("Late first reply")
-    expect(ribbon.shadowRoot!.querySelector(".ai-bar-reply-content")!.textContent).toBe("Second reply")
-    await switchTo("chat-1")
-    expect(ribbon.aiToolboxTarget!.textContent).toContain("Late first reply")
-  })
-
-  it("keeps reply dismissals distinct and does not fall back to another chat for a missing ID", async () => {
+  it("ignores an attachment that finishes after the chat is reset", async () => {
     const ribbon = await mountRibbon()
     const host = ribbon as any
-    ribbon.appendAIResponse("First reply")
-    await ribbon.updateComplete
-    ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".ai-bar-reply-close")!.click()
-    host.startNewAIChat()
-    ribbon.appendAIResponse("Second reply")
-    await ribbon.updateComplete
-    expect(ribbon.shadowRoot!.querySelector(".ai-bar-reply-content")!.textContent).toBe("Second reply")
-    host.switchAIChat({currentTarget: {value: "chat-1"}})
-    await ribbon.updateComplete
-    expect(ribbon.shadowRoot!.querySelector(".ai-bar-reply")).toBeNull()
-    host.activeAIChatId = "missing-chat"
-    await ribbon.updateComplete
-    expect(ribbon.aiToolboxTarget!.querySelectorAll(".ai-chat-message")).toHaveLength(0)
-    expect(ribbon.shadowRoot!.querySelector(".ai-bar-reply")).toBeNull()
-  })
-
-  it("returns a delayed attachment upload to the chat that selected it", async () => {
-    const ribbon = await mountRibbon()
-    const host = ribbon as any
-    ribbon.appendAIResponse("First chat")
+    ribbon.appendAIResponse("Before reset")
     let finish!: (text: string) => void
-    const file = new File(["Notes"], "first.txt", {type: "text/plain"})
+    const file = new File(["Notes"], "notes.txt", {type: "text/plain"})
     vi.spyOn(file, "text").mockReturnValue(new Promise(resolve => {finish = resolve}))
-    const uploading = host.addAIAttachments({currentTarget: {files: [file], value: "first.txt"}})
-    host.startNewAIChat()
+    const uploading = host.addAIAttachments({currentTarget: {files: [file], value: "notes.txt"}})
+    host.resetAIChat()
     finish("Notes")
     await uploading
-    await ribbon.updateComplete
     expect(host.aiAttachments).toEqual([])
     expect(ribbon.aiChatOpen).toBe(false)
-    host.switchAIChat({currentTarget: {value: "chat-1"}})
-    await ribbon.updateComplete
-    expect(host.aiAttachments).toEqual([expect.objectContaining({name: "first.txt", data: "Notes", file})])
   })
 
   it("queues busy prompts in order, excludes future prompts from context, and preserves an unsent draft", async () => {
@@ -605,7 +545,8 @@ describe("AI prompt ribbon", () => {
     expect(fetch).toHaveBeenCalledOnce()
     expect(ribbon.aiToolboxTarget!.textContent!.match(/You · Queued/g)).toHaveLength(2)
     const context = (index: number) => JSON.parse(fetch.mock.calls[index][1]!.body as string).messages
-      .filter((message: {role: string}) => ["user", "assistant"].includes(message.role))
+      .filter((message: {role: string, content: unknown}) => ["user", "assistant"].includes(message.role)
+        && !(typeof message.content === "string" && message.content.startsWith("Editor capabilities from read_editor_capabilities")))
       .map((message: {content: string}) => message.content)
     expect(context(0)).toEqual(["First, explain only"])
     replies[0](assistantResponse("Answer one"))
@@ -828,7 +769,7 @@ describe("AI prompt ribbon", () => {
     expect(ribbon.shadowRoot!.activeElement).toBe(sparkles)
   })
 
-  it("expands into a multiline chat with history, new chats, and chat switching", async () => {
+  it("expands into a multiline chat with the document conversation", async () => {
     const ribbon = await mountRibbon()
     await configureProvider(ribbon)
     vi.spyOn(globalThis, "fetch").mockResolvedValue(assistantResponse("Here is the explanation."))
@@ -855,7 +796,7 @@ describe("AI prompt ribbon", () => {
     expect(textarea.getAttribute("rows")).toBe("3")
     expect(send.disabled).toBe(true)
     expect(docked.querySelector(".ai-chat-header")!.firstElementChild).toBe(
-      docked.querySelector(".ai-chat-switcher"),
+      docked.querySelector(".ai-chat-search"),
     )
     expect(docked.firstElementChild?.classList.contains("ai-chat-brand-button")).toBe(true)
     expect(docked.querySelector('[aria-label="AI settings"]')).not.toBeNull()
@@ -875,16 +816,13 @@ describe("AI prompt ribbon", () => {
     expect(messages[0].textContent).toContain("Explain the selection")
     expect(messages[1].textContent).toContain("Here is the explanation.")
 
-    docked.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!.click()
+    expect(docked.querySelector(".ai-chat-header select")).toBeNull()
+    const reset = docked.querySelector<HTMLButtonElement>('[aria-label="Reset chat"]')!
+    await vi.waitFor(() => expect(reset.disabled).toBe(false))
+    reset.click()
     await ribbon.updateComplete
-    const switcher = docked.querySelector<HTMLSelectElement>(".ai-chat-switcher")!
-    expect(switcher.options).toHaveLength(2)
+    expect(docked.querySelectorAll(".ai-chat-message")).toHaveLength(0)
     expect(docked.querySelector(".ai-chat-empty")).not.toBeNull()
-
-    switcher.value = "chat-1"
-    switcher.dispatchEvent(new Event("change", {bubbles: true, composed: true}))
-    await ribbon.updateComplete
-    expect(docked.querySelectorAll(".ai-chat-message")).toHaveLength(2)
   })
 
   it("groups current models by provider and picks medium directly or an effort from a submenu", async () => {
@@ -1120,7 +1058,8 @@ describe("AI prompt ribbon", () => {
   it("previews a proposed change, blocks chat, and protocols acceptance with selective undo", async () => {
     const ribbon = await mountRibbon()
     await configureProvider(ribbon)
-    const review = vi.fn(async (action: string) => ({status: action === "undo" ? "undone" : action === "accept" ? "applied" : "previewing"}))
+    const review = vi.fn(async (action: string) => ({status: action === "undo" ? "undone"
+      : action === "redo" ? "redone" : action === "accept" ? "applied" : "previewing"}))
     ribbon.aiEditReviewHandler = review
     const proposal = JSON.stringify({choices: [{message: {
       content: null,
@@ -1183,6 +1122,10 @@ describe("AI prompt ribbon", () => {
     ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('.ai-edit-action[data-kind="undo"]')!.click()
     await vi.waitFor(() => expect(review).toHaveBeenCalledWith("undo", expect.objectContaining({id: expect.stringContaining("/edit-1")})))
     await vi.waitFor(() => expect(ribbon.aiToolboxTarget!.textContent).toContain("Undone: Add a heading"))
+    reviewMessage.querySelector<HTMLButtonElement>('[data-kind="redo"]')!.click()
+    await vi.waitFor(() => expect(review).toHaveBeenCalledWith("redo", expect.objectContaining({id: expect.stringContaining("/edit-1")})))
+    await vi.waitFor(() => expect(reviewMessage.getAttribute("data-edit-phase")).toBe("accepted"))
+    expect(reviewMessage.querySelector('[data-kind="undo"]')).not.toBeNull()
   })
 
   it("rejects a preview from the collapsed bar and records the decision", async () => {
@@ -1281,13 +1224,27 @@ describe("AI prompt ribbon", () => {
     expect((ribbon as any).conversationFor("chat-1")).toEqual([])
   })
 
-  it("does not record acceptance when the editor cannot apply a proposal", async () => {
+  it.each(["accept", "reject"] as const)("closes a failed %s review and lets the author review the next proposal", async action => {
     const ribbon = await mountRibbon()
-    ribbon.aiEditReviewHandler = vi.fn(async action => ({status: action === "preview" ? "previewing" : "unavailable"}))
-    await (ribbon as any).handleAIDocumentTool({id: "failed", name: "replace_current_document", arguments: {summary: "Add title", html: "<h1>Title</h1>"}}, "chat-1")
-    ribbon.reviewPendingAIEdit("accept", "failed")
-    await vi.waitFor(() => expect((ribbon as any).aiError).toContain("could not be accepted"))
-    expect((ribbon as any).conversationFor("chat-1")).toEqual([expect.objectContaining({content: expect.stringContaining("review")})])
+    const host = ribbon as any
+    ribbon.aiChatOpen = true
+    const review = vi.fn(async (choice: string) => {
+      if(choice === "preview") return {status: "previewing"}
+      throw new Error("This AI change is no longer awaiting review")
+    }).mockResolvedValueOnce({status: "previewing"}).mockRejectedValueOnce(new Error("Review action failed"))
+    const decision = vi.fn()
+    ribbon.aiEditReviewHandler = review
+    const call = {id: "failed", name: "replace_current_document", arguments: {summary: "Add title", html: "<h1>Title</h1>"}}
+    await host.handleAIDocumentTool(call, "chat-1", undefined, undefined, decision)
+    ribbon.reviewPendingAIEdit(action, call.id)
+    await vi.waitFor(() => expect(host.pendingAIEdit).toBeNull())
+    expect(host.aiError).toBe("Review action failed")
+    expect(review).toHaveBeenLastCalledWith("reject", call)
+    expect(decision).toHaveBeenCalledWith("cancelled")
+    await ribbon.updateComplete
+    expect(ribbon.aiToolboxTarget!.querySelector('[data-edit-phase="failed"]')).not.toBeNull()
+    expect(ribbon.aiToolboxTarget!.querySelector(".ai-prompt-input")).not.toBeNull()
+    await expect(host.handleAIDocumentTool({...call, id: "next"}, "chat-1")).resolves.toMatchObject({status: "queued"})
   })
 })
 
@@ -1385,7 +1342,7 @@ describe("AI widget package installation", () => {
 })
 
 describe("AI prompt suggestions", () => {
-  it("uses the interface language for untitled chats, suggestions and the inserted stock prompt", async () => {
+  it("uses the interface language for suggestions and the inserted stock prompt", async () => {
     const ribbon = await mountRibbon()
     await configureProvider(ribbon)
     ribbon.aiChatOpen = true
@@ -1397,7 +1354,6 @@ describe("AI prompt suggestions", () => {
     const composer = chat.querySelector<HTMLTextAreaElement>(".ai-prompt-input")!
     const chip = [...chat.querySelectorAll<HTMLButtonElement>(".ai-prompt-chip")]
       .find(button => button.textContent === "Interaktiv gestalten")!
-    expect(chat.querySelector(".ai-chat-switcher option")?.textContent).toBe("Neuer Chat")
     expect(chat.querySelector(".ai-chat-empty p")?.textContent).toBe("Mit eigenem KI-Modell sprechen oder gesamtes Dokument anpassen.")
     expect(chip.title).toMatch(/^Das Dokument interaktiv gestalten\./)
     chip.click()
@@ -1407,7 +1363,6 @@ describe("AI prompt suggestions", () => {
 
     setLanguage("en-US", false)
     await ribbon.updateComplete
-    expect(chat.querySelector(".ai-chat-switcher option")?.textContent).toBe("New chat")
     expect(composer.value).toBe(draft)
   })
 

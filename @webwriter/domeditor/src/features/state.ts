@@ -2,10 +2,11 @@ import {t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, presentationStateElements, setPresentationState, setPresentationStates} from "../presentation-state.js"
 import {EditorFeature} from "."
 import {aiEditReviewEvent, type AIEditReviewAction, type ElementStyleMutation} from "../editor-bridge"
-import type {DOMChangePreview} from "../domdoc"
+import type {DOMChangePreview, ValidateDOMPreview} from "../domdoc"
+import type {RelativePosition} from "yjs"
 import {stripActiveContent} from "../active-content"
 import {isMarkElement} from "../marks"
-import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument, nodeAtPath, pathFromNode} from "../utility"
+import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument, nodeAtPath} from "../utility"
 import {aiPage, validateAIChangeOperations, type AIAttachmentFile, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
 import {AIValidationDraft, AIValidationError, aiValidationDiagnostic, parseAIFragment} from "../ai-document-validation"
 import {attachmentDownloadBlob} from "../links"
@@ -120,12 +121,12 @@ export class StateFeature extends EditorFeature {
   private readonly aiRanges = new Map<string, {range: Range, html: string, identity: Set<Node>}>()
   private activeAIEditId: string | null = null
   private aiEditSequence = 0
-  private readonly aiEditMarkers = new Map<string, string>()
+  private readonly aiEditMarkers = new Map<string, {name: string, locations?: RelativePosition[]}>()
   private readonly aiPulseTimers = new Map<Element, {editId: string, timer: ReturnType<typeof setTimeout>}>()
   private readonly aiEditResults = new Map<string, {scope: "document" | "selection" | "operations", removedUnsafeItems: number}>()
   private reviewToolbar: HTMLElement | null = null
   private aiPreview: DOMChangePreview | null = null
-  private validateAIReview?: () => void
+  private validateAIReview?: ValidateDOMPreview
   private readonly aiPreviewAssets = new Map<Blob, string>()
   private htmlEditRange: Range | null = null
   private htmlEditSnapshot: string | null = null
@@ -929,12 +930,12 @@ export class StateFeature extends EditorFeature {
     if(!targets.length && fallbackTarget) targets.push(fallbackTarget)
     if(!targets.length) targets.push(document.body)
     batchPresentationStates(document, () => new Set(targets).forEach(target => setPresentationStates(target, marker, "ai-preview-change")))
-    this.aiEditMarkers.set(editId, marker)
+    this.aiEditMarkers.set(editId, {name: marker})
   }
 
   private targetsForAIEdit(editId: string) {
     const marker = this.aiEditMarkers.get(editId)
-    return marker ? presentationStateElements<HTMLElement>(document, marker) : []
+    return marker ? presentationStateElements<HTMLElement>(document, marker.name) : []
   }
 
   private clearAIEditMarkers(editId: string, keepTarget = false) {
@@ -947,7 +948,7 @@ export class StateFeature extends EditorFeature {
     }
     this.targetsForAIEdit(editId).forEach(target => {
       clearPresentationState(target, "ai-preview-change", "ai-preview-pulse")
-      if(!keepTarget && marker) clearPresentationState(target, marker)
+      if(!keepTarget && marker) clearPresentationState(target, marker.name)
     })
     if(!keepTarget) this.aiEditMarkers.delete(editId)
   }
@@ -1002,8 +1003,8 @@ export class StateFeature extends EditorFeature {
     this.activeAIEditId = null
     this.reviewToolbar?.remove()
     this.reviewToolbar = null
-    clearPresentationState(document.documentElement, "ai-review-active")
-    this.editor.unlockEditing(this)
+    try { clearPresentationState(document.documentElement, "ai-review-active") }
+    finally { this.editor.unlockEditing(this) }
   }
 
   private previewAIEdit(editId: string, summary: string, scope: "document" | "selection", html: string) {
@@ -1019,7 +1020,7 @@ export class StateFeature extends EditorFeature {
     this.aiPreviewAssets.clear()
   }
 
-  private previewAIChange(editId: string, summary: string, apply: () => {scope: "document" | "selection" | "operations", removedUnsafeItems: number, nodes: Node[], validate?: () => void}) {
+  private previewAIChange(editId: string, summary: string, apply: () => {scope: "document" | "selection" | "operations", removedUnsafeItems: number, nodes: Node[], validate?: ValidateDOMPreview}) {
     if(this.activeAIEditId) throw new Error("Another AI document change is already awaiting review")
     if(this.editor.isEditingLocked) throw new Error("The editor is currently locked")
     // The title and document-wide styles live outside the body's contents.
@@ -1040,18 +1041,22 @@ export class StateFeature extends EditorFeature {
     catch(error) {
       try { preview.reject() }
       finally {
-        this.finishAIPreviewAssets()
         this.aiPreview = null
-        this.clearAIEditMarkers(editId)
         this.aiEditResults.delete(editId)
-        this.unlockAfterAIReview(editId)
+        try {
+          this.finishAIPreviewAssets()
+          this.clearAIEditMarkers(editId)
+        }
+        finally { this.unlockAfterAIReview(editId) }
       }
       throw error
     }
   }
 
   private gotoAIEdit(editId: string) {
-    const target = this.targetsForAIEdit(editId)[0]
+    const target = this.targetsForAIEdit(editId)[0] ?? this.aiEditMarkers.get(editId)?.locations
+      ?.map(location => this.editor.doc.domPointFromRelativePosition(location)?.node)
+      .find(node => node instanceof Element)
     if(!target) return {status: "unavailable", message: "The changed content is no longer in the document"}
     target.scrollIntoView?.({block: "center", behavior: uiMotionDisabled(target) ? "instant" : "smooth"})
     setPresentationState(target, "ai-preview-pulse")
@@ -1201,58 +1206,61 @@ export class StateFeature extends EditorFeature {
       if(this.activeAIEditId !== editId || !preview?.active) {
         throw new Error("This AI change is no longer awaiting review")
       }
-      const marker = this.aiEditMarkers.get(editId)
-      const targetPaths = this.targetsForAIEdit(editId).flatMap(target => {
-        const path = pathFromNode(document.body, target)
-        return path ? [path] : []
-      })
-      this.clearAIEditMarkers(editId, true)
       this.aiPreview = null
       let accepted = false
       try {
+        const marker = this.aiEditMarkers.get(editId)
+        const previewTargets = this.targetsForAIEdit(editId)
+        this.clearAIEditMarkers(editId, true)
         accepted = preview.accept(editId, this.validateAIReview)
         if(accepted && marker) {
-          const targets = targetPaths.flatMap(path => {
-            const target = this.elementAtPath(path)
-            return target ? [target] : []
+          const targets = previewTargets.filter(target => document.body.contains(target))
+          if(!targets.length) targets.push(document.body)
+          marker.locations = targets.flatMap(target => {
+            setPresentationState(target, marker.name)
+            const location = this.editor.doc.relativePositionFromDOMPoint(target)
+            return location ? [location] : []
           })
-          new Set(targets.length ? targets : [document.body]).forEach(target => setPresentationState(target, marker))
         }
         const result = this.aiEditResults.get(editId)
         return {status: accepted ? "applied" : "unavailable", ...result}
       }
       catch(error) {
-        if(preview.active) preview.reject()
-        this.aiEditMarkers.delete(editId)
-        this.aiEditResults.delete(editId)
+        try { this.clearAIEditMarkers(editId) }
+        finally { if(preview.active) preview.reject() }
         throw error
       }
       finally {
-        this.finishAIPreviewAssets(accepted)
-        this.unlockAfterAIReview(editId)
+        this.aiEditResults.delete(editId)
+        try { this.finishAIPreviewAssets(accepted) }
+        finally { this.unlockAfterAIReview(editId) }
       }
     },
     rejectAIEdit: ({editId}: {type: "rejectAIEdit", editId: string}) => {
       const preview = this.aiPreview
       if(this.activeAIEditId !== editId || !preview?.active) throw new Error("This AI change is no longer awaiting review")
-      this.clearAIEditMarkers(editId)
       this.aiPreview = null
       try {
-        return {status: preview.reject() ? "rejected" : "unavailable"}
+        try { this.clearAIEditMarkers(editId) }
+        finally { preview.reject() }
+        return {status: "rejected"}
       }
       finally {
-        this.finishAIPreviewAssets()
         this.aiEditResults.delete(editId)
-        this.unlockAfterAIReview(editId)
+        try { this.finishAIPreviewAssets() }
+        finally { this.unlockAfterAIReview(editId) }
       }
     },
     gotoAIEdit: ({editId}: {type: "gotoAIEdit", editId: string}) => this.gotoAIEdit(editId),
     undoAIEdit: ({editId}: {type: "undoAIEdit", editId: string}) => {
       if(this.activeAIEditId) throw new Error("Finish reviewing the pending AI change first")
-      this.clearAIEditMarkers(editId)
+      this.clearAIEditMarkers(editId, true)
       const undone = this.editor.doc.undoCapturedChange(editId)
-      this.aiEditResults.delete(editId)
       return {status: undone ? "undone" : "unavailable"}
+    },
+    redoAIEdit: ({editId}: {type: "redoAIEdit", editId: string}) => {
+      if(this.activeAIEditId) throw new Error("Finish reviewing the pending AI change first")
+      return {status: this.editor.doc.redoCapturedChange(editId) ? "redone" : "unavailable"}
     },
   } as const
 

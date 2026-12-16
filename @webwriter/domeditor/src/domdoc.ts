@@ -81,11 +81,13 @@ export type DOMSelection = {
   focusOffset: number
 }
 
+export type ValidateDOMPreview = (mergeSourceChanges?: () => void) => void
+
 /** A private, detached Yjs branch rendered into the live DOM for review. The
  * source document remains unchanged until accept() merges the branch update. */
 export type DOMChangePreview = {
   readonly active: boolean
-  accept(changeId: string, validate?: () => void): boolean
+  accept(changeId: string, validate?: ValidateDOMPreview): boolean
   reject(): boolean
 }
 
@@ -1174,6 +1176,9 @@ export class SharedDOMDoc {
 
   /** Selectively undo one captured edit and preserve unrelated later edits. */
   undoCapturedChange(changeId: string) { return this.#history.undoCapturedChange(changeId) }
+
+  /** Selectively redo one captured edit and preserve unrelated later edits. */
+  redoCapturedChange(changeId: string) { return this.#history.redoCapturedChange(changeId) }
 
   get canUndo() { return this.#history.canUndo }
   get canRedo() { return this.#history.canRedo }

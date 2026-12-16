@@ -1692,7 +1692,7 @@ await check("AI messages use normal padding without template whitespace", async 
     let finishPreview!: (result: {status: string}) => void
     ribbon.aiEditReviewHandler = async action => action === "preview"
       ? new Promise(resolve => {finishPreview = resolve})
-      : {status: action === "accept" ? "applied" : "rejected"}
+      : {status: action === "accept" ? "applied" : action === "undo" ? "undone" : action === "redo" ? "redone" : "rejected"}
     const call = {id: "test-edit", name: "replace_current_document", arguments: {summary: "Add a heading", html: "<h1>Heading</h1>"}}
     const queued = host.handleAIDocumentTool(call, "chat-1")
     await ribbon.updateComplete
@@ -1707,13 +1707,15 @@ await check("AI messages use normal padding without template whitespace", async 
     assert(!ribbon.aiToolboxTarget!.querySelector(".ai-prompt-input"), "review buttons do not replace the toolbox input")
     const checkActions = (expected: string[]) => {
       const buttons = Array.from(ribbon.aiToolboxTarget!.querySelectorAll<HTMLButtonElement>(".ai-edit-action"))
-      assert(JSON.stringify(buttons.map(button => button.querySelector("span")!.textContent)) === JSON.stringify(expected), "AI action buttons are missing")
+      assert(JSON.stringify(buttons.map(button => button.querySelector("span:not([aria-hidden])")!.textContent)) === JSON.stringify(expected), "AI action buttons are missing")
       for(const button of buttons) {
         const css = getComputedStyle(button)
-        const label = button.querySelector<HTMLElement>("span")!
+        const label = button.querySelector<HTMLElement>("span:not([aria-hidden])")!
         assert(css.whiteSpace === "nowrap" && label.getBoundingClientRect().height <= parseFloat(css.lineHeight) + 1,
           "AI action label wraps onto multiple lines")
         assert(button.getBoundingClientRect().height <= 25, "AI action button is not compact")
+        assert(button.getBoundingClientRect().right <= editMessage.getBoundingClientRect().right || !editMessage.contains(button),
+          "AI action button stretches outside the change card")
       }
     }
     checkActions(["Accept", "Go to", "Reject"])
@@ -1723,6 +1725,12 @@ await check("AI messages use normal padding without template whitespace", async 
     assert(ribbon.aiToolboxTarget!.querySelector('[data-edit-phase="accepted"]') === editMessage,
       "acceptance was appended instead of replacing the review message")
     assert(ribbon.aiToolboxTarget!.querySelector(".ai-prompt-input"), "composer was not restored after acceptance")
+    checkActions(["Go to", "Undo change"])
+    editMessage.querySelector<HTMLButtonElement>('[data-kind="undo"]')!.click()
+    await layoutFrame()
+    checkActions(["Redo change"])
+    editMessage.querySelector<HTMLButtonElement>('[data-kind="redo"]')!.click()
+    await layoutFrame()
     checkActions(["Go to", "Undo change"])
   }
   finally {ribbon.remove(); toolbox.remove()}
@@ -1750,17 +1758,9 @@ await check("Closed AI bar shows status and anchored reply speech bubbles", asyn
     await ribbon.updateComplete
     assert(input.value === "" && ribbon.shadowRoot!.querySelector(".ai-bar-status"), "queueing does not restore the Thinking bar")
     assert((ribbon as any).queuedAIPrompts.length === 1, "message was not queued")
-    const newChat = ribbon.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!
-    assert(!newChat.disabled, "New chat is disabled while Thinking")
-    newChat.click()
-    await ribbon.updateComplete
-    assert(!ribbon.shadowRoot!.querySelector(".ai-bar-status"), "another chat's Thinking status appears in the new chat")
-    const busySwitcher = ribbon.shadowRoot!.querySelector<HTMLSelectElement>(".ai-chat-switcher")!
-    assert(!busySwitcher.disabled, "chat switching is disabled while Thinking")
-    busySwitcher.value = "chat-1"
-    busySwitcher.dispatchEvent(new Event("change", {bubbles: true}))
-    await ribbon.updateComplete
-    assert(ribbon.shadowRoot!.querySelector(".ai-bar-status"), "originating chat lost its Thinking status after switching")
+    const reset = ribbon.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Reset chat"]')!
+    assert(reset.disabled, "Reset chat is enabled during an active request")
+    assert(!ribbon.shadowRoot!.querySelector(".ai-chat-header select"), "the AI bar still renders a chat switcher")
     ;(ribbon as any).clearQueuedAIPrompts()
     host.aiBusy = false
     ribbon.appendAIResponse("Here is the reply.\nIt stays available while you edit.")
@@ -1793,17 +1793,11 @@ await check("Closed AI bar shows status and anchored reply speech bubbles", asyn
     bubble.querySelector<HTMLButtonElement>(".ai-bar-reply-close")!.click()
     await ribbon.updateComplete
     assert(!ribbon.shadowRoot!.querySelector(".ai-bar-reply"), "dismissed reply remains visible")
-    ;(ribbon as any).startNewAIChat()
-    ribbon.appendAIResponse("Reply for the second chat")
+    reset.click()
     await ribbon.updateComplete
-    assert(ribbon.shadowRoot!.querySelector(".ai-bar-reply-content")!.textContent === "Reply for the second chat", "new chat displays another chat's reply")
-    const switcher = ribbon.shadowRoot!.querySelector<HTMLSelectElement>(".ai-chat-switcher")!
-    switcher.value = "chat-1"
-    switcher.dispatchEvent(new Event("change", {bubbles: true}))
-    await ribbon.updateComplete
-    assert(!ribbon.shadowRoot!.querySelector(".ai-bar-reply"), "switching chats resurrects a dismissed reply")
-    const firstChat = (ribbon as any).aiChats.find((chat: {id: string}) => chat.id === "chat-1")
-    assert(firstChat && !firstChat.messages.some((message: {content: string}) => message.content.includes("Reply for the second chat")), "chat history includes another chat's messages")
+    assert(!ribbon.shadowRoot!.querySelector(".ai-bar-reply"), "reset resurrects a dismissed reply")
+    assert(reset.disabled, "a reset chat can be reset again")
+
   }
   finally {ribbon.remove()}
 })
@@ -8101,8 +8095,8 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
   paragraph.textContent = "Before AI"
   const table = document.createElement("table")
   table.innerHTML = '<tbody><tr id="ai-native-row"><td>A</td></tr></tbody>'
-  fixture.append(paragraph, table)
-  const widget = fixture.querySelector("native-audit-widget")!
+  const widget = document.createElement("native-audit-widget")
+  document.body.append(paragraph, table, widget)
   const target = (selector: string) => (editor.features.state.actions.inspectAIElements({type: "inspectAIElements", selector})).elements[0].target
   try {
     const paragraphTarget = target("#ai-native-paragraph")
@@ -8113,7 +8107,7 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
       {type: "insert_html", target: paragraphTarget, position: "after", html: '<native-audit-widget id="ai-native-widget"></native-audit-widget>'},
     ]})
     await layoutFrame()
-    const inserted = fixture.querySelector("#ai-native-widget")!
+    const inserted = document.querySelector("#ai-native-widget")!
     assert(paragraph.isConnected && widget.isConnected, "preview replaced existing nodes")
     assert(inserted.shadowRoot?.querySelector("button"), "proposed widget did not upgrade on insertion")
     assert(table.querySelectorAll("td").length === 2, "table insertion lost its parsing context")
@@ -8121,7 +8115,7 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
     assert(!editor.doc.body.toString().includes("Proposed AI"), "preview leaked into collaboration")
     assert(editor.appendix.querySelector(".◆ai-review-toolbar"), "review controls are missing from the appendix")
     editor.features.state.actions.acceptAIEdit({type: "acceptAIEdit", editId: "native-ai"})
-    assert(fixture.querySelector("#ai-native-widget") === inserted, "acceptance recreated the inserted widget")
+    assert(document.querySelector("#ai-native-widget") === inserted, "acceptance recreated the inserted widget")
     assert(paragraph.isConnected && widget.isConnected, "acceptance replaced an existing instance")
     editor.features.state.actions.previewAIOperations({type: "previewAIOperations", editId: "native-ai-reject", summary: "Revise the paragraph.", operations: [
       {type: "set_text", target: target("#ai-native-paragraph"), text: "Rejected AI"},
@@ -8130,6 +8124,9 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
     assert(paragraph.textContent === "Proposed AI", "rejection lost accepted content")
     editor.features.state.actions.undoAIEdit({type: "undoAIEdit", editId: "native-ai"})
     assert(paragraph.textContent === "Before AI", "selective undo did not restore the paragraph")
+    editor.features.state.actions.redoAIEdit({type: "redoAIEdit", editId: "native-ai"})
+    assert(String(paragraph.textContent) === "Proposed AI", "selective redo did not restore the new text")
+    assert(document.querySelector("#ai-native-widget")?.shadowRoot?.querySelector("button"), "selective redo did not restore the widget")
     assert(!editor.toHTML(true).includes("◆"), "AI markers leaked into serialization")
   }
   finally {
@@ -8137,7 +8134,8 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
       try { editor.features.state.actions.rejectAIEdit({type: "rejectAIEdit", editId}) }
       catch { /* A successful check has already settled both previews. */ }
     }
-    fixture.querySelector("#ai-native-widget")?.remove()
+    document.querySelector("#ai-native-widget")?.remove()
+    widget.remove()
     paragraph.remove()
     table.remove()
   }
@@ -14111,7 +14109,7 @@ await check("AI toolbox adapts its width and short-screen controls", async () =>
   const frame = document.createElement("iframe")
   frame.style.cssText = "position:fixed;inset:0;width:900px;height:900px;background:white"
   frame.src = "/editor/"
-  fixture.append(frame)
+  document.body.append(frame)
   try {
     let app: DomEditor | null = null
     for(let attempt = 0; attempt < 200; attempt++) {
@@ -14120,6 +14118,9 @@ await check("AI toolbox adapts its width and short-screen controls", async () =>
       await new Promise(resolve => setTimeout(resolve, 25))
     }
     assert(app?.shadowRoot, "AI app fixture did not initialize")
+    const host = app as any
+    host.settings = {...host.settings, showGuidedTour: false}
+    await app!.updateComplete
     const ribbon = app!.shadowRoot!.querySelector<import("../src/components/ribbon").AppRibbon>("app-ribbon")!
     ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".ai-chat-brand-button")!.click()
     const toolbox = app!.shadowRoot!.querySelector<import("../src/components/toolbox").DomEditorToolbox>("dom-editor-toolbox")!
@@ -14130,7 +14131,17 @@ await check("AI toolbox adapts its width and short-screen controls", async () =>
     const root = toolbox.shadowRoot!, view = frame.contentWindow!
     const composer = root.querySelector<HTMLElement>(".ai-chat-composer")!
     const tab = root.querySelector<HTMLElement>('[data-tool="AI"]')!
-    const controls = [root.querySelector<HTMLElement>(".ai-chat-switcher")!, ...root.querySelectorAll<HTMLElement>(".ai-chat-header-button")]
+    const header = root.querySelector<HTMLElement>(".ai-chat-header")!
+    const search = header.querySelector<HTMLInputElement>('input[type="search"]')!
+    const controls = [...root.querySelectorAll<HTMLButtonElement>(".ai-chat-header-button")]
+    assert(controls.length === 2, "the chat header should show Search, Reset chat and AI settings")
+    const autoMode = root.querySelector<HTMLButtonElement>(".ai-composer-auto-mode")!
+    const attachments = root.querySelector(".ai-composer-toolbar > .ai-composer-attachment")
+    assert(autoMode.previousElementSibling === attachments, "Auto mode is not beside Attachments")
+    assert(autoMode.getAttribute("aria-pressed") === "false", "Auto mode is enabled by default")
+    autoMode.click()
+    await ribbon.updateComplete
+    assert(autoMode.getAttribute("aria-pressed") === "true", "Auto mode did not toggle on")
     let normalWidth = 0
     for(const [width, height] of [[900, 900], [380, 900], [399, 500], [400, 500], [900, 500], [380, 900]]) {
       frame.style.width = `${width}px`
@@ -14141,27 +14152,62 @@ await check("AI toolbox adapts its width and short-screen controls", async () =>
       if(!normalWidth) normalWidth = parseFloat(view.getComputedStyle(toolbox).width)
       if(page.width < 600) assert(Math.abs(pane.left - page.left - 1) < 1 && Math.abs(pane.width - page.width + 2) < 1, "narrow AI toolbox did not fill the page width")
       else assert(Math.abs(pane.width - normalWidth) < 1, `AI toolbox did not restore its normal CSS width: ${JSON.stringify({pane: pane.width, normalWidth, page: page.width})}`)
-      const prefix = root.querySelector<HTMLElement>(".ai-tab-label-prefix")!
-      assert((view.getComputedStyle(prefix).display === "none") === (height <= 600), "AI tab label did not adapt to screen height")
+      const prefix = root.querySelector<HTMLElement>(".ai-tab-label-prefix")
+      if(prefix) assert((view.getComputedStyle(prefix).display === "none") === (height <= 600), "AI tab label did not adapt to screen height")
       const expectedComposer = (height <= 600 ? 5.5 : 7) * parseFloat(view.getComputedStyle(frame.contentDocument!.documentElement).fontSize)
       assert(Math.abs(composer.getBoundingClientRect().height - expectedComposer) < 1, "AI message box did not adapt to screen height")
+      const bounds = search.getBoundingClientRect()
+      const bar = header.getBoundingClientRect(), barStyle = view.getComputedStyle(header)
+      const reset = controls[0].getBoundingClientRect(), settings = controls[1].getBoundingClientRect()
+      assert(bar.height <= 32, "the chat header takes more than one compact row")
+      assert(bounds.width >= 64 && Math.abs(bounds.left - bar.left - parseFloat(barStyle.borderLeftWidth)) < 1
+        && Math.abs(bounds.right - reset.left) < 1 && Math.abs(reset.right - settings.left) < 1
+        && Math.abs(bar.right - settings.right - parseFloat(barStyle.borderRightWidth)) < 1,
+        "Search, Reset chat and AI settings do not fill the bar edge to edge")
+      const barBottom = bar.bottom - parseFloat(barStyle.borderBottomWidth)
+      assert([bounds, reset, settings].every(segment => Math.abs(segment.top - bar.top) < 1 && Math.abs(segment.bottom - barBottom) < 1),
+        "a chat header segment does not fill the row height")
+      assert(Math.abs(reset.width - settings.width) < 1, "the two button segments have different widths")
+      for(const element of [header, search, ...controls]) {
+        const style = view.getComputedStyle(element)
+        assert(style.backgroundColor === "rgba(0, 0, 0, 0)", "the chat header or one of its segments has a background fill")
+        assert(style.borderInlineStartWidth === "0px" && style.borderInlineEndWidth === "0px", "the chat header has a vertical divider")
+      }
+      assert(root.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2) === search,
+        "chat search is covered by another control")
+      const autoBounds = autoMode.getBoundingClientRect()
+      assert(autoBounds.left >= attachments!.getBoundingClientRect().right && autoBounds.right <= composer.getBoundingClientRect().right,
+        "Auto mode does not fit beside Attachments")
       if(height <= 600) {
         const label = tab.getBoundingClientRect()
         for(const control of controls) {
           const bounds = control.getBoundingClientRect()
-          assert(Math.abs((bounds.top + bounds.bottom - label.top - label.bottom) / 2) < 1 && bounds.width === 24, "AI controls were not icon buttons beside the tab")
-          assert(control.contains(root.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)), "compact AI control was not clickable")
+          assert(Math.abs((bounds.top + bounds.bottom - label.top - label.bottom) / 2) < 1 && bounds.width >= 24, "AI controls were not icon buttons beside the tab")
+          const hit = root.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+          assert(control.contains(hit), `compact AI control ${control.ariaLabel} was not clickable at ${width}×${height} (hit ${hit?.localName ?? "nothing"})`)
         }
-        const testRibbon = ribbon as unknown as {
-          aiChats: {id: string, title: string, messages: unknown[]}[]
-          activeAIChatId: string
-        }
-        testRibbon.aiChats = testRibbon.aiChats.map(chat => chat.id === testRibbon.activeAIChatId ? {...chat, title: "Test conversation"} : chat)
+        ribbon.appendAIResponse("A reply to clear")
+        ribbon.appendAIResponse("A second reply")
         await ribbon.updateComplete
-        const previousChats = testRibbon.aiChats.length
-        root.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!.click()
+        search.focus()
+        assert(root.activeElement === search, "chat search did not get focus")
+        search.value = "reply to clear"
+        search.dispatchEvent(new Event("input", {bubbles: true, composed: true}))
         await ribbon.updateComplete
-        assert(testRibbon.aiChats.length === previousChats + 1, "compact new-chat button did not work")
+        const matches = root.querySelectorAll(".ai-chat-message")
+        assert(matches.length === 1 && matches[0].textContent!.includes("A reply to clear"), "chat search did not filter the conversation")
+        search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, composed: true, cancelable: true}))
+        await ribbon.updateComplete
+        assert(search.value === "" && ribbon.aiChatOpen && root.querySelectorAll(".ai-chat-message").length === 2,
+          "Escape did not clear the search and keep the chat open")
+        search.value = "reply to clear"
+        search.dispatchEvent(new Event("input", {bubbles: true, composed: true}))
+        await ribbon.updateComplete
+        root.querySelector(".ai-chat-reset-icon")!.closest("button")!.click()
+        await ribbon.updateComplete
+        assert(!root.querySelector(".ai-chat-message"), "compact Reset chat button did not clear the conversation")
+        assert(search.value === "", "Reset chat did not clear the search")
+        assert(autoMode.getAttribute("aria-pressed") === "false", "Reset chat did not turn Auto mode off")
       }
     }
   }

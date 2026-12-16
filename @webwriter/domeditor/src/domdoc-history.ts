@@ -215,13 +215,17 @@ export class SharedDOMHistory {
       if(!active) return false
       active = false
       this.doc.off("update", onSourceUpdate)
-      binding.destroy()
-      this.#activeDOMPreview = null
-      this.#renderedDocBinding = null
-      this.host.resumeSync()
-      if(!wasObserving) this.host.stopObserving()
-      this.#renderedDoc = null
-      this.#renderedDocObservers.forEach(listener => listener(this.doc))
+      try { binding.destroy() }
+      finally {
+        this.#activeDOMPreview = null
+        this.#renderedDocBinding = null
+        try { this.host.resumeSync() }
+        finally {
+          if(!wasObserving) this.host.stopObserving()
+          this.#renderedDoc = null
+          this.#renderedDocObservers.forEach(listener => listener(this.doc))
+        }
+      }
       return true
     }
     const preview: DOMChangePreview = {
@@ -236,9 +240,9 @@ export class SharedDOMHistory {
         binding.sync()
         if(validate) {
           // Reconcile edits received during review into the private branch first.
-          // A failed check can still reject it without publishing the AI update.
-          if(sourceChanged) Y.applyUpdate(previewYDoc, Y.encodeStateAsUpdate(this.doc, sourceStateVector))
-          validate()
+          // Validation can compare the DOM across the merge and still reject
+          // the preview before the AI update is published.
+          validate(sourceChanged ? () => Y.applyUpdate(previewYDoc, Y.encodeStateAsUpdate(this.doc, sourceStateVector)) : undefined)
         }
         const update = Y.encodeStateAsUpdate(previewYDoc, sourceStateVector)
         this.#applyCapturedUpdate(changeId, update)
@@ -280,15 +284,20 @@ export class SharedDOMHistory {
   }
 
   /** Selectively undoes one captured change, preserving later local and
-   * remote Yjs transactions. A captured change can be undone only once. */
+   * remote Yjs transactions. */
   undoCapturedChange(changeId: string) {
+    return this.#applyCapturedHistory(changeId, "undo")
+  }
+
+  redoCapturedChange(changeId: string) {
+    return this.#applyCapturedHistory(changeId, "redo")
+  }
+
+  #applyCapturedHistory(changeId: string, kind: "undo" | "redo") {
     const undoManager = this.#capturedChanges.get(changeId)
-    if(!undoManager) return false
+    if(!undoManager || this.host.isPaused()) return false
     this.host.commitPendingChanges()
-    undoManager.undo()
-    undoManager.destroy()
-    this.#capturedChanges.delete(changeId)
-    return true
+    return Boolean(undoManager[kind]())
   }
 
   get canUndo() { return this.#undoManager.canUndo() || Boolean(this.widgetData.history("undo")) }

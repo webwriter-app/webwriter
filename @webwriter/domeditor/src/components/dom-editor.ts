@@ -4285,11 +4285,15 @@ export class DomEditor extends LitElement {
       }
     }
     if(action === "goto") return await this.execute({type: "gotoAIEdit", editId})
+    if(action === "redo") return await this.execute({type: "redoAIEdit", editId})
     if(action === "undo") {
       const result = await this.execute({type: "undoAIEdit", editId}) as {status?: unknown}
       const installs = this.aiEditInstalls.get(editId)
       if(result?.status !== "undone" || !installs) return result
-      const unused = await this.unusedAIPackages(installs.names)
+      const unused = await this.unusedAIPackages(installs.names).catch(error => {
+        console.warn("Could not check for unused widget packages after undo", error)
+        return []
+      })
       return unused.length ? {...result, unusedPackages: unused.map(pkg => ({name: pkg.name, label: pkg.label || pkg.name}))} : result
     }
     if(action === "remove-packages") {

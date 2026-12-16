@@ -4,6 +4,7 @@ import type {Schema} from "./schema"
 import {cloneWithoutEditorMarkers, createInertScript, getInertDocument, isContentfulWidget} from "./utility"
 import {layoutContainerOf, layoutPrimitive, documentLayoutMode} from "./document-layout"
 import {freeLayoutProblem} from "./ai-authoring"
+import type {ValidateDOMPreview} from "./domdoc"
 
 /** The index refers to the submitted array, including when a later operation
  * invalidates a relationship established by an earlier one. */
@@ -167,7 +168,7 @@ export class AIValidationDraft {
     })
   }
 
-  run(availableWidgets: readonly string[] = []) {
+  run(availableWidgets: readonly string[] = []): ValidateDOMPreview | undefined {
     if(!this.edits.length) return
     const roots = new Set(this.edits.flatMap(edit => edit.scopes))
     const shell = (source: Element): Element => {
@@ -228,19 +229,22 @@ export class AIValidationDraft {
       if(index !== undefined) changed.set(live, index)
     }
     const layout = documentLayoutMode(this.document.body)
-    const widgets = new Map<Element, Element>()
-    return () => {
+    return mergeSourceChanges => {
+      if(mergeSourceChanges) {
+        // Widgets can initialize or normalize their own light DOM in the
+        // preview. Only compare configurations across the collaboration merge.
+        const widgets = Array.from(changed.keys()).filter(widget =>
+          document.body.contains(widget) && (widget.localName.includes("-") || widget.hasAttribute("is")))
+          .map(widget => ({widget, before: cloneWithoutEditorMarkers(widget, true, {inert: true})}))
+        mergeSourceChanges()
+        for(const {widget, before} of widgets) {
+          if(!document.body.contains(widget) || !before.isEqualNode(cloneWithoutEditorMarkers(widget, true, {inert: true}))) {
+            throw new Error(`The <${widget.localName}> configuration changed during review. Read the widget and check the proposal again.`)
+          }
+        }
+      }
       if(documentLayoutMode(document.body) !== layout) throw new Error("The document layout changed during review. Read the document and check the change again.")
       validateAIContent(schema, changed, kept, document.body, liveLegacy)
-      // Package checks used the widget configuration read for this proposal.
-      // A collaboration update during review can invalidate that configuration.
-      for(const widget of changed.keys()) {
-        if(!document.body.contains(widget) || !(widget.localName.includes("-") || widget.hasAttribute("is"))) continue
-        const current = cloneWithoutEditorMarkers(widget, true, {inert: true})
-        const seen = widgets.get(widget)
-        if(seen && !seen.isEqualNode(current)) throw new Error(`The <${widget.localName}> configuration changed during review. Read the widget and check the proposal again.`)
-        widgets.set(widget, current)
-      }
     }
   }
 }

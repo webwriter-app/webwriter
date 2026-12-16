@@ -939,6 +939,58 @@ describe("Focused AI proposals", () => {
     })
   })
 
+  it("accepts a widget that initializes its configuration during review", async () => {
+    customElements.define("ai-initializing-widget", class extends HTMLElement {
+      connectedCallback() {
+        queueMicrotask(() => { this.setAttribute("data-config", "initialized") })
+      }
+    })
+    await withAIEditor("<p>Introduction</p>", async editor => {
+      const state = editor.features.state.actions
+      const editId = "initializing-widget"
+      const target = aiElementTarget(editor, "p")
+      state.previewAIOperations({type: "previewAIOperations", editId, summary: "Add an exercise.",
+        availableWidgets: ["ai-initializing-widget"], operations: [
+          {type: "insert_html", target, position: "after", html: "<ai-initializing-widget></ai-initializing-widget>"},
+        ]})
+      await Promise.resolve()
+      const widget = document.querySelector("ai-initializing-widget")!
+      expect(widget.getAttribute("data-config")).toBe("initialized")
+      expect(editor.doc.body.toString()).not.toContain("ai-initializing-widget")
+      const remote = new Y.XmlElement("p")
+      remote.insert(0, [new Y.XmlText("Remote edit")])
+      editor.doc.doc.transact(() => editor.doc.body.insert(0, [remote]), "remote-client")
+      expect(state.acceptAIEdit({type: "acceptAIEdit", editId}).status).toBe("applied")
+      expect(document.querySelector("ai-initializing-widget")).toBe(widget)
+      expect(editor.doc.body.toString()).toContain('data-config="initialized"')
+      expect(editor.doc.body.toString()).toContain("Remote edit")
+      expect(editor.isEditingLocked).toBe(false)
+    })
+  })
+
+  it("discards the preview and unlocks editing when a collaborator changes a touched widget", async () => {
+    customElements.define("ai-conflicting-widget", class extends HTMLElement {})
+    await withAIEditor('<ai-conflicting-widget data-config="before"></ai-conflicting-widget><p>Before</p>', editor => {
+      const state = editor.features.state.actions
+      const editId = "conflicting-widget"
+      state.previewAIOperations({type: "previewAIOperations", editId, summary: "Name the widget.", availableWidgets: ["ai-conflicting-widget"], operations: [
+        {type: "set_attributes", target: aiElementTarget(editor, "ai-conflicting-widget"), attributes: {title: "AI title"}},
+      ]})
+      const widget = document.querySelector<HTMLElement>("ai-conflicting-widget")!
+      const sourceWidget = editor.doc.body.get(0) as Y.XmlElement
+      editor.doc.doc.transact(() => sourceWidget.setAttribute("data-config", "remote"), "remote-client")
+      expect(() => state.acceptAIEdit({type: "acceptAIEdit", editId})).toThrow("configuration changed during review")
+      expect(widget.getAttribute("data-config")).toBe("remote")
+      expect(widget.hasAttribute("title")).toBe(false)
+      expect(editor.isEditingLocked).toBe(false)
+      expect(editor.appendix.querySelector(".◆ai-review-toolbar")).toBeNull()
+      expect(editor.doc.hasCapturedChange(editId)).toBe(false)
+
+      state.previewAIDocument({type: "previewAIDocument", editId: "next", summary: "New proposal.", html: "<p>Next</p>"})
+      expect(state.rejectAIEdit({type: "rejectAIEdit", editId: "next"}).status).toBe("rejected")
+    })
+  })
+
   it("previews targeted changes privately, preserves node identity, merges remote edits, and selectively undoes", async () => {
     await withAIEditor('<p class="authored">Before</p><!--keep--><unknown-widget answer="7"></unknown-widget>', async editor => {
       const paragraph = document.querySelector("p")!, widget = document.querySelector("unknown-widget")!, comment = paragraph.nextSibling
@@ -2110,7 +2162,7 @@ describe("StateFeature", () => {
     editor.destroy()
   })
 
-  it("accepts an AI preview and selectively undoes it without removing later edits", async () => {
+  it("accepts, undoes, and redoes an AI preview without removing later edits", async () => {
     document.body.innerHTML = "<p>Before</p>"
     const editor = new DOMEditor()
 
@@ -2139,6 +2191,17 @@ describe("StateFeature", () => {
     expect(undone.status).toBe("undone")
     expect(editor.toHTML(true)).toContain("<p>Before</p>")
     expect(editor.toHTML(true)).toContain("<blockquote>Later local edit</blockquote>")
+
+    const remote = new Y.XmlElement("p")
+    remote.insert(0, [new Y.XmlText("Later remote edit")])
+    editor.doc.doc.transact(() => editor.doc.body.insert(0, [remote]), "remote-client")
+    const redo = () => editor.getActionHandler("redoAIEdit")({type: "redoAIEdit", editId: "edit-accept"})
+    expect(redo()).toEqual({status: "redone"})
+    expect(editor.toHTML(true)).toBe("<p>Later remote edit</p><p>After</p><blockquote>Later local edit</blockquote>")
+    expect(editor.getActionHandler("gotoAIEdit")({type: "gotoAIEdit", editId: "edit-accept"})).toEqual({status: "located"})
+    expect(redo()).toEqual({status: "unavailable"})
+    expect(editor.getActionHandler("undoAIEdit")({type: "undoAIEdit", editId: "edit-accept"})).toEqual({status: "undone"})
+    expect(redo()).toEqual({status: "redone"})
     editor.destroy()
   })
 

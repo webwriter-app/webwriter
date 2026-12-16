@@ -363,6 +363,7 @@ const icons: Record<string, string> = {
   Undo: arrowBackUp,
   AIPromptSubmit: arrowBack,
   Redo: arrowForwardUp,
+  Bolt: bolt,
   History: circleDot,
   Changes: historyToggle,
   Restore: circledUndo,
