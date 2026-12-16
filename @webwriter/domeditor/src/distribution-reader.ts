@@ -1,3 +1,4 @@
+import {installReaderMarks} from "./distribution-marks"
 import {applyUpdate, encodeStateAsUpdate, encodeStateVector} from "yjs"
 import {SharedDOMDoc} from "./domdoc"
 import {DOMEditor, type DOMEditorOptions} from "./domeditor-core"
@@ -268,7 +269,8 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
         // Reader insertion continues through the exact items in its palette.
         : permission !== "insert" && context.allows(permission, element)}})
       if([...configs.values()].some(config => config.permissions.includes("edit"))) {
-        installReaderKeyboards(context)
+        const focusLink = installReaderKeyboards(context)
+        cleanup.push(installReaderMarks(context, focusLink))
       }
     }
     accepted = snapshot(root.documentElement)!

@@ -1,3 +1,4 @@
+export {formatShortcut, shortcutParts} from "./shortcut-labels"
 import {isOnApple} from "./utility"
 import {excludedMarkNames, hasStandardMarkShortcut, primaryMarkOptions, secondaryMarkOptions} from "./marks"
 import {graphicArrangeOperations, graphicShapeOptions, graphicViewportOperations} from "./graphic"
@@ -186,7 +187,7 @@ export const appCommands: readonly AppCommand[] = [
   })),
 ] as const
 
-export const SNIPPET_LABEL_MAX_LENGTH = 250
+export {SNIPPET_LABEL_MAX_LENGTH} from "./insertion"
 export type UserSnippet = {id: string, label: string, html: string}
 
 export type DocumentSettings = {
@@ -514,28 +515,6 @@ export function physicalShortcutForCommand(commandId: string, shortcut: string, 
     (layout.get(`Key${key}`) ?? key).toUpperCase() === letter)
   if(physical) parts[parts.length - 1] = physical
   return parts.join("+")
-}
-
-function shortcutLabel(part: string, layout?: ShortcutLayout) {
-  const code = /^[A-Z]$/.test(part) ? `Key${part}` : /^[0-9]$/.test(part) ? `Digit${part}` : ""
-  return (code && layout?.get(code))?.toUpperCase() || part
-}
-
-export function shortcutParts(shortcut: string, applePlatform = isOnApple(), layout?: ShortcutLayout) {
-  const labels: Record<string, string> = applePlatform
-    ? {Meta: "⌘ Command", Ctrl: "⌃ Control", Alt: "⌥ Option", Shift: "⇧ Shift", Space: "Space"}
-    : {Meta: "Meta", Ctrl: "Ctrl", Alt: "Alt", Shift: "⇧ Shift", Space: "Space"}
-  return shortcut.replace(/^Physical:/, "").split("+").filter(Boolean).map(part => labels[part] ?? shortcutLabel(part, layout))
-}
-
-export function formatShortcut(shortcut: string, applePlatform = isOnApple(), layout?: ShortcutLayout) {
-  if(!shortcut) return ""
-  shortcut = shortcut.replace(/^Physical:/, "")
-  if(applePlatform) {
-    const compact: Record<string, string> = {Meta: "⌘", Ctrl: "⌃", Alt: "⌥", Shift: "⇧"}
-    return shortcut.split("+").map(part => compact[part] ?? shortcutLabel(part, layout)).join("")
-  }
-  return shortcut.split("+").map(part => shortcutLabel(part, layout)).join("+")
 }
 
 /** Combinations consumed by the current operating system or browser chrome

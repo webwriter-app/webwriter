@@ -152,7 +152,18 @@ export function validateDistributionChange(before, after, parseFragment) {
     }
     // Enter, line breaks and inline formatting use the editor's native DOM
     // operations. They are text editing, not palette/template insertion.
-    const proseTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "br", "wbr", "span", "b", "strong", "i", "em", "u", "s", "sub", "sup", "small", "mark", "code", "kbd", "samp", "q", "abbr", "cite", "bdi", "bdo"])
+    const proseTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "br", "wbr", "span", "a", "b", "strong", "i", "em", "u", "s", "sub", "sup", "small", "mark", "code", "kbd", "samp", "q", "abbr", "cite", "bdi", "bdo"])
+    // The Marks drawer can create inline wrappers. Limit new attributes to
+    // the same four text properties and plain links emitted by MarkFeature.
+    const markAttributes = node => {
+      if(node.name === "a") return !!node.attrs.href && Object.entries(node.attrs).every(([name, value]) =>
+        name === "href" && safeAttribute(name, value) || name === "target" && value === "_blank"
+        || name === "rel" && value === "noopener noreferrer")
+      if(node.name !== "span" || !allows(node, "style") || Object.keys(node.attrs).length !== 1 || !node.attrs.style) return false
+      const properties = styleMap(node.attrs.style)
+      return properties && [...properties].every(([key, value]) =>
+        ["font-family", "font-size", "color", "background-color"].includes(key) && !unsafeStyleValue(value))
+    }
     const textAttributes = node => { const attrs = {...node.attrs}; delete attrs.id; return attrs }
     const commentKey = node => JSON.stringify([policy(node), node.value])
     const commentCounts = root => {
@@ -179,8 +190,11 @@ export function validateDistributionChange(before, after, parseFragment) {
       if(node.name === "#text") return true
       if(node.name === "#comment") return retainedComment(node)
       if(!proseTags.has(node.name) || node.namespace !== "http://www.w3.org/1999/xhtml" || node.attrs?.is || node.policy) return false
-      if(inserted && (node.attrs?.id || Object.keys(node.attrs ?? {}).length && !proseSources.some(source => source.name === node.name
-        && same(textAttributes(source), textAttributes(node))))) return false
+      if(inserted && node.attrs?.id) return false
+      if(inserted && Object.keys(node.attrs ?? {}).length && !markAttributes(node)) {
+        if(node.name === "a" || !proseSources.some(source => source.name === node.name
+          && same(textAttributes(source), textAttributes(node)))) return false
+      }
       return (node.children ?? []).every(child => prose(child, inserted))
     }
     // Elements do not need editor-generated IDs to move. Match unchanged DOM
@@ -244,8 +258,11 @@ export function validateDistributionChange(before, after, parseFragment) {
       const newOrder = [...matches.values()].filter(child => parents.get(child) === old)
       // Moving a permitted item past a fixed sibling does not move that sibling.
       // Only the relative order of non-movable anchors must remain unchanged.
-      const fixedBefore = oldOrder.filter(child => !allAllow(child, "move"))
-      const fixedAfter = newOrder.filter(child => !allAllow(child, "move"))
+      // Formatting splits and joins text nodes on either side of a fixed
+      // sibling. Those fragments have no stable identity to compare.
+      const fixed = child => !(child.name === "#text" && allows(old, "edit")) && !allAllow(child, "move")
+      const fixedBefore = oldOrder.filter(fixed)
+      const fixedAfter = newOrder.filter(fixed)
       if(fixedBefore.some((child, index) => child !== fixedAfter[index])) return false
       for(let i = 0; i < current.length;) {
         const matched = matches.get(i)

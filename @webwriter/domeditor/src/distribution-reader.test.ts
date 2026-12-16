@@ -12,6 +12,9 @@ import {mathElement} from "./math"
 import {registerFrameArtifacts} from "./editor-artifacts"
 import type {ShapeKeyboard} from "./components/shape-keyboard"
 import type {MathKeyboard} from "./components/math-keyboard"
+import type {LinkKeyboard} from "./components/link-keyboard"
+import type {RibbonButton} from "./components/ribbon-button"
+import type {RibbonDrawer} from "./components/ribbon-drawer"
 import type {DistributionConfig} from "./distribution.js"
 import type {DistributionReaderContext} from "./distribution-reader"
 
@@ -214,6 +217,108 @@ describe("distribution reader runtime", () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(formula.textContent).toBe("x")
     expect(formula.isConnected).toBe(true)
+  })
+
+  it("uses the ribbon Marks drawer for editable text and preserves the selection across commands", async () => {
+    const {context} = setup('<p>Before <a href="https://existing.example">link</a> after</p><p id="locked">Locked</p>',
+      ["edit", "style"], [at("locked", config([]))])
+    const p = document.querySelector("p")!
+    await waitForReady(context, p)
+    const appendix = context.editor!.appendix
+    const host = appendix.querySelector<HTMLElement>("dom-editor-reader-marks")!
+    const update = async () => {
+      document.dispatchEvent(new Event("selectionchange"))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    $.move(p.firstChild!, 1)
+    await update()
+    expect(host.hidden).toBe(false)
+    expect(host.shadowRoot!.querySelector("ribbon-drawer")).toBeNull()
+    click(host.shadowRoot!.querySelector("button")!)
+    await update()
+    expect(host.shadowRoot!.querySelector('ribbon-drawer[layout="marks"]')).toBeTruthy()
+    $.selectRange(p.firstChild!, 1, p.firstChild!, 4)
+    await update()
+    const drawer = host.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[layout="marks"]')!
+    const action = (name: string) => drawer.querySelector<RibbonButton>(`[action="${name}"]`)!
+    expect(action("Formula").disabled).toBe(true)
+    expect(drawer.querySelectorAll("ribbon-combobox")).toHaveLength(4)
+    click(action("mark:b").shadowRoot!.querySelector("button")!)
+    await update()
+    expect(p.querySelector("b")?.textContent).toBe("efo")
+    expect(action("mark:b").active).toBe(true)
+    expect(document.getSelection()?.toString()).toBe("efo")
+    drawer.querySelector('[name="color"]')!.dispatchEvent(new CustomEvent("ribbon-combobox-change",
+      {bubbles: true, composed: true, detail: {name: "color", value: "red"}}))
+    await update()
+    expect(p.querySelector("span")?.style.color).toBe("red")
+    click(action("removeMarks").shadowRoot!.querySelector("button")!)
+    await update()
+    expect(p.querySelector("span,b")).toBeNull()
+    expect(p.textContent).toBe("Before link after")
+    const locked = document.querySelector("#locked")!
+    $.selectRange(p.firstChild!, 0, locked.firstChild!, 3)
+    await update()
+    expect(host.hidden).toBe(true)
+    $.move(locked.firstChild!, 1)
+    await update()
+    expect(host.hidden).toBe(true)
+    expect(document.body.querySelector("ribbon-drawer, dom-editor-reader-marks")).toBeNull()
+  })
+
+  it("edits a new link through the reader keyboard without creating an empty anchor", async () => {
+    const {context} = setup('<p>New link here</p>', ["edit"])
+    const p = document.querySelector("p")!
+    await waitForReady(context, p)
+    $.selectRange(p.firstChild!, 4, p.firstChild!, 8)
+    document.dispatchEvent(new Event("selectionchange"))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const appendix = context.editor!.appendix
+    const controls = appendix.querySelector("dom-editor-reader-marks")!.shadowRoot!
+    expect(controls.querySelector<RibbonButton>('[action="increaseFontSize"]')!.disabled).toBe(true)
+    document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "k", code: "KeyK", altKey: true, shiftKey: true, bubbles: true, cancelable: true,
+    }))
+    const draft = appendix.querySelector<LinkKeyboard>("dom-editor-link-keyboard")!
+    await draft.updateComplete
+    click(draft.shadowRoot!.querySelector(".close")!)
+    document.dispatchEvent(new Event("selectionchange"))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(context.editor!.features.mark.getLinkState()).toBeNull()
+    expect(document.getSelection()?.toString()).toBe("link")
+    expect(p.querySelector("a")).toBeNull()
+    click(controls.querySelector('[action="mark:a"]')!.shadowRoot!.querySelector("button")!)
+    expect(p.querySelector("a")).toBeNull()
+    const keyboard = appendix.querySelector<LinkKeyboard>("dom-editor-link-keyboard")!
+    await keyboard.updateComplete
+    const input = keyboard.shadowRoot!.querySelector<HTMLInputElement>("#link-search")!
+    input.focus()
+    input.value = "https://new.example"
+    input.dispatchEvent(new Event("input"))
+    input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, composed: true, cancelable: true}))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(p.querySelector("a")?.textContent).toBe("link")
+    expect(p.querySelector("a")?.href).toBe("https://new.example/")
+    expect(document.body.querySelectorAll("p")).toHaveLength(1)
+    expect(appendix.querySelector('[role="status"]')?.textContent).not.toContain("not permitted")
+  })
+
+  it("restores the editable link selection after typing into the keyboard", async () => {
+    const {context} = setup('<p>See <a href="https://before.example">this</a></p>', ["edit"])
+    const anchor = document.querySelector("a")!
+    await waitForReady(context, anchor)
+    $.move(anchor.firstChild!, 2)
+    document.dispatchEvent(new Event("selectionchange"))
+    const keyboard = context.editor!.appendix.querySelector<LinkKeyboard>("dom-editor-link-keyboard")!
+    await keyboard.updateComplete
+    const input = keyboard.shadowRoot!.querySelector<HTMLInputElement>("#link-search")!
+    input.focus()
+    input.value = "https://after.example"
+    input.dispatchEvent(new Event("input"))
+    input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(anchor.href).toBe("https://after.example/")
+    expect(anchor.textContent).toBe("this")
   })
 
   it("applies resize styles and restores unsafe direct presentation changes", async () => {

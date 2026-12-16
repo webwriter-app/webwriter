@@ -1506,7 +1506,8 @@ export class DOMEditor {
 
   /** Sends mark availability and active marks as a DOM-derived bridge event. */
   postMarkState() {
-    if(this.options.reader || this.features.selection.isInDragSelection) return
+    if(this.features.selection.isInDragSelection) return
+    if(this.options.reader) { window.dispatchEvent(new Event("webwriter-distribution-marks")); return }
     if(this.features.transformation.deferTransformSelectionState("markStatePending")) return
     this.features.graphic.rememberTextSelection()
     if(this.features.selection.selectedSectionElement && !this.features.mark.hasSpatialElementSelection || this.features.table.hasCellSelection) {

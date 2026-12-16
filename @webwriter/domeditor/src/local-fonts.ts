@@ -45,6 +45,7 @@ export function fontCSSDataURL(css: string) {
 /** Only the selected family is read. No local file URLs enter the document. */
 export async function embedFontFiles(files: readonly Blob[], familyHint?: string): Promise<EmbeddedFont> {
   if(!files.length) throw new Error("No font files selected")
+  if(import.meta.env.MODE === "reader") throw new Error("The reader uses built-in fonts")
   const {create} = await import("fontkitten")
   let family = familyHint ?? "", generic = "sans-serif"
   const faces: string[] = []

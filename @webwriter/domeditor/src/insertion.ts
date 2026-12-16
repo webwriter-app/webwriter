@@ -3,6 +3,8 @@ import {formElementTypes} from "./form"
 import {isGraphicShapeType} from "./graphic"
 import {mathStructureOptions} from "./math"
 
+export const SNIPPET_LABEL_MAX_LENGTH = 250
+
 export const insertSubmenuHoverDelay = 180
 export const insertSubmenuClickGrace = 250
 

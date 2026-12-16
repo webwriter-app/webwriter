@@ -2,9 +2,9 @@ import {LitElement, css, html, nothing, type CSSResultGroup} from "lit"
 import {live} from "lit/directives/live.js"
 import {ref} from "lit/directives/ref.js"
 import {dropdownChevronStyles} from "./dropdown-chevron.styles"
-import {editorInteractionStyles} from "./editing-controls.styles"
+import {editorInteractionStyles} from "./editor-interaction.styles"
 import {ribbonIcon} from "../ribbon-icons"
-import {formatShortcut} from "../app-settings"
+import {formatShortcut} from "../shortcut-labels"
 import {SiteLanguageController, t} from "../site-language"
 
 export type ComboboxOption = {

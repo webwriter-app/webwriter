@@ -9,7 +9,8 @@ export const isRibbonInput = (target: EventTarget | null): target is HTMLElement
     return true
   }
   return target instanceof HTMLElement && (
-    target.isContentEditable ||
+    // designMode reports even drawer icons as editable. Only actual fields take focus.
+    target.isContentEditable && target.ownerDocument.designMode !== "on" ||
     target.getAttribute("contenteditable") !== null && target.getAttribute("contenteditable") !== "false" ||
     target.getAttribute("role") === "textbox"
   )

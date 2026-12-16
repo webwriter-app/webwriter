@@ -1,10 +1,9 @@
 import {dropdownContentStyles} from "./dropdown-content.styles"
-import {SNIPPET_LABEL_MAX_LENGTH} from "../app-settings"
 import {LitElement, css, html, nothing, type TemplateResult} from "lit"
 import {keyed} from "lit/directives/keyed.js"
-import {editorInteractionStyles, packageUpdateStyles} from "./editing-controls.styles"
+import {editorInteractionStyles, packageUpdateStyles} from "./editor-interaction.styles"
 import { ribbonIcon } from "../ribbon-icons"
-import {insertSubmenuClickGrace, insertSubmenuHoverDelay, isRibbonInsertionDragAction, ribbonElementTag, ribbonInsertionAction, startInsertionDrag} from "../insertion"
+import {SNIPPET_LABEL_MAX_LENGTH, insertSubmenuClickGrace, insertSubmenuHoverDelay, isRibbonInsertionDragAction, ribbonElementTag, ribbonInsertionAction, startInsertionDrag} from "../insertion"
 import {InsertionHover, showsInsertionHover, type InsertionHoverSource} from "./insertion-hover"
 import {SiteLanguageController, t} from "../site-language"
 

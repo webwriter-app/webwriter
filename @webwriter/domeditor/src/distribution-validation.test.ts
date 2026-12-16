@@ -220,6 +220,24 @@ describe("validateDistributionChange", () => {
     expect(validate(before, split.replace("<b>nested</b>", '<img src="https://example.org/unapproved.png">'), [rootConfig(["edit"])])).toBe(false)
   })
 
+  it("allows inline marks around text without enabling other attributes or insertions", () => {
+    const text = (value: string) => `<p>First ${value} last <a href="https://existing.example">link</a> end</p>`
+    const before = text("word")
+    const edit = [rootConfig(["edit"])]
+    const style = [rootConfig(["edit", "style"])]
+    const formatted = text('<b><span style="font-size: 24px; color: red">word</span></b>')
+    expect(validate(before, text("<s>word</s>"), edit)).toBe(true)
+    expect(validate(before, formatted, edit)).toBe(false)
+    expect(validate(before, formatted, style)).toBe(true)
+    expect(validate(formatted, before, style)).toBe(true)
+    expect(validate(before, text('<a href="https://new.example" target="_blank" rel="noopener noreferrer">word</a>'), edit)).toBe(true)
+    for(const markup of ['<a href="javascript:alert(1)">word</a>', '<a href="#" download>word</a>',
+      '<span style="color: red; position: fixed">word</span>', '<span style="color: url(https://example.org)">word</span>',
+      '<span style="color: red" onclick="alert(1)">word</span>']) {
+      expect(validate(before, text(markup), style), markup).toBe(false)
+    }
+  })
+
   it("moves an explicitly permitted item past fixed siblings without granting movement to those siblings", () => {
     const before = '<html id="root"><head></head><body><p id="fixed-a">A</p><p id="moving">Move</p><p id="fixed-b">B</p></body></html>'
     const after = '<html id="root"><head></head><body><p id="moving">Move</p><p id="fixed-a">A</p><p id="fixed-b">B</p></body></html>'

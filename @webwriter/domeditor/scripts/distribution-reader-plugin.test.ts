@@ -23,7 +23,11 @@ describe("distribution reader bundles", () => {
     expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/themes\/base\.css$/))
     expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/features\/selection\.ts$/))
     expect(watchFile).toHaveBeenCalledWith(expect.stringMatching(/src\/features\/manipulation\.ts$/))
+    for (const component of ["mark-controls", "ribbon-drawer", "ribbon-button", "ribbon-menu", "ribbon-combobox"]) {
+      expect(watchFile).toHaveBeenCalledWith(expect.stringContaining("/src/components/" + component + ".ts"))
+    }
     expect(watchFile).not.toHaveBeenCalledWith(expect.stringMatching(/src\/(?:domeditor|serialization|app-settings)\.ts$/))
+    expect(watchFile).not.toHaveBeenCalledWith(expect.stringMatching(/src\/components\/(?:toolbox|editing-controls|distribution-controls)\.ts$/))
     expect(watchFile).not.toHaveBeenCalledWith(expect.stringMatching(/@webwriter\/lit\/index\.js$/))
     expect(watchFile).not.toHaveBeenCalledWith(expect.stringMatching(/\/es-module-lexer\//))
     expect(sources.core.length).toBeGreaterThan(10_000)

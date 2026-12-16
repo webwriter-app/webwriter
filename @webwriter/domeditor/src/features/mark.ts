@@ -675,6 +675,8 @@ export class MarkFeature extends EditorFeature {
   #widgetLinkDraft: {widget: Element, identity: string} | null = null
   #widgetFocus: {widget: HTMLElement, target: HTMLElement} | null = null
   resolveWidgetShortcut?: (event: KeyboardEvent) => string | undefined
+  /** A local link keyboard can collect the address before inserting an anchor. */
+  requestLinkEditing?: () => void
 
   captureListeners: DocumentListenerMap = {
     "ww-markstate": event => {
@@ -3476,6 +3478,7 @@ export class MarkFeature extends EditorFeature {
 
     event.preventDefault()
     event.stopImmediatePropagation()
+    if(option.name === "a" && this.requestLinkEditing) return this.requestLinkEditing()
     const group = mergedMarkGroupFor(option.name)
     if(group?.primary === option.name) this.toggleMarkGroup(option.name)
     else this.toggleMark(option.name)

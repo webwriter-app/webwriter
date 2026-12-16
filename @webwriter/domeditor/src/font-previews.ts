@@ -1,7 +1,7 @@
 import metadata from "./assets/font-previews/metadata.json"
 
 // Import URLs, not image bytes: Vite fingerprints each chunk for cache invalidation.
-const chunks = import.meta.glob<string>("./assets/font-previews/chunk-*.webp", {eager: true, query: "?url", import: "default"})
+const chunks: Record<string, string> = import.meta.env.MODE === "reader" ? {} : import.meta.glob<string>("./assets/font-previews/chunk-*.webp", {eager: true, query: "?url", import: "default"})
 const families = new Map(metadata.families.map((family, index) => [family, index]))
 const preloaded = new WeakMap<Document, HTMLImageElement>()
 
