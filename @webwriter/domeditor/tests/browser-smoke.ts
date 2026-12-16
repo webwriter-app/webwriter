@@ -7,7 +7,11 @@ import {defaultDocumentTheme} from "../src/document-themes"
 
 type Check = {name: string, error?: string}
 const checks: Check[] = []
+const params = new URLSearchParams(location.search)
+const filter = params.get("filter")
 const check = async (name: string, run: () => void | Promise<void>) => {
+  if(filter && !name.includes(filter)) return
+  if(params.has("run")) void fetch("/__native-progress", {method: "POST", body: name})
   try { await run(); checks.push({name}) }
   catch(error) { checks.push({name, error: String(error)}) }
 }
@@ -443,9 +447,8 @@ await check("reader Edit preserves styles and private regions when reopened offl
   const {checkReaderReopen} = await import("./reader-editing")
   await checkReaderReopen()
 })
-const failed = checks.filter(item => item.error)
-document.documentElement.dataset.nativeSmokeStatus = failed.length ? "failed" : "passed"
-if(new URLSearchParams(location.search).has("run")) {
+document.documentElement.dataset.nativeSmokeStatus = checks.length && checks.every(item => !item.error) ? "passed" : "failed"
+if(params.has("run")) {
   await fetch("/__native-result", {
     method: "POST",
     headers: {"content-type": "application/json"},

@@ -8,6 +8,7 @@ import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {createServer} from "vite"
 import ts from "typescript"
+import {checkSelectionInput, selectionInputChecks} from "./selection-input.mjs"
 
 // Read the checks without loading the browser module or running its fixtures.
 async function checkNames(file) {
@@ -27,7 +28,6 @@ async function checkNames(file) {
   return [...names]
 }
 
-const expectedChecks = await checkNames("native-browser.ts")
 const mathVisual = process.argv.includes("--math-visual")
 const performanceMode = process.argv.includes("--performance")
 const widgetStateDiagnostics = process.argv.includes("--widget-state-diagnostics")
@@ -36,11 +36,14 @@ const widgetStorageMode = process.argv.includes("--widget-data-storage")
 const widgetAggregationMode = process.argv.includes("--widget-aggregation")
 const importMapMode = process.argv.includes("--import-map")
 const smoke = process.argv.includes("--smoke")
-const checkFilter = process.argv.find(argument => argument.startsWith("--filter="))?.slice("--filter=".length)
-const filteredChecks = checkFilter ? expectedChecks.filter(name => name.includes(checkFilter)) : expectedChecks
-if(checkFilter && (!filteredChecks.length || smoke || mathVisual || importMapMode || performanceMode || widgetStateMode || widgetStorageMode || widgetAggregationMode)) throw new Error("The filter must match a native check")
 const browserArgument = process.argv.find(argument => argument.startsWith("--browser="))?.slice("--browser=".length)
 const browserName = browserArgument ?? "chromium"
+const expectedChecks = await checkNames(smoke ? "browser-smoke.ts" : "native-browser.ts")
+if(smoke && browserName === "chromium") expectedChecks.push(...selectionInputChecks.keys())
+const checkFilter = process.argv.find(argument => argument.startsWith("--filter="))?.slice("--filter=".length)
+const filteredChecks = checkFilter ? expectedChecks.filter(name => name.includes(checkFilter)) : expectedChecks
+const selectionInput = filteredChecks.filter(name => selectionInputChecks.has(name))
+if(checkFilter && (!filteredChecks.length || mathVisual || importMapMode || performanceMode || widgetStateMode || widgetStorageMode || widgetAggregationMode)) throw new Error("The filter must match a native check")
 if(!["chromium", "firefox", "webkit"].includes(browserName)) throw new Error(`Unsupported native browser: ${browserName}`)
 if(browserName !== "chromium" && !smoke) throw new Error("Firefox and WebKit are supported by --smoke only")
 const chrome = process.env.CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -50,7 +53,6 @@ const swiftDeveloperDir = process.env.WEBKIT_DEVELOPER_DIR ?? process.env.DEVELO
   ?? (existsSync(`${bundledXcodeDeveloperDir}/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift`)
     ? bundledXcodeDeveloperDir
     : undefined)
-const expectedSmokeChecks = await checkNames("browser-smoke.ts")
 const expectedImportMapChecks = await checkNames("import-map-browser.ts")
 let reportResult
 let activeCheck
@@ -208,9 +210,10 @@ try {
     : ["--headless=new", "--disable-gpu", "--disable-software-rasterizer", "--no-first-run", "--disable-popup-blocking", "--autoplay-policy=no-user-gesture-required",
       // Trust only this run's disposable fixture key in its isolated browser profile.
       ...(embedCertificatePin ? [`--ignore-certificate-errors-spki-list=${embedCertificatePin}`] : []),
+      ...(selectionInput.length ? ["--remote-debugging-pipe"] : []),
       ...(performanceMode ? ["--window-size=1920,1080"] : []), `--user-data-dir=${profile}`, url]
   browser = spawn(command, args, {
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: selectionInput.length ? ["ignore", "ignore", "pipe", "pipe", "pipe"] : ["ignore", "ignore", "pipe"],
     // Keep each disposable browser and its helpers in an owned process group.
     detached: process.platform !== "win32",
     ...(browserName === "webkit" && swiftDeveloperDir
@@ -232,6 +235,7 @@ try {
   const result = await Promise.race([resultPromise, browserClosed, failedToStart, timedOut])
   clearTimeout(timeout)
   const checks = Array.isArray(result?.checks) ? result.checks : []
+  if(selectionInput.length && !result?.error) checks.push(...await checkSelectionInput(browser, url, selectionInput))
   const valid = !result?.error && (widgetAggregationMode ? checks.length === 13 && checks.every(check => typeof check?.name === "string")
     : widgetStorageMode ? checks.length === 15 && result.samples?.length === 72 && result.paced?.length === 1
     : widgetStateMode ? checks.length === 1 && checks[0].name === "widget state benchmark"
@@ -239,12 +243,15 @@ try {
     : performanceMode ? checks.length === 5 && ["hover float candidates", "local and remote reconciliation", "frame replica updates", "unchanged widget data", "catalog rendering and Lit settling"].every(name => checks.some(check => check?.name === name))
     : importMapMode ? checks.length === expectedImportMapChecks.length && expectedImportMapChecks.every(name => checks.some(check => check?.name === name))
     : mathVisual ? checks.length >= 4640 && new Set(checks.map(check => check.name)).size === checks.length
-    : smoke ? checks.length === expectedSmokeChecks.length && expectedSmokeChecks.every(name => checks.some(check => check?.name === name))
     : checks.length === filteredChecks.length
     && filteredChecks.every(name => checks.some(check => check?.name === name)))
     && checks.every(check => check && typeof check.name === "string" && check.error === undefined)
   process.stdout.write(JSON.stringify(widgetStateMode || widgetStorageMode ? result : checks, null, 2) + "\n")
   if(!valid) {
+    if(!result?.error && !widgetAggregationMode && !widgetStorageMode && !widgetStateMode && !performanceMode && !importMapMode && !mathVisual) {
+      const missing = filteredChecks.filter(name => !checks.some(check => check?.name === name))
+      if(missing.length) process.stderr.write(`Missing native checks: ${missing.join(", ")}\n`)
+    }
     process.stderr.write(`${result?.error ?? "Native checks failed"}\n${mathVisual && checks.length ? "" : Buffer.concat(errors).toString()}`)
     process.exitCode = 1
   }
