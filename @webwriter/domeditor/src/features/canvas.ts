@@ -380,7 +380,14 @@ export class CanvasFeature extends EditorFeature {
   // for commands, not a text field. Double-click creates a real text item.
   private readonly preventBackgroundInput = (event: Event) => {
     const selection = document.getSelection()
-    if(!selection?.isCollapsed || !selection.anchorNode || selection.anchorNode !== this.editingRoot || !this.ownEvent(event)) return
+    if(!selection?.isCollapsed || !selection.anchorNode) return
+    const root = this.editingRoot
+    if(selection.anchorNode !== root || !this.ownEvent(event)) return
+    // On a blank slide the initial caret is also the insertion point for
+    // the first text box. Let the usual input and composition handlers make it.
+    if(this.editor.features.slides.carousel && (event.type === "compositionstart"
+      || event instanceof InputEvent && ["insertText", "insertReplacementText", "insertCompositionText"].includes(event.inputType))
+      && !this.editor.positioning.items(root, 1).length && this.editor.allows("insert", root)) return
     event.preventDefault()
     event.stopImmediatePropagation()
   }

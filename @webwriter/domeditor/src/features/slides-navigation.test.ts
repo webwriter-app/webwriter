@@ -73,6 +73,27 @@ describe("CSS-only Slides layout (continued)", () => {
     }
   })
 
+  it("starts composition in a single text box only on a blank slide background", () => {
+    const [, two] = seed()
+    const compose = () => {
+      const start = new Event("compositionstart", {bubbles: true, cancelable: true})
+      document.body.dispatchEvent(start)
+      const input = new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertCompositionText", data: "あ"})
+      document.body.dispatchEvent(input)
+      return [start.defaultPrevented, input.defaultPrevented]
+    }
+    document.getSelection()!.collapse(two, 0)
+    const original = two.innerHTML
+    expect(compose()).toEqual([true, true])
+    expect(two.innerHTML).toBe(original)
+    two.querySelector("p")!.remove()
+    editor.features.slides.selectStart(two)
+    expect(compose()).toEqual([false, false])
+    expect(two.querySelectorAll("p")).toHaveLength(1)
+    expect(two.querySelector("p")!.contains($.anchor)).toBe(true)
+    expect($.isEmpty).toBe(true)
+  })
+
   it("uses a gap before non-text content, including widgets, without entering it", async () => {
     const [, two] = seed()
     for(const html of ['<table><tr><td>Cell</td></tr></table>', '<custom-card><p>Private</p></custom-card>', '<p contenteditable="false">Read only</p>', '<blockquote><p>Nested</p></blockquote>']) {
