@@ -94,6 +94,28 @@ describe("SharedDOMDoc scope boundaries", () => {
     privateNodes.forEach((element, index) => expect(peerRoot.children[index]).toBe(element))
   })
 
+  it("does not bind an ordinary sibling to a named or idless policy of the same tag", () => {
+    const make = () => {
+      const root = document.createElement("section")
+      root.innerHTML = '<p>Editable</p><p id="locked">Locked</p><p>Private</p>'
+      root.lastElementChild!.append(document.createProcessingInstruction("ww-distribute", "private"))
+      document.body.append(root)
+      const scopeBoundary = (element: Element) => element.id === "locked" || element.lastChild?.nodeType === 7
+      return {root, scopeBoundary}
+    }
+    const source = new SharedDOMDoc(undefined, undefined, [], [], make())
+    sharedDocs.push(source)
+    source.root.firstElementChild!.textContent = "Edited"
+    source.syncFromDOM()
+    const options = make()
+    const [, locked, local] = options.root.children
+    local.firstChild!.textContent = "Private edit"
+    sharedDocs.push(new SharedDOMDoc(undefined, undefined, [], [], {...options, ydoc: cloneYDoc(source)}))
+    expect(Array.from(options.root.children, child => child.textContent)).toEqual(["Edited", "Locked", "Private edit"])
+    expect(options.root.children[1]).toBe(locked)
+    expect(options.root.children[2]).toBe(local)
+  })
+
   it("matches explicit and idless boundaries in order and rejects type or namespace mismatches", () => {
     const html = '<section id="explicit" data-boundary title="default"></section><section data-boundary title="first"></section><section data-boundary title="second"></section><section id="wrong-type" data-boundary></section><section id="wrong-namespace" data-boundary></section>'
     const source = createOuter(html, undefined, element => element.hasAttribute("data-boundary"))

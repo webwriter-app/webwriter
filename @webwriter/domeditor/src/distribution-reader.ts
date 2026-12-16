@@ -58,7 +58,12 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
   const snapshot = (node: Node) => distributionSnapshot(node, isWidget)
   const appendix = root.body.shadowRoot ?? root.body.attachShadow({mode: "open"})
   if(!Array.from(appendix.children).some(element => element.matches("slot:not([name])"))) appendix.prepend(root.createElement("slot"))
-  const initialDefaults = new Map([...configs.keys()].map(target => [target, snapshot(target === root.documentElement ? root.body : target)]))
+  // Capture storage keys before restoring an outer scope, which can add or
+  // remove siblings before an independently persisted region.
+  const scopes = [...configs].map(([target, config]) => ({
+    target, config, scopeKey: pathFromNode(root.documentElement, target),
+    defaults: snapshot(target === root.documentElement ? root.body : target),
+  }))
   const dock = root.createElement("section")
   dock.className = "◆distribution-reader"
   dock.lang = locale
@@ -218,18 +223,34 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     if(!configs.has(root.documentElement) && !configs.has(root.body)) baseMirror = new SharedDOMDoc(undefined, undefined, [], ["◆"], {
       root: root.body, isWidget, scopeBoundary: element => configs.has(element),
     })
-    for(const [target, config] of [...configs].sort(([a], [b]) => {
-      return a.contains(b) ? -1 : b.contains(a) ? 1 : 0
-    })) {
+    // readDistributionConfigs visits parents before children. Hydrating an
+    // unconfigured wrapper can recreate nested nodes. Bind those mirrors to
+    // the live copies of their unchanged authored defaults.
+    for(const scope of scopes) {
       if(destroyed) return
+      if(!scope.target.isConnected) {
+        const replacements = new Map<string, Element[]>()
+        for(const element of readDistributionConfigs(root).keys()) {
+          if(configs.has(element)) continue
+          const key = JSON.stringify(snapshot(element))
+          if(!replacements.has(key)) replacements.set(key, [])
+          replacements.get(key)!.push(element)
+        }
+        for(const pending of scopes) {
+          if(pending.target.isConnected) continue
+          const replacement = replacements.get(JSON.stringify(pending.defaults))?.shift()
+          if(!replacement) continue
+          configs.delete(pending.target)
+          pending.target = replacement
+          configs.set(replacement, pending.config)
+        }
+      }
+      const {target, config, scopeKey, defaults} = scope
+      if(!target.isConnected) continue
       const scopeRoot = (target === root.documentElement ? root.body : target) as HTMLElement
       if(config.scope === "group") { status.textContent = translate("Group editing requires a connected session."); continue }
       const documentId = root.documentElement.id || root.URL
-      const scopeKey = pathFromNode(root.documentElement, target)
-      const revisionInput = JSON.stringify({
-        config,
-        defaults: initialDefaults.get(target),
-      })
+      const revisionInput = JSON.stringify({config, defaults})
       const revisionBytes = view.crypto.subtle ? await view.crypto.subtle.digest("SHA-256", new TextEncoder().encode(revisionInput)) : undefined
       const revision = revisionBytes ? Array.from(new Uint8Array(revisionBytes), byte => byte.toString(16).padStart(2, "0")).join("") : revisionInput
       const key = `webwriter-distribution:${JSON.stringify([documentId, scopeKey, config.scope, revision])}`

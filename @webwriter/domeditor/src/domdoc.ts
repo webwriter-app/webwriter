@@ -1965,11 +1965,13 @@ export class SharedDOMDoc {
             for(const child of Array.from(container.childNodes)) {
               if(!isElement(child) || !this.#isScopeBoundary(child)) continue
               const name = child.prefix ? `${child.prefix}:${child.localName}` : child.localName
-              for(const id of child.id ? [null, child.id] : [null]) {
-                const key = JSON.stringify([child.namespaceURI, name, id])
-                const bucket = buckets.get(key) ?? []
-                bucket.push(child); buckets.set(key, bucket)
-              }
+              // An ordinary sibling must never consume a private subtree of
+              // the same tag. Idless scopes carry their policy in a direct PI.
+              const instructions = Array.from(childContainer(child).childNodes).flatMap(node =>
+                this.#isProcessingInstruction(node) ? [node.target] : [])
+              const key = JSON.stringify([child.namespaceURI, name, child.id || null, instructions])
+              const bucket = buckets.get(key) ?? []
+              bucket.push(child); buckets.set(key, bucket)
             }
             boundaryCandidates = new Map([...buckets].map(([key, children]) => [key, children.values()]))
           }
@@ -1977,7 +1979,9 @@ export class SharedDOMDoc {
           const namespace = yChild.hasAttribute(INTERNAL_NAMESPACE)
             ? yChild.getAttribute(INTERNAL_NAMESPACE) || null : this.#document.documentElement.namespaceURI
           const name = yChild.getAttribute(INTERNAL_QUALIFIED_NAME) ?? yChild.nodeName
-          const candidates = boundaryCandidates.get(JSON.stringify([namespace, name, id || null]))
+          const instructions = boundaryCandidates.size ? (yChild.toArray() as YXmlNode[]).flatMap(node =>
+            this.#isYProcessingInstruction(node) ? [node.getAttribute(PROCESSING_INSTRUCTION_TARGET)] : []) : []
+          const candidates = boundaryCandidates.get(JSON.stringify([namespace, name, id || null, instructions]))
           for(let next = candidates?.next(); next && !next.done; next = candidates?.next()) {
             const child = next.value
             if(child.parentNode === container && !usedDOMChildren.has(child) && this.#isScopeBoundary(child)
