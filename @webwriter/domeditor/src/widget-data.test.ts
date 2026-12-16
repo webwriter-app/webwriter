@@ -821,9 +821,6 @@ describe("scoped widget data", () => {
   it("orders undo and redo across independent widget data histories", async () => {
     const peer = create(html() + html().replace('id="widget"', 'id="second"'))
     const blocks = Array.from(peer.root.querySelectorAll<HTMLScriptElement>('script[slot="data"]'))
-    let clock = 1000
-    const time = vi.spyOn(performance, "now").mockImplementation(() => ++clock)
-    cleanups.push(() => time.mockRestore())
     const values = () => blocks.map(block => JSON.parse(block.textContent!))
     for(const index of [0, 1]) {
       blocks[index].textContent = JSON.stringify({a: index + 2, b: 1})

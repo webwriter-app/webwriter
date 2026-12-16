@@ -136,11 +136,14 @@ function serialize(block: HTMLScriptElement, value: Value): string {
   return text
 }
 
+// Logical time shared by local document and widget undo managers. A browser
+// clock can assign the same timestamp to successive edits in different scopes.
+let historySequence = 0
 export const widgetDataHistoryTime = "widget-data-history-time"
 export const widgetDataHistoryGroup = "widget-data-history-group"
 export function stampUndo(manager: Y.UndoManager, group?: () => object | undefined, changed?: () => void, stateChanged?: () => void) {
   const stamp = ({stackItem}: {stackItem: {meta: Map<unknown, unknown>}}) => {
-    stackItem.meta.set(widgetDataHistoryTime, performance.now())
+    stackItem.meta.set(widgetDataHistoryTime, ++historySequence)
     const token = manager.undoing || manager.redoing
       ? manager.currStackItem?.meta.get(widgetDataHistoryGroup) : group?.()
     if(token) stackItem.meta.set(widgetDataHistoryGroup, token)
