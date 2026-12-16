@@ -13,6 +13,7 @@ import {
   pathFromNode, nodeAtPath, captureNeighborBoundary, textOffsetIn, textPointAtOffset, createInertScript, clearInlinePlacement, setPart
 } from "./utility"
 import { Schema } from "./schema"
+import {localDistributionInstruction, writeDistributionConfig} from "./distribution-dom"
 import {clearEditorArtifacts, clearEditorMarkerClasses, clearEditorOwnedAttributes, nodeEdgeRect, isTextFieldInteraction} from "./utility"
 import {childNodesInRange, nodesInRange, renderedBoxNodes, renderedClientRect} from "./utility"
 import {authoredDetailsOpen, hasTemporaryDetailsState, markTemporaryDetailsState, widgetLookupForTags} from "./editor-artifacts"
@@ -152,15 +153,6 @@ describe("fixed editor coordinates", () => {
     const width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(window.innerWidth - 15)
     try { expect(fixedClientX(120)).toBe(gutter.includes("both-edges") ? 105 : 120) }
     finally { style.mockRestore(); width.mockRestore() }
-  })
-
-  it.each([15, 30])("does not subtract gutters already excluded from a client width reduced by %i", reduction => {
-    const root = document.documentElement
-    const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({scrollbarGutter: "stable both-edges"} as CSSStyleDeclaration)
-    const client = vi.spyOn(root, "clientWidth", "get").mockReturnValue(window.innerWidth - reduction)
-    const offset = vi.spyOn(root, "offsetWidth", "get").mockReturnValue(window.innerWidth - 30)
-    try { expect(fixedClientX(120)).toBe(reduction === 30 ? 120 : 105) }
-    finally { style.mockRestore(); client.mockRestore(); offset.mockRestore() }
   })
 
   it("keeps overlay-scrollbar coordinates unchanged", () => {
@@ -1818,6 +1810,64 @@ describe("delete()", () => {
 })
 
 describe("cut()", () => {
+  it.each(["cut", "delete"] as const)("removes just the slotted siblings on %s and keeps their host policy", command => {
+    setBody("<div><p>Keep</p><p>B</p><!--note--><p>C</p></div>")
+    const host = document.querySelector("div")!
+    const slot = document.createElement("slot")
+    host.attachShadow({mode: "open"}).append(slot)
+    const [, b, note, c] = Array.from(host.childNodes)
+    writeDistributionConfig(host, {version: 1, scope: "individual", permissions: [], add: [], view: false, items: []})
+    const policy = host.lastChild!
+    $.selectRange(host, 1, host, host.childNodes.length)
+    const fragment = $[command]()
+    expect(host.textContent).toBe("Keep")
+    expect(host.lastChild === policy && host.shadowRoot?.firstChild === slot).toBe(true)
+    if(fragment) {
+      expect(fragment.textContent).toBe("BC")
+      expect(fragment.firstChild === b && b.nextSibling === note && note.nextSibling === c).toBe(true)
+    }
+    if(command === "delete") expect($.isEmpty && $.anchor === host && $.anchorOffset === 1).toBe(true)
+  })
+
+  it.each(["instruction", "comment"])("keeps a displaced %s when cutting all text inside its owner", carrier => {
+    setBody("<p>Left</p>")
+    const owner = document.querySelector("p")!
+    writeDistributionConfig(owner, {version: 1, scope: "individual", permissions: [], add: [], view: false, items: []})
+    const pi = owner.lastChild as ProcessingInstruction
+    // HTML parsing presents the same policy as a comment until hydration.
+    const node = carrier === "instruction" ? pi : document.createComment(`?${pi.target} ${pi.data}?`)
+    if(node !== pi) pi.replaceWith(node)
+    owner.append("Right")
+    $.selectRange(owner, 0, owner, owner.childNodes.length)
+    const fragment = $.cut()
+    expect(fragment.textContent).toBe("LeftRight")
+    expect(Array.from(fragment.childNodes, child => child.nodeType)).toEqual([Node.TEXT_NODE, Node.TEXT_NODE])
+    expect(owner.childNodes.length === 1 && owner.firstChild === node).toBe(true)
+    expect(localDistributionInstruction(owner)?.config.view).toBe(false)
+  })
+
+  it.each(["cut", "delete"] as const)("retains only the policies of surviving selection boundaries on %s", command => {
+    setBody("<p><em>Before</em></p><p>Remove</p><p>After</p>")
+    const [left, middle, right] = document.querySelectorAll("p")
+    const mark = left.querySelector("em")!
+    for(const owner of [left, mark, middle, right]) writeDistributionConfig(owner, {
+      version: 1, scope: "individual", permissions: [], add: [], view: false, items: [],
+    })
+    $.selectRange(mark.firstChild!, 2, right.firstChild!, 2)
+    const fragment = $[command]()
+    expect(document.body.textContent).toBe("Beter")
+    expect(middle.isConnected).toBe(false)
+    for(const owner of [left, mark, right]) {
+      expect(localDistributionInstruction(owner)?.config.view, owner.localName + " " + owner.textContent).toBe(false)
+      expect(owner.lastChild?.nodeType).toBe(Node.PROCESSING_INSTRUCTION_NODE)
+    }
+    expect(localDistributionInstruction(document.body)).toBeUndefined()
+    if(fragment) {
+      expect(fragment.textContent).toBe("foreRemoveAf")
+      expect(localDistributionInstruction(fragment.querySelector("em")!)?.config.view).toBe(false)
+    }
+  })
+
   it("extracts and returns the selected content", () => {
     setBody("<p>hello world</p>")
     $.selectRange(firstText(), 0, firstText(), 5)

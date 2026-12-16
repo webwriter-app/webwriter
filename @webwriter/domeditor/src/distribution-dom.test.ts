@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {beforeEach, describe, expect, it} from "vitest"
 import {distributionTarget, emptyDistributionConfig, encodeDistributionConfig} from "./distribution.js"
-import {effectiveDistribution, filterLiveSessionDocument, getDistributionSelection, hydrateDistributionInstructions, localDistributionInstruction, readDistributionConfigs, writeDistributionConfig} from "./distribution-dom"
+import {effectiveDistribution, filterLiveSessionDocument, getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, localDistributionInstruction, readDistributionConfigs, writeDistributionConfig} from "./distribution-dom"
 
 const config = {...emptyDistributionConfig(), permissions: ["edit" as const]}
 const carrier = (policy = config) => `?${distributionTarget} ${encodeDistributionConfig(policy)}?`
@@ -73,6 +73,16 @@ describe("distribution DOM instructions", () => {
     malformed.data = carrier()
     second.append(document.createComment(carrier()))
     expect(() => hydrateDistributionInstructions(root)).toThrow("Duplicate distribution instruction")
+  })
+
+  it("stops reordering a duplicate pair while keeping the validation error", () => {
+    const cell = document.createElement("td")
+    const first = document.createProcessingInstruction(distributionTarget, encodeDistributionConfig(config))
+    const last = document.createProcessingInstruction(distributionTarget, encodeDistributionConfig(emptyDistributionConfig()))
+    cell.append(first, last)
+    keepDistributionInstructionLast(cell)
+    expect(cell.lastChild === last).toBe(true)
+    expect(() => localDistributionInstruction(cell)).toThrow("Duplicate distribution instruction")
   })
 
   it("removes hidden subtrees without requiring IDs and preserves visible policies", () => {

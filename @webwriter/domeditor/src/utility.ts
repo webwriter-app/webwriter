@@ -1,6 +1,6 @@
 import {nodeAtPath, pathFromNode} from "./dom-readers"
 import {authoredClassValue, clearEditorArtifacts, clearEditorMarkerClasses, copyEditorArtifactState, editorWidgetLookup, isEditorOwnedAttribute, setEditorWidgetLookup} from "./editor-artifacts"
-import {isDistributionPI} from "./distribution-dom"
+import {cloneDistributionInstruction, distributionInstructionNode, isDistributionCarrier, isDistributionPI, ownsDistributionInstruction} from "./distribution-dom"
 export {createAnchorPositioner, type AnchorPositioner} from "./anchor-positioning.js"
 export {clipboardText} from "./clipboard"
 export {authoredClassValue, clearEditorArtifacts, clearEditorMarkerClasses, clearEditorOwnedAttributes, isEditorOwnedAttribute, isEditorOwnedClass, removeEditorMarker} from "./editor-artifacts"
@@ -78,16 +78,11 @@ function editingLayoutChildren(element: Element, selectionRoot?: Element) {
   }).filter(({rect}) => rect.bottom > rect.top)
 }
 
-/** A selection outline needs both the anchor's position and its dimensions. */
-export function supportsBoxAnchors() {
-  return CSS.supports("position-anchor", "--ww-selection") && CSS.supports("width", "anchor-size(width)")
-}
-
 const fixedGutterOffsets = new WeakMap<Document, {key: string, offset: number}>()
 
-/** Keep hit tests in client coordinates. In some engines the root client
- * width includes a leading gutter outside the fixed positioning area.
- * When both gutters are already excluded, fixed left:0 is at client x=0. */
+/** Client rects include the root's leading gutter; fixed CSS insets start
+ * inside it. Keep hit-test geometry in client coordinates and convert only
+ * when positioning fixed editor UI. */
 export function fixedClientX(x: number, doc = document) {
   const view = doc.defaultView
   if(!view) return x
@@ -97,7 +92,7 @@ export function fixedClientX(x: number, doc = document) {
   if(cached?.key === key) return x - cached.offset
   const width = root.clientWidth
   const offset = width && view.getComputedStyle(root).scrollbarGutter?.includes("both-edges")
-    ? Math.max(0, Math.min(view.innerWidth - width, width - root.offsetWidth)) : 0
+    ? Math.max(0, view.innerWidth - width) : 0
   const entry = {key, offset}
   fixedGutterOffsets.set(doc, entry)
   // A refresh can position hundreds of affordances. Avoid flushing styles
@@ -1706,13 +1701,53 @@ export class EditingSelection {
     return fragment
   }
 
+  /** A range can include a trailing permission instruction without the
+   * element it describes. Only ancestors of its endpoints can survive a
+   * partial deletion. A wholly removed subtree keeps its own policy. */
+  private static removeFlowRange(range: Range, cut?: DocumentFragment) {
+    const common = range.commonAncestorContainer
+    // Gecko can leave slotted children in place on deleteContents() and
+    // reject extractContents() on their shadow host. These exact child
+    // boundaries need no splitting or cloning of partial ancestors.
+    if(isElement(common) && common.shadowRoot && range.startContainer === range.endContainer) {
+      const children = Array.from({length: range.endOffset - range.startOffset}, (_, i) => common.childNodes[range.startOffset + i])
+      range.collapse(true)
+      for(const child of children.reverse()) {
+        if(isDistributionCarrier(child) || child.parentNode !== common) continue
+        if(cut) cut.prepend(child)
+        else child.remove()
+      }
+      return
+    }
+    const retained = new Map<Element, ProcessingInstruction | Comment>()
+    if(isElement(common)) for(const point of [range.startContainer, range.endContainer]) {
+      for(let owner = isElement(point) ? point : point.parentElement; owner; owner = owner.parentElement) {
+        const instruction = distributionInstructionNode(owner)
+        if(instruction && range.intersectsNode(instruction)) retained.set(owner, instruction)
+        if(owner === common) break
+      }
+    }
+    if(cut) cut.prepend(range.extractContents())
+    else range.deleteContents()
+    for(const [owner, instruction] of retained) {
+      if(!owner.isConnected || ownsDistributionInstruction(owner)) continue
+      // Extraction can move the instruction to the clipboard's cloned
+      // shell. Give that shell its own instruction and retain the original.
+      if(cut?.contains(instruction)) {
+        if(instruction.parentNode === cut) instruction.remove()
+        else instruction.replaceWith(cloneDistributionInstruction(instruction))
+      }
+      if(!instruction.parentNode) owner.append(instruction)
+    }
+  }
+
   /** Deletes the selected content (a no-op for collapsed selections). */
   static delete() {
     const range = this.range
     const root = getDocumentRoot()
     const selectsRoot = this.selectedElement === root || this.selectedElement === document.body
     const parts = this.flowRanges.reverse()
-    for(const part of parts) part.deleteContents()
+    for(const part of parts) this.removeFlowRange(part)
     if(selectsRoot) this.#selection.setPosition(root, 0)
     else {
       // Deleting across blocks collapses the edited Range into their gap.
@@ -1729,7 +1764,7 @@ export class EditingSelection {
     const root = getDocumentRoot()
     const selectsRoot = this.selectedElement === root || this.selectedElement === document.body
     const fragment = document.createDocumentFragment()
-    for(const part of this.flowRanges.reverse()) fragment.prepend(part.extractContents())
+    for(const part of this.flowRanges.reverse()) this.removeFlowRange(part, fragment)
     if(selectsRoot) this.#selection.setPosition(root, 0)
     else {
       const range = this.range

@@ -101,21 +101,38 @@ function removeInstruction(record: Instruction) {
 
 export function keepDistributionInstructionLast(element: Element) {
   const owner = content(element)
+  // Two instructions are invalid. Never make the order observer swap
+  // them indefinitely while a concurrent edit is being reconciled.
+  if(isDistributionPI(owner.lastChild)) return
   const node = Array.from(owner.childNodes).find(isDistributionPI)
-  if(node && node !== owner.lastChild) owner.append(node)
+  if(node) owner.append(node)
 }
 
 const distributionCommentPattern = new RegExp(`^\\?${distributionTarget}(?:\\s|\\?|$)`)
 
-/** Whether the element carries its own policy, as an instruction or as the
- * comment HTML parses one into. Neither decodes nor validates the policy. */
+export function isDistributionCarrier(node: Node): node is Comment | ProcessingInstruction {
+  return isDistributionPI(node) || node.nodeType === 8 && distributionCommentPattern.test((node as Comment).data)
+}
+
+/** Find the carrier without decoding the policy. It normally comes last,
+ * but an edit can run before the mutation observer restores that order. */
+export function distributionInstructionNode(element: Element) {
+  for(let node = content(element).lastChild; node; node = node.previousSibling) {
+    if(isDistributionCarrier(node)) return node
+  }
+}
+
 export function ownsDistributionInstruction(element: Element): boolean {
-  return Array.from(content(element).childNodes).some(node => isDistributionPI(node)
-    || node.nodeType === 8 && distributionCommentPattern.test((node as Comment).data))
+  return Boolean(distributionInstructionNode(element))
 }
 
 export function isDistributionPI(node: Node | null): node is ProcessingInstruction {
   return node?.nodeType === 7 && (node as ProcessingInstruction).target === distributionTarget
+}
+
+/** Some DOM implementations omit the target when cloning a PI. */
+export function cloneDistributionInstruction(node: ProcessingInstruction | Comment) {
+  return isDistributionPI(node) ? node.ownerDocument.createProcessingInstruction(node.target, node.data) : node.cloneNode()
 }
 
 function appendInstruction(element: Element, config: DistributionConfig) {
