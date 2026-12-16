@@ -21,7 +21,7 @@ default:
   image: node:22-slim  # wie im Dockerfile
   variables:
     BUN_INSTALL_CACHE_DIR: $CI_PROJECT_DIR/.cache/bun
-  cache:
+  cache: &bun-cache
     key:
       prefix: bun
       files: [bun.lock]
@@ -38,6 +38,23 @@ typecheck:
     - npm run typecheck
   # Lokal derzeit rot (doppelte yjs-Typen); sobald grün, allow_failure entfernen.
   allow_failure: true
+
+# Quint simuliert die Modelle. TLC prüft alle erreichbaren Zustände.
+# Vitest spielt die Clipboard-Traces im unit-Job gegen den Editor nach.
+models:
+  extends: .domeditor
+  stage: test
+  cache:
+    - *bun-cache
+    - key:
+        prefix: quint
+        files: ["@webwriter/domeditor/scripts/test-models.mjs"]
+      paths:
+        - "@webwriter/domeditor/.cache/tla2tools-*.jar"
+        - "@webwriter/domeditor/.cache/apalache-*.jar"
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends default-jre-headless ca-certificates tar > /dev/null
+    - npm run test:models
 
 unit:
   extends: .domeditor
