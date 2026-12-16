@@ -3,13 +3,16 @@ import {batchPresentationStates, clearPresentationState, hasPresentationState, p
 import {createAnchorPositioner} from "../anchor-positioning.js"
 import {EditorFeature} from "."
 import {remapPastedAuthoredIds} from "../authored-identities"
+import {distributionInstructionNode, isDistributionCarrier} from "../distribution-dom"
 import {popupContentAncestor} from "../element-names"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {clipboardText, clipboardTransferContent, writeClipboardTransfer} from "../clipboard"
 import type {Transaction} from "yjs"
-import {$, atomicEditingContainer, caretRect, fixedClientX, authoredClassValue, captureRangeIdentity, cloneWithoutEditorMarkers, createStylesheet, figureSelectionTarget, getInertDocument, isAppendixInteraction, isAtomicEditingElement, isOutOfFlow, modifierKeyDown, nodeEdgeRect, plainTextFromDOM, removeEditorMarker} from "../utility"
+import {$, atomicEditingContainer, caretRect, fixedClientX, authoredClassValue, captureRangeIdentity, cloneWithoutEditorMarkers, createStylesheet, figureSelectionTarget, getInertDocument, isAppendixInteraction, isAtomicEditingElement, isOutOfFlow, modifierKeyDown, nodeEdgeRect, plainTextFromDOM, removeEditorMarker, textPointAtOffset} from "../utility"
 import {
   buildTableMap,
+  canGroupTableRows,
+  copyTablePolicy,
   setTableRowGroups,
   setTableRowCellType,
   cellForNode,
@@ -36,6 +39,33 @@ type CellResize = ResizeStyle & {width: number}
 
 const resizeDragThreshold = 4
 const tableGapOffset = 8
+
+// A cell owns its instruction even when every editable child is replaced.
+// Pasting into an unconfigured cell can bring the source cell's policy.
+function replaceCellContents(cell: HTMLTableCellElement, nodes: Node[] = []) {
+  const policy = distributionInstructionNode(cell)
+  if(policy) cell.replaceChildren(...nodes.filter(node => !isDistributionCarrier(node)), policy)
+  else cell.replaceChildren(...nodes)
+}
+
+// A merged cell can represent just one cell policy and belongs to the
+// first row. Both local and inherited row restrictions must survive.
+function canMergeCells(cells: HTMLTableCellElement[]) {
+  if(cells.length < 2) return false
+  const first = cells[0], row = first.parentElement!
+  const policy = distributionInstructionNode(first), rowPolicy = distributionInstructionNode(row)
+  let previous = row
+  for(const cell of cells) {
+    const other = distributionInstructionNode(cell)
+    if(policy?.nodeType !== other?.nodeType || policy?.data !== other?.data) return false
+    if(cell.parentElement === previous) continue
+    previous = cell.parentElement!
+    if(previous.parentElement !== row.parentElement) return false
+    const inherited = distributionInstructionNode(previous)
+    if(rowPolicy?.nodeType !== inherited?.nodeType || rowPolicy?.data !== inherited?.data) return false
+  }
+  return true
+}
 
 function cellTagForRow(row: HTMLTableRowElement) {
   const cells = Array.from(row.children).filter(child => child.matches(tableCellSelector))
@@ -87,7 +117,8 @@ export class TableFeature extends EditorFeature {
   private touchResizeGrip: HTMLButtonElement | null = null
   private anchorCell: HTMLTableCellElement | null = null
   private focusCell: HTMLTableCellElement | null = null
-  private pasteLifecycle = 0
+  private clipboardLifecycle = 0
+  private initialCompositionCell: HTMLTableCellElement | null = null
   private dragPointerId: number | null = null
   private pendingCell: HTMLTableCellElement | null = null
   private pointerSelecting = false
@@ -209,7 +240,7 @@ export class TableFeature extends EditorFeature {
 
   disable() {
     if(!this.isEnabled) return
-    this.pasteLifecycle++
+    this.clipboardLifecycle++
     this.splitPreview = false
     window.removeEventListener("blur", this.finishResize)
     window.removeEventListener("resize", this.scheduleGaps)
@@ -574,6 +605,7 @@ export class TableFeature extends EditorFeature {
   }
 
   clearCellSelection(post = true) {
+    this.initialCompositionCell = null
     const hadSelection = this.hasCellSelection || Boolean(this.anchorCell || this.focusCell)
     this.hoverSplitTable(false)
     this.anchorCell = null
@@ -612,6 +644,7 @@ export class TableFeature extends EditorFeature {
       else if(this.anchorCell !== this.focusCell) return null
     }
     if(!count) return count
+    if(!canGroupTableRows(map.table, map.rows.slice(0, count), "thead")) return null
     if(map.rows.length > 1 && map.rows.slice(0, count).some(row => row.parentElement?.localName === "tfoot")) return null
     // Moving rows into one group must neither cut a span nor grow a span
     // whose effective length was limited by its original row group.
@@ -622,6 +655,7 @@ export class TableFeature extends EditorFeature {
   private canToggleFooter(map: TableMap) {
     if(map.limited || !map.rows.length) return false
     const boundary = map.rows.length - 1
+    if(!canGroupTableRows(map.table, [map.rows[boundary]], "tfoot")) return false
     return !map.placements.some(cell => cell.row < boundary && cell.row + cell.rowSpan > boundary)
   }
 
@@ -639,7 +673,7 @@ export class TableFeature extends EditorFeature {
       rows: map.rows.length,
       columns: map.width,
       selectedCells: selected.length,
-      canMerge: selected.length > 1 && selected.every(cell => cell.parentElement?.parentElement === selected[0].parentElement?.parentElement),
+      canMerge: canMergeCells(selected),
       canSplit: cells.some(cell => {
         const placement = placementForCell(map, cell)
         return Boolean(placement && (placement.rowSpan > 1 || placement.columnSpan > 1))
@@ -819,7 +853,7 @@ export class TableFeature extends EditorFeature {
     const table = this.selectedTable
     if(!table || !this.hasCellSelection) return
     const selected = this.selectedCells
-    if(!selected.every(cell => cell.parentElement?.parentElement === selected[0]?.parentElement?.parentElement)) return
+    if(!canMergeCells(selected)) return
     const map = this.normalizeTable(table)
     const rectangle = this.cellRectangle(map)
     if(!rectangle) return
@@ -827,10 +861,12 @@ export class TableFeature extends EditorFeature {
       .sort((a, b) => a.row - b.row || a.column - b.column)
     if(placements.length < 2) return
     const primary = placements[0].cell
+    const policy = distributionInstructionNode(primary)
     placements.slice(1).forEach(({cell}) => {
-      primary.append(...Array.from(cell.childNodes))
+      primary.append(...Array.from(cell.childNodes).filter(node => !isDistributionCarrier(node)))
       cell.remove()
     })
+    if(policy) primary.append(policy)
     const rowSpan = rectangle.bottom - rectangle.top + 1
     const columnSpan = rectangle.right - rectangle.left + 1
     rowSpan > 1 ? primary.setAttribute("rowspan", String(rowSpan)) : primary.removeAttribute("rowspan")
@@ -852,7 +888,9 @@ export class TableFeature extends EditorFeature {
         for(let column = placement.column; column < placement.column + placement.columnSpan; column++) {
           if(row === placement.row && column === placement.column) continue
           const current = buildTableMap(table)
-          this.insertCellAt(current, row, column, newCellForRow(current.rows[row], placement.cell))
+          const cell = newCellForRow(current.rows[row], placement.cell)
+          copyTablePolicy(placement.cell, cell)
+          this.insertCellAt(current, row, column, cell)
         }
       }
     })
@@ -890,6 +928,8 @@ export class TableFeature extends EditorFeature {
         if(parent.localName === "thead") setTableRowCellType(row, "td")
       }
     })
+    for(const [parent, section] of sectionClones) copyTablePolicy(parent, section)
+    copyTablePolicy(table, next)
     Array.from(table.children).filter(child => child.matches("thead, tbody, tfoot") && !child.querySelector("tr")).forEach(child => child.remove())
     table.after(next)
     const cell = next.querySelector<HTMLTableCellElement>(tableCellSelector)
@@ -974,7 +1014,8 @@ export class TableFeature extends EditorFeature {
   deleteSelection() {
     const selected = this.selectedCells
     const table = tableForNode(selected[0])
-    if(!selected.length || !table) return false
+    const anchor = this.anchorCell, focus = this.focusCell
+    if(!selected.length || !table || !anchor || !focus) return false
 
     const map = buildTableMap(table)
     const rectangle = this.cellRectangle(map)
@@ -982,8 +1023,10 @@ export class TableFeature extends EditorFeature {
     const wholeRows = rectangle.left === 0 && rectangle.right === map.width - 1
     const wholeColumns = rectangle.top === 0 && rectangle.bottom === map.rows.length - 1
     if(!wholeRows && !wholeColumns) {
-      selected.forEach(cell => cell.replaceChildren())
-      this.selectCells(selected[0], selected.at(-1)!)
+      selected.forEach(cell => replaceCellContents(cell))
+      // The last cell in DOM order need not cover the bottom-right corner
+      // of a merged rectangle. Clearing contents leaves both endpoints valid.
+      this.selectCells(anchor, focus)
       return true
     }
 
@@ -1068,6 +1111,7 @@ export class TableFeature extends EditorFeature {
   async cut() {
     const table = this.selectedTable
     if(!this.isEnabled || !this.editableTable(table)) return false
+    const lifecycle = this.clipboardLifecycle
     const anchor = this.anchorCell
     const focus = this.focusCell
     const selected = this.selectedCells
@@ -1078,7 +1122,7 @@ export class TableFeature extends EditorFeature {
         identity: captureRangeIdentity(range)}
     })
     const copied = await this.copy()
-    if(!copied || !this.isEnabled || !this.editableTable(table)
+    if(!copied || !this.isEnabled || lifecycle !== this.clipboardLifecycle || !this.editableTable(table)
       || this.anchorCell !== anchor || this.focusCell !== focus) return false
     const current = this.selectedCells
     if(current.length !== selected.length || current.some((cell, index) => cell !== selected[index])) return false
@@ -1143,7 +1187,7 @@ export class TableFeature extends EditorFeature {
     const table = this.selectedTable
     if(!table || !matrix.length || !matrix.some(row => row.length)) return false
     if(matrix.some(row => row.some(content => !this.editor.schema.allowsPlacement("td", content)))) return false
-    let map = this.normalizeTable(table)
+    let map = buildTableMap(table)
     const target = this.pasteTargetCell
     const placement = target && placementForCell(map, target)
     const rectangle = this.cellRectangle(map) ?? (placement ? completeCellRectangle(map, placement, placement) : null)
@@ -1152,6 +1196,19 @@ export class TableFeature extends EditorFeature {
     const sourceColumns = Math.max(...matrix.map(row => row.length))
     const targetRows = this.hasCellSelection ? Math.max(sourceRows, rectangle.bottom - rectangle.top + 1) : sourceRows
     const targetColumns = this.hasCellSelection ? Math.max(sourceColumns, rectangle.right - rectangle.left + 1) : sourceColumns
+    // Two policies cannot share one cell. Refuse an incompatible grid
+    // before growing the table or overwriting any earlier destination.
+    if(matrix.some(row => row.some(nodes => nodes.some(isDistributionCarrier)))) {
+      for(const {cell, row, column, rowSpan, columnSpan} of map.placements) {
+        const top = Math.max(row - rectangle.top, 0), left = Math.max(column - rectangle.left, 0)
+        if(row + rowSpan <= rectangle.top || column + columnSpan <= rectangle.left
+          || top >= targetRows || left >= targetColumns) continue
+        const incoming = matrix[top % sourceRows][left % sourceColumns]?.find(isDistributionCarrier)
+        if(!incoming) continue
+        const current = distributionInstructionNode(cell)
+        if(current && !current.isEqualNode(incoming)) return false
+      }
+    }
     const sizedMap = this.ensureSize(table, rectangle.top + targetRows, rectangle.left + targetColumns)
     if(!sizedMap) return false
     map = sizedMap
@@ -1186,11 +1243,11 @@ export class TableFeature extends EditorFeature {
           }
         }
         remap(fragment)
-        for(const {target, nodes} of placements) target.replaceChildren(...nodes)
+        for(const {target, nodes} of placements) replaceCellContents(target, nodes)
         for(const {target, source} of repeated) {
-          fragment.append(...staged(source))
+          fragment.replaceChildren(...staged(source))
           remap(fragment)
-          target.replaceChildren(fragment)
+          replaceCellContents(target, Array.from(fragment.childNodes))
         }
       }
     }
@@ -1216,9 +1273,9 @@ export class TableFeature extends EditorFeature {
     tableRange.selectNodeContents(table)
     const identity = captureRangeIdentity(tableRange)
     const htmlBefore = (cloneWithoutEditorMarkers(table, true, {inert: true}) as Element).outerHTML
-    const lifecycle = this.pasteLifecycle
+    const lifecycle = this.clipboardLifecycle
     const stillCurrent = () => {
-      if(!this.isEnabled || lifecycle !== this.pasteLifecycle || !this.editableTable(table)
+      if(!this.isEnabled || lifecycle !== this.clipboardLifecycle || !this.editableTable(table)
         || this.anchorCell !== anchor || this.focusCell !== focus
         || this.selectedTable !== table || this.pasteTargetCell !== target) return false
       const currentSelection = document.getSelection()
@@ -1262,18 +1319,27 @@ export class TableFeature extends EditorFeature {
   }
 
   private startCellComposition(event: CompositionEvent) {
+    this.initialCompositionCell = null
     if(event.defaultPrevented || !this.hasCellSelection) return
     const cell = this.textEntryCell()
     if(!cell) { event.preventDefault(); return }
     // Give native composition the replacement range before the browser
     // creates its non-cancelable composition updates.
+    const reversed = this.anchorCell !== cell
     this.clearCellSelection(false)
-    $.selectRange(cell, 0, cell, cell.childNodes.length)
+    if(reversed) this.initialCompositionCell = cell
+    const policy = distributionInstructionNode(cell)
+    if(policy && policy !== cell.lastChild) cell.append(policy)
+    $.selectRange(cell, 0, cell, cell.childNodes.length - Number(Boolean(policy)))
     this.editor.features.selection.processSelection()
     this.editor.postSelectionPath()
   }
 
   private insertCellText(event: InputEvent) {
+    const composing = this.initialCompositionCell
+    if(composing && (!event.isComposing || event.defaultPrevented || !composing.contains($.anchor) || !composing.contains($.focus))) {
+      this.initialCompositionCell = null
+    }
     if(event.defaultPrevented || !this.hasCellSelection || !event.cancelable || event.isComposing || !event.data
       || !["insertText", "insertReplacementText"].includes(event.inputType)) return
     event.preventDefault()
@@ -1284,7 +1350,7 @@ export class TableFeature extends EditorFeature {
     try {
       this.clearCellSelection(false)
       const text = cell.ownerDocument.createTextNode(event.data)
-      cell.replaceChildren(text)
+      replaceCellContents(cell, [text])
       $.move(text, text.length)
       this.editor.features.selection.processSelection()
     }
@@ -1780,8 +1846,23 @@ export class TableFeature extends EditorFeature {
   activeListeners = {
     click: (event: MouseEvent) => this.insertAtGap(event),
     compositionstart: (event: CompositionEvent) => this.startCellComposition(event),
+    compositionend: () => { this.initialCompositionCell = null },
+    input: (event: Event) => {
+      // Chromium can position the first candidate relative to the old
+      // rectangle anchor even though it replaced the top-left cell.
+      // Leave selection and subsequent composition updates to the IME.
+      const cell = this.initialCompositionCell
+      this.initialCompositionCell = null
+      if(!cell?.isConnected || !(event instanceof InputEvent) || !event.isComposing || !event.data
+        || event.inputType !== "insertCompositionText" || cell.textContent !== event.data) return
+      const selection = document.getSelection()
+      if(selection?.isCollapsed && !cell.contains(selection.anchorNode) && tableForNode(selection.anchorNode) === tableForNode(cell)) {
+        selection.collapse(...textPointAtOffset(cell, event.data.length))
+      }
+    },
     beforeinput: (event: InputEvent) => this.insertCellText(event),
     pointerdown: (event: PointerEvent) => {
+      this.initialCompositionCell = null
       if(event.button !== 0 || event.pointerType === "touch" && event.isPrimary === false) return
       if(this.dragPointerId !== null) {
         if(this.dragPointerId !== event.pointerId) return

@@ -4,6 +4,8 @@ import "happy-dom"
 import "@testing-library/jest-dom/vitest"
 
 import {DOMEditor} from "../domeditor"
+import {filterLiveSessionDocument, localDistributionInstruction, writeDistributionConfig} from "../distribution-dom"
+import {emptyDistributionConfig} from "../distribution.js"
 import {$} from "../utility"
 import {hasPresentationState, presentationStateElements} from "../presentation-state.js"
 import {hasAnchorControl, hasAnchorTarget} from "../anchor-positioning.test-utils"
@@ -759,6 +761,97 @@ describe("table cell selection", () => {
     expect(first.contains($.focus)).toBe(true)
     expect(second.textContent).toBe("Second")
     document.body.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true}))
+  })
+
+  it.each(["outside", "inside", "left", "replaced"] as const)("limits first IME caret recovery to the current cell (%s)", mode => {
+    document.body.innerHTML = "<table><tbody><tr><th><strong>First</strong></th><td>Other</td></tr></tbody></table>"
+    const [first, second] = cells()
+    editor.features.table.selectCells(second, first)
+    document.body.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true, cancelable: true}))
+    const composing = (type: string) => new InputEvent(type, {bubbles: true, inputType: "insertCompositionText", isComposing: true, data: "ab"})
+    const selection = document.getSelection()!
+    if(mode === "left") selection.collapse(second.firstChild, 0)
+    document.body.dispatchEvent(composing("beforeinput"))
+    const text = first.querySelector("strong")!.firstChild as Text
+    text.data = "ab"
+    if(mode === "replaced") first.replaceWith(first.cloneNode(true))
+    if(mode === "inside") selection.collapse(text, 1)
+    else selection.collapse(second.firstChild, 5)
+    document.body.dispatchEvent(composing("input"))
+    if(mode === "outside" || mode === "inside") {
+      expect(selection.anchorNode === text).toBe(true)
+      expect(selection.anchorOffset).toBe(mode === "inside" ? 1 : 2)
+    }
+    else expect(selection.anchorNode === second.firstChild).toBe(true)
+    // A later independent caret must never be dragged back.
+    selection.collapse(second.firstChild, 3)
+    document.body.dispatchEvent(composing("input"))
+    expect(selection.anchorNode === second.firstChild && selection.anchorOffset === 3).toBe(true)
+    document.body.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true}))
+  })
+
+  it("keeps a private cell private through typing, undo and redo", () => {
+    document.body.innerHTML = "<table><tbody><tr><th>Answer</th><td>Other</td></tr></tbody></table>"
+    const [first, second] = cells()
+    writeDistributionConfig(first, {...emptyDistributionConfig(), view: false})
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const check = (text: string) => {
+      expect(cells()[0].textContent).toBe(text)
+      const live = new DOMParser().parseFromString(editor.toHTML(true), "text/html")
+      filterLiveSessionDocument(live)
+      expect(live.body.textContent).toBe("Other")
+    }
+    editor.features.table.selectCells(second, first)
+    document.body.dispatchEvent(new InputEvent("beforeinput", {inputType: "insertText", data: "秘密", cancelable: true, bubbles: true}))
+    editor.doc.syncFromDOM()
+    check("秘密")
+    editor.doc.undo()
+    check("Answer")
+    editor.doc.redo()
+    check("秘密")
+  })
+
+  it("pastes a spanning cell into configured destinations without overwriting their policies", () => {
+    document.body.innerHTML = "<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>"
+    const [first, second] = cells()
+    const hidden = {...emptyDistributionConfig(), view: false}
+    writeDistributionConfig(first, hidden)
+    writeDistributionConfig(second, emptyDistributionConfig())
+    editor.features.table.selectCells(second, first)
+    const data = new DataTransfer()
+    data.setData("text/html", '<meta name="webwriter-clipboard" content="1"><table><tbody><tr><td colspan="2"><b>New</b></td></tr></tbody></table>')
+    document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+    expect(cells().map(cell => cell.textContent)).toEqual(["New", "New"])
+    expect(cells().map(cell => localDistributionInstruction(cell)?.config)).toEqual([hidden, emptyDistributionConfig()])
+  })
+
+  it("keeps the clipboard policy on an unconfigured cell and rejects conflicting grid pastes atomically", () => {
+    document.body.innerHTML = "<table><tbody><tr><td>A</td><td>B</td><td>C</td></tr></tbody></table>"
+    const [first, second, third] = cells()
+    const hidden = {...emptyDistributionConfig(), view: false}
+    writeDistributionConfig(second, hidden)
+    const table = editor.features.table
+    const data = new DataTransfer()
+    const copy = () => document.dispatchEvent(new ClipboardEvent("copy", {clipboardData: data, bubbles: true, cancelable: true}))
+    const paste = () => document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}))
+    table.selectCells(second)
+    copy()
+    expect(data.getData("text/html")).toContain("<?ww-distribute ")
+    table.selectCells(third)
+    paste()
+    expect(third.textContent).toBe("B")
+    expect(localDistributionInstruction(third)?.config).toEqual(hidden)
+    paste()
+    expect(localDistributionInstruction(third)?.config).toEqual(hidden)
+    // The conflict is in the second column. The first must not be changed.
+    table.selectCells(first, second)
+    copy()
+    writeDistributionConfig(third, emptyDistributionConfig())
+    table.selectCells(second, third)
+    const before = editor.toHTML(true)
+    paste()
+    expect(editor.toHTML(true)).toBe(before)
   })
 
   it("publishes disabled text formatting while a cell rectangle is selected", () => {
@@ -2198,6 +2291,49 @@ describe("table actions", () => {
     expect(cells()[0].innerHTML).toContain("<em>A</em>")
   })
 
+  it.each(["cell", "row"] as const)("does not merge a public selection across a private %s boundary", kind => {
+    document.body.innerHTML = "<table><tbody><tr><td>Public</td></tr><tr><td>Private</td></tr></tbody></table>"
+    const [first, second] = cells()
+    writeDistributionConfig(kind === "row" ? second.parentElement! : second, {...emptyDistributionConfig(), view: false})
+    const table = editor.features.table
+    table.selectCells(second, first)
+    const before = editor.toHTML(true)
+    expect(table.getState()?.canMerge).toBe(false)
+    table.actions.mergeTableCells({type: "mergeTableCells"})
+    expect(editor.toHTML(true)).toBe(before)
+    expect(table.selectedCells).toEqual([first, second])
+  })
+
+  it("retains a single instruction on a merged private cell and restores the policy on split", () => {
+    document.body.innerHTML = "<table><tbody><tr><td>A</td><td><em>B</em></td></tr></tbody></table>"
+    const [first, second] = cells()
+    const hidden = {...emptyDistributionConfig(), view: false}
+    for(const cell of [first, second]) writeDistributionConfig(cell, hidden)
+    const original = first.lastChild, mark = second.firstChild
+    const table = editor.features.table
+    table.selectCells(second, first)
+    expect(table.getState()?.canMerge).toBe(true)
+    table.actions.mergeTableCells({type: "mergeTableCells"})
+    expect(cells()).toHaveLength(1)
+    expect(localDistributionInstruction(first)?.node === original).toBe(true)
+    expect(first.lastChild === original).toBe(true)
+    expect(first.querySelector("em")).toBe(mark)
+    table.actions.splitTableCells({type: "splitTableCells"})
+    expect(cells().map(cell => localDistributionInstruction(cell)?.config)).toEqual([hidden, hidden])
+  })
+
+  it.each(["table", "tbody"])("keeps private rows private in both halves of a split %s", owner => {
+    document.body.innerHTML = "<table><tbody><tr><td>A</td></tr><tr><td>B</td></tr></tbody></table><p>Public</p>"
+    writeDistributionConfig(document.querySelector(owner)!, {...emptyDistributionConfig(), view: false})
+    const table = editor.features.table
+    table.selectCells(cells()[0])
+    table.actions.splitTable({type: "splitTable"})
+    expect(document.querySelectorAll("table")).toHaveLength(2)
+    const live = new DOMParser().parseFromString(editor.toHTML(true), "text/html")
+    filterLiveSessionDocument(live)
+    expect(live.body.textContent).toBe("Public")
+  })
+
   it("splits a table at the selection without copying column definitions", () => {
     document.body.innerHTML = `<table class="data ◆table-marker"><colgroup class="columns ◆column-marker"><col><col></colgroup><thead><tr><th>A</th><th>B</th></tr></thead>
       <tbody class="rows ◆row-marker"><tr><td>C</td><td>D</td></tr><tr><td>E</td><td>F</td></tr></tbody></table>`
@@ -2444,7 +2580,7 @@ describe("table clipboard and split regressions", () => {
     finally { Object.defineProperty(navigator.clipboard, "write", {configurable: true, value: original}) }
   })
 
-  it.each(["selection", "content", "replacement", "widget", "disable"])("does not cut stale cells after a pending clipboard write: %s", async change => {
+  it.each(["selection", "content", "replacement", "widget", "disable", "disable and re-enable"])("does not cut stale cells after a pending clipboard write: %s", async change => {
     document.body.innerHTML = "<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>"
     const [first, second] = cells()
     editor.features.table.selectCells(first)
@@ -2461,7 +2597,13 @@ describe("table clipboard and split regressions", () => {
         document.body.append(widget)
         widget.append(first.closest("table")!)
       }
-      if(change === "disable") editor.features.table.disable()
+      if(change === "disable" || change === "disable and re-enable") {
+        editor.features.table.disable()
+        if(change === "disable and re-enable") {
+          editor.features.table.enable()
+          editor.features.table.selectCells(first)
+        }
+      }
       resolve()
       expect(await cut).toBe(false)
       expect(first.isConnected).toBe(true)

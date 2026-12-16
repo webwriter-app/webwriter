@@ -1,4 +1,5 @@
 import {clearEditorMarkerClasses} from "./utility"
+import {cloneDistributionInstruction, distributionInstructionNode, isDistributionCarrier} from "./distribution-dom"
 import type {ElementStyleState} from "./editor-bridge"
 
 export const tableCellSelector = "td, th"
@@ -219,6 +220,34 @@ export function setTableRowCellType(row: HTMLTableRowElement, tag: "td" | "th", 
   }
 }
 
+export function copyTablePolicy(source: Element, target: Element) {
+  const policy = distributionInstructionNode(source)
+  if(policy) target.append(cloneDistributionInstruction(policy))
+}
+
+function rowSection(row: HTMLTableRowElement) {
+  const parent = row.parentElement
+  return parent?.localName === "table" ? null : parent
+}
+
+function sameSectionPolicy(first: Element | null, second: Element | null) {
+  if(first === second) return true
+  const a = first && distributionInstructionNode(first)
+  const b = second && distributionInstructionNode(second)
+  return a?.nodeType === b?.nodeType && a?.data === b?.data
+}
+
+// A table can have multiple bodies, but just one header and footer.
+// Check every source section before moving even the first selected row.
+export function canGroupTableRows(table: HTMLTableElement, rows: HTMLTableRowElement[], name: "thead" | "tfoot") {
+  if(!rows.length) return false
+  const destination = name === "thead" ? table.tHead : table.tFoot
+  const sections = new Set(rows.map(rowSection))
+  const reference = destination ?? rowSection(rows[0])
+  for(const section of sections) if(!sameSectionPolicy(reference, section)) return false
+  return true
+}
+
 /** Change the leading header rows or the final footer row. */
 export function setTableRowGroups(table: HTMLTableElement, header?: number, footer?: boolean) {
   const changedCells = new Map<HTMLTableCellElement, HTMLTableCellElement>()
@@ -226,16 +255,21 @@ export function setTableRowGroups(table: HTMLTableElement, header?: number, foot
   const rows = tableRows(table)
   const first = rows[0]
   const last = rows.at(-1)
+  if(!first || !last || header && !canGroupTableRows(table, rows.slice(0, header), "thead")
+    || footer && !canGroupTableRows(table, [last], "tfoot")) return changedCells
   const topLevelChild = (node: Node) => {
     let child = node
     while(child.parentNode && child.parentNode !== table) child = child.parentNode
     return child.parentNode === table ? child : null
   }
-  const section = (name: "thead" | "tbody" | "tfoot", relativeRow?: HTMLTableRowElement) => {
-    const existing = Array.from(table.children).find(child => child.localName === name)
+  const section = (name: "thead" | "tbody" | "tfoot", relativeRow: HTMLTableRowElement, reuse = true) => {
+    const source = rowSection(relativeRow)
+    const existing = reuse && Array.from(table.children).find(child => child.localName === name
+      && (name !== "tbody" || sameSectionPolicy(source, child)))
     if(existing) return existing
     const created = table.ownerDocument.createElement(name)
-    const reference = relativeRow ? topLevelChild(relativeRow) : null
+    if(source) copyTablePolicy(source, created)
+    const reference = topLevelChild(relativeRow)
     if(name === "thead" && reference) table.insertBefore(created, reference)
     else if(name === "tfoot" && reference) table.insertBefore(created, reference.nextSibling)
     else {
@@ -245,28 +279,32 @@ export function setTableRowGroups(table: HTMLTableElement, header?: number, foot
     return created
   }
   const bodySection = (row: HTMLTableRowElement) => {
+    if(row.parentElement?.localName === "tbody") return row.parentElement
     const index = rows.indexOf(row)
     const neighbor = rows.slice(index + 1).find(candidate => candidate.parentElement?.localName === "tbody")
       ?? rows.slice(0, index).reverse().find(candidate => candidate.parentElement?.localName === "tbody")
-    return neighbor?.parentElement ?? section("tbody", row)
+    return neighbor?.parentElement && sameSectionPolicy(rowSection(row), neighbor.parentElement)
+      ? neighbor.parentElement : section("tbody", row, !neighbor)
   }
   const moveRow = (row: HTMLTableRowElement, name: "thead" | "tbody" | "tfoot") => {
     const target = name === "tbody" ? bodySection(row) : section(name, row)
     if(row.parentElement === target) return
     const previousParent = row.parentElement
-    if(name === "thead" || name === "tfoot") target.append(row)
+    const append = () => target.insertBefore(row, target.lastChild && isDistributionCarrier(target.lastChild) ? target.lastChild : null)
+    if(name === "thead" || name === "tfoot") append()
     else {
       const index = rows.indexOf(row)
       const next = rows.slice(index + 1).find(candidate => candidate.parentElement === target)
       const previous = rows.slice(0, index).reverse().find(candidate => candidate.parentElement === target)
       if(next) target.insertBefore(row, next)
       else if(previous) previous.after(row)
-      else target.append(row)
+      else append()
     }
     if(previousParent && previousParent !== target && /^(thead|tbody|tfoot)$/.test(previousParent.localName)
-      && previousParent.childNodes.length === 0) previousParent.remove()
+      && (!previousParent.firstChild || previousParent.firstChild === previousParent.lastChild
+        && isDistributionCarrier(previousParent.firstChild))) previousParent.remove()
   }
-  if(first && first === last) {
+  if(first === last) {
     const name = header ? "thead" : footer ? "tfoot" : "tbody"
     moveRow(first, name)
     setTableRowCellType(first, name === "thead" ? "th" : "td", changedCells)
@@ -287,7 +325,7 @@ export function setTableRowGroups(table: HTMLTableElement, header?: number, foot
       head.replaceWith(body)
       for(const row of rows) if(row.parentElement === body) setTableRowCellType(row, "td", changedCells)
     }
-    if(last && footer !== undefined) {
+    if(footer !== undefined) {
       moveRow(last, footer ? "tfoot" : "tbody")
       setTableRowCellType(last, "td", changedCells)
     }
