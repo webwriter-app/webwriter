@@ -4808,7 +4808,7 @@ export class ManipulationFeature extends EditorFeature {
     this.moveAfterInsertedNode(element)
   }
 
-  private freeformTextBreak(event: Event) {
+  private keepBreakInsideContainer(event: Event) {
     if(event.defaultPrevented || this.editor.isEditingLocked || this.editor.features.selection.isCaptureSelection
       || this.editor.features.mark.isSVGTextSelection || isAppendixInteraction(event)
       || isWidgetShadowInteraction(event, this.editor.schema) || isFormControlInteraction(event)
@@ -4817,6 +4817,12 @@ export class ManipulationFeature extends EditorFeature {
     if(!document.body.contains(range.startContainer) || !document.body.contains(range.endContainer)
       || atomicEditingContainer(range.startContainer, this.editor.schema)
       || atomicEditingContainer(range.endContainer, this.editor.schema)) return false
+    // A standalone editing region cannot split into a new sibling in its
+    // parent's scope. Keep Enter useful without moving or copying its policy.
+    if(this.editor.options.reader) {
+      const block = getContainer(range.startContainer)?.closest("p, h1, h2, h3, h4, h5, h6, pre, li, td, th")
+      if(block?.contains(range.endContainer) && ownsDistributionInstruction(block)) return true
+    }
     for(let element: Element | null = getContainer(range.startContainer); element && element !== document.body; element = element.parentElement) {
       if(["left", "right"].includes(getComputedStyle(element).float)) return element.contains(range.endContainer)
     }
@@ -5286,13 +5292,13 @@ export class ManipulationFeature extends EditorFeature {
   captureListeners: DocumentListenerMap = {
     "scroll": () => { if(this.insertionHovered) this.refreshInsertionPreview() },
     "keydown": event => {
-      if(event.key !== "Enter" || event.isComposing || !this.freeformTextBreak(event)) return
+      if(event.key !== "Enter" || event.isComposing || !this.keepBreakInsideContainer(event)) return
       event.preventDefault()
       event.stopImmediatePropagation()
       this.insertBreak(event.altKey && event.shiftKey ? "wbr" : "br", true)
     },
     "beforeinput": event => {
-      if(!["insertParagraph", "insertLineBreak"].includes(event.inputType) || !this.freeformTextBreak(event)) return
+      if(!["insertParagraph", "insertLineBreak"].includes(event.inputType) || !this.keepBreakInsideContainer(event)) return
       event.preventDefault()
       event.stopImmediatePropagation()
       this.insertBreak("br", true)

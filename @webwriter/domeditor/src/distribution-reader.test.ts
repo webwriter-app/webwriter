@@ -434,6 +434,58 @@ describe("distribution reader runtime", () => {
     expect(container.innerHTML).toBe("Start")
   })
 
+  it("does not fall back to an insertable parent for a denied mark or exact element selection", async () => {
+    const {context} = setup('<p>Before <em id="inline">Private</em></p><p id="locked">Locked</p>', ["edit", "insert"],
+      [at("inline", config([])), at("locked", config([]))])
+    await waitForReady(context, document.querySelector("p")!)
+    const insert = button(context, "Insert")
+    $.move(document.querySelector("em")!.firstChild!, 1)
+    await refreshTools()
+    expect(insert.hidden).toBe(true)
+    click(insert)
+    $.selectExactElement(document.querySelector("#locked")!)
+    await refreshTools()
+    expect(insert.hidden).toBe(true)
+    click(insert)
+    expect(document.querySelector("[data-approved]")).toBeNull()
+  })
+
+  it("requires Delete to type over an entire element, while still allowing text replacement inside it", async () => {
+    const {context} = setup("<h2>Heading</h2><p>After</p>", ["edit", "style"])
+    const heading = document.querySelector("h2")!
+    await waitForReady(context, heading)
+    const type = () => document.body.dispatchEvent(new InputEvent("beforeinput", {
+      bubbles: true, cancelable: true, inputType: "insertText", data: "X",
+    }))
+    context.editor!.features.selection.selectElement(heading)
+    expect(type()).toBe(false)
+    $.selectRange(heading.firstChild!, 0, heading.firstChild!, 2)
+    expect(type()).toBe(true)
+    expect(heading.textContent).toBe("Heading")
+  })
+
+  it("keeps the caret inside a region when deletion would join it to a different grant", async () => {
+    const {context} = setup('<p id="one">Before</p><p id="two"><b>Here</b></p><p>After</p><p id="locked">Private</p>',
+      ["edit"], [at("one", config(["edit"])), at("two", config(["edit"])), at("locked", config([]))])
+    const [, local, inherited] = document.querySelectorAll("p")
+    await waitForReady(context, local)
+    for(const text of [local.querySelector("b")!.firstChild!, inherited.firstChild!]) {
+      for(const backward of [true, false]) {
+        const offset = backward ? 0 : text.textContent!.length
+        $.move(text, offset)
+        const key = new KeyboardEvent("keydown", {key: backward ? "Backspace" : "Delete", bubbles: true, cancelable: true})
+        const touch = new InputEvent("beforeinput", {
+          inputType: backward ? "deleteContentBackward" : "deleteContentForward", bubbles: true, cancelable: true,
+        })
+        expect(document.body.dispatchEvent(key)).toBe(false)
+        expect(document.body.dispatchEvent(touch)).toBe(false)
+        expect(document.getSelection()!.anchorNode).toBe(text)
+        expect(document.getSelection()!.anchorOffset).toBe(offset)
+      }
+    }
+    expect(document.querySelectorAll("p")).toHaveLength(4)
+  })
+
   it("uses the same Enter and Delete paths as authoring, with full descendant overrides", async () => {
     const {context} = setup('<p id="restricted">Private</p><p id="text">Before</p>', ["edit", "delete"], [at("restricted", emptyDistributionConfig())])
     const paragraph = document.querySelector<HTMLParagraphElement>("#text")!

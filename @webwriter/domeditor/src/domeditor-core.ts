@@ -742,16 +742,22 @@ export class DOMEditor {
   /** Resolve capabilities against the live selection, including capture and ranges. */
   allowsSelection(permission: import("./distribution.js").DistributionPermission | "select") {
     if(!this.options.reader && permission !== "move") return true
+    if(this.features.table.hasCellSelection) return this.features.table.selectedCells.every(cell => this.allows(permission, cell))
     if($.isMultiElementSelection) return $.selectedElements.every(element => this.allows(permission, element))
     const selected = this.features.selection.captureSelectedElement ?? this.features.selection.selectedSectionElement ?? $.selectedElement
     if(selected) return this.allows(permission, selected)
     const selection = document.getSelection()
     if(!selection?.rangeCount) return false
     const range = selection.getRangeAt(0)
-    const start = getContainer(range.startContainer), end = getContainer(range.endContainer)
-    if(!this.allows(permission, start) || !this.allows(permission, end)) return false
+    // Marks and sections are transparent for structural editing, but can
+    // carry their own permission. Start at the actual selection endpoints.
+    const element = (node: Node) => node instanceof Element ? node : node.parentElement
+    if(!this.allows(permission, element(range.startContainer))) return false
+    if(range.collapsed) return true
+    const common = element(range.commonAncestorContainer)
+    if(!common || !this.allows(permission, element(range.endContainer))) return false
     // A range can cross a denying descendant while both endpoints are allowed.
-    return Array.from(getContainer(range.commonAncestorContainer).querySelectorAll("*")).every(element =>
+    return Array.from(common.querySelectorAll("*")).every(element =>
       !range.intersectsNode(element) || this.allows(permission, element))
   }
 

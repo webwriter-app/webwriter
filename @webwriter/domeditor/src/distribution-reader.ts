@@ -2,7 +2,7 @@ import {installReaderMarks} from "./distribution-marks"
 import {applyUpdate, encodeStateAsUpdate, encodeStateVector} from "yjs"
 import {SharedDOMDoc} from "./domdoc"
 import {DOMEditor, type DOMEditorOptions} from "./domeditor-core"
-import {$, getContainer, isAppendixInteraction, isWidgetShadowInteraction, isFormControlInteraction, pathFromNode} from "./utility"
+import {$, adjacentElement, isAppendixInteraction, isCaretAtBoundary, isWidgetShadowInteraction, isFormControlInteraction, pathFromNode} from "./utility"
 import {WidgetDataStorage} from "./widget-data-storage"
 import {effectiveDistribution, hydrateDistributionInstructions, readDistributionConfigs} from "./distribution-dom"
 import {distributionFragment, distributionSnapshot} from "./distribution-snapshot"
@@ -114,9 +114,10 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     const previous = selected
     if(selected && !selected.isConnected) selected = null
     if(editor && !appendix.activeElement) {
-      const selection = root.getSelection()
-      selected = editor.features.selection.captureSelectedElement ?? editor.features.selection.selectedSectionElement ?? $.selectedElement
-        ?? (selection?.anchorNode && root.body.contains(selection.anchorNode) ? getContainer(selection.anchorNode) : null)
+      const anchor = root.getSelection()?.anchorNode
+      selected = editor.features.selection.captureSelectedElement ?? editor.features.selection.selectedSectionElement
+        ?? editor.features.table.selectionFocusCell ?? $.selectedElement
+        ?? (anchor && root.body.contains(anchor) ? anchor instanceof Element ? anchor : anchor.parentElement : null)
       if(selected && !editor.allows("select", selected)) selected = null
     }
     if(previous !== selected) view.dispatchEvent(new Event("webwriter-distribution-selection"))
@@ -160,6 +161,10 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
         if(succeeded) binding.mirror.syncFromDOM()
         else restore()
       }
+      catch(error) {
+        restore()
+        throw error
+      }
       finally {
         binding.mirror.startObserve()
         end()
@@ -180,6 +185,29 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       mirrors.forEach(({mirror, close}) => { mirror.destroy(); close() }); mirrors.clear()
       dock.remove(); style.remove()
     },
+  }
+  // Two independent regions can grant identical permissions. Joining their
+  // contents would still destroy one mirror and move the caret into the other.
+  const crossesRegion = (backward: boolean) => {
+    const selection = root.getSelection()
+    if(!selection?.isCollapsed || !selection.anchorNode || editor?.features.selection.isCaptureSelection
+      || editor?.features.table.hasCellSelection) return false
+    let node: Node = selection.anchorNode
+    let offset = selection.anchorOffset
+    if(node instanceof Text && offset !== (backward ? 0 : node.length)) return false
+    while(root.body.contains(node)) {
+      if(node instanceof Element) {
+        const adjacent = adjacentElement(node.childNodes, offset, backward ? "before" : "after")
+        if(adjacent) return configs.has(adjacent)
+        if(node === root.body || !isCaretAtBoundary(node, backward ? "start" : "end")) return false
+        if(configs.has(node)) return true
+      }
+      const parent = node.parentElement
+      if(!parent) return false
+      offset = Array.from(parent.childNodes).indexOf(node as ChildNode) + (backward ? 0 : 1)
+      node = parent
+    }
+    return false
   }
   // Install the boundary before the shared feature listeners. Native text editing
   // and all appendix gestures then run through the same engine as authoring.
@@ -209,7 +237,17 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       || ["Enter", "Tab", "Backspace", "Delete"].includes(key)
     if(!typing) return
     const permission = editor.readerInputPermission(deleting)
-    if(!editor.allowsSelection(permission)) { event.preventDefault(); event.stopImmediatePropagation() }
+    // Typing over a selected node replaces the node. Text ranges, captured
+    // formula input and table cell contents remain ordinary edits.
+    const replacing = !deleting && !editor.features.selection.isCaptureSelection
+      && (event.type === "paste" || event.type === "compositionstart" || inputType.startsWith("insert"))
+      && editor.readerInputPermission(true) === "delete"
+    const joining = deleting && permission === "edit" && event.type !== "cut"
+      && crossesRegion(key === "Backspace" || inputType.endsWith("Backward"))
+    if(!editor.allowsSelection(permission) || replacing && !editor.allowsSelection("delete") || joining) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
   }
   for(const type of ["pointerdown", "mousedown", "keydown", "beforeinput", "paste", "cut", "compositionstart"]) {
     view.addEventListener(type, boundary, true)

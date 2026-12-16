@@ -1,4 +1,3 @@
-import {getContainer} from "./utility"
 import type {DistributionReaderContext} from "./distribution-reader"
 import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 
@@ -28,9 +27,17 @@ export function installInsert(context: DistributionReaderContext) {
   picker.setAttribute("aria-label", context.t("Reader palette"))
   const insert = context.root.createElement("button")
   insert.type = "button"; insert.textContent = context.t("Insert")
-  const refresh = () => {
+  const insertionTarget = () => {
+    // Select can be denied independently of Insert. Keep a denied inline
+    // target inside its own policy instead of climbing to its paragraph.
+    const selected = context.selected() ?? context.editor?.features.selection.selectedOrCapturedElement
+    if(selected) return selected
     const anchor = context.root.getSelection()?.anchorNode
-    const target = context.selected() ?? (anchor && context.root.body.contains(anchor) ? getContainer(anchor) : context.root.body)
+    if(!anchor || !context.root.body.contains(anchor)) return context.root.body
+    return anchor instanceof Element ? anchor : anchor.parentElement ?? context.root.body
+  }
+  const refresh = () => {
+    const target = insertionTarget()
     const config = context.policy(target)
     const allowed = context.allows("insert", target)
     const previous = picker.value
@@ -43,8 +50,7 @@ export function installInsert(context: DistributionReaderContext) {
     context.controls.parentElement!.hidden = !allowed
   }
   insert.addEventListener("click", () => {
-    const anchor = context.root.getSelection()?.anchorNode
-    const target = context.selected() ?? (anchor && context.root.body.contains(anchor) ? getContainer(anchor) : context.root.body)
+    const target = insertionTarget()
     const config = context.policy(target), item = config?.items.find(item => item.id === picker.value)
     if(!context.allows("insert", target) || !config || !item || !(config.add.includes(item.id) || config.add.includes("element:*") && item.id.startsWith("element:"))) return
     if(target.localName.includes("-") || target.hasAttribute("is")) { context.message(context.t("Select an insertion container outside the widget.")); return }
