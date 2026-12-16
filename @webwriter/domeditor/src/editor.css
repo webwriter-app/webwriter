@@ -1068,9 +1068,7 @@ abbr {
   text-decoration: underline 1px dotted currentColor;
 }
 
-iframe:not(:is([src], [src=""])),
-picture:not(:has(img[src]:not([src=""]))),
-video:not([src]):not(:has(track[src])) {
+:is(iframe, picture, video):state(ww-media-empty) {
   background: lightgray;
   position: relative;
 }
@@ -1118,7 +1116,7 @@ svg * {
   outline: none !important;
 }
 
-picture:not(:has(img[src]:not([src=""])))::after {
+picture:state(ww-media-empty)::after {
   content: "";
   inset: 0;
   margin: auto;

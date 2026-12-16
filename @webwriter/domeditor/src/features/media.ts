@@ -1,6 +1,7 @@
 import {localizeControl, t} from "../site-language"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, presentationStateElements, setPresentationState} from "../presentation-state.js"
 import {isRelativeURLInput, normalizeURLInput} from "../url-input.js"
+import {canEditDistributionAttribute} from "../distribution-validation.js"
 import {EditorFeature} from "."
 import {SVG_NAMESPACE, graphicShapeGeometry} from "../graphic"
 import type {Schema} from "../schema"
@@ -330,7 +331,7 @@ class MediaPlaceholder {
     return this.element.isConnected && this.interactionActive
   }
 
-  constructor(private readonly getSchema: () => Schema, private readonly mediaBox: (target: Element, rect: DOMRect) => MediaBox | undefined) {
+  constructor(private readonly canEdit: (target: Element) => boolean, private readonly mediaBox: (target: Element, rect: DOMRect) => MediaBox | undefined) {
     this.backdrop.setAttribute("part", "media-placeholder-backdrop")
     this.backdrop.setAttribute("aria-hidden", "true")
     this.backdrop.hidden = true
@@ -432,7 +433,7 @@ class MediaPlaceholder {
       const file = picker.files?.[0]
       if(!file || !this.target) return
       const target = this.target
-      if(document.body.contains(target) && isEmptyMedia(target) && !sourceEditingBlocked(target, this.getSchema())) {
+      if(document.body.contains(target) && isEmptyMedia(target) && this.canEdit(target)) {
         this.onSource?.(target, file, file.name)
       }
       picker.value = ""
@@ -452,7 +453,7 @@ class MediaPlaceholder {
 
   focusUrl() {
     if(!this.target || !document.body.contains(this.target) || !isEmptyMedia(this.target)
-      || sourceEditingBlocked(this.target, this.getSchema())) return
+      || !this.canEdit(this.target)) return
     if(this.element.hasAttribute("data-compact") && !this.element.hasAttribute("data-popup-open")) {
       this.element.setAttribute("data-popup-open", "")
       this.root.querySelector(".expand")!.setAttribute("aria-expanded", "true")
@@ -500,7 +501,7 @@ class MediaPlaceholder {
 
   private applyUrl() {
     if(!this.target || !document.body.contains(this.target) || !isEmptyMedia(this.target)
-      || sourceEditingBlocked(this.target, this.getSchema())) return
+      || !this.canEdit(this.target)) return
     const input = this.root.querySelector<HTMLInputElement>(".url")!
     const source = normalizeURLInput(input.value)
     const website = isWebsiteType(placeholderMediaType(this.target))
@@ -529,7 +530,7 @@ class MediaPlaceholder {
   }
 
   selectFile() {
-    if(!this.target || !document.body.contains(this.target) || !isEmptyMedia(this.target)) return
+    if(!this.target || !document.body.contains(this.target) || !isEmptyMedia(this.target) || !this.canEdit(this.target)) return
     this.beginInteraction()
     this.onFocus?.(this.target)
     this.pickerOpen = true
@@ -537,6 +538,10 @@ class MediaPlaceholder {
   }
 
   showFor(target: Element) {
+    if(!this.canEdit(target)) {
+      this.hide()
+      return false
+    }
     const urlFocused = this.target === target && this.root.activeElement === this.root.querySelector(".url")
     if(this.target !== target) {
       this.root.querySelector<MediaSourceInfo>("media-source-info")?.hide?.()
@@ -554,7 +559,7 @@ class MediaPlaceholder {
     const captureAvailable = mediaCaptureOptions(type).length > 0
     this.root.querySelector<HTMLButtonElement>(".screen")!.hidden = !captureAvailable
     this.root.querySelector<HTMLButtonElement>(".record")!.hidden = !captureAvailable
-    this.root.querySelector<HTMLButtonElement>(".search")!.hidden = !mediaSearchKind(type)
+    this.root.querySelector<HTMLButtonElement>(".search")!.hidden = !this.onSearch || !mediaSearchKind(type)
     picker.accept = type === "picture" || type === "img" ? "image/*"
       : type === "audio" ? "audio/*"
       : type === "video" ? "video/*"
@@ -1392,9 +1397,24 @@ export class MediaFeature extends EditorFeature {
     return this.mediaPlaceholder?.isInteracting ?? false
   }
 
+  private canEdit(target: Element) {
+    if(!this.editor.allows("edit", target) || sourceEditingBlocked(target, this.editor.schema)) return false
+    // PICTURE's source controls change its IMG. A nested reader policy can
+    // protect that child independently of the surrounding picture.
+    return !this.editor.options.reader || !target.matches("picture")
+      || this.editor.allows("edit", mediaSourceTarget(target, false))
+  }
+
+  private canEditSource(element: Element, value: string | null = null, attribute?: "poster") {
+    if(!this.canEdit(element)) return false
+    if(!this.editor.options.reader) return true
+    const source = mediaSourceTarget(element, false)
+    return canEditDistributionAttribute(source.localName, attribute ?? mediaSourceAttribute(source), value)
+  }
+
   get placeholder() {
     if(!this.mediaPlaceholder) {
-      this.mediaPlaceholder = new MediaPlaceholder(() => this.editor.schema, (target, rect) => {
+      this.mediaPlaceholder = new MediaPlaceholder(target => this.canEditSource(target), (target, rect) => {
         if(target instanceof HTMLElement) {
           return this.editor.features.transformation.boxGeometry(target, false, undefined, rect)
         }
@@ -1411,9 +1431,9 @@ export class MediaFeature extends EditorFeature {
         this.setSource(target, url)
       }
       this.mediaPlaceholder.onCapture = (target, mode) => this.openCapture(target, mode)
-      this.mediaPlaceholder.onSearch = target => this.requestMediaSearch(target)
+      if(!this.editor.options.reader) this.mediaPlaceholder.onSearch = target => this.requestMediaSearch(target)
       this.mediaPlaceholder.onFocus = target => {
-        if(!document.body.contains(target) || !isEmptyMedia(target)) return
+        if(!document.body.contains(target) || !isEmptyMedia(target) || !this.canEdit(target)) return
         if(!isGraphicImage(target)) this.editor.features.selection.captureElement(target, {preserveNativeSelection: true})
         this.editor.postSelectionPath()
       }
@@ -1471,21 +1491,18 @@ export class MediaFeature extends EditorFeature {
   }
 
   private isShieldEligible(element: Element) {
-    const style = getComputedStyle(element)
     if(!element.matches("iframe, audio, video, embed, object")
       || !element.isConnected
+      || !this.canEdit(element)
       // Empty frames and native media controls can consume pointer events
       // before they reach the document's empty-media pointer handler.
       || isEmptyMedia(element) && !element.matches("iframe, embed, object, audio[controls], video[controls]")
       || element.hasAttribute("hidden")
-      || style.display === "none"
-      || style.visibility === "hidden"
-      || style.visibility === "collapse"
       // Hidden disclosure content can retain a box without being rendered.
       || element.checkVisibility?.() === false
-      || atomicEditingContainer(element.parentElement, this.editor.schema)
       || element.parentElement?.closest(mediaSelector)) return false
-    return true
+    const style = getComputedStyle(element)
+    return style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse"
   }
 
   private shouldShield(element: Element) {
@@ -1562,7 +1579,7 @@ export class MediaFeature extends EditorFeature {
   private syncGraphicImagePlaceholders() {
     const desired = new Set<SVGGraphicsElement>()
     document.querySelectorAll<SVGGraphicsElement>("svg image").forEach(image => {
-      if(isGraphicImage(image) && isEmptyMedia(image) && !sourceEditingBlocked(image, this.editor.schema)) desired.add(image)
+      if(isGraphicImage(image) && isEmptyMedia(image) && this.canEditSource(image)) desired.add(image)
     })
     this.graphicImagePlaceholders.forEach((placeholder, image) => {
       if(desired.has(image)) return
@@ -1661,7 +1678,7 @@ export class MediaFeature extends EditorFeature {
     }, frame => !frame.hasAttribute("is") && !sourceEditingBlocked(frame, this.editor.schema))
     this.websiteSandbox.refresh()
     document.body.querySelectorAll("audio, video").forEach(media => {
-      if(media instanceof HTMLMediaElement) media.pause()
+      if(media instanceof HTMLMediaElement && (!this.editor.options.reader || this.canEdit(media))) media.pause()
     })
     const FrameMutationObserver = document.defaultView?.MutationObserver
     if(FrameMutationObserver) {
@@ -1682,11 +1699,11 @@ export class MediaFeature extends EditorFeature {
             if(node instanceof Element) node.querySelectorAll("audio, video").forEach(media => this.suppressAutoplay(media))
           })
           if(record.type === "attributes" && record.attributeName === "muted"
-            && record.target instanceof Element && !sourceEditingBlocked(record.target, this.editor.schema)) syncMutedProperty(record.target)
+            && record.target instanceof Element && this.canEdit(record.target)) syncMutedProperty(record.target)
           if(record.type === "childList") {
             const visit = (node: Node) => {
               if(node instanceof HTMLMediaElement) {
-                if(!sourceEditingBlocked(node, this.editor.schema)) syncMutedProperty(node)
+                if(this.canEdit(node)) syncMutedProperty(node)
               }
               else if(node instanceof Element) {
                 const descendants = Array.from(node.childNodes)
@@ -1774,7 +1791,7 @@ export class MediaFeature extends EditorFeature {
 
   private handleViewportResize = () => {
     const target = this.mediaPlaceholder?.target
-    if(target?.isConnected && isEmptyMedia(target) && !sourceEditingBlocked(target, this.editor.schema)) {
+    if(target?.isConnected && isEmptyMedia(target) && this.canEdit(target)) {
       target.scrollIntoView({block: "nearest", inline: "nearest"})
     }
     this.scheduleRefresh()
@@ -1800,9 +1817,10 @@ export class MediaFeature extends EditorFeature {
 
   private suppressAutoplay(target: Node) {
     // pause() clears the native can-autoplay flag without changing authored
-    // attributes. This document policy also covers widget light DOM, but never
-    // enters widget shadow trees. Leave explicit playback running.
-    if(target instanceof HTMLMediaElement && document.body.contains(target) && target.paused) target.pause()
+    // attributes. Authoring also covers widget light DOM. Leave explicit
+    // playback running and let read-only players follow their authored settings.
+    if(target instanceof HTMLMediaElement && document.body.contains(target) && target.paused
+      && (!this.editor.options.reader || this.canEdit(target))) target.pause()
   }
 
   passiveListeners = {
@@ -1815,7 +1833,7 @@ export class MediaFeature extends EditorFeature {
     pointerdown: (event: PointerEvent) => {
       if(event.button !== 0) return
       const target = event.target instanceof Node ? mediaContainerForNode(event.target) : null
-      if(!target || !isEmptyMedia(target)) return
+      if(!target || !isEmptyMedia(target) || !this.canEdit(target)) return
       event.preventDefault()
       event.stopImmediatePropagation()
       this.editor.features.selection.captureElement(target)
@@ -1835,12 +1853,12 @@ export class MediaFeature extends EditorFeature {
       if(path.includes(placeholder)) target = image
     }
     if(!target) target = mediaContainerForNode(authoredHit ?? (event.target instanceof Node ? event.target : null))
-    return target && document.body.contains(target) && !sourceEditingBlocked(target, this.editor.schema) ? target : null
+    return target && document.body.contains(target) && this.canEditSource(target) ? target : null
   }
 
   private setFile(element: Element, file: Blob, attribute?: "poster") {
     if(!this.isEnabled || this.editor.isEditingLocked || !document.body.contains(element)
-      || sourceEditingBlocked(element, this.editor.schema) || attribute && (attribute !== "poster" || !element.matches("video"))) return false
+      || !this.canEditSource(element, null, attribute) || attribute && (attribute !== "poster" || !element.matches("video"))) return false
     const source = this.editor.createMediaURL(file)
     this.rememberSource(element, source, file instanceof File ? file.name : "Media file", "file")
     this.editor.doc.stopCapturing()
@@ -1852,7 +1870,7 @@ export class MediaFeature extends EditorFeature {
   private setResourceFile(media: Element, target: Element, file: Blob) {
     if(!this.isEnabled || this.editor.isEditingLocked || !document.body.contains(media)
       || target.parentElement !== media || !isTimedResourceElement(target)
-      || sourceEditingBlocked(media, this.editor.schema)) return false
+      || !this.canEdit(media)) return false
     // File pickers may leave WebVTT untyped. Preserve its MIME type in portable exports.
     if(target instanceof HTMLTrackElement && file.type !== "text/vtt") {
       file = file instanceof File ? new File([file], file.name, {type: "text/vtt", lastModified: file.lastModified})
@@ -1948,7 +1966,7 @@ export class MediaFeature extends EditorFeature {
       const resourceType = resource?.type ?? "source"
       const row = resource ? this.timedMediaResource(resourceType, resource.index, resource.expected) : null
       if(!this.isEnabled || !element || attribute && !element.matches("video") || resource && !row
-        || sourceEditingBlocked(element, this.editor.schema)) return false
+        || !this.canEdit(element)) return false
       this.cancelSourceFile()
       const snapshot = this.sourceSnapshot(element)
       const sourceTarget = mediaSourceTarget(element, false)
@@ -1965,7 +1983,7 @@ export class MediaFeature extends EditorFeature {
       }}
       this.pendingFile = pending
       const valid = () => this.pendingFile === pending && this.isEnabled && document.body.contains(element)
-        && !sourceEditingBlocked(element, this.editor.schema) && snapshot === this.sourceSnapshot(element)
+        && this.canEdit(element) && snapshot === this.sourceSnapshot(element)
         && sourceTarget === mediaSourceTarget(element, false)
         && (!resource || this.resourceIn(element, resourceType, resource.index, resource.expected) === row)
       // The host opens its own picker while its click still has user activation.
@@ -1985,7 +2003,7 @@ export class MediaFeature extends EditorFeature {
     },
     removeMediaSource: ({}: {type: "removeMediaSource"}) => {
       const element = this.selectedMedia()
-      if(!element || sourceEditingBlocked(element, this.editor.schema)) return false
+      if(!element || !this.canEdit(element)) return false
       const target = mediaSourceTarget(element, false)
       if(target instanceof HTMLImageElement) this.pendingImageSources.delete(target)
       target.removeAttribute(mediaSourceAttribute(target))
@@ -2016,7 +2034,7 @@ export class MediaFeature extends EditorFeature {
       this.mediaSearchRequest = null
       const target = request.target
       if(!isMediaSearchResult(result) || this.editor.isEditingLocked || !document.body.contains(target) || !isEmptyMedia(target)
-        || sourceEditingBlocked(target, this.editor.schema) || mediaSearchKind(placeholderMediaType(target)) !== result.kind) return false
+        || !this.canEdit(target) || mediaSearchKind(placeholderMediaType(target)) !== result.kind) return false
       const applied = this.applySearchResult(target, result)
       this.refresh()
       return applied
@@ -2053,6 +2071,7 @@ export class MediaFeature extends EditorFeature {
     },
     setMediaAttribute: ({name, value}: {type: "setMediaAttribute", name: string, value: string | null}) => {
       const element = this.selectedMedia()
+      if(this.editor.options.reader && (!element || !canEditDistributionAttribute(mediaSourceTarget(element, false).localName, name, value))) return false
       if(!element || !mediaAttributeOptions[element.localName as MediaType].some(option => option.name === name)) {
         throw new TypeError(`Attribute '${name}' is not editable for the selected media`)
       }
@@ -2448,6 +2467,11 @@ export class MediaFeature extends EditorFeature {
   }
 
   private selectedMedia() {
+    const element = this.resolveSelectedMedia()
+    return element && this.editor.options.reader && !this.canEdit(element) ? null : element
+  }
+
+  private resolveSelectedMedia() {
     const selected = this.editor.features.selection.captureSelectedElement ?? $.selectedElement
     if(selected?.matches(mediaSelector)) return mediaContainerForNode(selected)
     if(selected?.localName === "figure") {
@@ -2744,6 +2768,8 @@ export class MediaFeature extends EditorFeature {
   }
 
   private clearImageHeight(element: Element, target: Element) {
+    // Changing a reader's source does not authorize resetting authored sizing.
+    if(this.editor.options.reader) return
     for(const image of new Set([element, target])) {
       if(!(image instanceof HTMLElement)) continue
       image.removeAttribute("height")
@@ -2755,7 +2781,7 @@ export class MediaFeature extends EditorFeature {
   /** Decode away from the authored DOM so the source and its pixel coordinates
    * can change in one undo item, without grouping edits made during loading. */
   private changeImageMapSource(element: Element, target: Element, change: (media: Element, image: Element) => void) {
-    if(!(target instanceof HTMLImageElement)) return false
+    if(this.editor.options.reader || !(target instanceof HTMLImageElement)) return false
     this.pendingImageSources.delete(target)
     const map = imageMapFor(target)
     const width = target.naturalWidth, height = target.naturalHeight
@@ -2779,7 +2805,7 @@ export class MediaFeature extends EditorFeature {
       if(this.pendingImageSources.get(target) !== pending) return
       this.pendingImageSources.delete(target)
       if(!this.isEnabled || this.editor.isEditingLocked || !document.body.contains(element)
-        || mediaSourceTarget(element, false) !== target || sourceEditingBlocked(element, this.editor.schema)
+        || mediaSourceTarget(element, false) !== target || !this.canEdit(element)
         || this.sourceSnapshot(element) !== snapshot || target.currentSrc !== currentSrc
         || imageMapFor(target) !== map || !map.isConnected) return
       const end = this.editor.doc.beginUndoGroup()
@@ -2843,7 +2869,7 @@ export class MediaFeature extends EditorFeature {
   /** Asks the application window to search for media for an empty media element. */
   private requestMediaSearch(target: Element) {
     const kind = mediaSearchKind(placeholderMediaType(target))
-    if(!kind || !document.body.contains(target) || !isEmptyMedia(target) || sourceEditingBlocked(target, this.editor.schema)) return
+    if(!kind || !document.body.contains(target) || !isEmptyMedia(target) || !this.canEdit(target)) return
     const id = crypto.randomUUID()
     this.mediaSearchRequest = {id, target}
     this.editor.postHostMessage({type: mediaSearchRequestEvent, id, kind})
@@ -2865,7 +2891,7 @@ export class MediaFeature extends EditorFeature {
 
   private setSource(element: Element, source: string, replace = false, attribute?: "poster") {
     if(!element.isConnected || !document.body.contains(element) || !(element.matches(mediaSelector) || isGraphicImage(element))
-      || (attribute && !element.matches("video")) || (!replace && !isEmptyMedia(element)) || sourceEditingBlocked(element, this.editor.schema)) return false
+      || (attribute && !element.matches("video")) || (!replace && !isEmptyMedia(element)) || !this.canEditSource(element, source, attribute)) return false
     const direct = !attribute && !isGraphicImage(element) ? platformMediaURL(source) : null
     const embed = !attribute && !direct && !isGraphicImage(element) ? platformEmbedURL(source) : null
     const populatedIframe = element.matches("iframe") && Boolean(element.hasAttribute("src") || element.hasAttribute("srcdoc"))
@@ -2881,6 +2907,7 @@ export class MediaFeature extends EditorFeature {
     if(embed || direct) {
       const type = direct?.type ?? "iframe"
       if(!(element.localName === type || type === "picture" && element.matches("img"))) {
+        if(this.editor.options.reader) return false
         // An iframe serializes its children as raw text. Do not move authored
         // fallback nodes into it, where a save/reopen would change their DOM.
         const children = Array.from(element.childNodes)
@@ -2903,7 +2930,7 @@ export class MediaFeature extends EditorFeature {
     const target = mediaSourceTarget(element)
     const change = (element: Element, target: Element) => {
       if(!attribute && element.matches("picture, img") && target.getAttribute("src") !== source) this.clearImageHeight(element, target)
-      if(replace && !attribute) {
+      if(replace && !attribute && !this.editor.options.reader) {
         target.removeAttribute("srcset")
         if(element.matches("iframe")) element.removeAttribute("srcdoc")
         if(element.matches("picture")) {
@@ -2933,7 +2960,7 @@ export class MediaFeature extends EditorFeature {
     const sourceTarget = mediaSourceTarget(target, false)
     const snapshot = this.sourceSnapshot(target)
     const valid = () => this.isEnabled && document.body.contains(target)
-      && !sourceEditingBlocked(target, this.editor.schema)
+      && this.canEditSource(target, null, attribute)
       && (!attribute || target.matches("video"))
       && mediaCaptureOptions(attribute === "poster" ? "picture" : placeholderMediaType(target)).some(option => option.mode === mode)
       && (resource ? Boolean(this.resourceIn(target, "source", resource.index, resource.expected))
@@ -3025,9 +3052,10 @@ export class MediaFeature extends EditorFeature {
     const retained = this.mediaPlaceholder?.isInteracting ? this.mediaPlaceholder.target : null
     const shape = this.editor.features.graphic.selectedShapes.length === 1
       ? graphicShapeGeometry(this.editor.features.graphic.selectedShape) : null
-    const selected = (shape && isGraphicImage(shape) ? shape : this.selectedMedia())
+    const target = (shape && isGraphicImage(shape) ? shape : this.selectedMedia())
       ?? (!document.getSelection()?.rangeCount ? retained : null)
-    if(!this.mediaCapture && selected?.isConnected && isEmptyMedia(selected)) {
+    const selected = target && this.canEdit(target) ? target : null
+    if(!this.mediaCapture && selected?.isConnected && isEmptyMedia(selected) && this.canEditSource(selected)) {
       const changed = this.placeholder.target !== selected
       const rotatedCompact = this.placeholder.showFor(selected)
       if(changed && !rotatedCompact && (selected === shape || this.editor.features.selection.captureSelectedElement === selected)) {
@@ -3035,7 +3063,7 @@ export class MediaFeature extends EditorFeature {
         else this.placeholder.focusUrl()
       }
     }
-    else this.placeholder.hide()
+    else this.mediaPlaceholder?.hide()
     this.syncGraphicImagePlaceholders()
 
     return selected
@@ -3047,7 +3075,7 @@ export class MediaFeature extends EditorFeature {
     if(this.mediaCapture && !this.mediaCapture.valid()) this.mediaCapture.controller.close()
     batchPresentationStates(document, () => {
       document.querySelectorAll(`${mediaSelector}, svg image`).forEach(element => {
-        if(sourceEditingBlocked(element, this.editor.schema)) {
+        if(!this.canEdit(element)) {
           if(hasPresentationState(element, "media-empty")) this.setEmptyMarker(element, false)
           return
         }
@@ -3061,12 +3089,12 @@ export class MediaFeature extends EditorFeature {
     const popups = new Set<Element>()
     const placeholders = new Set<Element>()
     document.querySelectorAll("map area[popovertarget], map area[interestfor]").forEach(area => {
-      if(sourceEditingBlocked(area, this.editor.schema)) return
+      if(!this.canEdit(area)) return
       const id = area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")
       const content = id ? document.getElementById(id) : null
       if(content && imageMapPopupImage(content)) popups.add(content)
       const paragraph = content?.firstElementChild
-      if(content?.hasAttribute("popover") && content.children.length === 1
+      if(content?.hasAttribute("popover") && this.canEdit(content) && content.children.length === 1
         && paragraph?.matches("p") && !paragraph.textContent
         && (paragraph.children.length === 0 || paragraph.children.length === 1 && paragraph.firstElementChild?.matches("br"))) placeholders.add(paragraph)
     })
@@ -3092,17 +3120,18 @@ export class MediaFeature extends EditorFeature {
     const popupMap = popupImage && imageMapFor(popupImage)
     const popupArea = popupMap && Array.from(popupMap.querySelectorAll("area")).find(area =>
       (area.getAttribute("popovertarget") ?? area.getAttribute("interestfor")) === selectedPopup?.id
-      && !sourceEditingBlocked(area, this.editor.schema))
+      && this.canEdit(area))
     const popupChanged = selectedPopup !== this.selectedPopup?.deref()
     this.selectedPopup = selectedPopup ? new WeakRef(selectedPopup) : null
-    if(popupChanged && popupArea && popupImage && !selectedPopup!.matches(":popover-open")) this.popovers.open(popupArea, popupImage)
+    if(popupChanged && popupArea && popupImage && this.canEdit(selectedPopup!) && !selectedPopup!.matches(":popover-open")) this.popovers.open(popupArea, popupImage)
     this.popoverController?.refresh()
     const selectedImage = selected?.matches("picture, img") ? this.imageForMedia(selected, false) : null
     const previous = this.imageMapOverlayController?.image
     const image = selectedImage ?? (previous && this.popoverController?.hasOpenFor(previous) ? previous : null)
     const map = image ? imageMapFor(image) : null
     const pendingDrawing = this.imageMapOverlayController?.isDrawing && image === this.imageMapOverlayController.image && !map
-    if(image?.isConnected && map?.isConnected) this.imageMapOverlay.showFor(image, map,
+    if(image?.isConnected && map?.isConnected
+      && (!this.editor.options.reader || this.canEdit(image) && this.canEdit(map))) this.imageMapOverlay.showFor(image, map,
       Boolean(this.editor.features.selection.captureSelectedElement) || Boolean(this.popoverController?.hasOpenFor(image)))
     else if(!pendingDrawing) this.imageMapOverlayController?.hide()
     this.syncInteractionShields()

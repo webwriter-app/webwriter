@@ -1858,6 +1858,109 @@ describe("media editing", () => {
     pause.mockRestore()
   })
 
+  it("preserves native playback and frame interaction outside editable reader regions", async () => {
+    editor.destroy()
+    document.body.innerHTML = `
+      <video autoplay muted loop src="background.mp4"></video>
+      <audio id="movable" controls src="sound.mp3"></audio>
+      <iframe src="about:blank#locked"></iframe>
+      <blockquote id="editable"><audio autoplay src="example.mp3"></audio><iframe></iframe></blockquote>
+    `
+    const video = document.querySelector("video")!
+    const movable = document.querySelector<HTMLAudioElement>("#movable")!
+    const frame = document.querySelector("iframe")!
+    const editable = document.querySelector<HTMLAudioElement>("#editable audio")!
+    const pauseLocked = vi.spyOn(video, "pause")
+    const pauseMovable = vi.spyOn(movable, "pause")
+    const pauseEditable = vi.spyOn(editable, "pause")
+    editor = new DOMEditor({reader: {allows: (permission, target) =>
+      (permission === "edit" || permission === "select") && Boolean(target.closest("#editable"))
+      || (permission === "move" || permission === "select") && target === movable}})
+
+    expect(pauseEditable).toHaveBeenCalled()
+    pauseEditable.mockClear()
+    video.dispatchEvent(new Event("loadstart"))
+    movable.dispatchEvent(new Event("loadstart"))
+    video.setAttribute("autoplay", "autoplay")
+    movable.setAttribute("autoplay", "")
+    editable.setAttribute("autoplay", "autoplay")
+    await vi.waitFor(() => expect(pauseEditable).toHaveBeenCalled())
+
+    expect(pauseLocked).not.toHaveBeenCalled()
+    expect(pauseMovable).not.toHaveBeenCalled()
+    expect(video).not.toHaveAttribute("controls")
+    expect(video).toHaveAttribute("loop")
+    expect(movable).toHaveAttribute("controls")
+    expect(editable).toHaveAttribute("controls")
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts")
+    expect(editor.appendix.querySelectorAll(".◆media-interaction-shield")).toHaveLength(2)
+    expect(editor.allows("move", movable)).toBe(true)
+    editor.features.selection.selectElement(movable)
+    expect(editor.features.media.actions.removeMediaSource({type: "removeMediaSource"})).toBe(false)
+    expect(movable).toHaveAttribute("src", "sound.mp3")
+  })
+
+  it("only opens empty media source controls with reader Edit permission", async () => {
+    editor.destroy()
+    document.body.innerHTML = '<picture id="locked"><img></picture><picture id="locked-source"><img></picture><iframe id="deletable"></iframe><video id="editable"></video>'
+    const locked = document.querySelector("#locked")!
+    const lockedSource = document.querySelector("#locked-source")!
+    const deletable = document.querySelector("#deletable")!
+    const editable = document.querySelector("#editable")!
+    editor = new DOMEditor({reader: {allows: (permission, target) =>
+      (target === editable || target === lockedSource) && (permission === "edit" || permission === "select")
+      || target === deletable && (permission === "delete" || permission === "select")}})
+    const media = editor.features.media
+
+    expect(hasPresentationState(locked, "media-empty")).toBe(false)
+    expect(hasPresentationState(lockedSource, "media-empty")).toBe(false)
+    expect(hasPresentationState(deletable, "media-empty")).toBe(false)
+    expect(hasPresentationState(editable, "media-empty")).toBe(true)
+    expect(editor.appendix.querySelector('[part="media-placeholder"]')).toBeNull()
+    editor.features.selection.captureElement(editable)
+    await vi.waitFor(() => expect(media.placeholder.target).toBe(editable))
+    expect(media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.hidden).toBe(true)
+
+    editor.features.selection.captureElement(deletable)
+    expect(editor.features.selection.captureSelectedElement).toBe(deletable)
+    await vi.waitFor(() => expect(media.placeholder.target).toBeNull())
+    expect(media.actions.setMediaAttribute({type: "setMediaAttribute", name: "src", value: "https://example.com/"})).toBe(false)
+    expect(deletable).not.toHaveAttribute("src")
+
+    editor.features.selection.captureElement(editable)
+    await vi.waitFor(() => expect(media.placeholder.target).toBe(editable))
+    const input = media.placeholder.root.querySelector<HTMLInputElement>(".url")!
+    input.value = "https://media.example/movie.mp4"
+    media.placeholder.root.querySelector<HTMLButtonElement>(".apply")!.click()
+    expect(editable).toHaveAttribute("src", "https://media.example/movie.mp4")
+  })
+
+  it("checks reader media changes before changing an embed, its type or authored sizing", async () => {
+    editor.destroy()
+    document.body.innerHTML = '<iframe></iframe><picture style="height: 120px"><img height="90" alt="Photo"></picture><video controls></video>'
+    const [frame, picture, video] = document.body.children
+    editor = new DOMEditor({reader: {allows: permission => permission === "edit" || permission === "select"}})
+    const {media, selection} = editor.features
+    const set = (name: string, value: string) => media.actions.setMediaAttribute({type: "setMediaAttribute", name, value})
+    selection.captureElement(frame)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(media.placeholder.target).toBeNull()
+    expect(set("src", "https://example.org/")).toBe(false)
+    expect(frame.hasAttribute("src")).toBe(false)
+    set("aria-label", "Website")
+    expect(frame.getAttribute("aria-label")).toBe("Website")
+    selection.selectElement(picture)
+    expect(set("src", "data:text/html,test")).toBe(false)
+    set("src", "https://example.org/photo.png")
+    expect(picture.querySelector("img")).toHaveAttribute("src", "https://example.org/photo.png")
+    expect(picture.querySelector("img")).toHaveAttribute("height", "90")
+    expect((picture as HTMLElement).style.height).toBe("120px")
+    selection.selectElement(video)
+    expect(set("src", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe(false)
+    expect(video.isConnected).toBe(true)
+    expect(video.hasAttribute("src")).toBe(false)
+  })
+
   it("suppresses autoplay in nested widget light DOM while leaving shadow media and explicit playback alone", async () => {
     const widget = document.createElement("media-autoplay-widget")
     widget.innerHTML = '<section><audio controls autoplay></audio></section>'

@@ -177,8 +177,9 @@ export class ManipulationFeature extends EditorFeature {
     const surface = document.createElement("div")
     surface.classList.add("◆", "◆editor-only")
     surface.setAttribute("part", "node-drag-surface")
-    // Native dragging uses the border while text and table cells stay reachable.
-    if(!isAtomicEditingElement(element, this.editor.schema)) {
+    // Keep text, cells and native playback controls reachable inside the border.
+    if(!isAtomicEditingElement(element, this.editor.schema)
+      || this.editor.options.reader && !this.editor.allows("edit", element) && element.matches("audio, video, iframe, embed, object")) {
       surface.style.clipPath = "polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 4px 4px, 4px calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) 4px, 4px 4px)"
     }
     surface.setAttribute("aria-hidden", "true")
