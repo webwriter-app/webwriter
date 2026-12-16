@@ -6,11 +6,11 @@ import '@testing-library/jest-dom/vitest'
 import {
   $, fixedClientX, getContainer, getSidesOfPoint, getSelectionAnchorBlock, getSelectionFocusBlock,
   getIndexBefore, isElement, isComment, isText, isDocument, isOnApple, modifierKeyDown,
-  cloneInert, cloneRangeIn, cloneRangeContents, cloneWithoutEditorMarkers, roundByDPR, roundTo, midpoint, findClosest, findContainingBlock,
+  cloneInert, cloneRangeIn, cloneRangeContents, cloneWithoutEditorMarkers, getInertDocument, roundByDPR, roundTo, midpoint, findClosest, findContainingBlock,
   findScrollingAncestor, compareStackingOrder, getDescendantsInStackingOrder,
   createsStackingContext, findStackingContainer,
   isContentfulWidget, isAtomicEditingElement, atomicEditingContainer, authoredClassValue, removeEditorMarker,
-  pathFromNode, nodeAtPath, captureNeighborBoundary, textOffsetIn, textPointAtOffset, createInertScript, clearInlinePlacement, setPart
+  pathFromNode, nodeAtPath, captureNeighborBoundary, captureRangeIdentity, textOffsetIn, textPointAtOffset, createInertScript, clearInlinePlacement, setPart
 } from "./utility"
 import { Schema } from "./schema"
 import {localDistributionInstruction, writeDistributionConfig} from "./distribution-dom"
@@ -1527,6 +1527,30 @@ describe("inert DOM copies", () => {
     expect(widget.shadowRoot).toBe(shadow)
     expect(widget.ownerDocument).toBe(document)
     expect(widget.isConnected).toBe(true)
+  })
+
+  it("reads just the selected canvas items when recording clipboard targets", () => {
+    setBody("<p>A</p><p>Skip</p><p>B</p>")
+    document.body.classList.add("ww-canvas")
+    const [a, gap, b] = Array.from(document.body.children)
+    $.selectElements([a, b])
+    const first = $.ranges[0]
+    const intersects = vi.spyOn(first, "intersectsNode")
+    const imports = vi.spyOn(getInertDocument(), "importNode")
+    try {
+      const nodes = captureRangeIdentity(first)
+      const fragment = $.copy()
+      expect(nodes.has(a) && nodes.has(a.firstChild!) && !nodes.has(gap)).toBe(true)
+      expect(fragment.textContent).toBe("AB")
+      expect(intersects.mock.calls.some(([node]) => node === gap)).toBe(false)
+      expect(imports.mock.calls.some(([node]) => node === document.body || node === gap)).toBe(false)
+    }
+    finally {
+      imports.mockRestore()
+      intersects.mockRestore()
+      $.clearLayoutRanges()
+      document.body.classList.remove("ww-canvas")
+    }
   })
 
   it("preserves partial range boundaries while copying selected widgets inertly", () => {

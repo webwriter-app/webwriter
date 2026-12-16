@@ -1551,8 +1551,9 @@ export class EditingSelection {
 
   private static cloneFlowContents(range: Range) {
     if(range.collapsed) return getInertDocument(range.startContainer).createDocumentFragment()
-    const simulation = cloneRangeIn(range.commonAncestorContainer, range)!
     const excluded = new Set(this.excludedFlowElements)
+    if(!excluded.size) return cloneRangeContents(range)
+    const simulation = cloneRangeIn(range.commonAncestorContainer, range)!
     const prune = (live: Node, clone: Node) => {
       const children = Array.from(clone.childNodes)
       Array.from(live.childNodes).forEach((child, index) => {
@@ -2149,7 +2150,14 @@ export function captureRangeIdentity(range: Range) {
     identity.add(node)
     node.childNodes.forEach(visit)
   }
-  visit(range.commonAncestorContainer)
+  // Each selected canvas item has its own range on the same host. Visit
+  // those children directly instead of rescanning every sibling per item.
+  const {startContainer, endContainer, startOffset, endOffset} = range
+  if(startContainer === endContainer && isElement(startContainer)) {
+    identity.add(startContainer)
+    for(let i = startOffset; i < endOffset; i++) visit(startContainer.childNodes[i])
+  }
+  else visit(range.commonAncestorContainer)
   return identity
 }
 
