@@ -160,6 +160,19 @@ it.each(["below", "above"] as const)("connects the Layouts picker border when th
   expect(trigger.hasAttribute("data-connected")).toBe(false)
 })
 
+it("lets long theme labels wrap beside their fields and clear buttons", async () => {
+  const control = new DocumentThemeOptions()
+  control.state = {target: null, inline: {"--ww-block-spacing": {value: "1em", priority: ""}}, computed: {}, context: {display: "", parentDisplay: ""}}
+  document.body.append(control)
+  await control.updateComplete
+  const labels = control.shadowRoot!.querySelectorAll<HTMLElement>(".option-label")
+  expect(labels[labels.length - 1].querySelector(".option-clear")).not.toBeNull()
+  for(const label of labels) {
+    expect(getComputedStyle(label).whiteSpace).toBe("normal")
+    expect(getComputedStyle(label).overflowWrap).toBe("anywhere")
+  }
+})
+
 it("uses specialized controls and sends CSS values through the existing style action", async () => {
   const control = new DocumentThemeOptions()
   control.state = {target: null, inline: {"--ww-font-size": {value: "1.25rem", priority: "important"}}, computed: {}, context: {display: "", parentDisplay: ""}}

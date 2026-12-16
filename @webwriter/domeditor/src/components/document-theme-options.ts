@@ -17,15 +17,17 @@ export class DocumentThemeOptions extends LitElement {
   static styles = css`
     :host { display: block; color: #2f3742; font: .68rem/1.2 system-ui, sans-serif; }
     .options { display: grid; gap: .4rem; }
-    .option { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); align-items: center; gap: .35rem; }
-    .option > span { white-space: nowrap; }
+    .option { display: grid; grid-template-columns: clamp(4.4rem, 45%, 7rem) minmax(0, 1fr); align-items: center; gap: .35rem; }
     .palette-fields { display: flex; min-width: 0; height: 1.7rem; padding-inline: 2px; border: 1px solid #c5ccd5; border-radius: 4px; overflow: hidden; }
     .palette-fields input { appearance: none; flex: 1 1 0; width: 0; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
     .palette-fields input::-webkit-color-swatch-wrapper { padding: 3px 1px; }
     .palette-fields input::-webkit-color-swatch { border: 0; border-radius: 0; }
     .palette-fields input::-moz-color-swatch { border: 0; }
-    .option-label { display: flex; align-items: center; justify-content: space-between; min-width: 0; }
-    .option-clear { flex: none; border: 0; border-radius: 3px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+    .option-label {
+      display: flex; align-items: center; justify-content: space-between; min-width: 0;
+      white-space: normal; text-wrap: balance; overflow-wrap: anywhere;
+    }
+    .option-clear { flex: none; padding-inline: .2rem; border: 0; border-radius: 3px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
     .option-clear:hover { background: #e8eef5; }
     .option-clear:focus-visible { outline: 2px solid #b9d7f5; }
     .palette-fields:hover { border-color: #8eb6df; background: #eef4fb; }
