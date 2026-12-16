@@ -4,7 +4,9 @@ import {boardBlockStyles, boardWidgetStyles, documentLayoutMode, ensurePortableL
 import {boardBlockSelector, getDocumentRoot, isBoardRoot} from "./document-template"
 import {canvasFallbackId, canvasReaderCopy} from "./canvas-viewer.js"
 import {translationsFor} from "./site-translations"
+import {supportedLanguage} from "./site-locales"
 import {distributionReaderCopy} from "./distribution-reader"
+import {readerControlCopy} from "./reader-control-copy"
 import {mathCompletionCopy} from "./math-input"
 import layoutRuntime from "virtual:layout-runtime-bundles"
 import {readDistributionConfigs, visitSerializableElements} from "./distribution-dom"
@@ -21,6 +23,17 @@ export {scopedCustomElementRegistryScript} from "./scoped-custom-element-registr
 
 const legacyScopedRegistryPolyfillURL = "https://cdn.jsdelivr.net/npm/@webcomponents/scoped-custom-element-registry@0.0.10/scoped-custom-element-registry.min.js"
 
+// Keep export-only labels out of the public site bundle. Match t()'s
+// precedence when the site and editor both translate the same control.
+const readerCatalogs = import.meta.glob<Record<string, string>>("./locales/remaining/*.json", {
+  eager: true, import: "default", query: "?reader-controls",
+})
+export function readerTranslationsFor(tag: string) {
+  const locale = supportedLanguage(tag)
+  if(!locale) return
+  return {...readerCatalogs[`./locales/remaining/${locale}.json`], ...translationsFor(locale)}
+}
+
 /** Layout tools reuse editor controls in a permission-enabled export. */
 export const portableControlCopy = {
   common: [
@@ -29,6 +42,7 @@ export const portableControlCopy = {
     "Insert table rows and columns", "Insert row {number}", "Insert column {number}",
     "Formula exponent input", "Formula completions", "Variable", "Function", ...mathCompletionCopy,
   ],
+  edit: readerControlCopy,
   canvas: [
     ...canvasReaderCopy, "Select starting view", "Select or drag starting view", "Add starting view", "Delete starting view",
   ],
@@ -274,8 +288,10 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
   if(permissions.size) {
     const widgets = definitions.filter(widget => tags.has(widget.tagName))
     appendRuntimeScript(head, "webwriter-distribution-reader", "distribution-reader", inlineLayoutRuntime, {
-      canvas, widgets, insert: permissions.has("insert"), translations: translationsFor(documentElement.lang),
-      keys: [...portableControlCopy.common, ...portableControlCopy[canvas ? "canvas" : layout]],
+      canvas, widgets, insert: permissions.has("insert"), translations: permissions.has("edit")
+        ? readerTranslationsFor(documentElement.lang) : translationsFor(documentElement.lang),
+      keys: [...portableControlCopy.common, ...(permissions.has("edit") ? portableControlCopy.edit : []),
+        ...portableControlCopy[canvas ? "canvas" : layout]],
     })
   }
   const known = new Set<string>()

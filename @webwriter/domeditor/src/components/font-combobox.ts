@@ -271,7 +271,7 @@ export class FontCombobox extends StyleCombobox {
   protected optionGroups(options: readonly ComboboxOption[]) {
     const groups = super.optionGroups(options)
     if(this.mathOnly) return groups
-    if(this.builtInOnly) return new Map([["Standard fonts", groups.get("Standard fonts") ?? []]])
+    if(this.builtInOnly) return new Map([[t("Standard fonts"), groups.get("Standard fonts") ?? []]])
     return new Map(["Standard fonts", "Custom fonts"].map(group => [group, groups.get(group) ?? []]))
   }
 

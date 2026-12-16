@@ -148,7 +148,7 @@ export async function buildDistributionReaderSources(addWatchFile) {
   return {core: core.outputFiles[0].text, insert: insert.outputFiles[0].text}
 }
 
-export function distributionReaderPlugin() {
+export function distributionReaderPlugin(controlCopy = []) {
   const previewEntry = resolve(projectRoot, "src/live-example-editing.ts")
   return {
     name: "distribution-reader-sources",
@@ -156,6 +156,16 @@ export function distributionReaderPlugin() {
       if (source === editingPreviewId) return `\0${editingPreviewId}`
     },
     async load(source) {
+      // Saving HTML is synchronous and the document can use a different
+      // language from the editor. Include only the shared controls from
+      // the lazy interface catalog in each portable language dictionary.
+      if(source.endsWith(".json?reader-controls")) {
+        const path = source.slice(0, -"?reader-controls".length)
+        this.addWatchFile(path)
+        const catalog = JSON.parse(await readFile(path, "utf8"))
+        const controls = Object.fromEntries(controlCopy.filter(key => Object.hasOwn(catalog, key)).map(key => [key, catalog[key]]))
+        return `export default ${JSON.stringify(controls)}`
+      }
       if (source !== `\0${editingPreviewId}`) return
       const addWatchFile = file => this.addWatchFile(file)
       const result = await bundleEntry(previewEntry, projectRoot, "__liveExampleEditing", addWatchFile)

@@ -309,5 +309,9 @@
   "Hyperbolic cotangent": "Cotangent hyperbolique",
   "Real numbers": "Des nombres réels",
   "Duplicate slide {number}": "Dupliquer la diapositive {number}",
-  "Slide moved to position {number}": "Diapositive déplacée à la position {number}"
+  "Slide moved to position {number}": "Diapositive déplacée à la position {number}",
+  "Standard fonts": "Polices standard",
+  "Delete selected shapes": "Supprimer les formes sélectionnées",
+  "Slate": "Gris ardoise",
+  "Continue sequence": "Continuer la numérotation"
 }

@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Hyperbolinen kotangentti",
   "Real numbers": "Todelliset numerot",
   "Duplicate slide {number}": "Monista dia {number}",
-  "Slide moved to position {number}": "Dia siirrettiin sijaintiin {number}"
+  "Slide moved to position {number}": "Dia siirrettiin sijaintiin {number}",
+  "Standard fonts": "Vakiofontit",
+  "Delete selected shapes": "Poista valitut muodot",
+  "Slate": "Liuskeenharmaa",
+  "Continue sequence": "Jatka numerointia"
 }

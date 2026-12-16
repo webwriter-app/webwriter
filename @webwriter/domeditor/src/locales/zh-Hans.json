@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "超波形共致",
   "Real numbers": "真实数字",
   "Duplicate slide {number}": "复制第 {number} 张幻灯片",
-  "Slide moved to position {number}": "幻灯片已移至第 {number} 个位置"
+  "Slide moved to position {number}": "幻灯片已移至第 {number} 个位置",
+  "Standard fonts": "标准字体",
+  "Delete selected shapes": "删除所选形状",
+  "Slate": "石板灰",
+  "Continue sequence": "继续编号"
 }

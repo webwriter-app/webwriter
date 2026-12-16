@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Hiperbòlica cotangent",
   "Real numbers": "Nombres reals",
   "Duplicate slide {number}": "Duplica la diapositiva {number}",
-  "Slide moved to position {number}": "La diapositiva s’ha mogut a la posició {number}"
+  "Slide moved to position {number}": "La diapositiva s’ha mogut a la posició {number}",
+  "Standard fonts": "Tipus de lletra estàndard",
+  "Delete selected shapes": "Suprimeix les formes seleccionades",
+  "Slate": "Gris pissarra",
+  "Continue sequence": "Continua la numeració"
 }

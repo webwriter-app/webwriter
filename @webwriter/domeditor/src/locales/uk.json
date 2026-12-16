@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Гіперболічний котангент",
   "Real numbers": "Реальні числа",
   "Duplicate slide {number}": "Дублювати слайд {number}",
-  "Slide moved to position {number}": "Слайд переміщено на позицію {number}"
+  "Slide moved to position {number}": "Слайд переміщено на позицію {number}",
+  "Standard fonts": "Стандартні шрифти",
+  "Delete selected shapes": "Видалити вибрані фігури",
+  "Slate": "Сланцево-сірий",
+  "Continue sequence": "Продовжити нумерацію"
 }

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {describe, expect, it} from "vitest"
 import {createHash} from "node:crypto"
-import {appendSerializedAssets, portableControlCopy, restoreOriginalResourceURLs, serializeDoctype} from "./serialization"
+import {appendSerializedAssets, portableControlCopy, readerTranslationsFor, restoreOriginalResourceURLs, serializeDoctype} from "./serialization"
 import {siteLanguages} from "./site-locales"
 import {translationsFor} from "./site-translations"
 import {writeDistributionConfig} from "./distribution-dom"
@@ -136,7 +136,7 @@ it("ships the portable reader dictionaries for every non-English locale", () => 
   const keys = new Set<string>(Object.values(portableControlCopy).flat())
   for(const locale of Object.keys(siteLanguages)) {
     if(locale.startsWith("en-")) continue
-    const catalog = translationsFor(locale)!
+    const catalog = readerTranslationsFor(locale)!
     expect([...keys].filter(key => !Object.hasOwn(catalog, key)), locale).toEqual([])
   }
 })
@@ -174,10 +174,17 @@ it("serializes only editable reader and canvas copy from the document language",
     const reader = root.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
     const readerCopy = JSON.parse(reader.dataset.webwriterTranslations!)
     expect(readerCopy["Reader palette"]).toBe(copy["Reader palette"])
+    expect(readerCopy["Next style presets"]).toBe("Préréglages suivants")
+    expect(readerCopy["Heading 3"]).toBe("Titre 3")
+    expect(readerCopy.Edit).toBe(catalog.Edit)
     expect(readerCopy["Canvas minimap"]).toBe(copy["Canvas minimap"])
     expect(readerCopy["Unrelated site copy"]).toBeUndefined()
     expect(root.body.innerHTML).toBe(content)
     expect(root.documentElement.lang).toBe("fr")
+    writeDistributionConfig(root.body, {...emptyDistributionConfig(), permissions: ["move"]})
+    appendSerializedAssets(root, [])
+    const moveOnly = root.querySelector<HTMLScriptElement>("#webwriter-distribution-reader")!
+    expect(JSON.parse(moveOnly.dataset.webwriterTranslations!)).not.toHaveProperty("Next style presets")
   }
   finally {
     for(const [key, value] of original) {

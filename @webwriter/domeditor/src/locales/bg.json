@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Хиперболична котангента",
   "Real numbers": "Реални числа",
   "Duplicate slide {number}": "Дублиране на слайд {number}",
-  "Slide moved to position {number}": "Слайдът е преместен на позиция {number}"
+  "Slide moved to position {number}": "Слайдът е преместен на позиция {number}",
+  "Standard fonts": "Стандартни шрифтове",
+  "Delete selected shapes": "Изтриване на избраните фигури",
+  "Slate": "Шистово сиво",
+  "Continue sequence": "Продължаване на номерирането"
 }

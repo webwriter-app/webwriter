@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Hyperbolisk cotangent",
   "Real numbers": "Verkliga siffror",
   "Duplicate slide {number}": "Duplicera bild {number}",
-  "Slide moved to position {number}": "Bilden flyttades till position {number}"
+  "Slide moved to position {number}": "Bilden flyttades till position {number}",
+  "Standard fonts": "Standardteckensnitt",
+  "Delete selected shapes": "Ta bort markerade former",
+  "Slate": "Skiffergrå",
+  "Continue sequence": "Fortsätt numreringen"
 }

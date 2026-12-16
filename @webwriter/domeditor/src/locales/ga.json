@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Comhthadhlaí hipearbóileach",
   "Real numbers": "Réaduimhreacha",
   "Duplicate slide {number}": "Dúblaigh an sleamhnán {number}",
-  "Slide moved to position {number}": "Bogadh an sleamhnán go dtí suíomh {number}"
+  "Slide moved to position {number}": "Bogadh an sleamhnán go dtí suíomh {number}",
+  "Standard fonts": "Clófhoirne caighdeánacha",
+  "Delete selected shapes": "Scrios na cruthanna roghnaithe",
+  "Slate": "Liath sclátaí",
+  "Continue sequence": "Lean den uimhriú"
 }

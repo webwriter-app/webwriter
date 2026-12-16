@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Hiperbolik kontenjan",
   "Real numbers": "Gerçek rakamlar",
   "Duplicate slide {number}": "Slaytı çoğalt: {number}",
-  "Slide moved to position {number}": "Slayt {number}. konuma taşındı"
+  "Slide moved to position {number}": "Slayt {number}. konuma taşındı",
+  "Standard fonts": "Standart yazı tipleri",
+  "Delete selected shapes": "Seçili şekilleri sil",
+  "Slate": "Kayrak grisi",
+  "Continue sequence": "Numaralandırmaya devam et"
 }

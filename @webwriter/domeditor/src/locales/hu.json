@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Hiperbolikus kotangens",
   "Real numbers": "Valódi számok",
   "Duplicate slide {number}": "{number}. dia duplikálása",
-  "Slide moved to position {number}": "Dia áthelyezve a(z) {number}. pozícióra"
+  "Slide moved to position {number}": "Dia áthelyezve a(z) {number}. pozícióra",
+  "Standard fonts": "Szabványos betűtípusok",
+  "Delete selected shapes": "Kijelölt alakzatok törlése",
+  "Slate": "Palaszürke",
+  "Continue sequence": "Számozás folytatása"
 }

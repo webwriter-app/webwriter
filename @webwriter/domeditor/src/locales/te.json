@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "హైపర్బోలిక్ కాటాంజెంట్",
   "Real numbers": "రియల్ సంఖ్యలు",
   "Duplicate slide {number}": "స్లైడ్ {number} నకలు చేయండి",
-  "Slide moved to position {number}": "స్లైడ్ {number}వ స్థానానికి తరలించబడింది"
+  "Slide moved to position {number}": "స్లైడ్ {number}వ స్థానానికి తరలించబడింది",
+  "Standard fonts": "ప్రామాణిక ఫాంట్లు",
+  "Delete selected shapes": "ఎంచుకున్న ఆకారాలను తొలగించండి",
+  "Slate": "పలక బూడిద రంగు",
+  "Continue sequence": "సంఖ్యాక్రమాన్ని కొనసాగించండి"
 }

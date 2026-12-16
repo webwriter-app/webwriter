@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Hiperbolinis kotengentas",
   "Real numbers": "Realūs skaičiai",
   "Duplicate slide {number}": "Dubliuoti skaidrę {number}",
-  "Slide moved to position {number}": "Skaidrė perkelta į vietą {number}"
+  "Slide moved to position {number}": "Skaidrė perkelta į vietą {number}",
+  "Standard fonts": "Standartiniai šriftai",
+  "Delete selected shapes": "Ištrinti pasirinktas figūras",
+  "Slate": "Skalūno pilka",
+  "Continue sequence": "Tęsti numeravimą"
 }

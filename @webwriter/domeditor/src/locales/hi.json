@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "हाइपरबोलिक कॉटेंगेंट",
   "Real numbers": "वास्तविक संख्या",
   "Duplicate slide {number}": "स्लाइड {number} की प्रतिलिपि बनाएँ",
-  "Slide moved to position {number}": "स्लाइड को स्थान {number} पर ले जाया गया"
+  "Slide moved to position {number}": "स्लाइड को स्थान {number} पर ले जाया गया",
+  "Standard fonts": "मानक फ़ॉन्ट",
+  "Delete selected shapes": "चुनी हुई आकृतियाँ हटाएँ",
+  "Slate": "स्लेटी",
+  "Continue sequence": "क्रमांकन जारी रखें"
 }

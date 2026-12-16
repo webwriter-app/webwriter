@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "تضخم مفرط",
   "Real numbers": "أرقام حقيقية",
   "Duplicate slide {number}": "تكرار الشريحة {number}",
-  "Slide moved to position {number}": "تم نقل الشريحة إلى الموضع {number}"
+  "Slide moved to position {number}": "تم نقل الشريحة إلى الموضع {number}",
+  "Standard fonts": "الخطوط القياسية",
+  "Delete selected shapes": "حذف الأشكال المحددة",
+  "Slate": "رمادي أردوازي",
+  "Continue sequence": "متابعة الترقيم"
 }

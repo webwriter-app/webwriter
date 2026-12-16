@@ -538,5 +538,9 @@
   "You may copy, edit and share this document, including commercially, without requesting permission. Credit is appreciated.": "Dieses Dokument darf ohne zusätzliche Erlaubnis kopiert, bearbeitet und geteilt werden, auch kommerziell. Eine Namensnennung ist willkommen.",
   "You may edit it privately, but cannot distribute modified versions.": "Bearbeitungen zum privaten Gebrauch sind erlaubt. Geänderte Fassungen dürfen nicht verbreitet werden.",
   "Duplicate slide {number}": "Folie {number} duplizieren",
-  "Slide moved to position {number}": "Folie an Position {number} verschoben"
+  "Slide moved to position {number}": "Folie an Position {number} verschoben",
+  "Standard fonts": "Standardschriftarten",
+  "Delete selected shapes": "Ausgewählte Formen löschen",
+  "Slate": "Schiefergrau",
+  "Continue sequence": "Nummerierung fortsetzen"
 }

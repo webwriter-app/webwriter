@@ -6,6 +6,7 @@ import { defineConfig, loadEnv, normalizePath } from 'vite'
 import {configDefaults} from 'vitest/config'
 import {componentLicensesPlugin} from './scripts/component-licenses.mjs'
 import {distributionReaderPlugin} from './scripts/distribution-reader-plugin.mjs'
+import {readerControlCopy} from './src/reader-control-copy.ts'
 import {documentationPlugin} from './scripts/documentation-plugin.mjs'
 import {liveExampleRuntimes} from './scripts/live-example-runtimes.mjs'
 import {siteHeaderPlugin} from './scripts/site-header.mjs'
@@ -137,7 +138,7 @@ export default defineConfig(({mode}) => {
   const privatePaths = [...new Set(privateDirectories)].map(path => `${normalizePath(path).replace(/[?*\[\]{}()!+@]/g, "\\$&")}/**`)
   return {
     plugins: [appVersionPlugin(), runtimeConfigPlugin(), appEntryUrlsPlugin(), packageGalleryRoutes(), siteHeaderPlugin(), documentationPlugin(), liveExampleRuntimes(), classicFrameShellPlugin(), localPackageServiceWorkerPlugin(), componentLicensesPlugin(fileURLToPath(new URL('./package.json', import.meta.url))),
-      distributionReaderPlugin(), canvasSnapshotPlugin(), documentThemesPlugin(), documentThemeStylesheetsPlugin(), embedModulePlugin(), minifiedReaderSourcePlugin()],
+      distributionReaderPlugin(readerControlCopy), canvasSnapshotPlugin(), documentThemesPlugin(), documentThemeStylesheetsPlugin(), embedModulePlugin(), minifiedReaderSourcePlugin()],
     appType: "mpa",
     experimental: {
       // Built files a module refers to (preloads, asset URLs) resolve against that module, so a page

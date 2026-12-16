@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "超代謝性成分",
   "Real numbers": "真實數字",
   "Duplicate slide {number}": "複製第 {number} 張投影片",
-  "Slide moved to position {number}": "投影片已移至第 {number} 個位置"
+  "Slide moved to position {number}": "投影片已移至第 {number} 個位置",
+  "Standard fonts": "標準字型",
+  "Delete selected shapes": "刪除所選圖案",
+  "Slate": "石板灰",
+  "Continue sequence": "繼續編號"
 }

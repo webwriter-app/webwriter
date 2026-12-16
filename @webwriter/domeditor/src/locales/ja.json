@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "超大文字の成分",
   "Real numbers": "実際の数字",
   "Duplicate slide {number}": "スライド {number} を複製",
-  "Slide moved to position {number}": "スライドを {number} 番目に移動しました"
+  "Slide moved to position {number}": "スライドを {number} 番目に移動しました",
+  "Standard fonts": "標準フォント",
+  "Delete selected shapes": "選択した図形を削除",
+  "Slate": "スレートグレー",
+  "Continue sequence": "番号を続ける"
 }

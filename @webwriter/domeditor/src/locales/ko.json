@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "쌍극성 cotangent",
   "Real numbers": "실제 숫자",
   "Duplicate slide {number}": "슬라이드 {number} 복제",
-  "Slide moved to position {number}": "슬라이드를 {number}번 위치로 이동했습니다"
+  "Slide moved to position {number}": "슬라이드를 {number}번 위치로 이동했습니다",
+  "Standard fonts": "표준 글꼴",
+  "Delete selected shapes": "선택한 도형 삭제",
+  "Slate": "슬레이트 회색",
+  "Continue sequence": "번호 매기기 계속"
 }

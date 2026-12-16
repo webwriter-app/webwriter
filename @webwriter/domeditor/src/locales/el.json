@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "Υπερβολικό εξοχικό",
   "Real numbers": "Πραγματικοί αριθμοί",
   "Duplicate slide {number}": "Αντιγραφή διαφάνειας {number}",
-  "Slide moved to position {number}": "Η διαφάνεια μετακινήθηκε στη θέση {number}"
+  "Slide moved to position {number}": "Η διαφάνεια μετακινήθηκε στη θέση {number}",
+  "Standard fonts": "Βασικές γραμματοσειρές",
+  "Delete selected shapes": "Διαγραφή επιλεγμένων σχημάτων",
+  "Slate": "Γκρι του σχιστόλιθου",
+  "Continue sequence": "Συνέχιση αρίθμησης"
 }

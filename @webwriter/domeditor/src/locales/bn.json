@@ -576,5 +576,9 @@
   "Hyperbolic cotangent": "হাইপারবোলিক কোটেনজেন্ট",
   "Real numbers": "বাস্তব সংখ্যা",
   "Duplicate slide {number}": "স্লাইড {number} নকল করুন",
-  "Slide moved to position {number}": "স্লাইডটি {number} নম্বর অবস্থানে সরানো হয়েছে"
+  "Slide moved to position {number}": "স্লাইডটি {number} নম্বর অবস্থানে সরানো হয়েছে",
+  "Standard fonts": "প্রমিত ফন্ট",
+  "Delete selected shapes": "নির্বাচিত আকারগুলি মুছুন",
+  "Slate": "স্লেট ধূসর",
+  "Continue sequence": "ক্রমিক নম্বর চালিয়ে যান"
 }
