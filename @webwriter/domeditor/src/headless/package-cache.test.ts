@@ -1,7 +1,7 @@
 import {mkdtemp, rm} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
-import {describe, expect, it, vi} from "vitest"
+import {afterAll, beforeAll, describe, expect, it, vi} from "vitest"
 import {HeadlessPackageCache, dependencyPlanKey, isCacheablePackageUrl} from "./package-cache"
 import {createHeadlessServer} from "./server"
 import {aiWidgetMarkupProblems} from "../ai-widget-checks"
@@ -10,8 +10,14 @@ import {WebWriterPackageRegistry, type WebWriterPackage} from "../packages"
 import {installHappyDomWindow} from "./happy-dom-env"
 
 describe("HeadlessPackageCache", () => {
+  let dom: ReturnType<typeof installHappyDomWindow>
+  beforeAll(() => {
+    // The editor modules register their custom elements in this window at import time.
+    dom = installHappyDomWindow()
+  })
+  afterAll(() => dom?.close())
+
   it("uses the supplied catalog layout for new headless documents and preserves its semantic layout", async () => {
-    const dom = installHappyDomWindow()
     const {HeadlessDocumentSession} = await import("./document-session")
     const pkg: WebWriterPackage = {
       name: "@example/layout", version: "1.0.0", label: "Layout", authors: [], keywords: [], links: {}, scripts: [], styles: [],
@@ -42,12 +48,10 @@ describe("HeadlessPackageCache", () => {
     }
     finally {
       session.dispose()
-      await dom.close()
     }
   }, 30_000)
 
   it("checks accumulated set_attributes against the complete headless widget host", async () => {
-    const dom = installHappyDomWindow()
     const {HeadlessDocumentSession} = await import("./document-session")
     const pkg: WebWriterPackage = {
       name: "@webwriter/host", version: "1.0.0", label: "Host", authors: [], keywords: [], links: {}, scripts: [], styles: [],
@@ -87,7 +91,6 @@ describe("HeadlessPackageCache", () => {
     }
     finally {
       session.dispose()
-      await dom.close()
     }
   }, 30_000)
 
@@ -186,24 +189,18 @@ describe("HeadlessPackageCache", () => {
   })
 
   it("allows plain string values when attribute type is string | string[]", async() => {
-    const dom = installHappyDomWindow()
-    try {
-      const template = document.createElement("template")
-      template.innerHTML = `<webwriter-text solution="Lichtenergie treibt die Reaktion an."><p slot="prompt">Erkläre.</p></webwriter-text>`
-      const elements = new Map<string, AIWidgetElementReference>([
-        ["webwriter-text", {
-          tag: "webwriter-text",
-          attributes: [{name: "solution", type: "string | string[]"}],
-          slots: [{name: "prompt"}],
-          signals: [],
-        }],
-      ])
-      const problems = await aiWidgetMarkupProblems([template.content], elements, new Set(["webwriter-text"]))
-      expect(problems).toEqual([])
-    }
-    finally {
-      await dom.close()
-    }
+    const template = document.createElement("template")
+    template.innerHTML = `<webwriter-text solution="Lichtenergie treibt die Reaktion an."><p slot="prompt">Erkläre.</p></webwriter-text>`
+    const elements = new Map<string, AIWidgetElementReference>([
+      ["webwriter-text", {
+        tag: "webwriter-text",
+        attributes: [{name: "solution", type: "string | string[]"}],
+        slots: [{name: "prompt"}],
+        signals: [],
+      }],
+    ])
+    const problems = await aiWidgetMarkupProblems([template.content], elements, new Set(["webwriter-text"]))
+    expect(problems).toEqual([])
   })
 
   it("inherits attribute mappings across subclasses sharing a CEM superclass", async() => {
@@ -240,16 +237,10 @@ describe("HeadlessPackageCache", () => {
     expect(refs).toHaveLength(1)
     expect(refs[0].attributes.some(a => a.name === "grading-method")).toBe(true)
 
-    const dom = installHappyDomWindow()
-    try {
-      const template = document.createElement("template")
-      template.innerHTML = `<webwriter-text grading-method="completion"><p slot="prompt">Erkläre.</p></webwriter-text>`
-      const elements = new Map(refs.map(ref => [ref.tag, ref]))
-      const problems = await aiWidgetMarkupProblems([template.content], elements, new Set(["webwriter-text"]))
-      expect(problems).toEqual([])
-    }
-    finally {
-      await dom.close()
-    }
+    const template = document.createElement("template")
+    template.innerHTML = `<webwriter-text grading-method="completion"><p slot="prompt">Erkläre.</p></webwriter-text>`
+    const elements = new Map(refs.map(ref => [ref.tag, ref]))
+    const problems = await aiWidgetMarkupProblems([template.content], elements, new Set(["webwriter-text"]))
+    expect(problems).toEqual([])
   })
 })

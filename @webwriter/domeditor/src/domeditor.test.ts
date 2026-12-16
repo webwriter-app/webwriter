@@ -441,9 +441,9 @@ describe("DOMEditor stylesheets", () => {
     expect(editorStyleString).not.toMatch(/summary:first-child \+ p\b/)
     expect(editorStyleString).toContain("body::part(virtual-list-caret)")
     expect(editorStyleString).not.toMatch(/^(?:html|body)(?::state\(ww-template-active\))?\s*\{[^}]*overflow(?:-x)?:\s*hidden;/m)
-    expect(editorStyleString).not.toMatch(/body:state\(ww-template-active\)\s*\{/)
-    expect(editorStyleString).not.toMatch(/body:state\(ww-template-active\) > \[role~="document"\]:only-child\s*\{/)
-    expect(editorStyleString).toMatch(/body:state\(ww-template-active\):has\(> \[role~="document"\]:state\(ww-element-selected\):only-child\)::part\(selection-caret-node\)[\s\S]*?background:\s*transparent;/)
+    expect(editorStyleString).toMatch(/@media screen\s*\{\s*html:has\(> body:state\(ww-template-active\)\),\s*body:state\(ww-template-active\)\s*\{\s*overflow: clip !important;\s*scrollbar-gutter: auto !important;\s*block-size: 100dvh !important;/)
+    expect(editorStyleString).not.toMatch(/body:state\(ww-template-active\) > \[role~="document"\](?::only-child)?\s*\{/)
+    expect(editorStyleString).toMatch(/body:state\(ww-template-active\):has\(> \[role~="document"\]:state\(ww-element-selected\)\)::part\(selection-caret-node\),\s*body:state\(ww-template-active\):has\(> \[role~="document"\]:state\(ww-element-selected\)\)::part\(selection-caret-capture\)\s*\{[^}]*background:\s*transparent;/)
     expect(editorStyleString).not.toContain("template-add")
     expect(editorStyleString).not.toContain('content: "Content"')
     expect(editorStyleString).toMatch(/summary:is\(:empty, :has\(> br:only-child\)\):state\(ww-empty-selected\)::before[\s\S]*?border-inline-start-color:\s*currentColor;/)
@@ -485,7 +485,7 @@ describe("DOMEditor stylesheets", () => {
       "body:state(ww-empty-selected):state(ww-style-target-hovered)",
     ])
     // BODY:has(…) tests are decided by presentation-state.js, not by CSS.
-    const stateRules = rules.map(([selector]) => selector).filter(selector => /:state\(ww-empty-(root-)?selected\)/.test(selector) && !/^body:has\(/.test(selector))
+    const stateRules = rules.map(([selector]) => selector).filter(selector => /:state\(ww-empty-(?:(?:root|surface)-)?selected\)/.test(selector) && !/^body:has\(/.test(selector))
     expect(stateRules.length).toBeGreaterThan(anchorRules.length)
     document.body.innerHTML = "<p>one</p><p></p><p>two</p>"
     const paragraph = document.body.children[1]

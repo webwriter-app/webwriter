@@ -2578,14 +2578,13 @@ describe("DomEditor.execute()", () => {
     const {editor, iframe} = await mountEditor()
     iframe.contentDocument!.body.innerHTML = '<style>body { display: none }</style><link rel="stylesheet"><button onclick="alert(1)" formaction="javascript:alert(2)" srcdoc="<script>evil()</script>" style="color: red">Run</button><script>window.evil = true</script>'
     const previewHTML = (editor as unknown as {currentPreviewHTML(): string}).currentPreviewHTML()
-    expect(previewHTML).toContain("Run")
-    expect(previewHTML).not.toContain("onclick")
-    expect(previewHTML).not.toContain("formaction")
-    expect(previewHTML).not.toContain("srcdoc")
-    expect(previewHTML).toContain('style="color: red"')
-    expect(previewHTML).toContain("display: none")
-    expect(previewHTML).not.toContain('href="javascript:')
-    expect(previewHTML).not.toContain("window.evil")
+    const preview = new DOMParser().parseFromString(previewHTML, "text/html")
+    const button = preview.querySelector("button")!
+    expect(button.textContent).toBe("Run")
+    expect(button.getAttribute("style")).toBe("color: red")
+    expect(preview.querySelector('[onclick], [formaction], [srcdoc], [href^="javascript:"]')).toBeNull()
+    expect(Array.from(preview.querySelectorAll("style"), style => style.textContent)).toContain("body { display: none }")
+    expect(Array.from(preview.querySelectorAll("script"), script => script.textContent)).not.toContain("window.evil = true")
   })
 
   it("preserves authored carousel fragments while stripping scripts from the preview copy", async () => {

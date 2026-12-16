@@ -27,7 +27,8 @@ const selectionPresentationStates = ["gap-before-selected", "gap-after-selected"
   "element-capture-selected", "text-selected", "empty-selected", "empty-root-selected", "caption-placeholder", "caption-editing",
   "gap-caret-visible", "gap-caret-host", "touch-caret-visible", "node-selection-active", "node-caret-host", "atomic-range-selected", "atomic-range-active", "empty-range-selected", "flow-excluded",
   "math-boundary-caret", "math-caret-inside-left", "math-caret-inside-right", "math-caret-outside-left", "math-caret-outside-right",
-  "popup-boundary-caret", "popup-caret-inside-left", "popup-caret-inside-right", "popup-caret-outside-left", "popup-caret-outside-right"]
+  "popup-boundary-caret", "popup-caret-inside-left", "popup-caret-inside-right", "popup-caret-outside-left", "popup-caret-outside-right",
+  "empty-surface-selected"]
 function arrowDirection(key: string) {
   return key === "ArrowUp" || key === "ArrowLeft"
     ? "backward" as const
@@ -3232,7 +3233,7 @@ export class SelectionFeature extends EditorFeature {
     batchPresentationStates(document, () => this.#selectionMarkers.forEach(element => {
       const removed = selectionPresentationStates.filter(marker => !(
         element === retainedElement && (marker === retainedMarker || marker === "element-capture-selected" && retainedKind === "capture"
-          || marker === "empty-root-selected" && retainedKind === "empty")
+          || (marker === "empty-root-selected" || marker === "empty-surface-selected") && retainedKind === "empty")
         || element === document.body && retainedElement && (retainedKind === "node" || retainedKind === "capture") && marker === "node-selection-active"
       ))
       clearPresentationState(element, ...removed)
@@ -3842,6 +3843,8 @@ export class SelectionFeature extends EditorFeature {
       // active `p:nth-child()` path restyles every paragraph.
       if(element === document.body || element.matches('body > [role~="document"]')) this.#markSelection(element, "empty-root-selected")
       else clearPresentationState(element, "empty-root-selected")
+      if(element === this.editor.features.widget.editingSurface) this.#markSelection(element, "empty-surface-selected")
+      else clearPresentationState(element, "empty-surface-selected")
       if(element.matches("li")) this.editor.features.list.refreshSelectionPresentation()
       if(element === getDocumentRoot()) {
         const caret = this.emptyDocumentCaret ?? this.#createEmptyDocumentCaret()

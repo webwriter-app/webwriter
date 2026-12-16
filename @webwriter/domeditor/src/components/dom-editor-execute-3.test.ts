@@ -207,15 +207,17 @@ describe("DomEditor.execute() (part 3)", () => {
     })
     await editor.updateComplete
     const button = (id: string) => editor.shadowRoot!.querySelector<HTMLButtonElement>(`.document-layouts-bar [data-layout-member="${id}"]`)!
-    for(const member of [snippet, widget, snippet]) {
+    for(const [index, member] of [snippet, widget, snippet].entries()) {
       expect(button(member.id).disabled).toBe(false)
       button(member.id).click()
-      await vi.waitFor(() => expect(host.documentLayoutConversionCount).toBe(0))
+      await vi.waitFor(() => {
+        expect(execute.mock.calls.filter(([action]) => action.type === "setWidgetLayout")).toHaveLength(index + 1)
+        expect(host.documentLayoutConversionCount).toBe(0)
+      })
       expect(host.documentLayoutError).toBe("")
       expect(host.fileDirty).toBe(false)
       expect(host.documentLayoutsDismissed).toBe(false)
     }
-    expect(execute.mock.calls.filter(([action]) => action.type === "setWidgetLayout")).toHaveLength(3)
     doc.body.firstElementChild!.setAttribute("preview", "refreshed")
     sync()
     await new Promise(resolve => setTimeout(resolve, 0))

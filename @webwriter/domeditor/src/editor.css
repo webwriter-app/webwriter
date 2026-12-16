@@ -1819,8 +1819,8 @@ body::part(empty-document-caret) {
  * Use the appendix caret for document flow and no caret for freeform layouts. */
 body:state(ww-empty-selected),
 body:state(ww-empty-selected) *,
-:state(ww-editing-surface):state(ww-empty-selected),
-:state(ww-editing-surface):state(ww-empty-selected) *,
+:state(ww-empty-surface-selected),
+:state(ww-empty-surface-selected) *,
 body.ww-slides > .ww-slides-viewport > section.ww-slide:state(ww-empty-selected):not([is]),
 body.ww-slides > .ww-slides-viewport > section.ww-slide:state(ww-empty-selected):not([is]) * {
   caret-color: transparent !important;
@@ -1830,7 +1830,7 @@ html:not(:state(ww-canvas-active)) body:state(ww-empty-selected)::part(empty-doc
   display: block;
 }
 
-body:has(> [role~="document"]:state(ww-empty-selected):not(:state(ww-editing-surface)))::part(empty-document-caret) {
+body:has(> [role~="document"]:state(ww-empty-root-selected):not(:state(ww-empty-surface-selected)))::part(empty-document-caret) {
   display: block;
 }
 

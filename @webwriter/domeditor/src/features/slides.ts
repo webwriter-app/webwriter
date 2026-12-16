@@ -1,7 +1,7 @@
 import copyIcon from "@tabler/icons/outline/copy.svg?raw"
 import {remapPastedAuthoredIds} from "../authored-identities"
 import {localizeControl, t} from "../site-language"
-import {clearPresentationState, setPresentationState} from "../presentation-state.js"
+import {clearPresentationState, hasPresentationState, setPresentationState, setPresentationStates} from "../presentation-state.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {canvasControlsStyles, canvasIcons, edgePanDelta, groupCanvasZoomPresets, updateCanvasZoomControls, type CanvasNavigation} from "../canvas-viewer.js"
 import {$, clearInlinePlacement, cloneInert, createAnchorPositioner, createStylesheet, isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction, removeEditorMarker, uiMotionDisabled} from "../utility"
@@ -767,9 +767,12 @@ export class SlidesFeature extends EditorFeature {
     // Widget navigation can change the active surface without a DOM edit.
     const surface = this.editor.features.widget.editingSurface
     if(surface !== this.markedSurface) {
-      if(this.markedSurface) clearPresentationState(this.markedSurface, "editing-surface")
+      if(this.markedSurface) clearPresentationState(this.markedSurface, "editing-surface", "empty-surface-selected")
       this.markedSurface = surface
-      if(surface) setPresentationState(surface, "editing-surface")
+      if(surface) {
+        if(hasPresentationState(surface, "empty-selected")) setPresentationStates(surface, "editing-surface", "empty-surface-selected")
+        else setPresentationState(surface, "editing-surface")
+      }
     }
     // Also cover layout/class changes, which the document content observer does not watch.
     this.ensureContent()
@@ -1006,7 +1009,7 @@ export class SlidesFeature extends EditorFeature {
     this.zoomControls?.remove(); this.zoomControls = null
     this.viewing = false; this.viewZoom = 1
     if(this.markedNavigation) clearPresentationState(this.markedNavigation, "slide-navigation-editing")
-    if(this.markedSurface) clearPresentationState(this.markedSurface, "editing-surface")
+    if(this.markedSurface) clearPresentationState(this.markedSurface, "editing-surface", "empty-surface-selected")
     this.markedSurface = null
     if(this.activeLink) clearPresentationState(this.activeLink, "slide-current")
     this.activeLink = null
