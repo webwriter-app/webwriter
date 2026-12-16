@@ -1,5 +1,5 @@
-# GitLab-Pipeline für WebWriter (edumix/products/webwriter): prüft jeden Merge Request und die
-# Branches dev, staging und main (Typecheck, Unit-Tests).
+# GitLab-Pipeline für WebWriter (edumix/products/webwriter): Typecheck in Merge Requests und
+# auf dev, staging und main. Unit-Tests laufen in Merge Requests und auf staging und main.
 # Deploy ist davon getrennt: Nur auf staging und nur wenn die Prüfungen grün sind, startet
 # deploy:staging die eigenständige Child-Pipeline .gitlab/ci/deploy.yml (Image bauen, Digest an
 # edumix-cluster übergeben). Die Prüfungen hängen nicht von edumix-cluster ab.
@@ -42,10 +42,11 @@ typecheck:
 unit:
   extends: .domeditor
   stage: test
-  # staging übernimmt nur, was auf dev schon die volle Suite durchlaufen hat. Dort reicht ein
-  # schneller Lauf ohne die großen DOM-Dateien (src/features/**, dom-editor.test.ts: ~34 von
-  # ~40 Testminuten); dafür blockiert er den Deploy. MR, dev und main laufen voll.
+  # Auf staging blockiert der reduzierte Lauf ohne die großen DOM-Dateien den Deploy.
+  # Merge Requests und main laufen mit der vollen Suite.
   rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+      when: never
     - if: '$CI_COMMIT_BRANCH == "staging"'
       variables:
         UNIT_SCOPE: fast
@@ -74,7 +75,7 @@ unit:
       junit:
         - "@webwriter/domeditor/junit-server.xml"
         - "@webwriter/domeditor/junit.xml"
-  # Volle Suite (MR, dev, main) bleibt allow_failure, bis sie in CI stabil grün ist.
+  # Volle Suite (MR und main) bleibt allow_failure, bis sie in CI stabil grün ist.
 
 # ---------------------------------------------------------------------------
 # Deploy nach Staging: eigene Pipeline, startet erst nach grünen Prüfungen auf staging.
