@@ -100,8 +100,11 @@ export class SharedDOMHistory {
   /** Keep an interactive DOM edit in one undo item even when the pointer
    * pauses longer than the normal typing capture window. Observation and
    * remote synchronization remain active throughout the interaction. */
-  beginUndoGroup() {
+  beginUndoGroup({captureInitialSelection = false} = {}) {
     this.host.sync()
+    // The IME can first offer the unchanged text. By the time the first
+    // Yjs mutation occurs, its replacement range can have reversed.
+    const before = captureInitialSelection && !this.#undoGroupDepth ? this.host.selection() : null
     // Overlapping groups (an asynchronous widget action during a drag) end in
     // any order; only the outermost one restores the capture window.
     if(this.#undoGroupDepth++ === 0) {
@@ -121,7 +124,10 @@ export class SharedDOMHistory {
         // has already been synchronized. Redo needs that final selection.
         const item = this.#undoManager.undoStack.at(-1)
         const selection = item?.meta.get(historySelection) as HistorySelection | undefined
-        if(selection && item?.meta.get(widgetDataHistoryGroup) === this.#undoGroup) selection.after = this.host.selection()
+        if(selection && item?.meta.get(widgetDataHistoryGroup) === this.#undoGroup) {
+          if(before) selection.before = before
+          selection.after = this.host.selection()
+        }
       }
       finally {
         if(--this.#undoGroupDepth === 0) {

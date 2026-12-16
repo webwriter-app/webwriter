@@ -1171,7 +1171,7 @@ export class SharedDOMDoc {
   stopCapturing() { this.#history.stopCapturing() }
 
   /** Keep an interactive edit in one history item through a pause. */
-  beginUndoGroup() { return this.#history.beginUndoGroup() }
+  beginUndoGroup(options?: {captureInitialSelection?: boolean}) { return this.#history.beginUndoGroup(options) }
 
   /** Capture one isolated edit that can be selectively undone later. */
   captureDOMChange<T>(changeId: string, change: () => T) {

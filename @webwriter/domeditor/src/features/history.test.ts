@@ -63,6 +63,43 @@ afterEach(() => {
   document.documentElement.removeAttribute("lang")
 })
 
+describe("native composition history", () => {
+  it.each(["compositionend", "blur", "beforeinput", "disable"])("isolates the composition from adjacent typing on %s", ending => {
+    const text = document.querySelector("p")!.firstChild as Text
+    const selection = document.getSelection()!
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    text.appendData("!")
+    editor.doc.syncFromDOM()
+    selection.setBaseAndExtent(text, 4, text, 1)
+    editor.doc.updateLocalSelection()
+    document.body.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true}))
+    for(const data of ["h", "候"]) {
+      document.body.dispatchEvent(new InputEvent("beforeinput", {bubbles: true, inputType: "insertCompositionText", data, isComposing: true}))
+      text.data = "H" + data + "o!"
+      selection.collapse(text, 2)
+      editor.doc.syncFromDOM()
+    }
+    if(ending === "disable") {
+      editor.features.history.disable()
+      editor.features.history.enable()
+    }
+    else if(ending === "blur") window.dispatchEvent(new Event("blur"))
+    else if(ending === "beforeinput") document.body.dispatchEvent(new InputEvent("beforeinput", {bubbles: true, inputType: "insertText", data: "?"}))
+    else document.body.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data: "候"}))
+    text.appendData("?")
+    editor.doc.syncFromDOM()
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe("<p>H候o!</p>")
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe("<p>Hello!</p>")
+    expect([selection.anchorOffset, selection.focusOffset]).toEqual([4, 1])
+    editor.doc.redo()
+    expect(editor.toHTML(true)).toBe("<p>H候o!</p>")
+    expect(selection.isCollapsed && selection.anchorOffset === 2).toBe(true)
+  })
+})
+
 describe("history shortcut modifiers", () => {
   it("keeps history keys working after undo restores focus outside a captured widget", () => {
     const widget = document.createElement("captured-history")

@@ -287,6 +287,22 @@ describe("undo and redo selections", () => {
     expect(shared.canUndo).toBe(false)
   })
 
+  it("remembers a reversed range before the first actual change in a composition", () => {
+    const {root, shared, selection, select} = fixture()
+    const text = root.firstChild!.firstChild! as Text
+    select(text, 4, text, 1)
+    const finish = shared.beginUndoGroup({captureInitialSelection: true})
+    select(text, 1, text, 4)
+    text.replaceData(1, 3, "i")
+    selection.collapse(text, 2)
+    finish()
+    shared.undo()
+    expect(selection.toString()).toBe("ell")
+    expect([selection.anchorOffset, selection.focusOffset]).toEqual([4, 1])
+    shared.redo()
+    expect([selection.anchorOffset, selection.focusOffset]).toEqual([2, 2])
+  })
+
   it("records the final group selection after its last DOM edit has already synchronized", () => {
     const {root, shared, selection, select} = fixture()
     const text = root.firstChild!.firstChild! as Text

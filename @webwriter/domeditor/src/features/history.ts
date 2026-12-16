@@ -104,14 +104,17 @@ export class HistoryFeature extends EditorFeature {
   #previewAttributeNames = new WeakMap<Element, Map<string, string>>()
   #unobserveUndoState: (() => void) | undefined
   #unobserveHistorySelection: (() => void) | undefined
+  #endComposition?: () => void
   #undoState: UndoState | undefined
   protected captureListenerTarget = window
 
   actions = {
     undo: ({}: {type: "undo"}) => {
+      this.#finishComposition()
       this.editor.doc.undo()
     },
     redo: ({}: {type: "redo"}) => {
+      this.#finishComposition()
       this.editor.doc.redo()
     },
     getVersionHistory: ({}: {type: "getVersionHistory"}) => {
@@ -174,7 +177,7 @@ export class HistoryFeature extends EditorFeature {
   }
 
   readonly #historyKey = (ev: KeyboardEvent) => {
-    if(ev.defaultPrevented) return
+    if(ev.defaultPrevented || ev.isComposing) return
     const key = ev.key.toLowerCase()
     if(ev.altKey || ev.getModifierState("AltGraph") || (isOnApple() ? ev.ctrlKey : ev.metaKey)) return
     const isUndo = key === "z" && modifierKeyDown(ev) && !ev.shiftKey
@@ -183,10 +186,12 @@ export class HistoryFeature extends EditorFeature {
       && (key === "y" && !ev.shiftKey || key === "z" && ev.shiftKey)
     if(isUndo) {
       ev.preventDefault()
+      this.#finishComposition()
       this.editor.doc.undo()
     }
     else if(isMacRedo || isWinLinuxRedo) {
       ev.preventDefault()
+      this.#finishComposition()
       this.editor.doc.redo()
     }
   }
@@ -195,7 +200,16 @@ export class HistoryFeature extends EditorFeature {
   readonly #rememberSelection = (event: Event) => {
     if(isAppendixInteraction(event) || isFormControlInteraction(event)
       || isWidgetShadowInteraction(event, this.editor.schema)) return
+    // A replacement editing command can arrive without compositionend.
+    if(this.#endComposition && event.type !== "keydown"
+      && !(event instanceof InputEvent && (event.isComposing || event.inputType.includes("Composition")))) this.#finishComposition()
     this.editor.doc.updateLocalSelection()
+  }
+
+  readonly #finishComposition = () => {
+    const end = this.#endComposition
+    this.#endComposition = undefined
+    end?.()
   }
 
   captureListeners: DocumentListenerMap = {
@@ -208,6 +222,7 @@ export class HistoryFeature extends EditorFeature {
 
   // A hidden page may be discarded before the window of a deferred checkpoint ends.
   readonly #flushHiddenPage = () => {
+    this.#finishComposition()
     if(!this.#previewCheckpointId) this.#flushCheckpoint()
   }
 
@@ -218,6 +233,21 @@ export class HistoryFeature extends EditorFeature {
   }
 
   activeListeners: DocumentListenerMap = {
+    compositionstart: event => {
+      this.#finishComposition()
+      if(event.defaultPrevented || this.editor.isEditingLocked || this.editor.features.selection.isCaptureSelection) return
+      // Candidate selection can outlast the typing capture window. Keep
+      // synchronizing each update while giving the entire IME one undo.
+      // Collapsed virtual carets (e.g. a rectangle of cells) acquire
+      // their real replacement range later in compositionstart.
+      const end = this.#endComposition = this.editor.doc.beginUndoGroup({
+        captureInitialSelection: document.getSelection()?.isCollapsed === false,
+      })
+      queueMicrotask(() => {
+        if(event.defaultPrevented && this.#endComposition === end) this.#finishComposition()
+      })
+    },
+    compositionend: this.#finishComposition,
     beforeinput: this.#historyInput,
     keydown: this.#historyKey,
   }
@@ -282,6 +312,7 @@ export class HistoryFeature extends EditorFeature {
     this.#versions.observe(this.#handleHistoryChange)
     this.editor.doc.doc.on("afterTransaction", this.#handleTransaction)
     window.addEventListener("pagehide", this.#flushHiddenPage)
+    window.addEventListener("blur", this.#finishComposition)
     if(this.#checkpoints.length === 0) this.#recordCheckpoint("Document created")
     else {
       this.#synchronizeCurrentCheckpoint()
@@ -292,6 +323,8 @@ export class HistoryFeature extends EditorFeature {
 
   disable() {
     if(!this.isEnabled) return
+    this.#finishComposition()
+    window.removeEventListener("blur", this.#finishComposition)
     this.#cancelCheckpoint()
     this.#unobserveUndoState?.()
     this.#unobserveUndoState = undefined
