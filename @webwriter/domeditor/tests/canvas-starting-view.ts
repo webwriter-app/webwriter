@@ -1,5 +1,6 @@
 import type {DOMEditor} from "../src/domeditor"
 import {previewFrameHTML} from "../src/frame-document"
+import {t} from "../src/site-language"
 
 const assert = (condition: unknown, message: string) => { if(!condition) throw new Error(message) }
 
@@ -42,7 +43,7 @@ export async function checkCanvasStartingView() {
     const button = group.querySelector<HTMLButtonElement>('[name="add-starting-view"]')!
     const show = group.querySelector<HTMLButtonElement>('[name="starting-view"]')!
     assert(group.getAttribute("role") === "group" && group.firstElementChild === button && button.querySelector("svg")
-      && show.textContent === "Starting view" && show.disabled, "starting-view controls are not an add-icon and label group")
+      && show.textContent === t("Starting view") && show.disabled, "starting-view controls are not an add-icon and label group")
     assert(view.getComputedStyle(group).backgroundColor === "rgba(255, 255, 255, 0.5)", "starting-view overlay lacks its translucent background")
     button.click()
     const bounds = doc.querySelector<HTMLDivElement>(".ww-canvas-starting-view")!
@@ -63,7 +64,7 @@ export async function checkCanvasStartingView() {
     assert(editor.appendix.elementFromPoint(x, outlineRect.top + outlineRect.height / 2) === minimap,
       "starting view frame intercepts clicks inside it")
     const reset = presets.querySelector<HTMLButtonElement>('[name="actual-size"]')!
-    assert(reset.querySelector("svg") && !reset.textContent?.trim() && reset.getAttribute("aria-label") === "Reset zoom to 100%", "reset zoom is not an icon button")
+    assert(reset.querySelector("svg") && !reset.textContent?.trim() && reset.getAttribute("aria-label") === t("Reset zoom to 100%"), "reset zoom is not an icon button")
     // Synthetic browser events do not have an active native pointer to capture.
     edge.setPointerCapture = corner.setPointerCapture = () => {}
     const pointer = (type: string, clientX: number, clientY: number, handle: Element = hit) => handle.dispatchEvent(new view.PointerEvent(type, {
@@ -99,7 +100,7 @@ export async function checkCanvasStartingView() {
       && Math.abs(shown.top + shown.height / 2 - view.innerHeight / 2) < 1, "Starting view button did not center the camera on the frame")
     assert(canvas.zoom > zoom, "Starting view button did not use the resized frame to set the zoom")
     assert(bounds.getAttribute("style") === authoredBounds, "Starting view button reset the existing authored bounds")
-    const saved = editor.toHTML()
+    const saved = await editor.serializeHTML(true)
     const savedBody = new DOMParser().parseFromString(saved, "text/html").body
     assert(!savedBody.querySelector("[part=canvas-minimap-starting-view]") && !savedBody.outerHTML.includes("◆element-selected"), "starting view UI leaked into authored HTML")
     // Documents created before starting views lack the portable hiding rule.
@@ -109,7 +110,10 @@ export async function checkCanvasStartingView() {
       style.textContent = style.textContent!.replace(/div\.ww-canvas-starting-view:not\(\[is\]\) \{[^}]*\}/g, "")
     }
     const widget = legacy.createElement("starting-view-widget")
-    widget.style.cssText = "position:absolute;left:100px;top:100px;width:240px;height:120px;background:white"
+    // Keep the controls inside the resized frame and clear of the original prose.
+    widget.style.cssText = "position:absolute;width:240px;height:120px;background:white"
+    widget.style.left = `${parseFloat(bounds.style.left) + parseFloat(bounds.style.width) / 2 - 120}px`
+    widget.style.top = `${parseFloat(bounds.style.top) + 60}px`
     widget.innerHTML = '<button>Light DOM action</button><input aria-label="Light DOM answer">'
     legacy.body.insertBefore(widget, legacy.body.firstChild)
     const previewHTML = previewFrameHTML(legacy.cloneNode(true) as Document, {

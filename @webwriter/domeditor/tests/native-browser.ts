@@ -10693,9 +10693,8 @@ await check("a clean canvas retains its initial item when moving and typing with
     assert(view.getComputedStyle(backgroundCaret!).display === "none", "text selection retains the background caret")
     assert(view.getComputedStyle(paragraph).caretColor !== "rgba(0, 0, 0, 0)", "text selection did not restore its native caret")
     const insertText = () => {
-      const canvas = canvasEditor!.features.canvas
       const points = [100, 220, 340].flatMap(y => [100, 350, 650].map(x => ({x, y})))
-      const point = points.find(point => !canvas.itemAtPoint(point.x, point.y))
+      const point = points.find(point => !canvasEditor!.positioning.itemAtPoint(point.x, point.y))
       assert(point, "canvas fixture has no blank insertion point")
       canvasEditor!.appendix.querySelector("slot")!.dispatchEvent(new MouseEvent("dblclick", {
         bubbles: true, composed: true, cancelable: true, button: 0, clientX: point!.x, clientY: point!.y,
@@ -10779,10 +10778,18 @@ await check("a clean canvas retains its initial item when moving and typing with
         item.style.left = `${width + 100}px`
         item.style.top = `${height + 100}px`
         await layoutFrame()
-        assert(root.scrollWidth >= width + 220 && root.scrollHeight > height + 100, "canvas clips overflowing content")
+        // With scripts disabled the exported fallback puts items in normal
+        // flow so even content outside the camera bounds remains readable.
+        const bounds = item.getBoundingClientRect()
+        assert(bounds.left === 0 && bounds.top === 0, "offline canvas left content outside the viewport")
+        item.style.width = `${width + 220}px`
+        item.style.height = `${height + 120}px`
+        assert(root.scrollWidth >= width + 220 && root.scrollHeight >= height + 120, "canvas clips overflowing content")
         savedView.scrollTo(root.scrollWidth, root.scrollHeight)
         assert(savedView.scrollX > 0 && savedView.scrollY > 0, "overflowing canvas content is not scrollable")
         item.style.left = item.style.top = "20px"
+        item.style.width = "120px"
+        item.style.height = ""
         savedView.scrollTo(0, 0)
       }
       savedDoc.body.classList.remove("ww-canvas")
