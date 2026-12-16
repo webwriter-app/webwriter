@@ -28,7 +28,7 @@ import {contextDrawerPolicy} from "./ribbon-menu-config"
 import type {RibbonDrawer} from "./ribbon-drawer"
 import type {RibbonMenuGroup} from "./ribbon-menu"
 import {documentLayoutPreviewStyles, renderLayoutCards, type WidgetLayout, documentLayoutLabel, documentLayoutIcon} from "./layout-preview"
-import {choiceGroupStyles} from "./choice-group.styles"
+import {choiceGroupStyles, defaultChoiceBackground} from "./choice-group.styles"
 import type {DocumentLayoutMode, DocumentLayoutState} from "../document-layout"
 import {floatSideFromStyles, elementStyleCategories, listMarkerImageProperty, specializedStyleDefinitions, specializedElementStyle, type FloatSide} from "../element-styles"
 import {isWebsiteType, mediaCaptureOptions, mediaSourceAttribute, mediaAttributeOptions, type MediaType, type MediaAttributeOption} from "../media"
@@ -199,6 +199,7 @@ export class DomEditorToolbox extends EditingControls {
     .layout-action-controls button {min-height: 1.8rem; padding: .25rem .45rem; border: 1px solid #a8a8a8; border-radius: .2rem; background: #f7f7f7; color: #2f3742; font: inherit; cursor: pointer}
     .layout-action-controls button:hover:not(:disabled) {background: #e9eef5}
     .layout-action-controls button[aria-pressed="true"] {background: #e2edf8; border-color: #c5ccd5; color: #375d84}
+    .float-button-group[data-default] button[aria-pressed="true"] {background: ${defaultChoiceBackground}; color: inherit}
     .layout-action-controls button:focus-visible {outline: 2px solid #3977c7; outline-offset: 1px}
     .layout-action-row {display: flex; flex-wrap: wrap; gap: .25rem}
     .float-action-controls {grid-template-columns: minmax(0, 1fr); container-type: inline-size; padding: .4rem 0; gap: .125rem}
@@ -1640,6 +1641,8 @@ export class DomEditorToolbox extends EditingControls {
     const hasCaption = captionPosition === "above" || captionPosition === "below"
     const captionPlacement = captionPosition === "above" ? "above" : "below"
     const alignment = target?.alignment ?? "center"
+    const defaultPlacement = !target?.float && !style.inline.float
+      && !["margin", "margin-left", "margin-right", "margin-inline", "margin-inline-start", "margin-inline-end"].some(name => style.inline[name])
     const placements: {side: FloatSide, alignment?: "left" | "center" | "right", label: string}[] = [
       {side: "far-left", label: "Float left"},
       ...(["left", "center", "right"] as const).map(alignment => ({side: "none" as const, alignment, label: `No float, align ${alignment}`})),
@@ -1661,7 +1664,7 @@ export class DomEditorToolbox extends EditingControls {
                 detail: {type: "setFloatSticky", enabled: (event.currentTarget as HTMLInputElement).checked}, bubbles: true, composed: true,
               }))}>${t("Pin")}</label>
           </span>
-          <div class="float-button-group" role="group" aria-label=${t("Placement")}>
+          <div class="float-button-group" ?data-default=${defaultPlacement} role="group" aria-label=${t("Placement")}>
             <button type="button" class="float-move" aria-label=${t("Move down")} title=${t("Move down")}
               ?disabled=${!target?.canMoveDown || this.historyState.preview !== null || this.htmlPending}
               @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
@@ -1719,7 +1722,7 @@ export class DomEditorToolbox extends EditingControls {
           ` : nothing}
           ${this.boardLayout && target?.grouping ? html`
           <span class="float-placement-label">${t("Grouping")}</span>
-          <div class="float-button-group grouping-button-group" role="group" aria-label=${t("Grouping")}>
+          <div class="float-button-group grouping-button-group" ?data-default=${!target.grouping.grouped} role="group" aria-label=${t("Grouping")}>
             ${([
               {mode: "none", label: "No group", icon: "NoGroup", enabled: target.grouping.canUngroup, pressed: !target.grouping.grouped},
               {mode: "left", label: "Join group to the left", icon: "ArrowLeft", enabled: target.grouping.canJoinLeft},
@@ -1743,7 +1746,7 @@ export class DomEditorToolbox extends EditingControls {
                 detail: {type: "setCaption", position: (event.currentTarget as HTMLInputElement).checked ? "above" : "below"}, bubbles: true, composed: true,
               }))}>${t("Top")}</label>
           </span>
-          <div class="float-button-group caption-button-group" role="group" aria-label=${t("Caption")} aria-disabled=${captionDisabled}>
+          <div class="float-button-group caption-button-group" ?data-default=${!hasCaption} role="group" aria-label=${t("Caption")} aria-disabled=${captionDisabled}>
             <button type="button" class="caption-none" aria-label=${t("No caption")} title=${t("No caption")} aria-pressed=${captionPosition === "none"}
               ?disabled=${captionDisabled}
               @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}

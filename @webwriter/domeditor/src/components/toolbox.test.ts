@@ -1489,6 +1489,7 @@ it("counts authored advanced fields once each in the Advanced options pill", asy
   const drawer = toolbox.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Style"]')!
   await drawer.updateComplete
   expect(drawer.shadowRoot!.querySelector(".advanced-count")!.textContent).toBe("0")
+  expect(drawer.shadowRoot!.querySelector(".advanced-count")!.hasAttribute("data-default")).toBe(true)
   toolbox.elementStyle = {
     target: {localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml"},
     inline: {
@@ -1504,10 +1505,12 @@ it("counts authored advanced fields once each in the Advanced options pill", asy
   await toolbox.updateComplete
   await drawer.updateComplete
   expect(drawer.shadowRoot!.querySelector(".advanced-count")!.textContent).toBe("6")
+  expect(drawer.shadowRoot!.querySelector(".advanced-count")!.hasAttribute("data-default")).toBe(false)
   toolbox.elementStyle = {...toolbox.elementStyle, inline: {}}
   await toolbox.updateComplete
   await drawer.updateComplete
   expect(drawer.shadowRoot!.querySelector(".advanced-count")!.textContent).toBe("0")
+  expect(drawer.shadowRoot!.querySelector(".advanced-count")!.hasAttribute("data-default")).toBe(true)
 })
 
 it("retains Style advanced options through selection changes and outside clicks", async () => {
@@ -1664,6 +1667,22 @@ it.each(["hr", "h1", "h2", "h3", "h4", "h5", "h6"])("hides caption controls for 
   expect(toolbox.shadowRoot!.querySelector('[aria-label="Edit attribution"]')).toBeNull()
 })
 
+it("distinguishes default placement from explicit margins and float placement", async () => {
+  const toolbox = await mountToolbox()
+  toolbox.selectTool("Edit")
+  const target = {localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml"}
+  toolbox.elementStyle = {target, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
+  await toolbox.updateComplete
+  const group = toolbox.shadowRoot!.querySelector('.float-button-group[aria-label="Placement"]')!
+  expect(group.hasAttribute("data-default")).toBe(true)
+  toolbox.elementStyle = {...toolbox.elementStyle, inline: {"margin-left": {value: "auto", priority: ""}}}
+  await toolbox.updateComplete
+  expect(group.hasAttribute("data-default")).toBe(false)
+  toolbox.elementStyle = {...toolbox.elementStyle, inline: {}, target: {...target, float: "far-right"}}
+  await toolbox.updateComplete
+  expect(group.hasAttribute("data-default")).toBe(false)
+})
+
 it("defaults caption choices to below and switches their icons with the Top checkbox", async () => {
   const toolbox = await mountToolbox()
   toolbox.selectTool("Edit")
@@ -1679,6 +1698,7 @@ it("defaults caption choices to below and switches their icons with the Top chec
   expect(top.disabled).toBe(true)
   expect(buttons()).toHaveLength(4)
   expect(buttons()[0].getAttribute("aria-pressed")).toBe("true")
+  expect(controls.querySelector(".caption-button-group")!.hasAttribute("data-default")).toBe(true)
   buttons()[3].click()
   expect(actions.mock.calls.at(-1)![0].detail).toEqual({type: "setCaption", position: "below", alignment: "right"})
   toolbox.captionPosition = "below"
@@ -1686,6 +1706,7 @@ it("defaults caption choices to below and switches their icons with the Top chec
   await toolbox.updateComplete
   expect(top.disabled).toBe(false)
   expect(buttons()[3].getAttribute("aria-pressed")).toBe("true")
+  expect(controls.querySelector(".caption-button-group")!.hasAttribute("data-default")).toBe(false)
   top.click()
   expect(actions.mock.calls.at(-1)![0].detail).toEqual({type: "setCaption", position: "above"})
   toolbox.captionPosition = "above"

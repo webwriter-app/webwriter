@@ -1305,6 +1305,7 @@ it("offers visual presets and custom values for box-shadow", async () => {
   expect(editor.shadowRoot!.querySelector<HTMLElement>(".effect-popup")!.hidden).toBe(true)
   const buttons = editor.shadowRoot!.querySelectorAll<HTMLButtonElement>(".effect-presets button")
   expect(buttons).toHaveLength(6)
+  expect(buttons[0].matches('[data-default] button[aria-pressed="true"]')).toBe(true)
   editor.shadowRoot!.querySelector<HTMLButtonElement>(".effect-trigger")!.click()
   await editor.updateComplete
   buttons[1].click()
@@ -1342,6 +1343,7 @@ it("groups shadow and filter preview fields and reflects their current effects",
   editor.propertyNames = ["box-shadow", "filter"]
   await editor.updateComplete
   expect(editor.shadowRoot!.querySelectorAll(".effect-fields > .effect-control")).toHaveLength(2)
+  expect(editor.shadowRoot!.querySelector(".effect-presets[data-default]")).toBeNull()
   expect(editor.shadowRoot!.querySelector<HTMLElement>(".effect-trigger .shadow-preview")!.style.boxShadow).toBe("2px 2px 4px black")
   expect(editor.shadowRoot!.querySelector<HTMLElement>(".effect-trigger .filter-preview")!.style.filter).toBe("sepia(1) blur(2px) saturate(2)")
 })

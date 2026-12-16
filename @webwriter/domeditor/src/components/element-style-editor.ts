@@ -3,7 +3,7 @@ import {normalizeURLInput} from "../url-input.js"
 import {LitElement, css, html, nothing} from "lit"
 import {tokenize} from "@csstools/css-tokenizer"
 import {renderRibbonOption, ribbonIcon} from "../ribbon-icons"
-import {choiceGroupStyles} from "./choice-group.styles"
+import {choiceGroupStyles, defaultChoiceBackground} from "./choice-group.styles"
 import {editorInteractionStyles} from "./editing-controls.styles"
 import {boxStylePresets, colorHex, themeColorColumns as borderColorColumns, themeColorCSS} from "../css-color"
 import {mediaSourceButtonStyles} from "./media-source.styles"
@@ -368,6 +368,10 @@ export class ElementStyleEditor extends LitElement {
       border: 1px solid #c5ccd5; border-radius: 4px; display: grid; grid-template-columns: repeat(2, 2rem);
     }
     .border-options button { background: white; border: 0; cursor: pointer; }
+    .border-options button[aria-pressed="true"] { background: #e2edf8; }
+    :is(.effect-presets, .border-options)[data-default] button[aria-pressed="true"] {
+      background: ${defaultChoiceBackground}; border-color: #c5ccd5; box-shadow: none;
+    }
     .background-control { border: 1px solid #c5ccd5; height: 1.7rem; box-sizing: border-box; }
     .background-control:hover { border-color: #8eb6df; }
     .background-control .palette-trigger:hover { background: #eef4fb; }
@@ -1594,9 +1598,9 @@ export class ElementStyleEditor extends LitElement {
         </div>
         <div class="compact-options effect-popup" id=${`presets-${name}`} role="group" aria-label=${t("{label} presets", {label})} ?hidden=${!open}
           @pointerdown=${(event: PointerEvent) => event.preventDefault()} @mousedown=${(event: MouseEvent) => event.preventDefault()}>
-          <div class="effect-presets">
+          <div class="effect-presets" ?data-default=${!this.declaration(name)}>
             ${presets.map(([title, css]) => html`<button type="button" title=${t(title)} aria-label=${`${label}: ${t(title)}`}
-              aria-pressed=${name === "filter" ? css === "none" ? !stack : filterPresetRanges(stack, css).length > 0 : value === css} @click=${() => {
+              aria-pressed=${name === "filter" ? css === "none" ? !stack : filterPresetRanges(stack, css).length > 0 : current === css} @click=${() => {
                 if(name === "filter") this.commitFilterPreset(css)
                 else this.commitValue(name, css)
                 this.customEffect = null
@@ -1941,7 +1945,7 @@ export class ElementStyleEditor extends LitElement {
         <summary aria-label=${t("{label} line style", {label})} title=${t("{label} line style", {label})}>
           <span class="border-sample" style=${`border-left-style:${current}`} aria-hidden="true"></span>
         </summary>
-        <div class="border-options">
+        <div class="border-options" ?data-default=${!this.declaration(styleProperty)}>
           ${["solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"].map(style => html`
             <button type="button" aria-label=${styleProperty === "border-style" ? t(style) : `${label}: ${t(style)}`} title=${t(style)} aria-pressed=${current === style}
               @click=${(event: Event) => {

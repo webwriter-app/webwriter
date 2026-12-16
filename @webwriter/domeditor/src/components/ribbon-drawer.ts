@@ -1,4 +1,5 @@
 import {LitElement, css, html} from "lit"
+import {defaultChoiceBackground} from "./choice-group.styles"
 import {uiMotionDisabled} from "../utility"
 import {ribbonIcon} from "../ribbon-icons"
 import {styleMap} from "lit/directives/style-map.js"
@@ -736,6 +737,8 @@ export class RibbonDrawer extends LitElement {
       box-sizing: border-box; border-radius: 999px; background: #dce7f2; color: #526b86;
       font-size: 0.6rem; font-weight: 650; font-variant-numeric: tabular-nums;
     }
+
+    .advanced-count[data-default] {background: ${defaultChoiceBackground}; color: #52606d;}
 
     .drawer-toggle-label {
       display: none;
@@ -1624,7 +1627,8 @@ export class RibbonDrawer extends LitElement {
       @click=${this.toggleDrawer}
     >
       <span class="drawer-toggle-label">${t("Options")}${this.advancedCount !== null ? html`<span
-        class="advanced-count" aria-label=${t("{count} advanced options set", {count: this.advancedCount})}>${this.advancedCount}</span>` : ""}</span>
+        class="advanced-count" ?data-default=${this.advancedCount === 0}
+        aria-label=${t("{count} advanced options set", {count: this.advancedCount})}>${this.advancedCount}</span>` : ""}</span>
       <span class="drawer-icon" aria-hidden="true"></span>
     </button>`
     return html`
