@@ -6,8 +6,10 @@
 <h1>Native browser regression checks</h1>
 <p id="status">Running…</p>
 <pre id="report"></pre>
-<div id="fixture" contenteditable="true"><span id="before">before</span><native-audit-widget contenteditable="false"></native-audit-widget><span id="after">after</span></div>
-<div id="hit-stage"><button id="hit-target" type="button">hit target</button></div>
+<!-- Generic divs are unwrapped when editing starts. These fixture roots must
+     stay connected across editor creation, selection changes and undo. -->
+<blockquote id="fixture" contenteditable="true" style="margin:0"><span id="before">before</span><native-audit-widget contenteditable="false"></native-audit-widget><span id="after">after</span></blockquote>
+<p id="hit-stage" style="margin:0"><button id="hit-target" type="button">hit target</button></p>
 <iframe id="lifecycle" title="lifecycle fixture" srcdoc="<!doctype html><p>ready</p><script type='module' src='/tests/native-browser-frame.ts'></script>"></iframe>
 <script type="module" src="./native-browser.ts"></script>
 </html>

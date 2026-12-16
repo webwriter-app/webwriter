@@ -2161,7 +2161,7 @@ await check("Editor UI prevents text selection while preserving editable fields 
     import("../src/components/element-attribute-editor"), import("../src/components/link-keyboard"),
     import("../src/components/widget-grouping-dialog"), import("../src/components/bottom-detail-panel"),
   ])
-  const stage = document.createElement("section")
+  const stage = document.createElement("blockquote")
   stage.contentEditable = "false"
   fixture.append(stage)
   const tags = ["app-ribbon", "settings-panel", "document-head-editor", "document-head-combobox",
@@ -3853,7 +3853,7 @@ await check("isolating widget selections preserve whole-widget drags", async () 
     {tagName: "native-selection-pages", editingConfig: {content: "native-selection-page+"}},
     {tagName: "native-selection-page", editingConfig: {content: "flow*"}},
   ])
-  const container = document.createElement("section")
+  const container = document.createElement("blockquote")
   container.innerHTML = '<p>Before isolated pages</p><native-selection-pages><native-selection-page><p>First isolated page</p></native-selection-page><native-selection-page><p>Second isolated page</p></native-selection-page></native-selection-pages><p>After isolated pages</p>'
   const widget = container.querySelector<HTMLElement>("native-selection-pages")!
   const [first, second] = Array.from(widget.children) as HTMLElement[]
@@ -7726,7 +7726,7 @@ await check("selection feature treats custom element as atomic", async () => {
 })
 
 await check("reverse drag hit testing keeps atomic media inside the range", async () => {
-  const container = document.createElement("div")
+  const container = document.createElement("blockquote")
   fixture.append(container)
   try {
     for(const [tag, html] of [
@@ -7900,7 +7900,8 @@ await check("node drag borders leave native text and table editing reachable", a
 await check("paragraph and heading drags join text at the native caret", async () => {
   for(const [sourceTag, targetTag] of [["p", "p"], ["p", "h2"], ["h2", "p"], ["h2", "h3"]]) {
     for(const offset of [0, 3, 6]) {
-      const section = document.createElement("section")
+      // Generic sections are unwrapped on sync, collapsing the node range.
+      const section = document.createElement("blockquote")
       section.innerHTML = `<${sourceTag}><b>source</b></${sourceTag}><${targetTag}>target</${targetTag}>`
       fixture.append(section)
       const source = section.firstElementChild!, target = section.lastElementChild!, text = target.firstChild!
