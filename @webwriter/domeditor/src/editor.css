@@ -2011,7 +2011,7 @@ body::part(drop-range-gap)::after {
 body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-text),
 body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-gap),
 body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-node),
-body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(selection-caret-capture),
+body:state(ww-drop-selection-active)::part(selection-caret-capture),
 body:is(:state(ww-drop-selection-active), :state(ww-box-selecting))::part(empty-document-caret) {
   visibility: hidden;
 }

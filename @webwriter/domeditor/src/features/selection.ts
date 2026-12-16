@@ -176,9 +176,9 @@ export class SelectionFeature extends EditorFeature {
   #settingDragSelection = false
   #dragScrollFrame: number | null = null
   #dragScrollPointer: PointerEvent | null = null
-  #boxDrag: {root: HTMLElement, start: {x: number, y: number}, pointer: {x: number, y: number}, frame: number | null,
+  #boxDrag: {root: HTMLElement, block: HTMLElement | null, start: {x: number, y: number}, pointer: {x: number, y: number}, frame: number | null,
     pointerMoved: boolean, viewportChanged: boolean,
-    pointerId?: number, pointerType: string, overlay: HTMLElement, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
+    pointerId?: number, pointerType: string, overlay: HTMLElement | null, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
   #selectionMarkers = new Set<Element>()
   #atomicOverlays = new Map<Element, HTMLElement>()
   #additionalHoverOutlines = new Map<Element, HTMLElement>()
@@ -1485,7 +1485,7 @@ export class SelectionFeature extends EditorFeature {
     const target = boxDrag ? document.body : this.#drag?.target
     if(boxDrag && boxDrag.frame !== null) cancelAnimationFrame(boxDrag.frame)
     if(boxDrag) clearPresentationState(document.body, "box-selecting")
-    boxDrag?.overlay.remove()
+    boxDrag?.overlay?.remove()
     if(boxDrag?.previews.size) {
       boxDrag.previews.forEach(overlay => { this.#atomicAnchors.release(overlay); overlay.remove() })
       this.#atomicAnchors.refresh()
@@ -1544,21 +1544,19 @@ export class SelectionFeature extends EditorFeature {
       if(event.type === "pointerup") {
         this.#extendBoxSelection(event)
         const drag = this.#boxDrag
-        // A click on a block background captures the widget. A box drag
-        // always belongs to its contents, even if it encloses no items.
-        if(drag && !drag.pointerMoved && !drag.elements.length) {
-          const host = this.editor.features.widget.blockForSurface(drag.root)
-          if(host && this.editor.allows("select", host)) {
-            this.#endDrag()
-            this.withoutSelectionScroll(() => this.captureElement(host))
-            return
-          }
+        // A background click captures the block. A marquee only replaces
+        // the current selection when it finishes with a nonempty result.
+        const host = drag?.block
+        if(host && !drag.pointerMoved && this.captureSelectedElement !== host && this.editor.allows("select", host)) {
+          this.#endDrag()
+          this.withoutSelectionScroll(() => this.captureElement(host))
+          return
         }
-        const elements = drag?.elements
-        if(elements) {
+        if(drag && (!host || drag.elements.length)) {
           this.#settingDragSelection = true
           try {
-            if(elements.length) $.selectElements(elements)
+            if(host) this.#clearForBoxSelection()
+            if(drag.elements.length) $.selectElements(drag.elements)
             else $.selectRange(drag.root, 0)
           }
           finally { this.#settingDragSelection = false }
@@ -1796,15 +1794,37 @@ export class SelectionFeature extends EditorFeature {
     const pointer = {x: event.clientX, y: event.clientY}
     const start = this.editor.positioning.clientPoint(root, pointer.x, pointer.y)
     this.#endDrag()
-    this.#releaseCaptureSelection()
-    this.clearSelectedSection()
+    event.preventDefault()
+    // Inside a block the box is only a preview. Leave the live selection,
+    // transform handles and toolbox alone until the user commits a selection.
+    const block = this.editor.features.widget.blockForSurface(root)
+    if(!block) {
+      this.#clearForBoxSelection()
+      if(root !== this.editor.positioning.root) $.selectRange(root, 0)
+    }
+    this.#boxDrag = {root, block, start, pointer, frame: null, pointerMoved: false, viewportChanged: false,
+      pointerId: event.pointerId, pointerType: event.pointerType, overlay: block ? null : this.#showSelectionBox(), elements: [], previews: new Map()}
+    if(!block) {
+      this.isInDragSelection = true
+      this.editor.features.media.refreshPlaceholder()
+      this.editor.postSelectionPath()
+    }
+    if(event.pointerId !== undefined) {
+      try { document.body.setPointerCapture(event.pointerId) } catch { /* Synthetic pointer. */ }
+    }
+    if(!block) this.#extendBoxSelection()
+  }
+
+  #clearForBoxSelection() {
+    this.clearElementTargets()
     this.editor.features.table.clearCellSelection(false)
     this.#clearSelections()
     this.editor.features.transformation.clearTransform()
     this.editor.features.manipulation.refreshNodeDragTarget(null)
     if(focusedWidgetHost() && document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    if(root !== this.editor.positioning.root) $.selectRange(root, 0)
-    event.preventDefault()
+  }
+
+  #showSelectionBox() {
     const overlay = document.createElement("div")
     overlay.classList.add("◆", "◆editor-only")
     overlay.setAttribute("part", "selection-box")
@@ -1814,20 +1834,12 @@ export class SelectionFeature extends EditorFeature {
     // The top layer clears authored stacking contexts (including open dialogs).
     // It remains inside the document iframe, below the surrounding editor UI.
     overlay.showPopover?.()
-    this.#boxDrag = {root, start, pointer, frame: null, pointerMoved: false, viewportChanged: false,
-      pointerId: event.pointerId, pointerType: event.pointerType, overlay, elements: [], previews: new Map()}
     setPresentationState(document.body, "box-selecting")
-    this.isInDragSelection = true
-    this.editor.features.media.refreshPlaceholder()
-    this.editor.postSelectionPath()
-    if(event.pointerId !== undefined) {
-      try { document.body.setPointerCapture(event.pointerId) } catch { /* Synthetic pointer. */ }
-    }
-    this.#extendBoxSelection()
+    return overlay
   }
 
   refreshBoxSelection() {
-    if(!this.#boxDrag) return
+    if(!this.#boxDrag?.overlay) return
     this.#boxDrag.viewportChanged = true
     this.#scheduleBoxFrame()
   }
@@ -1851,7 +1863,8 @@ export class SelectionFeature extends EditorFeature {
 
   #currentBoxDrag() {
     const drag = this.#boxDrag
-    if(drag && (!drag.root.isConnected || this.editor.positioning.root !== drag.root || this.editor.isEditingLocked)) {
+    if(drag && (!drag.root.isConnected || this.editor.isEditingLocked
+      || (drag.block ? this.editor.features.widget.blockForSurface(drag.root) !== drag.block : this.editor.positioning.root !== drag.root))) {
       this.#endDrag()
       return null
     }
@@ -1861,6 +1874,10 @@ export class SelectionFeature extends EditorFeature {
   #extendBoxSelection(event?: PointerEvent) {
     const drag = this.#currentBoxDrag()
     if(!drag || event && drag.pointerId !== undefined && event.pointerId !== drag.pointerId) return
+    if(!drag.overlay) {
+      if(event?.type !== "pointermove" || Math.hypot(event.clientX - drag.pointer.x, event.clientY - drag.pointer.y) < 4) return
+      drag.overlay = this.#showSelectionBox()
+    }
     if(event) {
       const pointer = {x: event.clientX, y: event.clientY}
       if(event.type === "pointermove" && (drag.pointerMoved || pointer.x !== drag.pointer.x || pointer.y !== drag.pointer.y)) {
@@ -2294,7 +2311,7 @@ export class SelectionFeature extends EditorFeature {
         else this.#refreshHoverGeometry()
         this.#armHoverBorder(event)
       }
-      if(this.isInDragSelection) event.preventDefault()
+      if(this.isInDragSelection || this.#boxDrag) event.preventDefault()
       if(widgetHostForShadowInteraction(event, this.editor.schema) || isAppendixInteraction(event)) this.#extendDrag(event)
     },
     pointerover: event => {
