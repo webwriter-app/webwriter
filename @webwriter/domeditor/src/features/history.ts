@@ -223,7 +223,7 @@ export class HistoryFeature extends EditorFeature {
   // A hidden page may be discarded before the window of a deferred checkpoint ends.
   readonly #flushHiddenPage = () => {
     this.#finishComposition()
-    if(!this.#previewCheckpointId) this.#flushCheckpoint()
+    if(!this.editor.options.reader && !this.#previewCheckpointId) this.#flushCheckpoint()
   }
 
   passiveListeners: DocumentListenerMap = {
@@ -297,6 +297,13 @@ export class HistoryFeature extends EditorFeature {
 
   enable() {
     if(this.isEnabled) return
+    // Reader edits use the same local undo groups, selection bookmarks and
+    // IME handling, without publishing authoring checkpoints or versions.
+    if(this.editor.options.reader) {
+      super.enable()
+      window.addEventListener("blur", this.#finishComposition)
+      return
+    }
     this.#checkpoints = this.editor.doc.doc.getArray<StoredCheckpoint>("version-history")
     this.#comments = this.editor.doc.doc.getArray<StoredComment>("version-history-comments")
     this.#versions = this.editor.doc.doc.getArray<StoredVersion>("version-history-saves")
@@ -325,6 +332,7 @@ export class HistoryFeature extends EditorFeature {
     if(!this.isEnabled) return
     this.#finishComposition()
     window.removeEventListener("blur", this.#finishComposition)
+    if(this.editor.options.reader) return super.disable()
     this.#cancelCheckpoint()
     this.#unobserveUndoState?.()
     this.#unobserveUndoState = undefined

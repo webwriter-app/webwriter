@@ -701,7 +701,7 @@ export class DOMEditor {
       window.addEventListener("beforeprint", this.#prepareAppendixForPrint, true)
       window.addEventListener("afterprint", this.#restoreAppendixAfterPrint)
       Object.entries(this.features)
-        .filter(([name]) => !options.reader || !["dependency", "state", "head", "template", "distribution", "history", "placeholder", "comment", "attribution", "proofreading", "collaboration", "migration"].includes(name))
+        .filter(([name]) => !options.reader || !["dependency", "state", "head", "template", "distribution", "placeholder", "comment", "attribution", "proofreading", "collaboration", "migration"].includes(name))
         .forEach(([, feat]) => feat.enable())
       this.#syncFullscreenAppendix()
       document.addEventListener("input", this.#handleInput)
