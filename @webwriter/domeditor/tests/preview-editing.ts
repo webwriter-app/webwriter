@@ -112,7 +112,7 @@ export async function checkPreviewEditing(assert: (condition: unknown, message: 
     })
     ribbon.shadowRoot!.querySelector('ribbon-tab[label="File"]')!.shadowRoot!.querySelector("button")!.click()
     const menu = ribbon.shadowRoot!.querySelector("ribbon-menu")!
-    const open = await waitFor(() => !menu.hidden && menu.shadowRoot!.querySelector<HTMLButtonElement>('button[title="Open"]') || null,
+    const open = await waitFor(() => !menu.hidden && menu.shadowRoot!.querySelector<HTMLButtonElement>('button[data-action="Open"]') || null,
       "The File menu did not offer Open in Preview")
     open.click()
     await app.updateComplete
