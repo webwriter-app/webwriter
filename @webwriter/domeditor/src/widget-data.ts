@@ -283,11 +283,12 @@ export class WidgetDataBindings {
         let binding = this.#bindings.get(block)
         if(binding && binding.key !== key) {
           this.#dispose(binding); this.#bindings.delete(block); binding = undefined
-          // Switching scopes never publishes the previous participant's snapshot.
-          block.textContent = this.defaults(block)
         }
         if(!binding) {
           const defaults = this.defaults(block)
+          // A replacement may be a clone of the last participant's rendered
+          // block. Restore authored text before datapending exposes it.
+          if(block.textContent !== defaults) block.textContent = defaults
           try {
             const before = parse(block, defaults)
             const portable = serialize(block, before)
