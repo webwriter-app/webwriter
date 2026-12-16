@@ -1,6 +1,9 @@
+import {setTimeout as delay} from "node:timers/promises"
 import {connectDevToolsPipe} from "./chromium-devtools.mjs"
 
 export const selectionInputChecks = new Map([
+  ["trusted mouse selection survives a held press, Escape and a late move", checkMouse],
+  ["native composition replaces a private cell selection in one undo step", checkComposition],
   ["reader Edit keeps authoring input inside permission boundaries", checkReaderInput],
 ])
 
@@ -31,6 +34,58 @@ export async function checkSelectionInput(browser, url, names) {
     return results
   }
   finally { pipe.close() }
+}
+
+async function checkMouse(send, evaluate) {
+  const mouse = (type, {clientX: x, clientY: y}, held) => send("Input.dispatchMouseEvent", {
+    type, x, y, button: held || type === "mouseReleased" ? "left" : "none",
+    buttons: held ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1,
+  })
+  const move = async (from, to) => {
+    for(let i = 1; i <= 7; i++) await mouse("mouseMoved", {
+      clientX: from.clientX + (to.clientX - from.clientX) * i / 7,
+      clientY: from.clientY + (to.clientY - from.clientY) * i / 7,
+    }, true)
+  }
+  const [start, end, reverse] = await evaluate(`import("/tests/selection-gestures.ts").then(async module => {
+    window.replay = await module.mouseSelectionReplay()
+    return window.replay.points
+  })`)
+  try {
+    await mouse("mouseMoved", start, false)
+    await mouse("mousePressed", start, true)
+    // This duration is part of the gesture. A quick press can bypass
+    // Chromium's native drag threshold, concealing the regression.
+    await delay(250)
+    await move(start, end)
+    await evaluate("replay.check(true)")
+    for(const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", {type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27})
+    await move(end, reverse)
+    await evaluate("replay.check(false)")
+    await mouse("mouseReleased", reverse, false)
+    await evaluate("replay.check(false)")
+    await send("Input.insertText", {text: "X"})
+    await evaluate("replay.checkEdit()")
+  }
+  finally { await evaluate("replay.destroy(); delete window.replay") }
+}
+
+async function checkComposition(send, evaluate) {
+  await evaluate(`import("/tests/selection-gestures.ts").then(async module => {
+    window.replay = await module.compositionReplay()
+  })`)
+  try {
+    for(const text of ["h", "ひ", "秘密"]) {
+      await send("Input.imeSetComposition", {text, selectionStart: text.length, selectionEnd: text.length})
+      await evaluate(`replay.check(${JSON.stringify(text)})`)
+      // The user can spend longer choosing a candidate than the normal
+      // typing history window. Undo should still restore the original cell.
+      if(text === "ひ") await delay(700)
+    }
+    await send("Input.insertText", {text: "秘密"})
+    await evaluate('replay.check("秘密"); replay.history("秘密")')
+  }
+  finally { await evaluate("replay.destroy(); delete window.replay") }
 }
 
 async function checkReaderInput(send, evaluate) {
