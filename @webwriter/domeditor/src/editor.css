@@ -1068,6 +1068,14 @@ abbr {
   text-decoration: underline 1px dotted currentColor;
 }
 
+/* Schema repair checks for static content immediately on insertion,
+   before the media feature has marked the new placeholder. */
+:where(body:state(ww-authoring)) iframe:not([src]),
+:where(body:state(ww-authoring)) picture:not(:has(img[src]:not([src=""]))),
+:where(body:state(ww-authoring)) video:not([src]):not(:has(track[src])) {
+  position: relative;
+}
+
 :is(iframe, picture, video):state(ww-media-empty) {
   background: lightgray;
   position: relative;

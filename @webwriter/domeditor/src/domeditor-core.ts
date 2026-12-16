@@ -620,6 +620,7 @@ export class DOMEditor {
       this.restoreMediaAssets(initialState?.assets ?? [])
       if(!initialYDoc) this.restoreMediaURLs(document)
       if(!options.reader) this.features.proofreading.setAccessibilityReviewEnabled(options.accessibilityReviewEnabled === true)
+      if(!options.reader) setPresentationState(document.body, "authoring")
       adoptStylesheet(document, editorStylesheet)
       if(options.reader) document.designMode = "off"
       const DocumentMutationObserver = document.defaultView?.MutationObserver ?? MutationObserver

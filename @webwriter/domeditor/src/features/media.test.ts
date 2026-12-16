@@ -1913,6 +1913,8 @@ describe("media editing", () => {
     const media = editor.features.media
 
     expect(hasPresentationState(locked, "media-empty")).toBe(false)
+    expect(getComputedStyle(locked).position).not.toBe("relative")
+    expect(getComputedStyle(deletable).position).not.toBe("relative")
     expect(hasPresentationState(lockedSource, "media-empty")).toBe(false)
     expect(hasPresentationState(deletable, "media-empty")).toBe(false)
     expect(hasPresentationState(editable, "media-empty")).toBe(true)
