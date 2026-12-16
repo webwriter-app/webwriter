@@ -34,6 +34,18 @@ nginx, TLS certificate mounts, VPN-specific HTTPS publishing, and persistent
 backend storage. Start from
 [`dev-server/private-testing.env.example`](dev-server/private-testing.env.example).
 
+## Property tests and protocol models
+
+Run `npm run test:properties` for the fast-check suites and Quint clipboard
+replay. Run `npm run test:models` to simulate the Quint models and check
+their finite state graphs with TLC. Use `npm run test:models -- --simulate`
+for a quick run without Java. See the [formal testing guide](formal/README.md)
+for replay commands, model bounds and recovery guarantees. The
+[selection checks](formal/README.md#selection-checks) compare highlights with
+what gets copied, deleted or replaced after keyboard movement, pointer drags,
+interrupted touches, widget focus changes and remote edits in Vitest and
+native browsers.
+
 ## Static multipage build
 
 ```sh
