@@ -12808,7 +12808,7 @@ await check("pinned floats keep their selection frame aligned while scrolling", 
 await check("sticky float overlap updates full-width selection borders while scrolling", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "position:fixed;inset:0;width:1200px;height:600px;border:0;max-width:none"
-  frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style></head><body><aside id="pin" class="ww-float-left ww-float-sticky" style="height:160px;background:gray">Pinned float</aside><p style="height:420px">Before</p><p id="wide" class="ww-full-width" style="height:220px">Selected full-width paragraph</p><p style="height:1400px">After</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+  frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style></head><body><p id="pin" class="ww-float-left ww-float-sticky" style="height:160px;background:gray">Pinned float</p><p style="height:420px">Before</p><p id="wide" class="ww-full-width" style="height:220px">Selected full-width paragraph</p><p style="height:1400px">After</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow!

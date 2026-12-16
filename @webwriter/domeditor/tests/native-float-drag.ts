@@ -22,7 +22,7 @@ export async function checkNativeFloatDrag(nativeRootEditor: HostEditor, assert:
     }
     window.addEventListener("message", receive)
   })
-  frame.srcdoc = `<!doctype html><body><main style="width:600px"><p id="peer" style="width:320px;height:80px;margin-left:200px;color:rebeccapurple">Peer</p><p id="source" style="width:120px;height:50px;margin:9px;color:teal">Source</p><p>Following sibling</p></main><script type="module">
+  frame.srcdoc = `<!doctype html><body><main role="document" style="width:600px"><p id="peer" style="width:320px;height:80px;margin-left:200px;color:rebeccapurple">Peer</p><p id="source" style="width:120px;height:50px;margin:9px;color:teal">Source</p><p>Following sibling</p></main><script type="module">
     import {DOMEditor} from "/src/domeditor.ts";
     import {defaultDocumentTheme} from "/src/document-themes.ts";
     const assert = (condition, message) => {if(!condition) throw new Error(message)};
@@ -266,6 +266,7 @@ async function checkNativeEmptyFloatFlow(nativeRootEditor: HostEditor, assert: A
       image.alt = "Only media"
       source.append(image)
       const parent = nested ? doc.createElement("main") : doc.body
+      if(nested) parent.setAttribute("role", "document")
       doc.body.style.cssText = nested ? "max-width:1100px;padding-left:70px;padding-right:50px" : ""
       doc.body.replaceChildren(...(nested ? [parent] : []))
       parent.append(source)
@@ -335,7 +336,7 @@ async function checkNativeEmptyFloatFlow(nativeRootEditor: HostEditor, assert: A
 async function checkNativeFloatContours(nativeRootEditor: HostEditor, assert: Assert, layoutFrame: () => Promise<void>) {
   const frame = document.createElement("iframe")
   frame.style.cssText = "position:fixed;inset:0;inline-size:1400px;min-inline-size:1400px;max-inline-size:none;height:700px;border:0"
-  frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></head><body><main style="width:1100px"><p>Ready</p></main></body>`
+  frame.srcdoc = `<!doctype html><head><style>${defaultDocumentTheme.source}</style><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></head><body><main role="document" style="width:1100px"><p>Ready</p></main></body>`
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & typeof globalThis & {editor?: DOMEditor}
@@ -454,6 +455,28 @@ async function checkNativeFloatContours(nativeRootEditor: HostEditor, assert: As
     const spacing = parseFloat(view.getComputedStyle(first).marginBottom)
     assert(spacing > 0 && Math.abs(second.getBoundingClientRect().top - first.getBoundingClientRect().bottom - spacing) < 1, "ordinary paragraphs lost their block spacing")
     assert(view.getComputedStyle(second).marginBottom === "0px", "last paragraph retained an extra trailing gap")
+
+    // At fractional widths a float can leave a sliver of empty space in
+    // the paragraph's first line. No pair of controls may share a hit target.
+    const quote = doc.createElement("blockquote")
+    quote.style.cssText = "width:520px;display:flow-root;margin:40px auto;padding:0;border:none"
+    quote.append(picture, text)
+    main.replaceChildren(quote)
+    for(const side of ["left", "right"]) for(const gap of [0, .03125, 40, 240]) {
+      picture.style.cssText = `display:block;float:${side};width:${520 - gap}px;height:120px;margin:0 0 24px`
+      editor.features.selection.selectElement(text)
+      await layoutFrame()
+      const overlay = editor.features.transformation.overlay
+      const buttons = overlay.querySelectorAll('[part~="transform-overlay-permissions"], #◆transform-overlay-mover, #◆transform-overlay-delete')
+      assert(buttons.length === 3, "missing a paragraph selection control")
+      const image = picture.getBoundingClientRect()
+      for(const button of buttons) {
+        const box = button.getBoundingClientRect()
+        const hit = editor.appendix.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        assert(button.contains(hit) && (box.right <= image.left || box.left >= image.right || box.top >= image.bottom || box.bottom <= image.top),
+          "unreachable selection control beside a float: " + JSON.stringify({side, gap, part:button.getAttribute("part"), box, image}))
+      }
+    }
   }
   finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
 }
