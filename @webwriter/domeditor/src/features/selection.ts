@@ -169,7 +169,7 @@ export class SelectionFeature extends EditorFeature {
   #touchTap: {pointerId: number, x: number, y: number, target: Node, fromCanvasSlot?: boolean, box?: HTMLElement, start: number} | null = null
   #touchGap: {range: Range, expires: AbortSignal} | null = null
   #selectedSection: Element | null = null
-  #atomicExtension: {range: Range, backwards: boolean} | null = null
+  #atomicExtension: DirectedRange & {fromBlock?: boolean} | null = null
   #drag: {anchor: Range, focus: Range, lastFocus: Range, scope: Element | null, x: number, y: number, nativeClick: boolean, moved: boolean, target: Element, pointerId?: number, pointerType: string,
     fromGap: boolean, slotSurface?: Element, textAcrossWidgets?: boolean, unit?: {kind: "word" | "paragraph", range: Range}} | null = null
   #lastContentPointerClick: {content: Element, x: number, y: number, time: number, count: number} | null = null
@@ -669,14 +669,14 @@ export class SelectionFeature extends EditorFeature {
 
   /** Finds an element immediately beside the live caret or the edge of its
    * containing block, ignoring invisible formatting nodes between siblings. */
-  #adjacentNavigationElement(direction: "backward" | "forward", fromBlockBoundary = false, extend = false) {
+  #adjacentNavigationElement(direction: "backward" | "forward", fromBlockBoundary = false, endpoint?: "anchor" | "focus") {
     const selection = document.getSelection()
-    if(!selection || !extend && !selection.isCollapsed || !selection.focusNode
+    if(!selection || !endpoint && !selection.isCollapsed || !selection.focusNode
       || !selection.anchorNode || !getDocumentRoot().contains(selection.anchorNode)) return null
-    let node: Node = selection.focusNode
-    let offset = selection.focusOffset
+    let node: Node = endpoint === "anchor" ? selection.anchorNode : selection.focusNode
+    let offset = endpoint === "anchor" ? selection.anchorOffset : selection.focusOffset
     if(fromBlockBoundary) {
-      const block = this.#selectionBlock(selection.focusNode)
+      const block = this.#selectionBlock(node)
       const parent = block?.parentNode
       if(!block || !parent) return null
       const index = Array.from(parent.childNodes).indexOf(block)
@@ -922,25 +922,35 @@ export class SelectionFeature extends EditorFeature {
       $.selectGap(selectedElement, direction === "backward" ? "before" : "after")
     }
     else {
-      const atomicEdge = (element: Element | null) => element && extend
-        ? this.#disclosureEdge(element, direction === "forward" ? "backward" : "forward") : element
-      let adjacent = atomicEdge(this.#adjacentNavigationElement(direction, false, extend))
+      const reverse = direction === "forward" ? "backward" : "forward"
+      const endpoint = extend ? "focus" : undefined
+      const atomicEdge = (element: Element | null) => element && extend ? this.#disclosureEdge(element, reverse) : element
+      let adjacent = atomicEdge(this.#adjacentNavigationElement(direction, false, endpoint))
       if(adjacent && !navigable(adjacent)) adjacent = null
+      const verticalJump = vertical && !adjacent
       const block = this.#selectionBlock(extend ? $.focus : $.anchor)
       if(!adjacent && block && (vertical || this.#isCaretAtBlockBoundary(block, direction, extend))) {
-        adjacent = atomicEdge(this.#adjacentNavigationElement(direction, true, extend))
+        adjacent = atomicEdge(this.#adjacentNavigationElement(direction, true, endpoint))
       }
       if(!adjacent || !navigable(adjacent)) return false
       if(extend) {
         const parent = adjacent.parentNode!
         const index = Array.from(parent.childNodes).indexOf(adjacent)
+        // Reversing over the nearest visible object should restore the caret
+        // even across wrappers, comments and formatting whitespace.
+        const shrinking = !$.isEmpty && $.isBackwards === (direction === "forward")
+        // A vertical step can start in the middle of a paragraph. Only undo
+        // that jump if this extension started from a collapsed caret.
+        const fromBlock = $.isEmpty ? verticalJump : this.#atomicExtension?.fromBlock && matchesSelection(this.#atomicExtension)
+        const first = shrinking && this.#adjacentNavigationElement(reverse, vertical && fromBlock, "anchor")
         // Native extension can synchronously focus the editing surface and
         // refresh selection. Install both endpoints before normalizing it.
         const settingRanges = $.isSettingRanges
         $.isSettingRanges = true
         try {
-          $.extend(parent, index + (direction === "forward" ? 1 : 0))
-          this.#atomicExtension = {range: $.range.cloneRange(), backwards: $.isBackwards}
+          if(first && this.#disclosureEdge(first, direction) === adjacent) $.extend($.anchor!, $.anchorOffset)
+          else $.extend(parent, index + (direction === "forward" ? 1 : 0))
+          this.#atomicExtension = {range: $.range.cloneRange(), backwards: $.isBackwards, fromBlock}
         }
         finally { $.isSettingRanges = settingRanges }
       }
@@ -3479,11 +3489,7 @@ export class SelectionFeature extends EditorFeature {
       && selection.anchorNode.childNodes.item(selection.anchorOffset) === captured) return
     // An explicit extension owns its anchor, even when it spans exactly one
     // node. Live Range boundaries follow concurrent DOM mutations.
-    const extended = this.#atomicExtension
-    const range = selection.rangeCount === 1 ? selection.getRangeAt(0) : null
-    if(extended && range && extended.backwards === $.isBackwards
-      && extended.range.startContainer === range.startContainer && extended.range.startOffset === range.startOffset
-      && extended.range.endContainer === range.endContainer && extended.range.endOffset === range.endOffset) return
+    if(selection.rangeCount === 1 && matchesSelection(this.#atomicExtension, selection)) return
     this.#atomicExtension = null
     if(selection.isCollapsed) {
       this.#normalizeStructuralWidgetGap(selection)
