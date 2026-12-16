@@ -192,6 +192,7 @@ export class SharedDOMHistory {
 
     this.host.sync()
     const wasObserving = this.host.isObserving()
+    const sourceScopes = this.host.scopes()
     const sourceStateVector = Y.encodeStateVector(this.doc)
     const previewYDoc = new Y.Doc()
     Y.applyUpdate(previewYDoc, Y.encodeStateAsUpdate(this.doc))
@@ -236,6 +237,12 @@ export class SharedDOMHistory {
         if(!active) return false
         if(this.#capturedChanges.has(changeId)) {
           throw new Error(`A captured change with id '${changeId}' already exists`)
+        }
+        // A concurrent initial election can replace the entire mirror.
+        // Changes to the discarded tree cannot be applied to its successor.
+        if(this.host.scopes().some((scope, index) => scope !== sourceScopes[index])) {
+          finish()
+          return false
         }
         binding.sync()
         if(validate) {

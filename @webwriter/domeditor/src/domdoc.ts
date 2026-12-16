@@ -87,6 +87,7 @@ export type ValidateDOMPreview = (mergeSourceChanges?: () => void) => void
  * source document remains unchanged until accept() merges the branch update. */
 export type DOMChangePreview = {
   readonly active: boolean
+  /** Returns false for a closed preview or a branch whose mirror lost the initial election. */
   accept(changeId: string, validate?: ValidateDOMPreview): boolean
   reject(): boolean
 }
@@ -331,16 +332,20 @@ export class SharedDOMDoc {
   }
 
   #initializeSharedDOM(deferRendering = false) {
-    const hasSharedDOM = this.#metadata.get(INITIALIZED_KEY) === true ||
-      this.#body.length > 0 || Object.keys(this.#body.getAttributes()).length > 0
-    const hasSharedHead = Boolean(this.#documentHead) && (
-      this.#metadata.get(HEAD_INITIALIZED_KEY) === true ||
-      this.#documentHead!.length > 0 || Object.keys(this.#documentHead!.getAttributes()).length > 0
-    )
-    const hasSharedLanguage = this.#headRoot !== null && this.#metadata.get(LANGUAGE_INITIALIZED_KEY) === true
-    const hasSharedAttributes = this.#documentAttributes !== null && this.#metadata.get(ROOT_INITIALIZED_KEY) === true
+    // A legacy room can have only a head, or an explicitly empty body.
+    // Once any scope exists, all missing scopes are empty. Seeding them from
+    // joining tabs would concatenate their placeholder heads on Yjs merge.
+    const keys = this.#headRoot
+      ? [INITIALIZED_KEY, HEAD_INITIALIZED_KEY, LANGUAGE_INITIALIZED_KEY, ROOT_INITIALIZED_KEY]
+      : [INITIALIZED_KEY]
+    const initialized = this.#metadata.has(SHARED_DOCUMENT_KEY)
+      || keys.some(key => this.#metadata.get(key) === true)
+      || this.#body.length > 0 || Object.keys(this.#body.getAttributes()).length > 0
+      || (this.#documentHead !== null && (this.#documentHead.length > 0 || Object.keys(this.#documentHead.getAttributes()).length > 0))
+      || (this.#headRoot !== null && this.#headMetadata.has(SHARED_DOCUMENT_LANGUAGE))
+      || (this.#documentAttributes !== null && Object.keys(this.#documentAttributes.getAttributes()).length > 0)
     this.doc.transact(() => {
-      if(!hasSharedDOM && !this.#metadata.has(SHARED_DOCUMENT_KEY)) {
+      if(!initialized) {
         // A single map assignment elects the initial DOM mirror atomically.
         // Simultaneous joins can propose different trees, but never concatenate
         // their independently seeded children. Existing snapshots stay readable.
@@ -351,35 +356,19 @@ export class SharedDOMDoc {
         mirror.set("metadata", new Y.Map())
         this.#metadata.set(SHARED_DOCUMENT_KEY, mirror)
         this.#selectMirror(mirror)
-      }
-      if(!hasSharedDOM) {
         this.#beforeSyncFromDOM?.(true)
         if(this.#documentPermalinks) updateDocumentPermalinks(this.root)
         if(this.#ensureAuthoredIds) ensureAuthoredElementIds(this.root)
-        this.#metadata.set(INITIALIZED_KEY, true)
-        this.#reconcileYElement(this.root, this.#body)
+        this.#reconcileDocument()
       }
-      else if(this.#metadata.get(INITIALIZED_KEY) !== true) this.#metadata.set(INITIALIZED_KEY, true)
-      if(this.#headRoot && this.#documentHead && !hasSharedHead) {
-        this.#metadata.set(HEAD_INITIALIZED_KEY, true)
-        this.#reconcileYElement(this.#headRoot, this.#documentHead)
-      }
-      else if(hasSharedHead && this.#metadata.get(HEAD_INITIALIZED_KEY) !== true) {
-        this.#metadata.set(HEAD_INITIALIZED_KEY, true)
-      }
-      if(this.#headRoot && !hasSharedLanguage) {
-        this.#metadata.set(LANGUAGE_INITIALIZED_KEY, true)
-        this.#headMetadata.set("language", this.#document.documentElement.getAttribute("lang") ?? "")
-      }
-      if(this.#documentAttributes && !hasSharedAttributes) {
-        this.#metadata.set(ROOT_INITIALIZED_KEY, true)
-        this.#copyDOMAttributesToY(this.#document.documentElement, this.#documentAttributes, ["lang"])
+      for(const key of keys) {
+        if(this.#metadata.get(key) !== true) this.#metadata.set(key, true)
       }
       if(this.#documentAttributes && !this.#documentAttributes.getAttribute("id")) {
         this.#documentAttributes.setAttribute("id", this.#document.documentElement.id || `ww${crypto.randomUUID()}`)
       }
     }, this.#initialOrigin)
-    if(!deferRendering && (hasSharedDOM || hasSharedHead || hasSharedLanguage || hasSharedAttributes)) this.#writeYToDOM()
+    if(!deferRendering && initialized) this.#writeYToDOM()
   }
 
   #selectMirror(mirror: Y.Map<any>) {
@@ -409,7 +398,8 @@ export class SharedDOMDoc {
     if(!(mirror.get("body") instanceof Y.XmlElement) || !(mirror.get("head") instanceof Y.XmlElement)
       || !(mirror.get("attributes") instanceof Y.XmlElement) || !(mirror.get("metadata") instanceof Y.Map)) return
     this.#selectMirror(mirror)
-    this.#writeYToDOM()
+    if(this.#domSyncPauseDepth > 0) this.#hasQueuedYChanges = true
+    else this.#writeYToDOM()
   }
 
   get body() {
@@ -1131,7 +1121,10 @@ export class SharedDOMDoc {
   }
 
   /** Render a private review branch in the live DOM. */
-  beginDOMPreview(): DOMChangePreview { return this.#history.beginDOMPreview() }
+  beginDOMPreview(): DOMChangePreview {
+    if(this.#awaitingInitialSync) throw new Error("Cannot review changes before initial document sync")
+    return this.#history.beginDOMPreview()
+  }
 
   #openReview(doc: Y.Doc) {
     const user = this.awareness.getLocalState()?.user
