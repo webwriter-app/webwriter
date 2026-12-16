@@ -7,6 +7,7 @@ import {elementAttributeState} from "../src/element-attributes"
 import {insertionMenuItems} from "../src/insertion"
 import {mediaDefaultHTML} from "../src/media"
 import {$, pathFromNode} from "../src/utility"
+import {glyph} from "./selection-gestures"
 
 const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 const assert = (condition: unknown, message: string) => { if(!condition) throw new Error(message) }
@@ -128,6 +129,84 @@ export async function checkReaderBuiltins() {
       else editor.destroy()
       document.documentElement.id = id
     }
+  }
+}
+
+/** Chromium's trusted press establishes the actual editing host. A synthetic
+ * keydown alone would miss lost focus, default actions and field commits. */
+export async function readerInputReplay(mode: "author" | "reader" | "local" | "locked") {
+  document.getSelection()?.removeAllRanges()
+  const id = document.documentElement.id
+  document.documentElement.id = crypto.randomUUID()
+  document.body.innerHTML = '<p>Alpha</p><h2 id="heading">Heading</h2><ul><li>First</li><li>Second</li></ul>'
+    + '<table><tbody><tr><td>Cell</td><td>Next</td></tr></tbody></table><blockquote>Quote</blockquote>'
+    + '<details open><summary>Title</summary><p>Detail</p></details><figure id="captioned"><p>Body</p><figcaption>Caption</figcaption></figure>'
+    + '<math display="block"><mrow><mi>Alpha</mi></mrow></math><p id="locked">Untouched</p>'
+  const style = document.createElement("style")
+  style.textContent = "body{font:18px/1.5 monospace;padding:36px 0 36px 30px}p,h2,blockquote,ul,figure,details{margin:18px 0}td{padding:10px}"
+  document.head.append(style)
+  const locked = document.getElementById("locked")!
+  if(mode === "local") for(const element of document.body.children) {
+    if(element !== locked) writeDistributionConfig(element, {...emptyDistributionConfig(), permissions: ["edit", "style"]})
+  }
+  if(mode === "reader") writeDistributionConfig(locked, emptyDistributionConfig())
+  const reader = mode === "author" ? undefined : await startReader(mode === "reader")
+  const editor = reader ? reader.editor! : new DOMEditor()
+  const panel = editor.appendix.querySelector<HTMLElement>("dom-editor-reader-toolbox")
+  await frame()
+  return {
+    async point(selector: string) {
+      const element = document.querySelector(selector)!
+      element.scrollIntoView({block: "center"})
+      await frame()
+      const point = glyph(element.firstChild!, 2)
+      const hit = document.elementFromPoint(point.clientX, point.clientY)
+      assert(hit && (element.closest("math") ?? element).contains(hit),
+        `${mode} missed ${selector} at ${point.clientY} of ${innerHeight}, hit ${editor.appendix.elementFromPoint(point.clientX, point.clientY)?.localName}`)
+      return point
+    },
+    async checkFormulaCapture(keyboardOpen = true) {
+      await frame()
+      const captured = editor.features.selection.captureSelectedElement
+      assert(mode === "locked" ? !captured : captured === document.querySelector("math"), `${mode} unexpected formula capture`)
+      const allowed = mode === "reader" || mode === "local"
+      assert((panel?.hidden === false) === allowed, `${mode} unexpected toolbox visibility on a formula`)
+      const keyboard = editor.appendix.querySelector<HTMLElement>("dom-editor-math-keyboard")
+      if(!allowed) return
+      assert(keyboard?.hidden === !keyboardOpen, `${mode} unexpected formula keyboard visibility`)
+      if(!keyboardOpen) return
+      const rect = keyboard!.shadowRoot!.querySelector("button.close")!.getBoundingClientRect()
+      return {clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2}
+    },
+    async control(selector: string, ...nested: string[]) {
+      await frame()
+      let element = panel?.shadowRoot?.querySelector(selector)
+      for(const child of nested) element = element?.shadowRoot?.querySelector(child)
+      if(!element || panel?.hidden) throw new Error(`${mode} missing ${selector} (${
+        editor.features.selection.selectedOrCapturedElement?.localName ?? "text"}, ${document.designMode}, ${
+        panel?.hidden ? "hidden" : panel?.shadowRoot?.activeElement?.localName ?? "unfocused"})`)
+      element.scrollIntoView({block: "nearest"})
+      const rect = element.getBoundingClientRect()
+      return {clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2}
+    },
+    async result(selector: string, after = false) {
+      // Native cursor movement queues a selectionchange task independently
+      // of the next animation frame.
+      if(after) await new Promise<void>(resolve => setTimeout(resolve, 0))
+      await frame()
+      const element = document.querySelector(selector)!
+      const status = reader?.controls.parentElement?.querySelector("[role=status]")?.textContent
+      assert(!status?.includes("not permitted"), `${mode} rolled back ${selector}`)
+      if(after) assert(panel?.hidden !== false,
+        `${mode} showed the toolbox during text editing in ${selector} (${editor.features.selection.selectedOrCapturedElement?.localName ?? "text"})`)
+      return element.innerHTML.replace(/<\?ww-distribute [^<]+?\?>/g, "")
+    },
+    destroy() {
+      if(reader) reader.destroy()
+      else editor.destroy()
+      style.remove()
+      document.documentElement.id = id
+    },
   }
 }
 

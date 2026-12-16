@@ -1,6 +1,7 @@
 import {connectDevToolsPipe} from "./chromium-devtools.mjs"
 
 export const selectionInputChecks = new Map([
+  ["reader Edit keeps authoring input inside permission boundaries", checkReaderInput],
 ])
 
 // dispatchEvent() cannot start a real text transfer or extend the native
@@ -30,4 +31,98 @@ export async function checkSelectionInput(browser, url, names) {
     return results
   }
   finally { pipe.close() }
+}
+
+async function checkReaderInput(send, evaluate) {
+  const press = async ({clientX: x, clientY: y}, button = "left") => {
+    for(const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", {type, x, y, button: type === "mouseMoved" ? "none" : button,
+        buttons: type === "mousePressed" ? (button === "middle" ? 4 : 1) : 0, clickCount: type === "mouseMoved" ? 0 : 1})
+    }
+  }
+  const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for(const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", {type, key, code: key, windowsVirtualKeyCode, modifiers,
+      ...(key === "Enter" && type === "keyDown" ? {text: "\r"} : {})})
+  }
+  const author = new Map()
+  for(const mode of ["author", "reader", "local", "locked"]) {
+    await evaluate(`import("/tests/reader-editing.ts").then(async module => {
+      window.replay = await module.readerInputReplay("${mode}")
+    })`)
+    try {
+      for(const [selector, container, edit] of [
+        ["p", "p", "soft"], ["h2", "h2", "soft"], ["li", "ul", "split"], ["td", "table", "split"],
+        ["summary", "details"], ["figcaption", "figure"], ["blockquote", "blockquote"], ["mi", "math"], ["#locked", "#locked"],
+      ]) {
+        if(mode === "author" && selector === "#locked") continue
+        const result = (changed = false) => evaluate(`replay.result("${container}", ${changed})`)
+        const before = await result()
+        await press(await evaluate(`replay.point("${selector}")`))
+        if(selector === "mi") await evaluate("replay.checkFormulaCapture()")
+        if(mode === "local" && selector === "h2") {
+          await key("ArrowLeft", 37)
+          await key("ArrowLeft", 37)
+          await key("Backspace", 8)
+          await key("ArrowRight", 39)
+          await key("ArrowRight", 39)
+        }
+        if(edit) await key("Enter", 13, edit === "soft" ? 8 : 0)
+        await send("Input.insertText", {text: "Z"})
+        const after = await result(selector !== "mi")
+        if(selector === "mi") {
+          // Hiding the keyboard frees the last line without releasing capture.
+          const close = await evaluate("replay.checkFormulaCapture()")
+          if(close) {
+            await press(close)
+            await evaluate("replay.checkFormulaCapture(false)")
+          }
+        }
+        if(mode === "author") {
+          if(!after.includes("Z") || edit === "soft" && !after.includes("<br>")) throw new Error("Missing author edit in " + selector)
+          author.set(selector, after)
+        }
+        else {
+          const expected = mode === "locked" || selector === "#locked" ? before : author.get(selector)
+          if(after !== expected) throw new Error(`${mode} ${selector}: expected ${expected}, got ${after}`)
+        }
+        if(selector === "p" && (mode === "local" || mode === "reader")) {
+          await key("F10", 121, 1)
+          await result(true)
+          await key("ArrowUp", 38, 9)
+          await key("F10", 121, 1)
+          await evaluate('replay.control("header button[aria-expanded=true]:focus")')
+          await key("Tab", 9)
+          await evaluate('replay.control("element-style-editor:focus-within")')
+          await press(await evaluate('replay.control("ribbon-drawer[label=Style]", ".options-row button")'))
+          const advanced = "element-style-editor[slot=more][orientation=vertical]"
+          await press(await evaluate(`replay.control("${advanced}", "[data-property=width] style-combobox", "input")`))
+          await send("Input.insertText", {text: "180"})
+          await key("Tab", 9)
+          await evaluate(`replay.control("${advanced}", "[data-property=height] style-combobox:focus-within")`)
+          if(await evaluate('document.querySelector("p").style.width') !== "180px") throw new Error(mode + " did not commit width")
+          // The first Escape dismisses the combobox suggestions.
+          await key("Escape", 27)
+          await press(await evaluate('replay.control("button.reset")'))
+          if(await evaluate('document.querySelector("p").style.width')) throw new Error(mode + " did not reset width")
+          await key("Escape", 27)
+          await evaluate('replay.control("header button[aria-expanded=false]")')
+          await send("Input.insertText", {text: "N"})
+          if(await result() !== after) throw new Error(mode + " typing replaced a selected element without Delete")
+          await key("ArrowRight", 39)
+          if(await result(true) !== after) throw new Error(mode + " keyboard navigation changed the paragraph")
+        }
+        if(selector === "blockquote" && (mode === "local" || mode === "reader")) {
+          await press(await evaluate('replay.point("blockquote")'), "middle")
+          await press(await evaluate('replay.control("header button")'))
+          await press(await evaluate('replay.control("input[inputmode=url]")'))
+          await send("Input.insertText", {text: "example.org"})
+          await key("Tab", 9)
+          await key("Escape", 27)
+          const cite = await evaluate('document.querySelector("blockquote").getAttribute("cite")')
+          if(cite !== "https://example.org" || await result() !== after) throw new Error(mode + " citation input edited the wrong content")
+        }
+      }
+    }
+    finally { await evaluate("replay.destroy(); delete window.replay") }
+  }
 }
