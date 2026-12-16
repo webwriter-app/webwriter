@@ -3570,6 +3570,51 @@ await check("widget-owned marks work through the ribbon and built-in font picker
   finally { frame.contentWindow?.editor?.destroy(); container.remove() }
 })
 
+await check("captured canvas blocks hide the background caret and can be deleted", async () => {
+  const tagName = "native-canvas-block"
+  editor.schema.extendWidgets([{tagName, editingConfig: {content: "flow*", layout: {viewport: "infinite"}}}])
+  const block = document.createElement(tagName)
+  Object.assign(block, {editingSurface: block})
+  block.attachShadow({mode: "open"}).innerHTML = "<slot></slot>"
+  block.style.cssText = "display:block;position:relative;height:160px"
+  document.body.append(block)
+  try {
+    await layoutFrame()
+    const box = block.getBoundingClientRect()
+    const pointer = {bubbles: true, composed: true, cancelable: true, button: 0, pointerId: 91,
+      clientX: box.left + 40, clientY: box.top + 40}
+    block.dispatchEvent(new PointerEvent("pointerdown", pointer))
+    block.dispatchEvent(new PointerEvent("pointerup", pointer))
+    await layoutFrame()
+    assert(editor.features.selection.captureSelectedElement === block, "background click did not capture the block")
+    block.dispatchEvent(new PointerEvent("pointerdown", {...pointer, buttons: 1}))
+    block.dispatchEvent(new MouseEvent("mousedown", {...pointer, buttons: 1}))
+    await layoutFrame()
+    assert(editor.features.selection.captureSelectedElement === block && editor.features.transformation.target === block,
+      "pressing the captured block cleared its selection or handles")
+    assert(getComputedStyle(block).caretColor === "rgba(0, 0, 0, 0)", "captured surface paints a native caret")
+    const end = {...pointer, clientX: box.left + 100, clientY: box.top + 100}
+    document.body.dispatchEvent(new PointerEvent("pointermove", {...end, buttons: 1}))
+    await layoutFrame()
+    assert(editor.appendix.querySelector('[part="selection-box"]') && editor.features.selection.captureSelectedElement === block
+      && editor.features.transformation.target === block, "box preview cleared the captured block")
+    document.body.dispatchEvent(new PointerEvent("pointerup", end))
+    await layoutFrame()
+    assert(editor.features.selection.captureSelectedElement === block && editor.features.transformation.target === block,
+      "releasing an empty box cleared the captured block")
+    const item = block.appendChild(document.createElement("p"))
+    item.style.position = "absolute"
+    item.textContent = "Edit"
+    document.getSelection()!.collapse(item.firstChild, 1)
+    editor.features.selection.processSelection()
+    assert(getComputedStyle(item).caretColor !== "rgba(0, 0, 0, 0)", "editing text did not restore the caret")
+    editor.features.selection.captureElement(block)
+    editor.features.transformation.overlay.querySelector<HTMLButtonElement>("#◆transform-overlay-delete")!.click()
+    assert(!block.isConnected, "delete control left the captured block in the document")
+  }
+  finally { block.remove() }
+})
+
 await check("widget shadow interactions capture hosts while slotted children stay editable", async () => {
   editor.schema.extendWidgets([{tagName: "native-content-capture-widget", editingConfig: {content: "flow*"}}])
   for(const mode of ["open", "closed"] as const) {
@@ -9919,7 +9964,7 @@ await check("freeform box selections transform as a group", async () => {
         for(const [i, outline] of outlines.entries()) {
           const box = outline.getBoundingClientRect(), rect = members[i].getBoundingClientRect()
           assert((["left", "top", "width", "height"] as const).every(key => Math.abs(box[key] - rect[key]) < 1),
-            `${mode}: ${phase} outline no longer matches its transformed box`)
+            `${mode}: ${phase} outline no longer matches its transformed box ${JSON.stringify({i, box, rect})}`)
         }
       }
       const rotateBefore = [first, last].map(element => element.getBoundingClientRect())
@@ -9960,6 +10005,7 @@ await check("freeform box selections transform as a group", async () => {
       const boxes = members.map(element => element.getBoundingClientRect())
       const transforms = members.map(element => element.style.transform)
       const frameBox = feature.overlay.getBoundingClientRect()
+      const reference = outside.getBoundingClientRect()
       const saved = editor.toHTML(true)
       const x = Math.round(frameBox.right), y = Math.round(frameBox.bottom)
       handle.addEventListener("mousedown", event => feature.handleScaleStart(event), {once: true})
@@ -9969,10 +10015,15 @@ await check("freeform box selections transform as a group", async () => {
       assert(feature.overlay.getBoundingClientRect().width > frameBox.width, `${mode}: group frame did not resize during the drag`)
       assertMemberOutlines("active resize")
       feature.handleScaleEnd()
+      // The unselected item follows only the camera. Measure that shift
+      // independently and check the resize on its 10px grid in document space.
+      const current = outside.getBoundingClientRect()
+      const panX = current.left - reference.left, panY = current.top - reference.top
+      const dx = Math.round((60 - panX) / 10) * 10, dy = Math.round((30 - panY) / 10) * 10
       for(const [i, element] of members.entries()) {
         const rect = element.getBoundingClientRect(), box = boxes[i]
-        const expectedX = frameBox.left + (box.left + box.width / 2 - frameBox.left) * (1 + 60 / frameBox.width)
-        const expectedY = frameBox.top + (box.top + box.height / 2 - frameBox.top) * (1 + 30 / frameBox.height)
+        const expectedX = frameBox.left + panX + (box.left + box.width / 2 - frameBox.left) * (1 + dx / frameBox.width)
+        const expectedY = frameBox.top + panY + (box.top + box.height / 2 - frameBox.top) * (1 + dy / frameBox.height)
         assert(Math.abs(rect.left + rect.width / 2 - expectedX) < 1 && Math.abs(rect.top + rect.height / 2 - expectedY) < 1,
           `${mode}: resize misplaced a transformed member`)
         assert(element.style.transform === transforms[i], `${mode}: resize overwrote the member's transform`)
@@ -10101,7 +10152,7 @@ await check("canvas slot preserves hit testing and document coordinates at diffe
   paragraph.textContent = "Canvas text"
   paragraph.style.cssText = "width:240px;margin:0"
   document.body.append(paragraph)
-  const rotated = document.createElement("aside")
+  const rotated = document.createElement("blockquote")
   rotated.textContent = "Rotated"
   rotated.style.cssText = "width:180px;height:60px;rotate:20deg;margin:12px"
   document.body.append(rotated)
