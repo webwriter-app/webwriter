@@ -3,7 +3,7 @@ import type {LiveSessionWidgetState} from "./live-session"
 import {watchPrinting} from "./print-class.js"
 import {openFrameLinksInNewTabs} from "./frame-links"
 import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
-import {observePrivateDistributionRegions} from "./distribution-presentation"
+import {observeDistributionRegions} from "./distribution-presentation"
 import {hydrateDistributionInstructions} from "./distribution-dom"
 import {shortcutMatchesEvent} from "./app-settings"
 import {isAppendixInteraction, isTextFieldInteraction, isWidgetShadowInteraction} from "./utility"
@@ -81,7 +81,7 @@ if(nonce && hostOrigin && window.parent !== window) {
         preview.observeLearner(frame, document, step => post({type: "preview-frame-step", step}))
       }
       else {
-        stopPrivateMarkers ??= observePrivateDistributionRegions(document)
+        stopPrivateMarkers ??= observeDistributionRegions(document).destroy
         if(event.data.role === "host") {
           preview.observeHost(frame, document, positions)
           post({type: "preview-frame-base-widgets", widgets: [...preview.baseWidgetStates.values()]})

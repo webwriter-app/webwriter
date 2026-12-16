@@ -159,6 +159,30 @@ describe("transform controls and geometry", () => {
       expect(flowSpan("bottom-right") - flowSpan("bottom-left")).toBe(300)
     })
 
+    it.each(["left", "right"] as const)("keeps the controls apart when a %s float nearly fills the first line", side => {
+      const {float} = setup(160, side)
+      float.style.margin = "0 0 24px"
+      const original = document.body.innerHTML
+      for(const gap of [0, .03125, 4, 39, 59, 60, 75]) {
+        const x = side === "left" ? 0 : gap
+        vi.mocked(float.getBoundingClientRect).mockReturnValue(new DOMRect(100 + x, 100, 300 - gap, 80))
+        feature.updateInfo()
+        const left = flowSpan("buttons-left"), right = 300 - flowSpan("buttons-right")
+        const top = flowSpan("buttons-top")
+        expect(right - left).toBeGreaterThanOrEqual(60)
+        if(gap < 60) {
+          expect(top).toBeGreaterThanOrEqual(80)
+          expect(top).toBeLessThan(104)
+        }
+        else {
+          expect(top).toBeLessThan(0)
+          if(side === "left") expect(left).toBeGreaterThanOrEqual(300 - gap)
+          else expect(right).toBeLessThanOrEqual(gap)
+        }
+        expect(document.body.innerHTML).toBe(original)
+      }
+    })
+
     it("clears the flow spans when the float is removed and when the transform clears", () => {
       const {float} = setup(40)
       expect(feature.overlay.style.getPropertyValue("--selection-flow-top-left")).not.toBe("")
@@ -168,7 +192,7 @@ describe("transform controls and geometry", () => {
       expect(feature.overlay.style.getPropertyValue("--selection-flow-top-left")).toBe("")
 
       feature.clearTransform()
-      for(const name of ["top-left", "top-right", "bottom-left", "bottom-right", "left", "right"]) {
+      for(const name of ["top-left", "top-right", "bottom-left", "bottom-right", "left", "right", "buttons-left", "buttons-right", "buttons-top"]) {
         expect(feature.overlay.style.getPropertyValue(`--selection-flow-${name}`)).toBe("")
       }
     })

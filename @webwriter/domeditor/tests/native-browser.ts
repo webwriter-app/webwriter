@@ -4832,15 +4832,12 @@ await check("text containers resize horizontally and fit their content", async (
         await layoutFrame()
         const feature = editor.features.transformation, before = target.getBoundingClientRect()
         if(mode === "document") {
-          const control = editor.appendix.querySelector<HTMLElement>(".copyright")!
-          if(tag === "p") {
-            const copyright = control.getBoundingClientRect()
-            assert(control.parentElement === feature.overlay, `${tag}: copyright is outside the transform frame`)
-            assert(Math.abs(copyright.left + copyright.width / 2 - before.left) < 2
-              && Math.abs(copyright.top + copyright.height / 2 - (before.top - 3)) < 2,
-              `${tag}: copyright is not at the frame's top-left corner`)
-          }
-          else assert(control.hidden, `${tag}: heading exposed an unsupported attribution control`)
+          const control = editor.appendix.querySelector<HTMLElement>('[part~="transform-overlay-permissions"]')!
+          const permissions = control.getBoundingClientRect()
+          assert(control.parentElement === feature.overlay, `${tag}: permissions are outside the transform frame`)
+          assert(Math.abs(permissions.left + permissions.width / 2 - before.left) < 2
+            && Math.abs(permissions.top + permissions.height / 2 - (before.top - 3)) < 2,
+            `${tag}: permissions are not at the frame's top-left corner`)
         }
         const handles = Array.from(feature.overlay.querySelectorAll<HTMLElement>(".◆transform-overlay-scale:not([hidden])"))
         assert(handles.length === 1 && handles[0].dataset.resizeDirection === "down-right", `${mode}/${tag}: vertical handles remain visible`)
@@ -5891,16 +5888,16 @@ await check("attribution is limited to top-level elements and follows nesting", 
         else editor.features.selection.selectElement(nested)
         doc.dispatchEvent(new view.Event("selectionchange"))
         await layoutFrame()
-        assert(ui.querySelector<HTMLElement>(".bridge")!.hidden, "nested selection offers attribution")
+        assert(editor.features.attribution.actions.openAttribution({type: "openAttribution"}), "nested selection cannot reach the top-level figure")
+        assert(ui.querySelector<HTMLInputElement>('input[name="license"]')!.value === (existing ? "CC0-1.0" : "")
+          && ui.querySelector<HTMLElement>(".selection-summary")!.hidden, "nested attribution did not target just the figure")
+        ui.querySelector<HTMLButtonElement>(".close")!.click()
       }
       editor.features.selection.selectSectionElement(top)
       doc.dispatchEvent(new view.Event("selectionchange"))
       await layoutFrame()
       if(!existing) {
-        const add = editor.appendix.querySelector<HTMLButtonElement>(".copyright")!
-        assert(add.parentElement === editor.features.transformation.overlay && !add.hidden,
-          "top-level figure has no attribution affordance in its transform frame")
-        add.click()
+        editor.features.attribution.actions.openAttribution({type: "openAttribution"})
         assert(!ui.querySelector<HTMLElement>(".popup")!.hidden, "top-level section cannot open attribution")
         ui.querySelector<HTMLButtonElement>(".close")!.click()
       }
@@ -9372,25 +9369,25 @@ await check("canvas and slide captions remain available through toolbox commands
   }
 })
 
-await check("canvas and slide copyright controls share freeform placement", async () => {
+await check("canvas and slide permission controls share freeform placement", async () => {
   for(const mode of ["canvas", "slides"] as const) {
     const frame = document.createElement("iframe")
     frame.style.cssText = "position:fixed;left:0;top:0;width:900px;height:700px"
-    frame.srcdoc = '<!doctype html><body><picture id="copyright-item"><img></picture><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+    frame.srcdoc = '<!doctype html><body><picture id="permission-item"><img></picture><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
     nativeRootEditor.addAppendix(frame)
     try {
       const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
       await waitForFixtureEditor(view)
       assert(view.editor, `${mode}: editor did not initialize: ${view.editorError}`)
-      const editor = view.editor!, doc = frame.contentDocument!, target = doc.querySelector<HTMLElement>("#copyright-item")!
+      const editor = view.editor!, doc = frame.contentDocument!, target = doc.querySelector<HTMLElement>("#permission-item")!
       assert(editor.setDocumentLayout(mode, "document"), `${mode}: layout conversion failed`)
       Object.assign(target.style, {position: "absolute", left: "200px", top: "200px", width: "240px", height: "100px", margin: "0"})
       editor.features.selection.selectElement(target)
       doc.dispatchEvent(new Event("selectionchange"))
       await layoutFrame(); await layoutFrame()
       const overlay = editor.features.transformation.overlay
-      const control = overlay.querySelector<HTMLButtonElement>('[part~="transform-overlay-attribution-freeform"]')!
-      assert(control && !control.hidden, `${mode}: copyright is missing from the shared overlay`)
+      const control = overlay.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions-freeform"]')!
+      assert(control && !control.hidden, `${mode}: permission is missing from the shared overlay`)
       const rotator = overlay.querySelector<HTMLElement>("#◆transform-overlay-rotator")!
       for(const top of [120, 2, 120]) {
         const rect = target.getBoundingClientRect()
@@ -9400,21 +9397,22 @@ await check("canvas and slide copyright controls share freeform placement", asyn
         editor.features.transformation.updateInfo()
         const style = view.getComputedStyle(control)
         const box = control.getBoundingClientRect(), item = target.getBoundingClientRect()
-        assert(style.width === "16px" && style.height === "16px", `${mode}: copyright does not share freeform sizing`)
-        assert(Math.abs((box.left + box.right) / 2 - (item.left - 3 * scale)) < 1, `${mode}: copyright control is not at the top-left corner`)
-        assert(style.borderTopWidth === "0px" && style.backgroundColor === "rgba(0, 0, 0, 0)", `${mode}: copyright retains its circular background or border`)
-        assert(top === 2 ? box.top > item.top && box.top >= 0 : box.bottom < item.top, `${mode}: copyright did not flip inward at the viewport top`)
+        assert(style.width === "16px" && style.height === "16px", `${mode}: permission does not share freeform sizing`)
+        assert(Math.abs((box.left + box.right) / 2 - (item.left - 3 * scale)) < 1, `${mode}: permission control is not at the top-left corner`)
+        assert(style.borderTopWidth === "0px" && style.backgroundColor === "rgba(0, 0, 0, 0)", `${mode}: permission retains its circular background or border`)
+        assert(top === 2 ? box.top > item.top && box.top >= 0 : box.bottom < item.top, `${mode}: permission did not flip inward at the viewport top`)
         const stem = view.getComputedStyle(control, "::after")
-        assert(stem.content !== "none" && stem.width === "2px" && parseFloat(stem.height) > 0, `${mode}: copyright has no connector`)
-        assert(stem.backgroundColor === view.getComputedStyle(rotator, "::after").backgroundColor, `${mode}: copyright connector has a different color`)
-        assert(view.getComputedStyle(control.querySelector("svg")!).display === "none", `${mode}: duplicate copyright icon remains`)
+        assert(stem.content !== "none" && stem.width === "2px" && parseFloat(stem.height) > 0, `${mode}: permission has no connector`)
+        assert(stem.backgroundColor === view.getComputedStyle(rotator, "::after").backgroundColor, `${mode}: permission connector has a different color`)
       }
       control.click()
-      const popup = editor.appendix.querySelector<HTMLElement>('.◆attribution-ui .popup')!
-      assert(!popup.hidden, `${mode}: copyright does not open its dialog`)
-      assert(!editor.toHTML(true).includes("transform-overlay"), `${mode}: copyright control leaked into authored HTML`)
-      editor.features.attribution.disable()
-      assert(!control.isConnected, `${mode}: disabling attribution left its control in the overlay`)
+      await layoutFrame()
+      const panel = editor.appendix.querySelector<HTMLElement>('[part~="distribution-permission-buttons"]')!
+      assert(panel.shadowRoot!.querySelectorAll(".permissions > button").length === 6, `${mode}: missing permission or grouping buttons`)
+      assert(panel.getBoundingClientRect().right <= target.getBoundingClientRect().left, `${mode}: permission buttons overlap the element`)
+      assert(!editor.toHTML(true).includes("transform-overlay"), `${mode}: permission control leaked into authored HTML`)
+      editor.features.distribution.disable()
+      assert(!control.isConnected && !panel.isConnected, `${mode}: disabling permissions left its controls in the overlay`)
     }
     finally {frame.contentWindow?.editor?.destroy(); frame.remove()}
   }

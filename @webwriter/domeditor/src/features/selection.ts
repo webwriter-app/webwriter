@@ -2824,7 +2824,8 @@ export class SelectionFeature extends EditorFeature {
       && ["left", "right"].includes(getComputedStyle(element).float)).flatMap(element => {
       const box = element.getBoundingClientRect(), style = getComputedStyle(element)
       return box.width > 0 && box.height > 0 ? [{left: box.left - Math.max(0, parseFloat(style.marginLeft) || 0), right: box.right + Math.max(0, parseFloat(style.marginRight) || 0),
-        top: box.top - Math.max(0, parseFloat(style.marginTop) || 0), bottom: box.bottom + Math.max(0, parseFloat(style.marginBottom) || 0)}] : []
+        top: box.top - Math.max(0, parseFloat(style.marginTop) || 0), bottom: box.bottom + Math.max(0, parseFloat(style.marginBottom) || 0),
+        borderBottom: box.bottom}] : []
     }).filter(box => box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top)
     if(!geometry || !floats.length) return floats
     const width = parseFloat(geometry.width), height = parseFloat(geometry.height)
@@ -2833,8 +2834,10 @@ export class SelectionFeature extends EditorFeature {
     return floats.map(box => {
       const points = [[box.left, box.top], [box.right, box.top], [box.right, box.bottom], [box.left, box.bottom]]
         .map(([x, y]) => ({x: inverse.a * (x - center.x) + inverse.c * (y - center.y), y: inverse.b * (x - center.x) + inverse.d * (y - center.y)}))
+      const bottom = Math.max(...points.map(point => point.y)) + height / 2
       return {left: Math.min(...points.map(point => point.x)) + width / 2, right: Math.max(...points.map(point => point.x)) + width / 2,
-        top: Math.min(...points.map(point => point.y)) + height / 2, bottom: Math.max(...points.map(point => point.y)) + height / 2}
+        top: Math.min(...points.map(point => point.y)) + height / 2, bottom,
+        borderBottom: bottom - Math.max(0, inverse.d) * (box.bottom - box.borderBottom)}
     })
   }
 
@@ -3556,7 +3559,10 @@ export class SelectionFeature extends EditorFeature {
     // The previous presentation is cleared before the current one is marked.
     // Caret, cursor and selection paint that both share stays installed, so a
     // layout read in between does not restyle the document for it twice.
-    deferPresentationPaint(document, () => this.#processSelection(inDragSelection, options))
+    deferPresentationPaint(document, () => {
+      this.#processSelection(inDragSelection, options)
+      if(!this.editor.options.reader) this.editor.features.distribution.refreshSelection()
+    })
   }
 
   #processSelection(inDragSelection: boolean, {scrollIntoView = true, refreshGraphic = true}: {scrollIntoView?: boolean, refreshGraphic?: boolean}) {

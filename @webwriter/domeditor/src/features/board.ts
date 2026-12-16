@@ -167,6 +167,12 @@ export class BoardFeature extends EditorFeature {
     while(node && node !== document.body) { if(this.partRole(node) === "column") return node as HTMLElement; node = node.parentNode }
     return null
   }
+  get activeFrame() {
+    if(!this.active) return null
+    const selection = this.editor.features.selection
+    const node = selection.captureSelectedElement ?? selection.selectedSectionElement ?? $.selectedElement ?? document.getSelection()?.anchorNode ?? null
+    return this.containingCard(node) ?? this.containingColumn(node)
+  }
   editingScope(node: Node | null): HTMLElement | null {
     const host = this.structuralHostAt(node)
     if(host) {
@@ -845,7 +851,7 @@ export class BoardFeature extends EditorFeature {
       if(structuralHost) this.refreshStructuralPartActions(overlay, structuralHost, target, explicit === target)
       overlay.querySelectorAll<HTMLButtonElement>("button").forEach(button => {
         if(button.hasAttribute("data-structural-action")) return
-        if(button.classList.contains("copyright")) return
+        if(button.matches('[part~="transform-overlay-permissions"]')) return
         const grouping = button.getAttribute("part")?.split(" ").includes("transform-overlay-group")
         const action = grouping ? "Create group for" : button.dataset.transformMode === "move" ? "Move" : button.dataset.transformMode === "scale" ? "Resize" : "Delete"
         const permission = button.dataset.transformMode === "move" ? "move" : button.dataset.transformMode === "scale" ? "style" : "delete"
@@ -873,7 +879,7 @@ export class BoardFeature extends EditorFeature {
     }
     if(changed) {
       this.anchorsDirty = true
-      if(!this.editor.options.reader) this.editor.features.attribution.refresh()
+      if(!this.editor.options.reader) this.editor.features.distribution.refreshSelection()
     }
   }
 
@@ -1051,7 +1057,7 @@ export class BoardFeature extends EditorFeature {
     this.anchors.destroy(); this.measuredTransforms = false
     for(const overlay of this.transformOverlays.values()) overlay.remove()
     this.transformOverlays.clear()
-    if(!this.editor.options.reader) this.editor.features.attribution.refresh()
+    if(!this.editor.options.reader) this.editor.features.distribution.refreshSelection()
 
   }
 }

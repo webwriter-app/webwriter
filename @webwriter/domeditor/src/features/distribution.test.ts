@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
-import {afterEach, beforeEach, describe, expect, it} from "vitest"
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
+import type {DistributionControls} from "../components/distribution-controls"
 import {DOMEditor} from "../domeditor"
+import {observeDistributionRegions} from "../distribution-presentation"
 import {decodeDistributionConfig, distributionTarget, encodeDistributionConfig, validateDistributionConfig} from "../distribution.js"
 import type {DistributionConfig} from "../distribution.js"
 import {$, pathFromNode} from "../utility"
@@ -20,6 +22,11 @@ const setConfig = (element: Element, config: DistributionConfig | null) => {
 const makeConfig = (permissions: DistributionConfig["permissions"] = ["edit"]): DistributionConfig => ({
   version: 1, scope: "individual", permissions, add: [], items: [],
 })
+const permissionMarkers = () => editor.appendix.querySelectorAll('[part~="distribution-permission-marker"]')
+const brackets = () => editor.appendix.querySelectorAll('[part~="distribution-permission-bracket"]')
+const toolbar = () => editor.appendix.querySelector<DistributionControls>('[part~="distribution-permission-buttons"]')
+const hover = (element: Element, type = "pointerover") =>
+  element.dispatchEvent(new PointerEvent(type, {bubbles: true, composed: true, pointerType: "mouse"}))
 const privateMarkers = () => editor.appendix.querySelectorAll('[part~="distribution-private-marker"]')
 
 beforeEach(() => {
@@ -347,6 +354,340 @@ describe("DistributionFeature", () => {
     expect(editor.toHTML(false, false)).not.toContain("distribution-private-marker")
   })
 
+  it("marks only local permission differences, including overrides of document defaults", async () => {
+    document.body.innerHTML = "<p>Public</p><p>Grouped</p><p>Move</p><p>Private</p>"
+    const [normal, grouped, movable, hidden] = document.querySelectorAll("p")
+    setConfig(normal, makeConfig([]))
+    setConfig(grouped, {...makeConfig([]), scope: "group", groupSize: 2})
+    setConfig(movable, makeConfig(["move"]))
+    setConfig(hidden, {...makeConfig([]), view: false})
+    await settle()
+    expect(permissionMarkers()).toHaveLength(2)
+    expect(hasAnchorTarget(grouped)).toBe(false)
+    expect(hasAnchorTarget(movable)).toBe(true)
+    hover(normal)
+    expect(toolbar()).toBeNull()
+    hover(grouped)
+    expect(toolbar()).toBeNull()
+    expect(permissionMarkers()).toHaveLength(2)
+    setConfig(document.documentElement, makeConfig(["move"]))
+    await settle()
+    expect(permissionMarkers()).toHaveLength(3)
+    expect(hasAnchorTarget(normal)).toBe(true)
+    expect(hasAnchorTarget(movable)).toBe(false)
+    expect(privateMarkers()).toHaveLength(1)
+  })
+
+  it("opens on bracket hover or selection of a changed policy, never on a content hover", async () => {
+    document.body.innerHTML = "<p>A <strong>word</strong></p><p>Other</p>"
+    const [first, second] = document.querySelectorAll("p")
+    setConfig(first, makeConfig(["move"]))
+    await settle()
+    const before = document.body.innerHTML
+    hover(second)
+    expect(toolbar()).toBeNull()
+    hover(first.querySelector("strong")!)
+    expect(toolbar()).toBeNull()
+    hover(brackets()[0])
+    const buttons = toolbar()!
+    await buttons.updateComplete
+    expect(buttons.shadowRoot!.querySelectorAll(".permission")).toHaveLength(5)
+    expect(buttons.hasAttribute("data-selected")).toBe(false)
+    expect(document.body.innerHTML).toBe(before)
+    hover(brackets()[0], "pointerout")
+    await new Promise(resolve => setTimeout(resolve, 270))
+    expect(toolbar()).toBeNull()
+    editor.features.selection.selectElement(first)
+    expect(toolbar()).toBe(buttons)
+    expect(buttons.hasAttribute("data-selected")).toBe(true)
+    expect(permissionMarkers()[0].getAttribute("part")).toContain("distribution-permission-selected")
+    editor.features.selection.selectElement(second)
+    expect(toolbar()).toBeNull()
+    expect(permissionMarkers()[0].getAttribute("part")).not.toContain("distribution-permission-selected")
+    hover(brackets()[0])
+    expect(toolbar()?.hasAttribute("data-selected")).toBe(false)
+    first.remove()
+    await settle()
+    expect(toolbar()).toBeNull()
+  })
+
+  it("measures the permission frame and its hit target together without CSS anchors", async () => {
+    vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {supports: () => false}))
+    try {
+      document.body.innerHTML = "<blockquote><p>Answer</p></blockquote>"
+      const target = document.querySelector("p")!
+      let rect = new DOMRect(80, 40, 120, 25)
+      target.getBoundingClientRect = () => rect
+      setConfig(target, makeConfig(["move"]))
+      await Promise.resolve()
+      await settle()
+      const marker = permissionMarkers()[0] as HTMLElement, hit = brackets()[0] as HTMLElement
+      const checkFrame = () => {
+        expect(marker.style.top).toBe(`${rect.top}px`)
+        expect(marker.style.height).toBe(`${rect.height}px`)
+        expect(marker.style.getPropertyValue("--ww-permission-top")).toBe(marker.style.top)
+        for(const name of ["top", "height", "left", "right"] as const) expect(hit.style[name]).toBe(marker.style[name])
+      }
+      checkFrame()
+      rect = new DOMRect(70, 5, 120, 18)
+      target.parentElement!.dispatchEvent(new Event("scroll"))
+      await settle()
+      checkFrame()
+      target.remove()
+      await settle()
+      expect(marker.isConnected || hit.isConnected).toBe(false)
+    }
+    finally { vi.unstubAllGlobals() }
+  })
+
+  it("keeps a bracket hover across the gap and padding without opening on nearby content", async () => {
+    document.body.innerHTML = "<p>Answer</p>"
+    const target = document.querySelector("p")!
+    setConfig(target, makeConfig(["move"]))
+    await settle()
+    const move = (clientX: number, clientY: number) => document.body.dispatchEvent(
+      new PointerEvent("pointermove", {bubbles: true, clientX, clientY, pointerType: "mouse"}))
+    const pause = () => new Promise(resolve => setTimeout(resolve, 270))
+    move(92, 130)
+    expect(toolbar()).toBeNull()
+    const bracket = brackets()[0]
+    hover(bracket)
+    const buttons = toolbar()!
+    permissionMarkers()[0].getBoundingClientRect = () => new DOMRect(100, 100, 300, 30)
+    buttons.getBoundingClientRect = () => new DOMRect(41, 100, 49, 72)
+    hover(bracket, "pointerout")
+    move(98, 115)
+    await pause()
+    expect(toolbar()).toBe(buttons)
+    hover(buttons)
+    hover(buttons, "pointerout")
+    move(37, 150)
+    await pause()
+    expect(toolbar()).toBe(buttons)
+    move(28, 150)
+    await pause()
+    expect(toolbar()).toBeNull()
+  })
+
+  it("pins the controls to a selection and releases them on toggle, Escape or selection change", async () => {
+    document.body.innerHTML = "<p>First</p><p>Second</p>"
+    const [first, second] = document.querySelectorAll("p")
+    editor.features.selection.selectElement(first)
+    const toggle = editor.appendix.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')!
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    hover(first)
+    expect(toolbar()).toBeNull()
+    toggle.click()
+    const buttons = toolbar()!
+    await buttons.updateComplete
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(buttons.hasAttribute("data-selected")).toBe(true)
+    expect(permissionMarkers()).toHaveLength(0)
+    expect(feature().getState(first)?.local).toBeNull()
+    expect(buttons.shadowRoot!.querySelectorAll(".permission")).toHaveLength(5)
+    hover(second)
+    buttons.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!.click()
+    await settle()
+    expect($.selectedElement).toBe(first)
+    expect(feature().getState(first)?.local?.permissions).toEqual(["edit", "style"])
+    expect(permissionMarkers()).toHaveLength(1)
+    expect(feature().getState(second)?.local).toBeNull()
+    toggle.click()
+    expect(toolbar()).toBeNull()
+    await settle()
+    expect(feature().getState(first)?.local).toBeNull()
+    expect(permissionMarkers()).toHaveLength(0)
+    expect($.selectedElement).toBe(first)
+    toggle.click()
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+    expect(toolbar()).toBeNull()
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    toggle.click()
+    editor.features.selection.selectElement(second)
+    expect(toolbar()).toBeNull()
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("dismisses the read-only controls inside a private container without changing either policy", async () => {
+    document.body.innerHTML = "<blockquote><p>Answer</p></blockquote>"
+    const child = document.querySelector("p")!
+    setConfig(child, makeConfig(["move"]))
+    setConfig(child.parentElement!, {...makeConfig([]), view: false})
+    await settle()
+    editor.features.selection.selectElement(child)
+    const before = document.body.innerHTML
+    const toggle = editor.appendix.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')!
+    toggle.click()
+    expect(toolbar()?.state?.hiddenByAncestor).toBe(true)
+    expect(toggle.title).toBe("Close permissions")
+    toggle.click()
+    expect(toolbar()).toBeNull()
+    expect(document.body.innerHTML).toBe(before)
+  })
+
+  it("clears overrides on explicit close, preserving grouping and restoring inherited permissions in one undo step", async () => {
+    document.body.innerHTML = "<p>First</p><p>Second</p>"
+    const [first, second] = document.querySelectorAll("p")
+    setConfig(document.documentElement, makeConfig(["move"]))
+    const local = {...makeConfig(["insert"]), scope: "group" as const, groupSize: 3, view: false, add: ["element:*"]}
+    setConfig(first, local)
+    await settle()
+    editor.features.selection.selectElement(first)
+    const toggle = editor.appendix.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')!
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(toggle.title).toContain("Remove")
+    editor.features.selection.selectElement(second)
+    expect(feature().getState(first)?.local).toEqual(local)
+    editor.features.selection.selectElement(first)
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+    expect(feature().getState(first)?.local).toEqual(local)
+    toggle.click()
+    editor.doc.syncFromDOM()
+    toggle.click()
+    await settle()
+    expect(toolbar()).toBeNull()
+    expect(permissionMarkers()).toHaveLength(0)
+    expect(feature().getState(first)?.local).toEqual({...makeConfig(["move"]), scope: "group", groupSize: 3})
+    editor.doc.undo()
+    await settle()
+    expect(feature().getState(document.querySelector("p"))?.local).toEqual(local)
+  })
+
+  it("toggles the hovered region without moving the caret or overwriting grouping and additions", async () => {
+    document.body.innerHTML = "<blockquote><p>Answer</p></blockquote><p>Public</p><audio></audio>"
+    const [answer, visible] = document.querySelectorAll("p")
+    const quote = answer.parentElement!
+    const media = document.querySelector("audio")!
+    setConfig(quote, {...makeConfig(["move"]), scope: "group", groupSize: 3, add: ["element:*"]})
+    setConfig(media, {...makeConfig([]), view: false})
+    await settle()
+    const selection = document.getSelection()!
+    selection.collapse(visible.firstChild!, 2)
+    const before = document.body.innerHTML
+    expect(toolbar()).toBeNull()
+    hover(answer)
+    expect(toolbar()).toBeNull()
+    hover(brackets()[0])
+    const buttons = toolbar()!
+    await buttons.updateComplete
+    hover(brackets()[0], "pointerout")
+    hover(buttons)
+    await new Promise(resolve => setTimeout(resolve, 270))
+    expect(toolbar()).toBe(buttons)
+    const button = (name: string) => buttons.shadowRoot!.querySelector<HTMLButtonElement>(`[data-permission="${name}"]`)!
+    expect(buttons.shadowRoot!.querySelector('[role="toolbar"]')?.getAttribute("aria-orientation")).toBe("vertical")
+    expect(buttons.shadowRoot!.querySelectorAll(".hexagon")).toHaveLength(6)
+    expect(button("view").getAttribute("aria-label")).toBe("View")
+    expect(button("move").getAttribute("aria-pressed")).toBe("true")
+    expect(document.body.innerHTML).toBe(before)
+    for(const key of ["edit", "move", "delete", "add"]) {
+      button(key).click()
+      await buttons.updateComplete
+    }
+    expect(feature().getState(quote)?.local).toEqual({...makeConfig(["edit", "style", "delete", "duplicate", "insert"]),
+      scope: "group", groupSize: 3, add: ["element:*"]})
+    expect(feature().getState(answer)?.local).toBeNull()
+    expect(selection.anchorNode).toBe(visible.firstChild)
+    expect(selection.anchorOffset).toBe(2)
+    expect(editor.toHTML(false, false)).not.toContain("distribution-permission")
+    hover(brackets()[1])
+    await buttons.updateComplete
+    expect(button("view").getAttribute("aria-label")).toBe("View")
+    expect(button("view").querySelector(".icon-tabler-eye")).not.toBeNull()
+    expect(button("view").getAttribute("aria-pressed")).toBe("false")
+    button("edit").click()
+    expect(feature().getState(media)?.local?.permissions).toEqual([])
+    button("view").click()
+    await settle()
+    expect(feature().getState(media)?.local).toEqual(makeConfig([]))
+    expect(toolbar()).toBeNull()
+    expect(permissionMarkers()).toHaveLength(1)
+  })
+
+  it("keeps grouping on the hovered element across brackets, Escape and custom size entry", async () => {
+    document.body.innerHTML = "<p>First</p><p>Second</p>"
+    const [first, second] = document.querySelectorAll("p")
+    const policy = {...makeConfig(["insert"]), add: ["element:*"]}
+    setConfig(first, policy)
+    setConfig(second, makeConfig(["move"]))
+    await settle()
+    const selection = document.getSelection()!
+    selection.collapse(second.firstChild!, 2)
+    hover(brackets()[0])
+    const buttons = toolbar()!
+    await buttons.updateComplete
+    const root = buttons.shadowRoot!
+    const open = () => root.querySelector("#grouping")!.dispatchEvent(Object.assign(new Event("beforetoggle"), {newState: "open"}))
+    open()
+    hover(brackets()[0], "pointerout")
+    await new Promise(resolve => setTimeout(resolve, 270))
+    hover(brackets()[1])
+    expect(toolbar()).toBe(buttons)
+    expect(buttons.groupingOpen).toBe(true)
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+    expect(buttons.groupingOpen).toBe(false)
+    expect(toolbar()).toBe(buttons)
+    const trigger = root.querySelector<HTMLButtonElement>(".grouping")!
+    trigger.focus()
+    open()
+    trigger.dispatchEvent(new KeyboardEvent("keydown", {key: "End", bubbles: true}))
+    const custom = root.querySelector<HTMLButtonElement>(".grouping-options > button:last-of-type")!
+    expect(root.activeElement).toBe(custom)
+    custom.click()
+    await buttons.updateComplete
+    const input = root.querySelector<HTMLInputElement>("#size")!
+    expect(root.activeElement).toBe(input)
+    input.value = "11"
+    root.querySelector<HTMLButtonElement>(".apply")!.click()
+    // Let the hover dismissal delay elapse after focus returns to the trigger.
+    await new Promise(resolve => setTimeout(resolve, 270))
+    expect(buttons.groupingOpen).toBe(false)
+    expect(feature().getState(first)?.local).toEqual({...policy, scope: "group", groupSize: 11})
+    expect(feature().getState(second)?.local).toEqual(makeConfig(["move"]))
+    expect(root.activeElement).toBe(trigger)
+    expect(selection.anchorNode).toBe(second.firstChild)
+    expect(selection.anchorOffset).toBe(2)
+  })
+
+  it("rejects a stale toolbar click after a remote edit or target replacement", async () => {
+    document.body.innerHTML = "<p>Note</p>"
+    const p = document.querySelector("p")!
+    setConfig(p, makeConfig(["move"]))
+    await settle()
+    hover(brackets()[0])
+    const buttons = toolbar()!
+    await buttons.updateComplete
+    const edit = buttons.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!
+    setConfig(p, makeConfig(["delete"]))
+    edit.click()
+    expect(feature().getState(p)?.local).toEqual(makeConfig(["delete"]))
+    const replacement = document.createElement("p")
+    replacement.append(...p.childNodes)
+    p.replaceWith(replacement)
+    edit.click()
+    await settle()
+    expect(feature().getState(replacement)?.local).toEqual(makeConfig(["delete"]))
+    expect(toolbar()).toBeNull()
+  })
+
+  it("keeps author preview read-only and shows only the private indicator", async () => {
+    document.body.innerHTML = "<p>Hidden</p><p>Editable</p>"
+    const [hidden, editable] = document.querySelectorAll("p")
+    setConfig(hidden, {...makeConfig([]), view: false})
+    setConfig(editable, makeConfig(["edit"]))
+    feature().disable()
+    const {destroy} = observeDistributionRegions(document)
+    try {
+      expect(permissionMarkers()).toHaveLength(1)
+      hover(hidden)
+      expect(toolbar()).toBeNull()
+      expect(privateMarkers()[0].querySelector(".icon-tabler-eye-off")).toBeTruthy()
+      hover(hidden, "pointerout")
+      expect(privateMarkers()[0].querySelector(".icon-tabler-eye-off")).toBeNull()
+    }
+    finally { destroy() }
+  })
+
   it("keeps a region's marker when its policy is replaced by an equal one", async () => {
     document.body.innerHTML = "<blockquote><p>Private</p></blockquote><p>Public</p>"
     const region = document.querySelector("blockquote")!
@@ -379,7 +720,7 @@ describe("DistributionFeature", () => {
     expect(document.body.innerHTML.replace(/<!--\?ww-distribute [^>]+\?-->|<\?ww-distribute [^>]+>/g, "")).toBe(markup)
 
     const policy = outer.lastChild as ProcessingInstruction
-    policy.data = encodeDistributionConfig(makeConfig())
+    policy.data = encodeDistributionConfig(makeConfig([]))
     await settle()
     expect(privateMarkers()).toHaveLength(1)
     expect(hasAnchorTarget(outer)).toBe(false)

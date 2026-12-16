@@ -154,6 +154,15 @@ describe("fixed editor coordinates", () => {
     finally { style.mockRestore(); width.mockRestore() }
   })
 
+  it.each([15, 30])("does not subtract gutters already excluded from a client width reduced by %i", reduction => {
+    const root = document.documentElement
+    const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({scrollbarGutter: "stable both-edges"} as CSSStyleDeclaration)
+    const client = vi.spyOn(root, "clientWidth", "get").mockReturnValue(window.innerWidth - reduction)
+    const offset = vi.spyOn(root, "offsetWidth", "get").mockReturnValue(window.innerWidth - 30)
+    try { expect(fixedClientX(120)).toBe(reduction === 30 ? 120 : 105) }
+    finally { style.mockRestore(); client.mockRestore(); offset.mockRestore() }
+  })
+
   it("keeps overlay-scrollbar coordinates unchanged", () => {
     const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({scrollbarGutter: "stable both-edges"} as CSSStyleDeclaration)
     const width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(window.innerWidth)

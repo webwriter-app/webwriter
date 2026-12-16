@@ -15,7 +15,8 @@ import type {AttributionLicensePicker} from "../components/attribution-license-p
 let editor: DOMEditor | undefined
 let reader: AttributionController | null
 const ui = () => document.body.shadowRoot!.querySelector<HTMLElement>(".◆attribution-ui")!
-const button = () => document.body.shadowRoot!.querySelector<HTMLButtonElement>(".copyright")!
+const openAttribution = () => editor!.features.attribution.actions.openAttribution({type: "openAttribution"})
+const permissionToggle = () => editor!.appendix.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')!
 const popup = () => ui().querySelector<HTMLElement>(".popup")!
 const input = (key: string) => ui().querySelector<HTMLInputElement>(`input[name="${key}"]`)!
 const licensePicker = () => ui().querySelector<AttributionLicensePicker>("attribution-license-picker")!
@@ -72,13 +73,13 @@ describe("element attribution editing", () => {
     const element = document.body.firstElementChild!
     bounds(element); select(element)
     expect(editor.features.attribution.actions.openAttribution({type: "openAttribution"})).toBe(false)
-    expect(button().hidden || button().closest<HTMLElement>(".bridge")!.hidden).toBe(true)
+    expect(popup().hidden).toBe(true)
     expect(element.hasAttribute(attributionAttributes.type)).toBe(false)
   })
   it("defaults to attribution and saves the selected type through undo, redo and reopening", async () => {
     const element = start()
     const child = element.firstChild
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     expect(creditType("attribution").getAttribute("aria-pressed")).toBe("true")
     expect(creditType("copyright").getAttribute("aria-pressed")).toBe("false")
     input("name").value = "Ada"
@@ -251,7 +252,7 @@ describe("element attribution editing", () => {
 
   it("offers rich Creative Commons and common software licenses", async () => {
     const element = start()
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     const picker = licensePicker()
     await picker.updateComplete
     expect(picker.shadowRoot!.querySelector("input")!.readOnly).toBe(false)
@@ -292,7 +293,7 @@ describe("element attribution editing", () => {
 
   it("saves a license found by its SPDX name and discards an unmatched search", async () => {
     const element = start()
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     const picker = licensePicker()
     await picker.updateComplete
     const field = picker.shadowRoot!.querySelector<HTMLInputElement>("input")!
@@ -344,70 +345,63 @@ describe("element attribution editing", () => {
     expect(element.getAttribute(attributionAttributes.license)).toBe("MIT")
   })
 
-  it.each([false, true])("aligns the copyright affordance at the document element's top-left corner (capture: %s)", captured => {
+  it.each([false, true])("aligns the permissions control at the document element's top-left corner (capture: %s)", captured => {
     const element = start()
     bounds(element)
     const original = element.innerHTML
     hover(element)
-    const bridge = ui().querySelector<HTMLElement>(".bridge")!
-    expect(bridge.hidden).toBe(true)
+    expect(permissionToggle()).toBeNull()
     const text = element.querySelector("em")!.firstChild!
     document.getSelection()!.setPosition(text, 1)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(bridge.hidden).toBe(true)
+    expect(permissionToggle()).toBeNull()
     document.getSelection()!.setBaseAndExtent(text, 0, text, 3)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(bridge.hidden).toBe(true)
+    expect(permissionToggle()).toBeNull()
     if(captured) editor!.features.selection.captureElement(element)
     else select(element)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(bridge.hidden).toBe(true)
-    expect(button().parentElement).toBe(editor!.features.transformation.overlay)
-    expect(bridge.style.left).toBe("")
-    expect(bridge.style.top).toBe("")
-    expect(bridge.style.width).toBe("")
-    expect(bridge.style.height).toBe("")
+    expect(permissionToggle().parentElement).toBe(editor!.features.transformation.overlay)
     expect(editor!.features.transformation.target).toBe(element)
-    expect(button().getAttribute("part")).toBe("transform-overlay-button transform-overlay-attribution")
-    expect(button().querySelector("svg")!.hasAttribute("hidden")).toBe(true)
-    expect(button().classList.contains("empty-attribution")).toBe(true)
+    expect(permissionToggle().getAttribute("aria-label")).toBe("Permissions")
+    expect(editor!.appendix.querySelector(".copyright")).toBeNull()
     expect(document.body.querySelector("button, input, .◆attribution-ui")).toBeNull()
     expect(element.innerHTML).toBe(original)
     expect(document.body.shadowRoot!.querySelector('slot:not([name])')).toBeTruthy()
 
     $.selectElement(element)
     document.dispatchEvent(new Event("selectionchange"))
-    button().click()
+    openAttribution()
     expect(popup().hidden).toBe(false)
     expect(input("name").value).toBe("")
   })
 
-  it.each(["pointerup", "pointercancel"] as const)("hides the copyright affordance while a drag range includes one whole element until %s", eventType => {
+  it.each(["pointerup", "pointercancel"] as const)("hides the permissions control while a drag range includes one whole element until %s", eventType => {
     const element = start()
     bounds(element)
     const original = element.innerHTML
     select(element)
-    expect(button().hidden).toBe(false)
+    expect(permissionToggle().hidden).toBe(false)
 
     editor!.features.selection.isInDragSelection = true
     editor!.features.selection.processSelection()
     document.dispatchEvent(new Event("selectionchange"))
-    expect(button().hidden).toBe(true)
-    editor!.features.attribution.refresh()
-    expect(button().hidden).toBe(true)
+    expect(permissionToggle()).toBeNull()
+    editor!.features.distribution.refreshSelection()
+    expect(permissionToggle()).toBeNull()
     expect(editor!.features.transformation.target).toBeNull()
 
     document.dispatchEvent(new PointerEvent(eventType, {bubbles: true}))
     expect(editor!.features.selection.isInDragSelection).toBe(false)
     editor!.features.selection.processSelection()
-    editor!.features.attribution.refresh()
-    expect(button().hidden).toBe(false)
-    expect(button().parentElement).toBe(editor!.features.transformation.overlay)
+    editor!.features.distribution.refreshSelection()
+    expect(permissionToggle().hidden).toBe(false)
+    expect(permissionToggle().parentElement).toBe(editor!.features.transformation.overlay)
     expect(element.innerHTML).toBe(original)
     expect(editor!.toHTML(true)).not.toContain("◆attribution-ui")
   })
 
-  it("keeps the copyright affordance inside the document frame with a Firefox gutter", () => {
+  it("keeps the permissions control inside the document frame with a Firefox gutter", () => {
     const element = start()
     bounds(element)
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Firefox")
@@ -415,13 +409,13 @@ describe("element attribution editing", () => {
     document.documentElement.style.scrollbarGutter = "stable both-edges"
     try {
       select(element)
-      expect(button().parentElement).toBe(editor!.features.transformation.overlay)
-      expect(ui().querySelector<HTMLElement>(".bridge")!.hidden).toBe(true)
+      expect(permissionToggle().parentElement).toBe(editor!.features.transformation.overlay)
+      expect(ui().querySelector(".copyright")).toBeNull()
     }
     finally { document.documentElement.style.removeProperty("scrollbar-gutter") }
   })
 
-  describe.each(["canvas", "slides"] as const)("%s copyright affordance", mode => {
+  describe.each(["canvas", "slides"] as const)("%s permissions control", mode => {
     it.each([false, true])("uses the live transform overlay and returns to document positioning (capture: %s)", async captured => {
       const element = start()
       expect(editor!.setDocumentLayout(mode, "document")).toBe(true)
@@ -431,13 +425,14 @@ describe("element attribution editing", () => {
       editor!.features.selection.processSelection()
       document.dispatchEvent(new Event("selectionchange"))
       await settle()
-      const control = editor!.appendix.querySelector<HTMLButtonElement>(".copyright")!
+      const control = permissionToggle()
       expect(control.parentElement).toBe(editor!.features.transformation.overlay)
-      expect(control.getAttribute("part")).toContain("transform-overlay-attribution-freeform")
+      expect(control.getAttribute("part")).toContain("transform-overlay-permissions-freeform")
       expect(control.hidden).toBe(false)
       control.click()
-      expect(popup().hidden).toBe(false)
-      ui().querySelector<HTMLButtonElement>(".close")!.click()
+      expect(control.getAttribute("aria-expanded")).toBe("true")
+      expect(popup().hidden).toBe(true)
+      control.click()
 
       expect(editor!.setDocumentLayout("document", mode)).toBe(true)
       $.selectElement(element)
@@ -445,9 +440,9 @@ describe("element attribution editing", () => {
       document.dispatchEvent(new Event("selectionchange"))
       await settle()
       expect(control.parentElement).toBe(editor!.features.transformation.overlay)
-      expect(control.getAttribute("part")).not.toContain("transform-overlay-attribution-freeform")
+      expect(control.getAttribute("part")).not.toContain("transform-overlay-permissions-freeform")
       expect(editor!.toHTML(true)).not.toMatch(/◆|transform-overlay|copyright/)
-      editor!.features.attribution.disable()
+      editor!.features.distribution.disable()
       expect(control.isConnected).toBe(false)
     })
 
@@ -461,7 +456,7 @@ describe("element attribution editing", () => {
       await settle()
       editor!.doc.syncFromDOM()
       editor!.doc.stopCapturing()
-      editor!.appendix.querySelector<HTMLButtonElement>(".copyright")!.click()
+      openAttribution()
       input("name").value = "Ada"
       submit()
       editor!.doc.syncFromDOM()
@@ -475,7 +470,7 @@ describe("element attribution editing", () => {
     })
   })
 
-  it("places the copyright affordance on the selected board column frame", async () => {
+  it("places the permissions control on the selected board column frame", async () => {
     start()
     expect(editor!.setDocumentLayout("board", "document")).toBe(true)
     const column = editor!.features.board.columns()[0]
@@ -484,23 +479,23 @@ describe("element attribution editing", () => {
     editor!.features.board.refresh()
     await settle()
     const overlay = editor!.features.board.transformOverlay(column)!
-    const control = editor!.appendix.querySelector<HTMLButtonElement>(".copyright")!
+    const control = permissionToggle()
     expect(control.parentElement).toBe(overlay)
-    expect(control.getAttribute("part")).toContain("transform-overlay-attribution-board")
     expect(control.getAttribute("part")).toContain("transform-overlay-board-control")
     expect(control.hidden).toBe(false)
     editor!.features.board.refresh()
-    expect(control.getAttribute("aria-label")).toBe("Copyright and attribution")
+    expect(control.getAttribute("aria-label")).toBe("Permissions")
     control.click()
-    expect(popup().hidden).toBe(false)
-    ui().querySelector<HTMLButtonElement>(".close")!.click()
+    expect(control.getAttribute("aria-expanded")).toBe("true")
+    expect(popup().hidden).toBe(true)
+    control.click()
     expect(editor!.setDocumentLayout("document", "board")).toBe(true)
     await settle()
     expect(control.parentElement).toBe(editor!.features.transformation.overlay)
     expect(editor!.toHTML(true)).not.toMatch(/◆|transform-overlay|copyright/)
   })
 
-  it.each(["card", "column"] as const)("places the copyright affordance on the grey %s frame and selects its element", async role => {
+  it.each(["card", "column"] as const)("places the permissions control on the grey %s frame and selects its element", async role => {
     start()
     expect(editor!.setDocumentLayout("board", "document")).toBe(true)
     const board = editor!.features.board, column = board.columns()[0]
@@ -508,20 +503,20 @@ describe("element attribution editing", () => {
     bounds(target)
     const content = target.querySelector(role === "card" ? "p" : "h2")!
     $.move(content); editor!.features.selection.processSelection(); board.refresh()
-    editor!.features.attribution.refresh()
+    editor!.features.distribution.refreshSelection()
     await settle()
     const overlay = board.transformOverlay(target)!
-    const control = editor!.appendix.querySelector<HTMLButtonElement>(".copyright")!
+    const control = permissionToggle()
     expect($.selectedElement).not.toBe(target)
     expect(control.parentElement).toBe(overlay)
-    expect(control.getAttribute("part")).toContain("transform-overlay-attribution-board")
     expect(control.getAttribute("part")).toContain("transform-overlay-board-control")
     control.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, composed: true, cancelable: true, button: 0}))
     expect($.selectedElement).toBe(target)
     expect(control.hidden).toBe(false)
     control.click()
-    expect(popup().hidden).toBe(false)
-    ui().querySelector<HTMLButtonElement>(".close")!.click()
+    expect(control.getAttribute("aria-expanded")).toBe("true")
+    expect(popup().hidden).toBe(true)
+    control.click()
     expect(editor!.setDocumentLayout("document", "board")).toBe(true)
     expect(editor!.toHTML(true)).not.toMatch(/◆|transform-overlay|copyright/)
   })
@@ -539,13 +534,8 @@ describe("element attribution editing", () => {
     document.dispatchEvent(new Event("selectionchange"))
     board.refresh()
     await settle()
-    const overlay = board.transformOverlay(target)!
-    const control = editor!.appendix.querySelector<HTMLButtonElement>(".copyright")!
-    expect(control.parentElement).toBe(overlay)
-    expect(control.getAttribute("part")).toContain("transform-overlay-attribution-board")
-    expect(control.hidden).toBe(false)
     editor!.doc.syncFromDOM(); editor!.doc.stopCapturing()
-    control.click()
+    expect(openAttribution()).toBe(true)
     input("name").value = "Frame author"
     submit()
     editor!.doc.syncFromDOM()
@@ -621,37 +611,30 @@ describe("element attribution editing", () => {
     bounds(element)
     element.setAttribute(attributionAttributes.name, "Ada")
     select(element)
-    const bridge = ui().querySelector<HTMLElement>(".bridge")!
-    expect(bridge.hidden).toBe(true)
     expect(notes()[0].textContent).toBe("Ada")
-    expect(button().classList.contains("empty-attribution")).toBe(false)
     hover(document.querySelectorAll("p")[1])
     notes()[0].click()
     expect(input("name").value).toBe("Ada")
     ui().querySelector<HTMLButtonElement>(".close")!.click()
     element.removeAttribute(attributionAttributes.name)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(bridge.style.left).toBe("")
-    expect(button().classList.contains("empty-attribution")).toBe(true)
+    expect(notes()).toHaveLength(0)
     document.getSelection()!.removeAllRanges()
     document.dispatchEvent(new Event("selectionchange"))
     hover(element)
-    expect(bridge.hidden).toBe(true)
+    expect(popup().hidden).toBe(true)
   })
 
   it("reserves the layout gutter for equal horizontal spacing around saved attribution", () => {
     const element = start()
     bounds(element)
     element.setAttribute(attributionAttributes.name, "Ada")
-    const bridge = ui().querySelector<HTMLElement>(".bridge")!
-    vi.spyOn(bridge, "getBoundingClientRect").mockReturnValue({width: 24} as DOMRect)
     select(element)
-    expect(bridge.style.left).toBe("")
-    expect(bridge.style.top).toBe("")
+    expect(notes()).toHaveLength(1)
     vi.stubGlobal("innerWidth", 320)
     try {
       document.dispatchEvent(new Event("selectionchange"))
-      expect(bridge.style.left).toBe("")
+      expect(notes()[0].textContent).toBe("Ada")
     }
     finally { vi.unstubAllGlobals() }
   })
@@ -670,7 +653,7 @@ describe("element attribution editing", () => {
     expect(notes()[0].textContent).toBe(`2026 ${name} CC-BY-4.0${contact}`)
     expect(notes()[0].children).toHaveLength(2)
     expect(notes()[0].getAttribute("role")).toBe("button")
-    expect(ui().querySelector<HTMLElement>(".bridge")!.hidden).toBe(true)
+    expect(ui().querySelector(".copyright")).toBeNull()
     notes()[0].click()
     expect(popup().hidden).toBe(false)
     expect(input("name").value).toBe(name)
@@ -684,7 +667,7 @@ describe("element attribution editing", () => {
   it("saves separate metadata attributes without rebuilding irregular content, with one undo item", async () => {
     const element = start()
     const child = element.firstChild
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     input("name").value = 'Ada <Lovelace> & Co'
     input("year").value = "2026"
     input("license").value = "CC-BY-4.0"
@@ -711,28 +694,27 @@ describe("element attribution editing", () => {
   it("cancels without changing content and removes fields when cleared", () => {
     const element = start()
     element.setAttribute(attributionAttributes.name, "Ada")
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     input("name").value = "Cancelled"
     input("name").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
     expect(popup().hidden).toBe(true)
     expect(element.getAttribute(attributionAttributes.name)).toBe("Ada")
-    button().click()
+    openAttribution()
     input("name").value = ""
     input("name").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))
     expect(element.hasAttribute(attributionAttributes.name)).toBe(false)
   })
 
-  it("shows a selection control without hover, adds HTTPS to a website URL, and refuses locked saves", () => {
+  it("opens from the toolbox without hover, adds HTTPS to a website URL, and refuses locked saves", () => {
     const element = start()
     bounds(element)
     $.selectElement(element)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(button().parentElement).toBe(editor!.features.transformation.overlay)
-    button().click()
+    openAttribution()
     input("contact").value = "example.com/author"
     submit()
     expect(element.getAttribute(attributionAttributes.contact)).toBe("https://example.com/author")
-    hover(element); button().click()
+    hover(element); openAttribution()
     input("name").value = "Locked"
     editor!.lockEditing("attribution-test")
     try {
@@ -744,7 +726,7 @@ describe("element attribution editing", () => {
 
   it.each(["javascript:alert(1)", "data:text/html,hi", "ftp://example.com", "https://invalid:99999", "https://example.com/a b"])("rejects unsafe or invalid contacts: %s", value => {
     const element = start()
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     input("contact").value = value
     submit()
     expect(element.hasAttribute(attributionAttributes.contact)).toBe(false)
@@ -754,7 +736,7 @@ describe("element attribution editing", () => {
 
   it("pins the opened element and rejects conflicting live edits while retaining untouched fields", () => {
     const element = start()
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     input("name").value = "Ada"
     element.setAttribute(attributionAttributes.year, "2025")
     hover(document.querySelectorAll("p")[1])
@@ -762,7 +744,7 @@ describe("element attribution editing", () => {
     expect(element.getAttribute(attributionAttributes.name)).toBe("Ada")
     expect(element.getAttribute(attributionAttributes.year)).toBe("2025")
     expect(document.querySelectorAll("p")[1].hasAttribute(attributionAttributes.name)).toBe(false)
-    hover(element); button().click()
+    hover(element); openAttribution()
     input("name").value = "Local"
     element.setAttribute(attributionAttributes.name, "Remote")
     submit()
@@ -772,7 +754,7 @@ describe("element attribution editing", () => {
 
   it("ignores replaced targets and removes UI and sheets when disabled", async () => {
     const element = start()
-    bounds(element); select(element); button().click()
+    bounds(element); select(element); openAttribution()
     input("name").value = "Stale"
     const replacement = element.cloneNode(true) as Element
     element.replaceWith(replacement)
@@ -796,7 +778,7 @@ describe("element attribution editing", () => {
     const shadow = widget.attachShadow({mode: "open"})
     shadow.innerHTML = "<button>Widget control</button>"
     document.body.append(widget)
-    bounds(widget); editor!.features.selection.captureElement(widget); document.dispatchEvent(new Event("selectionchange")); button().click()
+    bounds(widget); editor!.features.selection.captureElement(widget); document.dispatchEvent(new Event("selectionchange")); openAttribution()
     input("name").value = "Widget author"
     submit()
     expect(widget.getAttribute(attributionAttributes.name)).toBe("Widget author")
@@ -809,12 +791,12 @@ describe("element attribution editing", () => {
     editor = new DOMEditor()
     const element = document.querySelector("figure")!
     bounds(element); editor!.features.selection.selectSectionElement(element)
-    document.dispatchEvent(new Event("selectionchange")); button().click()
+    document.dispatchEvent(new Event("selectionchange")); openAttribution()
     input("name").value = "Figure author"
     submit()
     expect(element.getAttribute(attributionAttributes.name)).toBe("Figure author")
     select(element.querySelector("p")!)
-    expect(ui().querySelector<HTMLElement>(".bridge")!.hidden).toBe(true)
+    expect(ui().querySelector(".copyright")).toBeNull()
     expect(document.querySelector("attribution-template")!.hasAttribute(attributionAttributes.name)).toBe(false)
   })
 
@@ -866,8 +848,7 @@ describe("top-level attribution", () => {
     expect(figure.localName).toBe("figure")
     bounds(figure)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(button().parentElement).toBe(editor!.features.transformation.overlay)
-    button().click()
+    openAttribution()
     expect(popup().hidden).toBe(false)
     input("name").value = "Figure author"
     submit()
@@ -897,15 +878,8 @@ describe("top-level attribution", () => {
     bounds(figure)
     editor!.features.selection.captureElement(descendant)
     document.dispatchEvent(new Event("selectionchange"))
-    if(content.startsWith("<svg")) {
-      expect(editor!.features.transformation.target).toBeNull()
-      expect(button().hidden).toBe(true)
-      expect(editor!.features.attribution.actions.openAttribution({type: "openAttribution"})).toBe(true)
-    }
-    else {
-      expect(button().parentElement).toBe(editor!.features.transformation.overlay)
-      button().click()
-    }
+    if(content.startsWith("<svg")) expect(editor!.features.transformation.target).toBeNull()
+    expect(openAttribution()).toBe(true)
     input("license").value = "CC-BY-4.0"
     submit()
     expect(figure.getAttribute(attributionAttributes.license)).toBe("CC-BY-4.0")
@@ -915,9 +889,9 @@ describe("top-level attribution", () => {
     const captionText = figure.querySelector("figcaption em")!
     editor!.features.selection.selectElement(captionText)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(ui().querySelector<HTMLElement>(".bridge")!.hidden).toBe(true)
-    button().click()
+    expect(editor!.appendix.querySelector(".copyright")).toBeNull()
     expect(popup().hidden).toBe(true)
+    expectEmpty(captionText)
   })
 
   it.each([false, true])("offers attribution only on direct document children (capture: %s)", captured => {
@@ -929,12 +903,12 @@ describe("top-level attribution", () => {
     if(captured) editor!.features.selection.captureElement(nested)
     else editor!.features.selection.selectElement(nested)
     document.dispatchEvent(new Event("selectionchange"))
-    expect(ui().querySelector<HTMLElement>(".bridge")!.hidden).toBe(true)
-    button().click(); submit()
+    expect(ui().querySelector(".copyright")).toBeNull()
+    openAttribution(); submit()
     expect(popup().hidden).toBe(true)
     expectEmpty(nested)
     editor!.features.selection.selectSectionElement(top)
-    document.dispatchEvent(new Event("selectionchange")); button().click()
+    document.dispatchEvent(new Event("selectionchange")); openAttribution()
     expect(popup().hidden).toBe(false)
     input("license").value = "MIT"
     submit()
@@ -1365,7 +1339,7 @@ describe("reading attribution", () => {
     expect(notes()).toHaveLength(1)
     expect(notes()[0].textContent).toBe(`2026 ${name} CC-BY-4.0${contact}`)
     expect(notes()[0].children).toHaveLength(2)
-    expect(ui().querySelector<HTMLElement>(".bridge")!.hidden).toBe(true)
+    expect(ui().querySelector(".copyright")).toBeNull()
     expect(notes()[0].querySelector(`a[href="${contact}"]`)).toBeTruthy()
     expect(notes()[0].querySelector('a[href="https://spdx.org/licenses/CC-BY-4.0.html"]')).toBeTruthy()
     expect(cloneWithoutEditorMarkers(document.body, true).innerHTML).toBe(original)

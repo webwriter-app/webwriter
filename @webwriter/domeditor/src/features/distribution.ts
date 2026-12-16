@@ -2,12 +2,15 @@ import {insertionMenuItems} from "../insertion"
 import {graphicShapeOptions} from "../graphic"
 import {mathStructureOptions} from "../math"
 import {EditorFeature} from "."
-import {getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, writeDistributionConfig} from "../distribution-dom"
-import {supportsDistribution, validateDistributionConfig, type DistributionConfig} from "../distribution.js"
+import {effectiveDistribution, getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, writeDistributionConfig} from "../distribution-dom"
+import {emptyDistributionConfig, supportsDistribution, validateDistributionConfig, type DistributionConfig} from "../distribution.js"
 import {elementAttributeTargetId} from "../element-attributes"
-import {observePrivateDistributionRegions} from "../distribution-presentation"
+import {observeDistributionRegions} from "../distribution-presentation"
+import {DistributionControls, type WidgetPermissionChange} from "../components/distribution-controls"
 import {nodeAtPath, pathFromNode} from "../dom-readers"
 import {getDocumentRoot} from "../document-template"
+import {$, setPart} from "../utility"
+import {t} from "../site-language"
 import type {WidgetPermissionState} from "../widget-options"
 import {createRelativePositionFromJSON, relativePositionToJSON} from "yjs"
 
@@ -27,7 +30,9 @@ function resolveDistributionTarget({path, identity}: DistributionTarget) {
 
 /** Authored session policy. Reading selection state never changes the document. */
 export class DistributionFeature extends EditorFeature {
-  private stopPrivateMarkers?: () => void
+  private regions?: ReturnType<typeof observeDistributionRegions>
+  private permissionToggle?: HTMLButtonElement
+  private selected: Element | null = null
   private readonly orderObserver = new MutationObserver(records => {
     for(const record of records) if(record.target.nodeType === 1) keepDistributionInstructionLast(record.target as Element)
   })
@@ -36,15 +41,117 @@ export class DistributionFeature extends EditorFeature {
     if(this.isEnabled) return
     hydrateDistributionInstructions(document)
     super.enable()
-    this.stopPrivateMarkers = observePrivateDistributionRegions(document, layer => this.editor.addAppendix(layer))
+    this.regions = this.observePermissions()
+    this.refreshSelection()
     this.orderObserver.observe(document.body, {childList: true, subtree: true})
   }
 
   disable() {
-    this.stopPrivateMarkers?.()
-    this.stopPrivateMarkers = undefined
+    this.regions?.destroy()
+    this.regions = undefined
+    this.permissionToggle?.remove()
+    this.permissionToggle = undefined
+    this.selected = null
     this.orderObserver.disconnect()
     super.disable()
+  }
+
+  /** Share the existing selection frame, including board and freeform controls. */
+  refreshSelection() {
+    const toggle = this.permissionToggle
+    if(!toggle) return
+    const {board, selection, transformation} = this.editor.features
+    const target = this.editor.isEditingLocked || selection.isInDragSelection || $.isMultiElementSelection ? null
+      : board.activeFrame ?? transformation.target ?? selection.captureSelectedElement ?? $.selectedElement ?? null
+    const container = target && supportsDistribution(target.localName, target.namespaceURI)
+      ? board.transformOverlay(target as HTMLElement) ?? transformation.controlContainer(target) : null
+    this.selected = target
+    this.regions?.refreshSelection()
+    if(!container) {
+      toggle.remove()
+      return
+    }
+    if(toggle.parentElement !== container) container.append(toggle)
+    setPart(toggle, "transform-overlay-board-control", container.matches('[part~="transform-overlay-board"]'))
+    setPart(toggle, "transform-overlay-permissions-freeform", container.matches('[part~="transform-overlay-freeform"]'))
+  }
+
+  private observePermissions() {
+    const toggle = document.createElement("button")
+    this.permissionToggle = toggle
+    toggle.type = "button"
+    toggle.title = t("Permissions")
+    toggle.setAttribute("aria-label", toggle.title)
+    toggle.setAttribute("aria-expanded", "false")
+    toggle.setAttribute("part", "transform-overlay-button transform-overlay-permissions")
+    const buttons = new DistributionControls()
+    buttons.vertical = true
+    buttons.contentEditable = "false"
+    let target: Element | null = null
+    const update = (element: Element | null) => {
+      target = element
+      buttons.state = this.getState(element)
+      buttons.disabled = this.editor.isEditingLocked
+    }
+    // Hover need not match the selection. Resolve the current path at click
+    // time and use the same validated actions as the toolbox.
+    const currentTarget = (identity: string) => {
+      if(!target?.isConnected || this.editor.isEditingLocked || this.editor.options.reader) return
+      const state = this.getState(target)
+      if(state?.identity !== identity || !state.path || state.hiddenByAncestor || state.error) return
+      return state
+    }
+    buttons.addEventListener("distribution-config-change", event => {
+      const {target: identity, config} = (event as CustomEvent<{target: string, config: DistributionConfig}>).detail
+      const state = currentTarget(identity)
+      if(!state || !buttons.state) return
+      if(JSON.stringify(state.local ?? state.effective) !== JSON.stringify(buttons.state.local ?? buttons.state.effective)) return update(target)
+      this.actions.setDistributionConfig({type: "setDistributionConfig", path: state.path, identity, config})
+      update(target)
+    })
+    buttons.addEventListener("widget-permission-change", event => {
+      const {target: identity, name, value} = (event as CustomEvent<WidgetPermissionChange>).detail
+      const state = currentTarget(identity)
+      if(!state?.path) return
+      this.actions.setWidgetPermission({type: "setWidgetPermission", path: state.path, identity, name, value})
+      update(target)
+    })
+    const clear = (element: Element) => {
+      if(element !== target || !buttons.state || !element.parentElement) return false
+      // The toolbar is read-only while a private ancestor hides this element.
+      if(buttons.state.hiddenByAncestor) return true
+      const state = currentTarget(buttons.state.identity)
+      if(!state || JSON.stringify(state.local) !== JSON.stringify(buttons.state.local)
+        || JSON.stringify(state.widgetPermissions) !== JSON.stringify(buttons.state.widgetPermissions)) {
+        update(element)
+        return false
+      }
+      // Grouping shares the permission record. If it differs, retain just
+      // that grouping with the permissions the parent currently supplies.
+      const {local} = state
+      const flags = state.widgetPermissions?.filter(option => option.value && !option.disabled && !option.readOnly) ?? []
+      if(!local && !flags.length) return true
+      const inherited = effectiveDistribution(element.parentElement)?.config ?? emptyDistributionConfig()
+      const config = local && (local.scope !== inherited.scope || local.groupSize !== inherited.groupSize)
+        ? {...inherited, scope: local.scope, groupSize: local.groupSize} : null
+      const end = this.editor.doc.beginUndoGroup()
+      try {
+        if(local && !this.actions.setDistributionConfig({type: "setDistributionConfig", path: state.path, identity: state.identity, config})) return false
+        for(const option of flags) this.editor.features.widget.setPermission(element, option.name, false)
+        return true
+      }
+      finally { end() }
+    }
+    return observeDistributionRegions(document, {
+      append: layer => this.editor.addAppendix(layer), buttons, toggle, update, clear,
+      get closeLabel() {
+        const state = buttons.state
+        return state && !state.hiddenByAncestor && (state.local || state.widgetPermissions?.some(option => option.value && !option.disabled && !option.readOnly))
+          ? t("Remove this element’s permission overrides and restore inherited permissions.")
+          : t("Close permissions")
+      },
+      selected: () => this.selected,
+    })
   }
 
   getState(element: Element | null, selected = element): DistributionSelection | null {

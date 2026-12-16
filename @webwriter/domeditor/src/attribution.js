@@ -60,11 +60,8 @@ export function createAttributionController(doc, options = {}) {
   root.contentEditable = "false"
   root.innerHTML = `<style>
     .◆attribution-ui { display: contents; color: #334155; font: 13px/1.4 system-ui, sans-serif; }
-    .◆attribution-ui [hidden], .copyright[hidden], .copyright svg[hidden] { display: none !important; }
-    .◆attribution-ui .bridge { position: fixed; z-index: 1002; width: max(16px, var(--ww-page-gutter, 1rem)); height: 16px; pointer-events: auto; }
+    .◆attribution-ui [hidden] { display: none !important; }
     .◆attribution-ui button, .◆attribution-ui input { box-sizing: border-box; font: inherit; }
-    .◆attribution-ui .copyright:not(.empty-attribution) { display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-inline: auto; padding: 0; border: 0; border-radius: 3px; background: #fff; color: #64748b; cursor: pointer; }
-    .◆attribution-ui .copyright svg { width: 12px; height: 12px; }
     .◆attribution-ui button:hover { background: #f1f5f9; color: #0f172a; }
     .◆attribution-ui :focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
     .◆attribution-ui .popup { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: 280px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 4px 20px rgb(0 0 0 / 16%); background: #fff; color: #334155; font: 13px/1.4 system-ui, sans-serif; z-index: 1003; pointer-events: auto; user-select: text; -webkit-user-select: text; }
@@ -101,7 +98,7 @@ export function createAttributionController(doc, options = {}) {
     .◆attribution-ui .attribution-footnotes, .◆attribution-ui .attribution-reference { display: none; }
     @media print {
       .◆attribution-ui { display: contents; }
-      .◆attribution-ui .bridge, .◆attribution-ui .popup { display: none !important; }
+      .◆attribution-ui .popup { display: none !important; }
       .◆attribution-ui .attribution-symbol { display: none; }
       .◆attribution-ui .attribution-reference { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 14pt; height: 14pt; border: .5pt solid currentColor; border-radius: 50%; background: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
       .◆attribution-ui .attribution-note.compact-attribution { font-size: 7pt; transform: translateX(-50%); z-index: 2147483647; }
@@ -110,7 +107,7 @@ export function createAttributionController(doc, options = {}) {
       .◆attribution-ui .attribution-footnotes li { break-inside: avoid; margin-block: 0 4pt; }
       .◆attribution-ui.non-document-layout .attribution-note { display: none; }
     }
-  </style><div class="bridge" hidden><button class="copyright" type="button" aria-label="Copyright and attribution" title="Copyright and attribution" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 9a4 4 0 1 0 0 6"/></svg></button></div>
+  </style>
   <div class="popup" popover="auto" role="dialog" aria-label="Copyright and attribution" hidden>
     <div class="heading"><div class="credit-types" role="group" aria-label="Copyright or attribution"><button type="button" value="copyright" aria-pressed="false">Copyright</button><button type="button" value="attribution" aria-pressed="true">Attribution</button></div><button class="close" type="button" aria-label="Close">×</button></div>
     <form><input name="type" type="hidden"><div class="pair"><label>Name<input name="name" autocomplete="name"></label><label>Year<input name="year" inputmode="numeric" pattern="[0-9]{4}" placeholder="YYYY"></label></div>
@@ -118,7 +115,6 @@ export function createAttributionController(doc, options = {}) {
     <label>Contact URL or email<input name="contact" placeholder="https://… or name@example.com"></label>
     <p class="selection-summary" hidden></p><p class="error" role="alert" hidden></p><div class="actions"><button class="delete" type="button" aria-label="Delete attribution">Delete</button><button class="save" type="button">Save</button></div></form><div class="details" hidden></div>
   </div>`
-  const bridge = root.querySelector(".bridge"), button = root.querySelector(".copyright")
   const popup = root.querySelector(".popup"), form = root.querySelector("form"), details = root.querySelector(".details")
   const footnotes = doc.createElement("section")
   footnotes.className = "attribution-footnotes"
@@ -457,8 +453,7 @@ export function createAttributionController(doc, options = {}) {
     licensePicker?.close(true)
     popup.hidePopover?.()
     popup.hidden = true
-    button.setAttribute("aria-expanded", "false")
-    if(focus) (notes.get(previous)?.label ?? button).focus({preventScroll: true})
+    if(focus) (notes.get(previous)?.label ?? body).focus({preventScroll: true})
     refresh()
   }
   const renderDetails = (container = details, element = opened, inline = false) => {
@@ -493,76 +488,25 @@ export function createAttributionController(doc, options = {}) {
     }
     if(zoomOnly) return
     if(openedElements.some(element => eligible(element) !== element)) close()
-    const next = opened ?? eligible(options.selectedElement?.())
+    const next = opened
     if(next !== target) {
       resize?.disconnect()
       target = next
       if(target) resize?.observe(target)
     }
-    const empty = Boolean(target && options.selectedElement) && !hasCredit(values(target))
-    bridge.hidden = !empty || Boolean(options.affordanceContainer)
-    const container = target ? options.affordanceContainer?.(target) ?? null : null
-    const parent = container ?? bridge
-    if(button.parentElement !== parent) parent.append(button)
-    button.hidden = !target || Boolean(options.affordanceContainer && !container)
-    if(!target) { button.removeAttribute("part"); bridge.removeAttribute("part"); anchors?.release(bridge); anchors?.release(popup); return }
-    button.classList.toggle("empty-attribution", empty)
-    const board = container?.matches('[part~="transform-overlay-board"]')
-    const freeform = container?.matches('[part~="transform-overlay-freeform"]')
-    const placement = board ? " transform-overlay-attribution-board"
-      : freeform ? " transform-overlay-attribution-freeform" : ""
-    const saved = !empty && !board && !freeform ? " transform-overlay-attribution-saved" : ""
-    button.setAttribute("part", container || (empty && !options.affordanceContainer)
-      ? `transform-overlay-button transform-overlay-attribution${placement}${saved}${board ? " transform-overlay-board-control" : ""}` : "")
-    bridge.setAttribute("part", empty && !options.affordanceContainer ? "transform-overlay" : "")
-    button.querySelector("svg").toggleAttribute("hidden", Boolean(container) || empty || values(target).type !== "copyright")
-    // Paint with the normal controls, above the native drag hit regions.
-    if(empty && !opened && appendix.lastElementChild !== root) appendix.append(root)
+    if(!target) { anchors?.release(popup); return }
+    if(!editable()) { form.hidden = true; details.hidden = false; renderDetails() }
+    // Existing credits open from their note. New credits open from the toolbox.
+    const anchor = notes.get(target)?.label ?? target
     if(anchors) {
-      const size = empty ? 20 : 16
-      const width = empty ? "20px" : "max(16px,var(--ww-page-gutter,1rem))"
-      const html = doc.documentElement
-      const gutter = view.navigator.userAgent.includes("Firefox") && view.getComputedStyle(html).scrollbarGutter?.includes("both-edges")
-        ? Math.max(0, view.innerWidth - html.clientWidth) / 2 : 0
-      if(options.affordanceContainer) anchors.release(bridge)
-      else anchors.bind(bridge, target, `left:clamp(0px,calc(anchor(${empty ? "left" : "right"}) - ${(empty ? size / 2 : 0) + gutter}px),calc(100vw - ${width}));top:clamp(0px,calc(anchor(${empty ? "top" : "center"}) - ${size / 2 + (empty ? 3 : 0)}px),calc(100dvh - ${size}px));width:${width};height:${size}px;position-visibility:anchors-visible;`)
-      if(opened) {
-        if(!editable()) { form.hidden = true; details.hidden = false; renderDetails() }
-        anchors.bind(popup, container || empty ? button : notes.get(target)?.label ?? target, "inset:auto;position-area:bottom span-right;justify-self:start;align-self:start;margin:4px 0;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline,--ww-ui-popup-below,--ww-ui-popup-above;position-visibility:anchors-visible;")
-      }
-      else anchors.release(popup)
+      anchors.bind(popup, anchor, "inset:auto;position-area:bottom span-right;justify-self:start;align-self:start;margin:4px 0;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline,--ww-ui-popup-below,--ww-ui-popup-above;position-visibility:anchors-visible;")
       anchors.refresh()
       return
     }
-    const rect = target.getBoundingClientRect()
-    const style = view.getComputedStyle(target)
-    bridge.hidden = bridge.hidden || !rect.width || !rect.height || style.visibility === "hidden" || style.display === "none"
-      || rect.bottom <= 0 || rect.top >= view.innerHeight
-    button.hidden = bridge.hidden
-    if(container) bridge.hidden = true
-    const html = doc.documentElement
-    const offset = html.clientWidth && view.getComputedStyle(html).scrollbarGutter?.includes("both-edges")
-      ? Math.max(0, view.innerWidth - html.clientWidth) : 0
-    const size = empty ? 20 : 16
-    // Use the layout gutter itself as the hover bridge, with equal space on
-    // either side of the saved-attribution button.
-    if(empty) bridge.style.width = `${size}px`
-    else bridge.style.removeProperty("width")
-    const gutter = empty ? size : bridge.getBoundingClientRect().width || size
-    // Center the editing affordance on the top-left corner; saved credits stay in the right margin.
-    const left = Math.max(offset, Math.min(empty ? rect.left - size / 2 : rect.right, view.innerWidth - gutter - offset))
-    const top = Math.max(0, Math.min(view.innerHeight - size, (empty ? rect.top - 3 : (rect.top + rect.bottom) / 2) - size / 2))
-    bridge.style.left = `${Math.max(0, left - offset)}px`
-    bridge.style.top = `${top}px`
-    // Keep the bridge large enough for the saved credit's hover target.
-    bridge.style.height = `${size}px`
-    if(opened) {
-      if(!editable()) { form.hidden = true; details.hidden = false; renderDetails() }
-      const box = popup.getBoundingClientRect()
-      const control = container ? button.getBoundingClientRect() : {left, top, bottom: top + size}
-      popup.style.left = `${Math.max(8, Math.min(control.left - offset, view.innerWidth - box.width - 8 - offset))}px`
-      popup.style.top = `${control.bottom + 4 + box.height <= view.innerHeight - 8 ? control.bottom + 4 : Math.max(8, control.top - box.height - 4)}px`
-    }
+    const rect = anchor.getBoundingClientRect()
+    const box = popup.getBoundingClientRect()
+    popup.style.left = `${Math.max(8, Math.min(rect.left, view.innerWidth - box.width - 8))}px`
+    popup.style.top = `${rect.bottom + 4 + box.height <= view.innerHeight - 8 ? rect.bottom + 4 : Math.max(8, rect.top - box.height - 4)}px`
   }
   const schedule = () => {
     if(anchors) {
@@ -591,14 +535,11 @@ export function createAttributionController(doc, options = {}) {
     if(!editable()) renderDetails()
     popup.hidden = false
     popup.showPopover?.()
-    button.setAttribute("aria-expanded", "true")
     refresh()
     if(editable()) inputs.name.focus({preventScroll: true})
     else root.querySelector(".close").focus({preventScroll: true})
     return true
   }
-  button.addEventListener("pointerdown", event => event.preventDefault())
-  button.addEventListener("click", () => opened ? close(true) : open(target))
   root.querySelector(".close").addEventListener("click", () => close(true))
   popup.addEventListener("toggle", event => { if(event.newState === "closed") close() })
   root.addEventListener("keydown", event => {
@@ -649,7 +590,7 @@ export function createAttributionController(doc, options = {}) {
   })
   const handleEvent = event => {
     const path = event.composedPath()
-    if(path.includes(root) || path.includes(button)) return
+    if(path.includes(root)) return
     if(event.type === "pointerdown") close()
     else if(event.type === "selectionchange") refresh()
     else schedule()
@@ -687,7 +628,6 @@ export function createAttributionController(doc, options = {}) {
     popup.hidePopover?.()
     appendix.adoptedStyleSheets = appendix.adoptedStyleSheets.filter(current => current !== sheet)
     root.remove()
-    button.remove()
   }}
 }
 

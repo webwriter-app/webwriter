@@ -1011,7 +1011,7 @@ describe("selection-owned transformation", () => {
     expect(feature.overlay.getAttribute("part")).not.toContain("transform-overlay-at-top")
   })
 
-  it("flips the rotated top-left copyright control inward with the other top controls", () => {
+  it("flips the rotated top-left permissions control inward with the other top controls", () => {
     const target = targetElement()
     expect(editor.setDocumentLayout("canvas", "document")).toBe(true)
     Object.assign(target.style, {width: "240px", height: "100px"})

@@ -17,8 +17,6 @@ export function createAttributionController(doc: Document, options?: {
   normalizeURLInput?: typeof import("./url-input.js").normalizeURLInput
   editable?: () => boolean
   canAttribute?: (element: Element) => boolean
-  selectedElement?: () => Element | null
-  affordanceContainer?: (element: Element) => HTMLElement | null
   resolveElement?: (element: Element) => Element
   append?: (element: HTMLElement) => void
   save?: (elements: Element[], values: Partial<AttributionValues>) => boolean

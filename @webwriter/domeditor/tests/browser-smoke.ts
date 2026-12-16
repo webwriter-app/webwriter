@@ -1,4 +1,5 @@
 import {setPresentationState} from "../src/presentation-state.js"
+import {$} from "../src/utility"
 import * as Y from "yjs"
 import {DOMEditor} from "../src/domeditor"
 import {sharedDOMBody} from "../src/domdoc"
@@ -12,6 +13,17 @@ const check = async (name: string, run: () => void | Promise<void>) => {
 }
 const assert = (condition: unknown, message: string) => { if(!condition) throw new Error(message) }
 const editor = new DOMEditor()
+// Geometry checks need a real paint opportunity. Report a suspended view at
+// the affected step instead of hanging until the entire browser run expires.
+function layoutFrame(step: string) {
+  return new Promise<void>((resolve, reject) => {
+    const frame = requestAnimationFrame(() => { clearTimeout(timeout); resolve() })
+    const timeout = setTimeout(() => {
+      cancelAnimationFrame(frame)
+      reject(new Error(`No animation frame for ${step} (visibility: ${document.visibilityState})`))
+    }, 10000)
+  })
+}
 
 await check("native Range and Selection", () => {
   const text = document.querySelector("#baseline")!.firstChild!
@@ -330,41 +342,79 @@ await check("document frames align with text", async () => {
   }
   finally { fresh.destroy(); theme.remove(); document.documentElement.style.removeProperty("scrollbar-gutter") }
 })
-await check("copyright affordance meets the selected element top-left corner", () => {
-  document.body.innerHTML = "<p>Copyright target</p>"
+await check("permission controls follow the selection and fit either viewport edge", async () => {
+  document.body.innerHTML = "<p>Permissions target</p>"
   const theme = document.createElement("style")
   theme.textContent = defaultDocumentTheme.source
   document.head.append(theme)
   const fresh = new DOMEditor()
   try {
-    const paragraph = document.body.firstElementChild!
+    const paragraph = document.querySelector("p")!
+    paragraph.style.cssText = "position:fixed;top:80px;left:120px;right:120px;width:auto;min-width:0;max-width:none;margin:0"
+    await layoutFrame("permissions target")
     fresh.features.selection.selectElement(paragraph)
-    fresh.features.attribution.refresh()
-    const bridge = fresh.appendix.querySelector<HTMLElement>(".◆attribution-ui .bridge")!
-    const button = fresh.appendix.querySelector<HTMLElement>(".copyright")!
-    assert(button.parentElement === fresh.features.transformation.overlay && bridge.hidden, "copyright affordance is outside the transform frame")
-    const target = paragraph.getBoundingClientRect(), actual = button.getBoundingClientRect()
+    await layoutFrame("permissions toggle")
+    const toggle = fresh.appendix.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')!
+    assert(toggle?.parentElement === fresh.features.transformation.overlay,
+      `missing permissions toggle for ${$.selectedElement?.localName} with transform target ${fresh.features.transformation.target?.localName}`)
+    const target = paragraph.getBoundingClientRect(), actual = toggle.getBoundingClientRect()
     assert(Math.abs(actual.left + actual.width / 2 - target.left) < 2
-      && Math.abs(actual.top + actual.height / 2 - (target.top - 3)) < 2,
-      `copyright offset: ${JSON.stringify({target: target.toJSON(), actual: actual.toJSON()})}`)
-    paragraph.setAttribute("data-ww-attribution-name", "Ada")
-    fresh.features.attribution.refresh()
-    const saved = button.getBoundingClientRect()
-    assert(button.parentElement === fresh.features.transformation.overlay && !button.hidden && bridge.hidden,
-      "saved copyright affordance left the transform frame")
-    assert(Math.abs(saved.left + saved.width / 2 - target.right) < 2
-      && Math.abs(saved.top + saved.height / 2 - (target.top + target.bottom) / 2) < 2,
-      `saved copyright offset: ${JSON.stringify({target: target.toJSON(), saved: saved.toJSON()})}`)
+      && Math.abs(actual.top + actual.height / 2 - (target.top - 3)) < 2, "permissions toggle left the top-left corner")
+    toggle.click()
+    const panel = fresh.appendix.querySelector<HTMLElement>('[part~="distribution-permission-buttons"]')!
+    const checkPlacement = async (left: number, right: number, side: "left" | "right" | "below" | "above", columns: number, top = 80) => {
+      Object.assign(paragraph.style, {left: left + "px", right: right + "px", top: top + "px"})
+      // Let the mutation observer queue the measured fallback before this frame.
+      await Promise.resolve()
+      await layoutFrame("permissions placement")
+      const item = paragraph.getBoundingClientRect(), box = panel.getBoundingClientRect()
+      assert(box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+        `permissions extend outside the viewport: ${JSON.stringify({item, box, innerWidth, innerHeight})}`)
+      const placed = {left: box.right <= item.left, right: box.left >= item.right, below: box.top >= item.bottom, above: box.bottom <= item.top}
+      assert(placed[side], `expected permissions ${side} of the element: ${JSON.stringify({item, box})}`)
+      const buttons = Array.from(panel.shadowRoot!.querySelectorAll(".permissions > button"))
+      const rects = buttons.map(button => button.getBoundingClientRect())
+      assert(rects.length === 6 && buttons[0].matches(".grouping") && new Set(rects.map(rect => rect.left)).size === columns,
+        `expected permissions and grouping in ${columns} columns`)
+      assert(rects.slice(1).every(rect => rect.top > rects[0].top), "grouping must be the top hexagon")
+      if((side === "left" || side === "right") && top === 80) {
+        const hexagonTop = rects[0].top + (columns === 2 ? 0 : 1)
+        assert(Math.abs(hexagonTop - (item.top - 3)) < 1, "the grouping hexagon must align with the dotted frame")
+        if(side === "left") {
+          const lock = toggle.getBoundingClientRect()
+          assert(Math.abs(item.left - rects[0].right - (columns === 2 ? 7 : 9)) < 1,
+            "the grouping hexagon should sit close to the lock")
+          assert(fresh.appendix.elementFromPoint(lock.left + 2, lock.top + 14)?.closest("button") === toggle,
+            "the transparent corner of the grouping button blocks the lock")
+        }
+      }
+      if(columns === 2) {
+        for(let index = 0; index < rects.length; index += 2) {
+          const right = rects[index], left = rects[index + 1]
+          assert(left.left < right.left && left.right > right.left && Math.abs(left.top - right.top - right.height / 2) < 1,
+            "the right permission column must sit half a hexagon above the left")
+        }
+      }
+      for(const [index, rect] of rects.entries()) {
+        const hit = panel.shadowRoot!.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        assert(hit?.closest("button") === buttons[index], `permission button ${index} is obstructed`)
+      }
+    }
+    await checkPlacement(120, 120, "left", 2)
+    await checkPlacement(56, 8, "left", 2)
+    await checkPlacement(8, 120, "right", 2)
+    await checkPlacement(8, 44, "right", 1)
+    await checkPlacement(44, 8, "left", 1)
+    await checkPlacement(8, 8, "below", 2)
+    await checkPlacement(8, 8, "above", 2, innerHeight - 52)
+    await checkPlacement(8, 44, "right", 1, innerHeight - 52)
+    await checkPlacement(120, 120, "left", 2)
     fresh.features.selection.isInDragSelection = true
     fresh.features.selection.processSelection()
-    fresh.features.attribution.refresh()
-    assert(button.hidden && fresh.features.transformation.overlay.getAttribute("visibility") === "hidden",
-      "copyright affordance remains visible during a drag selection")
+    assert(!toggle.isConnected && !panel.isConnected, "permission controls remain visible during a drag selection")
     fresh.features.selection.isInDragSelection = false
     fresh.features.selection.processSelection()
-    fresh.features.attribution.refresh()
-    assert(!button.hidden && button.parentElement === fresh.features.transformation.overlay,
-      "copyright affordance did not return with the transform frame")
+    assert(toggle.parentElement === fresh.features.transformation.overlay, "permissions toggle did not return with the frame")
   }
   finally { fresh.destroy(); theme.remove() }
 })

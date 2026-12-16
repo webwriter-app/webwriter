@@ -1046,7 +1046,7 @@ export class TransformationFeature extends EditorFeature {
     this.#anchored = anchored
     overlay.removeAttribute("visibility")
     this.#positionCropControls(target, width, height, rect, matrix)
-    this.#positionFlowControls(width, height, floats)
+    this.#positionFlowControls(width, height, floats, rect.top)
     if(this.#anchored) {
       for(const property of ["left", "top", "width", "height", "transform"]) overlay.style.removeProperty(property)
       this.#anchors.bind(overlay, target)
@@ -1071,7 +1071,7 @@ export class TransformationFeature extends EditorFeature {
     const controlRadius = 8 * (Math.abs(matrix.b) + Math.abs(matrix.d))
     const rotateTop = centerY + matrix.d * (-height / 2 - 34) - controlRadius
     const ordererTop = centerY + matrix.b * (width / 2 + 3) + matrix.d * (-height / 2 - 22) - controlRadius
-    // Copyright and Delete share the top row at opposite corners.
+    // Permissions and Delete share the top row at opposite corners.
     const cornerControlsTop = freeform
       ? centerY - Math.abs(matrix.b) * (width / 2 + 3) + matrix.d * (-height / 2 - 34) - controlRadius
       : Infinity
@@ -1198,7 +1198,7 @@ export class TransformationFeature extends EditorFeature {
 
   /** Place controls on the text spans at the contour's top and bottom. The
    * authored border box remains the source of truth for resize gestures. */
-  #positionFlowControls(width: number, height: number, floats: {left: number, right: number, top: number, bottom: number}[]) {
+  #positionFlowControls(width: number, height: number, floats: {left: number, right: number, top: number, bottom: number, borderBottom: number}[], viewportTop = 0) {
     const overlay = this.overlay
     const frames = [overlay, this.editor.features.selection.selectionCaret].filter((frame): frame is HTMLElement => Boolean(frame))
     if(!floats.length) {
@@ -1217,9 +1217,26 @@ export class TransformationFeature extends EditorFeature {
       return spans.sort((a, b) => (b.right - b.left) - (a.right - a.left))[0] ?? {left: outside, right: outside}
     }
     const top = span(0), bottom = span(height)
+    // Keep the 20px permission, move and delete buttons clear of floats.
+    // Even a full-width float can leave a subpixel strip after rounding.
+    // In that case move just the buttons outside the occupied band.
+    const button = 20
+    const crowded = top.right - top.left < 3 * button
+    let row = -13
+    if(crowded) {
+      // Prefer the visible outline where the text starts below the float.
+      // A float without enough bottom margin needs an outside row instead.
+      const edge = Math.max(...floats.map(box => box.bottom))
+      const above = Math.min(0, ...floats.map(box => box.top)) - button - 2
+      if(edge < height && floats.every(box => box.borderBottom <= edge + row)) row += edge
+      else row = viewportTop + above >= 0 ? above : Math.max(height, edge) + 2
+    }
+    const inset = Math.min(-button / 2, (width - 3 * button) / 2)
     const bounds = {"top-left": top.left, "top-right": top.right, "bottom-left": bottom.left, "bottom-right": bottom.right,
       left: Math.min(top.left, bottom.left), right: Math.max(top.right, bottom.right),
-      "handle-delete-right": top.right < width ? 0 : -10,
+      "buttons-top": row,
+      "buttons-left": crowded ? inset : top.left > 0 ? top.left : -button / 2,
+      "buttons-right": crowded ? inset : top.right < width ? width - top.right : -button / 2,
       "handle-top-left": top.left > 0 ? -4 : -7, "handle-top-right": top.right < width ? -4 : -7,
       "handle-bottom-left": bottom.left > 0 ? -4 : -7, "handle-bottom-right": bottom.right < width ? -4 : -7,
       "handle-left": Math.min(top.left, bottom.left) > 0 ? -4 : -7, "handle-right": Math.max(top.right, bottom.right) < width ? -4 : -7}

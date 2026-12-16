@@ -3,7 +3,7 @@ import {normalizeURLInput} from "../url-input.js"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {attributionAttributes, attributionSelector, createAttributionController, type AttributionController, type AttributionValues} from "../attribution.js"
 import {creativeCommonsLicenses} from "../document-head"
-import {$, atomicEditingContainer, createAnchorPositioner, figureSelectionTarget} from "../utility"
+import {atomicEditingContainer, createAnchorPositioner, figureSelectionTarget} from "../utility"
 import {getDocumentRoot} from "../document-template"
 import {AttributionLicensePicker} from "../components/attribution-license-picker"
 import {isBoardCard, isBoardColumn} from "../document-layout"
@@ -47,22 +47,8 @@ export class AttributionFeature extends EditorFeature {
         return picker
       },
       canAttribute: element => this.canAttribute(element),
-      affordanceContainer: element => this.editor.features.board.transformOverlay(element as HTMLElement)
-        ?? this.editor.features.transformation.controlContainer(element),
       editable: () => !this.editor.isEditingLocked,
       resolveElement: element => figureSelectionTarget(atomicEditingContainer(element, this.editor.schema) ?? element),
-      selectedElement: () => {
-        if(this.editor.features.selection.isInDragSelection) return null
-        const target = this.editor.features.selection.captureSelectedElement
-          ?? this.editor.features.selection.selectedSectionElement ?? $.selectedElement
-        const owner = target ? atomicEditingContainer(target, this.editor.schema) ?? target : null
-        if(this.editor.features.board.active) {
-          const node = owner ?? document.getSelection()?.anchorNode ?? null
-          return this.editor.features.board.containingCard(node)
-            ?? this.editor.features.board.containingColumn(node) ?? owner
-        }
-        return owner
-      },
       append: element => this.editor.addAppendix(element),
       save: (elements, values) => this.save(elements, values),
     })
@@ -118,6 +104,9 @@ export class AttributionFeature extends EditorFeature {
   actions = {
     openAttribution: (_action: {type: "openAttribution"}) => {
       if(this.editor.isEditingLocked) return false
+      // Board frames are excluded from the ordinary editing element list.
+      const frame = this.editor.features.board.activeFrame
+      if(frame) return this.controller?.open(frame) ?? false
       const elements = this.editor.features.manipulation.selectedEditingElements()
         .filter(element => this.canAttribute(element))
       return this.controller?.open(elements) ?? false
