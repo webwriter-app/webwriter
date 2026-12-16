@@ -156,7 +156,6 @@ export class TransformationFeature extends EditorFeature {
   #geometryFrameDirty = false
   #pendingPointer: PointerEvent | null = null
   #lastPointer: MouseEvent | null = null
-  #panFrame: number | null = null
   #panEvent: MouseEvent | null = null
   #drop: {element: Element, placement: "before" | "after", parent: Node, float?: "left" | "right"} | null = null
   #normalDropRange: Range | null = null
@@ -1253,6 +1252,9 @@ export class TransformationFeature extends EditorFeature {
       const coalesced = this.#coalescesGeometry
       const animating = coalesced && Boolean(document.getAnimations?.().some(animation =>
         (animation.effect as KeyframeEffect | null)?.target?.getRootNode() === document))
+      // Pan before measuring the selected boxes. A separate frame callback
+      // can move the camera after the group outlines have already been drawn.
+      if(this.#panEvent) this.#panAtEdge()
       const anchoredResize = this.#anchored && this.#gesture?.mode === "scale"
       if(anchoredResize && (this.#geometryFrameDirty || animating)) {
         // The CSS anchor follows the upcoming size change. Read control
@@ -1604,19 +1606,26 @@ export class TransformationFeature extends EditorFeature {
     const root = this.#gesture?.target.parentElement ?? null
     if(!canvas.cameraActive && !(slides.active && isSlide(root))) return
     this.#panEvent = event
-    if(this.#panFrame !== null) return
-    this.#panFrame = requestAnimationFrame(() => {
-      this.#panFrame = null
-      const pointer = this.#panEvent
-      if(!pointer || this.#pendingPointer || !this.#validGesture()) return
-      const point = {x: pointer.clientX, y: pointer.clientY}
-      const panned = canvas.cameraActive ? canvas.panAtEdge(point)
-        : isSlide(root) && this.editor.positioning.root === root && slides.panAtEdge(root, point)
-      if(!panned) return
-      this.#movementPeers = null
-      if(this.#gesture?.mode === "scale") this.handleScaleDrag(pointer)
-      else this.handleMoveDrag(pointer)
-    })
+    this.#scheduleFrame(false)
+  }
+
+  #panAtEdge() {
+    const pointer = this.#pendingPointer ?? this.#panEvent
+    this.#panEvent = null
+    const gesture = this.#gesture
+    if(!pointer || !gesture || gesture.mode === "move" && !gesture.group && modifierKeyDown(pointer)) return
+    const {canvas, slides} = this.editor.features
+    const root = gesture.target.parentElement
+    const point = {x: pointer.clientX, y: pointer.clientY}
+    const panned = canvas.cameraActive ? canvas.panAtEdge(point)
+      : isSlide(root) && this.editor.positioning.root === root && slides.panAtEdge(root, point)
+    if(!panned) return
+    this.#movementPeers = null
+    // A queued pointer will be applied by this frame. Replay the last
+    // position only while the pointer is stationary at the viewport edge.
+    if(this.#pendingPointer) return
+    if(gesture.mode === "scale") this.handleScaleDrag(pointer)
+    else this.handleMoveDrag(pointer)
   }
 
   #layoutView(root: HTMLElement) {
@@ -1941,8 +1950,6 @@ export class TransformationFeature extends EditorFeature {
     gesture.moved = true
     setPresentationState(document.body, "transform-moving")
     if(gesture.mode === "anchor" || modifierKeyDown(event) || !this.editor.positioning.active) {
-      if(this.#panFrame !== null) cancelAnimationFrame(this.#panFrame)
-      this.#panFrame = null
       this.#panEvent = null
       this.#clearMovementOverlay()
       this.#resetWritten()
@@ -2397,8 +2404,6 @@ export class TransformationFeature extends EditorFeature {
     this.#pendingPointer = null
     this.#lastPointer = null
     this.#clearMovementOverlay()
-    if(this.#panFrame !== null) cancelAnimationFrame(this.#panFrame)
-    this.#panFrame = null
     this.#panEvent = null
     const gesture = this.#gesture
     if(!gesture) return

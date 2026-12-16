@@ -505,7 +505,7 @@ describe("transform controls and geometry", () => {
       const panAtEdge = layout === "canvas" ? vi.spyOn(canvas, "panAtEdge").mockImplementation(pan)
         : vi.spyOn(slides, "panAtEdge").mockImplementation(pan)
       if(layout === "canvas") vi.spyOn(canvas, "clientPoint").mockImplementation((x, y) => ({x: x - shift.x, y: y - shift.y}))
-      else vi.spyOn(slides, "clientPoint").mockImplementation((_slide, x, y) => ({x: x - shift.x, y: y - shift.y}))
+      else vi.spyOn(editor.positioning, "clientPoint").mockImplementation((_slide, x, y) => ({x: x - shift.x, y: y - shift.y}))
       selectNode(target)
 
       const resizing = operation === "resize"

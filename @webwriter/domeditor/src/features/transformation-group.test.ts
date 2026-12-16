@@ -177,6 +177,40 @@ describe("freeform group transformation", () => {
     expect($.selectedElements).toEqual([first, last])
   })
 
+  it("measures selected items after each edge pan, including when a pointer stops moving", () => {
+    const {first, last} = group()
+    expect(feature.setSpatialGrouping("group")).toBe(true)
+    let shift = 0
+    for(const element of [first, last]) {
+      const read = vi.mocked(element.getBoundingClientRect).getMockImplementation()!
+      vi.mocked(element.getBoundingClientRect).mockImplementation(() => {
+        const rect = read()
+        return new DOMRect(rect.x - shift, rect.y, rect.width, rect.height)
+      })
+    }
+    const {canvas, selection} = editor.features
+    vi.spyOn(canvas, "clientPoint").mockImplementation((x, y) => ({x: x + shift, y}))
+    vi.spyOn(canvas, "panAtEdge").mockImplementation(() => { shift += 10; return true })
+    const paint = vi.spyOn(selection, "positionGroupOutlines")
+    start("scale-down-right")
+    feature.handleScaleDrag(new MouseEvent("mousemove", {clientX: 460, clientY: 180}))
+    for(const x of [null, 470, null]) {
+      if(x) queuePointer(pointer("pointermove", {pointerId: 31, clientX: x, clientY: 180}))
+      const previous = shift
+      flushAnimationFrame()
+      expect(shift).toBe(previous + 10)
+      const boxes = paint.mock.lastCall![0]
+      for(const element of [first, last]) {
+        const visible = element.getBoundingClientRect(), outline = boxes.get(element)!.rect
+        expect([outline.left, outline.width]).toEqual([visible.left, visible.width])
+      }
+    }
+    const beforeRelease = shift
+    end()
+    flushAnimationFrame()
+    expect(shift).toBe(beforeRelease)
+  })
+
   it("keeps existing outlines during a shared resize and refreshes them when the selection changes", async () => {
     const {first, last, outside} = group()
     expect(feature.setSpatialGrouping("group")).toBe(true)
