@@ -136,7 +136,7 @@ export class DomEditorToolbox extends EditingControls {
   aiSidebar = false
 
   static styles = css`
-    distribution-controls {grid-column: 1 / -1; margin: .35rem -.35rem 0;}
+    distribution-controls {grid-column: 1 / -1; margin-top: .35rem;}
     ${aiChatStyles}
     ${proofreadingCardStyles}
     ${EditingControls.styles}

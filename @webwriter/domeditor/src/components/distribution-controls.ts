@@ -131,7 +131,7 @@ export class DistributionControls extends LitElement {
       text-box: trim-both cap alphabetic;
     }
     .bar, .permissions {display: flex; align-items: center; min-width: 0;}
-    .bar {gap: .35rem;}
+    .bar {gap: .15rem;}
     .permissions {flex: 1; justify-content: flex-end;}
     button, input {font: inherit; color: inherit;}
     button {
@@ -177,6 +177,8 @@ export class DistributionControls extends LitElement {
     .permission:hover:enabled, .permission:has(+ :popover-open), .permission.drop-active {--edge: #3977c7; color: #21558a;}
     .permission.drop-active {background: #cbe4fa;}
     .permission-icon {display: block; width: 100%; height: 100%; pointer-events: none;}
+    /* Let the SVG's transparent edges extend past the button without overlapping hit targets. */
+    .bar .permission-icon {flex: none; width: calc(100% + .1rem);}
     .hexagon {fill: var(--fill); stroke: var(--edge); stroke-linejoin: round;}
     .strike {stroke: currentColor; stroke-width: 1.25;}
     .strike path:first-child {stroke: var(--fill); stroke-width: 3;}
