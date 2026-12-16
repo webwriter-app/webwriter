@@ -134,6 +134,10 @@ export function nativeCaretHosts(selection: Selection) {
   return found ? Array.from(hosts) : [document.body]
 }
 
+// Shared by pointer entry checks, the CSS hit area and float cutouts.
+const hoverBorderInset = 4
+const hoverBorderOutset = 16
+
 /** Editing feature that visualizes the current selection. It classifies every
  * selection change into an editing-relevant kind (element, text, gap, empty)
  * and applies the corresponding selection presentation state, manages the
@@ -149,7 +153,7 @@ export class SelectionFeature extends EditorFeature {
   #captureClick: {element: Element, event: PointerEvent, pointerId?: number, x: number, y: number, released: boolean, cancelled: boolean,
     requested?: {preserveNativeSelection?: boolean}} | null = null
   #middleClickSelection: {origin: Element, selected: Element} | null = null
-  #middlePress: {x: number, y: number, moved: boolean} | null = null
+  #middlePress: {x: number, y: number, moved: boolean, frameOwner: Element | null} | null = null
   #touchSelection = false
   #touchTap: {pointerId: number, x: number, y: number, target: Node, fromCanvasSlot?: boolean, box?: HTMLElement, start: number} | null = null
   #touchGap: {range: Range, expires: AbortSignal} | null = null
@@ -1317,10 +1321,67 @@ export class SelectionFeature extends EditorFeature {
   #pointerHovered = new Set<Element>()
   #nativeBodyHover: Element | null = null
 
+  /** The shadow appendix retargets the outline to BODY, including as the
+   * relatedTarget of the pointerout that precedes entering the border. */
+  #onHoverBorder(event: MouseEvent) {
+    if(!this.#hoverOwner) return false
+    if(event.type === "pointerout") {
+      if(event.relatedTarget !== document.body) return false
+      const hit = this.editor.appendix.elementFromPoint?.(event.clientX, event.clientY)
+      return !!hit && !!this.hoverCaret?.contains(hit)
+    }
+    if(event.target instanceof Element && event.target !== document.body && document.body.contains(event.target)) return false
+    const caret = this.hoverCaret
+    return !!caret && event.composedPath().includes(caret)
+  }
+
+  /** A frame addresses its owner, even where it extends over other content. */
+  frameOwner(event: MouseEvent) {
+    if(this.editor.isEditingLocked || !isAppendixInteraction(event)) return null
+    if(this.#onHoverBorder(event)) {
+      return this.#hoverOwner?.isConnected && this.hoverCaret?.matches('[part~="hover-caret-selectable"]')
+        ? this.#hoverOwner : null
+    }
+    const edge = event.composedPath()[0]
+    if(!(edge instanceof Element)) return null
+    if(edge.classList.contains("◆capture-edge") && edge.parentElement === this.selectionCaret) return this.captureSelectedElement
+    // Primary presses on transform edges belong to the move and resize handlers.
+    if(event.button === 1 && edge.matches('[part~="transform-overlay-edge"]')) {
+      const {transformation} = this.editor.features
+      const target = transformation.target
+      if(target && transformation.controlContainer(target)?.contains(edge)) return target
+    }
+    return null
+  }
+
+  /** Entering through the inner edge must still allow a normal text click.
+   * Enable the band only after visiting this outline's interior. */
+  #armHoverBorder(event: PointerEvent) {
+    const owner = this.#hoverOwner
+    if(!owner || event.buttons || event.pointerType === "touch" || this.#drag || this.#boxDrag
+      || !owner.contains(this.#nativeHoverTarget) || this.editor.isEditingLocked
+      || hasPresentationState(owner, "element-selected") || hasPresentationState(owner, "element-hovered")
+      || hasPresentationState(owner, "style-target-hovered")) return
+    const caret = this.hoverCaret
+    if(!caret || caret.matches('[part~="hover-caret-selectable"], [part~="hover-caret-suppressed"]')) return
+    const {clientX: x, clientY: y} = event
+    const inset = hoverBorderInset
+    const rect = owner.getBoundingClientRect()
+    if(caret.matches('[part~="hover-caret-transformed"]') && !caret.matches('[part~="hover-caret-floats"]')) {
+      const {matrix, width, height, rect: bounds} = this.editor.features.transformation.boxGeometry(owner)
+      const point = matrix.inverse().transformPoint({x: x - bounds.left - bounds.width / 2, y: y - bounds.top - bounds.height / 2})
+      if(!(Math.abs(point.x) < width / 2 - inset && Math.abs(point.y) < height / 2 - inset)) return
+    }
+    else if(x <= rect.left + inset || x >= rect.right - inset || y <= rect.top + inset || y >= rect.bottom - inset
+      || this.floatExclusions(owner, rect).some(box => x >= box.left - inset && x <= box.right + inset && y >= box.top - inset && y <= box.bottom + inset)) return
+    setPart(caret, "hover-caret-selectable")
+  }
+
   /** The hover outline is shown and hidden through parts of the outline
    * itself. A BODY:has(:hover)::part() rule cannot narrow what it affects, so
    * every hover change would restyle the whole document. */
   readonly #trackNativeHover = (event: PointerEvent) => {
+    if(this.#onHoverBorder(event)) return
     const target = event.type === "pointerout" ? event.relatedTarget : event.target
     this.#nativeBodyHover = target instanceof Element && target !== document.body && document.body.contains(target) ? target : null
     this.#syncHoverParts()
@@ -1330,8 +1391,10 @@ export class SelectionFeature extends EditorFeature {
     const caret = this.hoverCaret
     if(!caret) return
     const native = this.#nativeBodyHover?.isConnected ? this.#nativeBodyHover : null
-    const captured = presentationStateElements(document, "element-capture-selected")
-    const quiet = (element: Element) => element.matches("summary, figcaption") || captured.includes(element)
+    const captured = this.captureSelectedElement
+    const captureOutline = captured && figureSelectionTarget(captured)
+    const quiet = (element: Element) => element.matches("summary, figcaption") || element === captureOutline
+      || hasPresentationState(element, "element-selected") || hasPresentationState(element, "element-capture-selected")
     let suppressed = [...this.#pointerHovered, ...presentationStateElements(document, "element-hovered", "style-target-hovered")].some(quiet)
     for(let element = native; element && element !== document.body && !suppressed; element = element.parentElement) suppressed = quiet(element)
     // On a slide only the measured item under the pointer gets a frame.
@@ -1340,6 +1403,8 @@ export class SelectionFeature extends EditorFeature {
     setPart(caret, "hover-caret-native", Boolean(hovered && !this.editor.positioning.fullPage && !this.editor.positioning.surfaceAt(hovered)
       && this.editor.schema.get(hovered)?.hoverOutline !== false))
     setPart(caret, "hover-caret-suppressed", suppressed)
+    if(suppressed) setPart(caret, "hover-caret-selectable", false)
+    this.#additionalHoverOutlines.forEach((overlay, element) => setPart(overlay, "hover-caret-suppressed", quiet(element)))
   }
 
   #updatePointerHover(target: Element | null) {
@@ -2131,29 +2196,28 @@ export class SelectionFeature extends EditorFeature {
         this.cancelTouchDrag(); return
       }
       this.#middlePress = null
-      if(event.button === 1 && this.#middleClickOrigin(event)) {
-        this.#middlePress = {x: event.clientX, y: event.clientY, moved: false}
+      const frameOwner = !event.defaultPrevented && (event.button === 0 || event.button === 1) ? this.frameOwner(event) : null
+      if(event.button === 1 && (frameOwner || this.#middleClickOrigin(event))) {
+        this.#middlePress = {x: event.clientX, y: event.clientY, moved: false, frameOwner}
         this.#captureClick = null
         event.stopImmediatePropagation()
         return
       }
       this.#middleClickSelection = null
       const origin = event.composedPath()[0]
+      if(frameOwner) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        this.#captureClick = null
+        this.#endDrag()
+        this.selectElement(frameOwner)
+        return
+      }
       const node = origin instanceof Node ? origin : null
       const candidate = widgetHostForShadowInteraction(event, this.editor.schema)
         ?? (node ? mediaContainerForNode(node) ?? graphicContainerForNode(node) ?? mathRoot(node) : null)
       this.#captureClick = !event.defaultPrevented && candidate && !isAppendixInteraction(event) && !widgetCaptureSelectionDisabled(candidate, event)
         ? {element: candidate, event, pointerId: event.pointerId, x: event.clientX, y: event.clientY, released: false, cancelled: event.button !== 0} : null
-      const edge = event.composedPath().find(node => node instanceof Element && node.classList.contains("◆capture-edge"))
-      const captured = this.captureSelectedElement
-      if(edge instanceof Element && edge.parentElement === this.selectionCaret && captured
-        && event.button === 0 && !event.defaultPrevented) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        this.#endDrag()
-        this.selectElement(captured)
-        return
-      }
       this.#handleWidgetShadowInteraction(event)
       if(this.editor.features.canvas.cameraActive && origin === document.body.shadowRoot?.querySelector("slot:not([name])")
         && this.editor.positioning.itemAtPoint(event.clientX, event.clientY)) this.#handlePointerDown(event, true)
@@ -2172,20 +2236,30 @@ export class SelectionFeature extends EditorFeature {
         this.#updatePointerHover(document.elementFromPoint(event.clientX, event.clientY))
       }
       else {
+        if(this.#onHoverBorder(event)) return
+        if(event.target === document.body) this.#nativeBodyHover = null
         this.#nativeHoverTarget = event.target instanceof Element ? event.target : null
-        this.#refreshHoverGeometry()
+        // A direct move from the toolbox into the iframe can skip mouseleave.
+        // Give the live document pointer its outline back after a preview.
+        if(!event.buttons && this.#nativeHoverTarget && this.#nativeHoverTarget !== document.body
+          && hasPresentationState(this.#hoverOwner ?? document.body, "style-target-hovered")) this.#clearStyleTargetHover()
+        else this.#refreshHoverGeometry()
+        this.#armHoverBorder(event)
       }
       if(this.isInDragSelection) event.preventDefault()
       if(widgetHostForShadowInteraction(event, this.editor.schema) || isAppendixInteraction(event)) this.#extendDrag(event)
     },
     pointerover: event => {
       this.#invalidateFloatCandidates()
+      if(this.#onHoverBorder(event)) return
       if(this.#drag && this.#drag.pointerId === event.pointerId) return
       this.#nativeHoverTarget = event.target instanceof Element ? event.target : null
       this.#refreshHoverGeometry()
+      this.#armHoverBorder(event)
     },
     pointerout: event => {
       this.#invalidateFloatCandidates()
+      if(this.#onHoverBorder(event)) return
       if(this.#drag && this.#drag.pointerId === event.pointerId) return
       this.#nativeHoverTarget = event.relatedTarget instanceof Element ? event.relatedTarget : null
       this.#refreshHoverGeometry()
@@ -2409,7 +2483,8 @@ export class SelectionFeature extends EditorFeature {
   }
 
   #suppressMiddleButtonDefault(event: MouseEvent) {
-    if(!this.#middleClickOrigin(event) && !(event.type === "mouseup" && event.button === 1 && this.#middlePress)) return false
+    if(event.button !== 1) return false
+    if(!this.#middlePress?.frameOwner && !this.#middleClickOrigin(event) && !(event.type === "mouseup" && this.#middlePress)) return false
     if(!frameLinkTarget(event, window)) {
       // Auto-scroll starts on press. Chromium can paste on release even
       // when the preceding auxiliary click is cancelled.
@@ -2423,9 +2498,19 @@ export class SelectionFeature extends EditorFeature {
     if(event.button !== 1) return
     const press = this.#middlePress
     this.#middlePress = null
+    const moved = press && (press.moved || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8)
+    const frameOwner = this.frameOwner(event)
+    if(press?.frameOwner || frameOwner) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if(moved || !frameOwner || press && press.frameOwner !== frameOwner) return
+      this.#middleClickSelection = null
+      this.#endDrag()
+      this.selectElement(frameOwner)
+      return
+    }
     const origin = this.#middleClickOrigin(event)
     if(!origin) return
-    const moved = press && (press.moved || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8)
     const link = frameLinkTarget(event, window) ?? (!moved && isAppendixInteraction(event) ? retargetFrameLink(event, origin) : null)
     if(!link) {
       event.preventDefault()
@@ -2541,7 +2626,7 @@ export class SelectionFeature extends EditorFeature {
    * Phrasing elements plus BR/WBR always bubble to their container so node
    * selection stays on a structural element. */
   #hoverSelectionTarget(target: EventTarget | null) {
-    if(!(target instanceof Node)) return null
+    if(!(target instanceof Node) || !document.body.contains(target)) return null
     const origin = atomicEditingContainer(target, this.editor.schema) ?? (isElement(target) ? target : target.parentElement)
     const popupPart = !atomicEditingContainer(target, this.editor.schema)
       ? origin?.closest("button[popovertarget], [popover]") : null
@@ -2720,7 +2805,11 @@ export class SelectionFeature extends EditorFeature {
   #createHoverCaret(shared = true) {
     const node = document.createElement("div")
     node.classList.add("◆", "◆editor-only")
-    if(shared) node.classList.add("◆hover-caret")
+    if(shared) {
+      node.classList.add("◆hover-caret")
+      node.style.setProperty("--hover-border-outset", `${hoverBorderOutset}px`)
+      node.style.setProperty("--hover-border-width", `${hoverBorderOutset + hoverBorderInset}px`)
+    }
     node.setAttribute("part", "hover-caret")
     node.setAttribute("aria-hidden", "true")
     node.contentEditable = "false"
@@ -2744,9 +2833,13 @@ export class SelectionFeature extends EditorFeature {
     this.#hoverOwner = null
     const caret = this.hoverCaret
     if(!caret) return
-    if(releaseAnchor) this.#atomicAnchors.release(caret)
+    if(releaseAnchor) {
+      this.#atomicAnchors.release(caret)
+      setPart(caret, "hover-caret-selectable", false)
+    }
     for(const property of ["left", "top", "width", "height", "transform", "transform-origin", "position-anchor", "position-area", "translate"]) caret.style.removeProperty(property)
     caret.replaceChildren()
+    caret.style.removeProperty("--hover-float-border")
     setPart(caret, "hover-caret-floats", false)
     setPart(caret, "hover-caret-transformed", false)
     setPart(caret, "hover-caret-selected-root", false)
@@ -2783,8 +2876,10 @@ export class SelectionFeature extends EditorFeature {
       return
     }
     if(this.#hoverOwner && this.#hoverOwner !== target && !this.#hoverOwner.isConnected) clearPresentationState(this.#hoverOwner, "element-hovered", "style-target-hovered", "snippet-hovered")
-    this.#hoverOwner = target
     const caret = this.#ensureHoverCaret()
+    if(explicit || this.#hoverOwner !== target || this.#drag || this.#boxDrag
+      || hasPresentationState(target, "element-selected") || this.editor.isEditingLocked) setPart(caret, "hover-caret-selectable", false)
+    this.#hoverOwner = target
     if(!freeform && getComputedStyle(target).display !== "contents") {
       const rect = target.getBoundingClientRect()
       const floats = this.floatExclusions(target, rect)
@@ -2854,6 +2949,23 @@ export class SelectionFeature extends EditorFeature {
     const viewBox = `-4 -4 ${rect.width + 8} ${rect.height + 8}`
     const svg = caret.querySelector(`[part~="${kind}-float-outline"]`) ?? document.createElementNS("http://www.w3.org/2000/svg", "svg")
     if(svg.getAttribute("viewBox") === viewBox && svg.lastElementChild?.getAttribute("d") === contour) return
+    if(kind === "hover") {
+      // The hit area's origin is offset from the visible outline.
+      const offset = hoverBorderOutset
+      const border = (outset: number) => {
+        const start = offset - outset, endX = rect.width + offset + outset, endY = rect.height + offset + outset
+        const path = [rectangle(start, start, endX, endY)]
+        for(const box of floats) {
+          const left = box.left <= rect.left ? start : box.left - rect.left + offset + outset
+          const top = box.top <= rect.top ? start : box.top - rect.top + offset + outset
+          const right = box.right >= rect.right ? endX : box.right - rect.left + offset - outset
+          const bottom = box.bottom >= rect.bottom ? endY : box.bottom - rect.top + offset - outset
+          if(left < right && top < bottom) path.push(rectangle(left, top, right, bottom))
+        }
+        return path.join(" ")
+      }
+      caret.style.setProperty("--hover-float-border", `path(evenodd, "${border(-hoverBorderInset)} ${border(hoverBorderOutset)}")`)
+    }
     svg.setAttribute("part", `${kind}-float-outline`)
     svg.setAttribute("viewBox", viewBox)
     const mask = document.createElementNS(svg.namespaceURI!, "mask")
@@ -2945,6 +3057,7 @@ export class SelectionFeature extends EditorFeature {
     if(state === "gap") setPart(caret, "gap-caret")
     caret.removeAttribute("visibility")
     if(state === "node" || state === "capture") {
+      this.#syncHoverParts()
       this.editor.features.transformation.updateInfo()
       const selected = this.captureSelectedElement ?? this.selectedSectionElement ?? $.selectedElement
       if(selected?.isConnected && !this.#transformCaretTarget && !caret.style.width

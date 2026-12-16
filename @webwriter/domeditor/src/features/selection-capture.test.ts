@@ -277,6 +277,16 @@ describe("capture outline selection", () => {
     }
   })
 
+  it.each(["selection-capture-edge-left", "transform-overlay-edge-left"])("middle-clicking %s selects its widget and releases capture", part => {
+    const widget = el("interactive-widget")
+    feature.captureElement(widget)
+    const edge = editor.appendix.querySelector(`[part~="${part}"]`)!
+    const {down, up, click} = middleClick(edge)
+    expect([down, up, click].every(event => event.defaultPrevented)).toBe(true)
+    expect(feature.isCaptureSelection).toBe(false)
+    expect($.selectedElement).toBe(widget)
+  })
+
   it("ignores an outline whose captured element was removed", () => {
     const widget = el("interactive-widget")
     feature.captureElement(widget)

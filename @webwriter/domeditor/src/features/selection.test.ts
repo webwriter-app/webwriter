@@ -1777,6 +1777,114 @@ describe("document hover outlines around native floats", () => {
     return feature.hoverCaret!
   }
 
+  it.each(["primary", "middle"])("selects the element owning the hovered border on a %s click without starting a text drag", button => {
+    const paragraph = el("p", "First ") as HTMLElement
+    const strong = document.createElement("strong")
+    strong.textContent = "answer"
+    paragraph.append(strong)
+    el("p", "Other")
+    $.move(paragraph.firstChild!, 1)
+    const before = document.body.innerHTML
+    rect(paragraph, 20, 20, 200, 30)
+    const caret = hover(strong)
+    expect(caret.getAttribute("part")).not.toContain("hover-caret-selectable")
+    expect(caret.style.getPropertyValue("--hover-border-outset")).toBe("16px")
+    expect(caret.style.getPropertyValue("--hover-border-width")).toBe("20px")
+    strong.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 75, clientY: 23}))
+    expect(caret.getAttribute("part")).not.toContain("hover-caret-selectable")
+    strong.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 75, clientY: 25}))
+    expect(caret.getAttribute("part")).toContain("hover-caret-selectable")
+    const options = {bubbles: true, composed: true, cancelable: true}
+    caret.dispatchEvent(new PointerEvent("pointerover", options))
+    caret.dispatchEvent(new PointerEvent("pointermove", options))
+    if(button === "middle") {
+      const {down, up, click} = middleClick(caret, {clientX: 16, clientY: 28})
+      expect([down, up, click].every(event => event.defaultPrevented)).toBe(true)
+    }
+    else {
+      const down = new PointerEvent("pointerdown", options)
+      pointerClick(caret, down)
+      expect(down.defaultPrevented).toBe(true)
+    }
+    expect($.selectedElement).toBe(paragraph)
+    expect(feature.selectionCaret?.getAttribute("part")).toContain("selection-caret-node")
+    expect(caret.getAttribute("part")).toContain("hover-caret-suppressed")
+    expect(caret.getAttribute("part")).not.toContain("hover-caret-selectable")
+    expect(feature.isInDragSelection).toBe(false)
+    expect(document.body.innerHTML).toBe(before)
+  })
+
+  it("cancels a middle click after a drag or a change of frame owner", () => {
+    const first = el("p", "First") as HTMLElement
+    const second = el("p", "Second") as HTMLElement
+    rect(first, 20, 20, 200, 30)
+    rect(second, 20, 50, 200, 30)
+    const arm = (target: HTMLElement, clientY: number) => {
+      const caret = hover(target)
+      target.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 75, clientY}))
+      expect(caret.getAttribute("part")).toContain("hover-caret-selectable")
+      return caret
+    }
+    const caret = arm(first, 30)
+    const init = {button: 1, bubbles: true, composed: true, cancelable: true, clientX: 16, clientY: 49}
+    for(const action of ["move", "retarget"]) {
+      caret.dispatchEvent(new PointerEvent("pointerdown", {...init, buttons: 4}))
+      if(action === "move") caret.dispatchEvent(new PointerEvent("pointermove", {...init, buttons: 4, clientY: 30}))
+      else arm(second, 60)
+      caret.dispatchEvent(new PointerEvent("pointerup", init))
+      caret.dispatchEvent(new MouseEvent("auxclick", init))
+      expect($.selectedElement).toBeUndefined()
+    }
+  })
+
+  it("uses only the selection outline for selected and capture-selected targets", async () => {
+    const widget = el("interactive-widget") as HTMLElement
+    const paragraph = el("p", "Other") as HTMLElement
+    const caret = hover(widget)
+    feature.captureElement(widget)
+    expect(feature.selectionCaret?.getAttribute("part")).toContain("selection-caret-capture")
+    expect(caret.getAttribute("part")).toContain("hover-caret-suppressed")
+    feature.selectElement(widget)
+    expect(caret.getAttribute("part")).toContain("hover-caret-suppressed")
+    hover(paragraph)
+    expect(caret.getAttribute("part")).not.toContain("hover-caret-suppressed")
+    feature.showStyleTargetHover([paragraph, widget])
+    expect(caret.getAttribute("part")).not.toContain("hover-caret-suppressed")
+    expect(editor.appendix.querySelectorAll('[part~="hover-caret-suppressed"]')).toHaveLength(1)
+    feature.showStyleTargetHover(null)
+    hover(widget)
+    $.move(paragraph.firstChild!, 1)
+    feature.processSelection()
+    await frame()
+    expect(caret.getAttribute("part")).not.toContain("hover-caret-suppressed")
+  })
+
+  it("ignores secondary presses, toolbox previews and a stale hover owner", () => {
+    const paragraph = el("p", "Text") as HTMLElement
+    const other = el("p", "Other")
+    $.move(other.firstChild!, 2)
+    rect(paragraph, 20, 20, 200, 30)
+    const caret = hover(paragraph)
+    paragraph.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 75, clientY: 30}))
+    expect(caret.getAttribute("part")).toContain("hover-caret-selectable")
+    const press = (button = 0) => caret.dispatchEvent(new PointerEvent("pointerdown", {button, bubbles: true, composed: true, cancelable: true}))
+    press(2)
+    expect($.selectedElement).toBeUndefined()
+    feature.showStyleTargetHover(other)
+    expect(caret.getAttribute("part")).not.toContain("hover-caret-selectable")
+    press()
+    expect($.selectedElement).toBeUndefined()
+    // Returning directly to the document can skip the toolbox's mouseleave.
+    hover(paragraph)
+    paragraph.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: 75, clientY: 30}))
+    expect(hasPresentationState(other, "style-target-hovered")).toBe(false)
+    expect(caret.getAttribute("part")).toContain("hover-caret-selectable")
+    paragraph.replaceWith(paragraph.cloneNode(true))
+    press()
+    expect($.selectedElement).toBeUndefined()
+    expect(document.getSelection()?.anchorNode).toBe(other.firstChild)
+  })
+
   it("hovers the breadcrumb's authored quote and clears its presentation on leaving", () => {
     const quote = el("blockquote", "A quotation")
     const authored = editor.toHTML(true)

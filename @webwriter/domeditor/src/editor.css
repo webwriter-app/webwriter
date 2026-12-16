@@ -676,7 +676,7 @@ body::part(hover-caret) {
   box-sizing: border-box;
   width: anchor-size(width);
   height: anchor-size(height);
-  outline: 1px dotted var(--sl-color-gray-400, black);
+  outline: 1px dotted var(--sl-color-gray-400, #94a3b8);
   outline-offset: 2px;
   pointer-events: none;
   user-select: none;
@@ -692,8 +692,31 @@ body:state(ww-style-target-hovered)::part(hover-caret) {
   display: block;
 }
 
-body:has(:state(ww-element-hovered))::part(hover-caret) {
-  outline: 2px dotted var(--sl-color-primary-400);
+/* Keep the center open to caret placement and embedded controls. */
+body::part(hover-caret-selectable)::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--hover-border-outset));
+  pointer-events: auto;
+  cursor: pointer;
+  --start: var(--hover-border-width);
+  --end: calc(100% - var(--hover-border-width));
+  clip-path: polygon(evenodd,
+    0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+    var(--start) var(--start), var(--end) var(--start), var(--end) var(--end),
+    var(--start) var(--end), var(--start) var(--start));
+}
+
+body:has(:state(ww-element-hovered))::part(hover-caret),
+body::part(hover-caret-selectable):hover {
+  --hover-edge-color: var(--sl-color-gray-400, #94a3b8);
+  --hover-edge-width: 2px;
+  outline-width: var(--hover-edge-width);
+  outline-color: var(--hover-edge-color);
+}
+
+body::part(hover-caret-selectable hover-caret-floats)::after {
+  clip-path: var(--hover-float-border);
 }
 
 body::part(hover-caret-floats),
@@ -710,14 +733,9 @@ body::part(selection-float-outline) {
   height: calc(100% + 8px);
   overflow: hidden;
   fill: none;
-  stroke: var(--sl-color-gray-400, black);
-  stroke-width: 1px;
+  stroke: var(--hover-edge-color, var(--sl-color-gray-400, #94a3b8));
+  stroke-width: var(--hover-edge-width, 1px);
   stroke-dasharray: 1 3;
-}
-
-body:has(:state(ww-element-hovered))::part(hover-float-outline) {
-  stroke: var(--sl-color-primary-400);
-  stroke-width: 2px;
 }
 
 body::part(selection-float-outline) {
@@ -736,7 +754,7 @@ body::part(hover-caret-board) {
   display: none !important;
 }
 
-/* A hovered capture selection, summary or caption keeps its own outline.
+/* A selected element, summary or caption keeps its own outline.
  * The selection feature states that on the outline: :hover inside BODY:has()
  * would restyle the whole document on every hover change. The repeated
  * negation keeps the specificity of the rules this replaces. */
@@ -759,6 +777,7 @@ body:state(ww-template-active):has(> [role~="document"]:state(ww-element-hovered
 }
 
 body:has(:state(ww-snippet-hovered):state(ww-element-hovered))::part(hover-caret) {
+  --hover-edge-color: var(--sl-color-primary-400);
   display: block;
 }
 
@@ -2176,8 +2195,12 @@ body::part(transform-overlay-board-hovered),
 body::part(transform-overlay-board-selected) {
   --ww-transform-color: var(--sl-color-primary-400);
   --ww-transform-hover-color: var(--sl-color-primary-300);
-  outline: 2px dotted var(--ww-transform-color);
-  outline-offset: 2px;
+}
+body::part(transform-overlay-board-hovered) {
+  outline-color: var(--sl-color-gray-400, #94a3b8);
+}
+body::part(transform-overlay-board-selected) {
+  outline-color: var(--ww-transform-color);
 }
 body:state(ww-structural-part-selected)::part(selection-caret-node),
 body:state(ww-structural-part-selected)::part(selection-caret-capture),

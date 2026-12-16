@@ -760,7 +760,12 @@ export class DOMEditor {
     if(feature.readerPermission === "select") {
       // Release/cleanup events must still finish a gesture outside its region.
       if(["pointerup", "pointermove", "mousemove", "pointercancel", "mouseup", "dragend", "dragleave", "lostpointercapture"].includes(event.type)) return true
-      if(isAppendixInteraction(event)) return this.allowsSelection("select")
+      if(isAppendixInteraction(event)) {
+        // A hover outline establishes a selection even when the previous
+        // caret was in a locked region or there was no selection at all.
+        const owner = feature === this.features.selection && event instanceof MouseEvent && this.features.selection.frameOwner(event)
+        return owner ? this.allows("select", owner) : this.allowsSelection("select")
+      }
       return target && document.body.contains(target) ? this.allows("select", target) : this.allowsSelection("select")
     }
     if(isWidgetShadowInteraction(event, this.schema) || isFormControlInteraction(event)) return false

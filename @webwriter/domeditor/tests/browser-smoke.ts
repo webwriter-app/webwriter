@@ -302,15 +302,15 @@ await check("empty document starts at its paragraph", () => {
   }
   finally { fresh.destroy() }
 })
-await check("document frames align with text", async () => {
-  document.body.innerHTML = "<details open><summary>Nested content</summary><p>Frame alignment</p></details>"
+await check("document frames align with text through selection and scrolling", async () => {
+  document.body.innerHTML = '<details open style="height:140px;overflow:auto"><summary>Nested content</summary><p>Frame alignment</p><p>Hover alignment</p><p style="height:300px">Below</p></details>'
   const theme = document.createElement("style")
   theme.textContent = defaultDocumentTheme.source
   document.head.append(theme)
   const fresh = new DOMEditor()
   try {
     const paragraph = document.querySelector("details p") as HTMLElement
-    await new Promise(requestAnimationFrame)
+    await layoutFrame("initial paragraph layout")
     fresh.features.transformation.startTransform(paragraph)
     const frame = fresh.features.transformation.overlay
     for(const gutter of ["stable both-edges", "auto"]) {
@@ -323,7 +323,9 @@ await check("document frames align with text", async () => {
       const text = textRange.getBoundingClientRect()
       assert(Math.abs(target.left - actual.left) < 2 && Math.abs(target.right - actual.right) < 2
         && text.left >= actual.left - 2,
-        `frame offset: ${JSON.stringify({target: target.toJSON(), actual: actual.toJSON(), text: text.toJSON(), gutter})}`)
+        `frame offset: ${JSON.stringify({target: target.toJSON(), actual: actual.toJSON(), text: text.toJSON(), gutter,
+          anchor: getComputedStyle(paragraph).getPropertyValue("anchor-name"), control: getComputedStyle(frame).getPropertyValue("position-anchor"),
+          supports: CSS.supports("width", "anchor-size(width)"), display: getComputedStyle(frame).display})}`)
     }
     fresh.features.selection.selectElement(paragraph)
     const selectionFrame = fresh.features.selection.selectionCaret
@@ -331,14 +333,29 @@ await check("document frames align with text", async () => {
     const target = paragraph.getBoundingClientRect(), selected = selectionFrame!.getBoundingClientRect()
     assert(Math.abs(target.left - selected.left) < 2,
       `selection frame offset: ${JSON.stringify({target: target.toJSON(), selected: selected.toJSON()})}`)
-    setPresentationState(paragraph, "element-hovered")
     paragraph.dispatchEvent(new PointerEvent("pointerover", {bubbles: true, composed: true}))
-    await new Promise(requestAnimationFrame)
     const hoverFrame = fresh.features.selection.hoverCaret
-    assert(hoverFrame, "hovered paragraph has no hover frame")
+    assert(hoverFrame && getComputedStyle(hoverFrame).display === "none", "selected paragraph has a duplicate hover outline")
+    const neighbor = paragraph.nextElementSibling!
+    setPresentationState(neighbor, "element-hovered")
+    neighbor.dispatchEvent(new PointerEvent("pointerover", {bubbles: true, composed: true}))
+    await layoutFrame("hover outline")
+    const neighborBox = neighbor.getBoundingClientRect()
     const hovered = hoverFrame!.getBoundingClientRect()
-    assert(Math.abs(target.left - hovered.left) < 2,
-      `hover frame offset: ${JSON.stringify({target: target.toJSON(), hovered: hovered.toJSON()})}`)
+    assert(Math.abs(neighborBox.left - hovered.left) < 2 && Math.abs(neighborBox.top - hovered.top) < 2,
+      `hover frame offset: ${JSON.stringify({target: neighborBox.toJSON(), hovered: hovered.toJSON()})}`)
+    const scroller = paragraph.parentElement!
+    scroller.scrollTop = 16
+    await layoutFrame("nested scroll")
+    await layoutFrame("outline refresh after scrolling")
+    const moved = paragraph.getBoundingClientRect()
+    assert(Math.abs(target.top - moved.top - 16) < 2, "the test paragraph did not scroll")
+    for(const [outline, box] of [[frame, moved], [selectionFrame!, moved], [hoverFrame!, neighbor.getBoundingClientRect()]] as const) {
+      const rect = outline.getBoundingClientRect()
+      assert((["left", "top", "width", "height"] as const).every(k => Math.abs(rect[k] - box[k]) < 2),
+        `outline did not follow the scrolled paragraph: ${JSON.stringify({part: outline.getAttribute("part"), rect, box,
+          visibility: document.visibilityState, focused: document.hasFocus(), selected: $.selectedElement?.localName})}`)
+    }
   }
   finally { fresh.destroy(); theme.remove(); document.documentElement.style.removeProperty("scrollbar-gutter") }
 })
