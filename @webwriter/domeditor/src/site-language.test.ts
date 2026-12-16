@@ -70,6 +70,7 @@ describe("preferredLanguage", () => {
     expect(t("Open WebWriter")).toBe("Open WebWriter")
     setLanguage("de-CH", false)
     expect(t("Close")).toBe("Schliessen")
+    expect(t("License/Credit...")).toBe("Lizenz/Nachweis...")
     expect(t("Open WebWriter")).toBe("WebWriter öffnen")
     setLanguage("de-DE", false)
     expect(t("Close")).toBe("Schließen")

@@ -1687,7 +1687,7 @@ it.each(["hr", "h1", "h2", "h3", "h4", "h5", "h6"])("hides caption controls for 
   toolbox.elementStyle = {target: {localName, namespaceURI: "http://www.w3.org/1999/xhtml"}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
   await toolbox.updateComplete
   expect(toolbox.shadowRoot!.querySelector('.caption-button-group')).toBeNull()
-  expect(toolbox.shadowRoot!.querySelector('[aria-label="Edit attribution"]')).toBeNull()
+  expect(toolbox.shadowRoot!.querySelector("button.attribution-field")).toBeNull()
 })
 
 it("distinguishes default placement from explicit margins and float placement", async () => {
@@ -1866,7 +1866,7 @@ it("reflects an existing table caption's top placement", async () => {
   expect(top.disabled).toBe(false)
 })
 
-it("opens attribution below Caption and clears a configured caption with its label action", async () => {
+it("opens License/Credit beside the caption buttons and clears a configured caption with its label action", async () => {
   const toolbox = await mountToolbox()
   toolbox.selectTool("Edit")
   toolbox.elementStyle = {target: {localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml"}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
@@ -1876,8 +1876,10 @@ it("opens attribution below Caption and clears a configured caption with its lab
   const controls = toolbox.shadowRoot!.querySelector(".float-action-controls")!
   const clear = () => controls.querySelector<HTMLButtonElement>('[aria-label="Clear Caption"]')!
   expect(clear().style.visibility).toBe("hidden")
-  const attribution = controls.querySelector<HTMLButtonElement>('[aria-label="Edit attribution"]')!
-  expect(controls.querySelector('[aria-label="Caption"]')!.compareDocumentPosition(attribution) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const attribution = controls.querySelector<HTMLButtonElement>("button.attribution-field")!
+  expect(controls.querySelector(".caption-button-group")!.nextElementSibling).toBe(attribution)
+  expect(attribution.textContent).toBe("License/Credit...")
+  expect(attribution.getAttribute("aria-haspopup")).toBe("dialog")
   attribution.click()
   expect(actions.mock.calls.at(-1)![0].detail).toEqual({type: "openAttribution"})
   toolbox.captionPosition = "below"
@@ -1893,7 +1895,7 @@ it("opens attribution below Caption and clears a configured caption with its lab
   toolbox.elementStyle = {...toolbox.elementStyle, target: {localName: "body", namespaceURI: "http://www.w3.org/1999/xhtml", documentRoot: true}}
   toolbox.selectedElementTypes = [{element: {localName: "p", namespaceURI: "http://www.w3.org/1999/xhtml", path: null, name: "Paragraph", attributes: {}}, count: 2, style: toolbox.elementStyle, styleProperties: [], configuredWidgetOptions: []}]
   await toolbox.updateComplete
-  expect(toolbox.shadowRoot!.querySelector('[aria-label="Edit attribution"]')).not.toBeNull()
+  expect(toolbox.shadowRoot!.querySelector("button.attribution-field")).not.toBeNull()
   expect(toolbox.shadowRoot!.querySelector('ribbon-drawer[label="Style"]')).not.toBeNull()
   expect(toolbox.shadowRoot!.querySelector('ribbon-drawer[label="Theme"]')).toBeNull()
   expect(toolbox.shadowRoot!.querySelector('[data-specialized="p"]')).not.toBeNull()
@@ -1991,7 +1993,7 @@ it("keeps attribution on ordinary widgets and leaves page layout to the layout s
   toolbox.elementSelected = true
   toolbox.elementStyle = {target: {localName: "custom-widget", namespaceURI: "http://www.w3.org/1999/xhtml", canFillViewport: true}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
   await toolbox.updateComplete
-  expect(toolbox.shadowRoot!.querySelector('[aria-label="Edit attribution"]')).not.toBeNull()
+  expect(toolbox.shadowRoot!.querySelector("button.attribution-field")).not.toBeNull()
   expect(toolbox.shadowRoot!.querySelector('.fill-page, [aria-label="Fill page"]')).toBeNull()
   toolbox.elementStyle = {...toolbox.elementStyle, target: {...toolbox.elementStyle.target!, fillViewport: true, documentRoot: true}}
   await toolbox.updateComplete

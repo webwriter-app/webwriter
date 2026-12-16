@@ -5940,7 +5940,7 @@ await check("toolbox attribution opens for multiple elements and deletes metadat
     await toolbox.updateComplete
     const ui = editor.appendix.querySelector<HTMLElement>(".◆attribution-ui")!, popup = ui.querySelector<HTMLElement>(".popup")!
     editor.addAppendix(doc.createElement("div"))
-    toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Edit attribution"]')!.click()
+    toolbox.shadowRoot!.querySelector<HTMLButtonElement>("button.attribution-field")!.click()
     await layoutFrame()
     assert(!popup.hidden && popup.matches(":popover-open") && view.getComputedStyle(popup).display !== "none", "toolbox attribution did not remain visible")
     assert(popup.querySelector(".selection-summary")!.textContent!.includes("2 elements"), "dialog lost the multiple selection")
@@ -5951,7 +5951,7 @@ await check("toolbox attribution opens for multiple elements and deletes metadat
     save.click()
     assert(elements.every(element => element.getAttribute(attributionAttributes.name) === "Shared author"), "attribution was not saved to every selected element")
     doc.getSelection()!.setBaseAndExtent(elements[0].firstChild!, 0, elements[1].firstChild!, 6)
-    toolbox.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Edit attribution"]')!.click()
+    toolbox.shadowRoot!.querySelector<HTMLButtonElement>("button.attribution-field")!.click()
     remove.click()
     assert(elements.every(element => !element.hasAttribute(attributionAttributes.name)), "Delete did not remove every selected attribution")
     assert(!editor.toHTML(true).includes("◆attribution-ui"), "attribution controls leaked into authored HTML")

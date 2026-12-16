@@ -9,6 +9,7 @@ import "./media-source-info"
 import type {FloatInfo} from "./float-info"
 import {css, html, nothing, type TemplateResult} from "lit"
 import {guard} from "lit/directives/guard.js"
+import {join} from "lit/directives/join.js"
 import {ref} from "lit/directives/ref.js"
 import {live} from "lit/directives/live.js"
 import {unsafeSVG} from "lit/directives/unsafe-svg.js"
@@ -208,10 +209,13 @@ export class DomEditorToolbox extends EditingControls {
     .caption-label-row {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; margin-top: .4rem}
     :is(.caption-top, .float-pin, .float-full-width) {display: inline-flex; align-items: center; gap: .2rem; font: inherit; color: inherit; white-space: nowrap}
     :is(.caption-top, .float-pin, .float-full-width) input {width: .7rem; height: .7rem; margin: 0}
-    .attribution-field {display: grid; grid-template-columns: 44% minmax(0, 1fr); gap: .35rem; align-items: center; margin-top: .4rem}
+    .caption-actions {display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: .125rem}
+    .caption-actions .caption-label-row {flex-wrap: nowrap; gap: .125rem}
+    .caption-actions .field-label > span {min-width: 0; hyphens: auto}
+    .caption-actions .attribution-field {margin-inline-start: .35rem}
     .viewport-placement {border: 0; padding: 0; margin: 0; min-width: 0}
     .viewport-placement:disabled {opacity: .5}
-    .attribution-field > button {min-width: 0; min-height: 1.7rem; background: #f7f7f7; border-color: #c5ccd5; font: .68rem/1.2 system-ui, sans-serif}
+    .layout-action-controls .attribution-field {width: 5rem; justify-self: end; min-height: 1.55rem; padding: 0 .25rem; border-color: #c5ccd5; font: .68rem/1.1 system-ui, sans-serif; overflow-wrap: anywhere}
     .float-button-group {display: flex; width: 100%; gap: 0}
     .float-button-group button {position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; flex: 1 1 0; min-width: 0; padding: .35rem; border-width: var(--editor-control-border-width, .5px); border-radius: 0}
     .float-button-group float-info {position: absolute; top: -3px; right: -2px; z-index: 2}
@@ -239,7 +243,7 @@ export class DomEditorToolbox extends EditingControls {
     .grouping-button-group button:disabled {opacity: .4; cursor: default}
     .grouping-button-group .grouping-new svg {width: 1.4rem; height: 1.4rem}
     .grouping-button-group :is(.grouping-left, .grouping-right) svg {width: .875rem; height: .875rem}
-    .caption-button-group {display: grid; grid-template-columns: 1.6rem repeat(3, minmax(0, 1fr))}
+    .caption-button-group {grid-column: 1; display: grid; grid-template-columns: 1.6rem repeat(3, minmax(0, 1fr))}
     .caption-button-group button {min-height: 1.55rem; padding: .1rem .25rem; margin: 0; border-radius: 0}
     .caption-button-group button + button {margin-left: -.5px}
     .caption-button-group .caption-none {padding: .15rem .1rem; border-radius: .2rem 0 0 .2rem}
@@ -1676,7 +1680,7 @@ export class DomEditorToolbox extends EditingControls {
     if(this.activeTool !== "Edit" || this.documentSelected) return nothing
     if(target?.popupRole) return nothing
     if(!target?.fillViewport && (target?.documentRoot || target?.localName === "body")) return this.selectedElementTypes.length
-      ? html`<div class="layout-action-controls float-action-controls">${this.renderAttributionField()}</div>` : nothing
+      ? html`<div class="layout-action-controls float-action-controls">${this.renderAttributionButton()}</div>` : nothing
     if(["td", "th"].includes(target?.localName ?? "")) return nothing
     const float = target?.float ?? floatSideFromStyles(style.computed.float || "none", {
       getPropertyValue: name => style.inline[name]?.value ?? "",
@@ -1784,50 +1788,50 @@ export class DomEditorToolbox extends EditingControls {
                 detail: {type: "setBoardGrouping", mode}, bubbles: true, composed: true,
               }))}>${ribbonIcon(icon)}</button>`)}
           </div>` : nothing}
-          ${!["hr", "h1", "h2", "h3", "h4", "h5", "h6"].includes(target?.localName ?? "") ? html`<span class="float-placement-label caption-label-row">${this.renderFieldLabel(t("Caption"), hasCaption,
-            () => this.dispatchEvent(new CustomEvent("layout-action", {
-              detail: {type: "setCaption", position: "none"}, bubbles: true, composed: true,
-            })), undefined, captionDisabled)}
-            <label class="caption-top"><input type="checkbox" .checked=${captionPosition === "above"}
-              ?disabled=${!hasCaption || captionDisabled}
-              @change=${(event: Event) => this.dispatchEvent(new CustomEvent("layout-action", {
-                detail: {type: "setCaption", position: (event.currentTarget as HTMLInputElement).checked ? "above" : "below"}, bubbles: true, composed: true,
-              }))}>${t("Top")}</label>
-          </span>
-          <div class="float-button-group caption-button-group" ?data-default=${!hasCaption} role="group" aria-label=${t("Caption")} aria-disabled=${captionDisabled}>
-            <button type="button" class="caption-none" aria-label=${t("No caption")} title=${t("No caption")} aria-pressed=${captionPosition === "none"}
-              ?disabled=${captionDisabled}
-              @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-              @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
+          ${!["hr", "h1", "h2", "h3", "h4", "h5", "h6"].includes(target?.localName ?? "") ? html`
+          <div class="caption-actions">
+            <span class="float-placement-label caption-label-row">${this.renderFieldLabel(t("Caption"), hasCaption,
+              () => this.dispatchEvent(new CustomEvent("layout-action", {
                 detail: {type: "setCaption", position: "none"}, bubbles: true, composed: true,
-              }))}>${this.captionIcon("none")}</button>
-            ${(["left", "center", "right"] as const).map(alignment => html`<button type="button"
-              class=${`caption-${captionPlacement}-${alignment}`}
-              aria-label=${t("Caption {position}, align {alignment}", {position: t(captionPlacement), alignment: t(alignment)})}
-              title=${t("Caption {position}, align {alignment}", {position: t(captionPlacement), alignment: t(alignment)})}
-              aria-pressed=${hasCaption && (this.captionAlignment ?? "left") === alignment}
-              ?disabled=${captionDisabled}
-              @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-              @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
-                detail: {type: "setCaption", position: captionPlacement, alignment}, bubbles: true, composed: true,
-              }))}>${this.captionIcon(captionPlacement, alignment)}</button>`)}
+              })), undefined, captionDisabled)}
+              <label class="caption-top"><input type="checkbox" .checked=${captionPosition === "above"}
+                ?disabled=${!hasCaption || captionDisabled}
+                @change=${(event: Event) => this.dispatchEvent(new CustomEvent("layout-action", {
+                  detail: {type: "setCaption", position: (event.currentTarget as HTMLInputElement).checked ? "above" : "below"}, bubbles: true, composed: true,
+                }))}>${t("Top")}</label>
+            </span>
+            <div class="float-button-group caption-button-group" ?data-default=${!hasCaption} role="group" aria-label=${t("Caption")} aria-disabled=${captionDisabled}>
+              <button type="button" class="caption-none" aria-label=${t("No caption")} title=${t("No caption")} aria-pressed=${captionPosition === "none"}
+                ?disabled=${captionDisabled}
+                @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
+                @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
+                  detail: {type: "setCaption", position: "none"}, bubbles: true, composed: true,
+                }))}>${this.captionIcon("none")}</button>
+              ${(["left", "center", "right"] as const).map(alignment => html`<button type="button"
+                class=${`caption-${captionPlacement}-${alignment}`}
+                aria-label=${t("Caption {position}, align {alignment}", {position: t(captionPlacement), alignment: t(alignment)})}
+                title=${t("Caption {position}, align {alignment}", {position: t(captionPlacement), alignment: t(alignment)})}
+                aria-pressed=${hasCaption && (this.captionAlignment ?? "left") === alignment}
+                ?disabled=${captionDisabled}
+                @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
+                @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
+                  detail: {type: "setCaption", position: captionPlacement, alignment}, bubbles: true, composed: true,
+                }))}>${this.captionIcon(captionPlacement, alignment)}</button>`)}
+            </div>
+            ${target?.fillViewport ? nothing : this.renderAttributionButton()}
           </div>` : nothing}
-          ${target?.fillViewport || ["hr", "h1", "h2", "h3", "h4", "h5", "h6"].includes(target?.localName ?? "") ? nothing : this.renderAttributionField()}
           ${this.layoutError ? html`<p class="document-layout-error" role="alert">${this.layoutError}</p>` : ""}
         </div>
     `
   }
 
-  private renderAttributionField() {
-    return html`<div class="attribution-field">
-      <span id="attribution-label" class="float-placement-label">${t("Attribution")}</span>
-      <button type="button" aria-label=${t("Edit attribution")} aria-describedby="attribution-label" aria-haspopup="dialog"
-        ?disabled=${this.historyState.preview !== null || this.htmlPending}
-        @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-        @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
-          detail: {type: "openAttribution"}, bubbles: true, composed: true,
-        }))}>${t("Edit…")}</button>
-    </div>`
+  private renderAttributionButton() {
+    return html`<button type="button" class="attribution-field" aria-haspopup="dialog"
+      ?disabled=${this.historyState.preview !== null || this.htmlPending}
+      @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
+      @click=${() => this.dispatchEvent(new CustomEvent("layout-action", {
+        detail: {type: "openAttribution"}, bubbles: true, composed: true,
+      }))}>${join(t("License/Credit...").split("/"), html`/<wbr>`)}</button>`
   }
 
   private captionIcon(position: "none" | "above" | "below", alignment: "left" | "center" | "right" = "left") {
