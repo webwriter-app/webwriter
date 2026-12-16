@@ -107,6 +107,7 @@ export class TableFeature extends EditorFeature {
   private gapFrame: number | null = null
   private gapResizeObserver: ResizeObserver | null = null
   private gapTable: HTMLTableElement | null = null
+  private gapAnchorFailed = false
   private readonly gapAnchors = createAnchorPositioner()
   private gapNeedsScrollRefresh = false
   private readonly gapParentStyles = new WeakMap<HTMLElement, CSSStyleDeclaration>()
@@ -199,7 +200,15 @@ export class TableFeature extends EditorFeature {
     window.addEventListener("resize", this.scheduleGaps)
     document.addEventListener("webwriter-canvas-zoom", this.scheduleGaps)
     const FrameResizeObserver = document.defaultView?.ResizeObserver
-    if(FrameResizeObserver) this.gapResizeObserver = new FrameResizeObserver(this.scheduleGaps)
+    if(FrameResizeObserver) this.gapResizeObserver = new FrameResizeObserver(entries => {
+      // A table can have a nonempty layout box while a cross-tree CSS
+      // anchor resolves to zero size. Fall back to measured positions.
+      if(this.gapTable && this.gapOverlay && !this.gapOverlay.hidden
+        && entries.some(entry => entry.target === this.gapOverlay && !entry.contentRect.width && !entry.contentRect.height)) {
+        this.gapAnchorFailed = true
+      }
+      this.scheduleGaps()
+    })
     this.scheduleGaps()
     const FrameMutationObserver = document.defaultView?.MutationObserver
     if(FrameMutationObserver) {
@@ -426,14 +435,16 @@ export class TableFeature extends EditorFeature {
       this.gapNeedsScrollRefresh = true
       return
     }
+    const overlay = this.gapOverlay ?? this.createGapOverlay()
     if(this.gapTable !== table) {
       this.gapResizeObserver?.disconnect()
       this.gapResizeObserver?.observe(table)
       this.gapResizeObserver?.observe(document.body)
       this.gapTable = table
+      this.gapAnchorFailed = false
+      this.gapResizeObserver?.observe(overlay)
     }
-    const overlay = this.gapOverlay ?? this.createGapOverlay()
-    const anchored = CSS.supports("position-anchor", "--ww-table")
+    const anchored = !this.gapAnchorFailed && CSS.supports("position-anchor", "--ww-table")
     const clip = this.gapClip(table, anchored ? rect.left : -fixedClientX(0), anchored ? rect.top : 0)
     // Sticky rows or cells can move relative to the table itself.
     const checked = new Set<Element>([table])

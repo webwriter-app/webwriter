@@ -242,13 +242,24 @@ it("keeps the visibility of each surviving cell when editing a rectangle", edito
   finally { teardown() }
 })
 
-it.each([true, false])("limits table controls to the intersection of nested scrollers (anchors: %s)", async anchored => {
+it.each(["available", "unresolved", "unsupported"])("limits table controls to the intersection of nested scrollers (anchors: %s)", async mode => {
   const {setup, teardown} = createSelectionHarness(vi)
   const css = CSS
   vi.stubGlobal("CSS", Object.assign(Object.create(css), {
-    supports: (property: string, value?: string) => value === "--ww-table" ? anchored
+    supports: (property: string, value?: string) => value === "--ww-table" ? mode !== "unsupported"
       : value === undefined ? css.supports(property) : css.supports(property, value),
   }))
+  if(mode === "unresolved") {
+    // The browser accepts the CSS, but cannot resolve the anchor across
+    // the shadow boundary. The control layer is left with no dimensions.
+    vi.stubGlobal("ResizeObserver", class extends ResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) { super(callback) }
+      observe(target: Element) {
+        if(target.classList.contains("◆table-gaps")) queueMicrotask(() =>
+          this.callback([{target, contentRect: new DOMRect()} as ResizeObserverEntry], this))
+      }
+    })
+  }
   const {editor} = setup()
   try {
     document.body.innerHTML = `<blockquote style="overflow:auto"><details open style="overflow:auto"><summary>Table</summary>${markup(slots)}</details></blockquote>`
@@ -287,7 +298,8 @@ it.each([true, false])("limits table controls to the intersection of nested scro
       expect(columns.map(button => button.inert)).toEqual(columns.map((_, i) => !visible(left + 80 * i, top - 8)))
       expect(editor.features.table.selectedCells).toHaveLength(4)
     }), {...propertyOptions(12), examples: [[0, 0], [12, 22], [13, 23], [120, 80], [0, 0]]})
-    if(anchored) expect(measure).not.toHaveBeenCalled()
+    if(mode === "available") expect(measure).not.toHaveBeenCalled()
+    else expect(measure).toHaveBeenCalled()
     document.body.append(table)
     await frame()
     await frame()
