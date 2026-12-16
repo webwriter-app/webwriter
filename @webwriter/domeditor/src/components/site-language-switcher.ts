@@ -10,7 +10,7 @@ export class SiteLanguageSwitcher extends LitElement {
   static styles = css`
     :host {display: inline-block; max-inline-size: 100%; font: inherit; color: #536174}
     :host([label]) label {display: flex; flex-wrap: wrap; align-items: center; gap: .5rem}
-    select {font: inherit; color: #263142; background: white; border: 1px solid #dfe5ed; border-radius: .35rem; padding: .5rem; max-inline-size: 100%; cursor: pointer}
+    select {font: inherit; color: #263142; background: white; border: 1px solid #dfe5ed; border-radius: .35rem; padding: .5rem; max-inline-size: 100%; cursor: pointer; -webkit-user-select: text; user-select: text}
     select:focus-visible {outline: 2px solid #155e9b; outline-offset: 3px}
   `
 
