@@ -7,7 +7,7 @@ import {effectiveDistribution, hydrateDistributionInstructions, readDistribution
 import {distributionFragment, distributionSnapshot} from "./distribution-snapshot"
 import {validateDistributionChange} from "./distribution-validation.js"
 import type {DistributionConfig, DistributionPermission} from "./distribution.js"
-import {widgetLookupForTags} from "./editor-artifacts"
+import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
 import {language, languageDirection, setReaderLanguage, t} from "./site-language"
 import {canvasFallbackId} from "./canvas-viewer.js"
 
@@ -45,6 +45,9 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
   if(!configs.size || root.designMode === "on") return null
   const view = root.defaultView
   if(!view || !root.body || root.body.shadowRoot?.querySelector(".◆distribution-reader")) return null
+  // The preview bridge can load after the reader takes its first snapshot.
+  // Both must exclude the same bootstrap nodes from change validation.
+  registerFrameArtifacts(root)
   const canvasFallback = root.head?.querySelector<HTMLStyleElement>(`style#${canvasFallbackId}`)?.sheet
   setReaderLanguage(root.documentElement.lang, translations)
   const locale = language()

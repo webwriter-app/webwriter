@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import {afterEach, describe, expect, it, vi} from "vitest"
+import {parseFragment} from "parse5"
 import {bundleLocalPreviewPackages, editorFrameHTML, previewFrameHTML, type EditorFrameOptions, type PreviewFrameOptions} from "./frame-document"
 import * as offlineBundler from "./offline-module-bundler"
 import {defaultDocumentTheme, documentTheme} from "./document-themes"
@@ -250,6 +251,19 @@ describe("local live preview bundles", () => {
       {id: "widget", packageName: "fixture", packageVersion: "1", exportName: "./widget", kind: "widget", label: "Widget", insertable: true, tagName: "demo-widget", scriptUrl: script, styleUrl: style},
       {id: "unused", packageName: "fixture", packageVersion: "1", exportName: "./unused", kind: "widget", label: "Unused", insertable: true, tagName: "unused-widget", scriptUrl: unused},
     ]}
+
+  it("keeps an editable widget and its module outside the inline permission reader", () => {
+    const source = parse("<demo-widget></demo-widget><p>After</p>")
+    writeDistributionConfig(source.querySelector("demo-widget")!, {...emptyDistributionConfig(), permissions: ["edit", "style"]})
+    const options = previewOptions({packages: [pkg]})
+    // happy-dom skips the HTML tokenizer's double-escaped script state.
+    const {childNodes} = parseFragment(previewFrameHTML(source, options))
+    const scripts = childNodes.flatMap(node => node.nodeName === "script" && "attrs" in node
+      ? node.attrs.filter(attr => attr.name === "src").map(attr => attr.value) : [])
+    expect(scripts).toContain(script.replace(hostOrigin, frameOrigin))
+    expect(scripts).toContain(options.entryURL)
+    expect(childNodes.map(node => node.nodeName)).toContain("demo-widget")
+  })
 
   it("embeds only required local entries and reinstalls them after learner sanitization", async () => {
     const bundle = vi.spyOn(offlineBundler, "bundleOfflineModules").mockResolvedValue({js: 'customElements.define("demo-widget", class extends HTMLElement {})', css: "demo-widget {color: red}"})

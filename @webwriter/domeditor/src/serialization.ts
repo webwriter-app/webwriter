@@ -153,7 +153,9 @@ function appendRuntimeScript(head: HTMLHeadElement, id: string, entry: keyof typ
     if(entry === "canvas") script.setAttribute("blocking", "render")
     const extras = [canvas ? layoutRuntime.snapshotLoader : "", insert ? layoutRuntime.distributionInsertSource : ""].filter(Boolean)
     const code = extras.length ? `{\n${extras.join("\n")}\n${source}\n}` : source
-    script.textContent = code.replace(/<\/script/gi, "<\\/script")
+    // A literal <!-- followed by <script> puts the HTML parser in the double-escaped
+    // state, where it ignores this module's closing tag and consumes the page.
+    script.textContent = code.replace(/<(?=!--|\/script)/gi, "\\x3c")
   }
   else {
     script.src = runtimeAssetURL(`dist/${entry}.js`)

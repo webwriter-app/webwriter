@@ -67,7 +67,7 @@ if(nonce && hostOrigin && window.parent !== window) {
       positions()
     }
   }
-  document.designMode = "off"
+  if(!document.body?.shadowRoot?.querySelector(".◆distribution-reader")) document.designMode = "off"
   document.body?.removeAttribute("contenteditable")
   window.addEventListener("message", event => {
     if(event.source !== window.parent || event.origin !== hostOrigin || event.data?.bridgeNonce !== nonce) return
