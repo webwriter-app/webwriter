@@ -46,12 +46,20 @@ export function validLiveSessionWidgetEvent(value) {
 }
 
 /** Apply a single serialized preview update to an isolated playback document. */
-export function applyPreviewUpdate(doc, encoded) {
-  if(typeof encoded !== "string" || !encoded.length || encoded.length > MAX_UPDATE_SIZE * 2
+export function applyPreviewUpdate(doc, encoded, maxEncodedLength = MAX_UPDATE_SIZE * 2) {
+  if(typeof encoded !== "string" || !encoded.length || encoded.length > maxEncodedLength
     || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw new TypeError("Invalid preview update")
   const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0))
+  // Yjs transactions do not roll back on error. Check the update before it can
+  // create a foreign root or embed another shared type in the preview text.
+  // A null parent inherits the root from a neighboring text item.
+  for(const item of Y.decodeUpdate(bytes).structs) {
+    if(!(item instanceof Y.Item) || item.parent !== null && item.parent !== "preview" || item.parentSub !== null
+      || !(item.content instanceof Y.ContentString || item.content instanceof Y.ContentDeleted)) throw new TypeError("Invalid preview update")
+  }
+  if([...doc.share.keys()].some(key => key !== "preview")) throw new TypeError("Invalid preview document")
   Y.applyUpdate(doc, bytes)
-  if(doc.store.pendingStructs || doc.store.pendingDs || [...doc.share.keys()].some(key => key !== "preview")) throw new TypeError("Incomplete preview update")
+  if(doc.store.pendingStructs || doc.store.pendingDs) throw new TypeError("Incomplete preview update")
   return doc.getText("preview").toString()
 }
 // y-websocket reserves message types 0–3. Feedback uses the authenticated

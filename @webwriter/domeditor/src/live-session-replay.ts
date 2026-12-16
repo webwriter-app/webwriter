@@ -46,12 +46,9 @@ export function restoreReplayCheckpoint(checkpoint: ReplayCheckpoint) {
   try {
     for(const state of checkpoint.states) states.set(state.learner, state)
     for(const [learner, encoded] of Object.entries(checkpoint.documents)) {
-      if(typeof encoded !== "string" || !encoded.length || encoded.length > maxReplayBytes
-        || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw new TypeError("Invalid replay checkpoint")
       const doc = new Y.Doc(); documents.set(learner, doc)
-      Y.applyUpdate(doc, Uint8Array.from(atob(encoded), character => character.charCodeAt(0)))
-      if(doc.store.pendingStructs || doc.store.pendingDs || [...doc.share.keys()].some(key => key !== "preview")
-        || !states.has(learner) || states.get(learner)?.html !== doc.getText("preview").toString()) throw new TypeError("Invalid replay checkpoint")
+      const html = applyPreviewUpdate(doc, encoded, maxReplayBytes)
+      if(states.get(learner)?.html !== html) throw new TypeError("Invalid replay checkpoint")
     }
     return {documents, states}
   }
