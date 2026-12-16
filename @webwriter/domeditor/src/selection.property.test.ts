@@ -24,6 +24,24 @@ it("keeps widget focus independent of unfinished gestures and preserves the priv
   finally { teardown() }
 })
 
+it("recognizes a new control after cancellation even without focus events at the host", () => {
+  const {setup, teardown, el} = createSelectionHarness(vi)
+  const stop = (event: Event) => event.stopImmediatePropagation()
+  window.addEventListener("focusin", stop, true)
+  window.addEventListener("focusout", stop, true)
+  try {
+    const {editor} = setup()
+    checkCaptureGesture(editor, el("answer-widget"), {
+      ending: "cancel", nested: true, optOut: false, backwards: true, refresh: true,
+    })
+  }
+  finally {
+    window.removeEventListener("focusin", stop, true)
+    window.removeEventListener("focusout", stop, true)
+    teardown()
+  }
+})
+
 it("releases a selected section when the user reverses the range before selectionchange", () => {
   const {setup, teardown, el} = createSelectionHarness(vi)
   const {feature} = setup()

@@ -161,7 +161,7 @@ export class SelectionFeature extends EditorFeature {
 
   #sharedRefreshQueued = false
   #capturedElement: Element | null = null
-  #captureClick: {element: Element, event: PointerEvent, pointerId?: number, x: number, y: number, released: boolean, cancelled: boolean,
+  #captureClick: {element: Element, focused?: Element, event: PointerEvent, pointerId?: number, x: number, y: number, released: boolean, cancelled: boolean,
     requested?: {preserveNativeSelection?: boolean}} | null = null
   #middleClickSelection: {origin: Element, selected: Element} | null = null
   #middlePress: {x: number, y: number, moved: boolean, frameOwner: Element | null} | null = null
@@ -3909,8 +3909,18 @@ export class SelectionFeature extends EditorFeature {
     // A native shadow control may already have focus while its pointer is
     // held. Leave its caret and the previous editor selection untouched until
     // the click completes; focus alone must not promote a press to capture.
-    if(this.#captureClick && this.captureSelectedElement !== this.#captureClick.element
-      && focusedWidgetHost() === this.#captureClick.element) return
+    const press = this.#captureClick
+    if(press && this.captureSelectedElement !== press.element && privateFocus === press.element) {
+      // A new shadow control can receive focus without a focusout on the
+      // host. Suppress only the control that received the cancelled press.
+      let control = privateFocus.shadowRoot?.activeElement
+      while(control?.shadowRoot?.activeElement) control = control.shadowRoot.activeElement
+      if(press.released && control && press.focused && control !== press.focused) this.#captureClick = null
+      else {
+        if(control) press.focused = control
+        return
+      }
+    }
     flushPresentationStyles(document)
     if(!this.editor.allowsSelection("select")) {
       this.editor.features.widget.syncLegacyOptions(null)
