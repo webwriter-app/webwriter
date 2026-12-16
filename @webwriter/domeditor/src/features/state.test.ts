@@ -423,6 +423,32 @@ describe("document state operation boundaries", () => {
     })
   })
 
+  it.each([
+    {target: "body", html: "<p>Body</p>", highlighted: false},
+    {target: "body > [role=document]", html: '<div role="document"><p>Document</p></div>', highlighted: false},
+    {target: "blockquote > [role=document]", html: '<blockquote><p role="document">Nested document</p></blockquote>', highlighted: true},
+  ])("highlights only specific content when the AI edit targets $target", async ({target, html, highlighted}) => {
+    await withAIEditor(html, editor => {
+      const state = editor.features.state.actions
+      const element = document.querySelector<HTMLElement>(target)!
+      const editId = "review-highlight"
+      const scroll = vi.spyOn(element, "scrollIntoView").mockImplementation(() => {})
+      state.previewAIOperations({type: "previewAIOperations", editId, summary: "Change the background", operations: [
+        {type: "set_styles", target: aiElementTarget(editor, target), styles: {"background-color": "#eef6ff"}},
+      ]})
+      expect(hasPresentationState(element, "ai-preview-change")).toBe(highlighted)
+      expect(state.gotoAIEdit({type: "gotoAIEdit", editId})).toEqual({status: "located"})
+      expect(scroll).toHaveBeenCalled()
+      expect(hasPresentationState(element, "ai-preview-pulse")).toBe(highlighted)
+
+      expect(state.acceptAIEdit({type: "acceptAIEdit", editId}).status).toBe("applied")
+      expect(hasPresentationState(element, "ai-preview-change")).toBe(false)
+      expect(state.gotoAIEdit({type: "gotoAIEdit", editId})).toEqual({status: "located"})
+      expect(hasPresentationState(element, "ai-preview-pulse")).toBe(highlighted)
+      expect(state.undoAIEdit({type: "undoAIEdit", editId}).status).toBe("undone")
+    })
+  })
+
   it.each(["smooth", "instant"] as const)("locates and accepts a reviewed element with %s scrolling", async behavior => {
     vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]})
     try {

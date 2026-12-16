@@ -8141,6 +8141,41 @@ await check("focused AI previews preserve widgets, contextual HTML, and rendered
   }
 })
 
+await check("AI review highlights changed content without tinting the document backdrop", async () => {
+  const body = document.body
+  const root = document.createElement("div")
+  root.id = "ai-review-document"
+  root.setAttribute("role", "document")
+  root.innerHTML = '<p id="ai-review-paragraph">Before</p>'
+  body.append(root)
+  const paragraph = root.querySelector("p")!
+  const backgrounds = [body, root].map(element => getComputedStyle(element).backgroundImage)
+  const outlineStyles = [body, root].map(element => getComputedStyle(element).outlineStyle)
+  const state = editor.features.state.actions
+  const target = (selector: string) => state.inspectAIElements({type: "inspectAIElements", selector}).elements[0].target
+  const editId = "review-backdrop"
+  try {
+    state.previewAIOperations({type: "previewAIOperations", editId, summary: "Change the theme and paragraph.", operations: [
+      {type: "set_styles", target: target("body"), styles: {"background-color": "#f0f3ff"}},
+      {type: "set_styles", target: target("#ai-review-document"), styles: {"background-color": "#fff9e6"}},
+      {type: "set_text", target: target("#ai-review-paragraph"), text: "After"},
+    ]})
+    for(const [index, element] of [body, root].entries()) {
+      const style = getComputedStyle(element)
+      assert(style.backgroundImage === backgrounds[index] && style.outlineStyle === outlineStyles[index],
+        "AI review highlighted the document backdrop")
+    }
+    assert(getComputedStyle(paragraph).outlineColor === "rgb(124, 58, 237)" && getComputedStyle(paragraph).outlineStyle === "solid",
+      "AI review did not highlight the changed paragraph")
+    assert(state.gotoAIEdit({type: "gotoAIEdit", editId}).status === "located", "the proposal location could not be found")
+    state.rejectAIEdit({type: "rejectAIEdit", editId})
+  }
+  finally {
+    if(editor.isEditingLocked) state.rejectAIEdit({type: "rejectAIEdit", editId})
+    root.remove()
+  }
+})
+
 await check("AI attachment assets render in previews and stay portable after acceptance", async () => {
   const paragraph = document.createElement("p")
   paragraph.id = "ai-attachment-anchor"

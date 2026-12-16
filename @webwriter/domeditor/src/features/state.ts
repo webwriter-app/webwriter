@@ -15,7 +15,7 @@ import {elementStyleCategories} from "../element-styles"
 import {flattenDocumentSections, isDocumentSectionName} from "../document-sections"
 import {aiAuthoringGuide, aiAttributeProblems, aiAuthoringProblems, authoredVocabulary, authorSettableStyleProperty, freeLayoutProblem, generatedLayoutProblem} from "../ai-authoring"
 import {boardClass, canvasClass, documentLayoutMode, layoutPrimitive, removePortableLayoutStyles, slidesClass} from "../document-layout"
-import {getDocumentRoot, type DocumentLayoutMode} from "../document-template"
+import {getDocumentRoot, isViewportDocument, type DocumentLayoutMode} from "../document-template"
 import {documentLayoutWithPackages, ensureViewportDocumentStyles, legacyLayoutFor, migrateLegacyLayout} from "../legacy-layout-migration"
 import {aiChangeFindings, aiDocumentReviewFacts} from "../ai-change-checks"
 import {documentThemeProperties} from "../document-theme-options"
@@ -113,6 +113,7 @@ const aiDocumentTheme = () => Object.fromEntries(documentThemeProperties.flatMap
   return value ? [[name, value]] : []
 }))
 const wholeDocumentTarget = /^\s*(?:body|head|html|document)?\s*$/i
+const canHighlightAIEditTarget = (target: Element) => target !== target.ownerDocument.body && !isViewportDocument(target)
 
 export class StateFeature extends EditorFeature {
   private readonly aiReadPrefix = crypto.randomUUID()
@@ -929,7 +930,10 @@ export class StateFeature extends EditorFeature {
       : node.parentElement ? [node.parentElement] : [])
     if(!targets.length && fallbackTarget) targets.push(fallbackTarget)
     if(!targets.length) targets.push(document.body)
-    batchPresentationStates(document, () => new Set(targets).forEach(target => setPresentationStates(target, marker, "ai-preview-change")))
+    batchPresentationStates(document, () => new Set(targets).forEach(target => {
+      if(canHighlightAIEditTarget(target)) setPresentationStates(target, marker, "ai-preview-change")
+      else setPresentationState(target, marker)
+    }))
     this.aiEditMarkers.set(editId, {name: marker})
   }
 
@@ -1054,11 +1058,17 @@ export class StateFeature extends EditorFeature {
   }
 
   private gotoAIEdit(editId: string) {
-    const target = this.targetsForAIEdit(editId)[0] ?? this.aiEditMarkers.get(editId)?.locations
-      ?.map(location => this.editor.doc.domPointFromRelativePosition(location)?.node)
-      .find(node => node instanceof Element)
+    const marked = this.targetsForAIEdit(editId)
+    let target: Element | undefined = marked.find(canHighlightAIEditTarget)
+    if(!target) {
+      const restored = this.aiEditMarkers.get(editId)?.locations
+        ?.map(location => this.editor.doc.domPointFromRelativePosition(location)?.node)
+        .filter(node => node instanceof Element)
+      target = restored?.find(canHighlightAIEditTarget) ?? marked[0] ?? restored?.[0]
+    }
     if(!target) return {status: "unavailable", message: "The changed content is no longer in the document"}
     target.scrollIntoView?.({block: "center", behavior: uiMotionDisabled(target) ? "instant" : "smooth"})
+    if(!canHighlightAIEditTarget(target)) return {status: "located"}
     setPresentationState(target, "ai-preview-pulse")
     // Restart the existing CSS animation without forcing layout.
     for(const animation of target.getAnimations?.() ?? []) {
