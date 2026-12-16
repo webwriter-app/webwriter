@@ -435,6 +435,14 @@ await check("permission controls follow the selection and fit either viewport ed
   }
   finally { fresh.destroy(); theme.remove() }
 })
+await check("reader Edit matches the author toolbox for every built-in element", async () => {
+  const {checkReaderBuiltins} = await import("./reader-editing")
+  await checkReaderBuiltins()
+})
+await check("reader Edit preserves styles and private regions when reopened offline", async () => {
+  const {checkReaderReopen} = await import("./reader-editing")
+  await checkReaderReopen()
+})
 const failed = checks.filter(item => item.error)
 document.documentElement.dataset.nativeSmokeStatus = failed.length ? "failed" : "passed"
 if(new URLSearchParams(location.search).has("run")) {
