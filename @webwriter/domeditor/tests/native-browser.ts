@@ -20,7 +20,7 @@ import {floatSideFromStyles} from "../src/element-styles"
 import {initializeEditorMessage, replayHostDrag, replayHostPointer, executeCompleteEvent, executeFailureEvent, selectionChangeEvent, isProofreadingStateChangeMessage, proofreadingStateChangeEvent, type ProofreadingAction, type SelectionChangeDetail} from "../src/editor-bridge"
 import {SharedDOMDoc} from "../src/domdoc"
 import {buildTableMap} from "../src/table"
-import {elementDragType} from "../src/insertion"
+import {elementDragType, ribbonInsertionDragType} from "../src/insertion"
 import * as Y from "yjs"
 import localFontURL from "temml/dist/Temml.woff2?url"
 import {checkMediaAutoplay} from "./media-autoplay"
@@ -7118,6 +7118,8 @@ await check("audio insertion retains element selection at the document start", a
       await new Promise(resolve => setTimeout(resolve, 25))
     }
     assert(app && (app as any).editorWindow, "app editor did not initialize")
+    // Installing the default packages can replace the initial frame.
+    await (app as any).layoutPackagesReady
     await (app as any).waitForEditorWindow()
     assert(String(await app!.execute({type: "serializeDocument"})).includes("<p></p>"), "document did not start empty")
     ;(app as any).focusEditor()
@@ -10461,14 +10463,17 @@ await check("ribbon Audio drag crosses the host and editor frame", async () => {
     for(let attempt = 0; !app.shadowRoot?.querySelector("iframe.editor-frame") && attempt < 200; attempt++)
       await new Promise(resolve => setTimeout(resolve, 25))
     assert(app.shadowRoot?.querySelector("iframe.editor-frame"), "editor frame did not start")
+    await (app as any).layoutPackagesReady
     await app.execute({type: "serializeDocument"})
     const button = ribbon.shadowRoot!.querySelector<RibbonButton>('ribbon-button[label="Audio"]')!
     await button.updateComplete
     const source = button.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!
     const data = new DataTransfer()
     source.dispatchEvent(new DragEvent("dragstart", {dataTransfer: data, bubbles: true, composed: true, cancelable: true}))
-    assert(Array.from(data.types).join(",") === "application/x-webwriter-ribbon-insertion",
-      "Audio drag used a different transfer from widgets: " + Array.from(data.types))
+    // The tag type lets the frame identify Audio during protected dragover.
+    assert(Array.from(data.types).join(",") === `${ribbonInsertionDragType},${elementDragType}-audio`
+      && data.getData(ribbonInsertionDragType) === "element:audio",
+      "Audio drag lost its insertion command or tag: " + Array.from(data.types))
     await app.updateComplete
     const shield = app.shadowRoot!.querySelector<HTMLElement>(".ribbon-drag-shield")
     if(!shield) throw new Error("host did not show drag shield")
@@ -13928,6 +13933,7 @@ await check("iframe reactivation restores hit testing without changing the docum
       await new Promise(resolve => setTimeout(resolve, 25))
     }
     assert(app && (app as any).editorWindow, "app editor did not initialize")
+    await (app as any).layoutPackagesReady
     await (app as any).waitForEditorWindow()
     await app!.execute({type: "selectNode", path: [0]})
     const root = app!.shadowRoot!, iframe = root.querySelector<HTMLIFrameElement>(".editor-frame")!
