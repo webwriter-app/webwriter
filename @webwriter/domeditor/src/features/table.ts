@@ -118,8 +118,12 @@ export class TableFeature extends EditorFeature {
   } | null = null
 
   get hasCellSelection() {
-    return Boolean(this.anchorCell?.isConnected && this.focusCell?.isConnected
-      && tableForNode(this.anchorCell) === tableForNode(this.focusCell))
+    // selectCells parks the native caret at the anchor cell's start. A new
+    // native range takes ownership immediately, even before selectionchange.
+    if(!this.anchorCell?.isConnected || !this.focusCell?.isConnected
+      || !$.isEmpty || $.anchor !== this.anchorCell || $.anchorOffset !== 0) return false
+    const table = tableForNode(this.anchorCell)
+    return table !== null && table === tableForNode(this.focusCell)
   }
 
   /** The connected logical focus of a rectangular cell selection. */
@@ -587,6 +591,7 @@ export class TableFeature extends EditorFeature {
     if(!placementForCell(map, anchor) || !placementForCell(map, focus)) return false
     if(anchor !== this.anchorCell || focus !== this.focusCell) this.hoverSplitTable(false)
     const enteringCellSelection = !this.hasCellSelection
+    this.editor.features.selection.clearElementTargets()
     this.anchorCell = anchor
     this.focusCell = focus
     $.move(anchor, 0)
@@ -1768,7 +1773,7 @@ export class TableFeature extends EditorFeature {
     },
     selectionchange: () => queueMicrotask(() => {
       this.scheduleGaps()
-      if(this.hasCellSelection && tableForNode($.anchor) !== tableForNode(this.anchorCell)) this.clearCellSelection()
+      if(this.anchorCell && !this.hasCellSelection) this.clearCellSelection()
     }),
   }
 

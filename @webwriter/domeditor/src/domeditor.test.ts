@@ -383,7 +383,7 @@ describe("DOMEditor stylesheets", () => {
     expect(editorStyleString).toMatch(/\n:state\(ww-drop-caret-host\),\s*:state\(ww-drop-caret-host\)\s+\*\s*\{\s*caret-color:\s*transparent\s*!important;\s*\}/)
     expect(editorStyleString).not.toMatch(/body:state\(ww-(?:gap-caret-visible|node-selection-active|drop-selection-active)\)(?:\s+\*)?\s*[,{][^}]*caret-color/)
     expect(editorStyleString).not.toMatch(/ww-gap-caret-visible[^{]*\{[^}]*::selection/)
-    expect(editorStyleString).toMatch(/body:state\(ww-node-selection-active\)\s+:state\(ww-element-capture-selected\),\s*body:state\(ww-node-selection-active\)\s+math:state\(ww-element-capture-selected\)\s+\*\s*\{[\s\S]*?caret-color:\s*auto\s*!important;/)
+    expect(editorStyleString).toMatch(/body:state\(ww-node-selection-active\)\s+:state\(ww-element-capture-selected\):not\(:state\(ww-surface-capture\)\),\s*body:state\(ww-node-selection-active\)\s+math:state\(ww-element-capture-selected\)\s+\*\s*\{[\s\S]*?caret-color:\s*auto\s*!important;/)
     expect(editorStyleString).toMatch(/body:state\(ww-table-cell-selection\),\s*body:state\(ww-table-cell-selection\)\s+\*\s*\{[\s\S]*?caret-color:\s*transparent\s*!important;/)
     expect(editorStyleString).toMatch(/body:state\(ww-table-cell-selection\)::selection,\s*body:state\(ww-table-cell-selection\)\s+\*::selection\s*\{[\s\S]*?background:\s*transparent;/)
     expect(editorStyleString).toMatch(/body:state\(ww-editing-locked\),\s*body:state\(ww-editing-locked\)\s+\*\s*\{[\s\S]*?caret-color:\s*transparent\s*!important;/)

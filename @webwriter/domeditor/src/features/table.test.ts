@@ -286,6 +286,52 @@ describe("table cell selection", () => {
     expect(e.querySelector("i")).toBeNull()
   })
 
+  it.each(["another cell", "anchor text", "anchor contents"] as const)("releases a rectangle before editing %s in the same table", async target => {
+    document.body.innerHTML = "<table><tbody><tr><td>First</td><td>Second</td><td>Third</td></tr></tbody></table>"
+    const [first, second, third] = cells()
+    const table = editor.features.table
+    table.selectCells(first, second)
+    const html = document.body.innerHTML
+    const text = target === "another cell" ? third.firstChild! : first.firstChild!
+    const selection = document.getSelection()!
+    if(target === "anchor contents") selection.setBaseAndExtent(first, 0, first, 1)
+    else if(target === "another cell") selection.collapse(text, 2)
+    else selection.setBaseAndExtent(text, 4, text, 1)
+
+    // Commands can run before the browser delivers selectionchange.
+    expect(table.deleteSelection()).toBe(false)
+    expect(document.body.innerHTML).toBe(html)
+    document.dispatchEvent(new Event("selectionchange"))
+    await Promise.resolve()
+    expect(table.hasCellSelection).toBe(false)
+    expect(presentationStateElements(document, "table-cell-selected")).toHaveLength(0)
+    expect(hasPresentationState(document.body, "table-cell-selection")).toBe(false)
+    expect(selection.anchorNode).toBe(target === "anchor contents" ? first : text)
+    expect(selection.toString()).toBe(target === "anchor contents" ? "First" : target === "anchor text" ? "irs" : "")
+  })
+
+  it.each(["section", "capture"])("hands the same native caret from cells to %s and back", target => {
+    document.body.innerHTML = "<blockquote><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table></blockquote><answer-widget></answer-widget>"
+    const [first, second] = cells()
+    const {table, selection} = editor.features
+    const quote = document.querySelector("blockquote")!, widget = document.querySelector("answer-widget")!
+    expect(table.selectCells(first, second)).toBe(true)
+    if(target === "section") expect(selection.selectSectionElement(quote)).toBe(true)
+    else selection.captureElement(widget, {preserveNativeSelection: true})
+    expect($.anchor).toBe(first)
+    expect(hasPresentationState(target === "section" ? quote : widget, "element-selected")).toBe(true)
+    expect(table.deleteSelection()).toBe(false)
+    expect(hasPresentationState(document.body, "table-cell-selection")).toBe(false)
+
+    expect(table.selectCells(first, second)).toBe(true)
+    document.dispatchEvent(new Event("selectionchange"))
+    expect(selection.selectedSectionElement).toBeNull()
+    expect(selection.captureSelectedElement).toBeNull()
+    expect(presentationStateElements(document, "element-selected")).toHaveLength(0)
+    expect(table.selectedCells).toEqual([first, second])
+    expect(quote.textContent).toBe("AB")
+  })
+
   it("removes a complete column across every row and leaves a rectangular table", () => {
     document.body.innerHTML = '<table><tbody><tr><td id="a">A</td><td>B</td><td>C</td></tr><tr><td id="d">D</td><td>E</td><td>F</td></tr><tr><td id="g">G</td><td>H</td><td>I</td></tr></tbody></table>'
     const table = document.querySelector("table")!

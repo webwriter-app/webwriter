@@ -580,9 +580,9 @@ body:state(ww-element-selected) {
   caret-color: transparent !important;
 }
 
-/* Capture keeps the widget's native focus and selection, so do not pass the
- * node-selection caret suppression through its host into the shadow tree. */
-body:state(ww-node-selection-active) :state(ww-element-capture-selected),
+/* Keep native carets in widget controls. A captured positioning surface
+ * only holds a selection boundary, which Chromium can paint inside the host. */
+body:state(ww-node-selection-active) :state(ww-element-capture-selected):not(:state(ww-surface-capture)),
 body:state(ww-node-selection-active) math:state(ww-element-capture-selected) * {
   caret-color: auto !important;
 }

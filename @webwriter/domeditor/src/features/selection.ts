@@ -12,7 +12,7 @@ import {getDocumentRoot, isDocumentRoot, setWidgetSurfaceResolver} from "../docu
 import {inlineMathRoot, mathOutsidePoint, mathRoot} from "../math"
 import {isAuthoredMutation, isInsideEditorOnlyNode} from "../editor-artifacts"
 import {frameLinkTarget, retargetFrameLink} from "../frame-links"
-import {isTextFieldInteraction} from "../utility"
+import {isTextFieldInteraction, selectionIsBackward} from "../utility"
 import {createAnchorPositioner, supportsBoxAnchors} from "../utility"
 import {adjacentElement, childNodesInRange, getInertDocument, nodeAtPath} from "../utility"
 import {isParagraphContent, renderedClientRect, renderedParentElement, widgetSlotContentFromCoords} from "../utility"
@@ -22,9 +22,20 @@ import type {BoxGeometry} from "./transformation"
 import type {Transaction} from "yjs"
 
 type SelectionKind = "none" | "capture" | "section" | "virtual" | "cell" | "gap" | "element" | "text" | "empty"
+type DirectedRange = {range: Range, backwards: boolean}
+
+// A cloned Range follows live DOM edits but cannot distinguish a reversal.
+// Check the direction as well, including for commands before selectionchange.
+function matchesSelection(saved: DirectedRange | null, selection = document.getSelection()) {
+  if(!saved || !selection?.rangeCount) return false
+  const current = selection.getRangeAt(0), {range} = saved
+  return saved.backwards === selectionIsBackward(selection)
+    && current.startContainer === range.startContainer && current.startOffset === range.startOffset
+    && current.endContainer === range.endContainer && current.endOffset === range.endOffset
+}
 
 const selectionPresentationStates = ["gap-before-selected", "gap-after-selected", "element-selected",
-  "element-capture-selected", "text-selected", "empty-selected", "empty-root-selected", "caption-placeholder", "caption-editing",
+  "element-capture-selected", "surface-capture", "text-selected", "empty-selected", "empty-root-selected", "caption-placeholder", "caption-editing",
   "gap-caret-visible", "gap-caret-host", "touch-caret-visible", "node-selection-active", "node-caret-host", "atomic-range-selected", "atomic-range-active", "empty-range-selected", "flow-excluded",
   "math-boundary-caret", "math-caret-inside-left", "math-caret-inside-right", "math-caret-outside-left", "math-caret-outside-right",
   "popup-boundary-caret", "popup-caret-inside-left", "popup-caret-inside-right", "popup-caret-outside-left", "popup-caret-outside-right",
@@ -175,7 +186,7 @@ export class SelectionFeature extends EditorFeature {
   #atomicAnchors = createAnchorPositioner()
   #transformCaretTarget: Element | null = null
   #revealSelectionFrame: number | null = null
-  #lastScrollSelection: {element: Element} | {range: Range, backwards: boolean} | null = null
+  #lastScrollSelection: {element: Element} | DirectedRange | null = null
   #hoverFrame: number | null = null
   #nativeHoverTarget: Element | null = null
   #focusedContentfulShadow: {element: Element, range: Range | null} | null = null
@@ -516,12 +527,13 @@ export class SelectionFeature extends EditorFeature {
    * state is deliberately separate from the native Selection so ordinary
    * editing never acquires a section wrapper as its target. */
   get selectedSectionElement() {
+    if(this.#selectedSectionRange && !matchesSelection(this.#selectedSectionRange)) return null
     return this.#selectedSection?.isConnected && isSectionElement(this.#selectedSection) && !slideLayoutRole(this.#selectedSection) && !boardLayoutRole(this.#selectedSection)
       ? this.#selectedSection
       : null
   }
 
-  #selectedSectionRange: Range | null = null
+  #selectedSectionRange: DirectedRange | null = null
 
   clearSelectedSection(expected?: Element) {
     if(expected && this.#selectedSection !== expected) return
@@ -538,10 +550,12 @@ export class SelectionFeature extends EditorFeature {
   selectSectionElement(section: Element) {
     if(!this.editor.allows("select", section) || !section.isConnected || !getDocumentRoot().contains(section) || !isSectionElement(section) || slideLayoutRole(section) || boardLayoutRole(section)) return false
     this.#releaseCaptureSelection()
+    this.editor.features.table.clearCellSelection(false)
     this.#selectedSection = section
+    this.#selectedSectionRange = null
     this.processSelection()
     const selection = document.getSelection()
-    this.#selectedSectionRange = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null
+    this.#selectedSectionRange = selection?.rangeCount ? {range: selection.getRangeAt(0).cloneRange(), backwards: $.isBackwards} : null
     this.editor.postMarkState()
     this.editor.postSelectionPath()
     return true
@@ -600,7 +614,10 @@ export class SelectionFeature extends EditorFeature {
 
   selectElement(element: Element) {
     if(!this.editor.allows("select", element) || !element.isConnected || element === document.body || !document.body.contains(element)
-      || slideLayoutRole(element) || this.editor.positioning.isSurface(element)) return
+      || slideLayoutRole(element)) return
+    // A block exposing itself as its surface is still a selectable widget
+    // in the surrounding flow. Document roots and individual pages are not.
+    if(this.editor.positioning.isSurface(element) && this.editor.features.widget.blockForSurface(element) !== element) return
     const focused = document.activeElement === document.body ? this.editor.appendix.activeElement : null
     if(focused instanceof HTMLElement) focused.blur()
     this.clearElementTargets()
@@ -2407,6 +2424,9 @@ export class SelectionFeature extends EditorFeature {
     },
     focusout: event => {
       const widget = widgetHostForShadowInteraction(event, this.editor.schema)
+      // Suppress capture for the focus left by a cancelled press, but let a
+      // later keyboard or programmatic focus in the same widget start fresh.
+      if(this.#captureClick?.released && this.#captureClick.element === widget) this.#captureClick = null
       if(!widget || !isContentfulWidget(widget, this.editor.schema)) return
       queueMicrotask(() => {
         if(this.#focusedContentfulShadow?.element === widget && focusedWidgetHost() !== widget) this.#focusedContentfulShadow = null
@@ -2601,6 +2621,7 @@ export class SelectionFeature extends EditorFeature {
       const captured = this.captureSelectedWidget
       if(event.type === "pointerdown" && captured && (captured.localName.includes("-") || captured.hasAttribute("is"))
         && authoredOrigin instanceof Node && captured.contains(authoredOrigin)) {
+        if(this.editor.features.widget.surfaceOf(captured) === authoredOrigin) return
         this.#releaseCaptureSelection()
         this.#clearSelections()
         this.editor.features.transformation.clearTransform()
@@ -3556,14 +3577,10 @@ export class SelectionFeature extends EditorFeature {
           : kind === "cell" ? this.editor.features.table.selectionFocusCell
             : null
     const previous = this.#lastScrollSelection
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null
-    const backwards = Boolean(range && $.isBackwards)
     if(selectedElement ? previous && "element" in previous && previous.element === selectedElement
-      : range && previous && "range" in previous && previous.backwards === backwards
-        && previous.range.startContainer === range.startContainer && previous.range.startOffset === range.startOffset
-        && previous.range.endContainer === range.endContainer && previous.range.endOffset === range.endOffset) return
+      : previous && "range" in previous && matchesSelection(previous, selection)) return
     this.#lastScrollSelection = selectedElement ? {element: selectedElement}
-      : range ? {range: range.cloneRange(), backwards} : null
+      : selection?.rangeCount ? {range: selection.getRangeAt(0).cloneRange(), backwards: selectionIsBackward(selection)} : null
     if(this.suppressSelectionScroll) return
     if(selectedElement) {
       if(this.editor.features.canvas.cameraActive) {
@@ -3842,6 +3859,8 @@ export class SelectionFeature extends EditorFeature {
     const capturedElement = this.captureSelectedElement
     let sel: Selection | null
     if(capturedElement) {
+      // Focusing a private control can leave the table's parked caret intact.
+      if(this.editor.features.table.hasCellSelection) this.editor.features.table.clearCellSelection(false)
       if(!this.editor.features.media.isPlaceholderInteraction) this.#normalizeNativeSelection()
       this.editor.features.list.clearSelectionPresentation()
       sel = document.getSelection()
@@ -3967,6 +3986,7 @@ export class SelectionFeature extends EditorFeature {
     if(kind === "capture" && capturedElement) {
       this.#markNodeSelection(capturedElement)
       this.#markSelection(capturedElement, "element-selected", "element-capture-selected")
+      if(!shadowFocused && this.editor.positioning.isSurface(capturedElement)) this.#markSelection(capturedElement, "surface-capture")
       this.#showSelectionCaret("capture")
       if(capturedElement.localName === "math" && sel) this.#showRangeOverlays(sel)
       return
@@ -4086,13 +4106,9 @@ export class SelectionFeature extends EditorFeature {
       if(this.#boxDrag || this.editor.features.media.isPlaceholderInteraction || this.#settingDragSelection || $.isSettingRanges
         || this.editor.features.slides.isSelectingForNavigation) return
       if(this.editor.features.table.keepsNativeSelectionDuringResize()) return
-      const selection = document.getSelection()
-      const current = selection?.rangeCount ? selection.getRangeAt(0) : null
-      const previous = this.#selectedSectionRange
-      // Programmatic selection queues a native event. Keep the explicit
-      // wrapper until the actual range changes, including after insertion.
-      if(!current || !previous || current.startContainer !== previous.startContainer || current.startOffset !== previous.startOffset
-        || current.endContainer !== previous.endContainer || current.endOffset !== previous.endOffset) this.clearSelectedSection()
+      // Programmatic selection also queues a native event. Ignore it while
+      // the directed range from the breadcrumb selection is still current.
+      if(this.#selectedSection && !matchesSelection(this.#selectedSectionRange)) this.clearSelectedSection()
       this.processSelection(this.isInDragSelection, {scrollIntoView: false})
     },
 
