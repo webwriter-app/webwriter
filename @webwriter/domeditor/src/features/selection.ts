@@ -171,11 +171,12 @@ export class SelectionFeature extends EditorFeature {
   #selectedSection: Element | null = null
   #atomicExtension: DirectedRange & {fromBlock?: boolean} | null = null
   #drag: {anchor: Range, focus: Range, lastFocus: Range, scope: Element | null, x: number, y: number, nativeClick: boolean, moved: boolean, target: Element, pointerId?: number, pointerType: string,
-    fromGap: boolean, slotSurface?: Element, textAcrossWidgets?: boolean, unit?: {kind: "word" | "paragraph", range: Range}} | null = null
+    fromGap: boolean, originScrolled?: boolean, slotSurface?: Element, textAcrossWidgets?: boolean, unit?: {kind: "word" | "paragraph", range: Range}} | null = null
   #lastContentPointerClick: {content: Element, x: number, y: number, time: number, count: number} | null = null
   #settingDragSelection = false
   #dragScrollFrame: number | null = null
-  #dragScrollPointer: PointerEvent | null = null
+  #dragScrollPointer: {event: PointerEvent, scrollX: number, scrollY: number} | null = null
+  #cancelledTextDrag: {pointerId: number, focus: Range, pending?: DirectedRange & {x: number, y: number}, frame?: number} | null = null
   #boxDrag: {root: HTMLElement, block: HTMLElement | null, start: {x: number, y: number}, pointer: {x: number, y: number}, frame: number | null,
     pointerMoved: boolean, viewportChanged: boolean,
     pointerId?: number, pointerType: string, overlay: HTMLElement | null, elements: Element[], previews: Map<Element, HTMLElement>} | null = null
@@ -1323,6 +1324,7 @@ export class SelectionFeature extends EditorFeature {
     this.editor.doc.doc.off("afterTransaction", this.#handleSharedChange)
     window.removeEventListener("focus", this.#handleWindowFocus)
     window.removeEventListener("blur", this.#handleWindowBlur)
+    this.#clearCancelledDrag()
     this.#endDrag()
     this.#focusedContentfulShadow = null
     this.#middleClickSelection = null
@@ -1355,6 +1357,7 @@ export class SelectionFeature extends EditorFeature {
 
   readonly #handleWindowBlur = () => {
     this.#middlePress = null
+    this.#clearCancelledDrag()
     this.cancelTouchDrag()
     this.#endDrag()
   }
@@ -1524,7 +1527,53 @@ export class SelectionFeature extends EditorFeature {
     finally { this.#settingDragSelection = false }
   }
 
+  #clearCancelledDrag() {
+    const frame = this.#cancelledTextDrag?.frame
+    if(frame !== undefined) cancelAnimationFrame(frame)
+    this.#cancelledTextDrag = null
+  }
+
+  // An edit or release can run before the queued selectionchange. Give
+  // that command the settled range and retire the frame before it edits.
+  #settleCancelledDrag() {
+    if(!this.#cancelledTextDrag) return
+    this.#restoreCancelledMove()
+    this.#clearCancelledDrag()
+  }
+
+  /** After Escape the browser can still extend a native mouse selection
+   * until button release. Undo only the default of a subsequent held move.
+   * A new press or editing command owns its own selection immediately. */
+  #restoreCancelledMove() {
+    const cancelled = this.#cancelledTextDrag, saved = cancelled?.pending
+    if(!cancelled || !saved || this.#settingDragSelection) return
+    const selection = document.getSelection()
+    if(matchesSelection(saved, selection) || !getDocumentRoot().contains(saved.range.commonAncestorContainer)) return
+    const {startContainer, startOffset, endContainer, endOffset} = saved.range
+    if(cancelled.frame === undefined) {
+      // WebKit can extend to the held pointer several frames later.
+      // After paint only undo that exact extension. A new anchor or
+      // a focus elsewhere belongs to an independent selection.
+      const sameAnchor = selection?.anchorNode === (saved.backwards ? endContainer : startContainer)
+        && selection.anchorOffset === (saved.backwards ? endOffset : startOffset)
+      const point = sameAnchor ? $.pointFromCoords(saved.x, saved.y) : null
+      if(!point || selection?.focusNode !== point.node || selection.focusOffset !== point.offset) {
+        cancelled.pending = undefined
+        return
+      }
+    }
+    this.#settingDragSelection = true
+    try {
+      if(saved.backwards) selection?.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset)
+      else selection?.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset)
+    }
+    finally { this.#settingDragSelection = false }
+  }
+
   readonly #finishDrag = (event: PointerEvent) => {
+    if(this.#cancelledTextDrag && this.#cancelledTextDrag.pointerId === event.pointerId && event.type !== "lostpointercapture") {
+      this.#settleCancelledDrag()
+    }
     const tap = this.#touchTap
     if(tap) {
       if(tap.pointerId !== event.pointerId) return
@@ -1649,6 +1698,12 @@ export class SelectionFeature extends EditorFeature {
     }
   }
 
+  #atDragOrigin(event: PointerEvent) {
+    const drag = this.#drag
+    return drag && !drag.originScrolled && Math.abs(event.clientX + window.scrollX - drag.x) <= 2
+      && Math.abs(event.clientY + window.scrollY - drag.y) <= 2
+  }
+
   readonly #extendDrag = (event: PointerEvent) => {
     if(this.#boxDrag) { this.#extendBoxSelection(event); return }
     if(!this.isInDragSelection) return
@@ -1665,12 +1720,8 @@ export class SelectionFeature extends EditorFeature {
       this.processSelection()
       return
     }
-    const atOrigin = Math.abs(event.clientX + window.scrollX - drag.x) <= 2
-      && Math.abs(event.clientY + window.scrollY - drag.y) <= 2
-    if(!drag.moved && atOrigin) return
-    if(!drag.moved) {
-      drag.moved = true
-    }
+    if(!drag.moved) return
+    const atOrigin = this.#atDragOrigin(event)
     this.#scheduleDragScroll(event)
     let x = Math.max(0, Math.min(event.clientX, window.innerWidth - 1))
     let y = Math.max(0, Math.min(event.clientY, window.innerHeight - 1))
@@ -1708,21 +1759,42 @@ export class SelectionFeature extends EditorFeature {
     this.processSelection(true)
   }
 
+  #refreshDragOnScroll(target: EventTarget | null) {
+    const drag = this.#drag, pointer = this.#dragScrollPointer
+    if(!drag || !this.isInDragSelection) return
+    if(target === document || target === window) {
+      // Edge scrolling already hit-tested this window position in its frame.
+      if(pointer?.scrollX === window.scrollX && pointer.scrollY === window.scrollY) return
+    }
+    else {
+      if(!(target instanceof Element)) return
+      // Page coordinates no longer identify the original glyph once its
+      // container scrolls. Returning there must use the current hit target.
+      if(target.contains(drag.focus.startContainer)) drag.originScrolled = true
+      else if(!target.contains(drag.lastFocus.startContainer)) return
+    }
+    if(!pointer) return
+    pointer.scrollX = window.scrollX
+    pointer.scrollY = window.scrollY
+    // The captured event's target predates this scroll. Resolve cells from
+    // their new geometry before doing the ordinary text hit test.
+    if(!this.editor.features.table.extendCellDrag(pointer.event, null)) this.#extendDrag(pointer.event)
+  }
+
   #scheduleDragScroll(event: PointerEvent) {
-    this.#dragScrollPointer = event
     if(this.#dragScrollFrame !== null || this.editor.positioning.active) return
     const delta = (value: number, end: number) => value < 32 ? -Math.min(16, (32 - value) / 2)
       : value > end - 32 ? Math.min(16, (value - end + 32) / 2) : 0
     if(!delta(event.clientX, window.innerWidth) && !delta(event.clientY, window.innerHeight)) return
     this.#dragScrollFrame = requestAnimationFrame(() => {
       this.#dragScrollFrame = null
-      const pointer = this.#dragScrollPointer
-      if(!pointer || !this.#drag?.moved || !this.isInDragSelection) return
+      const pointer = this.#dragScrollPointer?.event
+      if(!pointer || !this.#drag?.moved || !this.isInDragSelection || this.editor.features.table.hasCellSelection) return
       const left = delta(pointer.clientX, window.innerWidth), top = delta(pointer.clientY, window.innerHeight)
       if(!left && !top) return
       const x = window.scrollX, y = window.scrollY
       window.scrollBy({left, top, behavior: "instant"})
-      if(window.scrollX !== x || window.scrollY !== y) this.#extendDrag(pointer)
+      if(window.scrollX !== x || window.scrollY !== y) this.#refreshDragOnScroll(document)
     })
   }
 
@@ -2195,6 +2267,7 @@ export class SelectionFeature extends EditorFeature {
 
   captureListeners: DocumentListenerMap = {
     selectionchange: () => {
+      this.#restoreCancelledMove()
       const gap = this.#touchGap
       if(!gap) return
       const selection = document.getSelection()
@@ -2250,6 +2323,7 @@ export class SelectionFeature extends EditorFeature {
       })
     },
     contextmenu: event => {
+      this.#clearCancelledDrag()
       this.cancelTouchDrag()
       if(this.#touchTap || this.#drag || this.#boxDrag) this.#endDrag()
       if(isAppendixInteraction(event) && !isTextFieldInteraction(event)) event.preventDefault()
@@ -2259,6 +2333,7 @@ export class SelectionFeature extends EditorFeature {
       if(event.touches.length > 1) this.cancelTouchDrag()
     },
     pointerdown: event => {
+      this.#clearCancelledDrag()
       this.#touchGap = null
       if(event.pointerType === "touch" && event.isPrimary === false) {
         this.cancelTouchDrag(); return
@@ -2291,6 +2366,31 @@ export class SelectionFeature extends EditorFeature {
         && this.editor.positioning.itemAtPoint(event.clientX, event.clientY)) this.#handlePointerDown(event, true)
     },
     pointermove: event => {
+      const cancelled = this.#cancelledTextDrag
+      if(cancelled && cancelled.pointerId === event.pointerId) {
+        if(!(event.buttons & 1)) {
+          this.#settleCancelledDrag()
+        }
+        else {
+          if(cancelled.frame === undefined) {
+            this.#restoreCancelledMove()
+            const selection = document.getSelection()
+            if(selection?.rangeCount === 1) {
+              cancelled.pending = {range: selection.getRangeAt(0).cloneRange(), backwards: selectionIsBackward(selection),
+                x: event.clientX, y: event.clientY}
+              cancelled.frame = requestAnimationFrame(() => {
+                this.#restoreCancelledMove()
+                cancelled.frame = undefined
+              })
+            }
+          }
+          else if(cancelled.pending) {
+            cancelled.pending.x = event.clientX
+            cancelled.pending.y = event.clientY
+          }
+          return
+        }
+      }
       const capture = this.#captureClick
       if(capture && !capture.released && capture.pointerId === event.pointerId
         && Math.hypot(event.clientX - capture.x, event.clientY - capture.y) > 8) capture.cancelled = true
@@ -2299,8 +2399,15 @@ export class SelectionFeature extends EditorFeature {
       const press = this.#middlePress
       if(press && (event.buttons & 4) && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) press.moved = true
       const drag = this.#boxDrag ?? this.#drag
+      if(drag?.pointerId !== undefined && drag.pointerId !== event.pointerId) return
       if(drag && drag.pointerId === event.pointerId && !(event.buttons & 1)) this.#finishDrag(event)
       if(this.#drag && this.#drag.pointerId === event.pointerId) {
+        // A cell rectangle consumes the move before the text listener. Keep
+        // its position too, including a direct exit from the starting cell.
+        if(this.#drag.moved || !this.#atDragOrigin(event)) {
+          this.#drag.moved = true
+          this.#dragScrollPointer = {event, scrollX: window.scrollX, scrollY: window.scrollY}
+        }
         this.#updatePointerHover(document.elementFromPoint(event.clientX, event.clientY))
       }
       else {
@@ -2361,7 +2468,17 @@ export class SelectionFeature extends EditorFeature {
         && capture.event.pointerType === "touch") capture.cancelled = true
       this.#finishDrag(event)
     },
-    dragstart: () => { if(this.#captureClick) this.#captureClick.cancelled = true },
+    dragstart: event => {
+      if(this.#captureClick) this.#captureClick.cancelled = true
+      // Chromium can transfer the first character selected by a held
+      // press. WebKit can start the same transfer on the text's parent
+      // after Escape releases capture. Leave draggable elements alone.
+      const drag = this.#drag
+      const origin = drag?.nativeClick && drag.moved ? drag.focus : this.#cancelledTextDrag?.focus
+      const text = origin?.startContainer, target = event.target
+      if(text instanceof Text && (target === text || target instanceof HTMLElement
+        && target === text.parentElement && !target.draggable)) event.preventDefault()
+    },
     dragend: () => {
       if(this.#captureClick) { this.#captureClick.cancelled = true; this.#captureClick.released = true }
     },
@@ -2482,6 +2599,7 @@ export class SelectionFeature extends EditorFeature {
       })
     },
     keydown: event => {
+      if(event.key !== "Escape") this.#settleCancelledDrag()
       this.#touchGap = null
       if(this.#captureClick && (event.key === "Tab" || this.#captureClick.released && !this.editor.features.manipulation.hasNodeDrag)) this.#captureClick = null
       if(event.key === "Escape") this.cancelTouchDrag()
@@ -2493,14 +2611,18 @@ export class SelectionFeature extends EditorFeature {
         && !this.normalizePopupSelection()) event.preventDefault()
       const isPrintable = event.key?.length === 1 && !event.metaKey && (!event.ctrlKey || event.getModifierState("AltGraph"))
       if(isPrintable || ["Enter", "Backspace", "Delete"].includes(event.key)) this.#preventCapturedDocumentInput(event)
-      if(event.key === "Escape" && this.#boxDrag) {
+      if(event.key === "Escape" && (this.#boxDrag || this.#drag && this.isInDragSelection)) {
         event.preventDefault()
+        if(this.#drag?.nativeClick && this.#drag.pointerId !== undefined) {
+          this.#cancelledTextDrag = {pointerId: this.#drag.pointerId, focus: this.#drag.focus}
+        }
         this.#endDrag()
         this.processSelection(false, {scrollIntoView: false})
       }
       this.#handleWidgetShadowInteraction(event)
     },
     beforeinput: event => {
+      this.#settleCancelledDrag()
       this.#touchGap = null
       if(!isAppendixInteraction(event) && !isWidgetShadowInteraction(event, this.editor.schema)
         && event.inputType.startsWith("insert")
@@ -2518,6 +2640,7 @@ export class SelectionFeature extends EditorFeature {
       this.#handleWidgetScroll(event)
       if(!isWidgetShadowInteraction(event, this.editor.schema) && !isAppendixInteraction(event)) {
         this.cancelTouchDrag()
+        this.#refreshDragOnScroll(event.target)
         this.#refreshGapCaretPosition()
         if(this.#boxDrag && event.target instanceof Node && event.target.contains(this.#boxDrag.root)) this.refreshBoxSelection()
       }
