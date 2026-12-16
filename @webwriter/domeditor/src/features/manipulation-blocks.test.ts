@@ -9,10 +9,12 @@ import '@testing-library/jest-dom/vitest'
 
 import * as Y from "yjs"
 import { DOMEditor } from "../domeditor"
-import {sharedDOMBody} from "../domdoc"
+import {SharedDOMDoc, sharedDOMBody} from "../domdoc"
 import { $, cloneWithoutEditorMarkers, getInertDocument } from "../utility"
 import {excludedMarkNames} from "../marks"
 import {documentSectionNames} from "../document-sections"
+import {filterLiveSessionDocument, localDistributionInstruction, writeDistributionConfig} from "../distribution-dom"
+import type {DistributionConfig} from "../distribution.js"
 import {mathElement} from "../math"
 import {graphicShapeDragType} from "../graphic"
 import {elementAttributeState} from "../element-attributes"
@@ -889,6 +891,113 @@ describe("insert()", () => { // deletes selection => selection = caret/gap
     expect(event.defaultPrevented).toBe(true)
     expectBodyToBe("<p>Replacement</p>")
     expect(Array.from(document.body.childNodes).every(node => node instanceof Element)).toBe(true)
+  })
+
+  it.each([false, true])("joins partial paragraph selections in a single undo step (backward: %s)", backwards => {
+    document.body.innerHTML = '<p id="first">Charm</p><p>Delta</p><p>Keep</p>'
+    const [first, second, other] = document.querySelectorAll("p")
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+    if(backwards) $.selectRange(second.firstChild!, 3, first.firstChild!, 3)
+    else $.selectRange(first.firstChild!, 3, second.firstChild!, 3)
+    editor.doc.updateLocalSelection()
+    document.body.dispatchEvent(new InputEvent("beforeinput", {
+      bubbles: true, cancelable: true, inputType: "insertText", data: "X",
+    }))
+    editor.doc.syncFromDOM()
+    const after = editor.toHTML(true)
+    expect(after).toBe('<p id="first">ChaXta</p><p>Keep</p>')
+    expect(first.nextSibling === other).toBe(true)
+    expect(editor.doc.body.toString()).toContain("ChaXta")
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    expect($.copy().textContent).toBe("rmDel")
+    expect($.isBackwards).toBe(backwards)
+    editor.doc.redo()
+    expect(editor.toHTML(true)).toBe(after)
+    expect($.isEmpty).toBe(true)
+  })
+
+  it.each(["id", "data-note", "policy"])("keeps a second paragraph with a separate %s during text replacement", kind => {
+    document.body.innerHTML = "<p>Charm</p><p>Delta</p>"
+    const [first, second] = document.querySelectorAll("p")
+    const policy: DistributionConfig = {version: 1, scope: "individual", permissions: ["edit"], add: [], items: []}
+    if(kind === "policy") writeDistributionConfig(second, policy)
+    else second.setAttribute(kind, "keep")
+    $.selectRange(first.firstChild!, 3, second.firstChild!, 3)
+    document.body.dispatchEvent(new InputEvent("beforeinput", {
+      bubbles: true, cancelable: true, inputType: "insertReplacementText", data: "X",
+    }))
+    expect(document.body.textContent).toBe("ChaXta")
+    expect(first.isConnected && second.isConnected).toBe(true)
+    expect(first.textContent).toBe("ChaX")
+    expect(second.textContent).toBe("ta")
+    if(kind === "policy") expect(localDistributionInstruction(second)?.config).toEqual(policy)
+    else expect(second.getAttribute(kind)).toBe("keep")
+  })
+
+  it.each(["styled", "appended", "cut", "deleteContentBackward", "deleteContentForward"])(
+    "keeps the original paragraph boundary during a private selection edit (%s)", command => {
+      document.body.innerHTML = '<p>Keep<span style="color: red">Remove</span></p><p>After</p>'
+      const [left, right] = document.querySelectorAll("p")
+      writeDistributionConfig(left, {version: 1, scope: "individual", permissions: [], add: [], view: false, items: []})
+      editor.doc.syncFromDOM()
+      // The DOM can change again before the observer restores the trailing instruction.
+      if(command === "appended") left.append("also selected")
+      $.selectRange(left.querySelector("span")!.firstChild!, 0, right.firstChild!, 2)
+      const typing = command === "styled" || command === "appended"
+      const event = command === "cut" ? new ClipboardEvent("cut", {bubbles: true, cancelable: true, clipboardData: new DataTransfer()})
+        : new InputEvent("beforeinput", {bubbles: true, cancelable: true,
+          inputType: typing ? "insertText" : command, data: typing ? "X" : null})
+      document.body.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(left.textContent).toBe(typing ? "KeepX" : "Keep")
+      expect(right.textContent).toBe("ter")
+      expect(localDistributionInstruction(left)?.config.view).toBe(false)
+      const live = new DOMParser().parseFromString(editor.toHTML(true), "text/html")
+      filterLiveSessionDocument(live)
+      expect(live.body.textContent).toBe("ter")
+    },
+  )
+
+  it("keeps a private paragraph's instruction on its surviving prefix during text replacement", () => {
+    document.body.innerHTML = "<p>Charm</p><p>Delta</p>"
+    const [first, second] = document.querySelectorAll("p")
+    const policy: DistributionConfig = {version: 1, scope: "individual", view: false, permissions: [], add: [], items: []}
+    writeDistributionConfig(first, policy)
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+    $.selectRange(first.firstChild!, 3, second.firstChild!, 3)
+    document.body.dispatchEvent(new InputEvent("beforeinput", {
+      bubbles: true, cancelable: true, inputType: "insertText", data: "X",
+    }))
+    editor.doc.syncFromDOM()
+    expect(first.textContent).toBe("ChaX")
+    expect(second.textContent).toBe("ta")
+    expect(localDistributionInstruction(first)?.config).toEqual(policy)
+    expect(localDistributionInstruction(second)).toBeUndefined()
+    const checkLive = (expected: string) => {
+      const copy = new DOMParser().parseFromString(editor.toHTML(true), "text/html")
+      expect(filterLiveSessionDocument(copy)).toBe(true)
+      expect(copy.body.textContent).toBe(expected)
+      const root = document.createElement("main")
+      const ydoc = new Y.Doc()
+      Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(editor.doc.doc))
+      const peer = new SharedDOMDoc(undefined, undefined, [], ["◆"], {root, ydoc})
+      try {
+        expect(localDistributionInstruction(root.firstElementChild!)?.config).toEqual(policy)
+        expect(root.lastElementChild?.textContent).toBe(expected)
+      }
+      finally { peer.destroy() }
+    }
+    checkLive("ta")
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    checkLive("Delta")
+    editor.doc.redo()
+    checkLive("ta")
   })
 
   it.each([false, true])("replaces a heading selected up to the next block boundary (backward: %s)", backwards => {

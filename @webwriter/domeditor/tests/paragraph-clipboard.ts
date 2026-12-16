@@ -34,8 +34,8 @@ export async function checkParagraphClipboard() {
 
     // An unregistered widget elsewhere in the flow must not turn block HTML
     // into plain text, including when a nested formatted paragraph is split.
-    doc.body.innerHTML = '<p><b>B</b></p><p><i>C</i></p><section><!--keep--><p><b><i>AD</i></b></p><unknown-widget>Widget</unknown-widget></section>'
-    const section = doc.querySelector("section")!, widget = doc.querySelector("unknown-widget")!
+    doc.body.innerHTML = '<p><b>B</b></p><p><i>C</i></p><blockquote><!--keep--><p><b><i>AD</i></b></p><unknown-widget>Widget</unknown-widget></blockquote>'
+    const section = doc.querySelector("blockquote")!, widget = doc.querySelector("unknown-widget")!
     const text = section.querySelector("i")!.firstChild!
     selection.setBaseAndExtent(doc.querySelector("p b")!.firstChild!, 0, doc.querySelector("p i")!.firstChild!, 1)
     const formatted = new view.DataTransfer()
@@ -46,7 +46,7 @@ export async function checkParagraphClipboard() {
     doc.dispatchEvent(new view.ClipboardEvent("paste", {clipboardData: formatted, bubbles: true, cancelable: true}))
     await new Promise<void>(resolve => view.requestAnimationFrame(() => resolve()))
     const changed = editor.toHTML(true)
-    assert(changed.includes('<section><!--keep--><p><b><i>A</i></b></p><p><b>B</b></p><p><i>C</i></p><p><b><i>D</i></b></p><unknown-widget>Widget</unknown-widget></section>'), `nested paste merged paragraphs: ${changed}`)
+    assert(changed.includes('<blockquote><!--keep--><p><b><i>A</i></b></p><p><b>B</b></p><p><i>C</i></p><p><b><i>D</i></b></p><unknown-widget>Widget</unknown-widget></blockquote>'), `nested paste merged paragraphs: ${changed}`)
     assert(section.lastElementChild === widget, "paste replaced the unrelated widget")
     const splitParagraphs = Array.from(section.querySelectorAll("p"))
     assert(splitParagraphs.every((paragraph, index) => !index || paragraph.getBoundingClientRect().top >= splitParagraphs[index - 1].getBoundingClientRect().bottom), "split paragraphs overlap")

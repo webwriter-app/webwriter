@@ -1,7 +1,7 @@
 import {clipboardTransferContent, createClipboardItem, plainTextClipboardFragment, readClipboardContent, writeClipboardTransfer} from "../clipboard"
 import {constrainEditableSlotSelection, editableSlotAt, editableSlotRun, inheritEditableSlot, type EditableSlot} from "../editable-slots"
 import {remapPastedAuthoredIds} from "../authored-identities"
-import {hasDistributionInstructions, isDistributionPI} from "../distribution-dom"
+import {hasDistributionInstructions, isDistributionPI, ownsDistributionInstruction} from "../distribution-dom"
 import {batchPresentationStates, clearPresentationState, hasPresentationState, setPresentationState} from "../presentation-state.js"
 import {createRelativePositionFromJSON, relativePositionToJSON} from "yjs"
 import {documentThemeProperties, documentTypographyCSS, documentTypographyProperties, originalTypographyCSS} from "../document-theme-options"
@@ -3528,11 +3528,7 @@ export class ManipulationFeature extends EditorFeature {
       const styles = elements.map(element => this.getStyleState(requested, element, false))
       const widgets = elements.map(element => this.editor.features.widget.getOptionsState([element]))
       const widget = widgets[0]
-      // Each visible drawer can represent a container, a text selection or several siblings.
-      const distributions = elements.map(element => this.editor.features.distribution.getState(element)
-        ?? (element.parentElement?.localName === "figure" ? this.editor.features.distribution.getState(element.parentElement, element) : null))
       return {
-        distributions: distributions.every(state => state !== null) ? distributions : [],
         element: {...states[0], attributes: commonValues(states.map(state => state.attributes))},
         style: {...styles[0], inline: commonValues(styles.map(state => state.inline)),
           authoredProperties: [...(styles[0].authoredProperties ?? [])].filter(name => styles.every(state => state.authoredProperties?.includes(name))),
@@ -5134,6 +5130,40 @@ export class ManipulationFeature extends EditorFeature {
       || getSelectionAnchorBlock(this.editor.schema) !== getSelectionFocusBlock(this.editor.schema)
   }
 
+  private selectedParagraphs({startContainer, endContainer}: Range) {
+    if(!(startContainer instanceof Text) || !(endContainer instanceof Text)) return
+    const left = startContainer.parentElement?.closest("p:not([is])")
+    const right = endContainer.parentElement?.closest("p:not([is])")
+    if(!left || !right || left === right || left.parentElement !== right.parentElement
+      || isOutOfFlow(left) || isOutOfFlow(right) || $.excludedFlowElements.length
+      || atomicEditingContainer(startContainer, this.editor.schema) || atomicEditingContainer(endContainer, this.editor.schema)) return
+    return {left, right, startContainer}
+  }
+
+  /** Replacing a selection removes the paragraph breaks just as Backspace
+   * does. Keep both shells if a merge would erase metadata or change policy. */
+  private deleteBetweenParagraphs(range: Range, direction: "backward" | "forward" = "backward", typing = false) {
+    const paragraphs = this.selectedParagraphs(range)
+    if(!paragraphs) return false
+    const {left, right, startContainer} = paragraphs
+    const {startOffset} = range
+    const [target, removed] = direction === "forward" ? [right, left] : [left, right]
+    const join = !ownsDistributionInstruction(left) && !ownsDistributionInstruction(right)
+      && !removed.id && Array.from(removed.attributes).every(attr => target.getAttributeNS(attr.namespaceURI, attr.localName) === attr.value)
+      && this.canJoinDeletionBlocks(left, right, direction)
+    this.deleteSelectedContent(typing)
+    // Inside a quote or table cell this boundary need not be a gap caret.
+    if(join && left.isConnected && left.nextSibling === right) this.joinDeletionBlocks(left, right, direction)
+    // Typing belongs to the original run. A new paragraph in the gap could
+    // fall outside its permission scope or inherit the suffix's formatting.
+    if(startContainer.isConnected && (left.contains(startContainer) || right.contains(startContainer))) {
+      $.move(startContainer, Math.min(startOffset, startContainer.length))
+    }
+    else if(left.isConnected && right.isConnected) $.move(left, left.childNodes.length - Number(isDistributionPI(left.lastChild)))
+    if(!typing) this.preserveTrailingDeletionSpace()
+    return true
+  }
+
   private replaceStructuredSelectionWithText(text: string) {
     const range = $.range
     const start = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement
@@ -5155,7 +5185,7 @@ export class ManipulationFeature extends EditorFeature {
       }
     }
     return this.withNormalization(() => {
-      $.delete()
+      if(!this.deleteBetweenParagraphs(range, "backward", Boolean(text))) $.delete()
       this.ensureTextBlock()
       if(text) this.insertAtSelection(document.createTextNode(text))
     })
@@ -5356,10 +5386,13 @@ export class ManipulationFeature extends EditorFeature {
       }
       const container = $.anchorContainer
       const summary = container?.closest("summary")
-      if(ev.inputType === "deleteContentBackward" && ev.cancelable && !ev.isComposing
-        && this.adjacentParagraphsAtCaret()) {
+      // Touch keyboards and the browser's Edit menu can skip keydown.
+      if(ev.cancelable && !ev.isComposing
+        && (ev.inputType === "deleteContentBackward" || ev.inputType === "deleteContentForward")
+        && (ev.inputType === "deleteContentBackward" && this.adjacentParagraphsAtCaret()
+          || !$.isEmpty && this.selectedParagraphs($.range))) {
         ev.preventDefault()
-        this.delete("backward")
+        this.deleteInput(ev)
         return
       }
       const anchor = $.anchor
@@ -5442,14 +5475,16 @@ export class ManipulationFeature extends EditorFeature {
       if($.isEmpty) return
       const selected = $.selectedElement
       const fragment = $.copy()
-      if(!selected && !$.isMultiElementSelection && !$.excludedFlowElements.length && !$.listItemRange
+      const paragraphs = this.selectedParagraphs($.range)
+      if(!selected && !paragraphs && !$.isMultiElementSelection && !$.excludedFlowElements.length && !$.listItemRange
         && !Array.from(fragment.children).some(element => element.matches("ul, ol, dl, menu, h1, h2, h3, h4, h5, h6, .ww-popup"))) return
       ev.preventDefault()
       const {clipboardHTML: html, text} = this.editor.serializeClipboardFragment(fragment)
       writeClipboardTransfer(ev.clipboardData, html, text)
       const listRange = $.listItemRange
       if(listRange) $.selectRange(listRange.startContainer, listRange.startOffset, listRange.endContainer, listRange.endOffset)
-      this.deleteSelectedContent()
+      if(paragraphs) this.delete("backward")
+      else this.deleteSelectedContent()
       this.editor.features.dialog.ensurePopupContent()
     },
     "keydown": ev => {
@@ -5748,7 +5783,7 @@ export class ManipulationFeature extends EditorFeature {
       const nextElement = $.elementAfter
       const paragraphs = direction === "backward" && granularity === "character" ? this.adjacentParagraphsAtCaret() : null
       if(paragraphs) {
-        this.joinBackwardDeletionBlocks(...paragraphs)
+        this.joinDeletionBlocks(...paragraphs, "backward")
         return
       }
       if(direction === "backward" && granularity === "character" && $.isEmpty && previousElement && container
@@ -5805,6 +5840,7 @@ export class ManipulationFeature extends EditorFeature {
             return
           }
         }
+        if(!rangeWasCollapsed && direction && this.deleteBetweenParagraphs(range, direction)) return
         const deletedContent = !$.isEmpty
         this.deleteSelectedContent()
         if(deletedContent && slot && this.restoreEmptyEditableSlot(slot)) return
@@ -5823,7 +5859,7 @@ export class ManipulationFeature extends EditorFeature {
           $.selectGap(elementAfter, "before")
         }
         else {
-          this.joinBackwardDeletionBlocks(elementBefore, elementAfter)
+          this.joinDeletionBlocks(elementBefore, elementAfter, "backward")
         }
       }
       else if($.isGapSelection && $.elementBefore && $.elementAfter && direction === "forward") {
@@ -5834,11 +5870,7 @@ export class ManipulationFeature extends EditorFeature {
           $.selectGap(elementBefore)
         }
         else {
-          const joinTarget = elementAfter.firstChild
-          elementAfter.prepend(...Array.from(elementBefore.childNodes).filter(node => !isOutOfFlow(node) && !isDistributionPI(node)))
-          if(joinTarget) this.moveToStart(joinTarget)
-          elementAfter.normalize()
-          if(Array.from(elementBefore.childNodes).every(isDistributionPI)) elementBefore.remove()
+          this.joinDeletionBlocks(elementBefore, elementAfter, "forward")
         }
       }
     })
@@ -5877,15 +5909,17 @@ export class ManipulationFeature extends EditorFeature {
     return [left, right]
   }
 
-  private joinBackwardDeletionBlocks(left: Element, right: Element) {
-    const moved = Array.from(right.childNodes).filter(node => !isOutOfFlow(node) && !isDistributionPI(node))
-    const seam = left.childNodes.length
-    left.append(...moved)
-    const joinTarget = moved.find(node => node instanceof Text && node.length || isElement(node))
+  private joinDeletionBlocks(left: Element, right: Element, direction: "backward" | "forward") {
+    const [target, removed] = direction === "forward" ? [right, left] : [left, right]
+    const moved = Array.from(removed.childNodes).filter(node => !isOutOfFlow(node) && !isDistributionPI(node))
+    const seam = direction === "forward" ? moved.length : left.childNodes.length
+    const joinTarget = direction === "forward" ? right.firstChild : moved.find(node => node instanceof Text && node.length || isElement(node))
+    if(direction === "forward") right.prepend(...moved)
+    else left.append(...moved)
     // Let withNormalization save the text point before combining adjacent text.
     if(joinTarget && !atomicEditingContainer(joinTarget, this.editor.schema)) this.moveToStart(joinTarget)
-    else $.move(left, seam)
-    if(Array.from(right.childNodes).every(isDistributionPI)) right.remove()
+    else $.move(target, seam)
+    if(Array.from(removed.childNodes).every(isDistributionPI)) removed.remove()
   }
 
   /** A paragraph after a list joins the final item's text, never the list shell. */
@@ -5934,7 +5968,7 @@ export class ManipulationFeature extends EditorFeature {
   }
 
   /** Remove style-only wrappers that lost their last text to this deletion. */
-  private deleteSelectedContent() {
+  private deleteSelectedContent(keepStartMark = false) {
     const range = $.range
     const marksAtBoundary = (node: Node) => {
       const marks: Element[] = []
@@ -5944,7 +5978,7 @@ export class ManipulationFeature extends EditorFeature {
       }
       return marks
     }
-    const boundaries = range.collapsed ? [] : [marksAtBoundary(range.startContainer), marksAtBoundary(range.endContainer)]
+    const boundaries = range.collapsed ? [] : [keepStartMark ? [] : marksAtBoundary(range.startContainer), marksAtBoundary(range.endContainer)]
     $.delete()
     for(const marks of boundaries) {
       // Work from the innermost wrapper up so nesting can empty its parent.
