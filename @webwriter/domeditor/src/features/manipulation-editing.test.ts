@@ -1383,6 +1383,27 @@ describe("cut()", () => {
     finally { Object.defineProperty(navigator.clipboard, "write", {value: write, configurable: true}) }
   })
 
+  it.each(["section", "lock", "restart"])("keeps a pending cut from deleting the same native range after a change of %s", async change => {
+    document.body.innerHTML = "<blockquote><p>Keep this</p></blockquote>"
+    const section = document.querySelector("blockquote")!
+    const text = section.firstElementChild!.firstChild!
+    $.selectRange(text, 4, text, 0)
+    const write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue(undefined)
+    const command = editor.features.manipulation
+    try {
+      const cutting = command.cut()
+      expect(write).toHaveBeenCalledOnce()
+      if(change === "lock") editor.lockEditing(command, {keepEditingMode: true})
+      if(change === "section") expect(editor.features.selection.selectSectionElement(section)).toBe(true)
+      if(change === "restart") { command.disable(); command.enable() }
+      expect(document.getSelection()!.toString()).toBe("Keep")
+      expect(await cutting).toBe(false)
+      expect(section.textContent).toBe("Keep this")
+      expect($.isBackwards).toBe(true)
+    }
+    finally { editor.unlockEditing(command); write.mockRestore() }
+  })
+
   it("does not cut a replacement node with the same outer selection endpoints", async () => {
     document.body.innerHTML = "<p>original</p><p>end</p>"
     const selected = document.body.firstElementChild!

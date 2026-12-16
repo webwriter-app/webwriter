@@ -6102,8 +6102,54 @@ export class ManipulationFeature extends EditorFeature {
     return true
   }
 
-  /** Writes a stable clone first and removes its captured live Range only
-   * after the clipboard accepts it. A failed write never destroys content. */
+  /** A clipboard command must still address the same selection when the
+   * platform finishes. Single-range browsers expose only the first canvas
+   * item, and two different items can serialize to identical HTML. */
+  #clipboardTarget(command: "cut" | "paste") {
+    const native = document.getSelection()
+    const allowed = () => this.isEnabled && !this.editor.isEditingLocked
+      && this.editor.allowsSelection(this.editor.readerInputPermission(command === "cut"))
+    if(!native?.rangeCount || !allowed()) return
+    const generation = this.insertionGeneration
+    const {rangeCount, anchorNode, anchorOffset, focusNode, focusOffset} = native
+    const {selection, table} = this.editor.features
+    const {captureSelectedElement, selectedSectionElement} = selection
+    const multi = $.isMultiElementSelection
+    const owner = command === "paste" ? captureSelectedElement ?? selectedSectionElement : null
+    const ranges = () => {
+      if(!owner) return $.ranges
+      const range = document.createRange()
+      range.selectNode(owner)
+      return [range]
+    }
+    const identities = ranges().map(range => Array.from(captureRangeIdentity(range)))
+    const content = () => owner ? this.#clipboardData(cloneRangeContents(ranges()[0]))
+      : native.isCollapsed ? null : this.#clipboardData($.copy())
+    const data = content()
+    const current = () => {
+      // WebKit can project an exact node range onto equivalent text points
+      // after a sibling changes. For a group, compare the live item ranges.
+      if(this.insertionGeneration !== generation || !allowed()
+        || document.getSelection() !== native || native.rangeCount !== rangeCount
+        || multi !== $.isMultiElementSelection
+        || !multi && (native.anchorNode !== anchorNode || native.anchorOffset !== anchorOffset
+          || native.focusNode !== focusNode || native.focusOffset !== focusOffset)
+        || selection.captureSelectedElement !== captureSelectedElement || selection.selectedSectionElement !== selectedSectionElement
+        || table.hasCellSelection) return false
+      const root = getDocumentRoot()
+      const live = ranges()
+      if(live.length !== identities.length || live.some((range, i) => {
+        if(!root.contains(range.startContainer) || !root.contains(range.endContainer)) return true
+        const nodes = Array.from(captureRangeIdentity(range))
+        return nodes.length !== identities[i].length || nodes.some((node, j) => node !== identities[i][j])
+      })) return false
+      const now = content()
+      return now?.content === data?.content && now?.text === data?.text
+    }
+    return {data, current}
+  }
+
+  /** Writes a stable clone first. A failed write never destroys content. */
   async cut() {
     if(!this.editor.positioning.allowsSelection() || !this.editor.features.board.allowsSelection()) return false
     if(this.editor.features.table.hasCellSelection) return this.editor.features.table.cut()
@@ -6112,36 +6158,14 @@ export class ManipulationFeature extends EditorFeature {
     if(this.editor.features.selection.captureSelectedElement && this.editor.features.graphic.textEditingRange) return false
     if(typeof ClipboardItem !== "function" || !navigator.clipboard?.write) return false
     if(this.editor.features.selection.captureSelectedElement) this.selectCapturedElementForInsertion()
-    const selection = document.getSelection()
-    if(!selection?.rangeCount || selection.isCollapsed || !selection.anchorNode || !selection.focusNode) return false
-    const captured = {
-      anchorNode: selection.anchorNode,
-      anchorOffset: selection.anchorOffset,
-      focusNode: selection.focusNode,
-      focusOffset: selection.focusOffset,
-    }
-    const range = selection.getRangeAt(0).cloneRange()
-    const identity = captureRangeIdentity(range)
-    const copied = this.#clipboardData($.copy())
-    const item = createClipboardItem(copied)
-    await navigator.clipboard.write([item])
-    const current = document.getSelection()
-    if(current !== selection || current.anchorNode !== captured.anchorNode || current.anchorOffset !== captured.anchorOffset
-      || current.focusNode !== captured.focusNode || current.focusOffset !== captured.focusOffset
-      || !range.startContainer.isConnected || !range.endContainer.isConnected
-      || [...identity].some(node => !node.isConnected || !document.body.contains(node))) return false
-    const currentRange = current.getRangeAt(0)
-    if([...identity].some(node => {
-      try { return !currentRange.intersectsNode(node) }
-      catch { return true }
-    })) return false
-    const currentData = this.#clipboardData($.copy())
-    if(currentData.content !== copied.content || currentData.text !== copied.text) return false
-    if(!this.editor.positioning.allowsSelection() || !this.editor.features.board.allowsSelection()) return false
+    const target = this.#clipboardTarget("cut")
+    if(!target?.data) return false
+    await navigator.clipboard.write([createClipboardItem(target.data)])
+    if(!target.current() || !this.editor.positioning.allowsSelection() || !this.editor.features.board.allowsSelection()) return false
     return this.withNormalization(() => {
       const listRange = $.listItemRange
       if(listRange) $.selectRange(listRange.startContainer, listRange.startOffset, listRange.endContainer, listRange.endOffset)
-      this.deleteSelectedContent()
+      if(!this.deleteBetweenParagraphs($.range)) this.deleteSelectedContent()
       this.editor.features.dialog.ensurePopupContent()
       return true
     })
@@ -6158,11 +6182,11 @@ export class ManipulationFeature extends EditorFeature {
     })
     if(this.editor.features.graphic.textInsertionGraphic) return this.editor.features.graphic.paste()
     if(!navigator.clipboard?.read) return false
-    const fragment = await this.#prepareAtInsertionSelection(async () => {
-      const {html, text} = await readClipboardContent(navigator.clipboard, html => this.editor.features.migration.migrate(html))
-      return this.#clipboardContentToFragment(html, text)
-    }, {requireCurrent: true})
-    return fragment !== null && this.insertPastedFragment(fragment) !== false
+    const target = this.#clipboardTarget("paste")
+    if(!target) return false
+    const {html, text} = await readClipboardContent(navigator.clipboard, html => this.editor.features.migration.migrate(html))
+    const fragment = this.#clipboardContentToFragment(html, text)
+    return target.current() && this.insertPastedFragment(fragment) !== false
   }
 
   /** Sets the given attributes on every element in the selection (see
@@ -6650,10 +6674,8 @@ export class ManipulationFeature extends EditorFeature {
       .catch(error => console.error(error))
   }
 
-  /** Resolve the original editable target after asynchronous preparation.
-   * Clipboard commands require the selection to stay there. Native transfers
-   * own the range they captured, then restore it before inserting. */
-  async #prepareAtInsertionSelection<T>(prepare: () => Promise<T | null>, {dropRange, requireCurrent = false}: {dropRange?: Range, requireCurrent?: boolean} = {}) {
+  /** Native transfers own the range they captured, then restore it before inserting. */
+  async #prepareAtInsertionSelection<T>(prepare: () => Promise<T | null>, {dropRange}: {dropRange?: Range} = {}) {
     if(!this.isEnabled || this.editor.isEditingLocked) return null
     const generation = this.insertionGeneration
     const selection = document.getSelection()
@@ -6661,9 +6683,6 @@ export class ManipulationFeature extends EditorFeature {
     const owned = this.editor.features.selection.captureSelectedElement ?? this.editor.features.selection.selectedSectionElement
     if(owned?.isConnected && range && !dropRange) range.selectNode(owned)
     if(!range) return null
-    const rangeCount = selection?.rangeCount
-    const anchorNode = selection?.anchorNode, anchorOffset = selection?.anchorOffset
-    const focusNode = selection?.focusNode, focusOffset = selection?.focusOffset
     const identity = captureRangeIdentity(range)
     const snapshot = !range.collapsed ? this.editor.serializeClipboardFragment(cloneRangeContents(range)).html : null
     const result = await prepare()
@@ -6672,12 +6691,6 @@ export class ManipulationFeature extends EditorFeature {
       || !root.contains(range.startContainer) || !root.contains(range.endContainer)
       || [...identity].some(node => !node.isConnected || !root.contains(node))) return null
     if(snapshot !== null && this.editor.serializeClipboardFragment(cloneRangeContents(range)).html !== snapshot) return null
-    if(requireCurrent) {
-      if(!selection || selection.rangeCount !== rangeCount || selection.anchorNode !== anchorNode || selection.anchorOffset !== anchorOffset
-        || selection.focusNode !== focusNode || selection.focusOffset !== focusOffset
-        || owned !== (this.editor.features.selection.captureSelectedElement ?? this.editor.features.selection.selectedSectionElement)) return null
-      return result
-    }
     // Restore all editor selection ownership as well as the native Range.
     // A widget captured while the migration ran must not become its replacement target.
     this.editor.features.selection.selectDropRange(range, {scrollIntoView: false})
