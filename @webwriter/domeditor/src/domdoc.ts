@@ -677,10 +677,8 @@ export class SharedDOMDoc {
     if(!this.#isSelectionNode(anchorNode) || !this.#isSelectionNode(focusNode)) {
       throw new TypeError("Selection nodes must belong to this shared document")
     }
-    const selection = {
-      anchor: Y.createRelativePositionFromTypeIndex(anchorNode, this.#selectionOffset(anchorNode, anchorOffset)),
-      focus: Y.createRelativePositionFromTypeIndex(focusNode, this.#selectionOffset(focusNode, focusOffset)),
-    }
+    const selection = this.#relativeYEndpoints(anchorNode, this.#selectionOffset(anchorNode, anchorOffset),
+      focusNode, this.#selectionOffset(focusNode, focusOffset))
     this.#relativeSelection = selection
     this.awareness.setLocalStateField("selection", selection)
   }
@@ -698,9 +696,8 @@ export class SharedDOMDoc {
       this.clearSelection()
       return
     }
-    const anchor = this.relativePositionFromDOMPoint(selection.anchorNode, selection.anchorOffset)
-    const focus = this.relativePositionFromDOMPoint(selection.focusNode, selection.focusOffset)
-    if(!anchor || !focus) {
+    const primary = this.#relativeEndpoints(selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset)
+    if(!primary) {
       this.clearSelection()
       return
     }
@@ -709,16 +706,39 @@ export class SharedDOMDoc {
       : Array.from({length: selection.rangeCount}, (_, i) => selection.getRangeAt(i))
     if(selectedRanges.length > 1 && $.allowsLayoutRanges(selectedRanges, this.root)) {
       for(const range of selectedRanges) {
-        const start = this.relativePositionFromDOMPoint(range.startContainer, range.startOffset)
-        const end = this.relativePositionFromDOMPoint(range.endContainer, range.endOffset)
-        if(start && end) ranges.push({anchor: start, focus: end})
+        const endpoints = this.#relativeEndpoints(range.startContainer, range.startOffset, range.endContainer, range.endOffset)
+        if(endpoints) ranges.push(endpoints)
       }
     }
-    this.#relativeSelection = {anchor, focus, ...(ranges.length > 1 ? {ranges} : {})}
+    this.#relativeSelection = {...primary, ...(ranges.length > 1 ? {ranges} : {})}
     this.awareness.setLocalStateField("selection", this.#relativeSelection)
   }
 
-  relativePositionFromDOMPoint(node: Node, offset = 0) {
+  #relativeEndpoints(anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number) {
+    const anchor = this.#sharedPoint(anchorNode, anchorOffset)
+    const focus = this.#sharedPoint(focusNode, focusOffset)
+    return anchor && focus ? this.#relativeYEndpoints(anchor.node, anchor.offset, focus.node, focus.offset) : null
+  }
+
+  #relativeYEndpoints(anchorNode: YXmlNode, anchorOffset: number, focusNode: YXmlNode, focusOffset: number) {
+    // Bind both edges of an exact element selection to that element. If the
+    // trailing edge followed its next sibling, inserting between them would
+    // silently extend the selection to the new item.
+    const child = anchorNode === focusNode && !(anchorNode instanceof Y.XmlText) && Math.abs(anchorOffset - focusOffset) === 1
+      ? anchorNode.get(Math.min(anchorOffset, focusOffset)) : null
+    const exact = child instanceof Y.XmlElement && !this.#isYComment(child) && !this.#isYProcessingInstruction(child)
+    return {
+      anchor: Y.createRelativePositionFromTypeIndex(anchorNode, anchorOffset, exact && anchorOffset > focusOffset ? -1 : 0),
+      focus: Y.createRelativePositionFromTypeIndex(focusNode, focusOffset, exact && focusOffset > anchorOffset ? -1 : 0),
+    }
+  }
+
+  relativePositionFromDOMPoint(node: Node, offset = 0, assoc = 0) {
+    const point = this.#sharedPoint(node, offset)
+    return point ? Y.createRelativePositionFromTypeIndex(point.node, point.offset, assoc) : null
+  }
+
+  #sharedPoint(node: Node, offset: number) {
     if(node !== this.root && !this.root.contains(node)) return null
     if(this.#isProcessingInstruction(node)) return null
     const yNode = this.#xmlNodes.get(node)
@@ -726,12 +746,12 @@ export class SharedDOMDoc {
     const normalizedOffset = this.#domSelectionOffset(node, offset)
 
     if(yNode instanceof Y.XmlText) {
-      return Y.createRelativePositionFromTypeIndex(yNode, Math.min(normalizedOffset, yNode.length))
+      return {node: yNode, offset: Math.min(normalizedOffset, yNode.length)}
     }
     if(yNode instanceof Y.XmlElement || yNode instanceof Y.XmlFragment) {
       const children = Array.from(node.childNodes)
       const yOffset = children.slice(0, normalizedOffset).filter(child => this.#isSyncableNode(child)).length
-      return Y.createRelativePositionFromTypeIndex(yNode, Math.max(0, Math.min(yOffset, yNode.length)))
+      return {node: yNode, offset: Math.min(yOffset, yNode.length)}
     }
     return null
   }
@@ -773,9 +793,44 @@ export class SharedDOMDoc {
     return this.#domSelection(this.#readRelativeSelection(state?.selection))
   }
 
+  /** Losing the primary item can collapse its range or erase its whole
+   * container. Promote a survivor only for a known deletion in this selection. */
+  #survivingLayoutSelection(selection: RelativeSelection, primary: DOMSelection | null): RelativeSelection | null {
+    const {anchor, focus, ranges} = selection
+    if(!ranges?.length || primary && (primary.anchorNode !== primary.focusNode || primary.anchorOffset !== primary.focusOffset)) return null
+    const [start, end] = anchor.assoc < 0 ? [focus, anchor] : [anchor, focus]
+    const deleted = (id: Y.ID | null) => id && Number.isSafeInteger(id.clock) && id.clock >= 0
+      && id.clock < Y.getState(this.doc.store, id.client) && Y.getItem(this.doc.store, id).deleted
+    if(start.assoc !== 0 || end.assoc !== -1 || !deleted(start.item) || (!primary && !deleted(start.type))
+      || !Y.compareIDs(start.type, end.type) || !Y.compareIDs(start.item, end.item)
+      || !ranges.some(range => Y.compareRelativePositions(start, range.anchor) && Y.compareRelativePositions(end, range.focus))) return null
+    const items: Range[] = [], remaining: typeof ranges = []
+    for(const range of ranges) {
+      const points = this.#domSelection(range)
+      if(!points || points.anchorNode !== points.focusNode || points.focusOffset !== points.anchorOffset + 1) continue
+      const item = points.anchorNode.childNodes[points.anchorOffset]
+      if(!isElement(item)) continue
+      const native = this.#document.createRange()
+      native.selectNode(item)
+      items.push(native)
+      remaining.push(range)
+    }
+    if(!$.allowsLayoutRanges(items, this.root)) return null
+    return remaining.length > 1 ? {...remaining[0], ranges: remaining} : remaining[0] ?? null
+  }
+
   writeSelection(selection: RelativeSelection | null = this.#relativeSelection) {
-    const domSelection = this.#domSelection(selection)
+    let domSelection = this.#domSelection(selection)
     const selectionAPI = this.#document.getSelection()
+    if(selection?.ranges && selection === this.#relativeSelection) {
+      const remaining = this.#survivingLayoutSelection(selection, domSelection)
+      if(remaining) {
+        selection = remaining
+        this.#relativeSelection = remaining
+        this.awareness.setLocalStateField("selection", remaining)
+        domSelection = this.#domSelection(remaining)
+      }
+    }
     if(!domSelection || !selectionAPI) return
     try {
       if(selection?.ranges) {
@@ -788,9 +843,16 @@ export class SharedDOMDoc {
           range.setEnd(points.focusNode, points.focusOffset)
           if(!range.collapsed) ranges.push(range)
         }
-        if($.allowsLayoutRanges(ranges, this.root)) {
+        if(ranges.length && $.allowsLayoutRanges(ranges, this.root)) {
           if(this.#document === document) $.selectRanges(ranges)
           else { selectionAPI.removeAllRanges(); ranges.forEach(range => selectionAPI.addRange(range)) }
+          // A Range is always ordered. Restore a backwards primary without
+          // discarding additional native ranges or retargeting a removed item.
+          const first = selectionAPI.rangeCount === 1 ? selectionAPI.getRangeAt(0) : null
+          if(first && first.startContainer === domSelection.focusNode && first.startOffset === domSelection.focusOffset
+            && first.endContainer === domSelection.anchorNode && first.endOffset === domSelection.anchorOffset) {
+            selectionAPI.setBaseAndExtent(domSelection.anchorNode, domSelection.anchorOffset, domSelection.focusNode, domSelection.focusOffset)
+          }
           return
         }
       }
@@ -1070,11 +1132,11 @@ export class SharedDOMDoc {
     if(hasDOMMutation) this.syncFromDOM()
     const selectionMutation = [...mutations].reverse().find(item => item.type === "selection")
     if(selectionMutation?.type === "selection") {
-      const anchor = this.relativePositionFromDOMPoint(selectionMutation.anchorNode, selectionMutation.anchorOffset)
-      const focus = this.relativePositionFromDOMPoint(selectionMutation.focusNode, selectionMutation.focusOffset)
-      if(anchor && focus) {
-        this.#relativeSelection = {anchor, focus}
-        this.awareness.setLocalStateField("selection", this.#relativeSelection)
+      const {anchorNode, anchorOffset = 0, focusNode, focusOffset = 0} = selectionMutation
+      const selection = this.#relativeEndpoints(anchorNode, anchorOffset, focusNode, focusOffset)
+      if(selection) {
+        this.#relativeSelection = selection
+        this.awareness.setLocalStateField("selection", selection)
       }
     }
   }
@@ -1184,7 +1246,11 @@ export class SharedDOMDoc {
   redo() { this.#history.redo() }
 
   #restoreHistorySelection(selection: RelativeSelection) {
-    if(!this.#domSelection(selection)) return false
+    if(!this.#domSelection(selection)) {
+      const remaining = this.#survivingLayoutSelection(selection, null)
+      if(!remaining) return false
+      selection = remaining
+    }
     this.#relativeSelection = selection
     this.awareness.setLocalStateField("selection", selection)
     this.writeSelection()
@@ -1344,6 +1410,8 @@ export class SharedDOMDoc {
     if(node.doc !== this.doc) return false
     let current: YXmlNode | null = node
     while(current) {
+      // Yjs can retain deleted subtrees and their parent links for undo.
+      if(current._item?.deleted) return false
       if(current === this.#body || current === this.#documentHead) return true
       current = current.parent as YXmlNode | null
     }
@@ -1386,12 +1454,20 @@ export class SharedDOMDoc {
     if(!selection) return null
     const anchor = this.domPointFromRelativePosition(selection.anchor)
     const focus = this.domPointFromRelativePosition(selection.focus)
-    return anchor && focus ? {
+    if(!anchor || !focus) return null
+    // Both positions refer to the same item. A local editor-only sibling
+    // between that item and the next shared child is outside the selection.
+    if(anchor.node === focus.node && isElement(anchor.node) && selection.anchor.item && selection.focus.item
+      && Y.compareIDs(selection.anchor.item, selection.focus.item)) {
+      if(selection.anchor.assoc < 0 && anchor.offset > focus.offset) anchor.offset = focus.offset + 1
+      if(selection.focus.assoc < 0 && focus.offset > anchor.offset) focus.offset = anchor.offset + 1
+    }
+    return {
       anchorNode: anchor.node,
       anchorOffset: anchor.offset,
       focusNode: focus.node,
       focusOffset: focus.offset,
-    } : null
+    }
   }
 
   #readRelativeSelection(value: unknown): RelativeSelection | null {
