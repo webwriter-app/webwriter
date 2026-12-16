@@ -5,6 +5,7 @@ import type {WidgetGroupingContext} from "../widget-grouping.js"
 import {graphicShapePresets, type GraphicShapePreset} from "../graphic-shape-presets"
 import {isGraphicPresetType} from "../graphic-shapes"
 import {html, nothing} from "lit"
+import {clearMediaSourceError, renderMediaAttributeField, renderQuoteCitation, renderOrderedList, renderTableInsertion} from "./element-toolbox"
 import {MarkControls} from "./mark-controls"
 import {emptyRubyState, type RubyState} from "../marks"
 import type {RibbonButton} from "./ribbon-button"
@@ -298,17 +299,8 @@ export abstract class EditingControls extends MarkControls {
   }
 
   protected renderQuoteControls() {
-    return this.elementAttributes?.localName === "blockquote" ? html`
-      <label class="mark-attribute">
-        <span>${t("Citation")}</span>
-        <input
-          inputmode="url"
-          placeholder="https://…"
-          .value=${this.elementAttributes.attributes.cite ?? ""}
-          @change=${(event: Event) => this.dispatchSelectedElementAttribute("cite", normalizeURLInput((event.currentTarget as HTMLInputElement).value))}
-        />
-      </label>
-    ` : nothing
+    return this.elementAttributes?.localName === "blockquote" ? renderQuoteCitation(this.elementAttributes.attributes.cite ?? "",
+      value => this.dispatchSelectedElementAttribute("cite", value)) : nothing
   }
 
   protected renderFigureCaptionControls() {
@@ -350,33 +342,8 @@ export abstract class EditingControls extends MarkControls {
 
   protected renderListControls() {
     if(this.listType !== "ol" || !this.orderedList) return nothing
-    return html`
-        <label class="mark-attribute">
-          <span>${t("Start at")}</span>
-          ${this.renderListNumberInput("start", this.orderedList.start, "Automatic")}
-        </label>
-        <label class="mark-attribute">
-          <span>${t("Numbering")}</span>
-          ${this.renderOptionSelect("Numbering", this.orderedList.numbering,
-            [{value: "", label: "Automatic"}, {value: "1", label: "1, 2, 3"}, {value: "a", label: "a, b, c"},
-              {value: "A", label: "A, B, C"}, {value: "i", label: "i, ii, iii"}, {value: "I", label: "I, II, III"}],
-            false, value => this.dispatchListAttribute("type", value))}
-        </label>
-        <label class="mark-attribute">
-          <span>${t("Count backwards")}</span>
-          <input
-            type="checkbox"
-            .checked=${this.orderedList.reversed}
-            @change=${(event: Event) => this.dispatchListAttribute("reversed", (event.currentTarget as HTMLInputElement).checked ? "" : null)}
-          />
-        </label>
-        ${this.orderedList.itemValue !== undefined ? html`
-          <label class="mark-attribute">
-            <span>${t("Item number")}</span>
-            ${this.renderListNumberInput("value", this.orderedList.itemValue, "Continue sequence")}
-          </label>
-        ` : ""}
-    `
+    return renderOrderedList(this.orderedList, this.dispatchListAttribute.bind(this),
+      this.renderListNumberInput.bind(this), this.renderOptionSelect.bind(this))
   }
 
   protected renderListDrawer() {
@@ -599,80 +566,8 @@ export abstract class EditingControls extends MarkControls {
     return "Website"
   }
 
-  protected renderMediaAttributeField(
-    option: MediaAttributeOption,
-    {
-      attributes,
-      label,
-      onChange,
-      disabled = false,
-      selectFallback = "",
-      className = "media-attribute",
-    }: {
-      attributes: Record<string, string>
-      label: string
-      onChange: (event: Event) => void
-      disabled?: boolean
-      selectFallback?: string
-      className?: string
-    },
-  ) {
-    if(option.kind === "boolean") return html`
-      <label class=${`${className} media-attribute-boolean`}>
-        <input
-          type="checkbox"
-          data-ribbon-input-persistent
-          aria-label=${label}
-          .checked=${Object.hasOwn(attributes, option.name)}
-          ?disabled=${disabled}
-          @change=${onChange}
-        />
-        <span>${t(option.label)}</span>
-      </label>
-    `
-    if(option.kind === "select") return html`
-      <label class=${className}>
-        <span>${t(option.label)}</span>
-        <select
-          data-ribbon-input-persistent
-          aria-label=${label}
-          ?disabled=${disabled}
-          @change=${onChange}
-        >
-          ${option.options?.map(item => html`
-            <option
-              value=${item.value}
-              ?selected=${item.value === (attributes[option.name] ?? selectFallback)}
-            >${t(item.label)}</option>
-          `)}
-        </select>
-      </label>
-    `
-    return html`
-      <label class=${className}>
-        <span>${t(option.label)}</span>
-        <input
-          data-ribbon-input-persistent
-          type=${option.kind === "number" ? "number" : "text"}
-          inputmode=${option.kind === "url" ? "url" : nothing}
-          aria-label=${label}
-          placeholder=${option.translatePlaceholder ? t(option.placeholder ?? "") : option.placeholder ?? ""}
-          .value=${attributes[option.name] ?? ""}
-          ?disabled=${disabled}
-          @input=${this.clearMediaSourceError}
-          @change=${onChange}
-        />
-      </label>
-    `
-  }
-
-  protected clearMediaSourceError(event: Event) {
-    const input = event.currentTarget as HTMLInputElement
-    if(!input.hasAttribute("aria-invalid")) return
-    input.setCustomValidity("")
-    input.removeAttribute("aria-invalid")
-    input.title = input.value
-  }
+  protected renderMediaAttributeField = renderMediaAttributeField
+  protected clearMediaSourceError = clearMediaSourceError
 
   protected dispatchMediaAttribute(type: MediaType, option: MediaAttributeOption, event: Event) {
     const input = event.currentTarget as HTMLInputElement | HTMLSelectElement
@@ -1558,11 +1453,9 @@ export abstract class EditingControls extends MarkControls {
           variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!active || this.table?.canToggleFooter === false}></ribbon-button>
     `
     return html`
-        <ribbon-button label="Column left" action="table-column-left" icon="TableColumnLeft" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!active}></ribbon-button>
-        <ribbon-button label="Row above" action="table-row-above" icon="TableRowAbove" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!active}></ribbon-button>
-        <ribbon-button label="Column right" action="table-column-right" icon="TableColumnRight" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!active}></ribbon-button>
-        <ribbon-button label="Split cells" action="table-split-cells" icon="TableSplitCells" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!this.table?.canSplit}></ribbon-button>
-        <ribbon-button label="Row below" action="table-row-below" icon="TableRowBelow" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!active}></ribbon-button>
+        ${renderTableInsertion(active, toolboxGrid, html`
+          <ribbon-button label="Split cells" action="table-split-cells" icon="TableSplitCells" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!this.table?.canSplit}></ribbon-button>
+        `)}
         <ribbon-button label="Split table" action="table-split" icon="TableSplit" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!active || !this.table?.canSplitTable}
           @pointerenter=${() => { if(active && this.table?.canSplitTable) previewSplit(true) }} @pointerleave=${() => previewSplit(false)}></ribbon-button>
         <ribbon-button label="Merge cells" action="table-merge-cells" icon="TableMergeCells" variant=${toolboxGrid ? "table-structure" : nothing} ?disabled=${!this.table?.canMerge}></ribbon-button>

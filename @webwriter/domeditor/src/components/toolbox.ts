@@ -24,6 +24,7 @@ import {defaultCaptionEnumeration} from "../caption-enumeration"
 import type {SelectionPathItem, SelectedElementTypeState, ElementSelectionType} from "../editor-bridge"
 import {emptyProofreadingState, type ProofreadingAction, type ProofreadingState} from "../editor-bridge"
 import {captionIconSource, floatNoneIconSource, renderRibbonOption, ribbonIcon} from "../ribbon-icons"
+import {renderHeadingLevel, renderListType, renderListIndent, renderDetailsOpen, toolboxStyleDefinitions, toolboxStyleProperties, renderToolboxStyles} from "./element-toolbox"
 import {EditingControls} from "./editing-controls"
 import {contextDrawerPolicy} from "./ribbon-menu-config"
 import type {RibbonDrawer} from "./ribbon-drawer"
@@ -31,7 +32,7 @@ import type {RibbonMenuGroup} from "./ribbon-menu"
 import {documentLayoutPreviewStyles, renderLayoutCards, type WidgetLayout} from "./layout-preview"
 import {choiceGroupStyles, defaultChoiceBackground} from "./choice-group.styles"
 import type {DocumentLayoutMode, DocumentLayoutState} from "../document-layout"
-import {floatSideFromStyles, elementStyleCategories, listMarkerImageProperty, specializedStyleDefinitions, specializedElementStyle, type FloatSide} from "../element-styles"
+import {floatSideFromStyles, listMarkerImageProperty, specializedElementStyle, type FloatSide} from "../element-styles"
 import {isWebsiteType, mediaCaptureOptions, mediaSourceAttribute, mediaAttributeOptions, type MediaType, type MediaAttributeOption} from "../media"
 import {MATH_NAMESPACE} from "../math"
 import {canonicalMarkName} from "../marks"
@@ -1031,7 +1032,7 @@ export class DomEditorToolbox extends EditingControls {
     const style = this.elementStyle
     const disabled = !style.target
     const documentTarget = this.themeTarget
-    const advancedProperties = ["background-color", "color", "border-width", "border-radius", "padding", "width", "height", "margin", "opacity", "box-shadow", "filter"]
+    const advancedProperties = toolboxStyleProperties
     const selectionKey = JSON.stringify([this.elementAttributes?.path, style.target])
     const setProperties = this.resettableStyles
     const advancedCount = advancedProperties.filter(name => name === "border-width"
@@ -1051,12 +1052,8 @@ export class DomEditorToolbox extends EditingControls {
             event.currentTarget!.dispatchEvent(new CustomEvent("element-style-reset", {detail: documentTarget ? {theme: true} : null, bubbles: true, composed: true}))
           }}>${ribbonIcon("Restore")}</button>
         ${documentTarget ? html`<document-theme-presets slot="heading-control" heading .state=${this.elementStyle}></document-theme-presets>
-          <document-theme-options .state=${this.elementStyle}></document-theme-options>` : html`<element-style-editor mode="compact" orientation="vertical"
-            show-presets .selectionKey=${selectionKey} .propertyNames=${[]} .state=${style}></element-style-editor>`}
-        ${this.renderElementLayoutControls()}
-        ${!documentTarget ? html`<element-style-editor slot="more" mode="compact" orientation="vertical"
-          .selectionKey=${selectionKey}
-          .propertyNames=${advancedProperties} .state=${style}></element-style-editor>` : nothing}
+          <document-theme-options .state=${this.elementStyle}></document-theme-options>` : nothing}
+        ${documentTarget ? this.renderElementLayoutControls() : renderToolboxStyles(style, selectionKey, this.renderElementLayoutControls())}
       </ribbon-drawer>
     `
   }
@@ -1309,7 +1306,7 @@ export class DomEditorToolbox extends EditingControls {
     const primary = (profile?.primary ?? []).filter(name => !mediaStyles.includes(name)
       && !(this.media?.hasSource === false && name === "object-view-box"))
     const advanced = this.media && ["picture", "img"].includes(this.media.type) ? [] : profile?.advanced ?? []
-    const definitions = [...specializedStyleDefinitions, ...elementStyleCategories.flatMap(category => [...category.basic, ...category.advanced])]
+    const definitions = toolboxStyleDefinitions
     const properties = [...new Set([...primary, ...advanced, ...mediaStyles, ...(list ? [listMarkerImageProperty] : [])])]
     const resetStyles = Object.fromEntries(properties.filter(name => Object.hasOwn(style.inline, name)).map(name => [name, null]))
     const groupedWidgetOptions = Boolean(widgetOptions?.groups?.length || [...widgetOptions?.options ?? [], ...widgetOptions?.actions ?? []].some(item => item.group))
@@ -1351,53 +1348,22 @@ export class DomEditorToolbox extends EditingControls {
           configuredWidgetOptions.forEach(option => dispatchOption(option.name, null))
         }}>${ribbonIcon("Restore")}</button>
       ${tableControls ? html`<div class="table-structure-controls" role="group" aria-label=${t("Table structure")}>${this.renderTableStructureControls()}</div>` : nothing}
-      ${details && attributes ? html`<label class="specialized-widget-primary details-open-default">
-        <input type="checkbox" data-ribbon-input-persistent .checked=${Object.hasOwn(attributes.attributes, "open")}
-          @change=${(event: Event) => (event.currentTarget as HTMLInputElement).dispatchEvent(new CustomEvent("element-attribute-change", {
-            detail: {path: attributes.path, targetId: attributes.targetId, localName, namespaceURI,
-              name: "open", value: (event.currentTarget as HTMLInputElement).checked ? "" : null},
-            bubbles: true, composed: true,
-          }))}>${t("Open by default")}
-      </label>` : nothing}
-      ${heading && this.headingLevelEditable ? html`<div class="specialized-widget-primary heading-level"><div class="develop-field">
-        <span class="field-label" id=${`heading-level-${localName}`}>${t("Level")}</span>
-        <div class="specialized-choice-group" style="--choice-columns: 3" role="group" aria-labelledby=${`heading-level-${localName}`}>
-          ${[1, 2, 3, 4, 5, 6].map(level => html`<button type="button"
-            ?data-top-right=${level === 3} ?data-bottom-left=${level === 4}
-            aria-label=${t("Heading {level}", {level})} title=${t("Heading {level}", {level})} aria-pressed=${localName === `h${level}`}
-            @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-            @click=${() => this.dispatchEvent(new CustomEvent("heading-level-change", {
-              detail: {level: `h${level}`, selectionType: selectionType ?? {localName, namespaceURI}},
-              bubbles: true, composed: true,
-            }))}><span aria-hidden="true">${ribbonIcon(`Heading ${level}`)}</span></button>`)}
-        </div>
-      </div></div>` : nothing}
-      ${list ? html`<div class="specialized-widget-primary list-indent">
-        <div class="specialized-choice-group" style="--choice-columns: 2" role="group" aria-label=${t("List indentation")}>
-          <button type="button" data-bottom-left aria-label=${t("Dedent")} title=${t("Dedent")}
-            @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-            @click=${() => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
-              detail: {label: "outdentListItems"}, bubbles: true, composed: true,
-            }))}><span aria-hidden="true">${ribbonIcon("ArrowLeft")}</span>${t("Dedent")}</button>
-          <button type="button" data-top-right aria-label=${t("Indent")} title=${t("Indent")}
-            @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-            @click=${() => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
-              detail: {label: "indentListItems"}, bubbles: true, composed: true,
-            }))}>${t("Indent")}<span aria-hidden="true">${ribbonIcon("ArrowRight")}</span></button>
-        </div>
-      </div><div class="specialized-widget-primary list-type"><div class="develop-field">
-        <span class="field-label" id=${`list-type-${localName}`}>${t("Type")}</span>
-        <div class="specialized-choice-group" style="--choice-columns: 2" role="group" aria-labelledby=${`list-type-${localName}`}>
-          ${(["ul", "ol"] as const).map(type => html`<button type="button"
-            ?data-top-right=${type === "ol"} ?data-bottom-left=${type === "ul"}
-            aria-label=${type === "ul" ? t("List") : t("Enumeration")} title=${type === "ul" ? t("List") : t("Enumeration")}
-            aria-pressed=${listScopes.every(scope => scope.localName === type)}
-            @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-            @click=${() => this.dispatchEvent(new CustomEvent("list-type-change", {
-              detail: {listType: type, selectionTypes: listScopes}, bubbles: true, composed: true,
-            }))}><span aria-hidden="true">${ribbonIcon(type === "ul" ? "List" : "Enumeration")}</span></button>`)}
-        </div>
-      </div></div>` : nothing}
+      ${details && attributes ? renderDetailsOpen(Object.hasOwn(attributes.attributes, "open"), (input, value) =>
+        input.dispatchEvent(new CustomEvent("element-attribute-change", {
+          detail: {path: attributes.path, targetId: attributes.targetId, localName, namespaceURI, name: "open", value},
+          bubbles: true, composed: true,
+        }))) : nothing}
+      ${heading && this.headingLevelEditable ? renderHeadingLevel(localName, level =>
+        this.dispatchEvent(new CustomEvent("heading-level-change", {
+          detail: {level, selectionType: selectionType ?? {localName, namespaceURI}}, bubbles: true, composed: true,
+        }))) : nothing}
+      ${list ? renderListIndent(label => this.dispatchEvent(new CustomEvent("ribbon-button-click", {
+        detail: {label}, bubbles: true, composed: true,
+      }))) : nothing}
+      ${list ? renderListType(localName, listScopes, listType =>
+        this.dispatchEvent(new CustomEvent("list-type-change", {
+          detail: {listType, selectionTypes: listScopes}, bubbles: true, composed: true,
+        }))) : nothing}
       ${this.media && (!group || singleTarget) ? html`
         ${this.renderMediaSource()}
         ${this.media.type === "video" && this.media.videoPlaybackWarning ? html`<div class="video-playback-warning" role="status">${this.media.videoPlaybackWarning === "unsupported"
