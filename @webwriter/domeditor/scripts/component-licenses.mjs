@@ -31,12 +31,6 @@ export function componentLicensesPlugin(manifestPath) {
         const files = readdirSync(directory, {withFileTypes: true})
           .filter(file => file.isFile() && /^(licen[sc]e|copying|notice)([.-]|$)/i.test(file.name))
           .map(file => file.name).sort()
-        // Some published packages omit their upstream license text.
-        const supplementalPath = join(dirname(manifestPath), "licenses", `${name}.txt`)
-        const supplemental = !files.some(file => /^(licen[sc]e|copying)([.-]|$)/i.test(file)) && existsSync(supplementalPath)
-        if(!files.some(file => /^(licen[sc]e|copying)([.-]|$)/i.test(file)) && !supplemental) {
-          throw new Error(`Cannot find license text for ${name}`)
-        }
         const license = typeof pkg.license === "string" ? pkg.license
           : pkg.license?.type ?? pkg.licenses?.map(license => license.type).join(" OR ")
         const heading = `${name} ${pkg.version}${license ? ` (${license})` : ""}`
@@ -45,9 +39,16 @@ export function componentLicensesPlugin(manifestPath) {
           this.addWatchFile(path)
           return `${file}\n\n${readFileSync(path, "utf8").trim()}`
         })
-        if(supplemental) {
-          this.addWatchFile(supplementalPath)
-          contents.push(readFileSync(supplementalPath, "utf8").trim())
+        // Some packages ship only a notice. Keep the editor usable while the
+        // missing upstream text is being added to the project's licenses.
+        if(!files.some(file => /^(licen[sc]e|copying)([.-]|$)/i.test(file))) {
+          const supplementalPath = join(dirname(manifestPath), "licenses", `${name}.txt`)
+          // Vite resolves watched paths as imports, so only watch existing files.
+          if(existsSync(supplementalPath)) {
+            this.addWatchFile(supplementalPath)
+            contents.push(readFileSync(supplementalPath, "utf8").trim())
+          }
+          else this.warn(`Cannot find license text for ${name} ${pkg.version}. Add the upstream license to licenses/${name}.txt.`)
         }
         return [heading, "=".repeat(heading.length), ...contents].join("\n\n")
       }).join("\n\n\n")

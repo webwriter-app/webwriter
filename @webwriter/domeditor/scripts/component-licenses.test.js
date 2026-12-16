@@ -2,6 +2,7 @@
 import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
+import {createLogger, createServer} from "vite"
 import {afterEach, expect, it} from "vitest"
 import {componentLicensesPlugin} from "./component-licenses.mjs"
 
@@ -28,8 +29,10 @@ function fixture() {
   pkg("transitive", {license: "MIT"}, {LICENSE: "Transitive license."})
   const plugin = componentLicensesPlugin(manifest)
   const watched = []
-  const load = () => plugin.load.call({addWatchFile: path => watched.push(path)}, plugin.resolveId("virtual:component-licenses"))
-  return {manifest, plugin, load, watched}
+  const warnings = []
+  const context = {addWatchFile: path => watched.push(path), warn: message => warnings.push(message)}
+  const load = () => plugin.load.call(context, plugin.resolveId("virtual:component-licenses"))
+  return {manifest, plugin, load, watched, warnings}
 }
 
 it("bundles complete direct runtime and development license texts and notices from hoisted packages", () => {
@@ -56,18 +59,36 @@ it("reads changed dependency manifests instead of retaining an outdated list", (
   expect(load()).not.toContain("@test/runtime")
 })
 
-it("reports missing license text instead of silently omitting a component", () => {
-  const {load} = fixture()
+it("serves the license module in Vite when a package ships only a notice", async () => {
+  const {plugin, warnings} = fixture()
   rmSync(join(directory, "node_modules/@test/runtime/LICENSE.md"))
-  expect(load).toThrow("Cannot find license text for @test/runtime")
+  const logger = createLogger("warn")
+  logger.warn = message => warnings.push(message)
+  const server = await createServer({
+    configFile: false, root: join(directory, "app"), plugins: [plugin], customLogger: logger,
+    server: {middlewareMode: true, ws: false}, optimizeDeps: {noDiscovery: true},
+  })
+  try {
+    const {code} = await server.transformRequest("virtual:component-licenses")
+    expect(warnings).toEqual([expect.stringContaining("Cannot find license text for @test/runtime")])
+    expect(warnings[0]).toContain("licenses/@test/runtime.txt")
+    expect(code).toContain("@test/runtime 1.2.3 (MIT)")
+    expect(code).toContain("Runtime notice.")
+    expect(code).toContain("Full tool license.")
+  }
+  finally { await server.close() }
 })
 
 it("includes a checked-in upstream license when a package omits its text", () => {
-  const {manifest, load, watched} = fixture()
+  const {load, watched, warnings} = fixture()
   rmSync(join(directory, "node_modules/tool/COPYING"))
   const path = join(directory, "app/licenses/tool.txt")
+  expect(load()).toContain("tool 1.2.3 (BSD-3-Clause)")
+  expect(warnings).toEqual([expect.stringContaining("licenses/tool.txt")])
+  warnings.length = 0
   mkdirSync(join(directory, "app/licenses"))
   writeFileSync(path, "Upstream tool license.")
   expect(load()).toContain("Upstream tool license.")
   expect(watched).toContain(path)
+  expect(warnings).toEqual([])
 })
