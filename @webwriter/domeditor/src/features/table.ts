@@ -157,7 +157,7 @@ export class TableFeature extends EditorFeature {
     if(this.isEnabled) return
     super.enable()
     document.body.querySelectorAll<HTMLTableElement>("table").forEach(table => {
-      if(this.editableTable(table)) this.normalizeTable(table)
+      if(this.canEditStructure(table)) this.normalizeTable(table)
     })
     window.addEventListener("blur", this.finishResize)
     window.addEventListener("resize", this.scheduleGaps)
@@ -179,7 +179,7 @@ export class TableFeature extends EditorFeature {
             node.querySelectorAll<HTMLTableElement>("table").forEach(table => tables.add(table))
           })
         }
-        tables.forEach(table => { if(this.editableTable(table)) this.normalizeTable(table) })
+        tables.forEach(table => { if(this.canEditStructure(table)) this.normalizeTable(table) })
         const hasAuthoredMutation = mutations.some(mutation => (
           mutation.type !== "attributes"
           || mutation.attributeName !== "class"
@@ -263,6 +263,18 @@ export class TableFeature extends EditorFeature {
     return document.body.contains(table)
   }
 
+  canEditStructure(table: HTMLTableElement | null): table is HTMLTableElement {
+    return this.editableTable(table) && (!this.editor.options.reader || this.editor.allows("edit", table)
+      && Array.from(table.querySelectorAll("*")).every(child => this.editor.allows("edit", child)
+        && child.getAttribute("contenteditable") !== "false"))
+  }
+
+  private canResize(table: HTMLTableElement) {
+    return !this.editor.options.reader || this.editor.allows("style", table) && this.editor.allows("edit", table)
+      && Array.from(table.querySelectorAll(tableCellSelector)).every(cell =>
+        this.editor.allows("style", cell) && this.editor.allows("edit", cell))
+  }
+
   private createGapOverlay() {
     this.gapStylesheet = createStylesheet(`
       .◆table-gaps { position: fixed; pointer-events: none; z-index: 10002; color: var(--sl-color-primary-400, #38bdf8); }
@@ -314,7 +326,7 @@ export class TableFeature extends EditorFeature {
     const selected = this.selectedTable
     const table = this.pointerSelecting || this.resize ? null
       : this.splitPreview ? selected : this.editableTable(this.hoverTable) ? this.hoverTable : selected
-    if(!this.editableTable(table)) {
+    if(!this.canEditStructure(table)) {
       this.hideGaps()
       return
     }
@@ -436,7 +448,7 @@ export class TableFeature extends EditorFeature {
     }
     this.gapControls.splice(controlIndex).forEach(control => control.button.remove())
     let gripIndex = 0
-    if(!this.splitPreview && table === selected && !map.limited
+    if(!this.splitPreview && table === selected && !map.limited && this.canResize(table)
       && (this.touchPointerSeen || window.matchMedia("(any-pointer: coarse)").matches)) {
       for(let index = 1; index <= map.width; index++) {
         const x = columnPositions[index]
@@ -474,7 +486,7 @@ export class TableFeature extends EditorFeature {
     event.preventDefault()
     const {map: previous, axis, index} = control
     const table = previous.table
-    if(!this.editableTable(table)) return
+    if(!this.canEditStructure(table)) return
     const current = buildTableMap(table)
     // Do not reinterpret an old handle after a remote or widget structural edit.
     if(current.rows.length !== previous.rows.length || current.width !== previous.width
@@ -641,7 +653,7 @@ export class TableFeature extends EditorFeature {
    * comments, captions, and merged cells are left intact. */
   normalizeTable(table: HTMLTableElement) {
     let map = buildTableMap(table)
-    if(map.limited) return map
+    if(map.limited || this.editor.options.reader && !this.canEditStructure(table)) return map
     if(!map.rows.length) {
       const body = table.tBodies[0] ?? table.createTBody()
       body.insertRow().append(document.createElement("td"))
@@ -706,7 +718,7 @@ export class TableFeature extends EditorFeature {
 
   private insertRow(side: Extract<TableSide, "above" | "below">) {
     const table = this.selectedTable
-    if(!table) return
+    if(!this.canEditStructure(table)) return
     const map = this.normalizeTable(table)
     const rectangle = this.actionRectangle(map)
     if(!rectangle) return
@@ -715,6 +727,7 @@ export class TableFeature extends EditorFeature {
   }
 
   private insertRowAt(table: HTMLTableElement, boundary: number, sourceRow = boundary) {
+    if(!this.canEditStructure(table)) return
     let map = this.normalizeTable(table)
     if(map.limited || boundary < 0 || boundary > map.rows.length) return
     if((map.rows.length + 1) * map.width > maximumTableMapSlots) return
@@ -768,7 +781,7 @@ export class TableFeature extends EditorFeature {
 
   private insertColumn(side: Extract<TableSide, "left" | "right">) {
     const table = this.selectedTable
-    if(!table) return
+    if(!this.canEditStructure(table)) return
     let map = this.normalizeTable(table)
     const rectangle = this.actionRectangle(map)
     if(!rectangle) return
@@ -776,6 +789,7 @@ export class TableFeature extends EditorFeature {
   }
 
   private insertColumnAt(table: HTMLTableElement, boundary: number) {
+    if(!this.canEditStructure(table)) return
     let map = this.normalizeTable(table)
     if(map.limited || boundary < 0 || boundary > map.width) return
     if(map.rows.length * (map.width + 1) > maximumTableMapSlots) return
@@ -1276,7 +1290,7 @@ export class TableFeature extends EditorFeature {
 
   private resizeEdge(event: PointerEvent, cell: HTMLTableCellElement): TableResizeEdge | null {
     const table = tableForNode(cell)
-    if(!table) return null
+    if(!table || !this.canResize(table)) return null
     const map = buildTableMap(table)
     const placement = placementForCell(map, cell)
     if(!placement) return null
@@ -1296,7 +1310,7 @@ export class TableFeature extends EditorFeature {
   }
 
   private startResize(edge: TableResizeEdge, startX: number) {
-    if(this.resize || !edge.table.isConnected) return false
+    if(this.resize || !edge.table.isConnected || !this.canResize(edge.table)) return false
     const map = buildTableMap(edge.table)
     if(edge.column < 0 || edge.column >= map.width) return false
     // Every intermediate width belongs to the same drag.
@@ -1482,7 +1496,7 @@ export class TableFeature extends EditorFeature {
     if(!resize || resize.ending || clientX === null) return false
     const {table, cells} = resize
     const targets = [...cells.keys()]
-    if(!this.editableTable(table) || targets.some(cell => tableForNode(cell) !== table)) return false
+    if(!this.editableTable(table) || !this.canResize(table) || targets.some(cell => tableForNode(cell) !== table)) return false
     if(!resize.checkedLayout) {
       resize.checkedLayout = true
       const firstRow = table.rows[0]
@@ -1776,7 +1790,7 @@ export class TableFeature extends EditorFeature {
       const path = event.composedPath()
       const grip = this.touchResizeControls.find(control => path.includes(control.button))
       if(grip) {
-        if(!this.gapOverlay?.hidden && this.selectedTable === grip.edge.table && this.editableTable(grip.edge.table)) {
+        if(!this.gapOverlay?.hidden && this.selectedTable === grip.edge.table && this.editableTable(grip.edge.table) && this.canResize(grip.edge.table)) {
           event.preventDefault()
           event.stopImmediatePropagation()
           this.touchResizeGrip = grip.button
