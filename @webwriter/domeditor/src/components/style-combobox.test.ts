@@ -61,6 +61,11 @@ describe("shared Style combobox", () => {
     await combo.updateComplete
     expect(combo.shadowRoot!.querySelectorAll('[role="option"]')).toHaveLength(2)
     expect(combo.shadowRoot!.querySelector(".unit")?.textContent).toBe("px")
+    const tab = new KeyboardEvent("keydown", {key: "Tab", cancelable: true, bubbles: true})
+    expect(input.dispatchEvent(tab)).toBe(true)
+    await combo.updateComplete
+    expect(combo.hasAttribute("popup-open")).toBe(false)
+    expect(input.value).toBe("12")
     input.dispatchEvent(new Event("change"))
     expect(changes.mock.calls.at(-1)?.[0].detail).toEqual({value: "12"})
   })

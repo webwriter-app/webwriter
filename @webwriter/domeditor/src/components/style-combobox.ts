@@ -84,6 +84,9 @@ export class StyleCombobox extends EditorCombobox {
   }
 
   protected handleKeydown(event: KeyboardEvent) {
+    // Close numeric presets before Tab chooses its next focus target.
+    // Otherwise an option can disappear under focus when change commits.
+    if(event.key === "Tab" && !event.isComposing && this.showValue && this.open && !this.multiple) this.close()
     if(event.key === "Enter" && !event.isComposing && !this.persistent && this.activeIndex < 0
       && event.currentTarget instanceof HTMLInputElement) {
       event.preventDefault()
