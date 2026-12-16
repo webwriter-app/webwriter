@@ -1169,6 +1169,12 @@ export class DOMEditor {
       try { serialized = JSON.stringify(detail) }
       catch { serialized = undefined }
       if(serialized !== undefined && this.#reactivePosting && this.#lastReactivePosts.get(type) === serialized) return
+      // A mark update for text inside a selected element can clear the host's
+      // node selection. Let the following path restore it even after a command
+      // has already posted that same path.
+      if(type === markStateChangeEvent && "canMark" in detail && detail.canMark && ($.isElementSelection || $.isMultiElementSelection)) {
+        this.#lastReactivePosts.delete(selectionChangeEvent)
+      }
       if(serialized === undefined) this.#lastReactivePosts.delete(type)
       else this.#lastReactivePosts.set(type, serialized)
     }

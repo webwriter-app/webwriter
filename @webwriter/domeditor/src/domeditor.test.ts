@@ -1131,6 +1131,25 @@ describe("breadcrumb positioning", () => {
     }
     finally { editor.destroy(); document.body.replaceChildren() }
   })
+  it("keeps the active breadcrumb after a section changes to a paragraph selection", async () => {
+    document.body.innerHTML = "<blockquote><p>one</p><p>two</p></blockquote>"
+    const editor = new DOMEditor()
+    const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => undefined)
+    try {
+      editor.features.selection.actions.selectSection({type: "selectSection", path: [0]})
+      editor.postMarkState()
+      await Promise.resolve()
+      editor.features.selection.actions.selectNode({type: "selectNode", path: [0, 0]})
+      editor.postSelectionPath()
+      postMessage.mockClear()
+      editor.queueSelectionState({mark: true, path: true})
+      await Promise.resolve()
+      const updates = postMessage.mock.calls.map(([message]) => message)
+        .filter(message => message.type === selectionChangeEvent || message.type === "dom-editor-mark-state-change")
+      expect(updates.at(-1)).toMatchObject({type: selectionChangeEvent, detail: {nodeSelected: true}})
+    }
+    finally { editor.destroy(); document.body.replaceChildren() }
+  })
   it("posts DOM-derived type projections for an explicit spatial selection", () => {
     document.body.innerHTML = '<p title="shared" style="color: red; width: 10px">one</p><p title="shared" style="color: red; width: 20px">two</p><img alt="diagram"><p title="outside">outside</p>'
     const editor = new DOMEditor()
