@@ -12,6 +12,7 @@ import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
 import {language, languageDirection, setReaderLanguage, t} from "./site-language"
 import {canvasFallbackId} from "./canvas-viewer.js"
 import {installReaderKeyboards} from "./distribution-keyboards"
+import {installReaderToolbox} from "./distribution-toolbox"
 
 export const distributionReaderCopy = [
   "Insert elements",
@@ -127,6 +128,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     for(const {mirror} of mirrors.values()) { mirror.pauseDOMSync({discardPending: true}); mirror.resumeDOMSync() }
     observer.takeRecords()
     position()
+    view.dispatchEvent(new Event("webwriter-distribution-change"))
   }
   const validate = () => {
     try { return validateDistributionChange(accepted, snapshot(root.documentElement)!, html => distributionFragment(html, root)) }
@@ -139,6 +141,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     if(!validate()) { restore(); status.textContent = translate("This change is not permitted. The accepted document was restored."); return }
     accepted = snapshot(root.documentElement)!
     position()
+    view.dispatchEvent(new Event("webwriter-distribution-change"))
   })
   observer.observe(root.documentElement, {subtree: true, attributes: true, characterData: true, childList: true})
   const context: DistributionReaderContext = {
@@ -331,6 +334,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       if([...configs.values()].some(config => config.permissions.includes("edit"))) {
         const focusLink = installReaderKeyboards(context)
         cleanup.push(installReaderMarks(context, focusLink))
+        cleanup.push(installReaderToolbox(context))
       }
     }
     accepted = snapshot(root.documentElement)!

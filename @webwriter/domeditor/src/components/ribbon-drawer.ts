@@ -1122,6 +1122,12 @@ export class RibbonDrawer extends LitElement {
       transition: var(--ww-ui-transition, border-color 120ms ease, color 120ms ease, background-color 120ms ease);
     }
 
+    @media (pointer: coarse) {
+      @container reader-toolbox (width > 0px) {
+        :host([pane]) .drawer.options .drawer-toggle {min-height: 44px;}
+      }
+    }
+
     :host([pane]) .drawer.options .drawer-toggle:hover:not(:disabled) {
       border-color: transparent;
       background: #e8eef5;

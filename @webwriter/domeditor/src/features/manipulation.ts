@@ -2885,6 +2885,7 @@ export class ManipulationFeature extends EditorFeature {
   /** A box preset decorates the figure. Intrinsic sizing and crop belong to
    * the content. */
   private transferFigureDecoration(from: Element, to: Element) {
+    if(!this.editor.allows("style", from) || !this.editor.allows("style", to)) return false
     const source = this.inlineStyleOf(from), destination = this.inlineStyleOf(to)
     if(!source || !destination) return false
     const properties = Array.from(source).filter(property => figureDecorationProperty.test(property))
@@ -3110,12 +3111,12 @@ export class ManipulationFeature extends EditorFeature {
     return target
   }
 
-  private get topLevelStyleTargets(): Element[] {
+  get topLevelStyleTargets(): Element[] {
     const target = this.topLevelStyleTarget
     if(!target) return []
     const root = this.widgetEditingScope(this.styleTarget) ?? (this.editor.positioning.bounded
       ? this.editor.positioning.surfaceAt(this.styleTarget) ?? getDocumentRoot() : getDocumentRoot())
-    if(target !== root || $.selectedElement === root || $.selectedElement === document.body || $.range.collapsed) return [target]
+    if(target !== root || $.selectedElement === root || $.selectedElement === document.body || !$.ranges.length || $.range.collapsed) return [target]
     const ranges = $.flowRanges.filter(range => root.contains(range.startContainer) && root.contains(range.endContainer))
     if(!ranges.length) return [target]
     // A range across siblings has the root as its common ancestor, but its
@@ -3392,7 +3393,7 @@ export class ManipulationFeature extends EditorFeature {
     return {
       target: {localName: target.localName, namespaceURI: target.namespaceURI,
         fillViewport: Boolean(viewportTarget && isViewportDocument(viewportTarget)),
-        canFillViewport: Boolean(viewportTarget && this.editor.features.template.canFillViewport(viewportTarget)),
+        canFillViewport: Boolean(!this.editor.options.reader && viewportTarget && this.editor.features.template.canFillViewport(viewportTarget)),
         ...(boardRole ? {boardRole} : {}),
         ...(["toggle", "content"].includes(popupElementRole(target) ?? "") ? {popupRole: popupElementRole(target) as "toggle" | "content"} : {}),
         placement: this.editor.features.layout.getPlacementState(target),
@@ -3418,7 +3419,7 @@ export class ManipulationFeature extends EditorFeature {
     }
   }
 
-  private getElementsStyleState(properties: string[] = [], elements: Element[], wholeFigure = false) {
+  getElementsStyleState(properties: string[] = [], elements: Element[], wholeFigure = false) {
     if(!elements.length) return this.getStyleState(properties, null, false)
     const styles = elements.map(element => this.getStyleState(properties, element, false, wholeFigure))
     const target = styles[0].target
@@ -3567,12 +3568,13 @@ export class ManipulationFeature extends EditorFeature {
   }
 
   private setSelectedElementStyles(type: ElementSelectionType, styles: Record<string, ElementStyleMutation>) {
-    if(this.editor.isEditingLocked) return false
-    const entries = this.validateElementStyles(styles)
-    const elements = this.selectedElementsOfType(type)
-    if(!elements.length) return false
-    this.applyStyleToElements(elements, entries)
-    return true
+    return this.setStylesForElements(this.selectedElementsOfType(type), styles)
+  }
+
+  setStylesForElements(elements: Element[], styles: Record<string, ElementStyleMutation>, options?: {boxPreset?: boolean, wholeFigure?: boolean}) {
+    if(this.editor.isEditingLocked || !elements.length || elements.some(element =>
+      !getDocumentRoot().contains(element) || !this.editor.allows("style", element))) return false
+    return this.applyStyleToElements(elements, this.validateElementStyles(styles), options)
   }
 
   private resetStyleAttributes(elements: Element[], wholeFigure = false) {
@@ -6486,7 +6488,10 @@ export class ManipulationFeature extends EditorFeature {
       document.head.append(style)
     }
     const targets = new Map<Element, ValidatedStyleEntry[]>()
-    const add = (target: Element, entry: ValidatedStyleEntry) => targets.set(target, [...(targets.get(target) ?? []), entry])
+    const add = (target: Element, entry: ValidatedStyleEntry) => {
+      // Some table and picture declarations are applied to descendants.
+      if(this.editor.allows("style", target)) targets.set(target, [...(targets.get(target) ?? []), entry])
+    }
     for(const entry of this.allowedElementStyles(element, entries)) {
       const target = this.stylePropertyTarget(element, entry.name, wholeFigure)
       if(target) add(target, entry)
@@ -6516,6 +6521,7 @@ export class ManipulationFeature extends EditorFeature {
       }
       else changed = this.applyStyleEntries(target, declarations) || changed
       for(const [element, styles] of layout ?? []) {
+        if(!this.editor.allows("style", element)) continue
         const entries = this.validateElementStyles(styles)
         if(entries.length) changed = this.applyStyleEntries(element, entries) || changed
         if(!element.style.length) element.removeAttribute("style")

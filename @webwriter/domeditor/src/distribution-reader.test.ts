@@ -219,6 +219,272 @@ describe("distribution reader runtime", () => {
     expect(formula.isConnected).toBe(true)
   })
 
+  const refreshTools = async () => {
+    document.dispatchEvent(new Event("selectionchange"))
+    await new Promise(resolve => setTimeout(resolve, 0))
+  }
+  async function openTools(reader: DistributionReaderContext, target: Element) {
+    await waitForReady(reader, target)
+    $.selectExactElement(target)
+    reader.editor!.features.selection.processSelection()
+    await refreshTools()
+    const host = reader.editor!.appendix.querySelector<HTMLElement>("dom-editor-reader-toolbox")!
+    expect(host.hidden).toBe(false)
+    const panel = host.shadowRoot!
+    click(panel.querySelector("header button")!)
+    await refreshTools()
+    return {host, panel}
+  }
+
+  it("shows Edit only for element and capture selections, including when the same element stays current", async () => {
+    const {context} = setup('<p>Before</p><p>After</p><table><tbody><tr><td>Cell</td><td>Next</td></tr></tbody></table><math display="block"><mi>x</mi></math>')
+    const p = document.querySelector("p")!
+    const {host, panel} = await openTools(context, p)
+    const {selection, table} = context.editor!.features
+    $.move(p.firstChild!, 1)
+    await refreshTools()
+    expect(host.hidden).toBe(true)
+    expect(panel.querySelector("#panel")).toBeNull()
+    $.selectRange(p.firstChild!, 0, p.firstChild!, p.textContent!.length)
+    await refreshTools()
+    expect(host.hidden).toBe(true)
+    const [first, second] = document.querySelectorAll("td")
+    table.selectCells(first, second)
+    await refreshTools()
+    expect(host.hidden).toBe(true)
+    table.clearCellSelection(false)
+    selection.captureElement(document.querySelector("math")!)
+    await refreshTools()
+    expect(host.hidden).toBe(false)
+    expect(panel.querySelector("header button")?.getAttribute("aria-expanded")).toBe("false")
+    selection.clearElementTargets()
+    $.move(p.firstChild!, 2)
+    await refreshTools()
+    expect(host.hidden).toBe(true)
+  })
+
+  it("distinguishes a selected section from an explicit selection of its element", async () => {
+    const {context} = setup("<blockquote><p>Quote</p></blockquote>")
+    const quote = document.querySelector("blockquote")!
+    const {host} = await openTools(context, quote)
+    const selection = context.editor!.features.selection
+    expect(selection.selectSectionElement(quote)).toBe(true)
+    expect(selection.selectedSectionElement).toBe(quote)
+    expect(selection.selectedOrCapturedElement).toBeNull()
+    expect(host.hidden).toBe(true)
+  })
+
+  it("hides Edit for a multi-element canvas selection and restores it for a single element", async () => {
+    const {context} = setup('<p style="position: absolute">First</p><p style="position: absolute">Second</p>',
+      ["edit", "style"], [], [], "canvas")
+    const [first, second] = document.querySelectorAll("p")
+    const {host} = await openTools(context, first)
+    $.selectElements([first, second])
+    await refreshTools()
+    expect($.isMultiElementSelection).toBe(true)
+    expect(host.hidden).toBe(true)
+    $.selectExactElement(second)
+    await refreshTools()
+    expect(host.hidden).toBe(false)
+  })
+
+  it("opens element controls from a permitted hover border when the previous caret was locked", async () => {
+    const {context} = setup('<p>Locked</p><p id="editable">Target</p>', [], [at("editable", config(["edit", "style"]))])
+    const [locked, editable] = document.querySelectorAll("p")
+    await waitForReady(context, editable)
+    $.move(locked.firstChild!, 1)
+    await refreshTools()
+    vi.spyOn(editable, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 20, 200, 30))
+    for(const type of ["pointerover", "pointermove"]) editable.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, clientX: 75, clientY: 28,
+    }))
+    const border = context.editor!.features.selection.hoverCaret!
+    expect(border.getAttribute("part")).toContain("hover-caret-selectable")
+    border.dispatchEvent(new PointerEvent("pointerdown", {button: 0, bubbles: true, composed: true, cancelable: true}))
+    await refreshTools()
+    expect(document.designMode).toBe("on")
+    expect($.selectedElement).toBe(editable)
+    expect(context.editor!.appendix.querySelector<HTMLElement>("dom-editor-reader-toolbox")!.hidden).toBe(false)
+  })
+
+  it("uses the shared Edit drawers for the permitted selection and drops stale commands", async () => {
+    const {context} = setup('<p>Before</p><p id="locked">Locked</p><p>After</p>',
+      ["edit", "style"], [at("locked", config([]))])
+    const [before, locked, after] = document.querySelectorAll("p")
+    const {host, panel} = await openTools(context, before)
+    const styles = panel.querySelector("element-style-editor[show-presets]")!
+    expect(panel.querySelector('ribbon-drawer[data-specialized="p"]')).toBeTruthy()
+    expect(panel.querySelector("distribution-controls, element-attribute-editor, document-theme-options")).toBeNull()
+    const apply = (property: string, mutation: string) => styles.dispatchEvent(new CustomEvent("element-style-change",
+      {bubbles: true, composed: true, detail: {property, mutation}}))
+    apply("color", "red")
+    await refreshTools()
+    expect(before.style.color).toBe("red")
+    expect($.selectedElement).toBe(before)
+    apply("position", "fixed")
+    expect(before.style.position).toBe("")
+    $.selectRange(before.firstChild!, 2, after.firstChild!, 1)
+    apply("color", "green")
+    await refreshTools()
+    expect(host.hidden).toBe(true)
+    expect(before.style.color).toBe("red")
+    expect(locked.getAttribute("style")).toBeNull()
+    expect(after.getAttribute("style")).toBeNull()
+    context.editor!.features.selection.selectElement(before)
+    await refreshTools()
+    expect(host.hidden).toBe(false)
+    expect(panel.querySelector("header button")?.getAttribute("aria-expanded")).toBe("false")
+    click(panel.querySelector("header button")!)
+    await refreshTools()
+    const stale = panel.querySelector("element-style-editor[show-presets]")!
+    const replacement = before.cloneNode(true) as HTMLElement
+    before.replaceWith(replacement)
+    context.editor!.features.selection.selectElement(replacement)
+    stale.dispatchEvent(new CustomEvent("element-style-change", {bubbles: true, detail: {property: "color", mutation: "blue"}}))
+    expect(replacement.style.color).toBe("red")
+    expect(document.body.innerHTML).not.toContain("dom-editor-reader-toolbox")
+    expect(context.editor!.toHTML(true, false)).not.toContain("dom-editor-reader-toolbox")
+    context.destroy()
+    expect(host.isConnected).toBe(false)
+  })
+
+  it("undoes and redoes a toolbox style inside a local grant without touching its siblings", async () => {
+    const {context} = setup('<p>Before</p><p id="editable">Target</p><p>After</p>', [],
+      [at("editable", config(["edit", "style"]))])
+    const [before, target, after] = document.querySelectorAll("p")
+    const {panel} = await openTools(context, target)
+    const styles = panel.querySelector("element-style-editor[show-presets]")!
+    styles.dispatchEvent(new CustomEvent("element-style-change", {
+      bubbles: true, composed: true, detail: {styles: {color: "red", "background-color": "white"}},
+    }))
+    await refreshTools()
+    expect(target.style.color).toBe("red")
+    expect(target.style.backgroundColor).toBe("white")
+    const styled = target.outerHTML
+    context.editor!.doc.undo()
+    await refreshTools()
+    expect(target.style.color).toBe("")
+    expect(target.style.backgroundColor).toBe("")
+    expect(context.editor!.doc.canRedo).toBe(true)
+    context.editor!.doc.redo()
+    await refreshTools()
+    expect(target.outerHTML).toBe(styled)
+    expect(before.outerHTML).toBe("<p>Before</p>")
+    expect(after.outerHTML).toBe("<p>After</p>")
+    expect(context.allows("edit", target)).toBe(true)
+    expect(context.allows("edit", after)).toBe(false)
+  })
+
+  it("exposes only options for raw edit, and no ancestor outside a nested grant", async () => {
+    const {context} = setup('<figure><blockquote id="quote">Quote</blockquote><figcaption>Caption</figcaption></figure><p>Private</p>',
+      [], [at("quote", config(["edit"]))])
+    const quote = document.querySelector("blockquote")!
+    const {host, panel} = await openTools(context, quote)
+    expect(panel.querySelector("element-style-editor, header select")).toBeNull()
+    const field = panel.querySelector<HTMLInputElement>("input")!
+    field.value = "example.org"
+    field.dispatchEvent(new Event("change"))
+    await refreshTools()
+    expect(quote.getAttribute("cite")).toBe("https://example.org")
+    expect(quote.hasAttribute("style")).toBe(false)
+    $.move(document.querySelector("figcaption")!.firstChild!, 1)
+    await refreshTools()
+    expect(host.hidden).toBe(true)
+  })
+
+  it("keeps local heading shells, but allows changing the level inside an editable parent", async () => {
+    const {context} = setup('<h2 id="heading">Heading</h2><h2 id="local">Local</h2>', ["edit", "style"],
+      [at("local", config(["edit", "style"]))])
+    const {panel} = await openTools(context, document.querySelector("#heading")!)
+    click(panel.querySelector('button[aria-label="Heading 3"]')!)
+    await refreshTools()
+    expect(document.querySelector("h3#heading")?.textContent).toBe("Heading")
+    const local = document.querySelector("#local")!
+    context.editor!.features.selection.selectElement(local)
+    await refreshTools()
+    if(panel.querySelector("header button[aria-expanded=false]")) click(panel.querySelector("header button")!)
+    await refreshTools()
+    expect(panel.querySelector('ribbon-drawer[data-specialized="h2"]')).toBeTruthy()
+    expect(panel.querySelector(".heading-level")).toBeNull()
+    $.move(local.firstChild!, 2)
+    local.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}))
+    await refreshTools()
+    expect(local.querySelector("br")).toBeTruthy()
+    expect(local.textContent).toBe("Local")
+    expect(local.isConnected).toBe(true)
+    expect(context.allows("edit", local)).toBe(true)
+    expect(document.body.children).toHaveLength(2)
+  })
+
+  it("preserves temporary disclosure toggles while only Edit can change the authored default", async () => {
+    const {context} = setup('<details><summary>Title</summary><p>Body</p></details><details id="locked" open><summary>Read</summary><p>More</p></details>',
+      ["edit", "style"], [at("locked", config([]))])
+    const [editable, locked] = document.querySelectorAll("details")
+    const {panel} = await openTools(context, editable)
+    editable.open = true
+    locked.open = false
+    await refreshTools()
+    expect(locked.open).toBe(false)
+    expect(editable.open).toBe(true)
+    expect(context.editor!.toHTML(true, false)).toContain("<details><summary>Title")
+    expect(context.controls.parentElement!.querySelector("[role=status]")!.textContent).not.toContain("not permitted")
+    const toggle = panel.querySelector<HTMLInputElement>(".details-open-default input")!
+    expect(toggle.checked).toBe(false)
+    toggle.checked = true
+    toggle.dispatchEvent(new Event("change"))
+    await refreshTools()
+    expect(context.editor!.toHTML(true, false)).toMatch(/<details open(?:="")?><summary>Title/)
+    expect(locked.open).toBe(false)
+  })
+
+  it("uses the actual range for text edits, including nested overrides", async () => {
+    const {context} = setup('<blockquote id="quote">Text <b id="denied">locked</b></blockquote><p><em id="inline">Mark</em></p>',
+      [], [at("quote", config(["edit"])), at("denied", config([])), at("inline", config(["edit"]))])
+    const quote = document.querySelector("blockquote")!
+    await waitForReady(context, quote)
+    for(const element of [quote, document.querySelector("em")!, document.querySelector("b")!]) {
+      $.move(element.firstChild!, 1)
+      const allowed = element.id !== "denied"
+      expect(context.editor!.allowsSelection("edit")).toBe(allowed)
+      expect(context.selected()).toBe(allowed ? element : null)
+      const typing = new InputEvent("beforeinput", {bubbles: true, cancelable: true, inputType: "insertText", data: "X"})
+      element.dispatchEvent(typing)
+      expect(typing.defaultPrevented).toBe(!allowed)
+    }
+  })
+
+  it("styles the figure without moving decoration from a protected child", async () => {
+    const {context} = setup('<figure id="f"><p id="locked" style="background-color: yellow">Body</p><figcaption>Caption</figcaption></figure>',
+      ["edit", "style"], [at("locked", config([]))])
+    const figure = document.querySelector("figure")!
+    const {panel} = await openTools(context, figure)
+    const styles = panel.querySelector("element-style-editor[show-presets]")!
+    styles.dispatchEvent(new CustomEvent("element-style-change", {
+      bubbles: true, composed: true, detail: {property: "background-color", mutation: "blue"},
+    }))
+    await refreshTools()
+    expect(figure.style.backgroundColor).toBe("blue")
+    expect(figure.querySelector("p")!.style.backgroundColor).toBe("yellow")
+  })
+
+  it("keeps protected table cells outside style propagation and grid changes", async () => {
+    const {context} = setup('<table><tbody><tr><td>First</td><td id="locked">Second</td></tr></tbody></table>',
+      ["edit", "style"], [at("locked", config([]))])
+    const table = document.querySelector("table")!
+    const [first, locked] = document.querySelectorAll("td")
+    await waitForReady(context, first)
+    $.move(first.firstChild!, 1)
+    const features = context.editor!.features
+    expect(features.table.canEditStructure(table)).toBe(false)
+    features.table.actions.insertTableRow({type: "insertTableRow", side: "below"})
+    expect(table.rows).toHaveLength(1)
+    features.manipulation.setElementStyles(table, {color: "red"})
+    await refreshTools()
+    expect(first.style.color).toBe("red")
+    expect(locked.hasAttribute("style")).toBe(false)
+  })
+
+
   it("uses the ribbon Marks drawer for editable text and preserves the selection across commands", async () => {
     const {context} = setup('<p>Before <a href="https://existing.example">link</a> after</p><p id="locked">Locked</p>',
       ["edit", "style"], [at("locked", config([]))])

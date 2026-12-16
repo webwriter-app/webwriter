@@ -12,6 +12,7 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 // a drawer must never bring in the host ribbon, toolbox, or settings.
 const readerComponents = new Set([
   "media-capture", "media-source.styles", "shape-keyboard", "math-keyboard", "link-keyboard",
+  "element-toolbox", "element-style-editor", "document-dialog.styles",
   "mark-controls", "ribbon-drawer", "ribbon-button", "ribbon-combobox", "ribbon-input", "ribbon-menu",
   "font-combobox", "font-size-combobox", "style-combobox", "editor-combobox", "color-palette",
   "popup-position", "insertion-hover", "choice-group.styles", "dropdown-chevron.styles",

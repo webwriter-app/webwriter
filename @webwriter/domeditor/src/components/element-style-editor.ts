@@ -4,7 +4,7 @@ import {LitElement, css, html, nothing} from "lit"
 import {tokenize} from "@csstools/css-tokenizer"
 import {renderRibbonOption, ribbonIcon} from "../ribbon-icons"
 import {choiceGroupStyles, defaultChoiceBackground} from "./choice-group.styles"
-import {editorInteractionStyles} from "./editing-controls.styles"
+import {editorInteractionStyles} from "./editor-interaction.styles"
 import {boxStylePresets, colorHex, themeColorColumns as borderColorColumns, themeColorCSS} from "../css-color"
 import {mediaSourceButtonStyles} from "./media-source.styles"
 import {mediaCropInsets} from "../media"
@@ -98,6 +98,7 @@ export class ElementStyleEditor extends LitElement {
     orientation: {type: String, reflect: true},
     allowCustom: {type: Boolean, attribute: "allow-custom"},
     showPresets: {type: Boolean, attribute: "show-presets"},
+    allowMarkerImages: {type: Boolean, attribute: false},
     compactMenu: {state: true},
     galleryPage: {state: true},
     customEffect: {state: true},
@@ -299,6 +300,25 @@ export class ElementStyleEditor extends LitElement {
       margin: 0.4rem 0;
     }
     .compact-row label, .compact-label { flex: 0 0 4.4rem; }
+    @container reader-toolbox (width > 0px) {
+      .gallery-pages {grid-template-columns: 24px minmax(0, 1fr) 24px;}
+      .gallery-page {min-height: 24px;}
+      @media (pointer: coarse) {
+        .gallery-pages {grid-template-columns: 44px minmax(0, 1fr) 44px;}
+        .style-gallery {grid-template-rows: repeat(2, 44px); gap: 4px;}
+        .gallery-page, .compact-input, .background-control, .specialized-choice-group button,
+        :host([mode="compact"]) .specialized-input {min-height: 44px;}
+        style-combobox {height: 44px; --metadata-combobox-height: 44px;}
+        .compact-row:has(.specialized-choice-group) {flex-direction: column; align-items: stretch;}
+        .compact-row:has(.specialized-choice-group) > .field-label {flex: none;}
+      }
+    }
+    @media (pointer: coarse) {
+      @container reader-toolbox (width < 310px) {
+        .gallery-pages {grid-template-columns: 1fr 1fr;}
+        .style-gallery {grid-column: 1 / -1; grid-row: 1; margin-bottom: 0;}
+      }
+    }
     .compact-controls {
       position: relative; display: flex; flex: 1; min-width: 0; border-radius: 4px;
       --compact-focus-color: #b9d7f5;
@@ -902,6 +922,7 @@ export class ElementStyleEditor extends LitElement {
   orientation: "horizontal" | "vertical" = "horizontal"
   allowCustom = false
   showPresets = false
+  allowMarkerImages = true
   private galleryPage = 0
   private customEffect: string | null = null
   private customFilters: FilterPreset[] = []
@@ -1707,11 +1728,11 @@ export class ElementStyleEditor extends LitElement {
       </div>
       <div class="compact-options marker-popup" id="marker-options" ?hidden=${!open}>
         <div class="specialized-choice-group" ?data-default=${isDefault} style="--choice-columns: 3" role="group" aria-label=${t("More markers")}>
-          ${remaining.map((value, index) => choice(value, index, 3, remaining.length + 1))}
-          <button type="button" class="marker-image-option" title=${t("Image marker")} aria-label=${t("Image marker")} aria-pressed=${hasImage}
+          ${remaining.map((value, index) => choice(value, index, 3, remaining.length + Number(this.allowMarkerImages)))}
+          ${this.allowMarkerImages ? html`<button type="button" class="marker-image-option" title=${t("Image marker")} aria-label=${t("Image marker")} aria-pressed=${hasImage}
             style=${`grid-column: span ${3 - remaining.length % 3}`}
             @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-            @click=${() => this.openMarkerImageDialog()}><span aria-hidden="true">${ribbonIcon("Image")}</span></button>
+            @click=${() => this.openMarkerImageDialog()}><span aria-hidden="true">${ribbonIcon("Image")}</span></button>` : nothing}
         </div>
       </div>
     </div>`
@@ -2133,7 +2154,7 @@ export class ElementStyleEditor extends LitElement {
           </div>
         </div>`
       })}
-      ${this.propertyNames?.includes("list-style-type") ? this.renderMarkerImageDialog() : nothing}
+      ${this.allowMarkerImages && this.propertyNames?.includes("list-style-type") ? this.renderMarkerImageDialog() : nothing}
       ${properties.includes("filter") ? this.renderFilterDialog() : nothing}
       ${this.renderDirectionalDialog()}
     </div>`
