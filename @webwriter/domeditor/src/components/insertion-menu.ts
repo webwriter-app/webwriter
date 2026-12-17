@@ -1,4 +1,4 @@
-import { LitElement, css, html } from "lit"
+import { LitElement, css, html, nothing } from "lit"
 import { property, state } from "lit/decorators.js"
 import {fixedClientX, uiMotionDisabled} from "../utility"
 import { ribbonIcon } from "../ribbon-icons"
@@ -61,7 +61,6 @@ export class InsertionMenu extends LitElement {
     .menu { position: relative; }
     .close:hover { background: transparent; color: #111827; }
     .sections { max-height: min(24rem, calc(100vh - 6rem)); overflow: auto; scrollbar-width: thin; padding: 0.35rem; }
-    :host([inline]) .sections { max-height: min(14rem, calc(100vh - 2rem)); }
     section + section { margin-top: 0.25rem; }
     h2 { margin: 0.45rem 0.4rem 0.2rem; color: #6b7280; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
 
@@ -80,6 +79,17 @@ export class InsertionMenu extends LitElement {
       cursor: pointer;
     }
 
+    :host([inline]) .menu {border: none; box-shadow: none;}
+    :host([inline]) .sections {padding: 0; scroll-padding-block-start: 1.65rem; max-height: min(18rem, calc(100dvh - 4rem));}
+    :host([inline]) h2 {position: sticky; top: 0; z-index: 1; background: white; margin: 0; padding: .3rem .4rem;}
+    :host([inline]) .close {inset-block-start: 0; z-index: 2; width: 1.6rem; height: 1.6rem;}
+    :host([inline]) .item-text {flex: 1;}
+    .item[aria-checked]::after {
+      content: ""; flex: none; margin-inline-start: auto; width: 1em; height: 1em;
+      border: 1px solid #8796a7; border-radius: 2px; text-align: center; line-height: 1;
+    }
+    .item[aria-checked=true]::after {content: "✓"; color: white; background: #375d84;}
+    .item[aria-checked=mixed]::after {content: "−";}
     .item:hover { background: #eef4fb; }
     .item[data-active] { color: #0c4a6e; background: #e0f2fe; }
     .category-back { width: calc(100% - 2.25rem); margin-bottom: 0.25rem; font-weight: 600; }
@@ -117,6 +127,7 @@ export class InsertionMenu extends LitElement {
   @property({type: String}) query = ""
   @property({attribute: false}) items: InsertionMenuItem[] | null = null
   @property({type: Boolean, reflect: true}) inline = false
+  @property({attribute: false}) checked?: ReadonlyMap<string, "true" | "mixed" | "false">
   @state() private activeIndex = -1
   @state() private activeCategory: string | null = null
   private categoryHoverTimer: ReturnType<typeof setTimeout> | undefined
@@ -148,8 +159,10 @@ export class InsertionMenu extends LitElement {
         entries: items.filter(item => item.section === "Packages" && item.category === this.activeCategory).map(item => ({item})),
       }]
     }
+    const groups = items.filter(item => item.kind === "group")
     return [
-      {label: t("Elements"), entries: items.filter(item => item.section !== "Packages").map(item => ({item}))},
+      ...(groups.length ? [{label: t("Groups"), entries: groups.map(item => ({item}))}] : []),
+      {label: t("Elements"), entries: items.filter(item => item.section !== "Packages" && item.kind !== "group").map(item => ({item}))},
       {label: t("Packages"), entries: groupInsertablesByCategory(items.filter(item => item.section === "Packages"), item => item.category)},
     ]
   }
@@ -220,7 +233,7 @@ export class InsertionMenu extends LitElement {
   }
 
   protected willUpdate(changed: Map<string, unknown>) {
-    if(changed.has("query") || changed.has("items") || !this.open) {
+    if(changed.has("query") || changed.has("items") && !this.checked || !this.open) {
       this.resetCategoryHover()
       this.activeCategory = null
       this.activeIndex = -1
@@ -316,7 +329,7 @@ export class InsertionMenu extends LitElement {
         >×</button>
         <div class="sections">
           ${sections.map(({label, entries}) => html`
-            <section aria-label=${label}>
+            <section aria-label=${label} ?hidden=${!entries.length}>
               ${this.activeCategory ? html`
                 <button class="item category-back" type="button" aria-label=${t("Back to insert menu")}
                   @pointerdown=${(event: PointerEvent) => this.activateFromPointer(event, () => this.closeCategory())}
@@ -343,8 +356,13 @@ export class InsertionMenu extends LitElement {
                   <button
                     class="item"
                     type="button"
+                    role=${this.checked ? "checkbox" : nothing}
+                    aria-checked=${this.checked?.get(item.id ?? "") ?? nothing}
                     ?data-active=${active === entry}
-                    @pointerdown=${(event: PointerEvent) => this.activateFromPointer(event, () => this.choose(item))}
+                    @pointerdown=${(event: PointerEvent) => {
+                      if(this.checked) event.preventDefault()
+                      else this.activateFromPointer(event, () => this.choose(item))
+                    }}
                     @click=${(event: MouseEvent) => this.activateFromClick(event, () => this.choose(item))}
                   >
                     ${this.renderItemIcon(item)}

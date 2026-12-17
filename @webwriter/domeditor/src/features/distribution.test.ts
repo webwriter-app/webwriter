@@ -599,7 +599,7 @@ describe("DistributionFeature", () => {
       button(key).click()
       await buttons.updateComplete
     }
-    expect(feature().getState(quote)?.local).toEqual({...makeConfig(["edit", "style", "delete", "duplicate", "insert"]),
+    expect(feature().getState(quote)?.local).toEqual({...makeConfig(["edit", "style", "delete"]),
       scope: "group", groupSize: 3, add: ["element:*"]})
     expect(feature().getState(answer)?.local).toBeNull()
     expect(selection.anchorNode).toBe(visible.firstChild)
@@ -617,6 +617,32 @@ describe("DistributionFeature", () => {
     expect(feature().getState(media)?.local).toEqual(makeConfig([]))
     expect(toolbar()).toBeNull()
     expect(permissionMarkers()).toHaveLength(1)
+  })
+
+  it("keeps a hovered Add to picker bound to the original element across choices", async () => {
+    document.body.innerHTML = "<blockquote><p>First</p></blockquote><p>Second</p>"
+    const quote = document.querySelector("blockquote")!
+    setConfig(quote, makeConfig(["move"]))
+    await settle()
+    hover(brackets()[0])
+    const buttons = toolbar()!
+    await buttons.updateComplete
+    const popup = buttons.shadowRoot!.querySelector("#add")!
+    popup.dispatchEvent(Object.assign(new Event("beforetoggle"), {newState: "open"}))
+    await buttons.updateComplete
+    expect(buttons.items.some(item => item.id === "element:p")).toBe(true)
+    const menu = popup.querySelector("domeditor-insertion-menu")!
+    const choose = (id: string) => menu.dispatchEvent(new CustomEvent("insertion-menu-select", {detail: {id}}))
+    choose("element:p")
+    await settle()
+    expect(feature().getState(quote)?.local?.add).toEqual(["element:p"])
+    choose("element:*")
+    await settle()
+    expect(feature().getState(quote)?.local?.add).toEqual(["element:*"])
+    expect(buttons.pickerOpen).toBe(true)
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
+    expect(buttons.pickerOpen).toBe(false)
+    expect(toolbar()).toBe(buttons)
   })
 
   it("keeps grouping on the hovered element across brackets, Escape and custom size entry", async () => {

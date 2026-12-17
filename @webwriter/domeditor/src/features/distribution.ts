@@ -30,6 +30,7 @@ function resolveDistributionTarget({path, identity}: DistributionTarget) {
 /** Authored session policy. Reading selection state never changes the document. */
 export class DistributionFeature extends EditorFeature {
   private regions?: ReturnType<typeof observeDistributionRegions>
+  private permissionButtons?: DistributionControls
   private permissionToggle?: HTMLButtonElement
   private selected: Element | null = null
   private readonly orderObserver = new MutationObserver(records => {
@@ -50,6 +51,7 @@ export class DistributionFeature extends EditorFeature {
     this.regions = undefined
     this.permissionToggle?.remove()
     this.permissionToggle = undefined
+    this.permissionButtons = undefined
     this.selected = null
     this.orderObserver.disconnect()
     super.disable()
@@ -60,6 +62,10 @@ export class DistributionFeature extends EditorFeature {
     const toggle = this.permissionToggle
     if(!toggle) return
     const {board, selection, transformation} = this.editor.features
+    // Firefox clears the native document range while typing in an appendix
+    // input. The popup restores its saved selection on dismissal.
+    if(!this.editor.isEditingLocked && !selection.isInDragSelection && this.selected?.isConnected
+      && this.permissionButtons?.popupOpen && this.permissionButtons.shadowRoot?.activeElement instanceof HTMLInputElement) return
     const target = this.editor.isEditingLocked || selection.isInDragSelection || $.isMultiElementSelection ? null
       : board.activeFrame ?? transformation.target ?? selection.captureSelectedElement ?? $.selectedElement ?? null
     const container = target && supportsDistribution(target.localName, target.namespaceURI)
@@ -83,7 +89,7 @@ export class DistributionFeature extends EditorFeature {
     toggle.setAttribute("aria-label", toggle.title)
     toggle.setAttribute("aria-expanded", "false")
     toggle.setAttribute("part", "transform-overlay-button transform-overlay-permissions")
-    const buttons = new DistributionControls()
+    const buttons = this.permissionButtons = new DistributionControls()
     buttons.vertical = true
     buttons.contentEditable = "false"
     let target: Element | null = null
@@ -100,6 +106,16 @@ export class DistributionFeature extends EditorFeature {
       if(state?.identity !== identity || !state.path || state.hiddenByAncestor || state.error) return
       return state
     }
+    buttons.addEventListener("distribution-items-request", () => {
+      const state = buttons.state && currentTarget(buttons.state.identity)
+      if(!state) return
+      buttons.items = this.insertionItems([state], [])
+      if(window.parent !== window) this.editor.postHostMessage({type: "editor-distribution-items", identity: state.identity})
+    })
+    buttons.addEventListener("distribution-insert-drop", event => {
+      const {target: identity, action} = (event as CustomEvent).detail
+      if(currentTarget(identity) && action) this.editor.postHostMessage({type: "editor-distribution-add", identity, action})
+    })
     buttons.addEventListener("distribution-config-change", event => {
       const {target: identity, config} = (event as CustomEvent<{target: string, config: DistributionConfig}>).detail
       const state = currentTarget(identity)
@@ -146,7 +162,9 @@ export class DistributionFeature extends EditorFeature {
       if(allowed([element])) items.push({id, label, html: element.outerHTML})
     }
     for(const {tag, name} of insertionMenuItems) {
-      if(tag) include(`element:${tag}`, name, this.editor.features.manipulation.ribbonElement(tag))
+      // The empty iframe factory has no approved source, so it fails the
+      // same active-content check applied when saving a palette.
+      if(tag && tag !== "iframe") include(`element:${tag}`, name, this.editor.features.manipulation.ribbonElement(tag))
     }
     for(const option of mathStructureOptions) {
       const structure = option.command.slice(10)
@@ -202,6 +220,14 @@ export class DistributionFeature extends EditorFeature {
       const {local, effective, hiddenByAncestor, error} = getDistributionSelection(element)
       if(error || hiddenByAncestor || (local ?? effective)?.view === false) return false
       return this.editor.features.widget.setPermission(element, name, value)
+    },
+    setDistributionInsertionExtras: ({identity, extra}: {
+      type: "setDistributionInsertionExtras", identity: string, extra: DistributionItem[],
+    }) => {
+      const buttons = this.permissionButtons
+      if(!buttons?.pickerOpen || buttons.state?.identity !== identity) return
+      const state = buttons.state as DistributionSelection
+      buttons.items = this.insertionItems([state], extra)
     },
     getDistributionInsertionItems: ({targets = [], extra = []}: {
       type: "getDistributionInsertionItems", targets?: DistributionTarget[], extra?: DistributionItem[],

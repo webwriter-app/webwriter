@@ -45,14 +45,14 @@ export function updatePermission(config: DistributionConfig, button: keyof typeo
     : config.permissions.filter(key => !keys.includes(key))}
 }
 
-const permissionLabels = {view: "View", edit: "Edit", move: "Move", delete: "Delete", add: "Add"}
+const permissionLabels = {view: "View", edit: "Edit", move: "Move", delete: "Delete", add: "Add to"}
 const permissionIcons = {view: "Visible", edit: "Pencil", move: "Position", delete: "Delete", add: "Plus"}
 const permissionDescriptions = {
   view: "Let participants see this element in a live session. Hiding it also hides everything inside it.",
   edit: "Let participants edit content and change its appearance.",
   move: "Let participants drag elements to a new position or change their order within this area.",
   delete: "Let participants remove entire elements and their contents. Changing text within an element requires Edit.",
-  add: "Let participants duplicate existing elements and insert new ones. Choose what they can insert under Allowed additions.",
+  add: "Choose what participants can insert. Allowing additions also allows duplication.",
 }
 
 const defaultConfig = emptyDistributionConfig()
@@ -297,23 +297,16 @@ export class DistributionControls extends LitElement {
     .grouping-options label {flex: 1;}
     .grouping-options input {width: 3.5rem; -webkit-user-select: text; user-select: text;}
     .grouping-options .apply {width: auto; padding: .25rem;}
-    h2 {margin: .2rem; font: 600 .7rem/1.3 system-ui, sans-serif;}
     .error {color: #b91c1c; margin: 0; overflow-wrap: anywhere;}
     input {min-width: 0; padding: .2rem .3rem; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;}
     @supports not selector(:popover-open) {
       .popup:not([data-open]) {display: none;}
     }
-    ul { display: grid; gap: 0.2rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
-    li { display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; align-items: center; gap: 0.35rem; min-width: 0; }
-    .allowed-icon, .allowed-icon svg {display: block; width: 1rem; height: 1rem;}
-    .allowed-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .insert-icon-button {justify-self: start; display: inline-grid; place-items: center; flex: 0 0 auto; width: 1.65rem; height: 1.65rem; padding: 0; background: transparent;}
-    .insert-icon-button svg {display: block; width: 1rem; height: 1rem;}
-    .remove {border-color: transparent;}
-    .insert-icon-button:hover:enabled {border-color: #8eb6df;}
-    .picker { display: grid; gap: 0.3rem; min-width: 0; }
-    .picker input[type="search"] { width: 100%; }
-    .insert-options {display: grid; gap: 0.45rem; min-width: 0; padding: .2rem; color: #202833;}
+    #add {width: min(18rem, calc(100vw - 1rem));}
+    .picker { display: grid; gap: .3rem; min-width: 0; }
+    .picker input {width: 100%; -webkit-user-select: text; user-select: text;}
+    .picker input:placeholder-shown::selection {background: transparent;}
+    .picker domeditor-insertion-menu {min-width: 0;}
   `
 
   state: DistributionSelectionState | null = null
@@ -338,10 +331,6 @@ export class DistributionControls extends LitElement {
 
   private get canAdd() {
     return this.general || this.targets.every(state => state.canHaveContent !== false)
-  }
-
-  private get insertionEnabled() {
-    return this.canAdd && Boolean(this.state) && this.targets.every(state => this.configFor(state).permissions.includes("insert"))
   }
 
   private get viewEnabled() {
@@ -455,7 +444,8 @@ export class DistributionControls extends LitElement {
     }
     this.ownerDocument.removeEventListener("pointerdown", this.dismissOutside, true)
     this.ownerDocument.removeEventListener("keydown", this.dismissEscape)
-    this.closePicker()
+    this.pickerOpen = false
+    this.query = ""
   }
 
   private dismissOutside = (event: Event) => {
@@ -497,7 +487,12 @@ export class DistributionControls extends LitElement {
   private positionPopup(popup: HTMLElement) {
     if(this.openPopup && this.openPopup !== popup) this.closePopup()
     this.openPopup = popup
-    // Focusing the number input in designMode replaces the document selection.
+    if(popup.id === "add" && this.state) {
+      this.pickerOpen = true
+      this.dispatchEvent(new CustomEvent("distribution-items-request", {bubbles: true, composed: true,
+        detail: {targets: this.targets.map(state => state.identity), general: this.general}}))
+    }
+    // Focusing an input in designMode replaces the document selection.
     if(this.vertical) {
       this.popupFocus = {
         selection: captureEditorSelection(this.ownerDocument),
@@ -553,8 +548,9 @@ export class DistributionControls extends LitElement {
     event.stopPropagation()
     const data = event.dataTransfer!
     const shape = readGraphicShapeDrag(data)
-    const action = data.getData(ribbonInsertionDragType) || (data.getData(elementDragType) ? `element:${data.getData(elementDragType)}`
-      : shape ? `insert-graphic-shape:${shape.shape}` : "")
+    const ribbon = data.getData(ribbonInsertionDragType)
+    const tag = data.getData(elementDragType)
+    const action = shape || ribbon.startsWith("insert-graphic-shape:") ? "element:svg" : ribbon || (tag ? `element:${tag}` : "")
     const token = data.getData(nodeDragType)
     if(!action && !token) return
     this.requestInsertion(token ? {token} : {action})
@@ -627,124 +623,90 @@ export class DistributionControls extends LitElement {
     </div>`
   }
 
-  private addItem(item: DistributionItem) {
-    this.updateConfig(config => {
-      if(config.add.includes(item.id) || item.id.startsWith("element:") && config.add.includes("element:*")) return config
-      return {...config, add: [...config.add, item.id], items: [...config.items, item]}
-    })
-  }
-
-  private toggleAllElements(checked: boolean) {
-    this.updateConfig((config) => {
-      if(config.add.includes("element:*") === checked) return config
-      const elementItems = this.items.filter((item) => item.id.startsWith("element:"))
-      const nonElementAdd = config.add.filter((entry) => !entry.startsWith("element:"))
-      const nonElementItems = config.items.filter((item) => !item.id.startsWith("element:"))
-      if (!checked) return { ...config, add: nonElementAdd, items: nonElementItems }
-      return {
-        ...config,
-        add: [...nonElementAdd, "element:*"],
-        items: [...nonElementItems, ...elementItems.map((item) => ({ ...item }))],
-      }
-    })
-  }
-
-  private get insertionItems(): InsertionMenuItem[] {
-    const selected = this.targets.map(state => new Set(this.configFor(state).add))
-    const entries: InsertionMenuItem[] = []
-    if(selected.some(ids => !ids.has("element:*"))) entries.push({ id: "element:*", name: "All standard elements", section: "Media" })
-    for (const item of this.items) {
-      if(selected.every(ids => ids.has(item.id) || ids.has("element:*") && item.id.startsWith("element:"))) continue
-      const section = standardInsertion(item.id) ? "Media" : "Packages"
-      entries.push({ id: item.id, name: item.label, html: item.html, section })
-    }
-    return entries
-  }
-
-  private get selectedAdditions() {
+  // Groups expand to the same exact templates as individual choices. Only
+  // the existing built-in wildcard has a distinct representation on disk.
+  private get insertionChoices() {
     const configs = this.targets.map(state => this.configFor(state))
-    const ids = new Set(configs.flatMap(config => config.add))
-    const labels: Record<string, string> = {
-      element: "Element",
-      "insert-graphic-shape": "Graphic shape",
-      "insert-math": "Math structure",
-      "list-style": "List style",
-      "package-member": "Widget",
-      "user-snippet": "Snippet",
-      package: "Package",
+    const available = this.items.filter(item => !item.id.startsWith("insert-graphic-shape:"))
+    const entries: InsertionMenuItem[] = []
+    const checked = new Map<string, "true" | "mixed" | "false">()
+    const groups = new Map<string, DistributionItem[]>()
+    const status = (values: boolean[]) => values.every(Boolean) ? "true" : values.some(Boolean) ? "mixed" : "false"
+    const selected = (config: DistributionConfig, id: string) =>
+      config.permissions.includes("insert") && config.add.includes(id)
+    const group = (id: string, name: string, icon: string, pattern: RegExp) => {
+      const members = available.filter(item => pattern.test(item.id) && item.html)
+      const any = id === "element:*"
+      if(!any && members.length < 2) return
+      groups.set(id, members)
+      entries.push({id, name, icon, section: "Text", kind: "group"})
+      const states = configs.flatMap(config => (any ? [id] : members.map(item => item.id)).map(key => selected(config, key)))
+      checked.set(id, status(states))
     }
-    const items = configs.flatMap(config => config.items)
-    return [...ids].map(id => {
-      const item = items.find(entry => entry.id === id) ?? this.items.find(entry => entry.id === id)
-      const label = id === "element:*" ? t("All standard elements")
-        : !item ? t(labels[id.split(":")[0]] ?? "Allowed item")
-        : standardInsertion(id) ? t(item.label) : item.label
-      const mixed = configs.some(config => !config.add.includes(id))
-      const displayLabel = mixed ? `${label} (${t("Mixed")})` : label
-      return {id, label: displayLabel, removeLabel: t("Remove {name}", {name: displayLabel})}
+    group("element:*", "Any allowed content", "Section", /^element:/)
+    group("group:text", "Text", "Paragraph", /^element:(p|h[1-6]|hr|blockquote)$/)
+    group("group:headings", "Headings", "Heading", /^element:h[1-6]$/)
+    group("group:lists", "Lists", "List", /^(element:(ul|ol)$|list-style:)/)
+    group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)
+    group("group:math", "Formulas", "Formula", /^(element:math$|insert-math:)/)
+    // Keep saved choices removable if their package or snippet is gone.
+    const choices = new Map(available.map(item => [item.id, item]))
+    for(const config of configs) for(const item of config.items) {
+      if(selected(config, item.id) && !choices.has(item.id) && !item.id.startsWith("insert-graphic-shape:")) choices.set(item.id, item)
+    }
+    for(const item of choices.values()) {
+      const states = configs.map(config => selected(config, item.id))
+      checked.set(item.id, status(states))
+      const [type, tag] = item.id.split(":")
+      const icon = type === "element" || type === "list-style" ? getElementPresentation(tag).icon : "Formula"
+      entries.push({id: item.id, name: item.label, icon, section: standardInsertion(item.id) ? "Media" : "Packages"})
+    }
+    return {entries, checked, groups}
+  }
+
+  private onInsertionSelect(event: CustomEvent<InsertionMenuItem>) {
+    event.stopPropagation()
+    const id = event.detail.id
+    if(!id || !this.canAdd || this.permissionFieldsDisabled) return
+    const {checked, groups} = this.insertionChoices
+    if(!checked.has(id)) return
+    const item = this.items.find(entry => entry.id === id)
+    const remove = checked.get(id) === "true" || !groups.has(id) && !item
+    if(!remove && item && !item.html) return this.requestInsertion({action: id})
+    const members = groups.get(id) ?? (item ? [item] : [])
+    if(!members.length && !remove) return
+    const ids = new Set(members.length ? members.map(member => member.id) : [id])
+    this.updateConfig(config => {
+      const any = id === "element:*"
+      if(remove && !any && !config.add.some(key => ids.has(key))) return config
+      const replace = any || config.add.includes("element:*") || !config.permissions.includes("insert")
+      if(!replace && !remove && members.every(member => config.add.includes(member.id))) return config
+      const add = replace ? [] : config.add.filter(key => !remove || !ids.has(key))
+      const items = replace ? [] : config.items.filter(entry => !remove || !ids.has(entry.id))
+      if(!remove) {
+        if(any) add.push(id)
+        for(const member of members) {
+          if(!any && add.includes(member.id)) continue
+          if(!any) add.push(member.id)
+          items.push(member)
+        }
+      }
+      return {...updatePermission(config, "add", add.length > 0), add, items}
     })
-  }
-
-  private additionIcon(id: string) {
-    if(id === "element:*") return "Section"
-    if(id.startsWith("element:")) return getElementPresentation(id.slice("element:".length)).icon
-    if(id.startsWith("list-style:")) return getElementPresentation(id.split(":")[1]).icon
-    if(id.startsWith("insert-graphic-shape:")) return "Graphic"
-    if(id.startsWith("insert-math:")) return "Formula"
-    return "FileHorizontal"
-  }
-
-  private openPicker() {
-    if(!this.state || !this.insertionEnabled || this.permissionFieldsDisabled) return
-    this.dispatchEvent(new CustomEvent("distribution-items-request", {detail: this.state.identity, bubbles: true, composed: true}))
-    this.query = ""
-    this.pickerOpen = true
-  }
-
-  private closePicker() {
-    this.pickerOpen = false
-    this.query = ""
   }
 
   private onPickerKeydown(event: KeyboardEvent) {
     const menu = this.renderRoot.querySelector<InsertionMenu>("domeditor-insertion-menu")
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if(event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault()
       menu?.moveActive(event.key === "ArrowDown" ? 1 : -1)
-    } else if (event.key === "Enter") {
+    } else if(event.key === "Enter") {
       event.preventDefault()
       menu?.selectActive()
-    } else if (event.key === "Escape") {
+    } else if(event.key === "Escape") {
       event.preventDefault()
-      this.closePicker()
+      this.closePopup()
     }
-  }
-
-  private onInsertionSelect(event: Event) {
-    event.stopPropagation()
-    if(!this.insertionEnabled || this.permissionFieldsDisabled) return
-    const item = (event as CustomEvent<InsertionMenuItem>).detail
-    if (item.id === "element:*") {
-      this.toggleAllElements(true)
-    } else if (item.id) {
-      const available = this.items.find((entry) => entry.id === item.id)
-      if(available?.html) this.addItem(available)
-      else if(available) this.requestInsertion({action: available.id})
-    }
-    this.closePicker()
-  }
-
-  private removeAddition(id: string) {
-    if(!this.insertionEnabled || this.permissionFieldsDisabled) return
-    if (id === "element:*") {
-      this.toggleAllElements(false)
-      return
-    }
-    this.updateConfig(config => !config.add.includes(id) ? config : ({
-      ...config,
-      add: config.add.filter((entry) => entry !== id),
-      items: config.items.filter((entry) => entry.id !== id),
-    }))
   }
 
   protected willUpdate(changed: Map<string, unknown>) {
@@ -758,7 +720,7 @@ export class DistributionControls extends LitElement {
       if(size > 0 && !groupingPresets.includes(size)) this.lastCustomSize = size
     }
     if(changed.has("state") || this.dropDisabled || changed.has("insertDragActive") && !this.insertDragActive) this.dropActive = false
-    if(this.pickerOpen && (!this.insertionEnabled || !this.viewEnabled)) this.closePicker()
+    if(this.openPopup?.id === "edit" && !this.targets.some(state => state.widgetPermissions?.length)) this.closePopup()
     if(this.disabled || !this.viewEnabled && this.openPopup?.id !== "grouping"
       || !this.canAdd && this.openPopup?.id === "add") this.closePopup()
   }
@@ -770,46 +732,24 @@ export class DistributionControls extends LitElement {
       input.focus()
       input.select()
     }
-    if (changed.has("pickerOpen") && this.pickerOpen) {
+    if(changed.has("pickerOpen") && this.pickerOpen && (!this.vertical || this.popupFocus?.triggerFocused)) {
       this.renderRoot.querySelector<HTMLInputElement>(".picker-search")?.focus()
     }
   }
 
   private renderInsertionOptions() {
-    const selectedAdditions = this.selectedAdditions
-    return html`<div class="insert-options">
-      <h2>${t("Allowed additions")}</h2>
-      <ul aria-label=${t("Allowed additions")}>
-        ${selectedAdditions.map(({ id, label, removeLabel }) => html`<li>
-          <span class="allowed-icon" aria-hidden="true">${ribbonIcon(this.additionIcon(id))}</span>
-          <span class="allowed-name">${label}</span>
-          <button class="remove insert-icon-button" type="button" aria-label=${removeLabel} title=${removeLabel} ?disabled=${this.permissionFieldsDisabled} @click=${() => this.removeAddition(id)}>
-            <span aria-hidden="true">${ribbonIcon("Reject")}</span>
-          </button>
-        </li>`)}
-      </ul>
-      <button class="insert-add insert-icon-button" type="button" aria-label=${t("Add element")} title=${t("Add element")} ?disabled=${this.permissionFieldsDisabled} @click=${this.openPicker}>
-        <span aria-hidden="true">${ribbonIcon("Plus")}</span>
-      </button>
-      ${this.pickerOpen && this.viewEnabled ? html`<div class="picker">
-        <input
-          class="picker-search"
-          type="search"
-          placeholder=${t("++ Search elements")}
-          aria-label=${t("Search elements to allow")}
-          .value=${this.query}
-          @input=${(event: Event) => { this.query = (event.currentTarget as HTMLInputElement).value }}
-          @keydown=${this.onPickerKeydown}
-        />
-        <domeditor-insertion-menu
-          inline
-          .open=${true}
-          .query=${this.query}
-          .items=${this.insertionItems}
-          @insertion-menu-select=${this.onInsertionSelect}
-          @insertion-menu-close=${this.closePicker}
-        ></domeditor-insertion-menu>
-      </div>` : nothing}
+    if(!this.pickerOpen) return nothing
+    const {entries, checked} = this.insertionChoices
+    return html`<div class="picker">
+      <input class="picker-search" type="search" data-ribbon-input-persistent
+        placeholder=${t("++ Search elements")} aria-label=${t("Search elements to allow")}
+        .value=${this.query} @input=${(event: Event) => { this.query = (event.currentTarget as HTMLInputElement).value }}
+        @keydown=${this.onPickerKeydown}>
+      <domeditor-insertion-menu inline .open=${true} .query=${this.query}
+        .items=${entries} .checked=${checked}
+        @insertion-menu-select=${this.onInsertionSelect}
+        @insertion-menu-close=${() => this.closePopup()}
+      ></domeditor-insertion-menu>
     </div>`
   }
 
@@ -866,7 +806,7 @@ export class DistributionControls extends LitElement {
 
   private renderPermission(permission: PermissionButton) {
     const view = permission === "view"
-    const add = permission === "add" && !this.vertical
+    const add = permission === "add"
     const hidden = view && this.targets.some(state => state.hiddenByAncestor)
     const noContent = permission === "add" && !this.canAdd
     const disabled = view ? this.general || this.fieldsDisabled || hidden : this.permissionFieldsDisabled || noContent
@@ -881,7 +821,7 @@ export class DistributionControls extends LitElement {
     const pressed = this.permissionState(permission)
     const isDefault = pressed === "true" && (view || this.targets.every(state => !state.local
       && !(widget && state.widgetPermissions?.some(option => option.value))))
-    const drop = add && !this.dropDisabled && (this.dropActive || this.insertDragActive)
+    const drop = add && !this.vertical && !this.dropDisabled && (this.dropActive || this.insertDragActive)
     return html`<button type="button" class=${drop ? "permission drop-active" : "permission"}
         data-permission=${permission} ?data-default=${isDefault}
         aria-label=${label} aria-pressed=${pressed} aria-description=${description} title=${`${label}\n${description}`}
@@ -891,16 +831,18 @@ export class DistributionControls extends LitElement {
         popovertarget=${widget ? "edit" : add ? "add" : nothing} popovertargetaction=${add ? "show" : nothing}
         @click=${(event: MouseEvent) => {
           if(disabled) return event.preventDefault()
-          if(widget) return this.toggleFallback(event)
+          if(widget || add) return this.toggleFallback(event)
           this.setPermission(permission, pressed !== "true")
-          if(add) this.toggleFallback(event)
         }}
-        @dragover=${add ? this.onInsertDragOver : nothing}
-        @dragleave=${add ? this.onInsertDragLeave : nothing}
-        @drop=${add ? this.onInsertDrop : nothing}>
+        @dragover=${add && !this.vertical ? this.onInsertDragOver : nothing}
+        @dragleave=${add && !this.vertical ? this.onInsertDragLeave : nothing}
+        @drop=${add && !this.vertical ? this.onInsertDrop : nothing}>
         ${this.hexagon(permissionIcons[permission], widget)}
       </button>
-      ${widget ? this.renderWidgetPermissions() : nothing}`
+      ${widget ? this.renderWidgetPermissions() : add ? html`
+        <div id="add" class="popup" popover="auto" focusgroup="none" role="group" aria-label=${label} @beforetoggle=${this.onBeforeToggle}>
+          ${this.renderInsertionOptions()}
+        </div>` : nothing}`
   }
 
   private get nativeToolbarNavigation() {
@@ -954,9 +896,6 @@ export class DistributionControls extends LitElement {
       ${this.renderGrouping()}
       <div class="permissions" role="group" aria-label=${t("Permissions")}>
         ${permissionButtons.map(permission => this.renderPermission(permission))}
-        <div id="add" class="popup" popover="auto" role="group" aria-label=${t("Add")} @beforetoggle=${this.onBeforeToggle}>
-          ${this.insertionEnabled ? this.renderInsertionOptions() : html`<p>${t("Turn on Add to choose which elements participants can insert.")}</p>`}
-        </div>
       </div>
     </div>
     ${error ? html`<p class="error" role="status">${error}</p>` : nothing}`

@@ -56,6 +56,27 @@ describe("distribution updates", () => {
     expect(host.distributionGeneral.local).toMatchObject({permissions: ["duplicate", "insert"], add: [id], items: [item]})
   })
 
+  it("loads the same snippets with the target-aware toolbox and overlay catalogs", async () => {
+    const {host, execute} = dropHost()
+    host.settings = {...host.settings, userSnippets: [{id: "test", label: "Test", html: "<p>Example</p>"}]}
+    const extra = [{id: "user-snippet:test", label: "Test", html: "<p>Example</p>"}]
+    execute.mockResolvedValue(extra)
+    await host.loadDistributionItems({targets: ["element-document"], general: true})
+    expect(execute).toHaveBeenCalledWith({type: "getDistributionInsertionItems", targets: [{identity: "element-document", path: null}], extra})
+    expect(host.distributionItems).toEqual(extra)
+    await host.loadDistributionItems({targets: ["hovered"], general: false}, true)
+    expect(execute).toHaveBeenLastCalledWith({type: "setDistributionInsertionExtras", identity: "hovered", extra})
+  })
+
+  it("replaces the exclusive wildcard when adding a specific item by drop", async () => {
+    const {host} = dropHost()
+    const item = {id: "element:p", label: "Paragraph", html: "<p></p>"}
+    host.distributionGeneral.local = {...emptyDistributionConfig(), permissions: ["insert"], add: ["element:*"]}
+    host.distributionItems = [item]
+    await host.handleDistributionInsertDrop(drop({action: item.id}))
+    expect(host.distributionGeneral.local).toMatchObject({add: [item.id], items: [item]})
+  })
+
   it("can drop a builtin while the insertion catalog is still loading", async () => {
     const {host, execute} = dropHost()
     const item = {id: "element:p", label: "Paragraph", html: "<p></p>"}

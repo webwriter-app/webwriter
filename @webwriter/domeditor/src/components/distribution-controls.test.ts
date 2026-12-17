@@ -54,10 +54,17 @@ const dragEvent = (type: string, dataTransfer: DataTransfer) =>
   Object.assign(new Event(type, {bubbles: true, cancelable: true}), {dataTransfer})
 
 const addButton = (control: DistributionControls) =>
-  control.shadowRoot!.querySelector<HTMLButtonElement>('button[aria-label="Add element"]')!
+  control.shadowRoot!.querySelector<HTMLButtonElement>('button[data-permission="add"]')!
+
+// happy-dom exposes popoverTargetElement but doesn't open the target on click.
+const openPicker = (control: DistributionControls) => {
+  addButton(control).click()
+  if(!control.pickerOpen) control.shadowRoot!.querySelector("#add")!
+    .dispatchEvent(Object.assign(new Event("beforetoggle"), {newState: "open"}))
+}
 
 const chooseFromPicker = async (control: DistributionControls, label: string) => {
-  addButton(control).click()
+  if(!control.pickerOpen) openPicker(control)
   await control.updateComplete
   const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
   await menu.updateComplete
@@ -109,14 +116,17 @@ describe("distribution controls", () => {
     setLanguage(locale, false)
     const items = [choices[1], {...choices[2], label: "Paragraph"}]
     const state = makeState({local: {...inheritedConfig, items, add: items.map(item => item.id)}})
-    const control = await mount(state)
+    const control = await mount(state, items)
     control.elementName = "paragraph"
     control.additionalStates = [{...state, identity: "second"}]
     await control.updateComplete
     const root = control.shadowRoot!
     expect(root.querySelector("#access-summary")!.textContent).toBe("Jede 3er-Gruppe kann jeden ausgewählten Absatz ansehen, bearbeiten und ergänzen.")
-    expect([...root.querySelectorAll(".allowed-name")].map(label => label.textContent)).toEqual(["Absatz", "Paragraph"])
-    expect(root.querySelector(".remove")!.getAttribute("aria-label")).toBe("Absatz entfernen")
+    openPicker(control)
+    await control.updateComplete
+    const menu = root.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    await menu.updateComplete
+    expect([...menu.shadowRoot!.querySelectorAll('[aria-checked=true] .item-name')].map(label => label.textContent)).toEqual(["Absatz", "Paragraph"])
     control.additionalStates = []
     control.elementName = "GeoGebra Quiz"
     await control.updateComplete
@@ -159,8 +169,9 @@ describe("distribution controls", () => {
     control.additionalStates = []
     await control.updateComplete
     expect(add().hasAttribute("aria-disabled")).toBe(false)
-    add().click()
-    expect(received[0].config?.permissions).toEqual(["duplicate", "insert"])
+    openPicker(control)
+    expect(received).toEqual([])
+    expect(control.pickerOpen).toBe(true)
   })
 
   it("highlights the inactive Add icon for the whole ribbon drag and clears it on dragend", async () => {
@@ -281,7 +292,7 @@ describe("distribution controls", () => {
     expect(root.querySelector(".bar")?.getAttribute("aria-labelledby")).toBe("access-summary")
     expect(root.querySelector(".bar")?.firstElementChild?.getAttribute("popovertarget")).toBe("grouping")
     const icons = [...root.querySelectorAll<HTMLButtonElement>(".permissions > .permission")]
-    expect(icons.map(icon => icon.getAttribute("aria-label"))).toEqual(["View", "Edit", "Move", "Delete", "Add"])
+    expect(icons.map(icon => icon.getAttribute("aria-label"))).toEqual(["View", "Edit", "Move", "Delete", "Add to"])
     expect(icons.map(icon => icon.getAttribute("popovertarget"))).toEqual([null, null, null, null, "add"])
     for(const icon of icons) {
       expect(icon.querySelector(".permission-icon")?.getAttribute("aria-hidden")).toBe("true")
@@ -324,7 +335,7 @@ describe("distribution controls", () => {
       await control.updateComplete
     }
     expect(summary.textContent).toBe("Each reader can view this paragraph.")
-    await click('[data-permission="add"]')
+    await chooseFromPicker(control, "Paragraph")
     expect(summary.textContent).toBe("Each reader can view and add to this paragraph.")
     await click('[data-permission="delete"]')
     await click('[data-permission="move"]')
@@ -381,7 +392,7 @@ describe("distribution controls", () => {
     const control = await mount(makeState())
     const root = control.shadowRoot!
     const buttons = [...root.querySelectorAll<HTMLButtonElement>(".permission")]
-    const meanings = ["see this element", "edit content", "drag elements", "remove entire elements", "duplicate existing elements"]
+    const meanings = ["see this element", "edit content", "drag elements", "remove entire elements", "can insert"]
     buttons.forEach((button, index) => {
       expect(button.title).toContain(meanings[index])
       expect(button.title).toContain(button.getAttribute("aria-description"))
@@ -396,7 +407,7 @@ describe("distribution controls", () => {
     const root = control.shadowRoot!
     const popup = root.querySelector<HTMLElement>("#add")!
     popup.dispatchEvent(Object.assign(new Event("beforetoggle"), {newState: "open"}))
-    addButton(control).click()
+    openPicker(control)
     await control.updateComplete
     const search = root.querySelector<HTMLInputElement>(".picker-search")!
     search.dispatchEvent(new FocusEvent("focusout", {bubbles: true, relatedTarget: addButton(control)}))
@@ -405,10 +416,9 @@ describe("distribution controls", () => {
     expect(control.pickerOpen).toBe(false)
   })
 
-  it.each([
-    ["edit", ["edit", "style"]],
-    ["add", ["duplicate", "insert"]],
-  ] as const)("toggles the entire %s permission in one change, with an element picker only for Add", async (group, permissions) => {
+  it("keeps ordinary Edit a direct toggle", async () => {
+    const group = "edit"
+    const permissions = ["edit", "style"]
     const initial: DistributionConfig = {...inheritedConfig, permissions: ["move"]}
     const control = await mount(makeState({effective: initial}))
     const received = changes(control)
@@ -417,8 +427,8 @@ describe("distribution controls", () => {
     })
     const root = control.shadowRoot!
     const trigger = root.querySelector<HTMLButtonElement>(`[data-permission="${group}"]`)!
-    expect(trigger.getAttribute("popovertarget")).toBe(group === "add" ? "add" : null)
-    expect(trigger.getAttribute("popovertargetaction")).toBe(group === "add" ? "show" : null)
+    expect(trigger.hasAttribute("popovertarget")).toBe(false)
+    expect(trigger.querySelector(".asterisk")).toBeNull()
     trigger.click()
     await control.updateComplete
     expect(received).toEqual([{target: "selection-1", config: {...initial, permissions: ["move", ...permissions]}}])
@@ -467,7 +477,8 @@ describe("distribution controls", () => {
     control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="move"]')!.click()
     expect(received[0].config?.permissions).toEqual([key, "move"])
     trigger.click()
-    expect(received[1].config?.permissions).toEqual([])
+    if(button === "add") expect(received).toHaveLength(1)
+    else expect(received[1].config?.permissions).toEqual([])
   })
 
   it("defaults View to on and restores nested permissions when it is turned back on", async () => {
@@ -485,7 +496,7 @@ describe("distribution controls", () => {
     control.addEventListener("distribution-config-change", event => {
       control.state = makeState({local: (event as CustomEvent<DistributionChangeDetail>).detail.config})
     })
-    addButton(control).click()
+    openPicker(control)
     await control.updateComplete
     view.click()
     await control.updateComplete
@@ -512,52 +523,25 @@ describe("distribution controls", () => {
     expect(nested.querySelectorAll(".permission:disabled")).toHaveLength(5)
   })
 
-  it("keeps allowed additions dormant until Add is enabled and preserves them when disabled", async () => {
-    const local: DistributionConfig = {...inheritedConfig, permissions: []}
-    const control = await mount(makeState({local}))
+  it.each([true, false])("opens Add to without writing and keeps the checklist open through removal (vertical %s)", async vertical => {
+    const control = await mount(makeState({local: {...inheritedConfig, permissions: []}}))
+    control.vertical = vertical
+    await control.updateComplete
     const received = changes(control)
-    const card = control.shadowRoot!.querySelector<HTMLElement>("#add")!
-    const toggle = control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="add"]')!
-    expect(card.querySelector(".insert-options")).toBeNull()
-
-    toggle.click()
-    expect(received[0].config?.permissions).toEqual(["duplicate", "insert"])
-    expect(received[0].config?.add).toEqual(local.add)
-    expect(received[0].config?.items).toEqual(local.items)
-    control.state = {...makeState({local: received[0].config})}
+    control.addEventListener("distribution-config-change", event => {
+      control.state = makeState({local: (event as CustomEvent<DistributionChangeDetail>).detail.config})
+    })
+    openPicker(control)
     await control.updateComplete
-    const list = card.querySelector('ul[aria-label="Allowed additions"]')!
-    expect(list.querySelectorAll("li")).toHaveLength(1)
-    expect(card.querySelector(".insert-add")?.getAttribute("aria-label")).toBe("Add element")
-
-    card.querySelector<HTMLButtonElement>(".insert-add")!.click()
-    await control.updateComplete
-    expect(card.querySelector("domeditor-insertion-menu")).not.toBeNull()
-    toggle.click()
-    expect(received[1].config?.permissions).toEqual([])
-    expect(received[1].config?.add).toEqual(local.add)
-    expect(received[1].config?.items).toEqual(local.items)
-    control.state = {...makeState({local: received[1].config})}
-    await control.updateComplete
-    expect(card.querySelector(".insert-options")).toBeNull()
-    expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).toBeNull()
-
-    toggle.click()
-    control.state = {...makeState({local: received[2].config})}
-    await control.updateComplete
-    expect(card.querySelector('ul[aria-label="Allowed additions"] li')).not.toBeNull()
-  })
-
-  it("closes the picker when external state disables Insert", async () => {
-    const local: DistributionConfig = {...inheritedConfig}
-    const control = await mount(makeState({local}))
-    addButton(control).click()
-    await control.updateComplete
-    expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).not.toBeNull()
-    control.state = makeState({local: {...local, permissions: ["edit", "style"]}})
-    await control.updateComplete
-    expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).toBeNull()
-    expect(control.shadowRoot!.querySelector('#add .insert-options')).toBeNull()
+    expect(received).toEqual([])
+    await chooseFromPicker(control, "Paragraph")
+    expect(received[0].config).toMatchObject({permissions: ["duplicate", "insert"], add: [choices[1].id], items: [choices[1]]})
+    await chooseFromPicker(control, "Section")
+    expect(received[1].config?.add).toEqual([choices[1].id, choices[0].id])
+    await chooseFromPicker(control, "Paragraph")
+    await chooseFromPicker(control, "Section")
+    expect(received[3].config).toMatchObject({permissions: [], add: [], items: []})
+    expect(control.pickerOpen).toBe(true)
   })
 
   it("edits inherited permissions directly, copying the complete effective policy without inheritance controls", async () => {
@@ -615,11 +599,7 @@ describe("distribution controls", () => {
 
     control.state = { ...state, local: received[0].config }
     await control.updateComplete
-    expect(addButton(control)).toBeNull()
-    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="add"]')!.click()
-    control.state = { ...state, local: received[1].config }
-    await control.updateComplete
-    addButton(control).click()
+    openPicker(control)
     await control.updateComplete
     const search = control.shadowRoot!.querySelector<HTMLInputElement>(".picker-search")!
     expect(search.placeholder).toBe("++ Search elements")
@@ -632,9 +612,9 @@ describe("distribution controls", () => {
     const snippet = [...menu.shadowRoot!.querySelectorAll<HTMLButtonElement>(".item")].find((button) => button.textContent?.includes("Quote snippet"))!
     snippet.click()
     expect(received[1].general).toBe(true)
-    expect(received[2].config?.permissions).toEqual(["edit", "style", "duplicate", "insert"])
-    expect(received[2].config?.add).toEqual(["user-snippet:quote"])
-    expect(received[2].config?.items).toEqual([choices[2]])
+    expect(received[1].config?.permissions).toEqual(["edit", "style", "duplicate", "insert"])
+    expect(received[1].config?.add).toEqual(["user-snippet:quote"])
+    expect(received[1].config?.items).toEqual([choices[2]])
   })
 
   it("omits inheritance and override controls for local configurations", async () => {
@@ -771,14 +751,12 @@ describe("distribution controls", () => {
     control.additionalStates = [makeState({identity: "second", local: second})]
     await control.updateComplete
     const received = changes(control)
-    const labels = control.shadowRoot!.querySelectorAll(".allowed-name")
-    expect([...labels].map(label => label.textContent)).toEqual(["Quote snippet (Mixed)", "Sample widget (Mixed)"])
     await chooseFromPicker(control, "Quote snippet")
-    expect(received).toEqual([{target: "second", config: {...second,
+    expect(received).toEqual([{target: "second", config: {...second, permissions: [...second.permissions, "duplicate"],
       add: [choices[3].id, choices[2].id], items: [choices[3], choices[2]],
     }}])
-    control.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Remove Sample widget (Mixed)"]')!.click()
-    expect(received.slice(1)).toEqual([{target: "second", config: {...second, add: [], items: []}}])
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.shadowRoot!.querySelectorAll('[aria-checked="mixed"]')).toHaveLength(2)
   })
 
   it("adds exact widget and snippet choices, then removes them without showing action ids", async () => {
@@ -795,50 +773,36 @@ describe("distribution controls", () => {
     expect(received[1].config?.items).toEqual([choices[3], choices[2]])
     control.state = { ...initialState, local: received[1].config }
     await control.updateComplete
-    const list = control.shadowRoot!.querySelector("ul")!
-    expect([...list.querySelectorAll(".allowed-name")].map((item) => item.textContent)).toEqual(["Sample widget", "Quote snippet"])
-    expect(list.textContent).not.toContain("package-member:")
-    control.shadowRoot!.querySelector<HTMLButtonElement>('button[aria-label="Remove Sample widget"]')!.click()
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.shadowRoot!.textContent).not.toContain("package-member:")
+    await chooseFromPicker(control, "Sample widget")
     expect(received[2].config?.add).toEqual(["user-snippet:quote"])
     expect(received[2].config?.items).toEqual([choices[2]])
   })
 
-  it("renders accessible icon-only list buttons with element and snippet prefix icons", async () => {
-    const items: DistributionItem[] = [
-      {id: "element:p", label: "Paragraph", html: "<p></p>"},
+  it("expands groups to exact recipes and omits individual shapes", async () => {
+    const items = [
+      {id: "element:h2", label: "Heading 2", html: "<h2></h2>"},
+      {id: "element:h3", label: "Heading 3", html: "<h3></h3>"},
       {id: "insert-graphic-shape:rectangle", label: "Rectangle", html: "<svg></svg>"},
-      {id: "insert-math:fraction", label: "Fraction", html: "<math></math>"},
-      choices[2],
     ]
-    const local: DistributionConfig = {...inheritedConfig, add: items.map(item => item.id), items}
-    const control = await mount(makeState({local}), items)
-    const rows = [...control.shadowRoot!.querySelectorAll("li")]
-    const icons = rows.map(row => row.querySelector(".allowed-icon svg")!)
-    expect(icons.map(icon => icon.getAttribute("class"))).toEqual([
-      expect.stringContaining("icon-tabler-pilcrow"),
-      expect.stringContaining("icon-tabler-vector"),
-      expect.stringContaining("icon-tabler-math"),
-      expect.stringContaining("icon-tabler-file-horizontal"),
-    ])
-    rows.forEach((row, index) => {
-      expect(row.firstElementChild?.classList.contains("allowed-icon")).toBe(true)
-      const remove = row.querySelector<HTMLButtonElement>(".remove")!
-      expect(remove.getAttribute("aria-label")).toBe(`Remove ${items[index].label}`)
-      expect(remove.textContent?.trim()).toBe("")
-      expect(remove.querySelector(".icon-tabler-x")).not.toBeNull()
-    })
-    const add = addButton(control)
-    expect(add.textContent?.trim()).toBe("")
-    expect(add.querySelector(".icon-tabler-plus")).not.toBeNull()
-    expect(getComputedStyle(add).backgroundColor).toBe("transparent")
-    expect(getComputedStyle(add).borderTopStyle).toBe("solid")
+    const control = await mount(makeState(), items)
+    const received = changes(control)
+    await chooseFromPicker(control, "Headings")
+    expect(received[0].config?.items).toEqual(items.slice(0, 2))
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.filteredItems.some(item => item.name === "Rectangle")).toBe(false)
+    control.state = makeState({local: received[0].config})
+    await control.updateComplete
+    await chooseFromPicker(control, "Heading 2")
+    expect(received[1].config?.items).toEqual([items[1]])
   })
 
   it("filters the supplied choices and supports arrow, Enter, and Escape keys", async () => {
     const local: DistributionConfig = { version: 1, scope: "individual", permissions: ["insert"], add: [], items: [] }
     const control = await mount(makeState({ local }))
     const received = changes(control)
-    addButton(control).click()
+    openPicker(control)
     await control.updateComplete
     const search = control.shadowRoot!.querySelector<HTMLInputElement>(".picker-search")!
     search.value = "sample"
@@ -852,13 +816,13 @@ describe("distribution controls", () => {
     expect(menu.activeItem?.id).toBe("package-member:sample/widget")
     search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
     expect(received[0].config?.add).toEqual(["package-member:sample/widget"])
-    addButton(control).click()
+    openPicker(control)
     await control.updateComplete
     control.shadowRoot!.querySelector<HTMLInputElement>(".picker-search")!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
     await control.updateComplete
     expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).toBeNull()
-    addButton(control).click()
+    openPicker(control)
     await control.updateComplete
     control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
       .shadowRoot!.querySelector<HTMLButtonElement>(".close")!.click()
@@ -866,18 +830,20 @@ describe("distribution controls", () => {
     expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).toBeNull()
   })
 
-  it("offers All standard elements in the picker and never offers a wildcard for packages", async () => {
+  it("makes Any allowed content exclusive in both directions", async () => {
     const initialState = makeState({ local: { version: 1, scope: "individual", permissions: ["insert"], add: ["user-snippet:quote"], items: [choices[2]] } })
     const control = await mount(initialState)
     const received = changes(control)
-    await chooseFromPicker(control, "All standard elements")
-    expect(received[0].config?.add).toEqual(["user-snippet:quote", "element:*"])
-    expect(received[0].config?.items).toEqual([choices[2], choices[0], choices[1]])
+    await chooseFromPicker(control, "Any allowed content")
+    expect(received[0].config?.add).toEqual(["element:*"])
+    expect(received[0].config?.items).toEqual([choices[0], choices[1]])
     control.state = { ...initialState, local: received[0].config }
     await control.updateComplete
-    expect([...control.shadowRoot!.querySelectorAll(".allowed-name")].map((item) => item.textContent)).toEqual(["Quote snippet", "All standard elements"])
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.filteredItems[0].id).toBe("element:*")
+    expect(menu.shadowRoot!.querySelectorAll('[aria-checked="true"]')).toHaveLength(1)
     await chooseFromPicker(control, "Sample widget")
-    expect(received[1].config?.add).toEqual(["user-snippet:quote", "element:*", "package-member:sample/widget"])
+    expect(received[1].config?.add).toEqual(["package-member:sample/widget"])
     expect(received[1].config?.items).toContainEqual(choices[3])
     expect(received[1].config?.add).not.toContain("package-member:*")
   })

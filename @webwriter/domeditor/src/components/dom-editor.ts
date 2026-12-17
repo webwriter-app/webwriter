@@ -8055,11 +8055,13 @@ export class DomEditor extends LitElement {
     else if(toolbox?.activeTool === "AI") toolbox.selectTool(null)
   }
 
-  private async loadDistributionItems(target: string) {
+  private async loadDistributionItems({targets, general}: {targets: string[], general: boolean}, overlay = false) {
+    const [target] = targets
+    const frame = this.frameRevision
     const generation = ++this.distributionGeneration
     this.distributionPending = true
+    if(!overlay) this.distributionItems = []
     try {
-      const builtins = await this.execute({type: "getDistributionInsertionItems"}) as DistributionItem[]
       const installed = this.installedPackages
       const members = await Promise.all(installed.flatMap(pkg => pkg.members.filter(member => member.insertable).map(async member => {
         const deferred = packageMemberNeedsPreparation(pkg, member)
@@ -8069,9 +8071,20 @@ export class DomEditor extends LitElement {
       const compatible = packageCompatibleSnippets(installed).map(member => ({
         id: packageMemberAction(member), label: member.label, html: "",
       }))
-      if(generation !== this.distributionGeneration || installed !== this.installedPackages) return
-      this.distributionItems = [...builtins, ...members.filter(member => member !== null), ...compatible,
+      if(generation !== this.distributionGeneration || installed !== this.installedPackages || frame !== this.frameRevision) return
+      const extra = [...members.filter(member => member !== null), ...compatible,
         ...this.settings.userSnippets.map(snippet => ({id: `user-snippet:${snippet.id}`, label: snippet.label, html: snippet.html}))]
+      if(overlay) {
+        if(extra.length) await this.execute({type: "setDistributionInsertionExtras", identity: target, extra})
+        return
+      }
+      const destinations = targets.flatMap(identity => {
+        const state = this.distributionTarget(identity, general)
+        return state ? [{identity, path: state.path}] : []
+      })
+      if(destinations.length !== targets.length) return
+      const items = await this.execute({type: "getDistributionInsertionItems", targets: destinations, extra}) as DistributionItem[]
+      if(generation === this.distributionGeneration && frame === this.frameRevision) this.distributionItems = items
     }
     catch(error) {
       if(generation === this.distributionGeneration) this.refreshDistributionState(target, error instanceof Error ? error.message : String(error))
@@ -8233,9 +8246,10 @@ export class DomEditor extends LitElement {
       if(!item?.html || !current || !restoredTarget && current.identity !== initial.identity || frame !== this.frameRevision) return
       const config = current.local ?? current.effective ?? emptyDistributionConfig()
       if(!general && (current.canHaveContent === false || current.hiddenByAncestor || config.view === false)) return
+      const replace = config.add.includes("element:*") || !config.permissions.includes("insert")
       const next: DistributionConfig = {...updatePermission(config, "add", true),
-        add: config.add.includes(item.id) ? [...config.add] : [...config.add, item.id],
-        items: [...config.items.filter(candidate => candidate.id !== item!.id), item]}
+        add: replace ? [item.id] : [...new Set([...config.add, item.id])],
+        items: replace ? [item] : [...config.items.filter(candidate => candidate.id !== item!.id), item]}
       if(!await this.writeDistributionConfig(current, next)) return
       if(snippet) this.saveUserSnippet(snippet, snippet.id)
       this.distributionItems = [...this.distributionItems.filter(candidate => candidate.id !== item!.id), item]
@@ -9533,6 +9547,17 @@ export class DomEditor extends LitElement {
   }
 
   private handleEditorMessage = (event: MessageEvent) => {
+    if(event.data?.type === "editor-distribution-items" || event.data?.type === "editor-distribution-add") {
+      const {identity, action} = event.data
+      if(!this.isEditorMessage(event) || typeof identity !== "string") return
+      if(event.data.type === "editor-distribution-items") void this.loadDistributionItems({targets: [identity], general: false}, true)
+      else if(typeof action === "string" && action.startsWith("package-member:") && this.distributionTarget(identity)) {
+        void this.handleDistributionInsertDrop(new CustomEvent("distribution-insert-drop", {
+          detail: {general: false, target: identity, action},
+        }))
+      }
+      return
+    }
     if(event.data?.type === "editor-package-insert") {
       const {action, selection} = event.data
       if(!this.isEditorMessage(event) || typeof action !== "string" || !action.startsWith("package-member:")
@@ -10881,7 +10906,7 @@ export class DomEditor extends LitElement {
         .distributionItems=${this.distributionItems}
         .distributionPending=${this.distributionPending}
         .distributionInsertDragActive=${Boolean(this.ribbonDrag)}
-        @distribution-items-request=${(event: CustomEvent<string>) => this.loadDistributionItems(event.detail)}
+        @distribution-items-request=${(event: CustomEvent<{targets: string[], general: boolean}>) => this.loadDistributionItems(event.detail)}
         @distribution-target-hover=${this.handleDistributionTargetHover}
         @distribution-config-change=${this.handleDistributionConfigChange}
         @widget-permission-change=${this.handleWidgetPermissionChange}

@@ -17,7 +17,7 @@ export type InsertionMenuItem = {
   section: "Text" | "Lists" | "Media" | "Forms" | "Packages"
   packageName?: string
   packageLabel?: string
-  kind?: "widget" | "snippet" | "html"
+  kind?: "widget" | "snippet" | "html" | "group"
   category?: string
   description?: string
   icon?: string
