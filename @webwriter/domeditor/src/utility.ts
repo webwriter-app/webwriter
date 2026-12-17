@@ -355,8 +355,13 @@ function elementBoundaryCaretRect(container: Element, offset: number) {
   const rect = container.getBoundingClientRect()
   const computed = getComputedStyle(container)
   const left = rect.left + parseFloat(computed.borderLeftWidth || "0") + parseFloat(computed.paddingLeft || "0")
+  const right = rect.right - parseFloat(computed.borderRightWidth || "0") - parseFloat(computed.paddingRight || "0")
   const top = rect.top + parseFloat(computed.borderTopWidth || "0") + parseFloat(computed.paddingTop || "0")
-  return new DOMRect(left, top, 0, caretLineHeight(container))
+  // An empty paragraph has a single line, so last-line alignment applies too.
+  const align = computed.textAlignLast && computed.textAlignLast !== "auto" ? computed.textAlignLast : computed.textAlign
+  const rightAligned = align === "right" || align !== "left" && (align === "end") !== (computed.direction === "rtl")
+  const x = align === "center" ? (left + right) / 2 : rightAligned ? right : left
+  return new DOMRect(x, top, 0, caretLineHeight(container))
 }
 
 function hasLayoutRect(node: Node) {

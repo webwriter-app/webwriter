@@ -4,7 +4,7 @@ import {Window} from "happy-dom"
 import '@testing-library/jest-dom/vitest'
 
 import {
-  $, fixedClientX, getContainer, getSidesOfPoint, getSelectionAnchorBlock, getSelectionFocusBlock,
+  $, caretRect, fixedClientX, getContainer, getSidesOfPoint, getSelectionAnchorBlock, getSelectionFocusBlock,
   getIndexBefore, isElement, isComment, isText, isDocument, isOnApple, modifierKeyDown,
   cloneInert, cloneRangeIn, cloneRangeContents, cloneWithoutEditorMarkers, getInertDocument, roundByDPR, roundTo, midpoint, findClosest, findContainingBlock,
   findScrollingAncestor, compareStackingOrder, getDescendantsInStackingOrder,
@@ -2536,6 +2536,20 @@ describe("authored snapshot cleanup", () => {
     clearEditorMarkerClasses(root)
     expect(widget.className).toBe("keep")
     expect(widget.querySelector("span")?.textContent).toBe("UI")
+  })
+})
+
+describe("caretRect", () => {
+  it.each([
+    ["start", "ltr", 32], ["start", "rtl", 198], ["end", "rtl", 32],
+    ["left", "rtl", 32], ["right", "ltr", 198], ["center", "ltr", 115],
+  ] as const)("aligns an empty %s paragraph in %s inside its padding", (align, direction, x) => {
+    const p = document.createElement("p")
+    p.style.cssText = `border:2px solid; padding:4px 20px 4px 10px; text-align:${align}; direction:${direction}; line-height:24px`
+    document.body.append(p)
+    vi.spyOn(p, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 50, 200, 36))
+    try { expect(caretRect(p, 0)).toMatchObject({left: x, top: 56, width: 0, height: 24}) }
+    finally { p.remove() }
   })
 })
 
