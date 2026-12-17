@@ -6,7 +6,7 @@ import {$, adjacentElement, isAppendixInteraction, isCaretAtBoundary, isWidgetSh
 import {WidgetDataStorage} from "./widget-data-storage"
 import {effectiveDistribution, hydrateDistributionInstructions, readDistributionConfigs} from "./distribution-dom"
 import {distributionFragment, distributionSnapshot} from "./distribution-snapshot"
-import {validateDistributionChange} from "./distribution-validation.js"
+import {canWrapDistributionFigure, validateDistributionChange} from "./distribution-validation.js"
 import type {DistributionConfig, DistributionPermission} from "./distribution.js"
 import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
 import {language, languageDirection, setReaderLanguage, t} from "./site-language"
@@ -326,11 +326,16 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     if(root === document) {
       // Keep the readable canvas until its editor can measure the authored positions.
       if(canvasFallback) canvasFallback.disabled = true
-      editor = new DOMEditor({...options, reader: {allows: (permission, element) => permission === "select"
-        ? ["edit", "move", "delete"].some(action => context.allows(action as DistributionPermission, element))
+      editor = new DOMEditor({...options, reader: {allows: (permission, element) => {
+        if(permission === "select") return ["edit", "move", "delete"].some(action => context.allows(action as DistributionPermission, element))
+        // The wrapper belongs to the parent. Never reparent a separately configured region.
+        if(permission === "wrapFigure") return context.allows("insert", element.parentElement)
+          && canWrapDistributionFigure(policy(element.parentElement))
+          && !Array.from(configs.keys()).some(scope => element.contains(scope))
         // Generic authoring add controls do not carry an approved insertion recipe.
         // Reader insertion continues through the exact items in its palette.
-        : permission !== "insert" && context.allows(permission, element)}})
+        return permission !== "insert" && context.allows(permission, element)
+      }}})
       if([...configs.values()].some(config => config.permissions.includes("edit"))) {
         const focusLink = installReaderKeyboards(context)
         cleanup.push(installReaderMarks(context, focusLink))

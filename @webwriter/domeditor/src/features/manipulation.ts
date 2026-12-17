@@ -1521,6 +1521,7 @@ export class ManipulationFeature extends EditorFeature {
     const above = target.localName === "table" ? getComputedStyle(caption).captionSide !== "bottom"
       : caption === target.firstElementChild
     const table = single?.localName === "table" ? single as HTMLTableElement : null
+    if(!table && target.localName !== "figure" && !this.editor.allows("wrapFigure", target)) return false
     const figure = target.localName === "figure" && !table ? target
       : table ?? document.createElement("figure")
     const parent = target.parentElement!
@@ -2169,6 +2170,7 @@ export class ManipulationFeature extends EditorFeature {
       || this.ribbonDropInsertion || this.editor.positioning.active) return false
     const selection = document.getSelection()
     if(!selection?.rangeCount || this.editor.isEditingLocked) return false
+    if(tag === "figure" && !this.editor.allows("wrapFigure", this.editor.features.selection.selectedOrCapturedElement)) return true
     const range = selection.getRangeAt(0).cloneRange()
     const root = getDocumentRoot()
     if(!this.insertionPlacementCheck(range.startContainer, true, this.boardHeadingSelection(range))([document.createElement(tag)])) return true
@@ -2750,7 +2752,8 @@ export class ManipulationFeature extends EditorFeature {
     while(captioned && captioned.parentElement !== root) captioned = captioned.parentElement?.closest("figure:not([is]), table:not([is])") ?? null
     if(captioned?.parentElement === root) target = captioned
     if(target.matches("caption, figcaption, hr, h1, h2, h3, h4, h5, h6")) return null
-    return target.parentElement === root && !slideLayoutRole(target) ? target : null
+    if(target.parentElement !== root || slideLayoutRole(target)) return null
+    return target.matches("figure, table") || this.editor.allows("wrapFigure", target) ? target : null
   }
 
   getCaptionPosition(): "none" | "above" | "below" | null {
@@ -2842,7 +2845,7 @@ export class ManipulationFeature extends EditorFeature {
       }
       if(focusCaption) {
         if(alignment) focusCaption.style.setProperty("text-align", alignment)
-        this.editor.features.head.ensureCaptionEnumeration()
+        if(!this.editor.options.reader) this.editor.features.head.ensureCaptionEnumeration()
       }
       this.editor.features.selection.clearSelectedSection()
       if(preserveSelection && selected.isConnected) {

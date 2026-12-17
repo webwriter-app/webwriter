@@ -35,6 +35,13 @@ export function canEditDistributionAttribute(tag, name, value = null) {
   return safeAttribute(name, value)
 }
 
+/** A wrapper uses the built-in empty figure, never an arbitrary saved template. */
+export function canWrapDistributionFigure(config) {
+  return Boolean(config?.permissions.includes("edit") && config.permissions.includes("insert")
+    && (config.add.includes("element:figure") || config.add.includes("element:*"))
+    && config.items.some(item => item.id === "element:figure" && item.html === "<figure></figure>"))
+}
+
 /** DOM-shaped snapshots are transient inputs to validation, never document state.
  * Both the browser DOM and the server HTML parser use this same comparison. */
 export function validateDistributionChange(before, after, parseFragment) {
@@ -251,6 +258,30 @@ export function validateDistributionChange(before, after, parseFragment) {
     }
     const continuation = (source, node, omit = []) => !node.policy && Object.entries(node.attrs)
       .every(([name, value]) => !omit.includes(name) && source.attrs[name] === value && copyableAttribute(name, value))
+    // Wrapping a sibling in place is neither a general move nor permission to
+    // insert arbitrary figure contents. Only placement and decoration migrate.
+    const wrapsFigure = (source, figure) => {
+      if(figure.name !== "figure" || !native(figure) || !source.attrs || source.name === "figure"
+        || hasPolicy(source) || hasPolicy(figure)) return false
+      const caption = figure.children.find(child => child.name === "figcaption")
+      const content = figure.children.find(child => child !== caption)
+      if(figure.children.length !== (caption ? 2 : 1) || !content || source.name !== content.name
+        || source.namespace !== content.namespace || !same(source.children, content.children)) return false
+      if(!allows(source, "style")) return !caption && emptyAttributes(figure) && same(source, content)
+      const styled = node => Object.entries(node.attrs).every(([name, value]) => name === "style" && copyableAttribute(name, value))
+      if(caption && (!native(caption) || caption.children.length || !styled(caption))) return false
+      const {style, class: placement, ...rest} = figure.attrs
+      if(Object.keys(rest).length || style && !copyableAttribute("style", style)) return false
+      const attrs = {...content.attrs}
+      if(placement) {
+        const moved = placement.split(/\s+/)
+        const classes = (source.attrs.class ?? "").split(/\s+/)
+        if(!moved.every(name => /^ww-(?:float-(?:left|right|none|sticky)|full-width)$/.test(name) && classes.includes(name))
+          || classes.filter(name => !moved.includes(name)).join(" ") !== (attrs.class ?? "")) return false
+        attrs.class = source.attrs.class
+      }
+      return same({...source.attrs, style: undefined}, {...attrs, style: undefined}) && attributes(source, {...content, attrs})
+    }
     const tableOf = node => {
       for(let current = node; current; current = parents.get(current)) if(current.name === "table" && native(current)) return current
       return null
@@ -397,6 +428,8 @@ export function validateDistributionChange(before, after, parseFragment) {
         && ["application/json", "application/xml"].includes(old.attrs.type)
         && parents.get(old)?.name.includes("-")) return true
       const previous = old.children ?? [], current = next.children ?? []
+      if(previous.length === current.length && canWrapDistributionFigure(policy(old))
+        && previous.every((child, i) => same(child, current[i]) || wrapsFigure(child, current[i]))) return true
       const used = new Set(), matches = new Map()
       for(let i = 0; i < current.length; i++) {
         const child = current[i]

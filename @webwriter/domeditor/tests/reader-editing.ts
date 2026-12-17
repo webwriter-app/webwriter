@@ -88,6 +88,10 @@ export async function checkReaderBuiltins() {
           author.elementStyle = manipulation.actions.getStyleState({type: "getStyleState", topLevel: true})
         }
         await frame()
+        if(tag === "p" || tag === "picture") {
+          const caption = editor.features.transformation.overlay.querySelector<HTMLButtonElement>("#◆transform-overlay-caption")!
+          assert(caption.hidden === Boolean(reader), `${mode} ${tag} showed the wrong figure conversion affordance`)
+        }
         if(reader) {
           assert(!host.hidden, `${tag} missing reader toolbox`)
           host.shadowRoot!.querySelector<HTMLButtonElement>("header button[aria-expanded=false]")?.click()

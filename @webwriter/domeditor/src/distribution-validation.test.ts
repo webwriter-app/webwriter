@@ -155,6 +155,32 @@ describe("validateDistributionChange", () => {
     expect(validateDistributionChange(snapshot(piBefore.documentElement), snapshot(piAfter.documentElement), parseFragment)).toBe(false)
   })
 
+  it("allows wrapping one unchanged element only with an approved built-in Figure in its parent", () => {
+    const item = {id: "element:figure", label: "Figure", html: "<figure></figure>"}
+    const grant = rootConfig(["edit", "style", "insert"], [item.id], [item])
+    const source = '<p id="kept" class="ww-float-left custom" style="color: red">Original</p>'
+    const wrapped = '<figure class="ww-float-left" style="color: red"><p id="kept" class="custom">Original</p>'
+      + '<figcaption style="text-align: left"></figcaption></figure>'
+    expect(validate(source, wrapped, [grant])).toBe(true)
+    expect(validate(source, wrapped, [rootConfig(grant.config.permissions, ["element:*"], [item])])).toBe(true)
+    for(const policy of [
+      rootConfig(["edit", "style", "duplicate"], [item.id], [item]),
+      rootConfig(["insert", "style"], [item.id], [item]),
+      rootConfig(["edit", "insert"], [item.id], [item]),
+      rootConfig(grant.config.permissions, ["element:*"]),
+      rootConfig(grant.config.permissions, [item.id], [{...item, html: "<figure><p>Preset</p></figure>"}]),
+    ]) expect(validate(source, wrapped, [policy])).toBe(false)
+    expect(validate(source, wrapped, [grant, fixture("kept", grant.config)])).toBe(false)
+    for(const forged of [
+      wrapped.replace("Original", "Replaced"), wrapped.replace("kept", "other"),
+      wrapped.replace("ww-float-left", "custom"), wrapped.replace("color: red", "background: url(test)"),
+      wrapped.replace("<figure ", '<figure onclick="test()" '), wrapped.replace("</figure>", "<p></p></figure>"),
+      wrapped.replace("</figcaption>", "<img></figcaption>"), wrapped.replace("text-align: left", "background: url(test)"),
+    ]) expect(validate(source, forged, [grant]), forged).toBe(false)
+    expect(validate(source + "<hr>", "<hr>" + wrapped, [grant])).toBe(false)
+    expect(validate("<div>" + source + "</div>", "<div>" + wrapped + "</div>", [grant, fixture("div", emptyDistributionConfig())])).toBe(false)
+  })
+
   it("requires exact approved templates for widget insertion, even with an element wildcard", () => {
     const before = emptyRoot
     const forgedWidget = '<html id="root"><head></head><body><x-forged></x-forged></body></html>'

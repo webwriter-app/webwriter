@@ -2345,7 +2345,8 @@ export class MediaFeature extends EditorFeature {
     wrapMediaInFigure: ({}: {type: "wrapMediaInFigure"}) => {
       const selected = this.selectedMedia()
       const parent = selected?.parentElement
-      if(!selected?.isConnected || !parent || selected.closest("figure") || !$.includesNode(selected)) return false
+      if(!selected?.isConnected || !parent || selected.closest("figure") || !$.includesNode(selected)
+        || !this.editor.allows("wrapFigure", selected)) return false
       const children = Array.from(parent.childNodes)
       const candidate = getInertDocument(parent).createElement("figure")
       candidate.append(cloneWithoutEditorMarkers(selected, true, {inert: true}))

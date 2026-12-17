@@ -453,6 +453,69 @@ describe("distribution reader runtime", () => {
     }
   })
 
+  const figureItem = {id: "element:figure", label: "Figure", html: "<figure></figure>"}
+
+  it.each([
+    {name: "Edit alone", insert: false, item: figureItem},
+    {name: "Add to for another element", insert: true, item: {id: "element:p", label: "Paragraph", html: "<p></p>"}},
+    {name: "a different template", insert: true, item: {...figureItem, html: "<figure><p>Preset</p></figure>"}},
+  ])("hides and rejects conversion to a figure with $name", async ({insert, item}) => {
+    const {context} = setup('<picture><img alt="Test"></picture>', insert ? ["edit", "style", "insert"] : ["edit", "style"],
+      [], [], undefined, item)
+    const picture = document.querySelector("picture")!
+    await waitForReady(context, picture)
+    const {manipulation, media, selection, transformation} = context.editor!.features
+    selection.selectElement(picture)
+    await refreshTools()
+    const caption = transformation.overlay.querySelector<HTMLButtonElement>("#◆transform-overlay-caption")!
+    expect(caption.hidden).toBe(true)
+    expect(manipulation.cycleCaption()).toBe(false)
+    expect(manipulation.setCaption("above")).toBe(false)
+    expect(media.actions.wrapMediaInFigure({type: "wrapMediaInFigure"})).toBe(false)
+    manipulation.convertInsertion("figure")
+    expect(picture.parentElement).toBe(document.body)
+    expect(document.querySelector("figure")).toBeNull()
+  })
+
+  it("allows media wrapping with All standard elements, but keeps generic insertion disabled", async () => {
+    const {context} = setup('<div id="region"><picture><img alt="Test"></picture></div>', [],
+      [at("region", config(["edit", "style", "insert"], ["element:*"], [figureItem]))])
+    const picture = document.querySelector("picture")!
+    await waitForReady(context, picture)
+    context.editor!.features.selection.selectElement(picture)
+    expect(context.editor!.allows("insert", picture)).toBe(false)
+    expect(context.editor!.features.media.actions.wrapMediaInFigure({type: "wrapMediaInFigure"})).toBe(true)
+    await refreshTools()
+    expect(document.querySelector("figure")?.firstElementChild).toBe(picture)
+  })
+
+  it("wraps an element only inside the region that permits adding a Figure", async () => {
+    const permissions: DistributionConfig["permissions"] = ["edit", "style", "insert"]
+    const {context} = setup('<p id="text" style="background-color: yellow">Text</p><p id="local">Local</p>', permissions,
+      [at("local", config(permissions, [figureItem.id], [figureItem]))], [], undefined, figureItem)
+    const p = document.querySelector("p")!
+    await waitForReady(context, p)
+    const {manipulation, selection, transformation} = context.editor!.features
+    const caption = transformation.overlay.querySelector<HTMLButtonElement>("#◆transform-overlay-caption")!
+    selection.selectElement(p)
+    await refreshTools()
+    expect(caption.hidden).toBe(false)
+    click(caption)
+    await refreshTools()
+    const figure = document.querySelector("figure")!
+    expect(figure?.firstElementChild).toBe(p)
+    expect(figure.lastElementChild?.localName).toBe("figcaption")
+    expect(figure.style.backgroundColor).toBe("yellow")
+    expect(document.head.querySelector("[data-ww-caption-enumeration]")).toBeNull()
+    expect(context.editor!.allows("insert", p)).toBe(false)
+    const local = document.getElementById("local")!
+    selection.selectElement(local)
+    await refreshTools()
+    expect(caption.hidden).toBe(true)
+    expect(manipulation.setCaption("below")).toBe(false)
+    expect(local.parentElement).toBe(document.body)
+  })
+
   it("styles the figure without moving decoration from a protected child", async () => {
     const {context} = setup('<figure id="f"><p id="locked" style="background-color: yellow">Body</p><figcaption>Caption</figcaption></figure>',
       ["edit", "style"], [at("locked", config([]))])

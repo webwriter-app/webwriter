@@ -208,6 +208,8 @@ const lockedAppendixStylesheet = createStylesheet(`
   :is(:host, .◆fullscreen-appendix) > :not(slot):not(.◆fullscreen-appendix):not(.◆ai-review-toolbar) { display: none !important; }
 `)
 
+type EditorPermission = import("./distribution.js").DistributionPermission | "select" | "wrapFigure"
+
 /** DOMEditor
  * Core (transactions, schema, communication)
  * Basic manipulation (insert, replace, delete, split, join, lift)
@@ -223,7 +225,7 @@ export type DOMEditorOptions = {
   widgets?: import("./schema").WidgetSchemaDefinition[]
   /** Reader sessions use the same features, with author-controlled capabilities. */
   reader?: {
-    allows: (permission: import("./distribution.js").DistributionPermission | "select", element: Element) => boolean
+    allows: (permission: EditorPermission, element: Element) => boolean
   }
   bundleOfflineModules?: typeof import("./offline-module-bundler").bundleOfflineModules
   loadCanvasSnapdom?: LoadSnapdom
@@ -733,7 +735,7 @@ export class DOMEditor {
     this.options.appendSerializedAssets?.(root, packages, importMap, options)
   }
 
-  allows(permission: import("./distribution.js").DistributionPermission | "select", element: Element | null | undefined) {
+  allows(permission: EditorPermission, element: Element | null | undefined) {
     if(permission === "move" && element && this.schema.get(element).movable === false) return false
     if(!this.options.reader) return true
     if(!element?.isConnected || !this.options.reader.allows(permission, element)) return false
@@ -741,7 +743,7 @@ export class DOMEditor {
   }
 
   /** Resolve capabilities against the live selection, including capture and ranges. */
-  allowsSelection(permission: import("./distribution.js").DistributionPermission | "select") {
+  allowsSelection(permission: EditorPermission) {
     if(!this.options.reader && permission !== "move") return true
     if(this.features.table.hasCellSelection) return this.features.table.selectedCells.every(cell => this.allows(permission, cell))
     if($.isMultiElementSelection) return $.selectedElements.every(element => this.allows(permission, element))
