@@ -1038,12 +1038,33 @@ describe("DOM MathML editing (continued)", () => {
     expect(math.querySelector("div,span")).toBeNull()
   })
 
-  it("selects formula contents with Ctrl+A and preserves neighboring prose on deletion", () => {
-    const math = load('<mi>x</mi><mo>+</mo><mi>y</mi>')
-    key("a", isOnApple() ? {metaKey: true} : {ctrlKey: true})
+  it.each(["inline", "block"])("deletes a whole %s formula and leaves the caret between its neighbors", display => {
+    for(const select of ["node", "contents"]) for(const direction of ["Backspace", "Delete"]) {
+      const math = load("<mrow><mi>x</mi><mo>+</mo><mi>y</mi></mrow>")
+      math.setAttribute("display", display)
+      const paragraph = math.parentElement!
+      if(display === "block") editor.features.selection.captureElement(math, {preserveNativeSelection: true})
+      if(select === "node") math.querySelector("mo")!.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 2}))
+      else key("a", isOnApple() ? {metaKey: true} : {ctrlKey: true})
+      expect(key(direction).defaultPrevented).toBe(true)
+      expect(math.isConnected).toBe(false)
+      expect(paragraph.textContent).toBe("Before  after")
+      expect($.isEmpty).toBe(true)
+      expect($.anchor).toBe(paragraph)
+      expect($.anchorOffset).toBe(1)
+      expect(editor.features.math.activeMath).toBeNull()
+    }
+  })
+
+  it("keeps the formula when deleting a partial selection or replacing all its contents", () => {
+    const math = load("<mi>x</mi><mo>+</mo><mi>y</mi>")
+    document.getSelection()!.setBaseAndExtent(math, 1, math, 3)
     key("Backspace")
-    expect(math.children).toHaveLength(0)
-    expect(document.querySelector("p")!.textContent).toBe("Before  after")
+    expect(math.textContent).toBe("x")
+    key("a", isOnApple() ? {metaKey: true} : {ctrlKey: true})
+    key("2")
+    expect(math.isConnected).toBe(true)
+    expect(math.textContent).toBe("2")
   })
 
   it("edits a remotely replaced formula using the current DOM and shared namespace", () => {

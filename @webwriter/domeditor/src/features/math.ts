@@ -699,12 +699,23 @@ export class MathFeature extends EditorFeature {
       this.changed()
       return true
     }
-    if(this.selectedMath === math && (command === "delete:backward" || command === "delete:forward")) {
-      const point = before(math)
-      math.remove()
-      $.move(...point)
-      this.changed()
-      return true
+    if(command === "delete:backward" || command === "delete:forward") {
+      // Double-click selects the node. Select All spans its contents. Both
+      // paint the same whole-formula selection, unlike a range inside a slot.
+      const selection = document.getSelection()
+      if(!selection?.rangeCount) return false
+      const range = selection.getRangeAt(0)
+      const selected = this.selectedMath === math
+      const contents = !range.collapsed && range.startContainer === math && range.startOffset === 0
+        && range.endContainer === math && range.endOffset === math.childNodes.length
+      if((selected || contents) && this.editor.allows("delete", math)) {
+        const point = before(math)
+        math.remove()
+        $.move(...point)
+        this.changed()
+        return true
+      }
+      if(selected) return false
     }
     const range = this.editRange()
     if(!range) return false

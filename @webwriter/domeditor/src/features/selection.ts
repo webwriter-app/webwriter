@@ -2652,6 +2652,11 @@ export class SelectionFeature extends EditorFeature {
     const captured = this.captureSelectedElement
     if(!captured || isAppendixInteraction(event) || isFormControlInteraction(event)
       || isWidgetShadowInteraction(event) || this.editor.features.graphic.textEditingRange) return
+    // A selected formula has both endpoints in its parent. Let MathFeature
+    // handle deletion just as it does for a range inside the formula.
+    if(captured.localName === "math" && this.editor.features.math.selectedMath === captured
+      && (event instanceof KeyboardEvent && ["Backspace", "Delete"].includes(event.key)
+        || event instanceof InputEvent && ["deleteContentBackward", "deleteContentForward"].includes(event.inputType))) return
     if(captured instanceof HTMLMediaElement && captured.controls && event instanceof KeyboardEvent
       && (event.key === " " || event.key === "Enter") && event.composedPath().includes(captured)) return
     const selection = document.getSelection()
