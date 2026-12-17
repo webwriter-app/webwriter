@@ -254,6 +254,7 @@ import news from "@tabler/icons/outline/news.svg?raw"
 import refresh from "@tabler/icons/outline/refresh.svg?raw"
 import bolt from "@tabler/icons/outline/bolt.svg?raw"
 import school from "@tabler/icons/outline/school.svg?raw"
+import asterisk from "@tabler/icons/outline/asterisk.svg?raw"
 import squareAsterisk from "@tabler/icons/outline/square-asterisk.svg?raw"
 import squareChevronRight from "@tabler/icons/outline/square-chevron-right.svg?raw"
 import squareDot from "@tabler/icons/outline/square-dot.svg?raw"
@@ -509,6 +510,7 @@ const icons: Record<string, string> = {
   KeywordSimulation: squareChevronRight,
   KeywordConcept: squareDot,
   KeywordInformation: infoSquare,
+  Asterisk: asterisk,
   KeywordContext: squareAsterisk,
   KeywordPointer: mouse,
   KeywordKeyboard: keyboard,

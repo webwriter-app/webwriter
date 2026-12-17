@@ -654,7 +654,7 @@ export class DistributionControls extends LitElement {
       setMembers(id, members)
       entries.push({id, name, icon, section: "Text", kind: "group"})
     }
-    group("element:*", "Any allowed content", "Section", /^element:/)
+    group("element:*", "All allowed content", "Asterisk", /^element:/)
     group("group:text", "Text", "Paragraph", /^element:(p|h[1-6]|hr|blockquote)$/)
     group("group:lists", "Lists", "List", /^element:(ul|ol)$/)
     group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)

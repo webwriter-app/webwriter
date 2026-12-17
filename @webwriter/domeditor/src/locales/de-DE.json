@@ -176,7 +176,7 @@
   "Let participants remove entire elements and their contents. Changing text within an element requires Edit.": "Teilnehmende können ganze Elemente samt Inhalt löschen. Um Text im Element zu ändern, benötigen sie die Berechtigung „Bearbeiten“.",
   "Add to": "Hinzufügen",
   "Choose what participants can insert. Allowing additions also allows duplication.": "Wähle, was Teilnehmende einfügen dürfen. Damit dürfen sie auch Elemente duplizieren.",
-  "Any allowed content": "Alle zulässigen Inhalte",
+  "All allowed content": "Alle zulässigen Inhalte",
   "Groups": "Gruppen",
   "Elements": "Elemente",
   "Packages": "Pakete",

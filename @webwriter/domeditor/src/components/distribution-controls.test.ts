@@ -821,7 +821,7 @@ describe("distribution controls", () => {
     await chooseFromPicker(control, "Heading")
     expect(received[0].config?.items).toEqual(items.slice(0, 2))
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
-    expect(menu.filteredItems.map(item => item.name)).toEqual(["Any allowed content", "Text", "Heading"])
+    expect(menu.filteredItems.map(item => item.name)).toEqual(["All allowed content", "Text", "Heading"])
     control.state = makeState({local: received[0].config})
     await control.updateComplete
     await chooseFromPicker(control, "Heading")
@@ -865,17 +865,18 @@ describe("distribution controls", () => {
     expect(control.shadowRoot!.querySelector("domeditor-insertion-menu")).toBeNull()
   })
 
-  it("makes Any allowed content exclusive in both directions", async () => {
+  it("makes All allowed content exclusive in both directions", async () => {
     const initialState = makeState({ local: { version: 1, scope: "individual", permissions: ["insert"], add: ["user-snippet:quote"], items: [choices[2]] } })
     const control = await mount(initialState)
     const received = changes(control)
-    await chooseFromPicker(control, "Any allowed content")
+    await chooseFromPicker(control, "All allowed content")
     expect(received[0].config?.add).toEqual(["element:*"])
     expect(received[0].config?.items).toEqual([choices[0], choices[1]])
     control.state = { ...initialState, local: received[0].config }
     await control.updateComplete
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
     expect(menu.filteredItems[0].id).toBe("element:*")
+    expect(menu.shadowRoot!.querySelector(".item .icon-tabler-asterisk")).not.toBeNull()
     expect(menu.shadowRoot!.querySelectorAll('[aria-checked="true"]')).toHaveLength(1)
     await chooseFromPicker(control, "Sample widget")
     expect(received[1].config?.add).toEqual(["package-member:sample/widget"])
