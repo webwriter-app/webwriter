@@ -180,7 +180,10 @@ async function checkReaderInput(send, evaluate) {
       if(mode === "reader" || mode === "local") {
         await press(await evaluate('replay.point("picture")'))
         await evaluate("replay.checkPicture(true)")
-        await press(await evaluate('replay.point("#locked input")'))
+        // Arm the editable paragraph's edge immediately above a protected control.
+        const {clientX: x, clientY: y} = await evaluate('replay.point("#adjacent", "nearest")')
+        await send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y})
+        await press(await evaluate('replay.point("#locked input", "nearest")'))
         await evaluate("replay.checkPicture(false)")
       }
     }

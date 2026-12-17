@@ -147,7 +147,6 @@ export function nativeCaretHosts(selection: Selection) {
 
 // Shared by pointer entry checks, the CSS hit area and float cutouts.
 const hoverBorderInset = 4
-const hoverBorderOutset = 16
 
 /** Editing feature that visualizes the current selection. It classifies every
  * selection change into an editing-relevant kind (element, text, gap, empty)
@@ -3019,14 +3018,17 @@ export class SelectionFeature extends EditorFeature {
     return (presentationStateElements(document, "gap-before-selected", "gap-after-selected")[0] ?? null)
   }
 
+  // An invisible reader edge must not intercept clicks on adjacent locked content.
+  get #hoverBorderOutset() { return this.editor.options.reader ? 0 : 16 }
+
   /** Creates the shared ordinary/breadcrumb hover outline in BODY's shadow tree. */
   #createHoverCaret(shared = true) {
     const node = document.createElement("div")
     node.classList.add("◆", "◆editor-only")
     if(shared) {
       node.classList.add("◆hover-caret")
-      node.style.setProperty("--hover-border-outset", `${hoverBorderOutset}px`)
-      node.style.setProperty("--hover-border-width", `${hoverBorderOutset + hoverBorderInset}px`)
+      node.style.setProperty("--hover-border-outset", `${this.#hoverBorderOutset}px`)
+      node.style.setProperty("--hover-border-width", `${this.#hoverBorderOutset + hoverBorderInset}px`)
     }
     node.setAttribute("part", "hover-caret")
     node.setAttribute("aria-hidden", "true")
@@ -3169,7 +3171,7 @@ export class SelectionFeature extends EditorFeature {
     if(svg.getAttribute("viewBox") === viewBox && svg.lastElementChild?.getAttribute("d") === contour) return
     if(kind === "hover") {
       // The hit area's origin is offset from the visible outline.
-      const offset = hoverBorderOutset
+      const offset = this.#hoverBorderOutset
       const border = (outset: number) => {
         const start = offset - outset, endX = rect.width + offset + outset, endY = rect.height + offset + outset
         const path = [rectangle(start, start, endX, endY)]
@@ -3182,7 +3184,7 @@ export class SelectionFeature extends EditorFeature {
         }
         return path.join(" ")
       }
-      caret.style.setProperty("--hover-float-border", `path(evenodd, "${border(-hoverBorderInset)} ${border(hoverBorderOutset)}")`)
+      caret.style.setProperty("--hover-float-border", `path(evenodd, "${border(-hoverBorderInset)} ${border(offset)}")`)
     }
     svg.setAttribute("part", `${kind}-float-outline`)
     svg.setAttribute("viewBox", viewBox)

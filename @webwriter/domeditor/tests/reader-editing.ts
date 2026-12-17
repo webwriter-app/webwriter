@@ -177,10 +177,12 @@ export async function readerInputReplay(mode: "author" | "reader" | "local" | "l
   document.body.innerHTML = '<p>Alpha</p><h2 id="heading">Heading</h2><ul><li>First</li><li>Second</li></ul>'
     + '<table><tbody><tr><td>Cell</td><td>Next</td></tr></tbody></table><blockquote>Quote</blockquote>'
     + '<details open><summary>Title</summary><p>Detail</p></details><figure id="captioned"><p>Body</p><figcaption>Caption</figcaption></figure>'
-    + '<math display="block"><mrow><mi>Alpha</mi></mrow></math><p id="locked">Untouched <input type="checkbox"></p>'
+    + '<math display="block"><mrow><mi>Alpha</mi></mrow></math>'
+    + '<p id="adjacent">Editable</p><p id="locked">Untouched <input type="checkbox"></p>'
     + '<picture style="display:block;width:360px;height:200px"><img></picture>'
   const style = document.createElement("style")
   style.textContent = "body{font:18px/1.5 monospace;padding:36px 0 36px 30px}p,h2,blockquote,ul,figure,details{margin:18px 0}td{padding:10px}"
+    + "#adjacent{margin-bottom:0}#locked{margin-top:0}"
   document.head.append(style)
   const locked = document.getElementById("locked")!
   if(mode === "local") for(const element of document.body.children) {
@@ -192,9 +194,9 @@ export async function readerInputReplay(mode: "author" | "reader" | "local" | "l
   const panel = editor.appendix.querySelector<HTMLElement>("dom-editor-reader-toolbox")
   await frame()
   return {
-    async point(selector: string) {
+    async point(selector: string, block: ScrollLogicalPosition = "center") {
       const element = document.querySelector(selector)!
-      element.scrollIntoView({block: element instanceof HTMLInputElement ? "nearest" : "center"})
+      element.scrollIntoView({block})
       await frame()
       const rect = element.getBoundingClientRect()
       const point = element.firstChild instanceof Text ? glyph(element.firstChild, 2)

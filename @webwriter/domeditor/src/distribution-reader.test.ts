@@ -397,6 +397,9 @@ describe("distribution reader runtime", () => {
     }))
     const border = context.editor!.features.selection.hoverCaret!
     expect(border.getAttribute("part")).toContain("hover-caret-selectable")
+    // The invisible hit area must not extend over an adjacent locked paragraph.
+    expect(border.style.getPropertyValue("--hover-border-outset")).toBe("0px")
+    expect(border.style.getPropertyValue("--hover-border-width")).toBe("4px")
     border.dispatchEvent(new PointerEvent("pointerdown", {button: 0, bubbles: true, composed: true, cancelable: true}))
     click(document.body)
     await refreshTools()
