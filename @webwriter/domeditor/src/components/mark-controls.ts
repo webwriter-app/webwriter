@@ -278,7 +278,7 @@ export abstract class MarkControls extends LitElement {
         icon="MarkLink"
         action="mark:a"
         shortcut=${this.commandShortcut("mark:a")}
-        ?dropdown-on-click=${!!dropdown && this.linkKindDisabled("link")}
+        ?dropdown-on-click=${!!dropdown && !this.linkButtonDisabled && this.linkKindDisabled("link")}
         .dropdown=${dropdown}
         .dropdownIncludesAction=${!!dropdown}
         ?active=${this.activeLinkKind === "link"}
