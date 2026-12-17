@@ -1,3 +1,4 @@
+import {t} from "../site-language"
 import {EditorFeature, type DocumentListenerMap} from "."
 import {UndoManager, type Transaction} from "yjs"
 import {
@@ -497,7 +498,7 @@ export class MarkFeature extends EditorFeature {
   }
 
   private applyAutomaticLinks(block: Element, beforeBreak = false) {
-    if(this.editor.isEditingLocked || !block.isConnected || block !== this.editedLinkBlock()) return
+    if(this.editor.isEditingLocked || !block.isConnected || block !== this.editedLinkBlock() || this.readerMarks && !this.readerMarks().has("link")) return
     const selection = document.getSelection()!
     const anchor = this.textOffset(block, selection.anchorNode!, selection.anchorOffset)
     const focus = this.textOffset(block, selection.focusNode!, selection.focusOffset)
@@ -677,6 +678,8 @@ export class MarkFeature extends EditorFeature {
   resolveWidgetShortcut?: (event: KeyboardEvent) => string | undefined
   /** A local link keyboard can collect the address before inserting an anchor. */
   requestLinkEditing?: () => void
+  /** Intersection of inline permissions across the live reader selection. */
+  readerMarks?: () => ReadonlySet<string>
 
   captureListeners: DocumentListenerMap = {
     "ww-markstate": event => {
@@ -853,6 +856,7 @@ export class MarkFeature extends EditorFeature {
 
   /** Whether a widget around the selection allows `mark` (`span` for styles). */
   private isMarkAllowed(mark: MarkName) {
+    if(this.readerMarks && mark !== "a" && mark !== "span" && !this.readerMarks().has(mark)) return false
     if(mark === "a" && (this.storedPopup || this.selectionIntersectsPopupToggle())) return false
     const allowed = this.allowedMarksAt(document.getSelection()?.anchorNode ?? null)
     return !allowed || allowed.includes(mark)
@@ -1294,6 +1298,7 @@ export class MarkFeature extends EditorFeature {
   }
 
   activateAttachment(target = this.attachmentTarget()): AttachmentSelectionState | null {
+    if(this.readerMarks && !this.readerMarks().has("attachment")) return null
     if(!target) return null
     const {context, anchor} = target
     if(!target.existing && (anchor || !context.range.collapsed)) {
@@ -1335,6 +1340,7 @@ export class MarkFeature extends EditorFeature {
   async attach(identity: string, source: AttachmentSource): Promise<boolean> {
     const request = this.attachmentRequest
     const validate = () => {
+      if(this.readerMarks && !this.readerMarks().has("attachment")) throw new Error("The selection changed. Open Attachment again.")
       const target = this.attachmentTarget()
       if(!this.isEnabled || !request || request.token !== identity || this.attachmentRequest !== request
         || !target || target.identity !== request.identity || target.href !== request.href)
@@ -1375,7 +1381,7 @@ export class MarkFeature extends EditorFeature {
     if(!href) {
       if(!await this.confirmLargeAttachments([{name: filename, size: file.size}])) return false
       validate()
-      href = this.attachmentFileHref(file)
+      href = await this.attachmentFileHref(file)
     }
     const {context, anchor} = validate()
     this.attachmentRequest = null
@@ -1404,6 +1410,7 @@ export class MarkFeature extends EditorFeature {
     const large = files.filter(file => file.size > attachmentWarningBytes).map(({name, size}) => ({name, size}))
     if(!large.length) return true
     if(this.attachmentConfirmation || this.editor.isEditingLocked) return false
+    if(this.editor.options.reader) return window.confirm(large.map(file => file.name).join("\n") + "\n" + t("Attach large files?"))
     const id = crypto.randomUUID()
     return new Promise<boolean>(resolve => {
       this.attachmentConfirmation = {id, resolve}
@@ -1412,15 +1419,17 @@ export class MarkFeature extends EditorFeature {
   }
 
   private attachmentFileHref(file: Blob) {
-    return this.editor.createMediaURL(attachmentDownloadBlob(file))
+    const download = attachmentDownloadBlob(file)
+    return this.editor.options.reader ? this.editor.blobDataURL(download) : this.editor.createMediaURL(download)
   }
 
   async createAttachmentFragment(files: File[]) {
+    if(this.readerMarks && !this.readerMarks().has("attachment")) return null
     if(!await this.confirmLargeAttachments(files)) return null
     const fragment = document.createDocumentFragment()
     for(const [index, file] of files.entries()) {
       const link = document.createElement("a")
-      link.href = this.attachmentFileHref(file)
+      link.href = await this.attachmentFileHref(file)
       link.download = file.name
       link.textContent = file.name
       if(index) fragment.append(" ")
@@ -1459,6 +1468,7 @@ export class MarkFeature extends EditorFeature {
 
   /** Choose a link type for the live selection. Keyboard edits commit the destination. */
   selectLinkKind(kind: LinkKind, toggle = false): boolean {
+    if(this.readerMarks && !this.readerMarks().has(kind)) return false
     if(!isLinkKind(kind) || this.editor.isEditingLocked || this.editor.features.math.activeMath) return false
     const widget = this.widgetMarkContext()
     if(widget) {
@@ -1564,6 +1574,7 @@ export class MarkFeature extends EditorFeature {
     }
     const state = this.getLinkState()
     if(!state || state.identity !== edit.identity) throw new Error("The selected link changed. Select it again before applying.")
+    if(this.readerMarks && !this.readerMarks().has(state.kind ?? "link")) return false
     if(edit.kind && edit.kind !== state.kind) throw new Error("The link type changed. Select it again before applying.")
     const draft = this.linkKindDraft
     const selection = this.linkSelection(!!draft)
@@ -1721,6 +1732,7 @@ export class MarkFeature extends EditorFeature {
   }
 
   togglePopup(): boolean {
+    if(this.readerMarks && !this.readerMarks().has("popup")) return false
     if(this.widgetMarkContext()) return false
     if(this.editor.isEditingLocked) return false
     this.clearStoredMarksIfSelectionChanged()
@@ -1757,6 +1769,7 @@ export class MarkFeature extends EditorFeature {
 
   /** Turn one live, contiguous phrasing selection into a native popup toggle. */
   insertPopup(replaceLink?: HTMLAnchorElement): boolean {
+    if(this.readerMarks && !this.readerMarks().has("popup")) return false
     if(this.editor.isEditingLocked || this.widgetMarkContext()) return false
     if(this.selectionInPopupContent()) return false
     const context = this.getSelection()
@@ -1788,13 +1801,16 @@ export class MarkFeature extends EditorFeature {
     button.type = "button"
     button.setAttribute("popovertarget", id)
     button.style.setProperty("anchor-name", `--${id}`)
-    const popup = document.createElement("div")
-    popup.className = "ww-popup-content"
+    // A reader may own just this paragraph. Keep both halves of the popup
+    // inside it and use phrasing content so an HTML round trip preserves it.
+    const inline = !!this.editor.options.reader
+    const popup = document.createElement(inline ? "span" : "div")
+    if(!inline) popup.className = "ww-popup-content"
     popup.id = id
     popup.setAttribute("role", "dialog")
     popup.setAttribute("popover", "auto")
     popup.style.setProperty("position-anchor", `--${id}`)
-    popup.append(document.createElement("p"))
+    popup.append(document.createElement(inline ? "br" : "p"))
     const end = this.editor.doc.beginUndoGroup()
     try {
       wrapper.append(button)
@@ -1806,9 +1822,13 @@ export class MarkFeature extends EditorFeature {
         button.append(context.range.extractContents())
         context.range.insertNode(wrapper)
       }
-      if(context.block.matches("td, th, caption")) context.block.append(popup)
+      if(inline) {
+        wrapper.append(popup)
+        popup.showPopover?.()
+      }
+      else if(context.block.matches("td, th, caption")) context.block.append(popup)
       else context.block.after(popup)
-      $.move(popup.firstChild!, 0)
+      $.move(inline ? popup : popup.firstChild!, 0)
       this.editor.postMarkState()
       return true
     }
@@ -2249,6 +2269,7 @@ export class MarkFeature extends EditorFeature {
 
   /** Sets one inline CSS property on span marks, or removes it for the default option. */
   setStyleMark(property: StyleMarkName, value: string, fontStylesheet?: string): boolean {
+    if(this.readerMarks && !this.readerMarks().has(property)) return false
     const widget = this.widgetMarkContext()
     if(widget) {
       if(property === "font-family" && !fontFamilyOptions.some(option => option.value === value)) return false
@@ -3478,6 +3499,7 @@ export class MarkFeature extends EditorFeature {
 
     event.preventDefault()
     event.stopImmediatePropagation()
+    if(this.readerMarks && !this.readerMarks().has(option.name === "a" ? "link" : option.name)) return
     if(option.name === "a" && this.requestLinkEditing) return this.requestLinkEditing()
     const group = mergedMarkGroupFor(option.name)
     if(group?.primary === option.name) this.toggleMarkGroup(option.name)

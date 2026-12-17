@@ -1,6 +1,6 @@
 import type {AIEffort} from "../ai-client"
 import {graphicShapeSections} from "../graphic"
-import {mathStructureOptions} from "../math"
+import {insertMathStructureButtons} from "../math"
 import {
   headingInsertionTags,
   insertionMenuItems,
@@ -53,11 +53,7 @@ const groupedGraphicShapeButtons: RibbonMenuButton[] = graphicShapeSections.flat
     : []),
 ]))
 
-export const insertMathStructureButtons: RibbonMenuButton[] = mathStructureOptions.map(option => ({
-  label: option.title,
-  action: `insert-math:${option.command.slice("structure:".length)}`,
-  iconText: option.label,
-}))
+export {insertMathStructureButtons}
 
 export const graphicAlignButtons: RibbonMenuButton[] = [
   {label: "Align left", action: "arrange-graphic:align-left", icon: "Graphic align left"},

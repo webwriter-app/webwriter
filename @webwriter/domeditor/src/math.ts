@@ -68,6 +68,11 @@ export const mathStructureOptions: MathTool[] = [
   ...[["sum", "∑"], ["prod", "∏"], ["int", "∫"], ["bigcup", "⋃"], ["bigcap", "⋂"]]
     .map(([name, label]) => structure(name, label, {sum: "Sum", prod: "Product", int: "Integral", bigcup: "Big union", bigcap: "Big intersection"}[name]!)),
 ]
+export const insertMathStructureButtons = mathStructureOptions.map(option => ({
+  label: option.title,
+  action: `insert-math:${option.command.slice("structure:".length)}`,
+  iconText: option.label,
+}))
 export const mathToolGroups: {label: string, options: MathTool[]}[] = [
   {label: "Structures", options: mathStructureOptions},
   {label: "Numbers and constants", options: symbols("0123456789.πℯⅈ∞ℕℤℚℝℂ")},

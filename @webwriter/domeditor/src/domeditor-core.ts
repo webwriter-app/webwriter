@@ -1869,6 +1869,8 @@ export class DOMEditor {
       const contents = Array.from(wrapper.children).filter(child => child.id === id && child.hasAttribute("popover"))
       if(contents.length !== 1 || Array.from(root.querySelectorAll("[id]")).filter(child => child.id === id).length !== 1) continue
       const content = contents[0]
+      // Reader popups already use phrasing content within the permitted text.
+      if(content.localName === "span" && !content.querySelector("p,div")) continue
       const dialog = content.ownerDocument.createElement("div")
       for(const attribute of Array.from(content.attributes)) dialog.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value)
       dialog.classList.add("ww-popup-content")

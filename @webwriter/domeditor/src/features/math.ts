@@ -620,6 +620,8 @@ export class MathFeature extends EditorFeature {
   }
 
   insert(structure?: string) {
+    if(this.editor.options.reader && (!this.editor.features.mark.readerMarks?.().has("math")
+      || !document.getSelection()?.isCollapsed || !this.textBlockAt(document.getSelection()?.anchorNode ?? null))) return false
     if(structure !== undefined && !mathStructureOptions.some(option => option.command === `structure:${structure}`)) return false
     const selected = this.editor.features.selection.captureSelectedElement ?? $.selectedElement
     if(selected && selected !== document.body && document.body.contains(selected)) {
@@ -656,7 +658,7 @@ export class MathFeature extends EditorFeature {
     this.editor.features.manipulation.ensureTextBlock()
     if(!this.textBlockAt(selection.anchorNode)) return false
     const math = mathElement("math", mathElement("mrow"))
-    if(this.editor.features.board.active && !this.editor.features.manipulation.allowsInsertionAt([math])) return false
+    if((this.editor.options.reader || this.editor.features.board.active) && !this.editor.features.manipulation.allowsInsertionAt([math])) return false
     selection.getRangeAt(0).insertNode(math)
     $.move(math.firstChild!, 0)
     if(structure) this.insertStructure(selection.getRangeAt(0).cloneRange(), structure)

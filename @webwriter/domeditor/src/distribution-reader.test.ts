@@ -718,7 +718,7 @@ describe("distribution reader runtime", () => {
     await update()
     const drawer = host.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[layout="marks"]')!
     const action = (name: string) => drawer.querySelector<RibbonButton>(`[action="${name}"]`)!
-    expect(action("Formula").disabled).toBe(true)
+    expect(action("Formula").disabled).toBe(false)
     expect(drawer.querySelectorAll("ribbon-combobox")).toHaveLength(4)
     click(action("mark:b").shadowRoot!.querySelector("button")!)
     await update()
@@ -741,6 +741,86 @@ describe("distribution reader runtime", () => {
     await update()
     expect(host.hidden).toBe(true)
     expect(document.body.querySelector("ribbon-drawer, dom-editor-reader-marks")).toBeNull()
+  })
+
+  it.each([
+    ["p", "<p id=owner>Text</p>"], ["h3", "<h3 id=owner>Text</h3>"],
+    ["li", "<ol id=owner><li>Text</li></ol>"], ["li", "<ul id=owner><li>Text</li></ul>"],
+    ["summary", "<details id=owner><summary>Text</summary></details>"],
+    ["td", "<table id=owner><tbody><tr><td>Text</td></tr></tbody></table>"],
+  ])("restricts marks inside %s without granting insertion or disabling text editing", async (tag, markup) => {
+    const {context} = setup(markup, [], [at("owner", {...config(["edit", "style"]), marks: ["b", "citation"]})])
+    const target = document.querySelector(tag)!
+    await waitForReady(context, target)
+    $.selectRange(target.firstChild!, 0, target.firstChild!, 2)
+    await refreshTools()
+    const editor = context.editor!
+    const controls = editor.appendix.querySelector("dom-editor-reader-marks")!.shadowRoot!
+    const button = (name: string) => controls.querySelector<RibbonButton>(`[action="${name}"]`)!
+    expect(button("mark:i").disabled).toBe(true)
+    expect(button("mark:b").disabled).toBe(false)
+    expect(button("increaseFontSize").disabled).toBe(true)
+    expect(button("Formula").disabled).toBe(true)
+    expect(button("mark:a").disabled).toBe(false)
+    expect(editor.features.mark.selectLinkKind("link")).toBe(false)
+    expect(editor.features.mark.selectLinkKind("attachment")).toBe(false)
+    expect(editor.features.mark.setStyleMark("color", "red")).toBe(false)
+    expect(editor.features.mark.toggleMark("i")).toBe(false)
+    expect(context.allows("insert", target)).toBe(false)
+    $.move(target.firstChild!, 2)
+    expect(editor.features.math.insert()).toBe(false)
+    expect(target.textContent).toBe("Text")
+  })
+
+  it("inserts formula structures at an editable caret without granting structural insertion", async () => {
+    const {context} = setup("<p id=owner>Text</p>", [], [at("owner", config(["edit"]))])
+    const target = document.querySelector("p")!
+    await waitForReady(context, target)
+    $.move(target.firstChild!, 2)
+    await refreshTools()
+    const host = context.editor!.appendix.querySelector("dom-editor-reader-marks")!
+    host.dispatchEvent(new CustomEvent("ribbon-button-click", {detail: {label: "insert-math:frac"}}))
+    await refreshTools()
+    expect(target.querySelector("math mfrac")).toBeTruthy()
+    expect(context.allows("insert", target)).toBe(false)
+    expect(context.editor!.appendix.querySelector("dom-editor-math-keyboard")).toBeTruthy()
+  })
+
+  it("checks all policies across a range and hides an empty drawer", async () => {
+    const {context} = setup('<p>Before <span id="plain">plain</span> after</p>', ["edit"], [
+      at("plain", {...config(["edit"]), marks: []}),
+    ])
+    const target = document.querySelector("p")!
+    await waitForReady(context, target)
+    $.selectRange(target.firstChild!, 0, target.lastChild!, 3)
+    await refreshTools()
+    const editor = context.editor!
+    expect(editor.appendix.querySelector<HTMLElement>("dom-editor-reader-marks")!.hidden).toBe(true)
+    expect(editor.features.mark.toggleMark("b")).toBe(false)
+    expect(target.querySelector("b")).toBeNull()
+  })
+
+  it.each(["cross-reference", "citation", "attachment", "popup"])("routes %s from the shared formatting drawer under Edit alone", async kind => {
+    const {context} = setup("<p id=owner>Text</p>", [], [at("owner", config(["edit"]))])
+    const target = document.querySelector("p")!
+    await waitForReady(context, target)
+    $.selectRange(target.firstChild!, 0, target.firstChild!, 2)
+    await refreshTools()
+    const {appendix} = context.editor!
+    appendix.querySelector("dom-editor-reader-marks")!.dispatchEvent(new CustomEvent("ribbon-button-click", {
+      detail: {label: "select-link:" + kind},
+    }))
+    await refreshTools()
+    const keyboard = appendix.querySelector<LinkKeyboard>("dom-editor-link-keyboard")
+    if(kind === "popup") {
+      const content = target.querySelector(".ww-popup > [popover]")!
+      expect(content.localName).toBe("span")
+      expect(target.querySelector("button")?.getAttribute("popovertarget")).toBe(content.id)
+      expect(context.editor!.toHTML(true, false)).toContain('role="dialog"')
+    }
+    else if(kind === "attachment") expect(keyboard?.attachment?.identity).toBeTruthy()
+    else expect(keyboard?.state?.kind).toBe(kind)
+    expect(appendix.querySelector('[role="status"]')?.textContent).not.toContain("not permitted")
   })
 
   it("edits a new link through the reader keyboard without creating an empty anchor", async () => {
@@ -780,7 +860,7 @@ describe("distribution reader runtime", () => {
     expect(appendix.querySelector('[role="status"]')?.textContent).not.toContain("not permitted")
   })
 
-  it("offers a single Link toggle for Edit and unlinks only the selected text", async () => {
+  it("offers all Link types for Edit and still unlinks only the selected text", async () => {
     const {context} = setup('<p>See <a href="https://existing.example">this link</a></p>', ["edit"])
     const anchor = document.querySelector("a")!
     await waitForReady(context, anchor)
@@ -789,8 +869,8 @@ describe("distribution reader runtime", () => {
     const controls = context.editor!.appendix.querySelector("dom-editor-reader-marks")!.shadowRoot!
     const link = controls.querySelector<RibbonButton>('[action="mark:a"]')!
     const toggle = link.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!
-    expect(link.dropdown).toBeNull()
-    expect(link.shadowRoot!.querySelector(".submenu-toggle")).toBeNull()
+    expect(link.dropdown).toBeTruthy()
+    expect(link.shadowRoot!.querySelector(".submenu-toggle")).toBeTruthy()
     expect(toggle.hasAttribute("aria-haspopup")).toBe(false)
     expect(toggle.getAttribute("aria-label")).toBe("Link")
     expect(toggle.getAttribute("aria-pressed")).toBe("true")

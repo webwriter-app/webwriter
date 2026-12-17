@@ -3,7 +3,7 @@ import {MathKeyboard} from "./components/math-keyboard"
 import {LinkKeyboard} from "./components/link-keyboard"
 import {mathKeyboardTabEvent, shapeKeyboardInputEvent} from "./editor-bridge"
 import {isGraphicShapeType, type GraphicMode, type GraphicShapePaint} from "./graphic"
-import {isLinkEdit} from "./links"
+import {isLinkEdit, type AttachmentSource, type AttachmentMediaPreview} from "./links"
 import {t} from "./site-language"
 import {$} from "./utility"
 import type {DistributionReaderContext} from "./distribution-reader"
@@ -34,7 +34,9 @@ export function installReaderKeyboards(context: DistributionReaderContext) {
     if(formula && (formula.getAttribute("display") !== "block" || capture === formula) && editor.allows("edit", formula)) return formula
     // A new link has a draft and a selection before there is an anchor in the DOM.
     const current = document.getSelection()
-    if(!current?.rangeCount || !mark.getLinkState()) return null
+    if(!current?.rangeCount) return null
+    const kind = mark.getAttachmentState() ? "attachment" : mark.getLinkState()?.kind
+    if(!kind || !mark.readerMarks?.().has(kind)) return null
     const node = current.getRangeAt(0).commonAncestorContainer
     const target = node instanceof Element ? node : node.parentElement
     return target && editor.allows("edit", target) ? target : null
@@ -70,11 +72,13 @@ export function installReaderKeyboards(context: DistributionReaderContext) {
       reopen.textContent = t("Show formula keyboard")
     }
     else {
-      const state = mark.getLinkState()
-      if(!state) { pane.hidden = true; return }
+      const attachment = mark.getAttachmentState()
+      const state = attachment ? null : mark.getLinkState()
+      if(!state && !attachment) { pane.hidden = true; return }
       const link = keyboard instanceof LinkKeyboard ? keyboard : new LinkKeyboard()
       linkRange = document.getSelection()?.getRangeAt(0).cloneRange()
-      link.state = {...state, plainOnly: true}
+      link.attachment = attachment
+      link.state = state
       keyboard = link
       reopen.textContent = t("Show link keyboard")
     }
@@ -86,7 +90,8 @@ export function installReaderKeyboards(context: DistributionReaderContext) {
     $.selectRange(linkRange.startContainer, linkRange.startOffset, linkRange.endContainer, linkRange.endOffset)
   }
   const show = (open: boolean) => {
-    if(!keyboard) return
+    const current = keyboard
+    if(!current) return
     if(!open && keyboard instanceof ShapeKeyboard) keyboard.cancelInput()
     if(!open && keyboard instanceof LinkKeyboard) {
       const field = keyboard.shadowRoot?.activeElement
@@ -95,7 +100,9 @@ export function installReaderKeyboards(context: DistributionReaderContext) {
       const identity = keyboard.state?.identity
       if(identity) mark.actions.cancelLinkKindDraft({type: "cancelLinkKindDraft", identity})
     }
-    keyboard.hidden = !open
+    // Cancelling a draft may synchronously remove or replace this keyboard.
+    if(keyboard !== current) return
+    current.hidden = !open
     reopen.hidden = open
   }
   reopen.onpointerdown = event => event.preventDefault()
@@ -108,6 +115,8 @@ export function installReaderKeyboards(context: DistributionReaderContext) {
     "shape-brush-preview": {paint: GraphicShapePaint | null, mode: GraphicMode}
     "ribbon-button-click": {label: string}
     "math-keyboard-command": {command: string}
+    "attachment-command": AttachmentSource & {identity: string}
+    "attachment-media-preview": AttachmentMediaPreview
     "link-keyboard-command": unknown
   }
   const onCommand = <K extends keyof Commands>(type: K, run: (detail: Commands[K]) => void) => {
@@ -135,6 +144,17 @@ export function installReaderKeyboards(context: DistributionReaderContext) {
     })
   })
   onCommand("math-keyboard-command", ({command}) => math.actions.editMath({type: "editMath", command: "keyboard:" + command}))
+  onCommand("attachment-media-preview", ({identity, mediaId}) =>
+    mark.actions.previewAttachmentMedia({type: "previewAttachmentMedia", identity, mediaId}))
+  onCommand("attachment-command", async source => {
+    const link = keyboard
+    if(!(link instanceof LinkKeyboard) || link.attachmentBusy || link.attachment?.identity !== source.identity) return
+    link.attachmentBusy = true
+    link.error = ""
+    try { await mark.attach(source.identity, source) }
+    catch(error) { link.error = String(error) }
+    finally { link.attachmentBusy = false; refresh() }
+  })
   onCommand("link-keyboard-command", edit => {
     if(!(keyboard instanceof LinkKeyboard) || !isLinkEdit(edit)) return
     try {
@@ -151,6 +171,7 @@ export function installReaderKeyboards(context: DistributionReaderContext) {
   })
   context.listen(window, "blur", () => { if(keyboard instanceof ShapeKeyboard) keyboard.cancelInput() })
   context.listen(window, "webwriter-distribution-selection", refresh)
+  context.listen(window, "webwriter-distribution-marks", refresh)
   refresh()
   return () => {
     refresh()

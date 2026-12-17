@@ -20,6 +20,11 @@ const readerKeyboardCopy = [
   "Link", "Web address", "Close link keyboard", "Apply link", "Apply web link", "Search or enter a web address",
   "No matching recent addresses", "Cross Reference", "Cross reference", "Search cross references", "Search document targets",
   "Apply cross reference", "No matching targets", "Citation", "Search citations", "Add citation", "No matching citations",
+  "Link options", "Open in new tab", "Attachment keyboard", "Close attachment keyboard", "Preparing attachment…",
+  "Attached file", "Local file", "Media in this document", "Preview", "Attach media", "No media sources available",
+  "Attach large files?", "Title", "Authors", "Year", "Link (optional)", "Page or location", "Source type", "Book",
+  "Journal article", "Article", "Book chapter", "Web page", "Report", "Thesis", "Conference paper", "Other",
+  "Publisher", "Container source", "More details",
   "Close cross reference keyboard", "Close citation keyboard", "{label} keyboard", "{label} suggestions",
 ] as const
 

@@ -84,7 +84,7 @@ export class DialogFeature extends EditorFeature {
       if(popupElementRole(content) !== "content" || atomicEditingContainer(content, this.editor.schema)) continue
       if(Array.from(content.childNodes).some(node => node instanceof Element
         || node instanceof Text && Boolean(node.data.trim()))) continue
-      content.append(content.ownerDocument.createElement("p"))
+      content.append(content.ownerDocument.createElement(this.editor.options.reader && content.localName === "span" ? "br" : "p"))
     }
   }
 

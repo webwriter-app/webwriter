@@ -1,4 +1,7 @@
 import {css, html} from "lit"
+import {distributionMarks} from "./distribution.js"
+import {isLinkKind, linkKinds, type LinkKind} from "./links"
+import {insertMathStructureButtons} from "./math"
 import {MarkControls} from "./components/mark-controls"
 import {editorInteractionStyles} from "./components/editor-interaction.styles"
 import {preserveEditorFocusOnPointerDown} from "./components/ribbon-input"
@@ -42,15 +45,17 @@ class ReaderMarks extends MarkControls {
   `]
 
   expanded = false
-  canStyle = false
 
   protected get builtInFontsOnly() { return true }
-  protected get plainLinksOnly() { return true }
+  choices: ReadonlySet<string> = new Set()
+  protected get formulaButtons() { return this.choices.has("math") ? insertMathStructureButtons : [] }
+  protected linkKindDisabled(kind: LinkKind) { return !this.choices.has(kind) || super.linkKindDisabled(kind) }
+  protected get linkButtonDisabled() { return linkKinds.every(kind => this.linkKindDisabled(kind)) }
   protected commandShortcut(action: string) {
     const option = markOptions.find(option => action === "mark:" + option.name)
     return option ? markShortcutLabel(option, isOnApple()) : ""
   }
-  protected styleMarkDisabled(name: StyleMarkName) { return !this.canStyle || super.styleMarkDisabled(name) }
+  protected styleMarkDisabled(name: StyleMarkName) { return !this.choices.has(name) || super.styleMarkDisabled(name) }
 
   render() {
     return this.expanded ? this.renderMarkDrawer()
@@ -65,6 +70,29 @@ if(!customElements.get("dom-editor-reader-marks")) customElements.define("dom-ed
 export function installReaderMarks(context: DistributionReaderContext, focusLink: () => void) {
   const editor = context.editor!
   const {mark, selection, math} = editor.features
+  // A range may span independently configured descendants. Re-read all
+  // affected policies on invocation, including after a keyboard took focus.
+  const readerMarks = () => {
+    const current = document.getSelection()
+    if(!current?.rangeCount || !editor.allowsSelection("edit")) return new Set<string>()
+    const range = current.getRangeAt(0)
+    const allowed = new Set(distributionMarks)
+    const restrict = (element: Element | null) => {
+      const marks = context.policy(element)?.marks
+      if(marks) for(const key of allowed) if(!marks.includes(key)) allowed.delete(key)
+    }
+    const elementOf = (node: Node) => node instanceof Element ? node : node.parentElement
+    restrict(elementOf(range.startContainer))
+    if(!range.collapsed) {
+      restrict(elementOf(range.endContainer))
+      for(const element of elementOf(range.commonAncestorContainer)?.querySelectorAll("*") ?? []) {
+        if(range.intersectsNode(element)) restrict(element)
+      }
+    }
+    if(!editor.allowsSelection("style")) for(const name of allowed) if(isStyleMarkName(name)) allowed.delete(name)
+    return allowed
+  }
+  mark.readerMarks = readerMarks
   const drawer = new ReaderMarks()
   drawer.contentEditable = "false"
   drawer.setAttribute("role", "group")
@@ -126,9 +154,15 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
         && saved.startContainer === range.startContainer && saved.startOffset === range.startOffset)
       saved = range.cloneRange()
       drawer.canMark = state.canMark
-      drawer.canStyle = editor.allowsSelection("style")
       drawer.canRemoveMarks = mark.canRemoveMarks
-      drawer.allowedMarks = state.allowedMarks ?? null
+      const choices = readerMarks()
+      if(!choices.size) return hide()
+      drawer.choices = choices
+      drawer.allowedMarks = [...primaryDrawerMarkNames, ...moreDrawerMarkNames, "a" as const].filter(name =>
+        (name === "a" || choices.has(name)) && state.allowedMarks?.includes(name) !== false)
+      drawer.popupActive = !!state.popupActive
+      drawer.attachmentActive = !!mark.getAttachmentState()
+      drawer.inputLinkKind = mark.getLinkState()?.kind ?? null
       drawer.widgetMarks = state.widgetMarks ?? null
       drawer.marks = state.marks
       drawer.markStyles = mark.getStyleState()
@@ -163,10 +197,20 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
       if(editor.allowsSelection("style")) mark.adjustFontSize(label === "increaseFontSize" ? 1 : -1)
     }
     else if(label === "mark:a") editLink()
+    else if(label.startsWith("select-link:") || label.startsWith("remove-link:")) {
+      const kind = label.split(":")[1]
+      if(!isLinkKind(kind) || !readerMarks().has(kind)) return
+      if(label.startsWith("remove-")) mark.removeLinkKind(kind)
+      else if(mark.selectLinkKind(kind) && kind !== "popup") focusLink()
+    }
+    else if(label === "Formula" || label.startsWith("insert-math:")) {
+      math.insert(label === "Formula" ? undefined : label.slice("insert-math:".length))
+    }
     else {
       const name = [...primaryDrawerMarkNames, ...moreDrawerMarkNames].find(name => label === "mark:" + name)
-      if(name && mergedMarkGroupFor(name)?.primary === name) mark.toggleMarkGroup(name)
-      else if(name) mark.toggleMark(name)
+      if(!name || !readerMarks().has(name)) return
+      if(mergedMarkGroupFor(name)?.primary === name) mark.toggleMarkGroup(name)
+      else mark.toggleMark(name)
     }
   }))
   drawer.addEventListener("ribbon-combobox-change", event => run(() => {
@@ -206,6 +250,7 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
   refresh()
   return () => {
     mark.requestLinkEditing = undefined
+    mark.readerMarks = undefined
     resize.disconnect()
     document.removeEventListener("scroll", position, true)
   }

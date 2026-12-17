@@ -215,6 +215,10 @@ export abstract class MarkControls extends LitElement {
       || (kind !== "popup" && this.allowedMarks?.includes("a") === false && this.activeLinkKind !== "popup")
   }
 
+  protected get linkButtonDisabled() {
+    return !this.canMark || !!this.math?.active
+  }
+
   protected renderLinkDropdown() {
     const active = this.activeLinkKind
     return html`
@@ -274,11 +278,11 @@ export abstract class MarkControls extends LitElement {
         icon="MarkLink"
         action="mark:a"
         shortcut=${this.commandShortcut("mark:a")}
-        ?dropdown-on-click=${!!dropdown && this.allowedMarks?.includes("a") === false && this.activeLinkKind !== "popup"}
+        ?dropdown-on-click=${!!dropdown && this.linkKindDisabled("link")}
         .dropdown=${dropdown}
         .dropdownIncludesAction=${!!dropdown}
         ?active=${this.activeLinkKind === "link"}
-        ?disabled=${dropdown ? !this.canMark || this.math?.active : this.markDisabled("a")}
+        ?disabled=${dropdown ? this.linkButtonDisabled : this.markDisabled("a")}
       ></ribbon-button>
     `
   }
