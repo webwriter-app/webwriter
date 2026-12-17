@@ -17,6 +17,22 @@ const page = (body, policies = [], extraHead = "") => {
 }
 
 describe("host distribution validator", () => {
+  it("accepts undo of an approved reader conversion without permitting removal of an authored figure", () => {
+    const item = {id: "element:figure", label: "Figure", html: "<figure></figure>"}
+    const policy = config("box", ["edit", "style", "insert"], [item.id], [item])
+    const content = '<p id="text">Text</p>'
+    const before = page(`<div id="box">${content}</div>`, [policy])
+    const after = page(`<div id="box"><figure id="ww${crypto.randomUUID()}">${content}<figcaption></figcaption></figure></div>`, [policy])
+    for(const create of [createDistributionValidator, createBrowserDistributionValidator]) {
+      const reader = create(before)
+      expect(reader.validate(undefined, after)).toBe(true)
+      expect(reader.validate(after, before)).toBe(true)
+      expect(reader.validate(after.replace("<figcaption>", "<figcaption>Keep"), before)).toBe(false)
+      expect(reader.validate(after, before.replace("Text", "Changed"))).toBe(false)
+      expect(create(after).validate(undefined, before)).toBe(false)
+    }
+  })
+
   it("allows formula keyboard structures only within an editable MathML expression", () => {
     const formula = (body, permissions = ["edit"]) => page(`<math id="formula">${body}</math>`, [config("formula", permissions)])
     const start = "<mi>x</mi>"

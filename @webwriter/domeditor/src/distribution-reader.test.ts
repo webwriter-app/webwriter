@@ -487,6 +487,10 @@ describe("distribution reader runtime", () => {
     expect(context.editor!.features.media.actions.wrapMediaInFigure({type: "wrapMediaInFigure"})).toBe(true)
     await refreshTools()
     expect(document.querySelector("figure")?.firstElementChild).toBe(picture)
+    context.editor!.doc.undo()
+    await refreshTools()
+    expect(document.querySelector("#region > picture")).toBeTruthy()
+    expect(document.querySelector("figure")).toBeNull()
   })
 
   it("wraps an element only inside the region that permits adding a Figure", async () => {
@@ -508,6 +512,15 @@ describe("distribution reader runtime", () => {
     expect(figure.style.backgroundColor).toBe("yellow")
     expect(document.head.querySelector("[data-ww-caption-enumeration]")).toBeNull()
     expect(context.editor!.allows("insert", p)).toBe(false)
+    const wrapped = figure.outerHTML
+    context.editor!.doc.undo()
+    await refreshTools()
+    expect(document.querySelector("figure")).toBeNull()
+    expect(document.getElementById("text")?.style.backgroundColor).toBe("yellow")
+    context.editor!.doc.redo()
+    await refreshTools()
+    expect(document.querySelector("figure")?.outerHTML).toBe(wrapped)
+    expect(context.controls.parentElement!.querySelector('[role="status"]')?.textContent).not.toContain("not permitted")
     const local = document.getElementById("local")!
     selection.selectElement(local)
     await refreshTools()

@@ -40,11 +40,16 @@ export function distributionFragment(html: string, root: Document): Distribution
   return Array.from(template.content.childNodes).flatMap(node => { const value = distributionSnapshot(node); return value ? [value] : [] })
 }
 
+export function authoredFigureIds(root: Document) {
+  return new Set(Array.from(root.querySelectorAll("figure[id]"), figure => figure.id))
+}
+
 /** Validate learner snapshots against policies taken only from the host's document. */
 export function createBrowserDistributionValidator(baseHTML: string) {
   const parser = new DOMParser()
   const base = parser.parseFromString(baseHTML, "text/html")
   const configs = readDistributionConfigs(base)
+  const figures = authoredFigureIds(base)
   const snapshot = (html: string) => {
     const parsed = parser.parseFromString(html, "text/html")
     registerFrameArtifacts(parsed)
@@ -56,7 +61,7 @@ export function createBrowserDistributionValidator(baseHTML: string) {
       if(typeof afterHTML !== "string" || afterHTML.length > 8 * 1024 * 1024) return false
       try {
         return validateDistributionChange(snapshot(beforeHTML ?? baseHTML), snapshot(afterHTML),
-          html => distributionFragment(html, base))
+          html => distributionFragment(html, base), figures)
       }
       catch { return false }
     },

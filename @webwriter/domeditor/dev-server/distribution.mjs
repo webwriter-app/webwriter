@@ -81,8 +81,13 @@ export function createDistributionValidator(baseHTML) {
   const document = parse(baseHTML)
   const root = document.childNodes.find(node => node.tagName === "html")
   const local = new Map()
+  const figures = new Set()
   const visit = node => {
     if(!node.tagName) return
+    if(node.tagName === "figure") {
+      const id = node.attrs.find(attribute => attribute.name === "id")?.value
+      if(id) figures.add(id)
+    }
     const record = localInstruction(node)
     if(record) local.set(node, record.config)
     for(const child of children(node)) visit(child)
@@ -96,7 +101,7 @@ export function createDistributionValidator(baseHTML) {
     configured: [...local.keys()].some(node => !omitted.has(node)),
     validate(beforeHTML, afterHTML) {
       if(typeof afterHTML !== "string" || afterHTML.length > 8 * 1024 * 1024) return false
-      try { return validateDistributionChange(documentTree(beforeHTML ?? html), documentTree(afterHTML), fragmentTree) }
+      try { return validateDistributionChange(documentTree(beforeHTML ?? html), documentTree(afterHTML), fragmentTree, figures) }
       catch { return false }
     },
   }

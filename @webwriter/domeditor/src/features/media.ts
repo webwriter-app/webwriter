@@ -2353,7 +2353,7 @@ export class MediaFeature extends EditorFeature {
       children.splice(children.indexOf(selected), 1, candidate)
       if(!this.editor.schema.isContentValid(candidate) || !this.editor.schema.isContentValid(parent, children)) return false
 
-      const figure = document.createElement("figure")
+      const figure = this.editor.features.manipulation.createFigureWrapper()
       selected.before(figure)
       figure.append(selected)
       $.selectElement(selected)

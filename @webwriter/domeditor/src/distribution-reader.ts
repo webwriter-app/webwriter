@@ -5,7 +5,7 @@ import {DOMEditor, type DOMEditorOptions} from "./domeditor-core"
 import {$, adjacentElement, isAppendixInteraction, isCaretAtBoundary, isWidgetShadowInteraction, isFormControlInteraction, pathFromNode} from "./utility"
 import {WidgetDataStorage} from "./widget-data-storage"
 import {effectiveDistribution, hydrateDistributionInstructions, readDistributionConfigs} from "./distribution-dom"
-import {distributionFragment, distributionSnapshot} from "./distribution-snapshot"
+import {authoredFigureIds, distributionFragment, distributionSnapshot} from "./distribution-snapshot"
 import {canWrapDistributionFigure, validateDistributionChange} from "./distribution-validation.js"
 import type {DistributionConfig, DistributionPermission} from "./distribution.js"
 import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
@@ -57,6 +57,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
   const translate = (source: string) => t(source, {}, locale)
   const isWidget = widgetLookupForTags((options.widgets ?? []).map(widget => widget.tagName))
   const snapshot = (node: Node) => distributionSnapshot(node, isWidget)
+  const figures = authoredFigureIds(root)
   const appendix = root.body.shadowRoot ?? root.body.attachShadow({mode: "open"})
   if(!Array.from(appendix.children).some(element => element.matches("slot:not([name])"))) appendix.prepend(root.createElement("slot"))
   // Capture storage keys before restoring an outer scope, which can add or
@@ -131,7 +132,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     view.dispatchEvent(new Event("webwriter-distribution-change"))
   }
   const validate = () => {
-    try { return validateDistributionChange(accepted, snapshot(root.documentElement)!, html => distributionFragment(html, root)) }
+    try { return validateDistributionChange(accepted, snapshot(root.documentElement)!, html => distributionFragment(html, root), figures) }
     catch { return false }
   }
   // Register validation first so invalid mutations are restored before scope mirrors observe them.

@@ -1523,7 +1523,7 @@ export class ManipulationFeature extends EditorFeature {
     const table = single?.localName === "table" ? single as HTMLTableElement : null
     if(!table && target.localName !== "figure" && !this.editor.allows("wrapFigure", target)) return false
     const figure = target.localName === "figure" && !table ? target
-      : table ?? document.createElement("figure")
+      : table ?? this.createFigureWrapper()
     const parent = target.parentElement!
     const proposed = Array.from(parent.childNodes)
     proposed.splice(proposed.indexOf(target), 1, figure as ChildNode)
@@ -2259,7 +2259,7 @@ export class ManipulationFeature extends EditorFeature {
         return element
       }
       if(wrapping) {
-        const wrapper = make(tag)
+        const wrapper = tag === "figure" ? this.createFigureWrapper(owner) : make(tag)
         if(tag === "details") {
           wrapper.append(make("summary"))
           wrapper.setAttribute("open", "")
@@ -2727,6 +2727,14 @@ export class ManipulationFeature extends EditorFeature {
     return true
   }
 
+  createFigureWrapper(owner = document) {
+    const figure = owner.createElement("figure")
+    // Authoring assigns stable IDs during synchronization. The reader needs
+    // an identity at creation time so Undo can recognize its own wrapper.
+    if(this.editor.options.reader) figure.id = `ww${crypto.randomUUID()}`
+    return figure
+  }
+
   private activeFigure() {
     const target = this.captionTarget()
     return target?.localName === "figure" ? target as HTMLElement : null
@@ -2830,7 +2838,7 @@ export class ManipulationFeature extends EditorFeature {
       else {
         if(target.localName !== "figure") {
           const content = target
-          const figure = document.createElement("figure")
+          const figure = this.createFigureWrapper()
           content.before(figure)
           figure.append(content)
           this.transferFigurePlacement(content, figure)

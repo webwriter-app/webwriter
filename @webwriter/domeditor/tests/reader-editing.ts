@@ -242,15 +242,17 @@ export async function readerInputReplay(mode: "author" | "reader" | "local" | "l
 export async function checkReaderReopen() {
   const {appendSerializedAssets, readerTranslationsFor} = await import("../src/serialization")
   const source = new DOMParser().parseFromString(
-    '<p>Editable</p><p id="locked">Locked</p><p>Local</p><details open><summary>Test</summary><p>Nested</p></details>', "text/html")
+    '<p>Editable</p><p id="locked">Locked</p><p>Local</p><details open><summary>Test</summary><p>Nested</p></details>'
+    + '<p id="subject">Subject</p>', "text/html")
   source.documentElement.id = crypto.randomUUID()
   source.documentElement.lang = "fr"
   const copy = readerTranslationsFor("fr")!
   const [first, locked, local, nested] = source.querySelectorAll("p")
   const edit = emptyDistributionConfig()
   edit.permissions = ["edit", "style"]
-  const item = {id: "element:span", label: "Texte", html: "<span>Texte</span>"}
-  writeDistributionConfig(source.body, {...edit, permissions: [...edit.permissions, "insert"], add: [item.id], items: [item]})
+  const items = [{id: "element:span", label: "Texte", html: "<span>Texte</span>"},
+    {id: "element:figure", label: "Figure", html: "<figure></figure>"}]
+  writeDistributionConfig(source.body, {...edit, permissions: [...edit.permissions, "insert"], add: ["element:*"], items})
   for(const target of [local, nested]) writeDistributionConfig(target, edit)
   writeDistributionConfig(locked, emptyDistributionConfig())
   appendSerializedAssets(source, [], null, {inlineLayoutRuntime: true})
@@ -301,10 +303,19 @@ export async function checkReaderReopen() {
     await frame()
     const color = paragraph.style.backgroundColor
     assert(color && !first.style.backgroundColor, "Preset did not apply to the live reader")
+    const subject = doc.getElementById("subject")!
+    await select(subject)
+    const caption = doc.body.shadowRoot!.querySelector<HTMLButtonElement>("#◆transform-overlay-caption")!
+    assert(!caption.hidden, "An approved Figure was unavailable")
+    caption.click()
+    await frame()
+    const figureId = subject.closest("figure")?.id
+    assert(figureId && subject.nextElementSibling?.localName === "figcaption", "The reader rejected the approved Figure")
     const reopened = await open()
     const paragraphs = reopened.doc.querySelectorAll("p")
-    assert(Array.from(paragraphs, p => p.textContent).join("|") === "Edited|Locked|Local edit|Nested edit",
+    assert(Array.from(paragraphs, p => p.textContent).join("|") === "Edited|Locked|Local edit|Nested edit|Subject",
       `Reopened the wrong scopes: ${reopened.doc.body.innerHTML}`)
+    assert(reopened.doc.querySelector("figure > #subject")?.parentElement?.id === figureId, "Lost the figure after reopening")
     assert(paragraphs[0].style.backgroundColor === color && reopened.doc.querySelectorAll("#locked").length === 1,
       "Lost the preset or duplicated a locked paragraph")
     await reopened.select(paragraphs[3])
