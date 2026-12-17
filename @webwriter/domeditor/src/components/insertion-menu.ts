@@ -79,10 +79,24 @@ export class InsertionMenu extends LitElement {
       cursor: pointer;
     }
 
-    :host([inline]) .menu {border: none; box-shadow: none;}
-    :host([inline]) .sections {padding: 0; scroll-padding-block-start: 1.65rem; max-height: min(18rem, calc(100dvh - 4rem));}
+    :host([inline]) .menu:not([hidden]) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      overflow: visible;
+    }
+    :host([inline]) .sections {
+      grid-column: 1 / -1;
+      max-block-size: min(18rem, calc(100dvh - 4rem));
+      padding-block-start: 0;
+      scroll-padding-block-start: 1.65rem;
+      overscroll-behavior: contain;
+    }
     :host([inline]) h2 {position: sticky; top: 0; z-index: 1; background: white; margin: 0; padding: .3rem .4rem;}
-    :host([inline]) .close {inset-block-start: 0; z-index: 2; width: 1.6rem; height: 1.6rem;}
+    :host([inline]) .close {position: static; margin-inline-end: .15rem; width: 1.6rem; height: 1.6rem;}
     :host([inline]) .item-text {flex: 1;}
     .item[aria-checked]::after {
       content: ""; flex: none; margin-inline-start: auto; width: 1em; height: 1em;
@@ -319,6 +333,7 @@ export class InsertionMenu extends LitElement {
     const active = sections.flatMap(section => section.entries)[this.activeIndex]
     return html`
       <div class="menu" ?hidden=${!this.open}>
+        ${this.inline ? html`<slot name="search"></slot>` : nothing}
         <button
           class="close"
           type="button"

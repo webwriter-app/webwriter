@@ -313,11 +313,9 @@ export class DistributionControls extends LitElement {
     @supports not selector(:popover-open) {
       .popup:not([data-open]) {display: none;}
     }
-    #add {width: min(18rem, calc(100vw - 1rem));}
-    .picker { display: grid; gap: .3rem; min-width: 0; }
-    .picker input {width: 100%; -webkit-user-select: text; user-select: text;}
-    .picker input:placeholder-shown::selection {background: transparent;}
-    .picker domeditor-insertion-menu {min-width: 0;}
+    #add {width: min(18rem, calc(100vw - 1rem)); padding: 0; overflow: clip;}
+    .picker-search {margin: .35rem; -webkit-user-select: text; user-select: text;}
+    .picker-search:placeholder-shown::selection {background: transparent;}
   `
 
   state: DistributionSelectionState | null = null
@@ -756,24 +754,24 @@ export class DistributionControls extends LitElement {
       input.select()
     }
     if(changed.has("pickerOpen") && this.pickerOpen && (!this.vertical || this.popupFocus?.triggerFocused)) {
-      this.renderRoot.querySelector<HTMLInputElement>(".picker-search")?.focus()
+      // Wait for the menu to render the slot before focusing its search input.
+      const menu = this.renderRoot.querySelector<InsertionMenu>(".picker")
+      void menu?.updateComplete.then(() => menu.querySelector("input")?.focus({preventScroll: true}))
     }
   }
 
   private renderInsertionOptions() {
     if(!this.pickerOpen) return nothing
     const {entries, checked} = this.insertionChoices
-    return html`<div class="picker">
-      <input class="picker-search" type="search" data-ribbon-input-persistent
+    return html`<domeditor-insertion-menu class="picker" inline .open=${true} .query=${this.query}
+        .items=${entries} .checked=${checked}
+        @insertion-menu-select=${this.onInsertionSelect}
+        @insertion-menu-close=${() => this.closePopup()}>
+      <input slot="search" class="picker-search" type="search" data-ribbon-input-persistent
         placeholder=${t("Search elements")} aria-label=${t("Search elements to allow")}
         .value=${this.query} @input=${(event: Event) => { this.query = (event.currentTarget as HTMLInputElement).value }}
         @keydown=${this.onPickerKeydown}>
-      <domeditor-insertion-menu inline .open=${true} .query=${this.query}
-        .items=${entries} .checked=${checked}
-        @insertion-menu-select=${this.onInsertionSelect}
-        @insertion-menu-close=${() => this.closePopup()}
-      ></domeditor-insertion-menu>
-    </div>`
+    </domeditor-insertion-menu>`
   }
 
   private permissionState(permission: PermissionButton) {

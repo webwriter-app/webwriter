@@ -608,6 +608,9 @@ describe("distribution controls", () => {
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
     await menu.updateComplete
     expect(menu.inline).toBe(true)
+    expect(search.parentElement).toBe(menu)
+    expect(search.slot).toBe("search")
+    expect(menu.shadowRoot!.querySelector('slot[name="search"] + .close')).not.toBeNull()
     expect(menu.items?.map((item) => item.id)).toEqual(["element:*", ...choices.map((item) => item.id)])
     expect(menu.filteredItems.some((item) => item.tag === "p")).toBe(false)
     const snippet = [...menu.shadowRoot!.querySelectorAll<HTMLButtonElement>(".item")].find((button) => button.textContent?.includes("Quote snippet"))!
