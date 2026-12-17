@@ -3924,12 +3924,13 @@ export class SelectionFeature extends EditorFeature {
     flushPresentationStyles(document)
     if(!this.editor.allowsSelection("select")) {
       this.editor.features.widget.syncLegacyOptions(null)
-      this.#releaseCaptureSelection()
-      this.clearSelectedSection()
+      this.clearElementTargets()
       this.#clearSelections()
       this.#clearElementHover()
+      this.editor.features.list.clearSelectionPresentation()
       this.editor.features.transformation.clearTransform()
       this.editor.features.manipulation.refreshNodeDragTarget(null)
+      if(refreshGraphic) this.editor.features.graphic.refresh()
       return
     }
     // Appendix inputs and SVG label ranges own their text selection. Clamping

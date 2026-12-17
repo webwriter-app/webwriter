@@ -169,7 +169,8 @@ export async function readerInputReplay(mode: "author" | "reader" | "local" | "l
   document.body.innerHTML = '<p>Alpha</p><h2 id="heading">Heading</h2><ul><li>First</li><li>Second</li></ul>'
     + '<table><tbody><tr><td>Cell</td><td>Next</td></tr></tbody></table><blockquote>Quote</blockquote>'
     + '<details open><summary>Title</summary><p>Detail</p></details><figure id="captioned"><p>Body</p><figcaption>Caption</figcaption></figure>'
-    + '<math display="block"><mrow><mi>Alpha</mi></mrow></math><p id="locked">Untouched</p>'
+    + '<math display="block"><mrow><mi>Alpha</mi></mrow></math><p id="locked">Untouched <input type="checkbox"></p>'
+    + '<picture style="display:block;width:360px;height:200px"><img></picture>'
   const style = document.createElement("style")
   style.textContent = "body{font:18px/1.5 monospace;padding:36px 0 36px 30px}p,h2,blockquote,ul,figure,details{margin:18px 0}td{padding:10px}"
   document.head.append(style)
@@ -185,13 +186,27 @@ export async function readerInputReplay(mode: "author" | "reader" | "local" | "l
   return {
     async point(selector: string) {
       const element = document.querySelector(selector)!
-      element.scrollIntoView({block: "center"})
+      element.scrollIntoView({block: element instanceof HTMLInputElement ? "nearest" : "center"})
       await frame()
-      const point = glyph(element.firstChild!, 2)
+      const rect = element.getBoundingClientRect()
+      const point = element.firstChild instanceof Text ? glyph(element.firstChild, 2)
+        : {clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2}
       const hit = document.elementFromPoint(point.clientX, point.clientY)
       assert(hit && (element.closest("math") ?? element).contains(hit),
         `${mode} missed ${selector} at ${point.clientY} of ${innerHeight}, hit ${editor.appendix.elementFromPoint(point.clientX, point.clientY)?.localName}`)
       return point
+    },
+    async checkPicture(captured: boolean) {
+      await frame()
+      const {media, selection, transformation} = editor.features
+      const target = captured ? document.querySelector("picture") : null
+      assert(selection.captureSelectedElement === target && (transformation.target ?? null) === target
+        && media.placeholder.target === target && panel?.hidden === !captured,
+        `${mode} failed to ${captured ? "select" : "dismiss"} the picture and its controls`)
+      if(!captured) {
+        assert(!reader?.selected() && document.querySelector<HTMLInputElement>("#locked input")!.checked,
+          `${mode} kept the selection or prevented native activation`)
+      }
     },
     async checkFormulaCapture(keyboardOpen = true) {
       await frame()
@@ -225,6 +240,8 @@ export async function readerInputReplay(mode: "author" | "reader" | "local" | "l
       const element = document.querySelector(selector)!
       const status = reader?.controls.parentElement?.querySelector("[role=status]")?.textContent
       assert(!status?.includes("not permitted"), `${mode} rolled back ${selector}`)
+      if(after && selector === "#locked") assert(!reader?.selected() && !editor.features.selection.selectedOrCapturedElement,
+        `${mode} retained the previous selection in protected text`)
       if(after) assert(panel?.hidden !== false,
         `${mode} showed the toolbox during text editing in ${selector} (${editor.features.selection.selectedOrCapturedElement?.localName ?? "text"})`)
       return element.innerHTML.replace(/<\?ww-distribute [^<]+?\?>/g, "")

@@ -30,6 +30,11 @@ const waitForReady = async (context: DistributionReaderContext, element: Element
 }
 const button = (context: DistributionReaderContext, label: string) =>
   Array.from(context.controls.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === label)!
+const pointerDown = (target: Element) => {
+  const event = new PointerEvent("pointerdown", {bubbles: true, cancelable: true, composed: true})
+  target.dispatchEvent(event)
+  return event
+}
 const click = (target: Element) => {
   const event = new MouseEvent("click", {bubbles: true, cancelable: true, composed: true})
   target.dispatchEvent(event)
@@ -152,6 +157,100 @@ describe("distribution reader runtime", () => {
     expect(Array.from(document.body.shadowRoot!.children).map(element => element.localName)).toEqual(["slot"])
   })
 
+  it("clears editor ranges and frames on a denied press even if the browser keeps the old selection", async () => {
+    const {context} = setup('<p id="editable">Editable</p><p id="locked">Locked</p>', [],
+      [at("editable", config(["edit", "style"]))])
+    const editable = document.getElementById("editable")!, locked = document.getElementById("locked")!
+    await waitForReady(context, editable)
+    const editor = context.editor!
+    const {selection, transformation} = editor.features
+    const panel = editor.appendix.querySelector<HTMLElement>("dom-editor-reader-toolbox")!
+    selection.selectElement(editable)
+    await refreshTools()
+    expect(panel.hidden).toBe(false)
+    expect(pointerDown(locked).defaultPrevented).toBe(false)
+    expect(document.getSelection()?.rangeCount).toBe(0)
+    expect(selection.selectedOrCapturedElement).toBeNull()
+    expect(context.selected()).toBeNull()
+    expect(transformation.target).toBeFalsy()
+    expect(panel.hidden).toBe(true)
+    // A field in the toolbox may already have taken over the native range.
+    selection.selectElement(editable)
+    $.selectRanges([])
+    expect(transformation.target).toBe(editable)
+    pointerDown(locked)
+    expect(transformation.target).toBeFalsy()
+    // A native click in the page margin can place a caret in the nearest paragraph.
+    pointerDown(document.body)
+    $.move(editable.firstChild!, 0)
+    click(document.body)
+    expect(context.selected()).toBeNull()
+    expect(document.getSelection()?.rangeCount).toBe(0)
+    // Keep a native range the reader dragged to copy protected text.
+    pointerDown(locked)
+    $.selectRange(locked.firstChild!, 0, locked.firstChild!, 6)
+    click(locked)
+    expect(document.getSelection()?.toString()).toBe("Locked")
+  })
+
+  it("dismisses table and empty list selections on a press outside their region", async () => {
+    const {context} = setup('<div id="region"><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table><ul></ul></div><p>Locked</p>',
+      [], [at("region", config(["edit"]))])
+    await waitForReady(context, document.querySelector("table")!)
+    const {table, selection} = context.editor!.features
+    const [a, b] = document.querySelectorAll("td")
+    const locked = document.querySelector("p")!
+    table.selectCells(a, b)
+    expect(table.hasCellSelection).toBe(true)
+    pointerDown(locked)
+    expect(table.hasCellSelection).toBe(false)
+    $.move(document.querySelector("ul")!)
+    selection.processSelection()
+    const marker = context.editor!.appendix.querySelector('[part~="virtual-list-item"]')!
+    expect(marker.getAttribute("part")).not.toContain("virtual-list-item-hidden")
+    pointerDown(locked)
+    expect(marker.getAttribute("part")).toContain("virtual-list-item-hidden")
+  })
+
+  it("does not revive a dismissed selection when restoring a protected region", async () => {
+    const {context} = setup('<p>Editable</p><p id="locked">Locked</p>', ["edit", "style"], [at("locked", config([]))])
+    const [editable, locked] = document.querySelectorAll("p")
+    await waitForReady(context, editable)
+    context.editor!.features.selection.selectElement(editable)
+    expect(context.mutate(() => { editable.style.color = "red" }, editable)).toBe(true)
+    pointerDown(locked)
+    click(locked)
+    expect(context.selected()).toBeNull()
+    locked.textContent = "Rejected"
+    await refreshTools()
+    expect(locked.textContent).toBe("Locked")
+    expect(context.selected()).toBeNull()
+    expect(document.getSelection()?.rangeCount).toBe(0)
+  })
+
+  it("releases a captured picture when a read-only control is pressed and leaves the control native", async () => {
+    const {context} = setup('<picture><img></picture><div id="locked"><input type="checkbox"></div>', ["edit", "style"],
+      [at("locked", config([]))])
+    const picture = document.querySelector("picture")!, field = document.querySelector("input")!
+    await waitForReady(context, picture)
+    const {selection, media, transformation} = context.editor!.features
+    selection.captureElement(picture)
+    media.refreshPlaceholder()
+    await refreshTools()
+    expect(media.placeholder.target).toBe(picture)
+    expect(selection.captureSelectedElement).toBe(picture)
+    expect(pointerDown(field).defaultPrevented).toBe(false)
+    field.focus()
+    field.click()
+    await refreshTools()
+    expect(field.checked).toBe(true)
+    expect(document.activeElement).toBe(field)
+    expect(selection.captureSelectedElement).toBeNull()
+    expect(transformation.target).toBeFalsy()
+    expect(media.placeholder.target).toBeNull()
+    expect(context.selected()).toBeNull()
+  })
+
   it("enters an editable graphic from locked text on the first press and keeps its keyboard in the appendix", async () => {
     const {context} = setup('<p>Locked</p><svg id="drawing" viewBox="0 0 640 300"></svg><svg id="locked"></svg>',
       [], [at("drawing", config(["edit"]))])
@@ -184,8 +283,6 @@ describe("distribution reader runtime", () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(drawing.querySelector("text")?.textContent).toBe("Text")
     expect(selection.captureSelectedElement).toBe(drawing)
-    $.move(document.querySelector("p")!.firstChild!, 0)
-    document.dispatchEvent(new Event("selectionchange"))
     press(document.querySelector("#locked")!)
     expect(selection.captureSelectedElement).toBeNull()
     expect(appendix.querySelector("dom-editor-shape-keyboard")).toBeNull()
@@ -301,6 +398,7 @@ describe("distribution reader runtime", () => {
     const border = context.editor!.features.selection.hoverCaret!
     expect(border.getAttribute("part")).toContain("hover-caret-selectable")
     border.dispatchEvent(new PointerEvent("pointerdown", {button: 0, bubbles: true, composed: true, cancelable: true}))
+    click(document.body)
     await refreshTools()
     expect(document.designMode).toBe("on")
     expect($.selectedElement).toBe(editable)

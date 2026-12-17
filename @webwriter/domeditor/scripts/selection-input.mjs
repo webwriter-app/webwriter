@@ -177,6 +177,12 @@ async function checkReaderInput(send, evaluate) {
           if(cite !== "https://example.org" || await result() !== after) throw new Error(mode + " citation input edited the wrong content")
         }
       }
+      if(mode === "reader" || mode === "local") {
+        await press(await evaluate('replay.point("picture")'))
+        await evaluate("replay.checkPicture(true)")
+        await press(await evaluate('replay.point("#locked input")'))
+        await evaluate("replay.checkPicture(false)")
+      }
     }
     finally { await evaluate("replay.destroy(); delete window.replay") }
   }

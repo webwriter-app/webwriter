@@ -213,19 +213,47 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     }
     return false
   }
+  const dismissSelection = (editor: DOMEditor) => {
+    const {selection, table, transformation} = editor.features
+    // A shadow field can own the native range while the frame is still active.
+    if(!transformation.target && !selection.isCaptureSelection && !table.hasCellSelection && !editor.allowsSelection("select")) return
+    selection.clearElementTargets()
+    table.clearCellSelection(false)
+    $.selectRanges([])
+    editor.doc.clearSelection()
+    // A later restore or shared update must not reapply a region's old range.
+    baseMirror?.clearSelection()
+    for(const {mirror} of mirrors.values()) if(mirror.selection) mirror.clearSelection()
+    selection.processSelection(false, {scrollIntoView: false})
+    editor.postSelectionPath()
+  }
   // Install the boundary before the shared feature listeners. Native text editing
   // and all appendix gestures then run through the same engine as authoring.
+  let pressedOutside = false
   const boundary = (event: Event) => {
-    if(!editor || destroyed || isWidgetShadowInteraction(event, editor.schema) || isFormControlInteraction(event)) return
-    const frameOwner = event instanceof MouseEvent && (event.type === "pointerdown" || event.type === "mousedown")
-      ? editor.features.selection.frameOwner(event) : null
+    if(!editor || destroyed) return
+    if(event.type === "pointerdown") pressedOutside = false
+    const press = event.type === "pointerdown" || event.type === "mousedown"
+    const frameOwner = press && event instanceof MouseEvent ? editor.features.selection.frameOwner(event) : null
     if(isAppendixInteraction(event) && !frameOwner) return
-    if(event.type === "pointerdown" || event.type === "mousedown") {
-      const target = frameOwner ?? (event.target instanceof Element ? event.target : null)
-      if(event.type === "pointerdown" && !editor.allows("select", target)) {
-        editor.features.selection.clearElementTargets()
-        editor.features.table.clearCellSelection(false)
-      }
+    if(event.type === "click") {
+      // Margin clicks can place a caret in a nearby editable paragraph.
+      // Use the original press, since pointer capture retargets clicks to BODY.
+      if(pressedOutside && root.getSelection()?.isCollapsed) dismissSelection(editor)
+      pressedOutside = false
+      return
+    }
+    const target = frameOwner ?? (event.target instanceof Element ? event.target : null)
+    if(event.type === "pointerdown" && !editor.allows("select", target)) {
+      pressedOutside = true
+      dismissSelection(editor)
+    }
+    if(press && pressedOutside) {
+      root.designMode = "off"
+      return
+    }
+    if(isWidgetShadowInteraction(event, editor.schema) || isFormControlInteraction(event)) return
+    if(press) {
       root.designMode = target && context.allows("edit", target) ? "on" : "off"
       return
     }
@@ -253,7 +281,7 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       event.stopImmediatePropagation()
     }
   }
-  for(const type of ["pointerdown", "mousedown", "keydown", "beforeinput", "paste", "cut", "compositionstart"]) {
+  for(const type of ["pointerdown", "mousedown", "click", "keydown", "beforeinput", "paste", "cut", "compositionstart"]) {
     view.addEventListener(type, boundary, true)
     cleanup.push(() => view.removeEventListener(type, boundary, true))
   }
