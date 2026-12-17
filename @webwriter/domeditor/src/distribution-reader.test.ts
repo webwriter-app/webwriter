@@ -845,6 +845,26 @@ describe("distribution reader runtime", () => {
     expect(box.style.backgroundImage).toBe("")
   })
 
+  it("filters inherited Any allowed content against the live insertion container", async () => {
+    const items = [
+      {id: "element:p", label: "Paragraph", html: "<p></p>"},
+      {id: "element:br", label: "Line break", html: "<br>"},
+    ]
+    const {context} = setup('<blockquote id="quote"><p>Text</p></blockquote>', [],
+      [at("quote", config(["edit", "insert"], ["element:*"], items))])
+    const paragraph = document.querySelector("p")!
+    await waitForReady(context, paragraph)
+    context.editor!.features.selection.selectElement(paragraph)
+    window.dispatchEvent(new Event("webwriter-distribution-selection"))
+    const picker = context.controls.querySelector("select")!
+    expect(Array.from(picker.options, option => option.value)).toEqual(["element:br"])
+    picker.append(Object.assign(document.createElement("option"), {value: "element:p"}))
+    picker.value = "element:p"
+    button(context, "Insert").click()
+    expect(paragraph.querySelector("p")).toBeNull()
+    document.getSelection()!.removeAllRanges()
+  })
+
   it("inserts only the exact approved template without adding authored wrappers or editor attributes", async () => {
     const {context, item} = setup('<p id="container">Start<!--keep--></p>')
     const paragraph = document.querySelector<HTMLParagraphElement>("#container")!

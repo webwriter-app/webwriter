@@ -1,9 +1,8 @@
 import {insertionMenuItems} from "../insertion"
-import {graphicShapeOptions} from "../graphic"
 import {mathStructureOptions} from "../math"
 import {EditorFeature} from "."
 import {getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, writeDistributionConfig} from "../distribution-dom"
-import {supportsDistribution, validateDistributionConfig, type DistributionConfig} from "../distribution.js"
+import {supportsDistribution, validateDistributionConfig, type DistributionConfig, type DistributionItem} from "../distribution.js"
 import {elementAttributeTargetId} from "../element-attributes"
 import {observeDistributionRegions} from "../distribution-presentation"
 import {DistributionControls, type WidgetPermissionChange} from "../components/distribution-controls"
@@ -133,6 +132,43 @@ export class DistributionFeature extends EditorFeature {
       ...(widgetPermissions.length ? {widgetPermissions} : {})}
   }
 
+  private insertionItems(targets: DistributionTarget[], extra: DistributionItem[]) {
+    const containers = targets.map(target => {
+      const element = resolveDistributionTarget(target)
+      return element === document.documentElement ? getDocumentRoot() : element
+    })
+    const allowed = (nodes: Node[]) => containers.every(element => element && this.editor.schema.isContentValid(
+      element, [...element.childNodes, ...nodes]))
+    const items: DistributionItem[] = []
+    const include = (id: string, label: string, element: Element) => {
+      // Formula presets default to display math. Paragraphs accept inline math.
+      if(element.localName === "math" && !allowed([element])) element.setAttribute("display", "inline")
+      if(allowed([element])) items.push({id, label, html: element.outerHTML})
+    }
+    for(const {tag, name} of insertionMenuItems) {
+      if(tag) include(`element:${tag}`, name, this.editor.features.manipulation.ribbonElement(tag))
+    }
+    for(const option of mathStructureOptions) {
+      const structure = option.command.slice(10)
+      include(`insert-math:${structure}`, option.title, this.editor.features.math.create(structure)!)
+    }
+    const styles = {
+      ul: ["disc", "circle", "square", "none"],
+      ol: ["decimal", "decimal-leading-zero", "lower-alpha", "upper-alpha", "lower-roman", "upper-roman", "none"],
+    }
+    for(const [tag, values] of Object.entries(styles)) for(const style of values) {
+      const element = this.editor.features.manipulation.ribbonElement(tag) as HTMLElement
+      element.style.listStyleType = style
+      include(`list-style:${tag}:${style}`, `${tag === "ol" ? "Enumeration" : "List"}: ${style}`, element)
+    }
+    const template = document.createElement("template")
+    for(const item of extra) {
+      template.innerHTML = item.html
+      if(!item.html || allowed(Array.from(template.content.childNodes))) items.push(item)
+    }
+    return items
+  }
+
   actions = {
     hoverDistributionTargets: ({targets}: {type: "hoverDistributionTargets", targets: DistributionTarget[]}) => {
       const elements = targets.flatMap(target => {
@@ -167,20 +203,9 @@ export class DistributionFeature extends EditorFeature {
       if(error || hiddenByAncestor || (local ?? effective)?.view === false) return false
       return this.editor.features.widget.setPermission(element, name, value)
     },
-    getDistributionInsertionItems: ({}: {type: "getDistributionInsertionItems"}) => [
-      ...insertionMenuItems.filter(item => item.tag).map(item => ({id: `element:${item.tag}`, label: item.name,
-        html: this.editor.features.manipulation.ribbonElement(item.tag!).outerHTML})),
-      ...graphicShapeOptions.map(shape => ({id: `insert-graphic-shape:${shape.type}`, label: shape.label,
-        html: this.editor.features.graphic.createGraphic(shape.type).outerHTML})),
-      ...mathStructureOptions.map(option => ({id: `insert-math:${option.command.slice(10)}`, label: option.title,
-        html: this.editor.features.math.create(option.command.slice(10))!.outerHTML})),
-      ...(["ul", "ol"] as const).flatMap(tag => (tag === "ul" ? ["disc", "circle", "square", "none"]
-        : ["decimal", "decimal-leading-zero", "lower-alpha", "upper-alpha", "lower-roman", "upper-roman", "none"]).map(style => {
-          const element = this.editor.features.manipulation.ribbonElement(tag) as HTMLElement
-          element.style.listStyleType = style
-          return {id: `list-style:${tag}:${style}`, label: `${tag === "ol" ? "Enumeration" : "List"}: ${style}`, html: element.outerHTML}
-        })),
-    ],
+    getDistributionInsertionItems: ({targets = [], extra = []}: {
+      type: "getDistributionInsertionItems", targets?: DistributionTarget[], extra?: DistributionItem[],
+    }) => this.insertionItems(targets, extra),
     setDistributionConfig: ({path, identity, config}: {
       type: "setDistributionConfig", path: number[] | null, identity: string, config: DistributionConfig | null,
     }) => {

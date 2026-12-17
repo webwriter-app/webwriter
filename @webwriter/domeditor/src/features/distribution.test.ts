@@ -780,19 +780,33 @@ describe("DistributionFeature", () => {
     expect(document.head.innerHTML).toBe(beforeHead)
   })
 
-  it("builds valid builtin palette factories for elements, shapes, math, and list styles", () => {
+  it("offers the graphic element without listing its individual shapes", () => {
     const items = feature().actions.getDistributionInsertionItems({type: "getDistributionInsertionItems"})
     const ids = new Set(items.map(item => item.id))
     expect(ids.has("element:p")).toBe(true)
-    expect([...ids].some(id => id.startsWith("insert-graphic-shape:"))).toBe(true)
+    expect([...ids].some(id => id.startsWith("insert-graphic-shape:"))).toBe(false)
     expect([...ids].some(id => id.startsWith("insert-math:"))).toBe(true)
     expect(ids.has("list-style:ul:disc")).toBe(true)
     expect(ids.has("list-style:ol:decimal")).toBe(true)
     expect(new Set(items.map(item => item.id)).size).toBe(items.length)
     const config = validateDistributionConfig({version: 1, scope: "all", permissions: [], add: items.map(item => item.id), items})
     expect(config.items).toEqual(items)
-    expect(items.find(item => item.id.startsWith("insert-graphic-shape:"))?.html).toContain("svg")
+    expect(items.find(item => item.id === "element:svg")?.html).toContain("svg")
     expect(items.find(item => item.id.startsWith("insert-math:"))?.html).not.toBe("")
+  })
+
+  it("limits the catalog to recipes that fit every destination, including inline formula presets", () => {
+    document.body.innerHTML = "<blockquote><p><br></p></blockquote>"
+    const [quote, paragraph] = [document.querySelector("blockquote")!, document.querySelector("p")!]
+    const available = (...elements: Element[]) => feature().actions.getDistributionInsertionItems({
+      type: "getDistributionInsertionItems", targets: elements.map(element => feature().getState(element)!),
+      extra: [{id: "user-snippet:test", label: "Quote", html: "<blockquote></blockquote>"}],
+    })
+    expect(available(quote).map(item => item.id)).toEqual(expect.arrayContaining(["element:p", "user-snippet:test"]))
+    const inline = available(paragraph)
+    expect(inline.map(item => item.id)).toContain("element:math")
+    expect(inline.every(item => item.html.startsWith("<math") && !item.html.includes('display="block"'))).toBe(true)
+    expect(available(quote, paragraph).map(item => item.id)).not.toContain("element:p")
   })
 
   it("round trips inline PIs through export, HTML parsing, and editor import", async () => {

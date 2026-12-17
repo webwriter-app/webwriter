@@ -36,12 +36,22 @@ export function installInsert(context: DistributionReaderContext) {
     if(!anchor || !context.root.body.contains(anchor)) return context.root.body
     return anchor instanceof Element ? anchor : anchor.parentElement ?? context.root.body
   }
+  // A wildcard on an ancestor can be inherited by a more restrictive
+  // container. Check the actual insertion point again when committing.
+  const fits = (target: Element, fragment: DocumentFragment) => Boolean(context.editor?.schema.isContentValid(
+    target, [...target.childNodes, ...fragment.childNodes]))
   const refresh = () => {
     const target = insertionTarget()
     const config = context.policy(target)
     const allowed = context.allows("insert", target)
     const previous = picker.value
-    picker.replaceChildren(...(allowed ? config?.items ?? [] : []).map(item => {
+    const template = context.root.createElement("template")
+    const choices = allowed && config ? config.items.filter(item => {
+      if(!config.add.includes("element:*") || !item.id.startsWith("element:")) return true
+      template.innerHTML = item.html
+      return fits(target, template.content)
+    }) : []
+    picker.replaceChildren(...choices.map(item => {
       const option = context.root.createElement("option"); option.value = item.id; option.textContent = item.label; return option
     }))
     if(Array.from(picker.options).some(option => option.value === previous)) picker.value = previous
@@ -56,6 +66,7 @@ export function installInsert(context: DistributionReaderContext) {
     if(target.localName.includes("-") || target.hasAttribute("is")) { context.message(context.t("Select an insertion container outside the widget.")); return }
     const template = context.root.createElement("template")
     template.innerHTML = item.html
+    if(config.add.includes("element:*") && item.id.startsWith("element:") && !fits(target, template.content)) return
     const nodes = Array.from(copy(template.content, context.root).childNodes)
     context.mutate(() => target.append(...nodes), target)
   })
