@@ -4,7 +4,6 @@ import {editorInteractionStyles} from "./components/editor-interaction.styles"
 import {preserveEditorFocusOnPointerDown} from "./components/ribbon-input"
 import type {RibbonComboboxChangeDetail} from "./components/ribbon-combobox"
 import {isStyleMarkName, markOptions, markShortcutLabel, mergedMarkGroupFor, moreDrawerMarkNames, primaryDrawerMarkNames, type StyleMarkName} from "./marks"
-import type {LinkKind} from "./links"
 import {t} from "./site-language"
 import {$, caretRect, getContainer, isOnApple} from "./utility"
 import type {DistributionReaderContext} from "./distribution-reader"
@@ -46,11 +45,11 @@ class ReaderMarks extends MarkControls {
   canStyle = false
 
   protected get builtInFontsOnly() { return true }
+  protected get plainLinksOnly() { return true }
   protected commandShortcut(action: string) {
     const option = markOptions.find(option => action === "mark:" + option.name)
     return option ? markShortcutLabel(option, isOnApple()) : ""
   }
-  protected linkKindDisabled(kind: LinkKind) { return kind !== "link" || super.linkKindDisabled(kind) }
   protected styleMarkDisabled(name: StyleMarkName) { return !this.canStyle || super.styleMarkDisabled(name) }
 
   render() {
@@ -152,8 +151,8 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
     command()
     refresh()
   }
-  const editLink = (toggle = true) => {
-    if(mark.selectLinkKind("link", toggle && mark.getState().marks.includes("a"))) focusLink()
+  const editLink = () => {
+    if(mark.selectLinkKind("link", mark.getState().marks.includes("a"))) focusLink()
   }
   mark.requestLinkEditing = editLink
   drawer.addEventListener("pointerdown", event => preserveEditorFocusOnPointerDown(drawer, event))
@@ -163,8 +162,7 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
     else if(label === "increaseFontSize" || label === "decreaseFontSize") {
       if(editor.allowsSelection("style")) mark.adjustFontSize(label === "increaseFontSize" ? 1 : -1)
     }
-    else if(label === "mark:a" || label === "select-link:link") editLink(label === "mark:a")
-    else if(label === "remove-link:link") mark.removeLinkKind("link")
+    else if(label === "mark:a") editLink()
     else {
       const name = [...primaryDrawerMarkNames, ...moreDrawerMarkNames].find(name => label === "mark:" + name)
       if(name && mergedMarkGroupFor(name)?.primary === name) mark.toggleMarkGroup(name)

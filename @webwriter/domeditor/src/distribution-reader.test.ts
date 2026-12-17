@@ -587,6 +587,30 @@ describe("distribution reader runtime", () => {
     expect(appendix.querySelector('[role="status"]')?.textContent).not.toContain("not permitted")
   })
 
+  it("offers a single Link toggle for Edit and unlinks only the selected text", async () => {
+    const {context} = setup('<p>See <a href="https://existing.example">this link</a></p>', ["edit"])
+    const anchor = document.querySelector("a")!
+    await waitForReady(context, anchor)
+    $.selectRange(anchor.firstChild!, 5, anchor.firstChild!, 9)
+    await refreshTools()
+    const controls = context.editor!.appendix.querySelector("dom-editor-reader-marks")!.shadowRoot!
+    const link = controls.querySelector<RibbonButton>('[action="mark:a"]')!
+    const toggle = link.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!
+    expect(link.dropdown).toBeNull()
+    expect(link.shadowRoot!.querySelector(".submenu-toggle")).toBeNull()
+    expect(toggle.hasAttribute("aria-haspopup")).toBe(false)
+    expect(toggle.getAttribute("aria-label")).toBe("Link")
+    expect(toggle.getAttribute("aria-pressed")).toBe("true")
+    click(toggle)
+    await refreshTools()
+    expect(toggle.getAttribute("aria-pressed")).toBe("false")
+    expect(toggle.getAttribute("aria-label")).toBe("Link")
+    expect(document.getSelection()?.toString()).toBe("link")
+    expect(document.querySelector("p")!.textContent).toBe("See this link")
+    expect(document.querySelector("a")?.textContent).toBe("this ")
+    expect(context.editor!.features.mark.getLinkState()).toBeNull()
+  })
+
   it("restores the editable link selection after typing into the keyboard", async () => {
     const {context} = setup('<p>See <a href="https://before.example">this</a></p>', ["edit"])
     const anchor = document.querySelector("a")!

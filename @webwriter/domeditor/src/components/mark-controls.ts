@@ -88,6 +88,7 @@ export abstract class MarkControls extends LitElement {
   protected abstract commandShortcut(action: string): string
   protected get formulaButtons(): RibbonMenuButton[] { return [] }
   protected get builtInFontsOnly() { return false }
+  protected get plainLinksOnly() { return !!this.widgetMarks }
 
   protected markButton(option: MarkOption) {
     const shortcut = this.commandShortcut(`mark:${option.name}`)
@@ -263,6 +264,7 @@ export abstract class MarkControls extends LitElement {
   }
 
   private renderLinkButton() {
+    const dropdown = this.plainLinksOnly ? null : this.renderLinkDropdown()
     return html`
       <ribbon-button
         class="mark-span"
@@ -272,11 +274,11 @@ export abstract class MarkControls extends LitElement {
         icon="MarkLink"
         action="mark:a"
         shortcut=${this.commandShortcut("mark:a")}
-        ?dropdown-on-click=${!this.widgetMarks && this.allowedMarks?.includes("a") === false && this.activeLinkKind !== "popup"}
-        .dropdown=${this.widgetMarks ? null : this.renderLinkDropdown()}
-        .dropdownIncludesAction=${!this.widgetMarks}
+        ?dropdown-on-click=${!!dropdown && this.allowedMarks?.includes("a") === false && this.activeLinkKind !== "popup"}
+        .dropdown=${dropdown}
+        .dropdownIncludesAction=${!!dropdown}
         ?active=${this.activeLinkKind === "link"}
-        ?disabled=${this.widgetMarks ? this.markDisabled("a") : !this.canMark || this.math?.active}
+        ?disabled=${dropdown ? !this.canMark || this.math?.active : this.markDisabled("a")}
       ></ribbon-button>
     `
   }
