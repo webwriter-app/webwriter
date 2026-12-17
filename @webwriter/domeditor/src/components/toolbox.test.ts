@@ -871,7 +871,7 @@ describe("toolbox", () => {
     expect(toolbox.shadowRoot!.querySelector("distribution-controls")).toBeNull()
   })
 
-  it("toggles widget permissions from the single Edit button in the widget drawer", async () => {
+  it("opens individual widget permissions from Edit in the widget drawer", async () => {
     const toolbox = await mountToolbox()
     const local: DistributionConfig = {version: 1, scope: "individual", permissions: ["edit", "style"], add: [], items: []}
     toolbox.elementSelected = true
@@ -893,7 +893,7 @@ describe("toolbox", () => {
     await controls.updateComplete
     const edit = controls.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!
     expect(edit.getAttribute("aria-pressed")).toBe("true")
-    expect(edit.hasAttribute("popovertarget")).toBe(false)
+    expect(edit.getAttribute("popovertarget")).toBe("edit")
     expect(controls.shadowRoot!.querySelector("input[type=checkbox]")).toBeNull()
     const change = vi.fn()
     toolbox.addEventListener("widget-permission-change", change)
@@ -902,7 +902,7 @@ describe("toolbox", () => {
     toolbox.distribution = {...toolbox.distribution, local: {...local, permissions: []}}
     await toolbox.updateComplete
     await controls.updateComplete
-    edit.click()
+    controls.shadowRoot!.querySelectorAll<HTMLButtonElement>("#edit button")[1].click()
     expect(change.mock.calls[0][0].detail).toEqual({target: "widget", name: "allowRetry", value: true})
 
     toolbox.distribution = {...toolbox.distribution, local: {...local, view: false}}

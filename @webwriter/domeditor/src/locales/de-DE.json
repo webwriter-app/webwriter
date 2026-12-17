@@ -178,7 +178,7 @@
   "Participants can always view the document. You can hide individual elements in their permission boxes.": "Teilnehmende können das Dokument immer ansehen. Einzelne Elemente kannst du über deren Berechtigungen ausblenden.",
   "At least one selected element cannot contain other elements.": "Mindestens eines der ausgewählten Elemente kann keine weiteren Elemente enthalten.",
   "Participants can’t see this element because its container is hidden. Show the container first to change this permission.": "Teilnehmende sehen dieses Element nicht, weil das übergeordnete Element ausgeblendet ist. Blende es zuerst ein, um diese Berechtigung zu ändern.",
-  "Let participants edit this widget and change its appearance. This button also toggles the widget’s own permissions.": "Teilnehmende können dieses Widget bearbeiten und seine Gestaltung ändern. Diese Schaltfläche schaltet auch die Berechtigungen des Widgets ein oder aus.",
+  "Choose editing and custom widget permissions.": "Wähle die Bearbeitungsrechte und die eigenen Berechtigungen des Widgets.",
   "Allowed additions": "Erlaubte Ergänzungen",
   "Turn on Add to choose which elements participants can insert.": "Aktiviere „Hinzufügen“, um festzulegen, welche Elemente die Teilnehmenden einfügen dürfen.",
   "All standard elements": "Alle Standardelemente",

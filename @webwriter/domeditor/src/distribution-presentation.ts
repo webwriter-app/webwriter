@@ -248,7 +248,7 @@ export function observeDistributionRegions(root: Document, editor?: PermissionEd
   const clearHover = () => {
     view.clearTimeout(dismiss)
     dismiss = undefined
-    if(!hovered || editor?.buttons.groupingOpen) return
+    if(!hovered || editor?.buttons.popupOpen) return
     hovered = null
     refreshSelection()
   }
@@ -279,7 +279,7 @@ export function observeDistributionRegions(root: Document, editor?: PermissionEd
     const path = event.composedPath()
     const hit = path[0]
     if(!(hit instanceof Element)) return
-    if(path.includes(panel) || editor?.buttons.groupingOpen) return keepHover()
+    if(path.includes(panel) || editor?.buttons.popupOpen) return keepHover()
     if(panelFocused()) return
     let target = owners.get(hit)
     // The wider selection hit area must keep receiving clicks when approaching
@@ -313,7 +313,7 @@ export function observeDistributionRegions(root: Document, editor?: PermissionEd
       if(event.key !== "Escape" || !active) return
       event.preventDefault()
       event.stopPropagation()
-      if(editor.buttons.groupingOpen) return editor.buttons.closePopup()
+      if(editor.buttons.popupOpen) return editor.buttons.closePopup()
       if(panelFocused()) toggle.focus({preventScroll: true})
       if(active === selected) expanded = false
       hovered = null

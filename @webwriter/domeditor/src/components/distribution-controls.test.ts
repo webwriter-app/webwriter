@@ -430,7 +430,7 @@ describe("distribution controls", () => {
     expect(trigger.getAttribute("aria-pressed")).toBe("false")
   })
 
-  it("toggles editable widget permissions with Edit and leaves locked permissions alone", async () => {
+  it.each([true, false])("chooses widget permissions independently of Edit (vertical %s)", async vertical => {
     const control = await mount(makeState({widgetPermissions: [
       {name: "retry", label: "Retry", value: false},
       {name: "locked", label: "Locked", value: true, disabled: true},
@@ -439,8 +439,21 @@ describe("distribution controls", () => {
     const received = changes(control)
     const widgetChanges: unknown[] = []
     control.addEventListener("widget-permission-change", event => widgetChanges.push((event as CustomEvent).detail))
-    control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!.click()
+    control.vertical = vertical
+    await control.updateComplete
+    const trigger = control.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="edit"]')!
+    expect(trigger.querySelector(".asterisk")).not.toBeNull()
+    expect(trigger.getAttribute("popovertarget")).toBe("edit")
+    trigger.click()
+    expect(received).toEqual([])
+    expect(widgetChanges).toEqual([])
+    const [edit, retry, locked, readOnly] = control.shadowRoot!.querySelectorAll<HTMLButtonElement>("#edit button")
+    expect(locked.disabled && readOnly.disabled).toBe(true)
+    edit.click()
     expect(received[0].config?.permissions).toEqual(["edit", "style"])
+    expect(widgetChanges).toEqual([])
+    retry.click()
+    expect(received).toHaveLength(1)
     expect(widgetChanges).toEqual([{target: "selection-1", name: "retry", value: true}])
   })
 

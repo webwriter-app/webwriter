@@ -264,7 +264,12 @@ export class DistributionControls extends LitElement {
     :host([vertical]) .grouping > .grouping-glyph:has(.size[data-large]) svg {height: 8px;}
     :host([vertical]) .grouping > .grouping-glyph .size {font-size: 8px;}
     :host([vertical]) .grouping > .grouping-glyph .size[data-large] {letter-spacing: -.5px;}
-    :host([vertical]) #grouping {color: #202833; pointer-events: auto;}
+    :host([vertical]) .popup {color: #202833; pointer-events: auto;}
+    #edit button {width: 100%; justify-content: flex-start; text-align: start; border: 0; overflow-wrap: anywhere;}
+    #edit button:hover:enabled {background: #edf3f9;}
+    #edit button::before {content: ""; flex: none; width: 1em; height: 1em; border: 1px solid #8796a7; border-radius: 2px; text-align: center; line-height: 1;}
+    #edit button[aria-checked=true]::before {content: "✓"; color: white; background: #375d84;}
+    #edit button[aria-checked=mixed]::before {content: "−";}
     .apply svg {display: block; width: 1rem; height: 1rem;}
     .popup p {margin: .2rem;}
     .popup {
@@ -425,7 +430,11 @@ export class DistributionControls extends LitElement {
   }
 
   private openPopup: HTMLElement | null = null
-  private groupingFocus?: {selection: SelectionBookmark | null, triggerFocused: boolean}
+  private popupFocus?: {selection: SelectionBookmark | null, triggerFocused: boolean}
+
+  get popupOpen() {
+    return Boolean(this.openPopup)
+  }
 
   get groupingOpen() {
     return this.openPopup?.id === "grouping"
@@ -435,9 +444,9 @@ export class DistributionControls extends LitElement {
     this.customGroupingOpen = false
     const popup = this.openPopup
     if(!popup) return
-    const focus = popup.isConnected && popup.contains(this.shadowRoot!.activeElement) ? this.groupingFocus : undefined
+    const focus = popup.isConnected && popup.contains(this.shadowRoot!.activeElement) ? this.popupFocus : undefined
     this.openPopup = null
-    this.groupingFocus = undefined
+    this.popupFocus = undefined
     if(hide && popup.isConnected) popup.hidePopover?.()
     popup.removeAttribute("data-open")
     if(focus) {
@@ -490,7 +499,7 @@ export class DistributionControls extends LitElement {
     this.openPopup = popup
     // Focusing the number input in designMode replaces the document selection.
     if(this.vertical) {
-      this.groupingFocus = {
+      this.popupFocus = {
         selection: captureEditorSelection(this.ownerDocument),
         triggerFocused: this.shadowRoot!.activeElement === popup.previousElementSibling,
       }
@@ -586,15 +595,36 @@ export class DistributionControls extends LitElement {
     }
     if(this.permissionFieldsDisabled || permission === "add" && !this.canAdd) return
     this.updateConfig(config => updatePermission(config, permission, enabled))
-    if(permission !== "edit" || this.general) return
-    for(const state of this.targets) {
-      for(const option of state.widgetPermissions ?? []) {
-        if(option.disabled || option.readOnly || option.value === enabled) continue
-        this.dispatchEvent(new CustomEvent<WidgetPermissionChange>("widget-permission-change", {
-          detail: {target: state.identity, name: option.name, value: enabled}, bubbles: true, composed: true,
-        }))
-      }
+  }
+
+  private renderWidgetPermissions() {
+    const options = this.targets.flatMap(state => state.widgetPermissions ?? [])
+    const names = new Set(options.map(option => option.name))
+    const row = (label: string, values: boolean[], change: (enabled: boolean) => void, description?: string, disabled = false) => {
+      const checked = values.every(Boolean) ? "true" : values.some(Boolean) ? "mixed" : "false"
+      return html`<button type="button" role="checkbox" aria-checked=${checked}
+        ?disabled=${disabled || this.permissionFieldsDisabled} title=${description ?? nothing}
+        @click=${() => change(checked !== "true")}>${label}</button>`
     }
+    return html`<div id="edit" class="popup" popover="auto" focusgroup="none" role="group"
+      aria-label=${t("Edit")} @beforetoggle=${this.onBeforeToggle}>
+      ${row(t("Edit"), this.targets.map(state => permissionKeys.edit.some(key => this.configFor(state).permissions.includes(key))),
+        enabled => this.setPermission("edit", enabled), t(permissionDescriptions.edit))}
+      ${Array.from(names, name => {
+        const matching = options.filter(option => option.name === name)
+        const editable = matching.filter(option => !option.disabled && !option.readOnly)
+        const first = matching[0]
+        return row(first.label, (editable.length ? editable : matching).map(option => option.value), value => {
+          for(const state of this.targets) {
+            const option = state.widgetPermissions?.find(option => option.name === name)
+            if(!option || option.disabled || option.readOnly || option.value === value) continue
+            this.dispatchEvent(new CustomEvent<WidgetPermissionChange>("widget-permission-change", {
+              detail: {target: state.identity, name, value}, bubbles: true, composed: true,
+            }))
+          }
+        }, first.disabledReason || first.description, !editable.length)
+      })}
+    </div>`
   }
 
   private addItem(item: DistributionItem) {
@@ -822,12 +852,15 @@ export class DistributionControls extends LitElement {
     else summary.removeAttribute("title")
   }
 
-  private hexagon(icon?: string) {
+  private hexagon(icon?: string, custom = false) {
     // Keep the frame, 24 × 24 ribbon glyph and strike on the same origin at fractional button widths.
+    const strike = custom ? "M-8 -8 1 1" : "M-8 -8 8 8"
     return html`<svg class="permission-icon" aria-hidden="true" viewBox="-13 -14 26 28">
       <path class="hexagon" d="M0 -13 11.5 -6.5V6.5L0 13 -11.5 6.5V-6.5Z"></path>
-      ${icon ? svg`<g transform="scale(.7) translate(-12 -12)">${ribbonIcon(icon)}</g>
-        <g class="strike"><path d="M-8 -8 8 8"></path><path d="M-8 -8 8 8"></path></g>` : nothing}
+      ${icon ? svg`<g transform=${custom ? "translate(-1.5 -1.5) scale(.6) translate(-12 -12)" : "scale(.7) translate(-12 -12)"}>${ribbonIcon(icon)}</g>
+        <g class="strike"><path d=${strike}></path><path d=${strike}></path></g>
+        ${custom ? svg`<path class="asterisk" d="M5 2v6 M2.4 3.5l5.2 3 M2.4 6.5l5.2-3"
+          fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path>` : nothing}` : nothing}
     </svg>`
   }
 
@@ -843,7 +876,7 @@ export class DistributionControls extends LitElement {
       ? t("Participants can always view the document. You can hide individual elements in their permission boxes.")
       : noContent ? t("At least one selected element cannot contain other elements.")
       : hidden ? t("Participants can’t see this element because its container is hidden. Show the container first to change this permission.")
-      : widget ? t("Let participants edit this widget and change its appearance. This button also toggles the widget’s own permissions.")
+      : widget ? t("Choose editing and custom widget permissions.")
       : t(permissionDescriptions[permission])
     const pressed = this.permissionState(permission)
     const isDefault = pressed === "true" && (view || this.targets.every(state => !state.local
@@ -855,17 +888,19 @@ export class DistributionControls extends LitElement {
         ?disabled=${!this.vertical && disabled}
         aria-disabled=${this.vertical && disabled ? "true" : nothing}
         tabindex=${this.vertical && !this.nativeToolbarNavigation ? (view && this.groupingDisabled ? 0 : -1) : nothing}
-        popovertarget=${add ? "add" : nothing} popovertargetaction=${add ? "show" : nothing}
+        popovertarget=${widget ? "edit" : add ? "add" : nothing} popovertargetaction=${add ? "show" : nothing}
         @click=${(event: MouseEvent) => {
-          if(disabled) return
+          if(disabled) return event.preventDefault()
+          if(widget) return this.toggleFallback(event)
           this.setPermission(permission, pressed !== "true")
           if(add) this.toggleFallback(event)
         }}
         @dragover=${add ? this.onInsertDragOver : nothing}
         @dragleave=${add ? this.onInsertDragLeave : nothing}
         @drop=${add ? this.onInsertDrop : nothing}>
-        ${this.hexagon(permissionIcons[permission])}
-      </button>`
+        ${this.hexagon(permissionIcons[permission], widget)}
+      </button>
+      ${widget ? this.renderWidgetPermissions() : nothing}`
   }
 
   private get nativeToolbarNavigation() {
@@ -876,8 +911,9 @@ export class DistributionControls extends LitElement {
   private onToolbarKeydown(event: KeyboardEvent) {
     if(this.nativeToolbarNavigation) return
     // In designMode, Tab does not advance through the shadow popup's fields.
-    if(this.groupingOpen && event.key === "Tab" && this.ownerDocument.designMode === "on") {
-      const fields = Array.from(this.renderRoot.querySelectorAll<HTMLElement>(".grouping, #grouping button, #grouping input"))
+    const edit = this.openPopup?.id === "edit"
+    if((this.groupingOpen || edit) && event.key === "Tab" && this.ownerDocument.designMode === "on") {
+      const fields = Array.from(this.renderRoot.querySelectorAll<HTMLElement>(edit ? "[popovertarget=edit], #edit button:enabled" : ".grouping, #grouping button, #grouping input"))
       const next = fields[fields.indexOf(event.target as HTMLElement) + (event.shiftKey ? -1 : 1)]
       if(!next) return this.closePopup()
       event.preventDefault()
@@ -885,18 +921,19 @@ export class DistributionControls extends LitElement {
       return
     }
     const buttons = Array.from(this.renderRoot.querySelectorAll<HTMLButtonElement>(
-      this.groupingOpen ? ".grouping, .grouping-options > button" : ".permissions > button:not(:disabled)"))
+      edit ? "[popovertarget=edit], #edit button:enabled"
+      : this.groupingOpen ? ".grouping, .grouping-options > button" : ".permissions > button:not(:disabled)"))
     const index = buttons.indexOf(event.target as HTMLButtonElement)
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
       : event.key === "ArrowDown" ? (index + 1) % buttons.length
       : event.key === "ArrowUp" ? (index + buttons.length - 1) % buttons.length : -1
     if(index < 0 || next < 0) return
     event.preventDefault()
-    if(!this.groupingOpen) {
+    if(!this.popupOpen) {
       buttons[index].tabIndex = -1
       buttons[next].tabIndex = 0
     }
-    buttons[next].focus({preventScroll: !this.groupingOpen})
+    buttons[next].focus({preventScroll: !this.popupOpen})
   }
 
   render() {
