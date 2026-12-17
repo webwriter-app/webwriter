@@ -8,12 +8,15 @@ import {graphicShapeDragType, readGraphicShapeDrag} from "../graphic"
 import "./insertion-menu"
 import {elementDragType, nodeDragType, ribbonInsertionDragType, type InsertionMenu, type InsertionMenuItem} from "./insertion-menu"
 import {
+  distributionMarks,
   emptyDistributionConfig,
   validateDistributionConfig,
   type DistributionConfig,
   type DistributionItem,
   type DistributionPermission,
 } from "../distribution.js"
+import {markOptions, primaryDrawerMarkNames, moreDrawerMarkNames} from "../marks"
+import {linkKinds, linkKindOptions} from "../links"
 import type {WidgetPermissionState} from "../widget-options"
 import {language, t, SiteLanguageController} from "../site-language"
 
@@ -23,6 +26,7 @@ export interface DistributionSelectionState {
   effective: DistributionConfig | null
   hiddenByAncestor?: boolean
   canHaveContent?: boolean
+  canHaveMarks?: boolean
   error?: string
   widgetPermissions?: WidgetPermissionState[]
 }
@@ -62,6 +66,17 @@ const permissionDescriptions = {
   delete: "Let participants remove entire elements and their contents. Changing text within an element requires Edit.",
   add: "Choose what participants can insert. Allowing additions also allows duplication.",
 }
+
+// Mark restrictions never grant structural insertion or duplication.
+const markChoices = [
+  ...[...primaryDrawerMarkNames, ...moreDrawerMarkNames].map(name => markOptions.find(option => option.name === name)!),
+  {name: "font-family", label: "Font family", icon: "Text"},
+  {name: "font-size", label: "Font size", icon: "IncreaseFontSize"},
+  {name: "color", label: "Text color", icon: "Color"},
+  {name: "background-color", label: "Text background color", icon: "Highlight"},
+  ...linkKinds.map(name => ({name, ...linkKindOptions[name]})),
+  {name: "math", label: "Inline formula", icon: "Formula"},
+]
 
 const defaultConfig = emptyDistributionConfig()
 const groupingPresets = [1, 2, 3, 4, 5, 0]
@@ -664,6 +679,16 @@ export class DistributionControls extends LitElement {
     group("group:text", "Text", "Paragraph", /^element:(p|h[1-6]|hr|blockquote)$/)
     group("group:lists", "Lists", "List", /^element:(ul|ol)$/)
     group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)
+    if(!this.general && this.targets.every(state => state.canHaveMarks)) {
+      const sets = configs.map(config => config.marks ?? distributionMarks)
+      checked.set("mark:*", status(sets.flatMap(marks => distributionMarks.map(name => marks.includes(name)))))
+      entries.push({id: "mark:*", name: "Marks", icon: "Text", section: "Text", kind: "group"})
+      for(const {name, label, icon} of markChoices) {
+        const id = "mark:" + name
+        checked.set(id, status(sets.map(marks => marks.includes(name))))
+        entries.push({id, name: label, icon, section: "Text", kind: "mark"})
+      }
+    }
     // Keep saved choices removable if their package or snippet is gone.
     const choices = new Map(available.map(item => [item.id, item]))
     for(const config of configs) for(const item of config.items) {
@@ -703,6 +728,15 @@ export class DistributionControls extends LitElement {
     if(!id || !this.canAdd || this.permissionFieldsDisabled) return
     const {checked, groups} = this.insertionChoices
     if(!checked.has(id)) return
+    if(id.startsWith("mark:")) {
+      const name = id.slice(5)
+      const enable = checked.get(id) !== "true"
+      return this.updateConfig(config => {
+        const marks = config.marks ?? distributionMarks
+        return {...config, marks: distributionMarks.filter(key =>
+          name === "*" || key === name ? enable : marks.includes(key))}
+      })
+    }
     const item = this.items.find(entry => entry.id === id)
     const remove = checked.get(id) === "true" || !groups.has(id) && !item
     if(!remove && item && !item.html) return this.requestInsertion({action: id})

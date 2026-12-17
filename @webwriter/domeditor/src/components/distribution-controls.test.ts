@@ -828,6 +828,26 @@ describe("distribution controls", () => {
     expect(received[1].config?.items).toEqual([enumeration])
   })
 
+  it.each([true, false])("changes all or individual marks independently of additions (vertical %s)", async vertical => {
+    const control = await mount(makeState({canHaveMarks: true, effective: inheritedConfig}))
+    control.vertical = vertical
+    const received = changes(control)
+    await chooseFromPicker(control, "Marks")
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.checked?.get("mark:math")).toBe("true")
+    expect(menu.checked?.get("mark:cross-reference")).toBe("true")
+    expect(received[0].config).toEqual({...inheritedConfig, marks: []})
+    control.state = makeState({canHaveMarks: true, local: received[0].config})
+    await chooseFromPicker(control, "Bold")
+    expect(received[1].config).toEqual({...inheritedConfig, marks: ["b"]})
+    control.state = makeState({canHaveMarks: true, local: received[1].config})
+    await chooseFromPicker(control, "Citation")
+    expect(menu.checked?.get("mark:*")).toBe("mixed")
+    expect(received[2].config?.marks).toEqual(["b", "citation"])
+    await chooseFromPicker(control, "Marks")
+    expect(received[3].config).toEqual(inheritedConfig)
+  })
+
   it("shows one Heading for all permitted levels and omits individual shapes", async () => {
     const items = [
       {id: "element:h2", label: "Heading 2", html: "<h2></h2>"},

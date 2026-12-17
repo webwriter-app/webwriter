@@ -42,6 +42,14 @@ afterEach(() => {
 })
 
 describe("DistributionFeature", () => {
+  it("offers mark controls on text containers", () => {
+    for(const tag of ["p", "h1", "h6", "ul", "ol", "dl", "details", "table", "video", "div"]) {
+      const element = document.createElement(tag)
+      document.body.append(element)
+      expect(!!feature().getState(element)?.canHaveMarks, tag).toBe(!["video", "div"].includes(tag))
+    }
+  })
+
   it("previews only the live permission targets and clears the outlines without changing the selection", () => {
     document.body.innerHTML = "<blockquote><p>First</p><p>Second</p></blockquote>"
     const quote = document.querySelector("blockquote")!

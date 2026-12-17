@@ -1279,6 +1279,7 @@ function isDistributionSelection(value: unknown): boolean {
     || !(value.path === null || Array.isArray(value.path) && value.path.every(isNonnegativeInteger))
     || !(value.hiddenByAncestor === undefined || typeof value.hiddenByAncestor === "boolean")
     || !(value.canHaveContent === undefined || typeof value.canHaveContent === "boolean")
+    || !(value.canHaveMarks === undefined || typeof value.canHaveMarks === "boolean")
     || !(value.error === undefined || typeof value.error === "string")
     || !(value.widgetPermissions === undefined || Array.isArray(value.widgetPermissions) && value.widgetPermissions.every(permission =>
       isRecord(permission) && typeof permission.name === "string" && typeof permission.label === "string"

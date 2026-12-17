@@ -16,6 +16,7 @@ export type DistributionSelection = ReturnType<typeof getDistributionSelection> 
   path: number[] | null
   identity: string
   canHaveContent?: boolean
+  canHaveMarks?: boolean
   widgetPermissions?: WidgetPermissionState[]
 }
 
@@ -144,6 +145,7 @@ export class DistributionFeature extends EditorFeature {
       path: element === document.documentElement ? null : pathFromNode(document.body, element),
       identity: elementAttributeTargetId(element),
       ...(selected && !this.editor.schema.canHaveContent(selected) ? {canHaveContent: false} : {}),
+      ...(element.matches("p,h1,h2,h3,h4,h5,h6,ul,ol,dl,details,table") ? {canHaveMarks: true} : {}),
       ...(widgetPermissions.length ? {widgetPermissions} : {})}
   }
 
