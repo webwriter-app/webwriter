@@ -966,6 +966,10 @@ await check("reader Edit matches the author toolbox for every built-in element",
   const {checkReaderBuiltins} = await import("./reader-editing")
   await checkReaderBuiltins()
 })
+await check("reader Edit places the Marks button at the caret after a line break", async () => {
+  const {checkReaderMarksPosition} = await import("./reader-editing")
+  await checkReaderMarksPosition()
+})
 await check("reader Edit preserves styles and private regions when reopened offline", async () => {
   const {checkReaderReopen} = await import("./reader-editing")
   await checkReaderReopen()

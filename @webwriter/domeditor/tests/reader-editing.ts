@@ -132,6 +132,30 @@ export async function checkReaderBuiltins() {
   }
 }
 
+export async function checkReaderMarksPosition() {
+  const id = document.documentElement.id
+  document.documentElement.id = crypto.randomUUID()
+  document.body.innerHTML = '<p style="margin:24px 48px">First line<br><br></p>'
+    + '<p style="margin:24px 48px;text-align:right"></p>'
+  const reader = await startReader()
+  try {
+    const marks = reader.editor!.appendix.querySelector<HTMLElement>("dom-editor-reader-marks")!
+    const [soft, empty] = document.querySelectorAll("p")
+    for(const paragraph of [soft, empty]) {
+      $.move(paragraph, paragraph === soft ? 2 : 0)
+      reader.editor!.postSelectionPath()
+      await frame()
+      const line = (paragraph.lastElementChild ?? paragraph).getBoundingClientRect()
+      const rect = marks.getBoundingClientRect()
+      const x = paragraph === soft ? line.left : line.right
+      assert(!marks.hidden && Math.abs(rect.left + rect.width / 2 - x) < 2,
+        `Marks button missed the caret at ${x} in ${paragraph.outerHTML}`)
+      assert(rect.top >= line.bottom && rect.top < line.bottom + 24, "Marks button did not follow the empty line")
+    }
+  }
+  finally { reader.destroy(); document.documentElement.id = id }
+}
+
 /** Chromium's trusted press establishes the actual editing host. A synthetic
  * keydown alone would miss lost focus, default actions and field commits. */
 export async function readerInputReplay(mode: "author" | "reader" | "local" | "locked") {

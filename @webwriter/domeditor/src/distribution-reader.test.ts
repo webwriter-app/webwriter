@@ -485,6 +485,24 @@ describe("distribution reader runtime", () => {
   })
 
 
+  it("keeps the Marks trigger at the new line when a collapsed range has no box", async () => {
+    const {context} = setup("<p>First line<br><br></p>", ["edit"])
+    const p = document.querySelector("p")!
+    await waitForReady(context, p)
+    const host = context.editor!.appendix.querySelector<HTMLElement>("dom-editor-reader-marks")!
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 34, 34))
+    vi.spyOn(p, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 82, 720, 48))
+    const line = vi.spyOn(p.lastElementChild!, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 106, 0, 24))
+    $.move(p, 2)
+    await refreshTools()
+    expect(host.hidden).toBe(false)
+    expect(host.style.left).toBe("23px")
+    expect(parseFloat(host.style.top)).toBeGreaterThan(130)
+    line.mockReturnValue(new DOMRect(40, window.innerHeight - 24, 0, 24))
+    document.dispatchEvent(new Event("scroll"))
+    expect(parseFloat(host.style.top) + 34).toBeLessThan(window.innerHeight - 24)
+  })
+
   it("uses the ribbon Marks drawer for editable text and preserves the selection across commands", async () => {
     const {context} = setup('<p>Before <a href="https://existing.example">link</a> after</p><p id="locked">Locked</p>',
       ["edit", "style"], [at("locked", config([]))])

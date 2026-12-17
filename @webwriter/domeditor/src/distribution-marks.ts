@@ -6,7 +6,7 @@ import type {RibbonComboboxChangeDetail} from "./components/ribbon-combobox"
 import {isStyleMarkName, markOptions, markShortcutLabel, mergedMarkGroupFor, moreDrawerMarkNames, primaryDrawerMarkNames, type StyleMarkName} from "./marks"
 import type {LinkKind} from "./links"
 import {t} from "./site-language"
-import {$, getContainer, isOnApple} from "./utility"
+import {$, caretRect, getContainer, isOnApple} from "./utility"
 import type {DistributionReaderContext} from "./distribution-reader"
 
 /** Only the floating container and its collapsed trigger are specific to reading. */
@@ -94,9 +94,10 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
     const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
     const width = viewport?.width ?? window.innerWidth, bottom = top + (viewport?.height ?? window.innerHeight)
     const gap = 6
-    const range = saved.getBoundingClientRect()
     const container = getContainer(saved.startContainer)
     if(!container?.isConnected) return hide()
+    // At an empty paragraph or between two BRs the native range can have no box.
+    const range = saved.collapsed ? caretRect(saved.startContainer, saved.startOffset) : saved.getBoundingClientRect()
     const rect = range.height ? range : container.getBoundingClientRect()
     const pane = editor.appendix.querySelector<HTMLElement>(".◆reader-keyboard:not([hidden])")
     const limit = Math.min(bottom, pane?.getBoundingClientRect().top ?? bottom)
@@ -106,7 +107,10 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
     const box = drawer.getBoundingClientRect()
     const center = touch ? left + width / 2 : rect.left + rect.width / 2
     const above = rect.top - gap - box.height
-    const y = touch ? limit - box.height - gap : above >= top + gap ? above : rect.bottom + gap
+    const below = rect.bottom + gap
+    // Keep the trigger clear of the line just typed whenever it fits below.
+    const preferBelow = !drawer.expanded && below + box.height <= limit - gap
+    const y = touch ? limit - box.height - gap : preferBelow || above < top + gap ? below : above
     drawer.style.left = Math.max(left + gap, Math.min(center - box.width / 2, left + width - box.width - gap)) + "px"
     drawer.style.top = Math.max(top + gap, Math.min(y, limit - box.height - gap)) + "px"
   }
