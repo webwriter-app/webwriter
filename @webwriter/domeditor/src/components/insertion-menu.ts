@@ -130,7 +130,7 @@ export class InsertionMenu extends LitElement {
       height: 100%;
       object-fit: contain;
     }
-    .item-icon[data-package-icon] { filter: grayscale(1); }
+    :host(:not([inline])) .item-icon[data-package-icon] { filter: grayscale(1); }
 
     .item-text { min-width: 0; }
     .item-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -174,10 +174,14 @@ export class InsertionMenu extends LitElement {
       }]
     }
     const groups = items.filter(item => item.kind === "group")
+    const packages = items.filter(item => item.section === "Packages")
+    const snippets = this.checked ? packages.filter(item => item.kind === "snippet") : []
+    const widgets = this.checked ? packages.filter(item => item.kind !== "snippet") : packages
     return [
       ...(groups.length ? [{label: t("Groups"), entries: groups.map(item => ({item}))}] : []),
       {label: t("Elements"), entries: items.filter(item => item.section !== "Packages" && item.kind !== "group").map(item => ({item}))},
-      {label: t("Packages"), entries: groupInsertablesByCategory(items.filter(item => item.section === "Packages"), item => item.category)},
+      {label: t(this.checked ? "Widgets" : "Packages"), entries: groupInsertablesByCategory(widgets, item => item.category)},
+      ...(snippets.length ? [{label: t("Snippets"), entries: snippets.map(item => ({item}))}] : []),
     ]
   }
 
@@ -324,7 +328,7 @@ export class InsertionMenu extends LitElement {
 
   private renderItemIcon(item: InsertionMenuItem) {
     return html`<span class="item-icon" ?data-package-icon=${item.section === "Packages" || Boolean(item.iconUrl)} aria-hidden="true">
-      ${item.iconUrl ? html`<img src=${item.iconUrl} alt="" />` : ribbonIcon(item.section === "Packages" ? "Packages" : item.icon ?? item.name)}
+      ${item.iconUrl ? html`<img src=${item.iconUrl} alt="" />` : ribbonIcon(item.icon ?? (item.section === "Packages" ? "Packages" : item.name))}
     </span>`
   }
 

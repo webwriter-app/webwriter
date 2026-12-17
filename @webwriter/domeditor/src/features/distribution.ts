@@ -1,10 +1,10 @@
 import {insertionMenuItems} from "../insertion"
 import {EditorFeature} from "."
 import {getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, writeDistributionConfig} from "../distribution-dom"
-import {supportsDistribution, validateDistributionConfig, type DistributionConfig, type DistributionItem} from "../distribution.js"
+import {supportsDistribution, validateDistributionConfig, type DistributionConfig} from "../distribution.js"
 import {elementAttributeTargetId} from "../element-attributes"
 import {observeDistributionRegions} from "../distribution-presentation"
-import {DistributionControls, type WidgetPermissionChange} from "../components/distribution-controls"
+import {DistributionControls, type DistributionChoice, type WidgetPermissionChange} from "../components/distribution-controls"
 import {nodeAtPath, pathFromNode} from "../dom-readers"
 import {getDocumentRoot} from "../document-template"
 import {$, setPart} from "../utility"
@@ -147,14 +147,14 @@ export class DistributionFeature extends EditorFeature {
       ...(widgetPermissions.length ? {widgetPermissions} : {})}
   }
 
-  private insertionItems(targets: DistributionTarget[], extra: DistributionItem[]) {
+  private insertionItems(targets: DistributionTarget[], extra: DistributionChoice[]) {
     const containers = targets.map(target => {
       const element = resolveDistributionTarget(target)
       return element === document.documentElement ? getDocumentRoot() : element
     })
     const allowed = (nodes: Node[]) => containers.every(element => element && this.editor.schema.isContentValid(
       element, [...element.childNodes, ...nodes]))
-    const items: DistributionItem[] = []
+    const items: DistributionChoice[] = []
     for(const {tag, name} of insertionMenuItems) {
       // The empty iframe factory has no approved source, so it fails the
       // same active-content check applied when saving a palette.
@@ -213,7 +213,7 @@ export class DistributionFeature extends EditorFeature {
       return this.getState(resolveDistributionTarget(buttons.state as DistributionSelection))
     },
     setDistributionInsertionExtras: ({identity, extra}: {
-      type: "setDistributionInsertionExtras", identity: string, extra: DistributionItem[],
+      type: "setDistributionInsertionExtras", identity: string, extra: DistributionChoice[],
     }) => {
       const buttons = this.permissionButtons
       if(!buttons?.pickerOpen || buttons.state?.identity !== identity) return
@@ -221,7 +221,7 @@ export class DistributionFeature extends EditorFeature {
       buttons.items = this.insertionItems([state], extra)
     },
     getDistributionInsertionItems: ({targets = [], extra = []}: {
-      type: "getDistributionInsertionItems", targets?: DistributionTarget[], extra?: DistributionItem[],
+      type: "getDistributionInsertionItems", targets?: DistributionTarget[], extra?: DistributionChoice[],
     }) => this.insertionItems(targets, extra),
     setDistributionConfig: ({path, identity, config}: {
       type: "setDistributionConfig", path: number[] | null, identity: string, config: DistributionConfig | null,

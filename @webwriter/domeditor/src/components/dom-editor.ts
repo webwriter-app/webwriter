@@ -18,7 +18,7 @@ import {LiveSessionRecovery, listRecoveredSessions, readRecoveredSession, delete
 import {deleteDocumentRecovery, discardedDocumentRecoveryIds, listDocumentRecoveries, markDocumentRecoveryDiscarded, readDocumentRecoverySnapshot, writeDocumentRecovery, type DocumentRecovery, type DocumentRecoverySnapshot} from "../document-recovery"
 import type {DistributionConfig, DistributionItem} from "../distribution.js"
 import {emptyDistributionConfig} from "../distribution.js"
-import {updatePermission, type DistributionInsertDrop, type WidgetPermissionChange} from "./distribution-controls"
+import {distributionTemplate, updatePermission, type DistributionChoice, type DistributionInsertDrop, type WidgetPermissionChange} from "./distribution-controls"
 import type {FloatInfo} from "./float-info"
 import type {DOMEditor} from "../domeditor"
 import type {LiveWidgetAggregateInput} from "../widget-aggregate"
@@ -71,6 +71,7 @@ import {
   INSTALLED_PACKAGE_IMPORT_MAP_STORAGE_KEY,
   packageMemberAction,
   packageMemberConfig,
+  packageMemberIcon,
   packageMemberNeedsPreparation,
   packageCompatibleSnippets,
   packageSnippetDependencies,
@@ -613,7 +614,7 @@ export class DomEditor extends LitElement {
   private restoreEditorAfterRibbonInput = false
   private distributionGeneral: DistributionSelection | null = null
   private distributionSelection: DistributionSelection | null = null
-  private distributionItems: DistributionItem[] = []
+  private distributionItems: DistributionChoice[] = []
   private distributionPending = false
   private distributionGeneration = 0
   private distributionWriteRevision = 0
@@ -8066,10 +8067,10 @@ export class DomEditor extends LitElement {
       const members = await Promise.all(installed.flatMap(pkg => pkg.members.filter(member => member.insertable).map(async member => {
         const deferred = packageMemberNeedsPreparation(pkg, member)
         const html = deferred ? "" : await this.packageMemberHTML(member)
-        return deferred || html ? {id: packageMemberAction(member), label: member.label, html} : null
+        return deferred || html ? {id: packageMemberAction(member), label: member.label, html, iconUrl: packageMemberIcon(pkg, member)} : null
       })))
       const compatible = packageCompatibleSnippets(installed).map(member => ({
-        id: packageMemberAction(member), label: member.label, html: "",
+        id: packageMemberAction(member), label: member.label, html: "", iconUrl: member.iconUrl ?? installed.find(pkg => pkg.name === member.packageName)?.iconUrl,
       }))
       if(generation !== this.distributionGeneration || installed !== this.installedPackages || frame !== this.frameRevision) return
       const extra = [...members.filter(member => member !== null), ...compatible,
@@ -8083,7 +8084,7 @@ export class DomEditor extends LitElement {
         return state ? [{identity, path: state.path}] : []
       })
       if(destinations.length !== targets.length) return
-      const items = await this.execute({type: "getDistributionInsertionItems", targets: destinations, extra}) as DistributionItem[]
+      const items = await this.execute({type: "getDistributionInsertionItems", targets: destinations, extra}) as DistributionChoice[]
       if(generation === this.distributionGeneration && frame === this.frameRevision) this.distributionItems = items
     }
     catch(error) {
@@ -8195,7 +8196,7 @@ export class DomEditor extends LitElement {
       if(!initial || initial.identity !== target || frame !== this.frameRevision || this.htmlPending || this.historyState.preview !== null
         || !general && (initial.canHaveContent === false || initial.hiddenByAncestor || (initial.local ?? initial.effective)?.view === false)) return
       this.handleRibbonDragEnd()
-      let item: DistributionItem | undefined
+      let item: DistributionChoice | undefined
       let snippet: {id: string, html: string, label: string} | undefined
       let install: WebWriterPackage | undefined
       let restoredTarget: DistributionSelection | null = null
@@ -8232,7 +8233,7 @@ export class DomEditor extends LitElement {
             restoredTarget = await this.execute({type: "readDistributionTarget", anchor}) as DistributionSelection | null
             if(!restoredTarget) return
           }
-          item = {id: packageMemberAction(member), label: member.label, html}
+          item = {id: packageMemberAction(member), label: member.label, html, iconUrl: packageMemberIcon(pkg, member)}
         }
         else if(!item?.html && ribbonInsertionAction(action)) {
           const saved = this.settings.userSnippets.find(candidate => `user-snippet:${candidate.id}` === action)
@@ -8241,7 +8242,7 @@ export class DomEditor extends LitElement {
             if(!pkg || !member) return
             const html = await this.packageMemberHTML(member)
             if(!html) return
-            item = {id: packageMemberAction(member), label: member.label, html}
+            item = {id: packageMemberAction(member), label: member.label, html, iconUrl: packageMemberIcon(pkg, member)}
             if(!this.installedPackages.some(candidate => candidate.name === pkg.name)) install = pkg
           }
         }
@@ -8251,10 +8252,11 @@ export class DomEditor extends LitElement {
       if(!item?.html || !current || !restoredTarget && current.identity !== initial.identity || frame !== this.frameRevision) return
       const config = current.local ?? current.effective ?? emptyDistributionConfig()
       if(!general && (current.canHaveContent === false || current.hiddenByAncestor || config.view === false)) return
+      const template = distributionTemplate(item)
       const replace = config.add.includes("element:*") || !config.permissions.includes("insert")
       const next: DistributionConfig = {...updatePermission(config, "add", true),
         add: replace ? [item.id] : [...new Set([...config.add, item.id])],
-        items: replace ? [item] : [...config.items.filter(candidate => candidate.id !== item!.id), item]}
+        items: replace ? [template] : [...config.items.filter(candidate => candidate.id !== template.id), template]}
       if(!await this.writeDistributionConfig(current, next)) return
       if(snippet) this.saveUserSnippet(snippet, snippet.id)
       this.distributionItems = [...this.distributionItems.filter(candidate => candidate.id !== item!.id), item]

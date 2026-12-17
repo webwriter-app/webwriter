@@ -27,6 +27,14 @@ export interface DistributionSelectionState {
   widgetPermissions?: WidgetPermissionState[]
 }
 
+// Package artwork belongs to the picker only. Policy templates have a
+// strict wire format and must work without the installed package catalog.
+export type DistributionChoice = DistributionItem & {iconUrl?: string}
+
+export function distributionTemplate({id, label, html}: DistributionChoice): DistributionItem {
+  return {id, label, html}
+}
+
 export type DistributionInsertDrop = {target: string, general: boolean, action?: string, token?: string}
 export type WidgetPermissionChange = {target: string, name: string, value: boolean}
 
@@ -320,7 +328,7 @@ export class DistributionControls extends LitElement {
 
   state: DistributionSelectionState | null = null
   elementName = ""
-  items: DistributionItem[] = []
+  items: DistributionChoice[] = []
   additionalStates: DistributionSelectionState[] = []
   general = false
   vertical = false
@@ -678,8 +686,13 @@ export class DistributionControls extends LitElement {
       const states = configs.map(config => additionSelected(config, item.id))
       checked.set(item.id, status(states))
       const [type, tag] = item.id.split(":")
-      const icon = type === "element" ? getElementPresentation(tag).icon : "Packages"
-      entries.push({id: item.id, name: item.label, icon, section: type === "element" ? "Media" : "Packages"})
+      if(type === "element") {
+        entries.push({id: item.id, name: item.label, icon: getElementPresentation(tag).icon, section: "Media"})
+      } else {
+        const snippet = type === "user-snippet"
+        entries.push({id: item.id, name: item.label, section: "Packages", kind: snippet ? "snippet" : "widget",
+          iconUrl: item.iconUrl, icon: snippet ? "FileHorizontal" : "Packages"})
+      }
     }
     return {entries, checked, groups}
   }
@@ -709,7 +722,7 @@ export class DistributionControls extends LitElement {
         for(const member of members) {
           if(!replace && additionSelected(config, member.id)) continue
           if(!any) add.push(member.id)
-          items.push(member)
+          items.push(distributionTemplate(member))
         }
       }
       return {...updatePermission(config, "add", add.length > 0), add, items}

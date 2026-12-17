@@ -68,6 +68,24 @@ describe("distribution updates", () => {
     expect(execute).toHaveBeenLastCalledWith({type: "setDistributionInsertionExtras", identity: "hovered", extra})
   })
 
+  it("resolves widget-specific icons before package icons in both pickers and omits artwork from drops", async () => {
+    const {host, execute} = dropHost()
+    const member = (name: string) => ({id: name, packageName: "sample", tagName: name,
+      label: name, kind: "widget", insertable: true, iconUrl: name + ".svg"})
+    host.installedPackages = [{name: "sample", iconUrl: "package.svg", members: [member("demo-one"), member("demo-two")],
+      manifest: {exports: {"./widgets/demo-one.icon.svg": "./one.svg"}}}]
+    const original = execute.getMockImplementation()! as (command: any) => Promise<any>
+    execute.mockImplementation((command: any) => command.type === "getDistributionInsertionItems" ? Promise.resolve(command.extra) : original(command))
+    await host.loadDistributionItems({targets: ["element-document"], general: true})
+    expect(host.distributionItems.map((item: any) => item.iconUrl)).toEqual(["demo-one.svg", "package.svg"])
+    await host.loadDistributionItems({targets: ["hovered"], general: false}, true)
+    expect(execute).toHaveBeenLastCalledWith({type: "setDistributionInsertionExtras", identity: "hovered", extra: host.distributionItems})
+    await host.handleDistributionInsertDrop(drop({action: "package-member:demo-one"}))
+    expect(host.distributionGeneral.local.items).toEqual([
+      {id: "package-member:demo-one", label: "demo-one", html: "<demo-one></demo-one>"},
+    ])
+  })
+
   it("replaces the exclusive wildcard when adding a specific item by drop", async () => {
     const {host} = dropHost()
     const item = {id: "element:p", label: "Paragraph", html: "<p></p>"}

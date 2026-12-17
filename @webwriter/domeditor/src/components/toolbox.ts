@@ -1,7 +1,6 @@
 import {normalizeURLInput} from "../url-input.js"
 import "./distribution-controls"
-import type {DistributionControls, DistributionSelectionState} from "./distribution-controls"
-import type {DistributionItem} from "../distribution.js"
+import type {DistributionChoice, DistributionControls, DistributionSelectionState} from "./distribution-controls"
 import type {DocumentRecovery} from "../document-recovery"
 import type {LiveSessionFeedback, LiveSessionLearner} from "../live-session"
 import "./float-info"
@@ -111,7 +110,7 @@ export class DomEditorToolbox extends EditingControls {
 
   distributionGeneral: DistributionSelectionState | null = null
   distribution: DistributionSelectionState | null = null
-  distributionItems: DistributionItem[] = []
+  distributionItems: DistributionChoice[] = []
   distributionPending = false
   distributionInsertDragActive = false
 

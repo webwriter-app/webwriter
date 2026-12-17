@@ -763,6 +763,20 @@ describe("distribution controls", () => {
     expect(menu.shadowRoot!.querySelectorAll('[aria-checked="mixed"]')).toHaveLength(2)
   })
 
+  it.each([true, false])("shows the Widgets heading and icon without saving artwork (vertical %s)", async vertical => {
+    const control = await mount(makeState())
+    control.vertical = vertical
+    control.items = [choices[2], {...choices[3], iconUrl: "https://example.test/quiz.svg"}]
+    await control.updateComplete
+    const received = changes(control)
+    await chooseFromPicker(control, "Sample widget")
+    const root = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!.shadowRoot!
+    expect(root.querySelector('[aria-label="Widgets"] .item-icon img')?.getAttribute("src")).toBe("https://example.test/quiz.svg")
+    expect(root.querySelector('[aria-label="Snippets"] .item-name')?.textContent).toBe("Quote snippet")
+    expect(root.querySelector('[aria-label="Packages"]')).toBeNull()
+    expect(received[0].config?.items).toEqual([choices[3]])
+  })
+
   it("adds exact widget and snippet choices, then removes them without showing action ids", async () => {
     const initialState = makeState({ local: { version: 1, scope: "individual", permissions: ["insert"], add: [], items: [] } })
     const control = await mount(initialState)
