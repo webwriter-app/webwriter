@@ -33,6 +33,23 @@ describe("host distribution validator", () => {
     }
   })
 
+  it("uses the same inline formatting allowlist in the browser and server", () => {
+    const sample = (text, marks) => page(`<p id="text">${text}</p>`, [
+      {target: "text", policy: {...emptyDistributionConfig(), permissions: ["edit"], marks}},
+    ])
+    for(const create of [createDistributionValidator, createBrowserDistributionValidator]) {
+      for(const marks of [undefined, [], ["b", "cross-reference"]]) {
+        const reader = create(sample("Text", marks))
+        for(const [key, html] of [["b", "<b>Text</b>"], ["i", "<i>Text</i>"], ["link", '<a href="https://example.org">Text</a>'],
+          ["cross-reference", '<a href="#text">Text</a>'], ["attachment", '<a download="file.txt" href="data:application/octet-stream;base64,QQ==">Text</a>']]) {
+          expect(reader.validate(undefined, sample(html, marks)), key).toBe(!marks || marks.includes(key))
+        }
+        expect(reader.validate(undefined, sample("Changed", marks))).toBe(true)
+        expect(reader.validate(undefined, sample("<video></video>", marks))).toBe(false)
+      }
+    }
+  })
+
   it("allows formula keyboard structures only within an editable MathML expression", () => {
     const formula = (body, permissions = ["edit"]) => page(`<math id="formula">${body}</math>`, [config("formula", permissions)])
     const start = "<mi>x</mi>"

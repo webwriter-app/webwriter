@@ -298,6 +298,68 @@ describe("validateDistributionChange", () => {
     }
   })
 
+  it("checks each inline mark against the closest text policy, including links and style changes", () => {
+    const paragraph = (value: string) => '<p id="local">' + value + '</p>'
+    const check = (before: string, after: string, marks?: string[]) => validate(paragraph(before), paragraph(after),
+      [rootConfig(["edit", "style"]), fixture("local", {...emptyDistributionConfig(), permissions: ["edit", "style"], marks})])
+    for(const [key, markup] of [
+      ["b", "<strong>word</strong>"], ["i", "<em>word</em>"], ["kbd", "<kbd>word</kbd>"],
+      ["color", '<span style="color:red">word</span>'], ["link", '<a href="https://example.org">word</a>'],
+      ["cross-reference", '<a href="#local">word</a>'],
+      ["citation", `<a href="#ref-1" data-reference='{"title":"Test","type":"book"}'>word</a>`],
+      ["attachment", '<a download="file" href="data:application/octet-stream;base64,QQ==">word</a>'],
+      ["attachment", '<a data-ww-attachment="">word</a>'],
+    ]) {
+      expect(check("word", markup), markup).toBe(true)
+      expect(check("word", markup, [key]), markup).toBe(true)
+      expect(check("word", markup, []), markup).toBe(false)
+    }
+    expect(check("word", "typed", [])).toBe(true)
+    expect(check('<span>word</span>', '<span style="font-weight:bold">word</span>', ["color"])).toBe(false)
+    expect(check("word", '<a href="https://example.com" data-ww-attachment>word</a>', ["attachment"])).toBe(false)
+    expect(check('<span style="color:red">word</span>', '<span style="color:blue">word</span>', ["b"])).toBe(false)
+    expect(check('<a href="https://example.org">word</a>', '<a href="#local">word</a>', ["link"])).toBe(false)
+    for(const bad of ['<a href="data:text/html;base64,QQ==" download="x">word</a>',
+      '<a href="javascript:evil()" data-ww-attachment>word</a>', '<a href="#ref" data-reference="{}">word</a>']) {
+      expect(check("word", bad)).toBe(false)
+    }
+  })
+
+  it("keeps both halves of a reader popup in the same text policy", () => {
+    const id = "popup-" + crypto.randomUUID()
+    const before = "<p>text</p>"
+    const popup = `<p><span class="ww-popup"><button type="button" popovertarget="${id}" style="anchor-name: --${id};">text</button><span id="${id}" popover="auto" role="dialog" style="position-anchor: --${id};">Hint</span></span></p>`
+    const check = (markup: string, marks: string[]) => validate(before, markup, [
+      fixture("p", {...emptyDistributionConfig(), permissions: ["edit"], marks}),
+    ])
+    expect(check(popup, ["popup"])).toBe(true)
+    expect(check(popup, ["link"])).toBe(false)
+    expect(check(popup.replace("Hint", "<b>Hint</b>"), ["popup"])).toBe(false)
+    expect(check(popup.replace("Hint", "<script>evil()</script>"), ["popup"])).toBe(false)
+    expect(check(popup.replace(id, "external"), ["popup"])).toBe(false)
+    expect(check(popup.replace("<button ", "<button onclick='evil()' "), ["popup"])).toBe(false)
+  })
+
+  it("permits only inline math with a safe token tree inside editable text", () => {
+    const before = parseDocument("<p>Text</p>")
+    const after = parseDocument("<p>Text</p>")
+    const math = after.createElementNS("http://www.w3.org/1998/Math/MathML", "math")
+    math.append(after.createElementNS(math.namespaceURI, "mrow"))
+    after.querySelector("p")!.append(math)
+    const check = (marks?: string[]) => {
+      const policies = new Map([["p", {...emptyDistributionConfig(), permissions: ["edit"] as DistributionConfig["permissions"], marks}]])
+      return validateDistributionChange(snapshot(before.documentElement, policies), snapshot(after.documentElement, policies), parseFragment)
+    }
+    expect(check()).toBe(true)
+    expect(check(["math"])).toBe(true)
+    expect(check([])).toBe(false)
+    math.setAttribute("display", "block")
+    expect(check()).toBe(false)
+    math.removeAttribute("display")
+    math.firstElementChild!.setAttribute("onclick", "evil()")
+    expect(check()).toBe(false)
+  })
+
   it("moves an explicitly permitted item past fixed siblings without granting movement to those siblings", () => {
     const before = '<html id="root"><head></head><body><p id="fixed-a">A</p><p id="moving">Move</p><p id="fixed-b">B</p></body></html>'
     const after = '<html id="root"><head></head><body><p id="moving">Move</p><p id="fixed-a">A</p><p id="fixed-b">B</p></body></html>'

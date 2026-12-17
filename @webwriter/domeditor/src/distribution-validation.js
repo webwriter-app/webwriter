@@ -149,10 +149,38 @@ export function validateDistributionChange(before, after, parseFragment, authore
     const formulaPart = node => node.name === "#text" || node.namespace === math && tokens.has(node.name) && !node.policy
       && Object.keys(node.attrs).every(name => ["mathvariant", "linethickness", "notation"].includes(name))
       && node.children.every(formulaPart)
+    const markAllowed = (node, key) => policy(node)?.marks?.includes(key) !== false
+    const styleMarks = ["font-family", "font-size", "color", "background-color"]
+    const linkFields = ["href", "title", "target", "rel", "data-reference", "data-reference-locator", "download", "data-ww-attachment"]
+    // Validate the resulting link as a whole, including when a reader changes
+    // the kind of an existing anchor. A download never grants arbitrary data URLs.
+    const validLink = (node, previous) => {
+      const attrs = node.attrs
+      const {href, download, target, rel} = attrs
+      if(target !== undefined && target !== "_blank" || rel !== undefined && rel !== "noopener noreferrer") return false
+      if(attrs.title !== undefined && !safeAttribute("title", attrs.title)) return false
+      if(attrs["data-ww-attachment"] !== undefined) return attrs["data-ww-attachment"] === ""
+        && markAllowed(node, "attachment") && download === undefined && (!href || href === previous?.attrs.href && safeAttribute("href", href))
+      if(!href) return false
+      if(download !== undefined) return markAllowed(node, "attachment") && !!download && safeAttribute("download", download)
+        && !target && !attrs["data-reference"] && (/^data:application\/octet-stream;base64,[a-zA-Z0-9+/]*={0,2}$/.test(href)
+          || /^https?:\/\//i.test(href) && safeAttribute("href", href))
+      if(!safeAttribute("href", href)) return false
+      if(attrs["data-reference"] !== undefined) {
+        const ref = JSON.parse(attrs["data-reference"])
+        return markAllowed(node, "citation") && typeof ref?.type === "string" && typeof ref.title === "string" && !!ref.title.trim()
+          && safeAttribute("data-reference-locator", attrs["data-reference-locator"] ?? "")
+      }
+      return attrs["data-reference-locator"] === undefined && markAllowed(node, href.startsWith("#") ? "cross-reference" : "link")
+    }
     const attributes = (old, next) => {
       for(const name of new Set([...Object.keys(old.attrs), ...Object.keys(next.attrs)])) {
         if(old.attrs[name] === next.attrs[name]) continue
         if(name === "id") return false
+        if(old.namespace === html && old.name === "a" && linkFields.includes(name)) {
+          if(!allows(old, "edit") || !validLink(next, old)) return false
+          continue
+        }
         if(old.namespace === svg && shapes.has(old.name) && allows(old, "edit") && shapeAttribute(name, next.attrs[name] ?? old.attrs[name])) continue
         if(allows(old, "edit") && tableSpan(old, next, name)) continue
         // The reader records submission on the widget even in view-only regions.
@@ -164,6 +192,13 @@ export function validateDistributionChange(before, after, parseFragment, authore
           if(!a || !b) return false
           if(!allows(old, "style") && !allows(old, "move")) return false
           for(const key of new Set([...a.keys(), ...b.keys()])) if(styleValueKey(a.get(key)) !== styleValueKey(b.get(key))) {
+            if(old.namespace === html && proseTags.has(old.name) && !/^(p|h[1-6])$/.test(old.name) && b.has(key) && policy(old)?.marks) {
+              if(styleMarks.includes(key) && !markAllowed(old, key)) return false
+              if(key === "font-weight" && !markAllowed(old, "b") || key === "font-style" && !markAllowed(old, "i")) return false
+              if(key === "text-decoration" || key === "text-decoration-line") {
+                if(/underline/i.test(b.get(key)) && !markAllowed(old, "u") || /line-through/i.test(b.get(key)) && !markAllowed(old, "s")) return false
+              }
+            }
             if(unsafeStyleValue(b.get(key) ?? "")) return false
             if(!allows(old, "style") && !/^(?:left|top|right|bottom|translate|z-index|inset(?:-(?:inline|block)(?:-(?:start|end))?)?)$/.test(key)) return false
           }
@@ -175,16 +210,12 @@ export function validateDistributionChange(before, after, parseFragment, authore
     // Enter, line breaks and inline formatting use the editor's native DOM
     // operations. They are text editing, not palette/template insertion.
     const proseTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "br", "wbr", "span", "a", "b", "strong", "i", "em", "u", "s", "sub", "sup", "small", "mark", "code", "kbd", "samp", "q", "abbr", "cite", "bdi", "bdo"])
-    // The Marks drawer can create inline wrappers. Limit new attributes to
-    // the same four text properties and plain links emitted by MarkFeature.
     const markAttributes = node => {
-      if(node.name === "a") return !!node.attrs.href && Object.entries(node.attrs).every(([name, value]) =>
-        name === "href" && safeAttribute(name, value) || name === "target" && value === "_blank"
-        || name === "rel" && value === "noopener noreferrer")
+      if(node.name === "a") return Object.keys(node.attrs).every(key => linkFields.includes(key)) && validLink(node)
       if(node.name !== "span" || !allows(node, "style") || Object.keys(node.attrs).length !== 1 || !node.attrs.style) return false
       const properties = styleMap(node.attrs.style)
       return properties && [...properties].every(([key, value]) =>
-        ["font-family", "font-size", "color", "background-color"].includes(key) && !unsafeStyleValue(value))
+        styleMarks.includes(key) && markAllowed(node, key) && !unsafeStyleValue(value))
     }
     const textAttributes = node => { const attrs = {...node.attrs}; delete attrs.id; return attrs }
     const commentKey = node => JSON.stringify([policy(node), node.value])
@@ -208,11 +239,43 @@ export function validateDistributionChange(before, after, parseFragment, authore
       node.children?.forEach(collectProse)
     }
     collectProse(before)
+    // Inline formulas and popups stay inside editable text. Neither grants
+    // permission for a block formula, an arbitrary button or an external panel.
+    const inText = node => {
+      for(let parent = parents.get(node); parent?.namespace === html; parent = parents.get(parent)) {
+        if(/^(p|h[1-6]|li|dt|dd|summary|td|th|caption|figcaption|pre|blockquote)$/.test(parent.name)) return true
+        if(!proseTags.has(parent.name)) break
+      }
+      return false
+    }
+    const inlineFormula = node => node.namespace === math && node.name === "math" && !node.policy
+      && Object.keys(node.attrs).every(key => key === "display" && node.attrs.display === "inline")
+      && inText(node) && markAllowed(node, "math") && node.children.every(formulaPart)
+    const inlinePopup = (node, inserted) => {
+      const [button, content] = node.children
+      const id = content?.attrs?.id
+      return node.children.length === 2 && Object.keys(node.attrs).length === 1 && inText(node)
+        && (!inserted || markAllowed(node, "popup")) && /^popup-[a-f0-9-]{36}$/.test(id)
+        && button.namespace === html && button.name === "button" && !button.policy
+        && button.attrs.type === "button" && button.attrs.popovertarget === id && Object.keys(button.attrs).length === 3
+        && content.namespace === html && content.name === "span" && !content.policy && content.attrs.role === "dialog"
+        && content.attrs.popover === "auto" && Object.keys(content.attrs).length === 4
+        && button.attrs.style?.replace(/\s|;/g, "") === "anchor-name:--" + id
+        && content.attrs.style?.replace(/\s|;/g, "") === "position-anchor:--" + id
+        && [...button.children, ...content.children].every(child => prose(child, inserted))
+    }
     const prose = (node, inserted = false) => {
       if(node.name === "#text") return true
       if(node.name === "#comment") return retainedComment(node)
       if(!proseTags.has(node.name) || node.namespace !== "http://www.w3.org/1999/xhtml" || node.attrs?.is || node.policy) return false
       if(inserted && node.attrs?.id) return false
+      if(node.name === "span" && node.attrs.class === "ww-popup") return inlinePopup(node, inserted)
+      if(inserted && policy(node)?.marks) {
+        const key = node.name === "strong" ? "b" : node.name === "em" ? "i" : node.name
+        if(!/^(p|h[1-6]|br|wbr|span|a)$/.test(key) && !markAllowed(node, key)) return false
+        if(key === "span" && node.attrs.style && !markAttributes(node)) return false
+        if(key === "a" && !node.attrs.href && !validLink(node)) return false
+      }
       if(inserted && Object.keys(node.attrs ?? {}).length && !markAttributes(node)) {
         if(node.name === "a" || !proseSources.some(source => source.name === node.name
           && same(textAttributes(source), textAttributes(node)))) return false
@@ -479,7 +542,7 @@ export function validateDistributionChange(before, after, parseFragment, authore
           const added = current.slice(i, i + template.length)
           if(added.length === template.length && !added.some(hasPolicy) && same(templateShape(added), templateShape(template))) { count = template.length; break }
         }
-        if(!count && allows(old, "edit") && (current[i].name === "#text" || prose(current[i], true)
+        if(!count && allows(old, "edit") && (current[i].name === "#text" || prose(current[i], true) || inlineFormula(current[i])
           || old.namespace === svg && (old.name === "svg" || shapes.has(old.name)) && shapePart(current[i])
           || old.namespace === math && (old.name === "math" || tokens.has(old.name)) && formulaPart(current[i])
           || native(old) && Object.hasOwn(tableParts, old.name) && tableOf(old) && tableAddition(old, current[i], tableOf(old)))) count = 1
