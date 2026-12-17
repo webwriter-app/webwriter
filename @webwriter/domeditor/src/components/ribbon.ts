@@ -3441,14 +3441,14 @@ export class AppRibbon extends EditingControls {
         ${this.renderStyleMarkPicker("font-family", true)}
         ${this.renderStyleMarkPicker("font-size", true)}
       `, buttons: [this.markFormattingButton("increaseFontSize"), this.markFormattingButton("decreaseFontSize"), this.markFormattingButton("removeMarks")]},
-      {label: "Standard marks", content: html`
+      {label: "Basic formatting", content: html`
         ${this.renderStyleMarkPicker("color", true)}
         ${this.renderStyleMarkPicker("background-color", true)}
       `, buttons: primaryDrawerMarkNames.map(mark)},
-      {label: "More marks", buttons: [
-        {label: "More marks", icon: "MoreVertical", menuOnly: true, selected: this.moreMarksActive,
+      {label: "More formatting", buttons: [
+        {label: "More formatting", icon: "MoreVertical", menuOnly: true, selected: this.moreMarksActive,
           disabled: this.moreMarksDisabled,
-          submenuGroups: [{label: "More marks", content: this.renderMoreMarksDropdown(), buttons: []}]},
+          submenuGroups: [{label: "More formatting", content: this.renderMoreMarksDropdown(), buttons: []}]},
         {label: "Link", action: "mark:a", icon: "MarkLink", selected: this.activeLinkKind === "link",
           disabled: this.widgetMarks ? this.markDisabled("a") : !this.canMark || this.math?.active,
           submenuGroups: this.widgetMarks ? undefined : [{label: "Link", content: this.renderLinkDropdown(), buttons: []}]},

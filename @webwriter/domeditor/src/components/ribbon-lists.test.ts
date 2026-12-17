@@ -16,7 +16,7 @@ describe("list ribbon drawer", () => {
 
     expect(Array.from(ribbon.shadowRoot!.querySelectorAll(".ribbon-content > ribbon-drawer"))
       .map(drawer => drawer.getAttribute("label")))
-      .toEqual(["Marks", "Elements", "Packages"])
+      .toEqual(["Formatting", "Elements", "Packages"])
     expect(Array.from(ribbon.shadowRoot!.querySelectorAll(
       'ribbon-drawer[label="Elements"] ribbon-button:not([slot="compact"])',
     )).map(button => button.getAttribute("label"))).toEqual([

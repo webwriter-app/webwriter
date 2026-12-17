@@ -180,7 +180,7 @@ export class InsertionMenu extends LitElement {
     const widgets = this.checked ? packages.filter(item => item.kind !== "snippet") : packages
     return [
       ...(groups.length ? [{label: t("Groups"), entries: groups.map(item => ({item}))}] : []),
-      ...(marks.length ? [{label: t("Marks"), entries: marks.map(item => ({item}))}] : []),
+      ...(marks.length ? [{label: t("Formatting"), entries: marks.map(item => ({item}))}] : []),
       {label: t("Elements"), entries: items.filter(item => item.section !== "Packages" && item.kind !== "group" && item.kind !== "mark").map(item => ({item}))},
       {label: t(this.checked ? "Widgets" : "Packages"), entries: groupInsertablesByCategory(widgets, item => item.category)},
       ...(snippets.length ? [{label: t("Snippets"), entries: snippets.map(item => ({item}))}] : []),

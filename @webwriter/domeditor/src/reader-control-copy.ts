@@ -5,7 +5,7 @@ import {markOptions} from "./marks"
 // These controls are shared with the editing view. The build also needs
 // their labels without importing a DOM editor or any custom elements.
 const readerMarkCopy = [
-  "Marks", "More marks", "Remove formatting", "Increase font size", "Decrease font size", "Formula",
+  "Formatting", "More formatting", "Remove formatting", "Increase font size", "Decrease font size", "Formula",
   "Font family", "Font size", "Font", "Size", "Default font", "Standard fonts", "Default", "No matches",
   "Text color", "Text background color", "Default text color", "No background color",
   "Automatic", "Custom", "Custom…", "Custom {label}", "Color {color}", "Recent custom colors", "{label} options",

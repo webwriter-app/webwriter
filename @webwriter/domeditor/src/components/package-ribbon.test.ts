@@ -1188,7 +1188,7 @@ describe("package ribbon controls", () => {
     )
     const packageDrawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Packages"]')!
 
-    expect(drawerLabels()).toEqual(["Marks", "Elements", "Packages"])
+    expect(drawerLabels()).toEqual(["Formatting", "Elements", "Packages"])
     expect(getComputedStyle(packageDrawer).flexGrow).toBe("1")
     expect(getComputedStyle(packageDrawer).flexShrink).toBe("1")
     expect(packageDrawer.layoutWidths.minimum).toBe(128)

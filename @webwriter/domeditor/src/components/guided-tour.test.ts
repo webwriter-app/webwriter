@@ -77,7 +77,7 @@ it("walks forwards and backwards, then finishes without changing the document or
       }
     }
     if(drawers.length && title !== "Play") {
-      const expanded = ({Formatting: "Marks", Elements: "Elements", Widgets: "Packages"} as Record<string, string>)[title]
+      const expanded = ({Formatting: "Formatting", Elements: "Elements", Widgets: "Packages"} as Record<string, string>)[title]
       expect(drawers.filter(drawer => !drawer.hasAttribute("collapsed")).map(drawer => drawer.getAttribute("label")))
         .toEqual(expanded ? [expanded] : [])
     }

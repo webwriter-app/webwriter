@@ -752,7 +752,7 @@ describe("DomEditor.execute() (part 5)", () => {
     await editor.updateComplete
 
     const ribbon = editor.shadowRoot!.querySelector("app-ribbon")!
-    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Marks"]')!
+    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Formatting"]')!
     await drawer.updateComplete
     expect(drawer.shadowRoot!.querySelector(".drawer-toggle")).toBeNull()
     expect(drawer.hasAttribute("drawer-open")).toBe(false)

@@ -43,7 +43,7 @@ const markFormattingCommands = {
   removeMarks: {label: "Remove formatting", icon: "RemoveMarks"},
 }
 
-/** The same Marks drawer is used by the authoring controls and the editable reader. */
+/** The same Formatting drawer is used by the authoring controls and the editable reader. */
 export abstract class MarkControls extends LitElement {
   static properties = {
     svgText: {type: Boolean, attribute: false},
@@ -73,7 +73,7 @@ export abstract class MarkControls extends LitElement {
   attachmentActive = false
   inputLinkKind: InputLinkKind | null = null
 
-  /** Marks a containing widget allows; null when all marks are allowed. */
+  /** Marks allowed by a containing widget. Null allows all marks. */
   allowedMarks: MarkName[] | null = null
   widgetMarks: WidgetMarkName[] | null = null
 
@@ -190,7 +190,7 @@ export abstract class MarkControls extends LitElement {
 
   protected renderMoreMarksDropdown() {
     return html`
-      <div class="mark-dropdown-list" role="listbox" aria-label=${t("More marks")} aria-multiselectable="true">
+      <div class="mark-dropdown-list" role="listbox" aria-label=${t("More formatting")} aria-multiselectable="true">
         ${moreDrawerMarkNames.map(mark => this.renderMarkDropdownOption({
           ...this.markOption(mark),
           action: `mark:${mark}`,
@@ -258,7 +258,7 @@ export abstract class MarkControls extends LitElement {
         compact
         toggle
         dropdown-on-click
-        label="More marks"
+        label="More formatting"
         icon="MoreVertical"
         .dropdown=${this.renderMoreMarksDropdown()}
         ?active=${this.moreMarksActive}
@@ -314,7 +314,7 @@ export abstract class MarkControls extends LitElement {
 
   protected renderMarkDrawer() {
     return html`
-      <ribbon-drawer label="Marks" icon="MarkBold" layout="marks">
+      <ribbon-drawer label="Formatting" icon="MarkBold" layout="marks">
         ${this.renderStyleMarkPicker("font-family")}
         ${this.renderStyleMarkPicker("font-size")}
         ${this.renderMarkFormattingButton("increaseFontSize")}

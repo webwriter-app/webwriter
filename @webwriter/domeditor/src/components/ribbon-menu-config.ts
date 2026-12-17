@@ -195,11 +195,11 @@ export const menuGroups: Record<RibbonMenuName, RibbonMenuGroup[]> = {
     },
   ],
   Start: [
-    {label: "Marks", buttons: []},
+    {label: "Formatting", buttons: []},
     elementInsertionMenuGroup,
   ],
   Edit: [
-    {label: "Marks", buttons: []},
+    {label: "Formatting", buttons: []},
     {
       label: "Document",
       buttons: [],

@@ -49,7 +49,7 @@ describe("collapsed ribbon file menu", () => {
       expect(menu.hidden).toBe(false)
       expect(ribbon.expanded).toBe(false)
       const format = await open(menu, "Format")
-      expect(format.groups.some(group => group.label === "Standard marks")).toBe(true)
+      expect(format.groups.some(group => group.label === "Basic formatting")).toBe(true)
       brand.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, composed: true}))
       await ribbon.updateComplete
       expect(ribbon.menuOpen).toBe(true)
@@ -279,7 +279,7 @@ describe("collapsed ribbon file menu", () => {
     await ribbon.updateComplete
     await menu.updateComplete
     const format = await open(menu, "Format")
-    expect(format.groups.map(group => group.label)).toEqual(["Font", "Standard marks", "More marks"])
+    expect(format.groups.map(group => group.label)).toEqual(["Font", "Basic formatting", "More formatting"])
     expect(format.shadowRoot!.querySelectorAll("section")).toHaveLength(3)
     expect(format.shadowRoot!.querySelector('ribbon-combobox[name="font-family"]')).not.toBeNull()
     expect(format.shadowRoot!.querySelector('ribbon-combobox[name="font-size"]')).not.toBeNull()
@@ -308,14 +308,14 @@ describe("collapsed ribbon file menu", () => {
     expect(size.shadowRoot!.activeElement).toBe(size.shadowRoot!.querySelector("input"))
   })
 
-  it("keeps the More marks checkboxes available in the collapsed Format menu", async () => {
+  it("keeps the More formatting checkboxes available in the collapsed Format menu", async () => {
     const {ribbon, menu} = await mount()
     ribbon.canMark = true
     ribbon.marks = ["sup"]
     await ribbon.updateComplete
     await menu.updateComplete
     const format = await open(menu, "Format")
-    const more = await open(format, "More marks")
+    const more = await open(format, "More formatting")
     expect(more.shadowRoot!.querySelector<HTMLInputElement>('input[aria-label="Select Superscript"]')!.checked).toBe(true)
     const commands = vi.fn()
     ribbon.addEventListener("ribbon-button-click", commands)

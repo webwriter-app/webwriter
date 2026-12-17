@@ -312,7 +312,7 @@ export class GuidedTour extends LitElement {
   }
 
   private renderDemo() {
-    const marks = html`<ribbon-drawer label="Marks" icon="MarkBold" layout="marks" ?collapsed=${this.step !== 1}>
+    const marks = html`<ribbon-drawer label="Formatting" icon="MarkBold" layout="marks" ?collapsed=${this.step !== 1}>
       <ribbon-combobox class="font-family" name="font-family" label="Font family" default-value-label="Font"></ribbon-combobox>
       <ribbon-combobox class="font-size" name="font-size" label="Font size" default-value-label="Size"></ribbon-combobox>
       <ribbon-button compact label="Increase font size" icon="IncreaseFontSize"></ribbon-button>
@@ -323,7 +323,7 @@ export class GuidedTour extends LitElement {
       <ribbon-button compact toggle label="Italic" icon="MarkItalic"></ribbon-button>
       <ribbon-button compact toggle label="Underline" icon="MarkUnderline"></ribbon-button>
       <ribbon-button compact label="Remove formatting" icon="RemoveMarks" class="mark-remove" style="grid-column: 6; grid-row: 2"></ribbon-button>
-      <ribbon-button compact label="More marks" icon="MoreVertical"></ribbon-button>
+      <ribbon-button compact label="More formatting" icon="MoreVertical"></ribbon-button>
       <ribbon-button label="Formula" icon="Formula" class="mark-formula" style="grid-column: 8; grid-row: 1"></ribbon-button>
       <ribbon-button label="Link" icon="MarkLink" class="mark-span" style="grid-column: 8; grid-row: 2"></ribbon-button>
     </ribbon-drawer>`

@@ -4446,7 +4446,7 @@ export class DomEditor extends LitElement {
     if(step === 0) return this.renderRoot.querySelector<HTMLElement>(".document-stage")
     const ribbon = this.renderRoot.querySelector("app-ribbon")?.shadowRoot
     const toolbox = this.renderRoot.querySelector("dom-editor-toolbox")?.shadowRoot
-    const selectors = ["", 'ribbon-drawer[label="Marks"]', 'ribbon-drawer[label="Elements"]', 'ribbon-drawer[label="Packages"]']
+    const selectors = ["", 'ribbon-drawer[layout="marks"]', 'ribbon-drawer[label="Elements"]', 'ribbon-drawer[label="Packages"]']
     const tools = ["Edit", "AI", "Review", "Edit"]
     const anchor = step === 9
       ? ribbon?.querySelector<HTMLElement>(".preview-button")

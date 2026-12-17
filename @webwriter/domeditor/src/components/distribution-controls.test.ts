@@ -832,7 +832,7 @@ describe("distribution controls", () => {
     const control = await mount(makeState({canHaveMarks: true, effective: inheritedConfig}))
     control.vertical = vertical
     const received = changes(control)
-    await chooseFromPicker(control, "Marks")
+    await chooseFromPicker(control, "Formatting")
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
     expect(menu.checked?.get("mark:math")).toBe("true")
     expect(menu.checked?.get("mark:cross-reference")).toBe("true")
@@ -844,7 +844,7 @@ describe("distribution controls", () => {
     await chooseFromPicker(control, "Citation")
     expect(menu.checked?.get("mark:*")).toBe("mixed")
     expect(received[2].config?.marks).toEqual(["b", "citation"])
-    await chooseFromPicker(control, "Marks")
+    await chooseFromPicker(control, "Formatting")
     expect(received[3].config).toEqual(inheritedConfig)
   })
 

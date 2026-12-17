@@ -59,7 +59,7 @@ class ReaderMarks extends MarkControls {
 
   render() {
     return this.expanded ? this.renderMarkDrawer()
-      : html`<button type="button" aria-label=${t("Marks")} title=${t("Marks")} @click=${() => {
+      : html`<button type="button" aria-label=${t("Formatting")} title=${t("Formatting")} @click=${() => {
         this.expanded = true
         this.requestUpdate()
       }}>Aa</button>`
@@ -96,7 +96,7 @@ export function installReaderMarks(context: DistributionReaderContext, focusLink
   const drawer = new ReaderMarks()
   drawer.contentEditable = "false"
   drawer.setAttribute("role", "group")
-  drawer.setAttribute("aria-label", t("Marks"))
+  drawer.setAttribute("aria-label", t("Formatting"))
   drawer.hidden = true
   editor.addAppendix(drawer)
   let saved: Range | undefined

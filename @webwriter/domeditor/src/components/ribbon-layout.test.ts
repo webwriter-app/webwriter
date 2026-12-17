@@ -23,7 +23,7 @@ describe("element drawer without layout presets", () => {
     expect(getComputedStyle(drawer.shadowRoot!.querySelector(".elements-primary-controls")!).gridTemplateColumns)
       .toBe("repeat(5, minmax(0, 1fr))")
     expect(drawer.querySelector('.layout-opener, .layout-gallery, ribbon-button[label="Formula"]')).toBeNull()
-    expect(ribbon.shadowRoot!.querySelector('ribbon-drawer[label="Marks"] ribbon-button[label="Formula"]')).not.toBeNull()
+    expect(ribbon.shadowRoot!.querySelector('ribbon-drawer[label="Formatting"] ribbon-button[label="Formula"]')).not.toBeNull()
   })
 
   it.each(["grid", "flex", "columns"] as const)("does not offer old layout controls for %s content", kind => {

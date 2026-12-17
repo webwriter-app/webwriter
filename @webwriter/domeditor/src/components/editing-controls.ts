@@ -1803,7 +1803,7 @@ export abstract class EditingControls extends MarkControls {
       : undefined
     if(styleCategory) return this.renderElementStyleDrawer(styleCategory)
     if(drawer.label === "Versions") return this.renderHistoryVersionsDrawer()
-    if(drawer.label === "Marks") return this.renderMarkDrawer()
+    if(drawer.label === "Formatting") return this.renderMarkDrawer()
     if(drawer.label === "Heading group") return this.renderHeadingGroupDrawer()
     if(drawer.label === "List") return this.renderListDrawer()
     if(drawer.label === "Widget") return this.renderWidgetOptionsDrawer()

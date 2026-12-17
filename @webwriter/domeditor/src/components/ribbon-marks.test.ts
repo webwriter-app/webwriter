@@ -29,7 +29,7 @@ async function mountRibbon(backendState?: "connected") {
   if(backendState) ribbon.backendState = backendState
   document.body.append(ribbon)
   await ribbon.updateComplete
-  const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Marks"]')!
+  const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Formatting"]')!
   await drawer.updateComplete
   return {ribbon, drawer}
 }
@@ -160,7 +160,7 @@ describe("mark ribbon controls", () => {
     expect(commands).toHaveBeenCalledTimes(6)
   })
 
-  it("keeps More marks available when a popup toggle disallows links", async () => {
+  it("keeps More formatting available when a popup toggle disallows links", async () => {
     const {ribbon, drawer} = await mountRibbon()
     ribbon.canMark = true
     ribbon.allowedMarks = ["sup", "sub", "code", "kbd"]
@@ -638,7 +638,7 @@ describe("mark ribbon controls", () => {
 
     expect(Array.from(ribbon.shadowRoot!.querySelectorAll(".ribbon-content > ribbon-drawer"))
       .map(drawer => drawer.getAttribute("label")))
-      .toEqual(["Marks", "Elements", "Packages"])
+      .toEqual(["Formatting", "Elements", "Packages"])
 
     expect(tabs.map(tab => tab.label)).toEqual(["File"])
 
@@ -648,7 +648,7 @@ describe("mark ribbon controls", () => {
     expect(Array.from(ribbon.shadowRoot!.querySelectorAll(".ribbon-content > ribbon-drawer"))
       .map(drawer => drawer.getAttribute("label")))
       .toEqual([
-        "Marks", "Document", "Layout", "Borders", "Background",
+        "Formatting", "Document", "Layout", "Borders", "Background",
         "Comments", "Review", "View",
       ])
 
@@ -781,7 +781,7 @@ describe("mark ribbon controls", () => {
       "Italic",
       "Underline",
       "Remove formatting",
-      "More marks",
+      "More formatting",
       "Formula",
       "Link",
     ])
@@ -834,7 +834,7 @@ describe("mark ribbon controls", () => {
 
     const toggle = drawer.shadowRoot!.querySelector<HTMLButtonElement>(".drawer-toggle")!
     expect(toggle.hidden).toBe(false)
-    expect(toggle.getAttribute("aria-label")).toBe("Show Marks controls")
+    expect(toggle.getAttribute("aria-label")).toBe("Show Formatting controls")
     expect(toggle.querySelector(".drawer-icon")).not.toBeNull()
 
     toggle.click()
@@ -914,7 +914,7 @@ describe("mark ribbon controls", () => {
     await more.updateComplete
     const root = more.shadowRoot!
     const trigger = root.querySelector<HTMLButtonElement>(".main-button")!
-    expect(trigger.getAttribute("aria-label")).toBe("More marks")
+    expect(trigger.getAttribute("aria-label")).toBe("More formatting")
     expect(trigger.getAttribute("aria-expanded")).toBe("false")
     expect(root.querySelector(".icon-tabler-dots-vertical")).not.toBeNull()
     expect(root.querySelector(".submenu-trigger")).toBeNull()
@@ -1192,7 +1192,7 @@ describe("mark ribbon bridge", () => {
 
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
     await ribbon.updateComplete
-    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Marks"]')!
+    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Formatting"]')!
     await drawer.updateComplete
     const bold = drawer.querySelector<RibbonButton>('ribbon-button[action="mark:b"]')!
     const clear = drawer.querySelector<RibbonButton>('ribbon-button[action="removeMarks"]')!
@@ -1234,7 +1234,7 @@ describe("mark ribbon bridge", () => {
     await editor.updateComplete
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
     await ribbon.updateComplete
-    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Marks"]')!
+    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Formatting"]')!
     await drawer.updateComplete
     const clear = drawer.querySelector<RibbonButton>('ribbon-button[action="removeMarks"]')!
     await clear.updateComplete

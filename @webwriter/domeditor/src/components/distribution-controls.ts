@@ -682,7 +682,7 @@ export class DistributionControls extends LitElement {
     if(!this.general && this.targets.every(state => state.canHaveMarks)) {
       const sets = configs.map(config => config.marks ?? distributionMarks)
       checked.set("mark:*", status(sets.flatMap(marks => distributionMarks.map(name => marks.includes(name)))))
-      entries.push({id: "mark:*", name: "Marks", icon: "Text", section: "Text", kind: "group"})
+      entries.push({id: "mark:*", name: "Formatting", icon: "Text", section: "Text", kind: "group"})
       for(const {name, label, icon} of markChoices) {
         const id = "mark:" + name
         checked.set(id, status(sets.map(marks => marks.includes(name))))

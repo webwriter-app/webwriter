@@ -678,7 +678,7 @@ describe("distribution reader runtime", () => {
   })
 
 
-  it("keeps the Marks trigger at the new line when a collapsed range has no box", async () => {
+  it("keeps the Formatting trigger at the new line when a collapsed range has no box", async () => {
     const {context} = setup("<p>First line<br><br></p>", ["edit"])
     const p = document.querySelector("p")!
     await waitForReady(context, p)
@@ -696,7 +696,7 @@ describe("distribution reader runtime", () => {
     expect(parseFloat(host.style.top) + 34).toBeLessThan(window.innerHeight - 24)
   })
 
-  it("uses the ribbon Marks drawer for editable text and preserves the selection across commands", async () => {
+  it("uses the ribbon Formatting drawer for editable text and preserves the selection across commands", async () => {
     const {context} = setup('<p>Before <a href="https://existing.example">link</a> after</p><p id="locked">Locked</p>',
       ["edit", "style"], [at("locked", config([]))])
     const p = document.querySelector("p")!
