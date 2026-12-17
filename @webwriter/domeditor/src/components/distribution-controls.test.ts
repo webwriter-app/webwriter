@@ -86,7 +86,7 @@ describe("distribution controls", () => {
     expect(root.querySelector('[data-permission="edit"]')!.getAttribute("aria-description")).toContain("Gestaltung")
     expect(root.querySelector(".grouping")!.getAttribute("title")).toContain("Gruppierung")
     expect([...root.querySelectorAll(".option-name")].map(option => option.textContent))
-      .toEqual(["einzeln", "Paar", "3er-Gruppe", "4er-Gruppe", "5er-Gruppe", "Alle"])
+      .toEqual(["Einzeln", "Paar", "3er-Gruppe", "4er-Gruppe", "5er-Gruppe", "Alle"])
     control.elementName = "table cell"
     control.state = makeState({effective: inheritedConfig})
     await control.updateComplete
@@ -669,7 +669,7 @@ describe("distribution controls", () => {
     const trigger = root.querySelector<HTMLButtonElement>(".grouping")!
     const buttons = [...root.querySelectorAll<HTMLButtonElement>(".grouping-options > button")]
     expect(buttons.map(button => button.querySelector(".option-name")?.textContent ?? button.textContent?.trim()))
-      .toEqual(["single", "pair", "Group of 3", "Group of 4", "Group of 5", "Everyone", "Custom…"])
+      .toEqual(["Single", "Pair", "Group of 3", "Group of 4", "Group of 5", "Everyone", "Custom…"])
     expect(root.querySelector("#size")).toBeNull()
     const [single, pair, three, four, five, everyone] = buttons
     expect(trigger.textContent).toContain("×3")

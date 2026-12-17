@@ -287,7 +287,6 @@ export class DistributionControls extends LitElement {
     }
     #grouping {width: min(11rem, calc(100vw - 1rem)); -webkit-user-select: none; user-select: none;}
     .grouping-options button {width: 100%; justify-content: flex-start; border-color: transparent; gap: .5rem;}
-    .grouping-options .option-name::first-letter {text-transform: uppercase;}
     .grouping-options .grouping-glyph {justify-content: center; width: 1.9rem; flex: none;}
     .grouping-options form {display: flex; align-items: center; gap: .25rem; padding: .25rem .1rem .1rem .4rem;}
     .grouping-options label {flex: 1;}
@@ -403,7 +402,7 @@ export class DistributionControls extends LitElement {
         <div class="grouping-options" ?data-default=${isDefault} role="group" aria-label=${t("Grouping")}>
           ${groupingPresets.map(value => html`<button type="button" aria-pressed=${size === value} ?disabled=${this.fieldsDisabled}
             @click=${() => this.setGroupingSize(value)}>
-            ${this.renderGroupingGlyph(value)}<span class="option-name">${groupingName(value)}</span>
+            ${this.renderGroupingGlyph(value)}<span class="option-name">${groupingName(value).replace(/^./u, letter => letter.toLocaleUpperCase(language()))}</span>
           </button>`)}
           <button type="button" aria-pressed=${custom} aria-expanded=${this.customGroupingOpen}
             aria-controls=${this.customGroupingOpen ? "custom-grouping" : nothing} ?disabled=${this.fieldsDisabled}
