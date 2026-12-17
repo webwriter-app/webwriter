@@ -863,24 +863,20 @@ describe("distribution controls", () => {
     expect(received[1].config?.items).toEqual([enumeration])
   })
 
-  it.each([true, false])("changes all or individual marks independently of additions (vertical %s)", async vertical => {
+  it.each([true, false])("lists formatting options without a redundant group (vertical %s)", async vertical => {
     const control = await mount(makeState({canHaveMarks: true, effective: inheritedConfig}))
     control.vertical = vertical
     const received = changes(control)
-    await chooseFromPicker(control, "Formatting")
+    await chooseFromPicker(control, "Bold")
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.filteredItems.some(item => item.name === "Formatting")).toBe(false)
+    expect(menu.shadowRoot!.querySelectorAll('[aria-label="Formatting"]')).toHaveLength(1)
     expect(menu.checked?.get("mark:math")).toBe("true")
     expect(menu.checked?.get("mark:cross-reference")).toBe("true")
-    expect(received[0].config).toEqual({...inheritedConfig, marks: []})
+    expect(received[0].config?.marks).not.toContain("b")
     control.state = makeState({canHaveMarks: true, local: received[0].config})
     await chooseFromPicker(control, "Bold")
-    expect(received[1].config).toEqual({...inheritedConfig, marks: ["b"]})
-    control.state = makeState({canHaveMarks: true, local: received[1].config})
-    await chooseFromPicker(control, "Citation")
-    expect(menu.checked?.get("mark:*")).toBe("mixed")
-    expect(received[2].config?.marks).toEqual(["b", "citation"])
-    await chooseFromPicker(control, "Formatting")
-    expect(received[3].config).toEqual(inheritedConfig)
+    expect(received[1].config).toEqual(inheritedConfig)
   })
 
   it("shows one Heading for all permitted levels and omits individual shapes", async () => {

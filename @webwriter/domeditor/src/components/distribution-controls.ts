@@ -690,16 +690,11 @@ export class DistributionControls extends LitElement {
     // admitted by this container. Do not grant insertion to enable it.
     const text = !this.general && this.targets.every(state => state.canHaveMarks)
     const formula = choices.delete("element:math")
-    const enabled = (config: DistributionConfig, name: string) =>
-      (config.marks ?? distributionMarks).includes(name) || name === "math" && additionSelected(config, "element:math")
-    if(text) {
-      checked.set("mark:*", status(configs.flatMap(config => distributionMarks.map(name => enabled(config, name)))))
-      entries.push({id: "mark:*", name: "Formatting", icon: "Text", section: "Text", kind: "group"})
-    }
     for(const {name, label, icon} of markChoices) {
       if(!text && !(formula && name === "math")) continue
       const id = "mark:" + name
-      checked.set(id, status(configs.map(config => enabled(config, name))))
+      checked.set(id, status(configs.map(config =>
+        (config.marks ?? distributionMarks).includes(name) || name === "math" && additionSelected(config, "element:math"))))
       entries.push({id, name: label, icon, section: "Text", kind: "mark"})
     }
     // The picker shows one heading. Keep the schema-approved levels as
@@ -739,10 +734,10 @@ export class DistributionControls extends LitElement {
       const enable = checked.get(id) !== "true"
       return this.updateConfig(config => {
         const current = config.marks ?? distributionMarks
-        const marks = distributionMarks.filter(key => name === "*" || key === name ? enable : current.includes(key))
+        const marks = distributionMarks.filter(key => key === name ? enable : current.includes(key))
         // An older explicit formula or preset grant must still be removable
         // through the single checkbox. Enabling formatting grants no insert.
-        if(!enable && (name === "math" || name === "*") && additionSelected(config, "element:math")) {
+        if(!enable && name === "math" && additionSelected(config, "element:math")) {
           const add = config.add.filter(key => additionId(key) !== "element:math")
           const items = config.items.filter(item => additionId(item.id) !== "element:math")
           return {...(add.length ? config : updatePermission(config, "add", false)), marks, add, items}
