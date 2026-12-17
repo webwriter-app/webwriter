@@ -236,14 +236,16 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
     const press = event.type === "pointerdown" || event.type === "mousedown"
     const frameOwner = press && event instanceof MouseEvent ? editor.features.selection.frameOwner(event) : null
     if(isAppendixInteraction(event) && !frameOwner) return
+    const target = frameOwner ?? (event.target instanceof Element ? event.target : null)
     if(event.type === "click") {
-      // Margin clicks can place a caret in a nearby editable paragraph.
-      // Use the original press, since pointer capture retargets clicks to BODY.
-      if(pressedOutside && root.getSelection()?.isCollapsed) dismissSelection(editor)
+      // Capture can retarget pointer clicks to BODY. Only clear a new caret
+      // placed by a margin click. Keyboard activation has no preceding press.
+      const dismiss = event instanceof MouseEvent && event.detail > 0
+        ? pressedOutside && root.getSelection()?.isCollapsed : !editor.allows("select", target)
       pressedOutside = false
+      if(dismiss) dismissSelection(editor)
       return
     }
-    const target = frameOwner ?? (event.target instanceof Element ? event.target : null)
     if(event.type === "pointerdown" && !editor.allows("select", target)) {
       pressedOutside = true
       dismissSelection(editor)

@@ -35,8 +35,8 @@ const pointerDown = (target: Element) => {
   target.dispatchEvent(event)
   return event
 }
-const click = (target: Element) => {
-  const event = new MouseEvent("click", {bubbles: true, cancelable: true, composed: true})
+const click = (target: Element, detail = 0) => {
+  const event = new MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail})
   target.dispatchEvent(event)
   return event
 }
@@ -183,14 +183,30 @@ describe("distribution reader runtime", () => {
     // A native click in the page margin can place a caret in the nearest paragraph.
     pointerDown(document.body)
     $.move(editable.firstChild!, 0)
-    click(document.body)
+    click(document.body, 1)
     expect(context.selected()).toBeNull()
     expect(document.getSelection()?.rangeCount).toBe(0)
     // Keep a native range the reader dragged to copy protected text.
     pointerDown(locked)
     $.selectRange(locked.firstChild!, 0, locked.firstChild!, 6)
-    click(locked)
+    click(locked, 1)
     expect(document.getSelection()?.toString()).toBe("Locked")
+  })
+
+  it.each(["move", "delete"] as const)("dismisses a %s selection on keyboard activation of a protected control", async permission => {
+    const {context} = setup('<p id="target">Selectable</p><input type="checkbox">', [], [at("target", config([permission]))])
+    await vi.waitFor(() => expect(context.editor).not.toBeNull())
+    const {selection, transformation} = context.editor!.features
+    const target = document.querySelector("p")!, control = document.querySelector("input")!
+    selection.selectElement(target)
+    expect(selection.selectedOrCapturedElement).toBe(target)
+    control.focus()
+    control.click()
+    expect(control.checked).toBe(true)
+    expect(document.activeElement).toBe(control)
+    expect(selection.selectedOrCapturedElement).toBeNull()
+    expect(transformation.target).toBeFalsy()
+    expect(document.designMode).toBe("off")
   })
 
   it("dismisses table and empty list selections on a press outside their region", async () => {
@@ -401,7 +417,7 @@ describe("distribution reader runtime", () => {
     expect(border.style.getPropertyValue("--hover-border-outset")).toBe("0px")
     expect(border.style.getPropertyValue("--hover-border-width")).toBe("4px")
     border.dispatchEvent(new PointerEvent("pointerdown", {button: 0, bubbles: true, composed: true, cancelable: true}))
-    click(document.body)
+    click(document.body, 1)
     await refreshTools()
     expect(document.designMode).toBe("on")
     expect($.selectedElement).toBe(editable)
