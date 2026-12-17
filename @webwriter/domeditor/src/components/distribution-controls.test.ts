@@ -807,8 +807,27 @@ describe("distribution controls", () => {
     await chooseFromPicker(control, "Formula")
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
     expect(menu.filteredItems.map(item => item.id)).toEqual(["element:*", "element:math"])
+    expect(menu.shadowRoot!.querySelector('[aria-label="Formatting"] .item-name')?.textContent).toBe("Formula")
     expect(received).toHaveLength(1)
     expect(received[0].config).toMatchObject({add: [], items: [], permissions: ["edit", "style"]})
+  })
+
+  it.each([true, false])("shows Formula only in Formatting on text containers (vertical %s)", async vertical => {
+    const formula = {id: "element:math", label: "Formula", html: "<math></math>"}
+    const preset = {id: "insert-math:fraction", label: "Fraction", html: "<math><mfrac/></math>"}
+    const local = {...inheritedConfig, marks: ["b"], add: [...inheritedConfig.add, preset.id], items: [...inheritedConfig.items, preset]}
+    const control = await mount(makeState({canHaveMarks: true, local}), [formula, preset])
+    control.vertical = vertical
+    const received = changes(control)
+    await chooseFromPicker(control, "Formula")
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.filteredItems.filter(item => /formula/i.test(item.name)))
+      .toMatchObject([{id: "mark:math", name: "Formula", kind: "mark"}])
+    expect(menu.shadowRoot!.querySelector('[aria-label="Elements"] .item')).toBeNull()
+    expect(received[0].config).toEqual({...inheritedConfig, marks: ["b"]})
+    control.state = makeState({canHaveMarks: true, local: received[0].config})
+    await chooseFromPicker(control, "Formula")
+    expect(received[1].config).toEqual({...inheritedConfig, marks: ["b", "math"]})
   })
 
   it("keeps List and Enumeration distinct while folding their styles into the corresponding element", async () => {

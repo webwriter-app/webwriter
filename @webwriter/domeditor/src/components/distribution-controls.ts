@@ -75,7 +75,7 @@ const markChoices = [
   {name: "color", label: "Text color", icon: "Color"},
   {name: "background-color", label: "Text background color", icon: "Highlight"},
   ...linkKinds.map(name => ({name, ...linkKindOptions[name]})),
-  {name: "math", label: "Inline formula", icon: "Formula"},
+  {name: "math", label: "Formula", icon: "Formula"},
 ]
 
 const defaultConfig = emptyDistributionConfig()
@@ -680,12 +680,16 @@ export class DistributionControls extends LitElement {
     group("group:lists", "Lists", "List", /^element:(ul|ol)$/)
     group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)
     if(!this.general && this.targets.every(state => state.canHaveMarks)) {
-      const sets = configs.map(config => config.marks ?? distributionMarks)
-      checked.set("mark:*", status(sets.flatMap(marks => distributionMarks.map(name => marks.includes(name)))))
+      const sets = configs.map(config => {
+        const marks = new Set(config.marks ?? distributionMarks)
+        if(additionSelected(config, "element:math")) marks.add("math")
+        return marks
+      })
+      checked.set("mark:*", status(sets.flatMap(marks => distributionMarks.map(name => marks.has(name)))))
       entries.push({id: "mark:*", name: "Formatting", icon: "Text", section: "Text", kind: "group"})
       for(const {name, label, icon} of markChoices) {
         const id = "mark:" + name
-        checked.set(id, status(sets.map(marks => marks.includes(name))))
+        checked.set(id, status(sets.map(marks => marks.has(name))))
         entries.push({id, name: label, icon, section: "Text", kind: "mark"})
       }
     }
@@ -699,6 +703,9 @@ export class DistributionControls extends LitElement {
     // The picker shows one heading. Keep the schema-approved levels as
     // individual templates so readers can still insert the correct level.
     for(const item of choices.values()) {
+      // Text containers already offer Formula in Formatting. Elsewhere the
+      // same row uses the schema-approved element insertion recipe.
+      if(item.id === "element:math" && checked.has("mark:math")) continue
       if(headingId.test(item.id)) {
         const id = "group:headings"
         if(groups.has(id)) continue
@@ -712,7 +719,8 @@ export class DistributionControls extends LitElement {
       checked.set(item.id, status(states))
       const [type, tag] = item.id.split(":")
       if(type === "element") {
-        entries.push({id: item.id, name: item.label, icon: getElementPresentation(tag).icon, section: "Media"})
+        entries.push({id: item.id, name: item.label, icon: getElementPresentation(tag).icon, section: "Media",
+          ...(tag === "math" ? {kind: "mark"} : {})})
       } else {
         const snippet = type === "user-snippet"
         entries.push({id: item.id, name: item.label, section: "Packages", kind: snippet ? "snippet" : "widget",
@@ -732,9 +740,16 @@ export class DistributionControls extends LitElement {
       const name = id.slice(5)
       const enable = checked.get(id) !== "true"
       return this.updateConfig(config => {
-        const marks = config.marks ?? distributionMarks
-        return {...config, marks: distributionMarks.filter(key =>
-          name === "*" || key === name ? enable : marks.includes(key))}
+        const current = config.marks ?? distributionMarks
+        const marks = distributionMarks.filter(key => name === "*" || key === name ? enable : current.includes(key))
+        // An older explicit formula or preset grant must still be removable
+        // through the single checkbox. Enabling formatting grants no insert.
+        if(!enable && (name === "math" || name === "*") && additionSelected(config, "element:math")) {
+          const add = config.add.filter(key => additionId(key) !== "element:math")
+          const items = config.items.filter(item => additionId(item.id) !== "element:math")
+          return {...(add.length ? config : updatePermission(config, "add", false)), marks, add, items}
+        }
+        return {...config, marks}
       })
     }
     const item = this.items.find(entry => entry.id === id)
