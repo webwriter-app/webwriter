@@ -221,6 +221,14 @@ export class DistributionFeature extends EditorFeature {
       if(error || hiddenByAncestor || (local ?? effective)?.view === false) return false
       return this.editor.features.widget.setPermission(element, name, value)
     },
+    readDistributionPickerTarget: ({identity, action}: {
+      type: "readDistributionPickerTarget", identity: string, action: string,
+    }) => {
+      const buttons = this.permissionButtons
+      if(!buttons?.pickerOpen || buttons.state?.identity !== identity
+        || !buttons.items.some(item => item.id === action && !item.html)) return null
+      return this.getState(resolveDistributionTarget(buttons.state as DistributionSelection))
+    },
     setDistributionInsertionExtras: ({identity, extra}: {
       type: "setDistributionInsertionExtras", identity: string, extra: DistributionItem[],
     }) => {

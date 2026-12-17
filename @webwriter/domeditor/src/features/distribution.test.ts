@@ -631,6 +631,13 @@ describe("DistributionFeature", () => {
     popup.dispatchEvent(Object.assign(new Event("beforetoggle"), {newState: "open"}))
     await buttons.updateComplete
     expect(buttons.items.some(item => item.id === "element:p")).toBe(true)
+    const identity = buttons.state!.identity
+    const action = "package-member:example/activity"
+    const read = () => feature().actions.readDistributionPickerTarget({type: "readDistributionPickerTarget", identity, action})
+    expect(read()).toBeNull()
+    feature().actions.setDistributionInsertionExtras({type: "setDistributionInsertionExtras", identity,
+      extra: [{id: action, label: "Activity", html: ""}]})
+    expect(read()?.identity).toBe(identity)
     const menu = popup.querySelector("domeditor-insertion-menu")!
     const choose = (id: string) => menu.dispatchEvent(new CustomEvent("insertion-menu-select", {detail: {id}}))
     choose("element:p")
@@ -642,6 +649,7 @@ describe("DistributionFeature", () => {
     expect(buttons.pickerOpen).toBe(true)
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
     expect(buttons.pickerOpen).toBe(false)
+    expect(read()).toBeNull()
     expect(toolbar()).toBe(buttons)
   })
 

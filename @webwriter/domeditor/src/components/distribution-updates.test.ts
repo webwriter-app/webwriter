@@ -148,6 +148,22 @@ describe("distribution updates", () => {
     expect(host.settings.userSnippets).toEqual([])
   })
 
+  it.each([true, false])("rechecks a deferred hovered choice before writing (still open %s)", async open => {
+    const {host, execute} = dropHost()
+    const hovered = {...state(), identity: "hovered", path: [2]}
+    const action = "package-member:example/activity"
+    const original = execute.getMockImplementation()! as (command: any) => Promise<any>
+    let reads = 0
+    execute.mockImplementation((command: any) => command.type === "readDistributionPickerTarget"
+      ? Promise.resolve(++reads === 1 || open ? hovered : null) : original(command))
+    host.distributionItems = [{id: action, label: "Activity", html: "<p>Example</p>"}]
+    await host.applyDistributionInsertion({general: false, target: hovered.identity, action}, true)
+    expect(reads).toBe(2)
+    const writes = execute.mock.calls.filter(([command]: any[]) => command.type === "setDistributionConfig")
+    expect(writes).toHaveLength(open ? 1 : 0)
+    if(open) expect(writes[0][0]).toMatchObject({identity: "hovered", path: [2]})
+  })
+
   it("resolves a package drag to a specific member and saves its policy before installing", async () => {
     const {host, execute} = dropHost()
     const member = {id: "widget", label: "Widget", insertable: true, kind: "widget", tagName: "sample-widget", packageName: "sample"}

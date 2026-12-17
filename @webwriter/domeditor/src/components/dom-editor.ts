@@ -8181,15 +8181,20 @@ export class DomEditor extends LitElement {
     return write
   }
 
-  private handleDistributionInsertDrop = async (event: CustomEvent<DistributionInsertDrop>) => {
-    const {general, target, action, token} = event.detail
-    const activeTarget = () => this.distributionTarget(target, general)
-    const initial = activeTarget()
-    if(!initial || initial.identity !== target || this.htmlPending || this.historyState.preview !== null
-      || !general && (initial.canHaveContent === false || initial.hiddenByAncestor || (initial.local ?? initial.effective)?.view === false)) return
-    this.handleRibbonDragEnd()
+  private handleDistributionInsertDrop = (event: CustomEvent<DistributionInsertDrop>) =>
+    this.applyDistributionInsertion(event.detail)
+
+  private async applyDistributionInsertion({general, target, action, token}: DistributionInsertDrop, overlay = false) {
+    // A hovered panel can belong to a different element than the toolbox selection.
+    const activeTarget = () => overlay && action
+      ? this.execute({type: "readDistributionPickerTarget", identity: target, action}) as Promise<DistributionSelection | null>
+      : this.distributionTarget(target, general)
     let frame = this.frameRevision
     try {
+      const initial = overlay ? await activeTarget() : this.distributionTarget(target, general)
+      if(!initial || initial.identity !== target || frame !== this.frameRevision || this.htmlPending || this.historyState.preview !== null
+        || !general && (initial.canHaveContent === false || initial.hiddenByAncestor || (initial.local ?? initial.effective)?.view === false)) return
+      this.handleRibbonDragEnd()
       let item: DistributionItem | undefined
       let snippet: {id: string, html: string, label: string} | undefined
       let install: WebWriterPackage | undefined
@@ -8215,13 +8220,13 @@ export class DomEditor extends LitElement {
           const [packages, html] = await Promise.all([
             this.resolveSnippetPackages(pkg, member, installed), this.packageMemberHTML(member),
           ])
-          if(!html || frame !== this.frameRevision || installed !== this.installedPackages || activeTarget()?.identity !== initial.identity) return
+          if(!html || frame !== this.frameRevision || installed !== this.installedPackages || (await activeTarget())?.identity !== initial.identity) return
           if(packages !== installed) {
             await this.distributionWriteQueue
-            const current = activeTarget()
+            const current = await activeTarget()
             if(current?.identity !== initial.identity || frame !== this.frameRevision || installed !== this.installedPackages) return
             const anchor = await this.execute({type: "captureDistributionTarget", path: current.path, identity: current.identity})
-            if(anchor === undefined || frame !== this.frameRevision || installed !== this.installedPackages || activeTarget()?.identity !== initial.identity) return
+            if(anchor === undefined || frame !== this.frameRevision || installed !== this.installedPackages || (await activeTarget())?.identity !== initial.identity) return
             await this.loadPreparedPackages(installed, packages)
             if(++frame !== this.frameRevision || this.installedPackages !== packages) return
             restoredTarget = await this.execute({type: "readDistributionTarget", anchor}) as DistributionSelection | null
@@ -8242,7 +8247,7 @@ export class DomEditor extends LitElement {
         }
       }
       // Resolve against the latest projected policy without applying an asynchronous drop to a new selection.
-      const current = restoredTarget ?? activeTarget()
+      const current = restoredTarget ?? await activeTarget()
       if(!item?.html || !current || !restoredTarget && current.identity !== initial.identity || frame !== this.frameRevision) return
       const config = current.local ?? current.effective ?? emptyDistributionConfig()
       if(!general && (current.canHaveContent === false || current.hiddenByAncestor || config.view === false)) return
@@ -8256,7 +8261,7 @@ export class DomEditor extends LitElement {
       // Save the policy before package installation reloads the frame, preserving its authored target.
       if(install) await this.setPackageInstalled(install, true)
     }
-    catch(error) { this.refreshDistributionState(initial.identity, error instanceof Error ? error.message : String(error)) }
+    catch(error) { this.refreshDistributionState(target, error instanceof Error ? error.message : String(error)) }
   }
 
   private handleToolboxChange = (event: Event) => {
@@ -9551,10 +9556,8 @@ export class DomEditor extends LitElement {
       const {identity, action} = event.data
       if(!this.isEditorMessage(event) || typeof identity !== "string") return
       if(event.data.type === "editor-distribution-items") void this.loadDistributionItems({targets: [identity], general: false}, true)
-      else if(typeof action === "string" && action.startsWith("package-member:") && this.distributionTarget(identity)) {
-        void this.handleDistributionInsertDrop(new CustomEvent("distribution-insert-drop", {
-          detail: {general: false, target: identity, action},
-        }))
+      else if(typeof action === "string" && action.startsWith("package-member:")) {
+        void this.applyDistributionInsertion({general: false, target: identity, action}, true)
       }
       return
     }
