@@ -14,6 +14,7 @@ export interface DistributionItem {
   html: string
 }
 
+export const distributionMarks: readonly string[]
 export interface DistributionConfig {
   version: 1
   scope: DistributionScope
@@ -22,6 +23,8 @@ export interface DistributionConfig {
   /** Defaults to visible. A hidden element's entire subtree is private to the host. */
   view?: boolean
   permissions: DistributionPermission[]
+  /** Omitted allows all inline controls with Edit. An empty list restricts editing to plain text. */
+  marks?: string[]
   add: string[]
   items: DistributionItem[]
 }

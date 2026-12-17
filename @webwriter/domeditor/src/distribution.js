@@ -14,9 +14,16 @@ export const distributionPermissions = Object.freeze([
   "insert",
 ])
 
+// The same keys identify reader controls and their serialized allowlist.
+export const distributionMarks = Object.freeze([
+  "b", "i", "u", "s", "sup", "sub", "code", "kbd",
+  "font-family", "font-size", "color", "background-color",
+  "link", "cross-reference", "citation", "attachment", "popup", "math",
+])
+
 const scopes = new Set(["individual", "group", "all"])
 const permissionSet = new Set(distributionPermissions)
-const configKeys = new Set(["version", "scope", "groupSize", "view", "permissions", "add", "items"])
+const configKeys = new Set(["version", "scope", "groupSize", "view", "permissions", "add", "items", "marks"])
 const itemKeys = new Set(["id", "label", "html"])
 const MAX_STRING = 256
 const MAX_ITEM_HTML = 1_000_000
@@ -78,6 +85,11 @@ export function validateDistributionConfig(value) {
     return permission
   })
   if (new Set(permissions).size !== permissions.length) throw new TypeError("Duplicate distribution permission")
+  if (value.marks !== undefined && (!Array.isArray(value.marks)
+    || new Set(value.marks).size !== value.marks.length
+    || !value.marks.every(mark => distributionMarks.includes(mark)))) {
+    throw new TypeError("Invalid distribution marks")
+  }
   const add = value.add.map(validateAddEntry)
   if (new Set(add).size !== add.length) throw new TypeError("Duplicate distribution add entry")
   if (value.items.length > MAX_ITEMS) throw new TypeError("Too many distribution items")
@@ -101,6 +113,7 @@ export function validateDistributionConfig(value) {
   })
   return { version: 1, scope: value.scope,
     ...(value.scope === "group" && value.groupSize !== undefined ? {groupSize: value.groupSize} : {}),
+    ...(value.marks && value.marks.length < distributionMarks.length ? {marks: [...value.marks]} : {}),
     ...(value.view === false ? {view: false} : {}), permissions, add, items }
 }
 

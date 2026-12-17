@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  distributionMarks,
   distributionPermissions,
   distributionTarget,
   decodeDistributionConfig,
@@ -37,6 +38,17 @@ describe("distribution config", () => {
     expect(canonical).not.toBe(input)
     expect(canonical.items).not.toBe(input.items)
     expect(decodeDistributionConfig(encodeDistributionConfig(input))).toEqual(canonical)
+  })
+
+  it("round trips plain text and limited mark sets without changing insertion grants", () => {
+    for(const marks of [[], ["b", "citation", "math"]]) {
+      const policy = config({marks})
+      expect(decodeDistributionConfig(encodeDistributionConfig(policy))).toEqual(policy)
+    }
+    expect(validateDistributionConfig(config({marks: [...distributionMarks]}))).toEqual(config())
+    for(const marks of ["b", ["b", "b"], ["script"], [null]]) {
+      expect(() => validateDistributionConfig(config({marks}))).toThrow(TypeError)
+    }
   })
 
   it("keeps an explicit empty permissions override", () => {
