@@ -6,7 +6,7 @@ import {$, adjacentElement, isAppendixInteraction, isCaretAtBoundary, isWidgetSh
 import {WidgetDataStorage} from "./widget-data-storage"
 import {effectiveDistribution, hydrateDistributionInstructions, readDistributionConfigs} from "./distribution-dom"
 import {authoredFigureIds, distributionFragment, distributionSnapshot} from "./distribution-snapshot"
-import {canWrapDistributionFigure, validateDistributionChange} from "./distribution-validation.js"
+import {canWrapDistributionFigure, isInlineFormula, validateDistributionChange} from "./distribution-validation.js"
 import type {DistributionConfig, DistributionPermission} from "./distribution.js"
 import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
 import {language, languageDirection, setReaderLanguage, t} from "./site-language"
@@ -359,6 +359,8 @@ export function mountDistributionReader(root: Document, options: Pick<DOMEditorO
       if(canvasFallback) canvasFallback.disabled = true
       editor = new DOMEditor({...options, reader: {allows: (permission, element) => {
         if(permission === "select") return ["edit", "move", "delete"].some(action => context.allows(action as DistributionPermission, element))
+        if(permission === "removeInlineFormula") return context.allows("edit", element)
+          && policy(element)?.marks?.includes("math") !== false && isInlineFormula(snapshot(element))
         // The wrapper belongs to the parent. Never reparent a separately configured region.
         if(permission === "wrapFigure") return context.allows("insert", element.parentElement)
           && canWrapDistributionFigure(policy(element.parentElement))

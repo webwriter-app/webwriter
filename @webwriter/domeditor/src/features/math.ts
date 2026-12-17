@@ -666,6 +666,11 @@ export class MathFeature extends EditorFeature {
     return true
   }
 
+  private canRemove(math: Element) {
+    return this.editor.allows("delete", math) || Boolean(this.textBlockAt(math.parentNode)
+      && this.editor.allows("removeInlineFormula", math))
+  }
+
   execute(command: string): boolean {
     const math = this.activeMath
     if(!math) return false
@@ -708,7 +713,7 @@ export class MathFeature extends EditorFeature {
       const selected = this.selectedMath === math
       const contents = !range.collapsed && range.startContainer === math && range.startOffset === 0
         && range.endContainer === math && range.endOffset === math.childNodes.length
-      if((selected || contents) && this.editor.allows("delete", math)) {
+      if((selected || contents) && this.canRemove(math)) {
         const point = before(math)
         math.remove()
         $.move(...point)
@@ -1966,7 +1971,7 @@ export class MathFeature extends EditorFeature {
     for(const previous of this.marked) {
       if(previous === root || mathRoot(previous) !== previous || previous.getAttribute("display") === "block"
         || !selection?.rangeCount || previous.contains(selection.anchorNode) || previous.contains(selection.focusNode)
-        || selection.getRangeAt(0).intersectsNode(previous) || !emptyMath(previous)) continue
+        || selection.getRangeAt(0).intersectsNode(previous) || !emptyMath(previous) || !this.canRemove(previous)) continue
       const parent = previous.parentNode!
       const index = indexOf(previous)
       const anchor = selection.anchorNode!, focus = selection.focusNode!

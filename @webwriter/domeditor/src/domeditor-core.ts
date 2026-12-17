@@ -208,7 +208,7 @@ const lockedAppendixStylesheet = createStylesheet(`
   :is(:host, .◆fullscreen-appendix) > :not(slot):not(.◆fullscreen-appendix):not(.◆ai-review-toolbar) { display: none !important; }
 `)
 
-type EditorPermission = import("./distribution.js").DistributionPermission | "select" | "wrapFigure"
+type EditorPermission = import("./distribution.js").DistributionPermission | "select" | "wrapFigure" | "removeInlineFormula"
 
 /** DOMEditor
  * Core (transactions, schema, communication)

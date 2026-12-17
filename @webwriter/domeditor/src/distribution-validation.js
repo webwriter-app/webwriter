@@ -15,6 +15,17 @@ const geometry = new Set(("x y x1 y1 x2 y2 cx cy r rx ry width height d points d
 const tokens = new Set(("mi mn mo mtext ms mrow msqrt mtd mstyle mpadded mphantom merror menclose mspace "
   + "mfrac mroot msup msub msubsup mover munder munderover mtable mtr").split(" "))
 
+const formulaPart = node => node.name === "#text" || node.namespace === math && tokens.has(node.name) && !node.policy
+  && Object.keys(node.attrs).every(name => ["mathvariant", "linethickness", "notation"].includes(name))
+  && node.children.every(formulaPart)
+
+/** Only the inline formatting supported by the formula keyboard is reversible under Edit. */
+export function isInlineFormula(node) {
+  return node?.namespace === math && node.name === "math" && !node.policy
+    && Object.keys(node.attrs).every(key => key === "display" && node.attrs.display === "inline")
+    && node.children.every(formulaPart)
+}
+
 const editableAttributes = {
   img: ["src", "alt"], source: ["src", "type", "media"], video: ["src", "poster", "controls", "muted", "loop", "aria-label"],
   audio: ["src", "controls", "muted", "loop", "aria-label"], iframe: ["aria-label"], svg: ["aria-label"],
@@ -146,9 +157,6 @@ export function validateDistributionChange(before, after, parseFragment, authore
         return shapeAttribute(name, value)
       })
       && node.children.every(child => child.name === "#text" || shapePart(child))
-    const formulaPart = node => node.name === "#text" || node.namespace === math && tokens.has(node.name) && !node.policy
-      && Object.keys(node.attrs).every(name => ["mathvariant", "linethickness", "notation"].includes(name))
-      && node.children.every(formulaPart)
     const markAllowed = (node, key) => policy(node)?.marks?.includes(key) !== false
     const styleMarks = ["font-family", "font-size", "color", "background-color"]
     const linkFields = ["href", "title", "target", "rel", "data-reference", "data-reference-locator", "download", "data-ww-attachment"]
@@ -248,9 +256,7 @@ export function validateDistributionChange(before, after, parseFragment, authore
       }
       return false
     }
-    const inlineFormula = node => node.namespace === math && node.name === "math" && !node.policy
-      && Object.keys(node.attrs).every(key => key === "display" && node.attrs.display === "inline")
-      && inText(node) && markAllowed(node, "math") && node.children.every(formulaPart)
+    const inlineFormula = node => isInlineFormula(node) && inText(node) && markAllowed(node, "math")
     const inlinePopup = (node, inserted) => {
       const [button, content] = node.children
       const id = content?.attrs?.id
@@ -521,7 +527,7 @@ export function validateDistributionChange(before, after, parseFragment, authore
         }
         else if(child.name === "#text") { if(!allows(old, "edit")) return false }
         else if(child.name === "#comment" && allows(old, "edit") && retainedComment(child)) continue
-        else if(!child.attrs || !(allAllow(child, "delete") || allAllow(child, "edit") && prose(child))) return false
+        else if(!child.attrs || !(allAllow(child, "delete") || allAllow(child, "edit") && (prose(child) || inlineFormula(child)))) return false
       }
       const oldOrder = previous.filter((_, index) => used.has(index))
       const newOrder = [...matches.values()].filter(child => parents.get(child) === old)

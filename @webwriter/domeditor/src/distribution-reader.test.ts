@@ -304,6 +304,31 @@ describe("distribution reader runtime", () => {
     expect(appendix.querySelector("dom-editor-shape-keyboard")).toBeNull()
   })
 
+  it.each(["default", "disabled", "protected", "block"])("deletes only permitted inline formatting under Edit (%s)", async mode => {
+    const formula = mathElement("math", mathElement("mrow", mathElement("mi", "x")))
+    if(mode === "block") formula.setAttribute("display", "block")
+    const paragraph = document.createElement("p")
+    paragraph.append("Before ", formula, " after")
+    document.body.append(paragraph)
+    document.documentElement.id = crypto.randomUUID()
+    writeDistributionConfig(paragraph, {...config(["edit"]), ...(mode === "disabled" ? {marks: ["b"]} : {})})
+    if(mode === "protected") writeDistributionConfig(formula, config(["edit"]))
+    context = mountDistributionReader(document)!
+    await waitForReady(context, paragraph)
+    expect(context.allows("delete", formula)).toBe(false)
+    $.selectElement(formula)
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true, cancelable: true}))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(formula.isConnected).toBe(mode !== "default")
+    expect(paragraph.querySelector("math")).toBe(mode === "default" ? null : formula)
+    expect(paragraph.textContent).toBe(mode === "default" ? "Before  after" : "Before x after")
+    if(mode !== "default") {
+      $.selectElement(formula)
+      expect(context.editor!.features.math.execute("keyboard:delete:backward")).toBe(false)
+      expect(formula.isConnected).toBe(true)
+    }
+  })
+
   it("routes an editable formula's keyboard to its native caret without granting document insertion", async () => {
     const formula = mathElement("math", mathElement("mrow", mathElement("mi", "x")))
     formula.setAttribute("display", "block")

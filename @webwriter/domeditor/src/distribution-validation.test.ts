@@ -346,18 +346,21 @@ describe("validateDistributionChange", () => {
     const math = after.createElementNS("http://www.w3.org/1998/Math/MathML", "math")
     math.append(after.createElementNS(math.namespaceURI, "mrow"))
     after.querySelector("p")!.append(math)
-    const check = (marks?: string[]) => {
+    const check = (allowed: boolean, marks?: string[]) => {
       const policies = new Map([["p", {...emptyDistributionConfig(), permissions: ["edit"] as DistributionConfig["permissions"], marks}]])
-      return validateDistributionChange(snapshot(before.documentElement, policies), snapshot(after.documentElement, policies), parseFragment)
+      const plain = snapshot(before.documentElement, policies)
+      const formula = snapshot(after.documentElement, policies)
+      expect(validateDistributionChange(plain, formula, parseFragment)).toBe(allowed)
+      expect(validateDistributionChange(formula, plain, parseFragment)).toBe(allowed)
     }
-    expect(check()).toBe(true)
-    expect(check(["math"])).toBe(true)
-    expect(check([])).toBe(false)
+    check(true)
+    check(true, ["math"])
+    check(false, [])
     math.setAttribute("display", "block")
-    expect(check()).toBe(false)
+    check(false)
     math.removeAttribute("display")
     math.firstElementChild!.setAttribute("onclick", "evil()")
-    expect(check()).toBe(false)
+    check(false)
   })
 
   it("moves an explicitly permitted item past fixed siblings without granting movement to those siblings", () => {
