@@ -152,7 +152,7 @@
   " (not checked)": " (لم يتم التحقق)",
   " (timed out)": " (الوقت خارج)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ عجلة للتكبير · مساحة أو متوسط السحب إلى مقلاة",
-  "++ Search elements": "++ عناصر البحث",
+  "Search elements": "عناصر البحث",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". تقوم الخدمة بتشغيلها بمفتاحها الخاص ، لذلك لا يوجد شيء للدخول إليه هنا ، ولا يمكن تغييرها أو حذفها.",
   "A new version of WebWriter is available. Save your work, then reload.": "يتوفر إصدار جديد من WebWriter. احفظ عملك، ثم أعيد التحميل.",
   "A recovered session recording is available": "تسجيل الجلسة المستردة متاح",

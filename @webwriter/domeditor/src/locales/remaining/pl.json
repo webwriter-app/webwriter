@@ -145,7 +145,7 @@
   " (timed out)": " (wyczekanie)",
   "(current)": "(obecnie)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ koło do powiększenia · Miejsce lub środkowo-przeciąganie do patelni",
-  "++ Search elements": "++ Elementy wyszukiwania",
+  "Search elements": "Elementy wyszukiwania",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Serwis uruchamia go z własnym kluczem, więc nie ma tu nic do włączenia i nie można go zmienić ani usunąć.",
   "A new version of WebWriter is available. Save your work, then reload.": "Dostępna jest nowa wersja WebWriter. Zapisz swoją pracę, a następnie przeładuj.",
   "A recovered session recording is available": "Dostępne jest odzyskane nagranie sesji",

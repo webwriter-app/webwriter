@@ -3,7 +3,7 @@
   " (timed out)": " (időzített)",
   "(current)": "(jelenlegi)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ kerék a nagyításhoz · Tér vagy közép-húzás a pásztázáshoz",
-  "++ Search elements": "++ Keresési elemek",
+  "Search elements": "Keresési elemek",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". A szolgáltatás saját kulccsal működteti, így itt nincs mit beírni, és nem módosítható vagy törölhető.",
   "A new version of WebWriter is available. Save your work, then reload.": "A WebWriter új verziója elérhető. Mentsd el a munkádat, majd töltsd be újra.",
   "A recovered session recording is available": "A helyreállított munkamenet-felvétel elérhető",

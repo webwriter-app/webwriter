@@ -3,7 +3,7 @@
   " (timed out)": " (زمان بندی شده)",
   "(current)": "(در حال حاضر)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ چرخ برای زوم کردن · فضا یا کشیدن متوسط به تاپان",
-  "++ Search elements": "++ عناصر جستجو",
+  "Search elements": "عناصر جستجو",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". این سرویس آن را با کلید خود اجرا می کند، بنابراین هیچ چیز برای ورود به اینجا وجود ندارد و نمی توان آن را تغییر داد یا حذف کرد.",
   "A new version of WebWriter is available. Save your work, then reload.": "نسخه جدیدی از WebWriter در دسترس است. کار خود را ذخیره کنید، سپس دوباره بارگذاری کنید.",
   "A recovered session recording is available": "یک ضبط جلسه بهبود یافته در دسترس است",

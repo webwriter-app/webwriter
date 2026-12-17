@@ -136,7 +136,7 @@
   " (timed out)": " (getimed)",
   "(current)": "(huidige)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ wiel om te zoomen · Ruimte of midden-sleep naar pan",
-  "++ Search elements": "++ Zoekelementen",
+  "Search elements": "Zoekelementen",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". De service draait het met zijn eigen sleutel, dus er is hier niets in te voeren en het kan niet worden gewijzigd of verwijderd.",
   "A new version of WebWriter is available. Save your work, then reload.": "Een nieuwe versie van WebWriter is beschikbaar. Sla je werk op en laad opnieuw.",
   "A recovered session recording is available": "Een herstelde sessie opname is beschikbaar",

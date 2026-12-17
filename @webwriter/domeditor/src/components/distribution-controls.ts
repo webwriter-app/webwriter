@@ -765,7 +765,7 @@ export class DistributionControls extends LitElement {
     const {entries, checked} = this.insertionChoices
     return html`<div class="picker">
       <input class="picker-search" type="search" data-ribbon-input-persistent
-        placeholder=${t("++ Search elements")} aria-label=${t("Search elements to allow")}
+        placeholder=${t("Search elements")} aria-label=${t("Search elements to allow")}
         .value=${this.query} @input=${(event: Event) => { this.query = (event.currentTarget as HTMLInputElement).value }}
         @keydown=${this.onPickerKeydown}>
       <domeditor-insertion-menu inline .open=${true} .query=${this.query}

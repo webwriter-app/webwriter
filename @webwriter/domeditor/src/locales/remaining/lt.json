@@ -3,7 +3,7 @@
   " (timed out)": " (nutrauktas laikas)",
   "(current)": "(srovė)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ ratas priartinti · Erdvė arba vidurys-drag į keptuvę",
-  "++ Search elements": "++ Paieškos elementai",
+  "Search elements": "Paieškos elementai",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". . Paslauga veikia su savo raktu, todėl čia nėra nieko, ko reikia įvesti, ir ji negali būti pakeista ar ištrinta.",
   "A new version of WebWriter is available. Save your work, then reload.": "Yra nauja WebWriter versija. Išsaugoti savo darbą, tada perkrauti.",
   "A recovered session recording is available": "Galimas atkurtas sesijos įrašas",

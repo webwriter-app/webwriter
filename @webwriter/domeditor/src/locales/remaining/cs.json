@@ -3,7 +3,7 @@
   " (timed out)": " (načasováno)",
   "(current)": "(aktuální)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ kolečko pro přiblížení · Prostor nebo middle-drag na pánev",
-  "++ Search elements": "++ Vyhledávací prvky",
+  "Search elements": "Vyhledávací prvky",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Služba ji spouští s vlastním klíčem, takže zde není co zadávat a nelze ji změnit ani odstranit.",
   "A recovered session recording is available": "K dispozici je obnovená nahrávka relace",
   "A sentance": "Věta",

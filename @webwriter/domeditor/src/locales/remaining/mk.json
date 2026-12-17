@@ -3,7 +3,7 @@
   " (timed out)": "(темнува)",
   "(current)": "(тековно)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ тркалото за зумирање",
-  "++ Search elements": "Број на обиди:",
+  "Search elements": "Пребарај елементи",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": "Сервисот го води со свој клуч, па нема ништо за внесување, а не може да се промени или избрише.",
   "A new version of WebWriter is available. Save your work, then reload.": "Има достапна нова верзија на WebWriter. Зачувајте си ја работата, па пак наполнете.",
   "A recovered session recording is available": "Достапна е снимка од сесијата",

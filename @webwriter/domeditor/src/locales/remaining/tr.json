@@ -3,7 +3,7 @@
   " (timed out)": " (zamanlanmış)",
   "(current)": "(Mevcut)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ tekerlek zoom · Uzay veya orta sürüklenmek için tava",
-  "++ Search elements": "++ arama elemanları",
+  "Search elements": "arama elemanları",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". . Hizmet onu kendi anahtarıyla çalıştırır, bu yüzden buraya girecek bir şey yoktur ve değiştirilemez veya silinemez.",
   "A new version of WebWriter is available. Save your work, then reload.": "WebWriter'ın yeni bir sürümü mevcuttur. İşinizi kaydedin, sonra yeniden yükleyin.",
   "A recovered session recording is available": "Kurtarılan bir oturum kaydı mevcuttur",

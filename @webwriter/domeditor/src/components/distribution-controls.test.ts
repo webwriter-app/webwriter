@@ -126,6 +126,7 @@ describe("distribution controls", () => {
     await control.updateComplete
     const menu = root.querySelector<InsertionMenu>("domeditor-insertion-menu")!
     await menu.updateComplete
+    expect(root.querySelector<HTMLInputElement>(".picker-search")!.placeholder).not.toContain("+")
     expect([...menu.shadowRoot!.querySelectorAll('[aria-checked=true] .item-name')].map(label => label.textContent)).toEqual(["Absatz", "Paragraph"])
     control.additionalStates = []
     control.elementName = "GeoGebra Quiz"
@@ -602,7 +603,7 @@ describe("distribution controls", () => {
     openPicker(control)
     await control.updateComplete
     const search = control.shadowRoot!.querySelector<HTMLInputElement>(".picker-search")!
-    expect(search.placeholder).toBe("++ Search elements")
+    expect(search.placeholder).toBe("Search elements")
     expect(search.getAttribute("aria-label")).toBe("Search elements to allow")
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
     await menu.updateComplete

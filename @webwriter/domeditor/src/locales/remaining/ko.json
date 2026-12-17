@@ -151,7 +151,7 @@
   " (timed out)": " (타임 아웃)",
   "(current)": "(현재)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ 휠 줌 · 스페이스 또는 중간 드래그를 팬으로",
-  "++ Search elements": "++ 검색 요소",
+  "Search elements": "검색 요소",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". 서비스는 자체 키로 실행되므로 여기에 입력 할 것이 없으며 변경하거나 삭제할 수 없습니다.",
   "A recovered session recording is available": "복구 된 세션 녹화가 가능합니다.",
   "A sentance": "센스",

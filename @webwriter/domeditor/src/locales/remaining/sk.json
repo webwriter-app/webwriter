@@ -3,7 +3,7 @@
   " (timed out)": " (načasovaný výstup)",
   "(current)": "(aktuálne)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ odbočovanie od kolesa · Priestor alebo stredný ťah na panvicu",
-  "++ Search elements": "++ Vyhľadávacie prvky",
+  "Search elements": "Vyhľadávacie prvky",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Služba ho prevádzkuje s vlastným kľúčom, takže tu nie je čo vstúpiť a nemôže byť zmenená alebo odstránená.",
   "A new version of WebWriter is available. Save your work, then reload.": "K dispozícii je nová verzia WebWriter. Ušetrite svoju prácu a potom znovu načítajte.",
   "A recovered session recording is available": "K dispozícii je obnovený záznam relácie",

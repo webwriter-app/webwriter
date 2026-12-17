@@ -152,7 +152,7 @@
   " (timed out)": " (時間外)",
   "(current)": "(現在)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ ズームするホイール ・ スペースまたは中間ドラッグでパンに",
-  "++ Search elements": "++ 検索要素",
+  "Search elements": "検索要素",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". サービスは独自のキーで実行するため、ここに入力するものは何もありません。変更または削除することはできません。",
   "A recovered session recording is available": "復旧したセッション録画が利用可能です",
   "A sentance": "メッセージ",

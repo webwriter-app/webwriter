@@ -145,7 +145,7 @@
   " (timed out)": " (已定時)",
   "(current)": "(目前)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ 輪子可變焦 · 空間或中段式平底鍋",
-  "++ Search elements": "++ 搜尋元素",
+  "Search elements": "搜尋元素",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". 本服務使用其專屬金鑰,因此此處無需輸入任何內容,且無法變更或刪除。",
   "A new version of WebWriter is available. Save your work, then reload.": "可使用 WebWriter 的新版本。 儲存您的工作,然後重新載入。",
   "A recovered session recording is available": "已恢復的會話錄音可供使用",

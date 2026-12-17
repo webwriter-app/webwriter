@@ -177,7 +177,7 @@
   " (not checked)": " (nicht geprüft)",
   " (timed out)": " (auszeitlich)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ Rad zum Zoomen · Leerraum oder mittlerer Zug in die Pfanne",
-  "++ Search elements": "++ Suchelemente",
+  "Search elements": "Suchelemente",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Der Dienst führt es mit einem eigenen Schlüssel aus, so dass hier nichts einzugeben ist, und er kann nicht geändert oder gelöscht werden.",
   "A new version of WebWriter is available. Save your work, then reload.": "Eine neue Version von WebWriter ist verfügbar. Änderungen speichern und die Seite neu laden.",
   "A recovered session recording is available": "Eine wiederhergestellte Sitzungsaufzeichnung ist verfügbar",

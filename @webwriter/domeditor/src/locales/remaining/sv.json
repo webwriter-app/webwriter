@@ -3,7 +3,7 @@
   " (timed out)": " (tidsanställd)",
   "(current)": "(nuvarande)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ hjul för att zooma · Utrymme eller mellandrag till pan",
-  "++ Search elements": "++ Sök element",
+  "Search elements": "Sök element",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Tjänsten kör den med sin egen nyckel, så det finns inget att komma in här, och det kan inte ändras eller raderas.",
   "A new version of WebWriter is available. Save your work, then reload.": "En ny version av WebWriter finns tillgänglig. Spara ditt arbete och ladda sedan om.",
   "A recovered session recording is available": "En återvunnen sessionsinspelning är tillgänglig",

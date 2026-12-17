@@ -3,7 +3,7 @@
   " (timed out)": " (aikakatkaistu)",
   "(current)": "(virta)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ pyörä zoomata · Tilaa tai keskivetoa pannulle",
-  "++ Search elements": "++ Hakuelementit",
+  "Search elements": "Hakuelementit",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Palvelu käyttää sitä omalla avaimellaan, joten tähän ei pääse mitään, eikä sitä voi muuttaa tai poistaa.",
   "A recovered session recording is available": "Palautettu istuntotallenne on käytettävissä",
   "A sentance": "Tuomio",

@@ -3,7 +3,7 @@
   " (timed out)": " (изтекъл срок)",
   "(current)": "(текущ)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ колело за мащабиране · Пространство или средно влачене до тиган",
-  "++ Search elements": "++ Елементи за търсене",
+  "Search elements": "Елементи за търсене",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Услугата го управлява със собствен ключ, така че няма какво да се въведе тук и не може да бъде променяно или изтривано.",
   "A new version of WebWriter is available. Save your work, then reload.": "Налична е нова версия на WebWriter. Запазете работата си, след това презаредете.",
   "A recovered session recording is available": "Наличен е възстановен запис на сесията",

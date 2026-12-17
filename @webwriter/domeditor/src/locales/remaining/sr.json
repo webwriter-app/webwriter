@@ -3,7 +3,7 @@
   " (timed out)": " (темпирано)",
   "(current)": "(струјно)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ точак за зумирање · Простор или средњи вуци за тигањ",
-  "++ Search elements": "++ Елементи претраге",
+  "Search elements": "Елементи претраге",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Услуга га покреће сопственим кључем, тако да овде нема шта да се уђе и не може се променити или избрисати.",
   "A recovered session recording is available": "Доступно је обновљено снимање сесије",
   "A sentance": "Тенсан",

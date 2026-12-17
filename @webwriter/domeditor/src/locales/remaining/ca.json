@@ -3,7 +3,7 @@
   " (timed out)": " (s'ha publicat)",
   "(current)": "(actual)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ roda per fer zoom · Espai o arrossegament mitjà a la paella",
-  "++ Search elements": "++ Elements de cerca",
+  "Search elements": "Elements de cerca",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". El servei l'executa amb la seva pròpia clau, de manera que no hi ha res a entrar aquí, i no es pot canviar ni eliminar.",
   "A new version of WebWriter is available. Save your work, then reload.": "Hi ha disponible una nova versió de WebWriter. Guarda el teu treball i torna a carregar.",
   "A recovered session recording is available": "Hi ha disponible un enregistrament de sessió recuperat",

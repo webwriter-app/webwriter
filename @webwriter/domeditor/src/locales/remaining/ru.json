@@ -153,7 +153,7 @@
   " (timed out)": " (тайм-аут)",
   "(current)": "(нынешний день)",
   "+ wheel to zoom · Space or middle-drag to pan": "+ колесо для увеличения · Пространство или средняя драга на пан",
-  "++ Search elements": "++ Поиск элементов",
+  "Search elements": "Поиск элементов",
   ". The service runs it with its own key, so there is nothing to enter here, and it cannot be changed or deleted.": ". Сервис запускает его с собственным ключом, поэтому здесь нечего вводить, и его нельзя изменить или удалить.",
   "A new version of WebWriter is available. Save your work, then reload.": "Доступна новая версия WebWriter. Сохраните свою работу, затем перезагрузите.",
   "A recovered session recording is available": "Доступна восстановленная запись сеанса",
