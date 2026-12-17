@@ -49,6 +49,68 @@ describe("connectLiveLearner", () => {
     await Promise.resolve()
   }
 
+  it("keeps local form and widget instances and restores separate timelines when the host returns to a document", async () => {
+    const baseHTML = '<html lang="en"><head><title>Answer</title></head><body><input><x-card></x-card></body></html>'
+    const host = new LiveSession({id: "set", role: "host", documentKey: "a", baseHTML})
+    const learner = new LiveSession({id: host.id, role: "learner"})
+    const disconnect = connectLiveLearner(learner)
+    try {
+      const input = document.querySelector("input")!, card = document.querySelector("x-card")!
+      input.value = "my progress"
+      card.setAttribute("answer", "a")
+      await flushMicrotasks()
+      expect(learner.restoredState?.html).toContain('answer="a"')
+      const firstSteps = host.steps
+      host.switchDocument({key: "b", baseHTML})
+      await flushMicrotasks()
+      expect(document.querySelector("input")!.value).toBe("")
+      expect(document.querySelector("x-card")!.hasAttribute("answer")).toBe(false)
+      document.querySelector("x-card")!.setAttribute("answer", "b")
+      await flushMicrotasks()
+      expect(learner.restoredState?.html).toContain('answer="b"')
+      host.switchDocument({key: "a", baseHTML})
+      await flushMicrotasks()
+      expect(document.querySelector("input")).toBe(input)
+      expect(input.value).toBe("my progress")
+      expect(document.querySelector("x-card")).toBe(card)
+      expect(card.getAttribute("answer")).toBe("a")
+      expect(host.steps.slice(0, firstSteps.length)).toEqual(firstSteps)
+      expect(learner.restoredState?.html).toContain('answer="a"')
+      expect(host.learners).toHaveLength(1)
+      expect(document.head.querySelector("script#webwriter-document-viewer")).toBeNull()
+      expect(document.body.shadowRoot!.querySelectorAll(".◆document-pane")).toHaveLength(1)
+    }
+    finally { disconnect(); host.destroy() }
+  })
+
+  it("blocks input with a modal in the appendix while paused, then restarts observation with a checkpoint", async () => {
+    const {host, learner} = sessionPair("<button>Go</button>")
+    const disconnect = connectLiveLearner(learner)
+    try {
+      host.setPaused(true)
+      await flushMicrotasks()
+      const pause = document.body.shadowRoot!.querySelector("dialog.live-session-paused")!
+      expect(pause.hasAttribute("open")).toBe(true)
+      expect(pause.textContent).toContain("Session paused")
+      expect(document.body.innerHTML).not.toContain("Session paused")
+      const count = host.steps.length
+      document.querySelector("button")!.click()
+      expect(host.steps).toHaveLength(count)
+      host.setPaused(false)
+      await flushMicrotasks()
+      expect(pause.isConnected).toBe(false)
+      expect(host.steps.at(-1)?.htmlCheckpoint).toBeTruthy()
+      document.querySelector("button")!.click()
+      expect(host.steps.at(-1)?.kind).toBe("click")
+      host.setPaused(true)
+      await flushMicrotasks()
+      host.stop()
+      await flushMicrotasks()
+      expect(document.body.shadowRoot!.querySelector("dialog.live-session-paused")).toBeNull()
+    }
+    finally { disconnect(); host.destroy() }
+  })
+
   it("tracks the HTTP-rendered document without waiting for initial Yjs HTML or replacing widget instances", async () => {
     const {host, learner} = sessionPair("")
     document.body.innerHTML = '<article><!--keep--><x-card answer="1"></x-card></article>'

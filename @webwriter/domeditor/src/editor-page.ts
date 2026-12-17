@@ -40,7 +40,11 @@ export async function startEditorPage() {
     window.addEventListener(siteLanguageChangeEvent, localizeEditorPage)
     window.addEventListener("storage", syncLanguagePreference)
     await Promise.all([import("./components/dom-editor"), translations])
-    document.body.append(document.createElement("dom-editor"))
+    const editor = document.createElement("dom-editor") as import("./components/dom-editor").DomEditor
+    const frame = current.searchParams.has("set-editor") ? window.frameElement : null
+    if(frame) editor.embedded = true
+    document.body.append(editor)
+    frame?.dispatchEvent(new Event("set-editor-ready"))
   }
   catch(error) {showStartupError(error)}
 }

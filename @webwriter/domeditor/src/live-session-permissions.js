@@ -12,6 +12,13 @@ const mapNames = {
   states: "live-session-states",
 }
 
+// Each document in a room has its own timeline and state. A legacy single
+// document keeps its original root names in the Yjs log.
+export function liveDocumentRoots(documentKey) {
+  const suffix = documentKey === undefined ? "" : `:${documentKey}`
+  return {steps: mapNames.steps + suffix, states: mapNames.states + suffix}
+}
+
 const isRecord = value => Boolean(value) && typeof value === "object" && !Array.isArray(value)
 const isFiniteNumber = value => typeof value === "number" && Number.isFinite(value)
 
@@ -137,7 +144,7 @@ const validStep = (value, learnerId) => isRecord(value)
   && (value.kind === "submission" ? validLiveSessionAnswers(value.answers) : value.answers === undefined)
 
 /** Validate a learner-authored Yjs update without mutating the live document. */
-export function acceptLearnerUpdate(doc, update, learnerId, validateDocument, allowSubmissions = true) {
+export function acceptLearnerUpdate(doc, update, learnerId, validateDocument, allowSubmissions = true, documentKey) {
   if(!doc?.store || typeof doc.getMap !== "function" || !(update instanceof Uint8Array)
     || update.byteLength === 0 || update.byteLength > MAX_UPDATE_SIZE
     || typeof learnerId !== "string" || !learnerIdPattern.test(learnerId)) return false
@@ -146,8 +153,9 @@ export function acceptLearnerUpdate(doc, update, learnerId, validateDocument, al
   try {
     const meta = validationDoc.getMap(mapNames.meta)
     const learners = validationDoc.getMap(mapNames.learners)
-    const steps = validationDoc.getArray(mapNames.steps)
-    const states = validationDoc.getMap(mapNames.states)
+    const roots = liveDocumentRoots(documentKey)
+    const steps = validationDoc.getArray(roots.steps)
+    const states = validationDoc.getMap(roots.states)
     Y.applyUpdate(validationDoc, Y.encodeStateAsUpdate(doc))
     const previousSteps = steps.toArray()
     const previousHTML = states.get(learnerId)?.html
@@ -157,7 +165,7 @@ export function acceptLearnerUpdate(doc, update, learnerId, validateDocument, al
     validationDoc.on("afterTransaction", transaction => {
       for(const [type, keys] of transaction.changed) {
         if(type === meta) accepted = false
-        else if(type === learners || type === states) {
+        else if((documentKey === undefined && type === learners) || type === states) {
           if(keys.size !== 1 || !keys.has(learnerId)) accepted = false
           else if(type === learners) changedLearner = true
           else changedState = true

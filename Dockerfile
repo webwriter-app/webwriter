@@ -22,8 +22,13 @@ RUN cd @webwriter/domeditor && npm run build
 
 # --- Serve ---
 FROM caddy:2-alpine
+RUN apk add --no-cache nodejs
+COPY --from=build /app/node_modules/ws /opt/relay/node_modules/ws
+COPY @webwriter/domeditor/dev-server/live-signaling.mjs @webwriter/domeditor/dev-server/signaling-only.mjs /opt/relay/
 # Lets caddy-entrypoint.sh exempt the editor frame origin from basic auth
 ARG VITE_EDITOR_ORIGIN=""
+ARG VITE_APP_ORIGIN=""
+ENV APP_ORIGIN=$VITE_APP_ORIGIN
 ENV EDITOR_ORIGIN=$VITE_EDITOR_ORIGIN
 COPY --from=build /app/@webwriter/domeditor/dist /srv
 COPY Caddyfile /etc/caddy/Caddyfile

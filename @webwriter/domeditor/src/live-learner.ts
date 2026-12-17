@@ -1,7 +1,8 @@
 import {previewFrameHTML} from "./frame-document"
 import {editorHostOrigin} from "./frame-origins"
 import {openFrameLinksInNewTabs} from "./frame-links"
-import {LivePreview} from "./live-preview"
+import {applyPreviewWidgetSnapshot, LivePreview, previewElementAtPath, previewElementPath} from "./live-preview"
+import type {LearnerRecovery, LearnerWork} from "./live-learner-recovery"
 import type {LiveSession} from "./live-session"
 import {markEditorOnlyNode, widgetLookupForTags} from "./editor-artifacts"
 import {packageWidgetSchemaDefinitions} from "./packages"
@@ -11,6 +12,51 @@ import {createAnchorPositioner} from "./anchor-positioning.js"
 import {creativeCommonsLicenses} from "./document-head"
 import {translationsFor} from "./site-translations"
 import {language, languageDirection, loadInterfaceTranslations, t} from "./site-language"
+
+function showSessionPaused(root: Document) {
+  const appendix = root.body.shadowRoot ?? root.body.attachShadow({mode: "open"})
+  if(!appendix.querySelector("slot:not([name])")) appendix.prepend(root.createElement("slot"))
+  const style = root.createElement("style")
+  style.textContent = `
+    .live-session-paused {
+      padding: 20px 24px; border: 1px solid #bfdbfe; border-radius: 10px;
+      background: #eff6ff; color: #173760; box-shadow: 0 4px 20px rgb(15 23 42 / 16%);
+      font: 14px/1.5 system-ui, sans-serif; text-align: start; overscroll-behavior: contain;
+    }
+    .live-session-paused::backdrop {
+      background: rgb(15 23 42 / 36%); overflow: hidden; overscroll-behavior: contain;
+    }
+    .live-session-paused h1 { margin: 0; font: 600 18px/1.4 system-ui, sans-serif; }
+    .live-session-paused p { margin: 4px 0 0; }
+  `
+  const notice = root.createElement("dialog")
+  notice.className = "live-session-paused"
+  notice.lang = language()
+  notice.dir = languageDirection(language())
+  const title = root.createElement("h1"), message = root.createElement("p")
+  title.id = "live-pause-title"
+  message.id = "live-pause-description"
+  const localize = () => {
+    title.textContent = t("Session paused")
+    message.textContent = t("Wait for the host to resume the session.")
+  }
+  localize()
+  void loadInterfaceTranslations()?.then(() => { if(notice.isConnected) localize() })
+  notice.setAttribute("aria-labelledby", title.id)
+  notice.setAttribute("aria-describedby", message.id)
+  notice.setAttribute("closedby", "none")
+  const preventCancel = (event: Event) => event.preventDefault()
+  notice.addEventListener("cancel", preventCancel)
+  notice.append(title, message)
+  appendix.append(style, notice)
+  notice.showModal()
+  return () => {
+    notice.removeEventListener("cancel", preventCancel)
+    notice.close()
+    notice.remove()
+    style.remove()
+  }
+}
 
 function showSessionEnded(root: Document) {
   const appendix = root.body.shadowRoot ?? root.body.attachShadow({mode: "open"})
@@ -71,30 +117,83 @@ function showSessionEnded(root: Document) {
   return remove
 }
 
-/** Mount one session's document directly in the learner's top-level page. */
-export function connectLiveLearner(session: LiveSession, root: Document = document, options: {rendered?: boolean} = {}) {
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+
+// Native control values need not appear in serialized HTML. Restore only a
+// matching control, never replace the document or inject saved page scripts.
+function captureControls(root: Document): LearnerWork["controls"] {
+  const controls: LearnerWork["controls"] = []
+  for(const field of root.body.querySelectorAll<Control>("input, textarea, select")) {
+    if(["file", "password", "hidden", "button", "submit", "reset", "image"].includes(field.type)
+      || /password|one-time-code|cc-/.test(field.autocomplete)) continue
+    const path = previewElementPath(field, root)
+    if(!path) continue
+    const value = field.localName === "select" ? Array.from((field as HTMLSelectElement).selectedOptions, option => option.index)
+      : field.type === "checkbox" || field.type === "radio" ? (field as HTMLInputElement).checked : field.value
+    controls.push({path, tag: field.localName, type: field.type, name: field.name, id: field.id, value})
+  }
+  return controls
+}
+
+function restoreWork(root: Document, work: LearnerWork) {
+  for(const widget of work.widgets) {
+    try { applyPreviewWidgetSnapshot(root, widget) }
+    catch { /* An unavailable widget must not block other answers. */ }
+  }
+  for(const {path, tag, type, name, id, value} of work.controls) {
+    const field = previewElementAtPath(path, root) as Control | null
+    if(!field || field.localName !== tag || field.type !== type || field.name !== name || field.id !== id) continue
+    if(Array.isArray(value)) {
+      for(const option of (field as HTMLSelectElement).options) option.selected = value.includes(option.index)
+    }
+    else if(typeof value === "boolean") (field as HTMLInputElement).checked = value
+    else field.value = value
+  }
+}
+
+/** Mount the session's active document directly in the learner's top-level page. */
+export function connectLiveLearner(session: LiveSession, root: Document = document, options: {rendered?: boolean, recovery?: LearnerRecovery} = {}) {
   const view = root.defaultView
   if(!view) throw new Error("A learner document needs a browser window")
   const entry = root.getElementById("webwriter-live-learner")
   let isWidget = widgetLookupForTags((entry?.getAttribute("data-widget-tags") ?? "").split(" "))
   const preview = new LivePreview(element => isWidget(element))
   let rendered = Boolean(options.rendered)
+  let renderedKey = session.documentKey
+  // Keep the actual nodes, including native control values and widget instances.
+  // Keys are opaque and distinct even when two documents have identical HTML.
+  const work = new Map<string, {head: Node[], body: Node[], top: number}>()
+  const {recovery} = options
+  let loading: string | undefined
+  let disconnected = false
   let disconnectLinks: (() => void) | undefined
   let removeSessionEnded: (() => void) | undefined
+  let removePause: (() => void) | undefined
   let reader: DocumentReader | null = null
+  const observe = () => {
+    preview.observeLearner({contentWindow: view}, root, step => {
+      if(session.status === "stopped" || session.paused || renderedKey !== session.documentKey) return
+      session.publish(step)
+      const key = renderedKey
+      if(key && recovery && step.widgets && !step.htmlCheckpoint) {
+        void recovery.save(key, {controls: captureControls(root), widgets: step.widgets, top: view.scrollY},
+          sealed => session.backupLearner(key, sealed))
+      }
+    })
+  }
   const track = () => {
     hydrateDistributionInstructions(root)
     disconnectLinks = openFrameLinksInNewTabs(view as Window & typeof globalThis)
-    preview.observeLearner({contentWindow: view}, root, step => {
-      if(session.status !== "stopped") session.publish(step)
-    })
+    if(!session.paused) observe()
     if(root === document) {
       reader = mountDocumentReader(creativeCommonsLicenses, `${import.meta.env.BASE_URL}assets/app-icon-transparent.svg`,
         null, translationsFor(root.documentElement.lang), createAnchorPositioner)
     }
   }
-  const sync = () => {
+  const sync = (restored?: LearnerWork) => {
+    if(disconnected) return
     if(session.status === "stopped") {
+      void recovery?.end()
       if(!rendered) {
         const status = root.createElement("p")
         status.setAttribute("role", "status")
@@ -106,7 +205,31 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
       if(rendered && !removeSessionEnded) removeSessionEnded = showSessionEnded(root)
       return
     }
-    if(rendered || !session.baseHTML) return
+    if(!session.baseHTML && !rendered) return
+    if(rendered && renderedKey === session.documentKey) {
+      if(session.paused && !removePause) {
+        preview.disconnect()
+        removePause = showSessionPaused(root)
+      }
+      else if(!session.paused && removePause) {
+        removePause()
+        removePause = undefined
+        observe()
+      }
+      return
+    }
+    if(!session.baseHTML) return
+    const key = session.documentKey
+    if(key && recovery && !work.has(key) && !restored) {
+      if(loading === key) return
+      loading = key
+      void recovery.read(key, session.learnerCheckpoint).then(snapshot => {
+        if(loading !== key || disconnected) return
+        loading = undefined
+        if(session.documentKey === key) sync(snapshot ?? {controls: [], widgets: [], top: 0})
+      })
+      return
+    }
     const source = new DOMParser().parseFromString(session.baseHTML, "text/html")
     const dependencies = session.previewDependencies ?? {packages: [], importMap: null}
     isWidget = widgetLookupForTags(packageWidgetSchemaDefinitions(dependencies.packages).map(widget => widget.tagName))
@@ -117,6 +240,9 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
       ...dependencies,
     })
     const prepared = new DOMParser().parseFromString(html, "text/html")
+    // track() owns the reader and tears it down on switches. Executing a
+    // second exported copy would leave its controls behind on every visit.
+    prepared.head.querySelector("script#webwriter-document-viewer")?.remove()
     const bootstrap = new Set<Node | null>([prepared.head.querySelector("base")])
     if(!prepared.head.querySelector('meta[name="viewport"]')) {
       const viewport = prepared.createElement("meta")
@@ -130,6 +256,19 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
     referrer.content = "no-referrer"
     prepared.head.prepend(referrer)
     bootstrap.add(referrer)
+    if(rendered) {
+      preview.disconnect()
+      disconnectLinks?.()
+      reader?.destroy()
+      removePause?.()
+      removePause = undefined
+      if(renderedKey) work.set(renderedKey, {
+        head: Array.from(root.head.childNodes), body: Array.from(root.body.childNodes), top: view.scrollY,
+      })
+    }
+    renderedKey = session.documentKey
+    const saved = renderedKey ? work.get(renderedKey) : undefined
+    if(renderedKey) work.delete(renderedKey)
     if(prepared.doctype) {
       const doctype = root.importNode(prepared.doctype, true)
       if(root.doctype) root.replaceChild(doctype, root.doctype)
@@ -140,14 +279,24 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
       for(const attribute of Array.from(target.attributes)) target.removeAttributeNode(attribute)
       for(const attribute of Array.from(replacement.attributes)) target.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value)
     }
-    root.head.replaceChildren(...Array.from(prepared.head.childNodes, node => {
+    root.head.replaceChildren(...(saved?.head ?? Array.from(prepared.head.childNodes, node => {
       const copy = root.importNode(node, true)
       return bootstrap.has(node) ? markEditorOnlyNode(copy as Element) : copy
-    }))
-    root.body.replaceChildren(...Array.from(prepared.body.childNodes, node => root.importNode(node, true)))
+    })))
+    root.body.replaceChildren(...(saved?.body ?? Array.from(prepared.body.childNodes, node => root.importNode(node, true))))
     root.designMode = "off"
     rendered = true
+    if(restored && !saved) {
+      restoreWork(root, restored)
+      if(renderedKey && recovery && (restored.widgets.length || restored.controls.length)) {
+        const key = renderedKey
+        void recovery.save(key, restored, sealed => session.backupLearner(key, sealed))
+      }
+    }
+    if(renderedKey) view.scrollTo(0, saved?.top ?? restored?.top ?? 0)
     track()
+    if(session.paused) removePause = showSessionPaused(root)
+    if(saved) return
     // DOMParser scripts remain inert after import. Activate only the trusted
     // assets installed by previewFrameHTML, in import-map/registry/module order.
     for(const inert of Array.from(root.head.querySelectorAll("script"))) {
@@ -158,7 +307,7 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
       inert.replaceWith(script)
     }
   }
-  const unsubscribe = session.onChange(sync)
+  const unsubscribe = session.onChange(() => sync())
   // Browsers require their own confirmation for reload, tab close and back.
   const beforeUnload = (event: BeforeUnloadEvent) => {
     if(session.status === "stopped") return
@@ -166,9 +315,13 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
     event.returnValue = ""
   }
   const stopTracking = () => {
+    disconnected = true
     unsubscribe()
     preview.disconnect()
     disconnectLinks?.()
+    removePause?.()
+    removePause = undefined
+    work.clear()
     view.removeEventListener("beforeunload", beforeUnload)
     session.destroy()
   }

@@ -29,6 +29,113 @@ vi.mock("./live-peer", async importOriginal => ({
   },
 }))
 
+it("returns a checkpoint only to the authenticated participant and rebuilds the room from reconnecting learners", async () => {
+  const keys = await createLiveHostIdentity()
+  const options = {id: "recover", serverUrl: "wss://example.test", peer: {hostPublicKey: keys.publicKey, secret: keys.secret}}
+  const start = () => new LiveSession({...options, role: "host", documentKey: "a", baseHTML: "First",
+    peer: {...options.peer, hostPrivateKey: keys.privateKey}})
+  const join = (id: string, key = id) => {
+    const learner = new LiveSession({...options, role: "learner", learner: {id, name: id, color: "#123"}})
+    endpoints.get("host")!.onOpen(id, key)
+    endpoints.get(id)!.onOpen("host", keys.publicKey)
+    return learner
+  }
+  const close = (id: string) => {
+    endpoints.get(id)!.onClose("host")
+    endpoints.get("host")!.onClose(id)
+  }
+  let host = start()
+  let ada = join("ada")
+  const lin = join("lin")
+  try {
+    ada.backupLearner("a", "ciphertext")
+    expect(lin.learnerCheckpoint).toBeUndefined()
+    expect(host.learnerCheckpoint).toBeUndefined()
+    expect(host.steps).toEqual([])
+    close("ada")
+    ada.destroy()
+    const impostor = new LiveSession({...options, role: "learner", learner: {id: "ada", name: "Ada", color: "#123"}})
+    endpoints.get("host")!.onOpen("ada", "wrong key")
+    expect(() => endpoints.get("ada")!.onOpen("host", keys.publicKey)).toThrow("rejection")
+    expect(impostor.learnerCheckpoint).toBeUndefined()
+    close("ada")
+    impostor.destroy()
+    ada = join("ada")
+    expect(ada.learnerCheckpoint).toBe("ciphertext")
+    host.switchDocument({key: "b", baseHTML: "Second"})
+    expect(ada.learnerCheckpoint).toBeUndefined()
+    ada.backupLearner("b", "second")
+    const step = ada.publish({kind: "click"})
+    close("lin")
+    close("ada")
+    host.destroy()
+    host = start()
+    host.switchDocument({key: "b", baseHTML: "Second"})
+    endpoints.get("host")!.onOpen("ada", "ada")
+    endpoints.get("ada")!.onOpen("host", keys.publicKey)
+    expect(host.steps).toEqual([step])
+    close("ada")
+    ada.destroy()
+    ada = join("ada")
+    expect(ada.learnerCheckpoint).toBe("second")
+    host.stop()
+    expect(ada.learnerCheckpoint).toBeUndefined()
+  }
+  finally { host.destroy(); ada.destroy(); lin.destroy() }
+})
+
+it("keeps a single peer room while switching documents, pausing and reconnecting", async () => {
+  const keys = await createLiveHostIdentity()
+  const options = {id: "multi", serverUrl: "wss://example.test", peer: {hostPublicKey: keys.publicKey, secret: keys.secret}}
+  const host = new LiveSession({...options, role: "host", documentKey: "a", baseHTML: "First",
+    peer: {...options.peer, hostPrivateKey: keys.privateKey}})
+  const learner = new LiveSession({...options, role: "learner", learner: {id: "ada", name: "Ada", color: "#123"}})
+  const connect = () => {
+    endpoints.get("host")!.onOpen("ada", "ada")
+    endpoints.get("ada")!.onOpen("host", keys.publicKey)
+  }
+  try {
+    connect()
+    expect(learner.documentKey).toBe("a")
+    const a = learner.publish({kind: "document", html: "Ada's first answer"})
+    expect(host.steps).toEqual([a])
+    await Promise.resolve()
+    const changed = vi.fn()
+    host.onChange(changed)
+    const validate = vi.fn(() => true)
+    host.switchDocument({key: "b", baseHTML: "Second", validateDocument: validate})
+    await Promise.resolve()
+    expect(changed).toHaveBeenLastCalledWith(host, {documentChanged: true, stepDeltas: [{index: 0, deleteCount: 1, steps: []}]})
+    expect(learner.baseHTML).toBe("Second")
+    expect(host.states).toEqual([])
+    expect(learner.restoredState).toBeUndefined()
+    const b = learner.publish({kind: "document", html: "Second answer"})
+    expect(validate).toHaveBeenCalledWith(undefined, "Second answer")
+    expect(host.steps).toEqual([b])
+    host.setPaused(true)
+    expect(learner.paused).toBe(true)
+    expect(() => learner.publish({kind: "click"})).toThrow("paused")
+    expect(() => learner.setPaused(false)).toThrow()
+    expect(() => learner.switchDocument({key: "c", baseHTML: "Untrusted"})).toThrow()
+    host.setPaused(false)
+    endpoints.get("ada")!.onClose("host")
+    endpoints.get("host")!.onClose("ada")
+    const offline = learner.publish({kind: "click"})
+    host.switchDocument({key: "a", baseHTML: "First"})
+    connect()
+    expect(learner.restoredState?.html).toBe("Ada's first answer")
+    expect(host.steps).toEqual([a])
+    expect(host.learners).toMatchObject([{id: "ada", connected: true}])
+    host.switchDocument({key: "b", baseHTML: "Second", validateDocument: validate})
+    expect(host.steps).toEqual([b, offline])
+    expect(learner.restoredState?.html).toBe("Second answer")
+    const next = learner.publish({kind: "document", html: "Second answer edited"})
+    expect(host.steps).toEqual([b, offline, next])
+    expect(validate).toHaveBeenCalledWith("Second answer", "Second answer edited")
+  }
+  finally { host.destroy(); learner.destroy() }
+})
+
 it("delivers each offline submission once across peer reconnects and duplicate messages", async () => {
   const keys = await createLiveHostIdentity()
   const options = {

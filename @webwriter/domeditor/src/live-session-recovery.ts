@@ -1,6 +1,7 @@
 import * as Y from "yjs"
 import type {LiveSession, LiveSessionFeedback, LiveSessionLearner, LiveSessionStep} from "./live-session"
 import {captureLiveSessionReplay, type LiveSessionReplay} from "./live-session-replay"
+import {liveDocumentRoots} from "./live-session-permissions.js"
 import {openIndexedDatabase, recoveryTransaction as transaction, transactionDone} from "./indexed-db"
 
 const databaseName = "webwriter-live-recovery"
@@ -230,9 +231,10 @@ async function readRecoveryData(record: RecoveredSession): Promise<LiveSessionRe
     if(sequence !== record.sequence) throw new Error("Recovery data is incomplete")
     if(doc.store.pendingStructs || doc.store.pendingDs) throw new Error("Recovery data is incomplete")
     const meta = doc.getMap("live-session-meta")
+    const roots = liveDocumentRoots(meta.get("documentKey") as string | undefined)
     const recovered = {id: record.id, role: "host", status: "stopped", baseHTML: meta.get("baseHTML"), previewDependencies: meta.get("previewDependencies"),
       learners: [...doc.getMap<LiveSessionLearner>("live-session-learners").values()].map(learner => ({...learner, connected: false})),
-      steps: doc.getArray<LiveSessionStep>("live-session-steps").toArray(), feedback} as unknown as LiveSession
+      steps: doc.getArray<LiveSessionStep>(roots.steps).toArray(), feedback} as unknown as LiveSession
     return captureLiveSessionReplay(recovered, record.startedAt, Math.max(record.startedAt, record.updatedAt), record.title)
   }
   finally { doc.destroy(); db.close() }

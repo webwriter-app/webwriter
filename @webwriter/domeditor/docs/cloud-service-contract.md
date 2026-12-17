@@ -75,6 +75,139 @@ A summary has `id`, `title`, `format` (`html` or `offline`), `createdAt` and
 IDs are URL-encoded. Collaboration uses the existing Yjs protocol.
 This contract does not yet define authenticated WebSocket admission.
 
+## Document sets and live rooms (optional)
+
+Advertise `document-sets` alongside `documents`. Launch the host with
+`/editor/?session-set=<encoded absolute URL of apiBaseUrl/document-sets/:id>`.
+The editor uses the service's normal sign-in and reads the set as the host.
+IDs are opaque, URL-encoded path segments. An alias may resolve to a canonical
+set ID. The editor uses the returned ID for reports and local recovery.
+
+- `GET document-sets` returns summaries with `id`, `title`, `updatedAt` and
+  `itemCount` in a `sets` array. The editor launches directly from a link.
+- `GET document-sets/:id` returns an ordered manifest like this one.
+
+```json
+{
+  "id": "set:123",
+  "title": "Photosynthesis",
+  "returnUrl": "https://host/my",
+  "groups": [{
+    "id": "a",
+    "kind": "step",
+    "title": "Discussion",
+    "durationSec": 600,
+    "notes": "Compare observations.",
+    "items": [{
+      "key": "sheet",
+      "title": "Leaf structure",
+      "documentUrl": "https://host/api/documents/456",
+      "writable": false
+    }]
+  }]
+}
+```
+
+`returnUrl` and the optional `draftUrl` must share the API origin. Each `documentUrl` must be a document
+under the exact authenticated API base. The service must authorize each read
+and enforce write permissions independently. Repeated keys identify the same
+document. The host can reload the manifest and active document on demand.
+
+Groups default to `kind: "step"`. Steps follow manifest order. Empty steps
+show their title. `kind: "pool"` provides extra documents outside the timed
+sequence. Hosts can move between steps, pause the timer or opt into automatic
+advance. Changing items in a step preserves the timer. Optional notes and
+durations stay in the host view.
+
+### Editing a set item
+
+Advertise `document-set-edits` and include an opaque `version` in the
+document returned by `GET documents/:id`. Hosts edit the supplied template
+in a separate editor and explicitly save to a private draft. This works
+with read-only source material. The service controls copy-on-write and
+must check access to the set, item and current revision on every save.
+
+`PUT document-sets/:id/items/:key` accepts
+`{ "documentId": "456", "baseVersion": "v1", "format": "html", "content": "<!doctype html>…" }`.
+Return HTTP 409 for a stale document ID or version. On success return:
+
+```json
+{
+  "item": {
+    "key": "sheet",
+    "title": "Leaf structure",
+    "documentUrl": "https://host/api/documents/789",
+    "writable": true
+  },
+  "version": "v2",
+  "draftUrl": "https://host/drafts/1"
+}
+```
+
+Subsequent manifests for this host should include the new URL for every
+occurrence of the key and the same draft link. Saving replaces the template
+in the running room. Learner work is isolated by key and version so new
+content starts fresh. Saves never include learner answers.
+
+### Room status and recovery
+
+Advertise `session-reports` to receive ordered status callbacks.
+
+| Request | JSON body |
+| --- | --- |
+| `POST document-sets/:id/sessions` | `{ "webwriterSessionId": "…", "joinCode": "ABCDEFGHJKLMNPQR", "startedAt": "2026-12-17T10:00:00Z" }` |
+| `PATCH document-sets/:id/sessions/:webwriterSessionId` | `{ "status": "ended", "participantCount": 12, "endedAt": "2026-12-17T10:30:00Z" }` |
+
+Both return JSON such as `{ "id": "…" }`. Accept retries of the same start
+on reconnect. Status is `live`, `paused` or `ended`, with `endedAt` only on end.
+Keep the 16-character join code private to the host and invited participants.
+Append `&session=<webwriterSessionId>` to the launch URL to resume in the same
+browser profile and account. The host key stays in IndexedDB. Explicitly end
+the room to close its report. Closing a tab permits recovery and can leave
+the last reported status visible. Reports contain no learner submissions.
+
+Learners use the link, QR code or `/live/` on the isolated document origin
+with a code and display name. They need no cloud credentials. The app origin
+must serve the WebSocket endpoint `/live-signaling`. Configure distinct
+`APP_ORIGIN` and `EDITOR_ORIGIN` origins in the container. The bundled relay
+keeps registrations and encrypted invitations in memory, so route all
+signaling requests to one instance. Document traffic uses WebRTC.
+
+The learner page keeps an encrypted checkpoint in the running room and
+in IndexedDB. To resume, reopen the learner's personal URL, including its
+private fragment, in the same browser profile within 24 hours. Keep this
+link private. Entering a name and code again creates a fresh identity.
+The newest valid checkpoint restores compatible form controls, public
+widget snapshots and scrolling. It excludes passwords, file choices and
+private script state. Room copies are limited to 2 MiB per encrypted item
+and 8 MiB per learner. When IndexedDB is unavailable the current tab can
+still use session storage for its identity and recover from the running
+room on reload. Connected learners clear recovery data on explicit end.
+
+### TURN fallback
+
+Advertise `turn-credentials` when the service can issue temporary relay
+credentials. A host-authenticated `GET turn-credentials` returns JSON with
+`Cache-Control: private, no-store`. Use a Unix timestamp in milliseconds
+for `expiresAt` and only TURN or TURNS URLs in `iceServers`.
+
+```json
+{
+  "iceServers": [{
+    "urls": ["turn:relay.example.org:3478?transport=udp", "turn:relay.example.org:3478?transport=tcp"],
+    "username": "…",
+    "credential": "…"
+  }],
+  "expiresAt": 1893456000000
+}
+```
+
+The host shares only the temporary ICE configuration in encrypted
+signaling. Keep the provider's TURN shared secret on the server. WebWriter
+reuses valid credentials across joins and requests fresh ones on connection
+setup near expiry. Direct ICE remains available if the service is absent,
+times out or returns an invalid response.
+
 ## AI providers (optional)
 
 Users bring their own key for AI providers in the browser. With the `providers`

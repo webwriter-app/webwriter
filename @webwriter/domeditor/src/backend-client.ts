@@ -1,5 +1,7 @@
 import {cloudOIDC, cloudServiceURL, cloudServiceExpired, tokenExpiresAt, type CloudOIDC, type CloudService} from "./cloud-services"
 import {isWithinBaseURL} from "./url-input.js"
+import {readDocumentSet, readSetEdit, type RoomReport, type RoomStart} from "./document-sets"
+import {readTurnCredentials, type TurnCredentials} from "./live-peer"
 
 export type BackendSession = {
   kind: "webwriter-dev-server" | "webwriter-cloud-service"
@@ -25,6 +27,8 @@ export type BackendDocumentSummary = {
 
 export type BackendDocument = BackendDocumentSummary & {
   content: string
+  writable?: boolean
+  version?: string
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -120,6 +124,43 @@ export class BackendClient {
 
   async listDocuments() {
     return (await this.request<{documents: BackendDocumentSummary[]}>("documents")).documents
+  }
+
+  async getDocumentSet(id: string) {
+    if(!this.session.capabilities.includes("document-sets")) throw new Error("This service does not support document sets.")
+    return readDocumentSet(await this.request<unknown>(`document-sets/${encodeURIComponent(id)}`), this.apiBaseUrl)
+  }
+
+  async getTurnCredentials(): Promise<TurnCredentials | undefined> {
+    if(!this.session.capabilities.includes("turn-credentials")) return
+    const data = await this.request<unknown>("turn-credentials", {signal: AbortSignal.timeout(3000)})
+    return readTurnCredentials(data)
+  }
+
+  async saveSetItem(id: string, key: string, file: BackendDocument, changes: Pick<BackendDocument, "content" | "format">) {
+    if(!this.session.capabilities.includes("document-set-edits") || !file.version) {
+      throw new Error("This document cannot be edited in a session.")
+    }
+    const data = await this.request<unknown>(`document-sets/${encodeURIComponent(id)}/items/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({documentId: file.id, baseVersion: file.version, content: changes.content, format: changes.format}),
+    })
+    return readSetEdit(data, this.apiBaseUrl, key)
+  }
+
+  async reportRoomStart(id: string, start: RoomStart) {
+    if(!this.session.capabilities.includes("session-reports")) return
+    const {webwriterSessionId, startedAt, joinCode} = start
+    await this.request(`document-sets/${encodeURIComponent(id)}/sessions`, {
+      method: "POST", body: JSON.stringify({webwriterSessionId, startedAt, joinCode}),
+    })
+  }
+
+  async reportRoom(id: string, room: string, report: RoomReport) {
+    if(!this.session.capabilities.includes("session-reports")) return
+    await this.request(`document-sets/${encodeURIComponent(id)}/sessions/${encodeURIComponent(room)}`, {
+      method: "PATCH", body: JSON.stringify(report), keepalive: report.status === "ended",
+    })
   }
 
   async getDocument(id: string) {

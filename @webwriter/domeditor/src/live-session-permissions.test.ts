@@ -1,7 +1,7 @@
 // @vitest-environment node
 import * as Y from "yjs"
 import {describe, expect, it} from "vitest"
-import {acceptLearnerUpdate} from "./live-session-permissions.js"
+import {acceptLearnerUpdate, liveDocumentRoots} from "./live-session-permissions.js"
 import {IncrementalPreviewRecorder} from "./live-session-incremental"
 
 const maps = (doc: Y.Doc) => ({
@@ -34,6 +34,25 @@ const updateFrom = (edit: (doc: Y.Doc) => void) => {
 }
 
 describe("acceptLearnerUpdate", () => {
+  it("allows only the active document's timeline and this learner's state in a document set", () => {
+    const active = liveDocumentRoots("active")
+    const other = liveDocumentRoots("other")
+    const allowed = (edit: (doc: Y.Doc) => void) => {
+      const {target, update} = updateFrom(edit)
+      try { return acceptLearnerUpdate(target, update, "ada", undefined, true, "active") }
+      finally { target.destroy() }
+    }
+    expect(allowed(doc => {
+      doc.getArray(active.steps).push([step])
+      doc.getMap(active.states).set("ada", state)
+    })).toBe(true)
+    expect(allowed(doc => doc.getArray(other.steps).push([step]))).toBe(false)
+    expect(allowed(doc => doc.getMap(other.states).set("ada", state))).toBe(false)
+    expect(allowed(doc => doc.getMap(active.states).set("lin", {...state, learner: "lin"}))).toBe(false)
+    expect(allowed(doc => maps(doc).meta.set("documentKey", "other"))).toBe(false)
+    expect(allowed(doc => maps(doc).learners.set("ada", learner))).toBe(false)
+  })
+
   it("accepts text submissions on private connections and rejects them on shared connections", () => {
     const submit = (answers: unknown) => updateFrom(doc => {
       maps(doc).steps.push([{id: "attempt", time: 2, learner: "ada", kind: "submission", answers}])

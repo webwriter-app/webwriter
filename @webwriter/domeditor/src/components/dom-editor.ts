@@ -214,6 +214,10 @@ import {editorFrameOrigin} from "../frame-origins"
 import {EditorFrameLifecycle, editorFrameShellURL, isEditorFrameMessage, postToEditorFrame} from "../editor-frame-lifecycle"
 import {prepareDocumentSave, writeDocumentFile} from "../editor-document-save"
 import {createLiveHostIdentity} from "../live-peer"
+import {claimHost, createHostedRoom, documentSetReference, roomStorage, RoomReports, type DocumentSet, type HostedRoom} from "../document-sets"
+import {groupItems, groupProgress, liveItemKey, locateItem, pauseGroup, setSequence, startGroup} from "../set-progress"
+import "./set-material-editor"
+import {formatJoinCode, sealInvitation, signalingURL} from "../live-invitation"
 import {frameImportMap, frameLocalPackageURL, framePackages} from "../frame-local-packages"
 import {getSectionOption, isSectionElement, isSectionName, type SectionName} from "../sections"
 import {userInitials} from "../user-identity"
@@ -250,6 +254,7 @@ import {
   discoverHostBackend,
   CloudAuthenticationError,
   type BackendSession,
+  type BackendDocument,
   type BackendDocumentSummary,
 } from "../backend-client"
 import {forgetCloudSignIn, openCloudSignInWindow, renewCloudSignIn, startCloudSignIn} from "../cloud-sign-in"
@@ -265,6 +270,7 @@ import {
   LiveSession,
   liveSessionLearnerIdentity,
   type LiveSessionChange,
+  type LiveSessionPreviewDependencies,
   type LiveSessionFeedback,
   type LiveSessionLearner as SessionLearner,
   type LiveSessionLearnerState,
@@ -862,6 +868,13 @@ export class DomEditor extends LitElement {
   private liveSessionActive = false
   private liveSessionRole: "host" | "learner" | "" = ""
   private liveSessionLink = ""
+  private endedSet?: Pick<DocumentSet, "title" | "returnUrl" | "draftUrl">
+  private documentSet?: {
+    client: BackendClient, manifest: DocumentSet, room: HostedRoom, reports: RoomReports, release: () => void,
+    selection: number, pending: boolean, online: boolean, reported: boolean,
+    timer?: ReturnType<typeof setInterval>, editing?: BackendDocument,
+    previews: Map<string, {file: BackendDocument, html: string, dependencies: LiveSessionPreviewDependencies}>,
+  }
   private completedLiveReplays: LiveSessionReplay[] = []
   private replayActive = false
   private liveLrs: LiveSessionLrs | null = null
@@ -1046,6 +1059,39 @@ export class DomEditor extends LitElement {
       grid-column: 1 / -1;
       min-width: 0;
     }
+
+    .set-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem;
+      padding: .45rem .8rem; font: .85rem/1.35 system-ui, sans-serif;
+      background: #edf4fc; color: #173760; border-top: 1px solid #c5d4e4;
+    }
+    .set-bar label { display: flex; align-items: center; gap: .6rem; flex: 1; min-width: min(100%, 16rem); }
+    .set-bar strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 35% }
+    .set-bar select, .set-bar button, .set-bar a {
+      border: 1px solid #8da7c3; border-radius: .35rem; padding: .35rem .55rem;
+      color: inherit; background: white; font: inherit; cursor: pointer; min-height: 2rem; box-sizing: border-box;
+    }
+    .set-bar select { min-width: 0; flex: 1; text-overflow: ellipsis }
+    .set-controls { display: flex; width: 100%; gap: .45rem; flex-wrap: wrap; align-items: center }
+    .set-bar .group-title { font-weight: 600; max-width: 32ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+    .set-bar .advance { flex: none; min-width: auto; gap: .25rem; cursor: pointer }
+    .set-bar .countdown { font-variant-numeric: tabular-nums }
+    .set-bar .refresh-set { margin-inline-start: auto }
+    .set-bar button:disabled { opacity: .55; cursor: default }
+    .set-bar .edit-set-item { background: #175ba6; color: white; border-color: #175ba6 }
+    .set-bar .edit-set-item:hover { background: #173760 }
+    .set-bar:has(.set-controls) { max-height: 36dvh; overflow-y: auto }
+    .set-bar span, .set-bar a { overflow-wrap: anywhere }
+    .set-bar .end-room { color: #962e2e; border-color: #ba8585 }
+    .set-bar a { text-decoration: none }
+    .set-bar :is(button, a):hover { background: #dceafa }
+    .set-bar :focus-visible { outline: 2px solid #175ba6; outline-offset: 2px }
+    .set-bar details[open] { flex-basis: 100%; max-height: 20vh; overflow: auto; overflow-wrap: anywhere }
+    .set-bar summary { cursor: pointer }
+    .set-bar p { white-space: pre-wrap; margin: .25rem 0 }
+    .set-bar code { font: 600 .95rem ui-monospace, monospace; user-select: all }
+    .set-bar small { display: block; font-size: .75rem }
+    @media (pointer: coarse) { .set-bar :is(select, button, a) { min-height: 3rem; font-size: 1rem } }
 
     .environment-warning {display: flex; align-items: center; gap: .5rem; padding: .35rem .65rem; border-bottom: 1px solid #e4d7a9; background: #fff2cc; color: #65552b; font: .75rem/1.3 system-ui, sans-serif}
     .environment-warning span {flex: 1; min-width: 0}
@@ -1809,7 +1855,8 @@ export class DomEditor extends LitElement {
     outerUrl.searchParams.forEach((value, key) => {
       // Live-session bearer tokens are for the dedicated live room only; do
       // not forward them to the ordinary document collaboration provider.
-      if(key === liveSessionTokenParameter || key === liveSessionParameter || key === "liveServer" || key === "role" || key === "open") return
+      if(key === liveSessionTokenParameter || key === liveSessionParameter || key === "liveServer" || key === "role" || key === "open"
+        || key === "session-set" || key === "session" && outerUrl.searchParams.has("session-set")) return
       syncUrl.searchParams.set(key, value)
     })
     if(this.collaborationRoom) syncUrl.searchParams.set("session", this.collaborationRoom)
@@ -1854,7 +1901,7 @@ export class DomEditor extends LitElement {
     if(role === "host") {
       try {
         this.liveRecoveryFailed = false
-        this.liveRecovery = new LiveSessionRecovery(session, this.liveStreamStartedAt, this.fileName,
+        this.liveRecovery = new LiveSessionRecovery(session, this.liveStreamStartedAt, this.documentSet?.manifest.title ?? this.fileName,
           error => { if(this.liveSession === session) this.liveRecoveryFailed = true; this.reportFileError(new Error(`Could not save local session recovery: ${error.message}`)) })
       }
       catch(error) { this.liveRecoveryFailed = true; this.reportFileError(error) }
@@ -1865,6 +1912,31 @@ export class DomEditor extends LitElement {
 
   private syncLiveSession = (session = this.liveSession, change?: LiveSessionChange) => {
     if(!session || session !== this.liveSession) return
+    const set = this.documentSet
+    if(set && session.role === "host") {
+      if(session.status !== "connected") set.online = false
+      else {
+        set.reported = true
+        const reported = set.reports.update({status: session.paused ? "paused" : "live", participantCount: session.learners.length},
+          error => {
+            if(this.documentSet !== set) return
+            // A rejected start (e.g. a second launch of a scheduled room)
+            // must not advertise another code or end the original room.
+            if(!set.reports.registered) {
+              clearInterval(set.timer)
+              this.documentSet = undefined
+              set.release()
+              this.clearPreview()
+            }
+            this.reportFileError(error)
+          })
+        if(!set.online) void reported.then(() => {
+          if(this.documentSet !== set || session.status !== "connected") return
+          set.online = true
+          this.requestUpdate()
+        })
+      }
+    }
     const followedLiveEdge = this.liveStreamPlaying && this.liveStreamTime >= this.liveStreamDuration
     let appendOnly = true
     const steps = change ? [...this.liveSteps] : session.steps
@@ -1872,8 +1944,8 @@ export class DomEditor extends LitElement {
       if(delta.deleteCount > 0 || delta.index !== steps.length) appendOnly = false
       steps.splice(delta.index, delta.deleteCount, ...delta.steps)
     })
-    if(this.liveSessionRole === "host" && change) this.liveLrs?.add(change.stepDeltas.flatMap(delta => delta.steps))
-    if(!appendOnly) this.resetLiveStateCache()
+    if(this.liveSessionRole === "host" && change && !change.documentChanged) this.liveLrs?.add(change.stepDeltas.flatMap(delta => delta.steps))
+    if(!appendOnly || change?.documentChanged) this.resetLiveStateCache()
     this.liveSteps = steps
     this.liveFeedback = session.feedback
 
@@ -2377,7 +2449,7 @@ export class DomEditor extends LitElement {
   }
 
   private publishLiveLearnerStep(input: Parameters<LiveSession["publish"]>[0]) {
-    if(this.liveSessionRole !== "learner" || !this.liveSession) return
+    if(this.liveSessionRole !== "learner" || !this.liveSession || this.liveSession.paused) return
     try {
       this.liveSession.publish(input)
     }
@@ -3309,6 +3381,23 @@ export class DomEditor extends LitElement {
   }
 
   private disposeLiveSession() {
+    const set = this.documentSet
+    if(set) {
+      clearInterval(set.timer)
+      this.documentSet = undefined
+      set.release()
+      if(this.isConnected && this.liveSession) {
+        const {title, returnUrl, draftUrl} = set.manifest
+        this.endedSet = {title, returnUrl, draftUrl}
+        if(set.reported) void set.reports.update({status: "ended", participantCount: this.liveSession.learners.length,
+          endedAt: new Date().toISOString()}, error => this.reportFileError(error))
+        else void roomStorage(set.client, set.manifest, set.room.webwriterSessionId, null).catch(error => this.reportFileError(error))
+        const url = new URL(location.href)
+        url.searchParams.delete("session-set")
+        url.searchParams.delete("session")
+        history.replaceState(history.state, "", url)
+      }
+    }
     this.recoveryRestoreWorker?.close()
     this.recoveryRestoreWorker = null
     this.restoredRecoveryId = ""
@@ -3330,7 +3419,7 @@ export class DomEditor extends LitElement {
       if(this.liveSessionRole === "host") {
         session.stop()
         try {
-          const replay = captureLiveSessionReplay(session, this.liveStreamStartedAt, Math.max(this.liveStreamStartedAt, Date.now()), this.fileName)
+          const replay = captureLiveSessionReplay(session, this.liveStreamStartedAt, Math.max(this.liveStreamStartedAt, Date.now()), set?.manifest.title ?? this.fileName)
           if(recovery) this.completedRecoveryIds.set(replay, session.id)
           this.completedLiveReplays = [...this.completedLiveReplays, replay]
         }
@@ -3573,6 +3662,253 @@ export class DomEditor extends LitElement {
     return Boolean(await ribbon?.confirmLiveSessionStop()) && this.isConnected && this.liveSession === session
   }
 
+  private async restoreDocumentSet(link: string) {
+    this.linkedDocumentLoading = true
+    let release: (() => void) | undefined
+    const current = () => this.isConnected && !this.liveSessionActive && new URL(location.href).searchParams.get("session-set") === link
+    try {
+      const {apiBaseUrl, id} = documentSetReference(link)
+      if(this.backendClient?.apiBaseUrl !== apiBaseUrl) await this.loginToBackend(apiBaseUrl)
+      if(!current()) return
+      if(this.backendClient?.apiBaseUrl !== apiBaseUrl && await this.signInForLink(apiBaseUrl)) {
+        if(!current()) return
+        await this.loginToBackend(apiBaseUrl)
+      }
+      if(!current()) return
+      const client = this.backendClient
+      if(client?.apiBaseUrl !== apiBaseUrl) throw new Error(t("Could not connect to the document storage in this link."))
+      const manifest = await client.getDocumentSet(id)
+      const items = setSequence(manifest).map(entry => entry.item)
+      if(!items.length) throw new Error(t("This set has no readable documents."))
+      const resume = new URL(location.href).searchParams.get("session")
+      const room = resume === null ? await createHostedRoom(items[0].key) : await roomStorage(client, manifest, resume)
+      if(!room) throw new Error(t("Resume on the same browser and account that started this session."))
+      const selection = locateItem(manifest, room)
+      if(selection < 0) throw new Error(t("This document is no longer in the set."))
+      release = await claimHost(room.webwriterSessionId)
+      if(!current() || this.backendClient !== client) return
+      const set: NonNullable<DomEditor["documentSet"]> = this.documentSet = {client, manifest, room, release, selection, pending: false, online: false,
+        reported: !!resume, previews: new Map(), reports: new RoomReports(client, manifest, room)}
+      release = undefined
+      await this.showSetItem(selection)
+      if(this.documentSet !== set || !current()) return
+      if(this.backendClient !== client) throw new Error(t("The cloud service changed while opening a file."))
+      await roomStorage(client, manifest, room.webwriterSessionId, room)
+      if(this.documentSet !== set || !current()) return
+      this.linkedDocumentLoading = false
+      await this.startLiveSession()
+      if(this.documentSet === set && this.liveSession) {
+        set.timer = setInterval(this.tickDocumentSet, 1000)
+        const url = new URL(location.href)
+        url.searchParams.set("session", room.webwriterSessionId)
+        history.replaceState(history.state, "", url)
+      }
+    }
+    catch(error) {
+      if(this.documentSet && !this.liveSessionActive) this.clearPreview()
+      this.reportFileError(error)
+    }
+    finally { release?.(); this.linkedDocumentLoading = false }
+  }
+
+  private persistSetState() {
+    const set = this.documentSet
+    if(set) void roomStorage(set.client, set.manifest, set.room.webwriterSessionId, set.room)
+      .catch(error => this.reportFileError(error))
+  }
+
+  private tickDocumentSet = () => {
+    const set = this.documentSet
+    if(!set || set.pending || set.room.paused || !set.online || set.editing) return
+    const {seconds, next} = groupProgress(set.manifest, set.selection, set.room)
+    if(seconds === undefined) return
+    if(seconds === 0 && next >= 0 && set.room.autoAdvance) {
+      void this.showSetItem(next).catch(error => {
+        set.room.autoAdvance = false
+        this.persistSetState()
+        this.reportFileError(error)
+      })
+    }
+    else this.requestUpdate()
+  }
+
+  private async refreshDocumentSet() {
+    const set = this.documentSet
+    if(!set || set.pending) return
+    set.pending = true
+    this.requestUpdate()
+    try {
+      const updated = await set.client.getDocumentSet(set.manifest.id)
+      if(set !== this.documentSet) return
+      if(updated.id !== set.manifest.id) throw new Error(t("The cloud service changed while opening a file."))
+      const index = locateItem(updated, set.room)
+      if(index < 0) throw new Error(t("This document is no longer in the set."))
+      set.pending = false
+      await this.showSetItem(index, updated)
+    }
+    catch(error) { this.reportFileError(error) }
+    finally { set.pending = false; this.requestUpdate() }
+  }
+
+  private saveSetDocument: EmbeddedSave = async changes => {
+    const set = this.documentSet
+    const original = set?.editing
+    if(!set || !original || set.client !== this.backendClient) throw new Error(t("The cloud service changed while opening a file."))
+    const key = set.room.documentKey
+    const result = await set.client.saveSetItem(set.manifest.id, key, original, changes)
+    if(this.documentSet !== set) return
+    const updated = {...set.manifest, draftUrl: result.draftUrl, groups: set.manifest.groups.map(group => ({
+      ...group, items: group.items.map(item => item.key === key ? {...item, documentId: result.item.documentId, writable: true} : item),
+    }))}
+    // A successful write moves every occurrence to the same draft document.
+    // Keep the new version for subsequent saves, even if a preview fails.
+    set.editing = {...original, ...changes, id: result.item.documentId, version: result.version, writable: true}
+    await this.showSetItem(set.selection, updated, set.editing)
+  }
+
+  private async showSetItem(index: number, updated?: DocumentSet, saved?: BackendDocument) {
+    const set = this.documentSet
+    if(!set || set.pending) return
+    const manifest = updated ?? set.manifest
+    const {item, group} = setSequence(manifest)[index]
+    set.pending = true
+    this.requestUpdate()
+    try {
+      let preview = updated ? undefined : set.previews.get(item.key)
+      if(!preview) {
+        const file: BackendDocument = saved ?? (item.documentId ? await set.client.getDocument(item.documentId) : {
+          id: "", title: group.title, format: "html", createdAt: "", updatedAt: "",
+          content: `<!doctype html><html><body><h1>${escapeHTMLAttribute(group.title)}</h1></body></html>`,
+        })
+        const source = new DOMParser().parseFromString(file.content, "text/html")
+        const packages = await loadDocumentPackages(source, this.packageRegistry)
+        const importMap = packages.length ? (await resolvePackageDependencies(packages, document.baseURI)).map : null
+        const dependencies = {packages, importMap}
+        preview = {file, dependencies, html: this.preparePreviewDocument(source, dependencies)}
+      }
+      if(this.documentSet !== set || !this.isConnected) return
+      if(this.backendClient !== set.client) throw new Error(t("The cloud service changed while opening a file."))
+      const {html, dependencies} = preview
+      const key = liveItemKey(item.key, preview.file.version)
+      const switching = this.liveSession?.documentKey !== key
+      if(this.liveSession && switching) {
+        const shared = this.sharedPreview(html, dependencies)
+        this.liveSession.switchDocument({key, ...shared})
+        this.livePreview.disconnect()
+        this.liveSelectedWidgetLearners.clear()
+        this.liveThumbnailWidgets.clear()
+        this.liveSelectedAggregates.clear()
+        this.liveAggregateOptions.clear()
+        this.previewWidgetPositions = []
+        this.liveOverlayWidgets = []
+        this.liveSharedWidgetPaths = shared.sharedWidgetPaths
+      }
+      if(updated && !saved) set.previews.clear()
+      set.manifest = manifest
+      set.previews.set(item.key, preview)
+      set.selection = index
+      set.room.documentKey = item.key
+      startGroup(set.room, group.id)
+      if(switching || !this.liveSession) {
+        this.previewDocumentHTML = html
+        this.previewFrameRevision++
+        this.previewActive = true
+      }
+      if(this.liveSession) await roomStorage(set.client, manifest, set.room.webwriterSessionId, set.room)
+    }
+    finally { set.pending = false; this.requestUpdate() }
+  }
+
+  private renderDocumentSet() {
+    const set = this.documentSet
+    const session = this.liveSession
+    if(this.endedSet && !this.previewActive) {
+      const {title, returnUrl, draftUrl} = this.endedSet
+      return html`<section class="set-bar" role="status">
+        <strong>${title}</strong>${t("Session ended")}
+        ${draftUrl ? html`<a href=${draftUrl}>${t("Manage draft")}</a>` : nothing}
+        <a href=${returnUrl}>${t("Back to {host}", {host: new URL(returnUrl).hostname})}</a>
+        <button type="button" @click=${() => { this.endedSet = undefined; this.requestUpdate() }}>${t("Dismiss")}</button>
+      </section>`
+    }
+    if(!set || !session) return nothing
+    const {manifest, room, selection} = set
+    const {group, position, total, seconds, previous, next} = groupProgress(manifest, selection, room)
+    const file = set.previews.get(room.documentKey)?.file
+    const change = (index: number) => void this.showSetItem(index).catch(error => this.reportFileError(error))
+    const host = new URL(manifest.returnUrl).hostname
+    let index = 0
+    return html`<section class="set-bar" aria-label=${t("Session documents")}>
+      <div class="set-controls">
+        <label for="active-set-item"><strong title=${manifest.title}>${manifest.title}</strong>
+          <select id="active-set-item" ?disabled=${set.pending} @change=${(event: Event) => {
+            const select = event.target as HTMLSelectElement
+            const next = select.selectedIndex
+            select.selectedIndex = selection
+            change(next)
+          }}>
+            ${manifest.groups.map(group => html`<optgroup label=${group.title}>
+              ${groupItems(group).map(item => html`<option .selected=${index++ === selection}>${item.title}</option>`)}
+            </optgroup>`)}
+          </select>
+        </label>
+        <span role="status">${set.online ? html`<small>${t("Join at")} ${new URL("live/", editorFrameOrigin() + import.meta.env.BASE_URL).href.replace(/^https?:\/\//, "")}</small>
+          <code>${formatJoinCode(room.joinCode)}</code>` : t("Connecting…")}</span>
+        <button type="button" class="pause-room" @click=${() => {
+          session.setPaused(!session.paused)
+          pauseGroup(room, session.paused)
+          this.persistSetState()
+          this.requestUpdate()
+        }}>${session.paused ? t("Resume session") : t("Pause session")}</button>
+        <button type="button" class="end-room" @click=${() => this.exitPreview()}>${t("End session")}</button>
+        <a href=${manifest.returnUrl} target="_blank" rel="noopener noreferrer">${t("Back to {host}", {host})}</a>
+      </div>
+      <div class="set-controls progression">
+        <button type="button" ?disabled=${previous < 0 || set.pending} aria-label=${t("Previous group")} @click=${() => change(previous)}>←</button>
+        <span class="group-title" title=${group.title}>${position >= 0 ? (position + 1) + "/" + total + " · " : ""}${group.title}</span>
+        <button type="button" ?disabled=${next < 0 || set.pending} aria-label=${t("Next group")} @click=${() => change(next)}>→</button>
+        ${seconds === undefined ? nothing : html`
+          <span role="timer" class="countdown" title=${t("Time remaining")}>
+            ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} / ${Math.ceil(group.durationSec! / 60)} min
+          </span>
+          ${total > 1 ? html`<label class="advance"><input type="checkbox" .checked=${!!room.autoAdvance}
+            @change=${(event: Event) => {
+              room.autoAdvance = (event.target as HTMLInputElement).checked
+              this.persistSetState()
+            }}>${t("Auto-advance")}</label>` : nothing}
+        `}
+        ${group.notes ? html`<details><summary>${t("Notes")}</summary><p>${group.notes}</p></details>` : nothing}
+        <button type="button" class="refresh-set" ?disabled=${set.pending} @click=${() => this.refreshDocumentSet()}>${t("Refresh from {host}", {host})}</button>
+        ${file?.version && set.client.session.capabilities.includes("document-set-edits") ? html`
+          <button type="button" class="edit-set-item" ?disabled=${set.pending}
+            @click=${() => { set.editing = file; this.requestUpdate() }}>${t("Edit document")}</button>
+        ` : nothing}
+        ${manifest.draftUrl ? html`<a href=${manifest.draftUrl} target="_blank" rel="noopener noreferrer">${t("Manage draft")}</a>` : nothing}
+      </div>
+    </section>
+    ${set.editing ? html`<set-material-editor .file=${set.editing} .provider=${host} .save=${this.saveSetDocument}
+      @close=${() => { set.editing = undefined; this.requestUpdate() }}></set-material-editor>` : nothing}`
+  }
+
+  private sharedPreview(html: string, previewDependencies: LiveSessionPreviewDependencies) {
+    const previewSource = new DOMParser().parseFromString(html, "text/html")
+    const widgetPaths = previewWidgetElements(previewSource).map(widget => ({widget, path: previewElementPath(widget, previewSource)}))
+    const filtered = filterLiveSessionDocument(previewSource)
+    let sharedWidgetPaths: Map<string, string> | undefined
+    if(filtered) {
+      // Serialization rejoins text on either side of a removed element.
+      previewSource.body.normalize()
+      sharedWidgetPaths = new Map()
+      for(const {widget, path} of widgetPaths) {
+        const shared = previewElementPath(widget, previewSource)
+        if(path && shared) sharedWidgetPaths.set(JSON.stringify(path), JSON.stringify(shared))
+      }
+    }
+    const baseHTML = this.preparePreviewDocument(previewSource, previewDependencies)
+    const distribution = createBrowserDistributionValidator(baseHTML)
+    return {baseHTML, previewDependencies, sharedWidgetPaths, validateDocument: distribution.configured ? distribution.validate : undefined}
+  }
+
   private toggleLiveSession = async (event: Event) => {
     const enabled = (event as CustomEvent<{enabled?: unknown}>).detail?.enabled
     if(typeof enabled !== "boolean" || !this.previewActive || this.replayActive || this.liveSessionRole === "learner" || enabled === this.liveSessionActive) return
@@ -3581,41 +3917,37 @@ export class DomEditor extends LitElement {
       if(session && session.status !== "stopped" && !await this.confirmLiveSessionStop(session)) return
       if(!this.previewActive || this.liveSession !== session) return
       for(const path of this.liveSelectedWidgetLearners.keys()) this.applyLiveWidgetState(path, null)
+      if(this.documentSet) { this.clearPreview(); return }
       this.disposeLiveSession()
       this.resetLivePlayback()
       return
     }
+    await this.startLiveSession()
+  }
+
+  private async startLiveSession() {
     if(this.liveSessionStarting) return
     this.liveSessionStarting = true
     try {
       const generation = this.previewGeneration
       const previewHTML = this.previewDocumentHTML ?? this.currentPreviewHTML()
-      const previewSource = new DOMParser().parseFromString(previewHTML, "text/html")
-      const widgetPaths = previewWidgetElements(previewSource).map(widget => ({widget, path: previewElementPath(widget, previewSource)}))
-      const filtered = filterLiveSessionDocument(previewSource)
-      let sharedWidgetPaths: Map<string, string> | undefined
-      if(filtered) {
-        // Serialization rejoins text on either side of a removed element.
-        previewSource.body.normalize()
-        sharedWidgetPaths = new Map()
-        for(const {widget, path} of widgetPaths) {
-          const shared = previewElementPath(widget, previewSource)
-          if(path && shared) sharedWidgetPaths.set(JSON.stringify(path), JSON.stringify(shared))
-        }
-      }
-      let previewDependencies = {packages: this.installedPackages, importMap: this.packageImportMap}
-      if(this.installedPackages.some(isLocalResourcePackage)) {
-        previewDependencies = await bundleLocalPreviewPackages(previewSource,
+      const set = this.documentSet
+      let dependencies = set?.previews.get(set.room.documentKey)?.dependencies ?? {packages: this.installedPackages, importMap: this.packageImportMap}
+      if(!set && this.installedPackages.some(isLocalResourcePackage)) {
+        const source = new DOMParser().parseFromString(previewHTML, "text/html")
+        filterLiveSessionDocument(source)
+        dependencies = await bundleLocalPreviewPackages(source,
           this.installedPackages, this.packageImportMap, window.location.href)
         if(!this.isConnected || !this.previewActive || generation !== this.previewGeneration) return
       }
-      const sessionId = randomIdentifier("live")
-      const serverUrl = this.backendSession?.collaborationUrl
-      const identity = serverUrl ? await createLiveHostIdentity() : undefined
+      const sessionId = set?.room.webwriterSessionId ?? randomIdentifier("live")
+      const serverUrl = set ? signalingURL(location.origin).origin : this.backendSession?.collaborationUrl
+      const identity = set?.room.identity ?? (serverUrl ? await createLiveHostIdentity() : undefined)
+      const invitation = set && identity ? await sealInvitation(set.room.joinCode, {id: sessionId,
+        hostPublicKey: identity.publicKey, secret: identity.secret}) : undefined
       if(!this.isConnected || !this.previewActive || generation !== this.previewGeneration
         || this.fileOperationActive || this.linkedDocumentLoading) return
-      const baseHTML = this.preparePreviewDocument(previewSource, previewDependencies)
-      const distribution = createBrowserDistributionValidator(baseHTML)
+      const {baseHTML, previewDependencies, sharedWidgetPaths, validateDocument} = this.sharedPreview(previewHTML, dependencies)
       let link = ""
       if(serverUrl && identity) {
         const source = new URL(location.href)
@@ -3628,16 +3960,23 @@ export class DomEditor extends LitElement {
       const session = new LiveSession({
         id: sessionId,
         role: "host",
-        ...(distribution.configured ? {validateDocument: distribution.validate} : {}),
+        documentKey: set ? liveItemKey(set.room.documentKey, set.previews.get(set.room.documentKey)?.file.version) : undefined, validateDocument,
         baseHTML, previewDependencies,
         ...(serverUrl ? {serverUrl} : {}),
-        ...(identity ? {peer: {hostPublicKey: identity.publicKey, hostPrivateKey: identity.privateKey, secret: identity.secret}} : {}),
+        ...(identity ? {peer: {hostPublicKey: identity.publicKey, hostPrivateKey: identity.privateKey, secret: identity.secret, invitation,
+          getTurnCredentials: set?.client.session.capabilities.includes("turn-credentials") ? () => set.client.getTurnCredentials() : undefined}} : {}),
       })
       this.resetLivePlayback()
+      if(set) {
+        this.liveStreamStartedAt = Date.parse(set.room.startedAt)
+        if(set.room.paused) session.setPaused(true)
+      }
       this.liveSharedWidgetPaths = sharedWidgetPaths
       this.connectLiveSession(session, "host", link)
       const frame = this.renderRoot.querySelector<HTMLIFrameElement>("iframe.preview-frame")
-      if(frame?.contentDocument) this.livePreview.observeHost(frame, frame.contentDocument, () => {
+      // The production frame starts at about:blank before navigating to its
+      // isolated origin. Only the test harness uses a same-origin preview.
+      if(import.meta.env.MODE === "test" && frame?.contentDocument) this.livePreview.observeHost(frame, frame.contentDocument, () => {
         this.updateLiveWidgetAffordances()
         this.syncLiveAggregates()
       })
@@ -4697,7 +5036,7 @@ export class DomEditor extends LitElement {
     if(!running && !pendingReplay && !recovered && !openedReplay || this.savingLiveReplay) return
     this.savingLiveReplay = true
     try {
-      const snapshot = running ? captureLiveSessionSnapshot(running, this.liveStreamStartedAt, Math.max(this.liveStreamStartedAt, Date.now()), this.fileName) : undefined
+      const snapshot = running ? captureLiveSessionSnapshot(running, this.liveStreamStartedAt, Math.max(this.liveStreamStartedAt, Date.now()), this.documentSet?.manifest.title ?? this.fileName) : undefined
       const baseName = (snapshot?.title || pendingReplay?.title || recovered?.title || this.fileName || "session").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
       const startedAt = snapshot?.startedAt ?? pendingReplay?.startedAt ?? recovered?.startedAt ?? this.liveStreamStartedAt
       const name = `${baseName}-${new Date(startedAt).toISOString().replaceAll(":", "-")}.wwreplay`
@@ -5591,9 +5930,16 @@ export class DomEditor extends LitElement {
   private async saveEmbeddedDocument() {
     const save = this.saveHandler
     if(!save) {this.reportFileError(new Error(t("This page cannot save the document."))); return}
-    const revision = this.documentChangeSequence
+    let revision = this.documentChangeSequence
     try {
-      const snapshot = await this.prepareSave(this.fileFormat)
+      let snapshot = await this.prepareSave(this.fileFormat)
+      // Preparing the first snapshot can flush pending DOM updates from the
+      // frame. Capture those edits before the single version-checked write.
+      // Further changes (including during the request) must stay dirty.
+      if(revision !== this.documentChangeSequence) {
+        revision = this.documentChangeSequence
+        snapshot = await this.prepareSave(this.fileFormat)
+      }
       await save({content: snapshot.source, format: this.fileFormat})
       const historyUpdate = snapshot.recordCheckpoint()
       if(historyUpdate) this.updateHistoryState(await historyUpdate)
@@ -5603,6 +5949,7 @@ export class DomEditor extends LitElement {
   }
 
   private saveDocument(saveAs = false, requestedFormat: FileFormat = this.fileFormat) {
+    if(this.documentSet) return this.downloadDocument()
     if(this.fileOperationActive) return Promise.resolve()
     if(this.embedded) return this.runFileOperation(() => this.saveEmbeddedDocument())
     if(this.settings.activeCloudServiceId) {
@@ -6044,6 +6391,21 @@ export class DomEditor extends LitElement {
   }
 
   private downloadDocument(requestedFormat: FileFormat = this.fileFormat) {
+    // The hidden authoring frame is unrelated to a set. Only offer the
+    // original cloud file here, never a save back to its resource.
+    const set = this.documentSet
+    if(set) {
+      const file = set.previews.get(set.room.documentKey)?.file
+      if(file) {
+        const url = URL.createObjectURL(new Blob([file.content], {type: "text/html;charset=utf-8"}))
+        const link = document.createElement("a")
+        link.href = url
+        link.download = this.baseFileName(file.title) + (file.format === "offline" ? ".offline.html" : ".html")
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(url), 0)
+      }
+      return Promise.resolve()
+    }
     return this.runFileOperation(() => this.performSaveDocument(false, requestedFormat, true))
   }
 
@@ -10252,12 +10614,14 @@ export class DomEditor extends LitElement {
     document.addEventListener("keyup", this.handleHostShapeKey, true)
     // Embedded, the page's address is the host page's and the host opens the document.
     const liveSessionId = this.liveSessionIdFromURL()
-    const open = embedded ? null : new URL(location.href).searchParams.get("open")
+    const setLink = embedded || liveSessionId ? null : new URL(location.href).searchParams.get("session-set")
+    const open = embedded || setLink !== null ? null : new URL(location.href).searchParams.get("open")
     const reference = open === null ? null : parseDocumentOpenReference(open)
     const openingLinkedDocument = !liveSessionId && open !== null
     const exampleId = embedded ? null : new URL(location.href).searchParams.get("example")
-    const openingExample = !liveSessionId && !openingLinkedDocument && exampleId !== null
-    if(!embedded && !liveSessionId && reference?.kind !== "backend" && reference?.kind !== "shared" && import.meta.env.MODE !== "test") void this.loginToBackend(undefined, true)
+    const openingExample = !liveSessionId && setLink === null && !openingLinkedDocument && exampleId !== null
+    if(!embedded && !liveSessionId && setLink === null && reference?.kind !== "backend" && reference?.kind !== "shared" && import.meta.env.MODE !== "test") void this.loginToBackend(undefined, true)
+    if(setLink !== null) void this.restoreDocumentSet(setLink)
     if(liveSessionId) void this.joinLiveSession(liveSessionId)
     const firstUse = this.restoreInstalledPackages()
     const catalog = this.loadPackageCatalog()
@@ -10651,12 +11015,13 @@ export class DomEditor extends LitElement {
           .localPackageError=${this.localPackageError}
           .busyPackageNames=${this.busyPackageNames}
           .packageError=${this.packageError}
-          .fileName=${this.fileName}
+          .fileName=${this.documentSet?.manifest.title ?? this.fileName}
+          .sessionSetActive=${!!this.documentSet}
           .fileDirty=${this.fileDirty}
           .previewActive=${this.previewActive}
           .liveSessionActive=${this.liveSessionActive}
           .liveSessionRole=${this.liveSessionRole}
-          .liveSessionLink=${this.liveSessionLink}
+          .liveSessionLink=${this.documentSet && !this.documentSet.online ? "" : this.liveSessionLink}
           .completedLiveReplayCount=${this.completedLiveReplays.length + this.recoveredLiveReplays.length}
           .recoveredReplay=${this.recoveredLiveReplays[0] ?? null}
           .recoveredReplayCount=${this.recoveredLiveReplays.length}
@@ -10711,6 +11076,7 @@ export class DomEditor extends LitElement {
           @package-catalog-request=${this.handlePackageCatalogRequest}
           @app-settings-change=${this.handleAppSettingsChange}
         ></app-ribbon>
+        ${this.renderDocumentSet()}
         </div>
         ${this.previewActive ? html`
           <live-session-controls

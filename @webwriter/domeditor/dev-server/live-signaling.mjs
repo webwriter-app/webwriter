@@ -6,6 +6,7 @@ const ciphertext = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,48000
 
 export function installLiveSignaling(server) {
   const rooms = new Map()
+  const invitations = new Map()
   server.on("connection", socket => {
     let room, peer, role
     const registrationTimeout = setTimeout(() => { if(!role) socket.close(1008, "Registration timed out") }, 10000)
@@ -15,10 +16,21 @@ export function installLiveSignaling(server) {
       try {
         const message = JSON.parse(data.toString())
         if(!role) {
+          if(message.type === "lookup" && identifier(message.lookup)) {
+            socket.send(JSON.stringify({type: "invitation", ciphertext: invitations.get(message.lookup) ?? null}))
+            socket.close()
+            return
+          }
           if(!identifier(message.room)) throw Error("Invalid room")
           if(message.type === "host") {
             if(rooms.has(message.room) || rooms.size >= 128) throw Error("Host unavailable")
             room = {id: message.room, host: socket, peers: new Map()}
+            if(message.invitation) {
+              const {lookup, ciphertext: payload} = message.invitation
+              if(!identifier(lookup) || invitations.has(lookup) || !ciphertext(payload) || payload.length > 1024) throw Error("Invalid invitation")
+              room.lookup = lookup
+              invitations.set(lookup, payload)
+            }
             rooms.set(room.id, room)
             role = "host"
           }
@@ -49,6 +61,7 @@ export function installLiveSignaling(server) {
       clearTimeout(registrationTimeout)
       if(role === "host" && rooms.get(room.id) === room) {
         rooms.delete(room.id)
+        if(room.lookup) invitations.delete(room.lookup)
         for(const learner of room.peers.values()) learner.close(1012, "Host disconnected")
       }
       if(role === "learner" && room.peers.get(peer) === socket) {

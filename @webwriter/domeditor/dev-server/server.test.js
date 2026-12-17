@@ -1262,6 +1262,27 @@ describe("development server", () => {
     }
   })
 
+  it("forgets the opaque code lookup when its host leaves", async () => {
+    const endpoint = `${baseUrl.replace(/^http/, "ws")}/live-signaling`
+    const receive = socket => new Promise(resolve => socket.once("message", data => resolve(JSON.parse(data.toString()))))
+    const lookup = "invitation-1234567890123456", ciphertext = "encrypted"
+    const resolve = async () => {
+      const socket = await openWebSocket(endpoint)
+      const reply = receive(socket)
+      socket.send(JSON.stringify({type: "lookup", lookup}))
+      return reply
+    }
+    const host = await openWebSocket(endpoint)
+    try {
+      const ready = receive(host)
+      host.send(JSON.stringify({type: "host", room: "room-1234567890123456", invitation: {lookup, ciphertext}}))
+      await ready
+      expect(await resolve()).toEqual({type: "invitation", ciphertext})
+    }
+    finally {await closeWebSocket(host)}
+    expect(await resolve()).toEqual({type: "invitation", ciphertext: null})
+  })
+
   it("routes signaling only to the intended peer without creating a shared document", async () => {
     const endpoint = `${baseUrl.replace(/^http/, "ws")}/live-signaling`
     const room = "signal-room-1234567890123456", peer = "learner-peer-12345678901234"

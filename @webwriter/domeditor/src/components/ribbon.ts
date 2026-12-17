@@ -5,6 +5,7 @@ import {css, html, noChange, nothing, render} from "lit"
 import {guard} from "lit/directives/guard.js"
 import {repeat} from "lit/directives/repeat.js"
 import {when} from "lit/directives/when.js"
+import "./qr-code"
 import type {QRCodeElement} from "./qr-code"
 import {styleMap} from "lit/directives/style-map.js"
 import {aiChatStyles} from "./ai-chat.styles"
@@ -214,6 +215,7 @@ export class AppRibbon extends EditingControls {
     liveSessionActive: {type: Boolean, attribute: "live-session-active"},
     liveSessionRole: {type: String, attribute: "live-session-role"},
     liveSessionLink: {type: String, attribute: "live-session-link"},
+    sessionSetActive: {type: Boolean, attribute: false},
     completedLiveReplayCount: {type: Number, attribute: false},
     recoveredReplay: {attribute: false},
     recoveredReplayCount: {type: Number, attribute: false},
@@ -1369,6 +1371,7 @@ export class AppRibbon extends EditingControls {
   private readerSharingCopyPending = false
 
   liveSessionLink = ""
+  sessionSetActive = false
   completedLiveReplayCount = 0
   recoveredReplay: RecoveredSession | null = null
   recoveredReplayCount = 0
@@ -4022,7 +4025,7 @@ export class AppRibbon extends EditingControls {
       return [this.renderLearnersDrawer(), html`
         <ribbon-drawer label="Sharing" icon="Share" layout="sharing-preview">
           <ribbon-button class="sharing-action" label="Download" action="Download"
-            .submenu=${fileFormatButtons("download")}></ribbon-button>
+            .submenu=${this.sessionSetActive ? [] : fileFormatButtons("download")}></ribbon-button>
           <ribbon-button class="sharing-action" label="Print" action="Print"></ribbon-button>
         </ribbon-drawer>
       `]

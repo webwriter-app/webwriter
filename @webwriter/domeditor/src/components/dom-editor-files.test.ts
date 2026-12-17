@@ -2388,6 +2388,24 @@ describe("an editor another page embeds (embed-entry.ts)", () => {
     expect(location.href).toBe(address)
   })
 
+  it("includes a frame flush in one embedded write and keeps later unsaved edits", async () => {
+    const saveHandler = vi.fn().mockResolvedValue(undefined)
+    const {editor} = await mountEditor(editor => { editor.embedded = true; editor.saveHandler = saveHandler })
+    const host = editor as any
+    const prepare = vi.spyOn(host, "prepareSave")
+      .mockImplementationOnce(async () => {
+        host.documentChangeSequence++
+        return {source: "old", recordCheckpoint: vi.fn()}
+      }).mockResolvedValue({source: "new", recordCheckpoint: vi.fn()})
+    host.fileDirty = true
+    expect(await editor.save()).toBe(true)
+    expect(prepare).toHaveBeenCalledTimes(2)
+    expect(saveHandler).toHaveBeenCalledExactlyOnceWith({content: "new", format: "html"})
+    host.fileDirty = true
+    saveHandler.mockImplementationOnce(async () => { host.documentChangeSequence++ })
+    expect(await editor.save()).toBe(false)
+  })
+
   it("saves for the page on demand and says whether the document is saved now", async () => {
     const saveHandler = vi.fn().mockResolvedValue(undefined)
     const {editor} = await mountEditor(editor => { editor.embedded = true; editor.saveHandler = saveHandler })

@@ -11,18 +11,60 @@ const randomId = () => b64(crypto.getRandomValues(new Uint8Array(24)))
 const encode = new TextEncoder()
 const decode = new TextDecoder()
 
+export type TurnCredentials = {
+  iceServers: {urls: string[], username: string, credential: string}[]
+  expiresAt: number
+}
+
+function isTurnURL(value: unknown) {
+  if(typeof value !== "string" || value.length > 512) return false
+  const match = /^turns?:(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?(?:\?transport=(?:tcp|udp))?$/.exec(value)
+  if(!match || (match[2] && (+match[2] < 1 || +match[2] > 65535))) return false
+  return match[1].startsWith("[") ? URL.canParse("https://" + match[1])
+    : match[1].split(".").every(label => /^[\da-z](?:[\da-z-]{0,61}[\da-z])?$/i.test(label))
+}
+
+// Copy only the ephemeral WebRTC fields. In particular, never forward a
+// cloud service response wholesale to the other end of the connection.
+export function readTurnCredentials(value: unknown): TurnCredentials | undefined {
+  if(!value || typeof value !== "object") return
+  const {expiresAt, iceServers} = value as TurnCredentials
+  if(!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() || !Array.isArray(iceServers)
+    || !iceServers.length || iceServers.length > 32) return
+  const result: TurnCredentials = {expiresAt, iceServers: []}
+  for(const server of iceServers) {
+    if(!server || !Array.isArray(server.urls) || !server.urls.length || server.urls.length > 32
+      || !server.urls.every(isTurnURL) || typeof server.username !== "string" || !server.username.trim()
+      || typeof server.credential !== "string" || !server.credential.trim()) return
+    result.iceServers.push({urls: [...server.urls], username: server.username, credential: server.credential})
+  }
+  // Leave room for the encrypted envelope and base64 inside the signaling limit.
+  if(encode.encode(JSON.stringify(result)).length <= 32000) return result
+}
+
+function configureTurn(pc: RTCPeerConnection, turn?: TurnCredentials) {
+  if(!turn) return
+  try { pc.setConfiguration({iceServers: turn.iceServers}) }
+  catch { /* Unsupported relay configuration still allows direct ICE. */ }
+}
+
 export async function createLiveHostIdentity() {
   const keys = await crypto.subtle.generateKey({name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"])
   return {privateKey: keys.privateKey, publicKey: b64(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey))), secret: randomId()}
 }
 
-type PeerOptions = {
-  room: string
-  signaling: string
-  role: "host" | "learner"
+export type LivePeerOptions = {
+  learnerKeys?: CryptoKeyPair
   hostPublicKey: string
   secret: string
   hostPrivateKey?: CryptoKey
+  getTurnCredentials?: () => Promise<TurnCredentials | undefined>
+  invitation?: {lookup: string, ciphertext: string}
+}
+type PeerOptions = LivePeerOptions & {
+  room: string
+  signaling: string
+  role: "host" | "learner"
   learnerKeyId?: string
   onOpen: (peer: string, remoteKey: string) => void
   onMessage: (peer: string, message: unknown) => void
@@ -42,6 +84,8 @@ type Connection = {
   incoming: Map<string, {parts: string[], next: number, size: number}>
   opened: boolean
   remoteKey: string
+  iceRequest?: string
+  offerTimeout?: ReturnType<typeof setTimeout>
   timeout?: ReturnType<typeof setTimeout>
 }
 
@@ -49,10 +93,15 @@ export class LivePeerTransport {
   private socket?: WebSocket
   private peers = new Map<string, Connection>()
   private stopped = false
+  private turn?: TurnCredentials
+  private requestingTurn?: Promise<TurnCredentials | undefined>
   private retry?: ReturnType<typeof setTimeout>
   private learnerId = randomId()
   private learnerKeys?: CryptoKeyPair
-  constructor(private readonly options: PeerOptions) { void this.connect() }
+  constructor(private readonly options: PeerOptions) {
+    this.learnerKeys = options.learnerKeys
+    void this.connect()
+  }
 
   private async connect() {
     if(this.stopped) return
@@ -84,7 +133,7 @@ export class LivePeerTransport {
       const socket = this.socket = new WebSocket(endpoint)
       socket.onopen = async () => {
         if(this.stopped || socket !== this.socket) return
-        const registration = this.options.role === "host" ? {type: "host", room: this.options.room} : {
+        const registration = this.options.role === "host" ? {type: "host", room: this.options.room, invitation: this.options.invitation} : {
           type: "join", room: this.options.room, peer: this.learnerId,
           key: b64(new Uint8Array(await crypto.subtle.exportKey("raw", this.learnerKeys!.publicKey))),
         }
@@ -114,6 +163,36 @@ export class LivePeerTransport {
     return crypto.subtle.deriveKey({name: "HKDF", hash: "SHA-256", salt: unb64(this.options.secret), info: encode.encode(`webwriter-live:${this.options.room}`)}, material, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"])
   }
 
+  // A class joining together shares one request. Recheck on every new
+  // connection, including reconnects after the original credentials expired.
+  private async currentTurn() {
+    const request = this.options.getTurnCredentials
+    if(!request || this.stopped) return
+    if(this.turn && this.turn.expiresAt > Date.now() + 60000) return this.turn
+    this.requestingTurn ??= Promise.resolve().then(request).then(readTurnCredentials)
+      .catch(() => undefined).finally(() => { this.requestingTurn = undefined })
+    const turn = await this.requestingTurn
+    if(!this.stopped) this.turn = turn
+    return turn
+  }
+
+  private async offer(id: string, peer: Connection, turn?: TurnCredentials) {
+    if(!peer.iceRequest || this.stopped || this.peers.get(id) !== peer) return
+    peer.iceRequest = undefined
+    clearTimeout(peer.offerTimeout)
+    configureTurn(peer.pc, turn)
+    this.attachChannel(id, peer, peer.pc.createDataChannel("live"))
+    await this.describe(id, peer, await peer.pc.createOffer())
+  }
+
+  private async describe(id: string, peer: Connection, description: RTCSessionDescriptionInit) {
+    await peer.pc.setLocalDescription(description)
+    if(this.stopped || this.peers.get(id) !== peer) return
+    await this.signal(id, {description: peer.pc.localDescription})
+    peer.localReady = true
+    for(const candidate of peer.candidates.splice(0)) void this.signal(id, {candidate})
+  }
+
   private async signalingMessage(message: any) {
     if(this.stopped || !message || typeof message !== "object") return
     if(message.type === "ready") {
@@ -121,12 +200,13 @@ export class LivePeerTransport {
       else {
         const key = await this.key(this.learnerKeys!.privateKey, this.options.hostPublicKey)
         if(this.stopped || !this.socket) return
-        const peer = this.createPeer(this.learnerId, key, this.options.hostPublicKey)
-        this.attachChannel(this.learnerId, peer, peer.pc.createDataChannel("live"))
-        await peer.pc.setLocalDescription(await peer.pc.createOffer())
-        await this.signal(this.learnerId, {description: peer.pc.localDescription})
-        peer.localReady = true
-        for(const candidate of peer.candidates.splice(0)) void this.signal(this.learnerId, {candidate})
+        const id = this.learnerId
+        const peer = this.createPeer(id, key, this.options.hostPublicKey)
+        // Ask through the authenticated channel before gathering candidates.
+        // Older hosts ignore this request, so offer directly after a short wait.
+        peer.iceRequest = randomId()
+        peer.offerTimeout = setTimeout(() => void this.offer(id, peer).catch(() => this.closePeer(id, peer)), 4000)
+        await this.signal(id, {iceRequest: peer.iceRequest})
       }
     }
     else if(message.type === "join" && this.options.role === "host" && typeof message.peer === "string" && typeof message.key === "string") {
@@ -143,17 +223,26 @@ export class LivePeerTransport {
         const payload = unb64(message.data)
         const plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: payload.slice(0, 12)}, peer.key, payload.slice(12))
         const signal = JSON.parse(decode.decode(plain))
-        if(signal.description) {
+        if(this.stopped || this.peers.get(id) !== peer) return
+        if(this.options.role === "host" && !peer.iceRequest && !peer.localReady
+          && typeof signal.iceRequest === "string" && /^[A-Za-z0-9_-]{32}$/.test(signal.iceRequest)) {
+          peer.iceRequest = signal.iceRequest
+          const turn = await this.currentTurn()
+          if(this.stopped || this.peers.get(id) !== peer) return
+          configureTurn(peer.pc, turn)
+          await this.signal(id, {iceResponse: peer.iceRequest, turn})
+        }
+        else if(this.options.role === "learner" && peer.iceRequest && signal.iceResponse === peer.iceRequest) {
+          await this.offer(id, peer, readTurnCredentials(signal.turn))
+        }
+        else if(signal.description) {
           await peer.pc.setRemoteDescription(signal.description)
           if(signal.description.type === "offer" && this.options.role === "host") {
-            await peer.pc.setLocalDescription(await peer.pc.createAnswer())
-            await this.signal(id, {description: peer.pc.localDescription})
-            peer.localReady = true
-            for(const candidate of peer.candidates.splice(0)) void this.signal(id, {candidate})
+            await this.describe(id, peer, await peer.pc.createAnswer())
           }
         }
         else if(signal.candidate) await peer.pc.addIceCandidate(signal.candidate)
-      }).catch(() => this.closePeer(id))
+      }).catch(() => this.closePeer(id, peer))
     }
   }
 
@@ -163,14 +252,14 @@ export class LivePeerTransport {
     this.peers.set(id, peer)
     peer.timeout = setTimeout(() => { if(!peer.opened) this.closePeer(id) }, 15000)
     pc.onicecandidate = event => {
-      if(!event.candidate) return
+      if(!event.candidate || this.peers.get(id) !== peer) return
       const candidate = event.candidate.toJSON()
       if(peer.localReady) void this.signal(id, {candidate})
       else peer.candidates.push(candidate)
     }
     pc.ondatachannel = event => this.attachChannel(id, peer, event.channel)
     pc.onconnectionstatechange = () => {
-      if(["failed", "closed"].includes(pc.connectionState)) this.closePeer(id)
+      if(["failed", "closed"].includes(pc.connectionState)) this.closePeer(id, peer)
     }
     return peer
   }
@@ -183,8 +272,10 @@ export class LivePeerTransport {
       const encrypted = new Uint8Array(await crypto.subtle.encrypt({name: "AES-GCM", iv}, peer.key, encode.encode(JSON.stringify(value))))
       const data = new Uint8Array(iv.length + encrypted.length)
       data.set(iv); data.set(encrypted, iv.length)
-      if(this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({type: "signal", peer: id, data: b64(data)}))
-    }).catch(() => this.closePeer(id))
+      if(this.peers.get(id) === peer && this.socket?.readyState === WebSocket.OPEN) {
+        this.socket.send(JSON.stringify({type: "signal", peer: id, data: b64(data)}))
+      }
+    }).catch(() => this.closePeer(id, peer))
     return peer.sendSignals
   }
 
@@ -200,7 +291,7 @@ export class LivePeerTransport {
       this.options.onOpen(id, peer.remoteKey)
       this.flush(peer)
     }
-    channel.onclose = () => this.closePeer(id)
+    channel.onclose = () => this.closePeer(id, peer)
     channel.onmessage = event => {
       try {
         const frame = JSON.parse(String(event.data))
@@ -250,10 +341,11 @@ export class LivePeerTransport {
     catch { channel.close() }
   }
 
-  private closePeer(id: string) {
+  private closePeer(id: string, expected?: Connection) {
     const peer = this.peers.get(id)
-    if(!peer) return
+    if(!peer || expected && expected !== peer) return
     this.peers.delete(id)
+    clearTimeout(peer.offerTimeout)
     if(peer.timeout) clearTimeout(peer.timeout)
     peer.channel?.close(); peer.pc.close()
     if(peer.opened && !this.stopped) this.options.onClose(id)
@@ -264,6 +356,7 @@ export class LivePeerTransport {
 
   destroy(graceful = false) {
     this.stopped = true
+    this.turn = undefined
     if(this.retry) clearTimeout(this.retry)
     const close = () => {
       this.socket?.close()

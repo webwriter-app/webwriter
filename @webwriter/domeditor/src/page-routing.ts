@@ -1,4 +1,4 @@
-const legacyEditorParameters = ["open", "session", "liveSession", "liveToken", "share", "source"]
+const legacyEditorParameters = ["open", "session-set", "session", "liveSession", "liveToken", "share", "source"]
 
 /** Redirect legacy root document links to the editor page. */
 export function legacyEditorURL(value: string | URL): URL | null {

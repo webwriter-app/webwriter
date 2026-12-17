@@ -32,6 +32,33 @@ async function interruptFinish(journal: LiveSessionRecovery) {
   finally { spy.mockRestore() }
 }
 
+it("recovers the active document with its own submissions after switching back", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory())
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange)
+  vi.stubGlobal("navigator", {})
+  const host = new LiveSession({id: "multi-recovery", role: "host", documentKey: "a", baseHTML: "<p>First</p>"})
+  const learner = new LiveSession({id: host.id, role: "learner"})
+  const journal = new LiveSessionRecovery(host, Date.now(), "Set", error => { throw error })
+  try {
+    const first = learner.publish({kind: "submission", answers: [["choice", "One"]]})
+    await journal.flush()
+    host.switchDocument({key: "b", baseHTML: "<p>Second</p>"})
+    learner.publish({kind: "submission", answers: [["choice", "Two"]]})
+    host.switchDocument({key: "a", baseHTML: "<p>First</p>"})
+    await journal.finish()
+    const [record] = await listRecoveredSessions()
+    const recovered = await readRecoveredSession(record)
+    expect(recovered.baseHTML).toContain("First")
+    expect(recovered.steps).toEqual([first])
+  }
+  finally {
+    await journal.finish()
+    host.destroy()
+    learner.destroy()
+    vi.unstubAllGlobals()
+  }
+})
+
 it("recovers each committed submission and private reply once across reconnects, retries and aborted writes", async () => {
   await fc.assert(fc.asyncProperty(text, fc.array(action, {minLength: 1, maxLength: 8}), fc.boolean(), async (initial, actions, abort) => {
     vi.stubGlobal("indexedDB", new IDBFactory())

@@ -29,6 +29,16 @@ describe("standalone live learner entry", () => {
     document.body.replaceChildren()
   })
 
+  it("offers a code and display name without sending a learner to sign in", async () => {
+    locationState.href = "http://localhost:1234/live/"
+    Object.assign(locationState, {hostname: "localhost", protocol: "http:", port: "1234", origin: "http://localhost:1234"})
+    const {startLiveLearner} = await import("./live-learner-entry")
+    startLiveLearner()
+    expect(document.querySelector<HTMLInputElement>("input#code")?.labels?.length).toBe(1)
+    expect(document.querySelector<HTMLInputElement>("input#name")?.required).toBe(true)
+    expect(mocks.LiveSession).not.toHaveBeenCalled()
+  })
+
   it("validates and connects a well-formed learner URL", async () => {
     locationState.href = "https://editor.test/live/?liveSession=lesson-1&liveToken=abcdefghijklmnopqrstuvwxyz123456&liveServer=wss%3A%2F%2Fcollab.test"
     const {startLiveLearner} = await import("./live-learner-entry")
@@ -53,10 +63,12 @@ describe("standalone live learner entry", () => {
     const hostPublicKey = "A".repeat(87)
     const secret = "B".repeat(32)
     locationState.href = `https://editor.test/live/?liveSession=lesson-1&liveServer=wss%3A%2F%2Fcollab.test#liveKey=${hostPublicKey}&liveSecret=${secret}`
+    const replace = vi.spyOn(history, "replaceState").mockImplementation(() => {})
     const {startLiveLearner} = await import("./live-learner-entry")
-    startLiveLearner()
+    await startLiveLearner()
+    expect(String(replace.mock.calls[0]?.[2])).toMatch(/#.*&return=[A-Za-z0-9_-]{43}/)
     expect(mocks.LiveSession).toHaveBeenCalledWith(expect.objectContaining({
-      id: "lesson-1", serverUrl: "wss://collab.test/", peer: {hostPublicKey, secret},
+      id: "lesson-1", serverUrl: "wss://collab.test/", peer: {hostPublicKey, secret, learnerKeys: expect.any(Object)},
     }))
     expect(mocks.connectLiveLearner).toHaveBeenCalledOnce()
   })

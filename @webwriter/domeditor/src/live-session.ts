@@ -1,10 +1,11 @@
 import * as Y from "yjs"
 import {Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates} from "y-protocols/awareness"
 import {WebsocketProvider} from "y-websocket"
-import {acceptLearnerUpdate, encodeLiveSessionFeedback, liveSessionFeedbackMessage, readLiveSessionFeedback} from "./live-session-permissions.js"
+import {acceptLearnerUpdate, encodeLiveSessionFeedback, liveDocumentRoots, liveSessionFeedbackMessage, readLiveSessionFeedback} from "./live-session-permissions.js"
 import {isCssColor} from "./css-color"
-import {LivePeerTransport, encodeLiveBytes, decodeLiveBytes} from "./live-peer"
+import {LivePeerTransport, encodeLiveBytes, decodeLiveBytes, type LivePeerOptions} from "./live-peer"
 import {learnerStateAfterStep} from "./live-session-incremental"
+import {advanceCheckpoint} from "./live-session-replay"
 import type {IImportMap} from "@jspm/import-map"
 import type {WebWriterPackage} from "./packages"
 import type {WidgetDataSnapshot} from "./widget-aggregate"
@@ -98,7 +99,7 @@ export type LiveSessionStepDelta = {
   deleteCount: number
   steps: LiveSessionStep[]
 }
-export type LiveSessionChange = {stepDeltas: LiveSessionStepDelta[]}
+export type LiveSessionChange = {stepDeltas: LiveSessionStepDelta[], documentChanged?: boolean}
 export type LiveSessionChangeListener = (session: LiveSession, change: LiveSessionChange) => void
 
 export type LiveSessionPreviewDependencies = {packages: WebWriterPackage[], importMap: IImportMap | null}
@@ -107,6 +108,7 @@ type LiveSessionOptions = {
   id: string
   role: LiveSessionRole
   baseHTML?: string
+  documentKey?: string
   previewDependencies?: LiveSessionPreviewDependencies
   /** WebSocket endpoint for signaling, or for explicit legacy server sessions. */
   serverUrl?: string
@@ -116,7 +118,7 @@ type LiveSessionOptions = {
   hostKey?: string
   learner?: Pick<LiveSessionLearner, "id" | "name" | "color">
   validateDocument?: (before: string | undefined, after: string) => boolean
-  peer?: {hostPublicKey: string, hostPrivateKey?: CryptoKey, secret: string}
+  peer?: LivePeerOptions
 }
 
 type AwarenessState = {
@@ -128,8 +130,7 @@ type AwarenessState = {
 
 const META = "live-session-meta"
 const LEARNERS = "live-session-learners"
-const STEPS = "live-session-steps"
-const STATES = "live-session-states"
+const isDocumentKey = (key: unknown): key is string => typeof key === "string" && key.length > 0 && key.length <= 512
 const transportSessions = new Map<string, Set<LiveSession>>()
 const sessionIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
 const learnerIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -151,10 +152,10 @@ const identifier = (prefix: string) => globalThis.crypto?.randomUUID?.()
   ?? `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
 /** Keep a learner's identity stable across reloads of the same session. */
-export function liveSessionLearnerIdentity(sessionId: string, name = "") {
+export function liveSessionLearnerIdentity(sessionId: string, name = "", remember = true) {
   const storageKey = `webwriter_live_session_learner_${sessionId}`
   try {
-    const saved = JSON.parse(globalThis.sessionStorage?.getItem(storageKey) ?? "null") as unknown
+    const saved = remember && JSON.parse(globalThis.sessionStorage?.getItem(storageKey) ?? "null") as unknown
     if(isLearnerIdentity(saved)) return {...saved, name: name || saved.name}
   }
   catch { /* Identity storage can be unavailable on document origins. */ }
@@ -164,7 +165,7 @@ export function liveSessionLearnerIdentity(sessionId: string, name = "") {
   const hash = Array.from(id).reduce((hash, character) => (Math.imul(hash, 31) + character.codePointAt(0)!) | 0, 0)
   const suffix = id.replaceAll(/[^a-zA-Z0-9]/g, "").slice(-4).toLocaleUpperCase()
   const learner = {id, name: name || `Learner ${suffix || "?"}`, color: colors[Math.abs(hash) % colors.length]}
-  try { globalThis.sessionStorage?.setItem(storageKey, JSON.stringify(learner)) }
+  try { if(remember) globalThis.sessionStorage?.setItem(storageKey, JSON.stringify(learner)) }
   catch { /* The identity remains valid for this connection. */ }
   return learner
 }
@@ -198,8 +199,15 @@ export class LiveSession {
 
   readonly #meta: Y.Map<unknown>
   readonly #learnerMap: Y.Map<LiveSessionLearner>
-  readonly #stepArray: Y.Array<LiveSessionStep>
-  readonly #stateMap: Y.Map<LiveSessionLearnerState>
+  #stepArray: Y.Array<LiveSessionStep>
+  #stateMap: Y.Map<LiveSessionLearnerState>
+  #documentKey?: string
+  #paused = false
+  #documentChanged = false
+  #lastStepCount = 0
+  // Separate client clocks let the learner resend only the active document
+  // after a disconnect. The host journals all documents in its one room log.
+  readonly #learnerDocuments = new Map<string, Y.Doc>()
   readonly #feedbackMessages = new Map<string, LiveSessionFeedback>()
   readonly #transportOrigin = {}
   readonly #listeners = new Set<LiveSessionChangeListener>()
@@ -209,12 +217,16 @@ export class LiveSession {
   readonly #peerLearners = new Map<string, string>()
   readonly #peerKeys = new Map<string, string>()
   readonly #learnerKeys = new Map<string, string>()
+  // Only encrypted checkpoints travel over the authenticated peer channel.
+  // They never enter the room's Yjs timeline, recovery journal or exports.
+  readonly #checkpoints = new Map<string, Map<string, string>>()
+  readonly #issuedDocuments = new Set<string>()
   #peerConnection?: string
   #peerBaseHTML?: string
   #peerDependencies?: LiveSessionPreviewDependencies
   readonly #learner?: Pick<LiveSessionLearner, "id" | "name" | "color">
   readonly #token?: string
-  readonly #validateDocument?: (before: string | undefined, after: string) => boolean
+  #validateDocument?: LiveSessionOptions["validateDocument"]
   readonly #pendingStepDeltas: LiveSessionStepDelta[] = []
   #status: LiveSessionStatus
   #destroyed = false
@@ -224,6 +236,9 @@ export class LiveSession {
     if(!sessionIdPattern.test(options.id)) throw new TypeError("A live session needs a safe id")
     this.id = options.id
     this.role = options.role
+    if(options.documentKey !== undefined && (!isDocumentKey(options.documentKey) || this.role !== "host" || options.serverUrl && !options.peer)) {
+      throw new TypeError("Only a local or peer host can select a live document")
+    }
     if(options.token !== undefined && !/^[A-Za-z0-9_-]{24,256}$/.test(options.token)) {
       throw new TypeError("A live session token is invalid")
     }
@@ -244,8 +259,8 @@ export class LiveSession {
     this.awareness = new Awareness(this.doc as any)
     this.#meta = this.doc.getMap(META)
     this.#learnerMap = this.doc.getMap(LEARNERS)
-    this.#stepArray = this.doc.getArray(STEPS)
-    this.#stateMap = this.doc.getMap(STATES)
+    if(options.documentKey) this.#meta.set("documentKey", options.documentKey)
+    this.#bindDocument(options.documentKey)
 
     if((!options.serverUrl || options.peer) && this.role === "host" && options.baseHTML !== undefined && this.#meta.get("baseHTML") === undefined) {
       this.#meta.set("baseHTML", options.baseHTML)
@@ -271,9 +286,7 @@ export class LiveSession {
     else this.awareness.setLocalStateField("liveSession", {role: this.role})
 
     this.doc.on("update", this.#handleUpdate)
-    this.#stepArray.observe(this.#handleStepChange)
     this.#learnerMap.observe(this.#handleCollectionChange)
-    this.#stateMap.observe(this.#handleCollectionChange)
     this.#meta.observe(this.#handleCollectionChange)
     this.awareness.on("change", this.#handleAwarenessChange)
 
@@ -285,8 +298,8 @@ export class LiveSession {
         onOpen: (peer, key) => {
           this.#peerKeys.set(peer, key)
           if(this.role === "learner") this.#peerConnection = peer
-          if(this.role === "host") this.#peer?.send(peer, {type: "welcome", html: this.baseHTML, dependencies: this.previewDependencies})
-          else this.#peer?.send(peer, {type: "hello", learner: this.#learner, update: encodeLiveBytes(Y.encodeStateAsUpdate(this.doc))})
+          if(this.role === "learner") this.#peer?.send(peer, {type: "hello", learner: this.#learner, documentKey: this.documentKey,
+            update: encodeLiveBytes(Y.encodeStateAsUpdate(this.#activeLog))})
         },
         onMessage: (peer, message) => this.#receivePeerMessage(peer, message),
         onClose: peer => {
@@ -336,7 +349,7 @@ export class LiveSession {
       else if(this.role === "host") compatiblePeers.forEach(peer => { peer.#sendLearnerHistory(this); this.#sendSync(peer) })
       peers.add(this)
       transportSessions.set(this.id, peers)
-      if(this.role === "learner") this.#broadcastUpdate(Y.encodeStateAsUpdate(this.doc))
+      if(this.role === "learner") this.#broadcastUpdate(Y.encodeStateAsUpdate(this.#activeLog))
       else compatiblePeers.forEach(peer => peer.#broadcastAwareness())
       this.#broadcastAwareness([this.awareness.clientID])
     }
@@ -346,6 +359,126 @@ export class LiveSession {
     if(this.#peerBaseHTML !== undefined) return this.#peerBaseHTML
     const html = this.#meta.get("baseHTML")
     return typeof html === "string" ? html : undefined
+  }
+
+  get documentKey() { return this.#documentKey }
+  get paused() { return this.#paused }
+
+  get #activeLog() {
+    return this.#documentKey && this.role === "learner" ? this.#learnerDocuments.get(this.#documentKey)! : this.doc
+  }
+
+  #bindDocument(key?: string) {
+    this.#stepArray?.unobserve(this.#handleStepChange)
+    this.#stateMap?.unobserve(this.#handleCollectionChange)
+    if(key && this.role === "learner" && !this.#learnerDocuments.has(key)) {
+      const log = new Y.Doc()
+      log.on("update", this.#handleUpdate)
+      this.#learnerDocuments.set(key, log)
+    }
+    this.#documentKey = key
+    const roots = liveDocumentRoots(key)
+    this.#stepArray = this.#activeLog.getArray(roots.steps)
+    this.#stateMap = this.#activeLog.getMap(roots.states)
+    this.#stepArray.observe(this.#handleStepChange)
+    this.#stateMap.observe(this.#handleCollectionChange)
+  }
+
+  /** Reconstruct the learner's own preview, including incremental HTML updates. */
+  get restoredState(): LiveSessionLearnerState | undefined {
+    if(!this.#learner) return
+    const states = new Map<string, LiveSessionLearnerState>(), previews = new Map<string, Y.Doc>()
+    try {
+      for(const step of this.steps) advanceCheckpoint(states, previews, step, {continueOnDocumentError: true})
+      return states.get(this.#learner.id)
+    }
+    finally { previews.forEach(doc => doc.destroy()) }
+  }
+
+  switchDocument({key, baseHTML, previewDependencies, validateDocument}: {
+    key: string, baseHTML: string, previewDependencies?: LiveSessionPreviewDependencies, validateDocument?: LiveSessionOptions["validateDocument"]
+  }) {
+    if(this.role !== "host" || this.#provider || this.status === "stopped" || !isDocumentKey(key) || !baseHTML) {
+      throw new Error("Cannot switch this live document")
+    }
+    if(key === this.documentKey) return
+    this.#validateDocument = validateDocument
+    this.#bindDocument(key)
+    this.#documentChanged = true
+    this.doc.transact(() => {
+      this.#meta.set("documentKey", key)
+      this.#meta.set("baseHTML", baseHTML)
+      if(previewDependencies) this.#meta.set("previewDependencies", clone(previewDependencies))
+      else this.#meta.delete("previewDependencies")
+    })
+    if(this.#peer) for(const peer of this.#peerKeys.keys()) this.#welcome(peer)
+    else for(const peer of transportSessions.get(this.id) ?? []) {
+      if(peer.role === "learner" && peer.#token === this.#token) this.#sendSync(peer)
+    }
+  }
+
+  setPaused(paused: boolean) {
+    if(this.role !== "host" || this.#provider || this.status === "stopped") throw new Error("Cannot pause this live session")
+    if(this.paused === paused) return
+    this.#paused = paused
+    this.#queueNotify()
+    if(this.#peer) for(const peer of this.#peerKeys.keys()) this.#peer.send(peer, {type: "pause", paused})
+    else for(const peer of transportSessions.get(this.id) ?? []) {
+      if(peer.role === "learner" && peer.#token === this.#token) peer.#receivePause(paused)
+    }
+  }
+
+  #welcome(peer: string) {
+    const learner = this.#peerLearners.get(peer)
+    if(!learner) return
+    if(this.documentKey) this.#issuedDocuments.add(this.documentKey)
+    // Data channels are ordered. Deliver the private checkpoint before the
+    // welcome so the learner can compare both copies before mounting.
+    const checkpoint = this.documentKey && this.#checkpoints.get(learner)?.get(this.documentKey)
+    if(checkpoint) this.#peer?.send(peer, {type: "checkpoint", documentKey: this.documentKey, checkpoint})
+    this.#peer?.send(peer, {type: "welcome", documentKey: this.documentKey, paused: this.paused,
+      html: this.baseHTML, dependencies: this.previewDependencies})
+  }
+
+  get learnerCheckpoint() {
+    return this.#learner && this.documentKey ? this.#checkpoints.get(this.#learner.id)?.get(this.documentKey) : undefined
+  }
+
+  #cacheCheckpoint(learner: string, key: string, checkpoint: unknown) {
+    if(typeof checkpoint !== "string" || !checkpoint || checkpoint.length > 2 * 1024 * 1024) return
+    const records = this.#checkpoints.get(learner) ?? new Map<string, string>()
+    records.delete(key)
+    records.set(key, checkpoint)
+    let size = 0
+    for(const value of records.values()) size += value.length
+    for(const [oldKey, value] of records) {
+      if(size <= 8 * 1024 * 1024) break
+      records.delete(oldKey)
+      size -= value.length
+    }
+    this.#checkpoints.set(learner, records)
+  }
+
+  backupLearner(key: string, checkpoint: string) {
+    if(!this.#learner || this.status === "stopped" || !isDocumentKey(key) || checkpoint.length > 2 * 1024 * 1024) return
+    this.#cacheCheckpoint(this.#learner.id, key, checkpoint)
+    if(this.#peerConnection) this.#peer?.send(this.#peerConnection, {type: "checkpoint", documentKey: key, checkpoint})
+  }
+
+  #receivePause(paused: boolean) {
+    this.#paused = paused
+    if(!paused && this.#stepArray.length) this.#broadcastUpdate(Y.encodeStateAsUpdate(this.#activeLog))
+    this.#queueNotify()
+  }
+
+  #receiveDocument(key: string | undefined, html: string | undefined, dependencies: LiveSessionPreviewDependencies | undefined, paused: boolean) {
+    if(key !== this.documentKey) {
+      this.#bindDocument(key)
+      this.#documentChanged = true
+    }
+    this.#peerBaseHTML = html
+    this.#peerDependencies = dependencies
+    this.#receivePause(paused)
   }
 
   get previewDependencies() {
@@ -411,11 +544,16 @@ export class LiveSession {
     if(this.#destroyed || this.#status === "stopped" || !value || typeof value !== "object") return
     const message = value as any
     if(this.role === "learner") {
-      if(message.type === "welcome" && typeof message.html === "string") {
-        this.#peerBaseHTML = message.html
-        this.#peerDependencies = message.dependencies
-        this.#queueNotify()
+      if(message.type === "welcome" && typeof message.html === "string"
+        && (message.documentKey === undefined || isDocumentKey(message.documentKey))) {
+        this.#receiveDocument(message.documentKey, message.html, message.dependencies, message.paused === true)
+        if(this.documentKey && this.learnerCheckpoint) this.backupLearner(this.documentKey, this.learnerCheckpoint)
       }
+      else if(message.type === "checkpoint" && this.#learner && isDocumentKey(message.documentKey)
+        && !this.#checkpoints.get(this.#learner.id)?.has(message.documentKey)) {
+        this.#cacheCheckpoint(this.#learner.id, message.documentKey, message.checkpoint)
+      }
+      else if(message.type === "pause" && typeof message.paused === "boolean") this.#receivePause(message.paused)
       else if(message.type === "feedback" && message.message?.participant === this.#learner?.id
         && typeof message.message.id === "string" && typeof message.message.text === "string" && Number.isFinite(message.message.time)) this.#receiveFeedback(message.message)
       else if(message.type === "stop") this.stop()
@@ -431,15 +569,21 @@ export class LiveSession {
       this.#learnerKeys.set(message.learner.id, key)
       this.#peerLearners.set(peer, message.learner.id)
       this.#upsertLearner(message.learner, true)
+      this.#welcome(peer)
       for(const feedback of this.#feedbackMessages.values()) {
         if(feedback.participant === message.learner.id) this.#peer?.send(peer, {type: "feedback", message: feedback})
       }
     }
     const learner = this.#peerLearners.get(peer)
-    if(!learner || !["hello", "update"].includes(message.type) || typeof message.update !== "string" || message.update.length > 12 * 1024 * 1024) return
+    if(learner && message.type === "checkpoint" && this.#issuedDocuments.has(message.documentKey)) {
+      this.#cacheCheckpoint(learner, message.documentKey, message.checkpoint)
+      return
+    }
+    if(!learner || this.paused || message.documentKey !== this.documentKey || !["hello", "update"].includes(message.type)
+      || typeof message.update !== "string" || message.update.length > 12 * 1024 * 1024) return
     try {
       const update = decodeLiveBytes(message.update)
-      if(acceptLearnerUpdate(this.doc, update, learner, this.#validateDocument)) this.#applyUpdate(update)
+      if(acceptLearnerUpdate(this.doc, update, learner, this.#validateDocument, true, this.documentKey)) this.#applyUpdate(update)
     }
     catch { /* Ignore malformed or unauthorized learner updates. */ }
   }
@@ -455,6 +599,7 @@ export class LiveSession {
 
   publish(input: LiveSessionStepInput) {
     if(this.#destroyed || this.status === "stopped") throw new Error("The live session is stopped")
+    if(this.paused) throw new Error("The live session is paused")
     const learner = this.role === "learner" ? this.#learner?.id : input.learner
     const step: LiveSessionStep = {
       ...clone(input),
@@ -462,7 +607,7 @@ export class LiveSession {
       time: Date.now(),
       ...(learner ? {learner} : {}),
     }
-    this.doc.transact(() => {
+    this.#activeLog.transact(() => {
       this.#stepArray.push([step])
       if(learner) {
         const state = clone(learnerStateAfterStep(this.#stateMap.get(learner), step, learner))
@@ -489,6 +634,8 @@ export class LiveSession {
     })
     removeAwarenessStates(this.awareness, [this.awareness.clientID], "live-session-stop")
     this.#status = "stopped"
+    this.#checkpoints.clear()
+    this.#issuedDocuments.clear()
     if(!this.#provider && !this.#peer && this.role === "host") {
       for(const peer of transportSessions.get(this.id) ?? []) {
         if(peer !== this && peer.#token === this.#token && peer.role === "learner") peer.stop()
@@ -513,6 +660,11 @@ export class LiveSession {
     this.#meta.unobserve(this.#handleCollectionChange)
     this.awareness.off("change", this.#handleAwarenessChange)
     this.awareness.destroy()
+    for(const log of this.#learnerDocuments.values()) {
+      log.off("update", this.#handleUpdate)
+      log.destroy()
+    }
+    this.#learnerDocuments.clear()
     this.doc.destroy()
     this.#listeners.clear()
     this.#destroyed = true
@@ -573,27 +725,28 @@ export class LiveSession {
     this.#queueNotify()
   }
 
-  #handleUpdate = (update: Uint8Array, origin: unknown) => {
-    if(origin === this.#transportOrigin) return
+  #handleUpdate = (update: Uint8Array, origin: unknown, doc: Y.Doc) => {
+    if(origin === this.#transportOrigin || doc !== this.#activeLog) return
     this.#broadcastUpdate(update)
   }
 
   #broadcastUpdate(update: Uint8Array) {
     if(this.#peer) {
-      if(this.role === "learner" && this.#peerConnection) this.#peer.send(this.#peerConnection, {type: "update", update: encodeLiveBytes(update)})
+      if(this.role === "learner" && this.#peerConnection) this.#peer.send(this.#peerConnection,
+        {type: "update", documentKey: this.documentKey, update: encodeLiveBytes(update)})
       return
     }
     const peers = [...(transportSessions.get(this.id) ?? [])].filter(peer => peer.#token === this.#token)
     const host = peers.find(peer => peer.role === "host")
     // Learners cannot authorize one another. Keep their local changes so they
     // can be validated when a host reconnects, but never relay them hostless.
-    if(this.role === "learner" && (!host || !acceptLearnerUpdate(host.doc, update, this.#learner!.id, host.#validateDocument))) return
+    if(this.role === "learner" && (!host || host.paused || host.documentKey !== this.documentKey ||
+      !acceptLearnerUpdate(host.doc, update, this.#learner!.id, host.#validateDocument, true, this.documentKey))) return
     if(this.role === "learner" && host && host !== this) host.#applyUpdate(update)
   }
 
   #sendSync(target: LiveSession) {
-    target.#peerBaseHTML = this.baseHTML
-    target.#peerDependencies = this.previewDependencies
+    target.#receiveDocument(this.documentKey, this.baseHTML, this.previewDependencies, this.paused)
     for(const message of this.#feedbackMessages.values()) {
       if(target.role === "host" || message.participant === target.#learner?.id) target.#receiveFeedback(message)
     }
@@ -601,13 +754,13 @@ export class LiveSession {
   }
 
   #sendLearnerHistory(target: LiveSession) {
-    if(this.role !== "learner" || !this.#learner) return
+    if(this.role !== "learner" || !this.#learner || this.documentKey !== target.documentKey || target.paused) return
     try {
       // Reuse the learner's original Yjs structs. Re-creating equivalent
       // map/array values under a fresh client ID would break later deltas,
       // whose causal clocks refer to these structs.
-      const update = Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(target.doc))
-      if(acceptLearnerUpdate(target.doc, update, this.#learner.id, target.#validateDocument)) {
+      const update = Y.encodeStateAsUpdate(this.#activeLog, Y.encodeStateVector(target.doc))
+      if(acceptLearnerUpdate(target.doc, update, this.#learner.id, target.#validateDocument, true, this.documentKey)) {
         target.#applyUpdate(update)
         for(const message of this.#feedbackMessages.values()) target.#receiveFeedback(message)
       }
@@ -647,7 +800,14 @@ export class LiveSession {
     queueMicrotask(() => {
       this.#notifyQueued = false
       const stepDeltas = this.#pendingStepDeltas.splice(0)
-      if(!this.#destroyed) this.#notify({stepDeltas})
+      if(this.#destroyed) return
+      const documentChanged = this.#documentChanged
+      if(documentChanged) {
+        this.#documentChanged = false
+        stepDeltas.splice(0, stepDeltas.length, {index: 0, deleteCount: this.#lastStepCount, steps: this.steps})
+      }
+      this.#lastStepCount = this.#stepArray.length
+      this.#notify(documentChanged ? {stepDeltas, documentChanged} : {stepDeltas})
     })
   }
 }

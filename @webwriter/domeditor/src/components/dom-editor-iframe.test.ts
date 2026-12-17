@@ -7,6 +7,7 @@ import {emptyVersionHistoryState} from "../editor-bridge"
 import {documentThemeProperties} from "../document-theme-options"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {webcrypto} from "node:crypto"
+import {IDBFactory} from "fake-indexeddb"
 import {nothing} from "lit"
 import {createAIProvider, type AIProviderStore} from "../ai-provider"
 import {documentRecoveryMaxStalenessMs, documentRecoveryPollMs, documentRecoveryQuietMs, DomEditor} from "./dom-editor"
@@ -102,6 +103,111 @@ beforeEach(() => setup())
 afterEach(() => teardown())
 
 describe("DomEditor iframe setup", () => {
+  it("uses the draft revision across groups and keeps the management link after ending", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory())
+    const {editor} = await mountEditor()
+    const host = editor as any
+    const original = {id: "a", version: "v1", content: "<p>Original</p>", format: "html", title: "Sheet"}
+    const draftUrl = "https://cloud.test/drafts/1"
+    const client = {
+      apiBaseUrl: "https://cloud.test/api", session: {user: {id: "teacher"}, capabilities: ["document-set-edits"]},
+      saveSetItem: vi.fn().mockResolvedValue({item: {key: "a", documentId: "copy"}, version: "v2", draftUrl}),
+    }
+    const session = new LiveSession({id: "set", role: "host", documentKey: "a/v1", baseHTML: original.content})
+    const groups = ["intro", "review"].map(id => ({
+      id, title: id, items: [{key: "a", documentId: "a", title: "Sheet", writable: false}],
+    }))
+    try {
+      host.backendClient = client
+      host.liveSession = session
+      host.liveSessionRole = "host"
+      host.liveSessionActive = true
+      host.previewActive = true
+      const set = host.documentSet = {
+        manifest: {id: "set", title: "Topic", returnUrl: "https://cloud.test/my", groups},
+        client, room: {webwriterSessionId: "set", documentKey: "a", joinCode: "ABCDEFGHJKLMNPQR"},
+        selection: 0, pending: false, online: true, previews: new Map(), release: vi.fn(), editing: original,
+      }
+      const changes = {content: "<p>Revision</p>", format: "html"}
+      const saving = host.saveSetDocument(changes)
+      // The dialog normally clears this field on close.
+      host.documentSet.editing = undefined
+      await saving
+      expect(client.saveSetItem).toHaveBeenCalledWith("set", "a", original, changes)
+      expect(set.manifest.groups.map(group => group.items[0].documentId)).toEqual(["copy", "copy"])
+      expect(set.editing).toMatchObject({id: "copy", version: "v2"})
+      host.documentSet.editing = undefined
+      await host.showSetItem(1)
+      expect(session.documentKey).toBe("a/v2")
+      expect(session.baseHTML).toContain("Revision")
+      host.disposeLiveSession()
+      host.previewActive = false
+      editor.requestUpdate()
+      await editor.updateComplete
+      expect(editor.shadowRoot!.querySelector(`.set-bar a[href="${draftUrl}"]`)).toBeTruthy()
+    }
+    finally {
+      host.documentSet = undefined
+      host.backendClient = null
+      if(host.liveSession) session.destroy()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("switches the live document set in place and keeps the previous selection if a document fails", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory())
+    const {editor} = await mountEditor()
+    const host = editor as any
+    const session = new LiveSession({id: "set", role: "host", documentKey: "a", baseHTML: "<p>First</p>"})
+    const client = {
+      apiBaseUrl: "https://cloud.test/api", session: {user: {id: "teacher"}},
+      getDocument: vi.fn().mockResolvedValueOnce({content: "<p>Second</p>"}).mockRejectedValueOnce(new Error("Unavailable")),
+    }
+    const report = vi.spyOn(host, "reportFileError").mockImplementation(() => {})
+    const groups = ["a", "b", "c"].map(key => ({id: key, title: "Group " + key, notes: "Notes " + key,
+      durationSec: 120, items: [{key, title: "Page " + key, documentId: key, writable: false}]}))
+    try {
+      host.backendClient = client
+      host.documentSet = {
+        manifest: {id: "set", title: "Topic", returnUrl: "https://cloud.test/my", groups},
+        client, room: {webwriterSessionId: "set", documentKey: "a", joinCode: "ABCDEFGHJKLMNPQR"},
+        selection: 0, pending: false, online: true, previews: new Map(), release: vi.fn(),
+      }
+      host.liveSession = session
+      host.liveSessionRole = "host"
+      host.liveSessionActive = true
+      host.previewActive = true
+      editor.requestUpdate()
+      await editor.updateComplete
+      const bar = editor.shadowRoot!.querySelector(".set-bar")!
+      const select = bar.querySelector("select")!
+      expect(bar.querySelector("code")!.textContent).toBe("ABCD-EFGH-JKLM-NPQR")
+      expect(select.querySelectorAll("optgroup")).toHaveLength(3)
+      select.selectedIndex = 1
+      select.dispatchEvent(new Event("change"))
+      await vi.waitFor(() => {
+        expect(select.selectedIndex).toBe(1)
+        expect(select.disabled).toBe(false)
+      })
+      expect(bar.textContent).toContain("Notes b")
+      expect(bar.textContent).toContain("2 min")
+      expect(session.documentKey).toBe("b")
+      expect(session.baseHTML).toContain("Second")
+      select.selectedIndex = 2
+      select.dispatchEvent(new Event("change"))
+      await vi.waitFor(() => expect(report).toHaveBeenCalledWith(new Error("Unavailable")))
+      expect(select.selectedIndex).toBe(1)
+      expect(session.documentKey).toBe("b")
+      expect(host.liveSession).toBe(session)
+    }
+    finally {
+      host.documentSet = undefined
+      host.backendClient = null
+      session.destroy()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("disposes the outgoing frame listeners and pending requests before replacement", async () => {
     const {editor, iframe} = await mountEditor()
     const host = editor as any

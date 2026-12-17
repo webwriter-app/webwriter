@@ -43,4 +43,14 @@ else
   echo "basic-auth: disabled (BASIC_USER/BASIC_PASS not set)"
 fi
 
+if [ -n "${APP_ORIGIN:-}" ] && [ -n "${EDITOR_ORIGIN:-}" ]; then
+  node /opt/relay/signaling-only.mjs &
+  relay=$!
+  caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
+  web=$!
+  trap 'kill "$web" "$relay" 2>/dev/null || true' EXIT
+  trap 'exit 0' TERM INT
+  wait -n
+  exit 1
+fi
 exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

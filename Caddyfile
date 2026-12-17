@@ -40,6 +40,10 @@
 	# CADDY_AUTH_FILE moves it to a writable path when the root filesystem is read-only.
 	import {$CADDY_AUTH_FILE:/etc/caddy/auth.caddy}
 
+	handle /live-signaling {
+		reverse_proxy 127.0.0.1:8100
+	}
+
 	import static
 }
 
