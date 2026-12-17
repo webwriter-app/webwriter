@@ -363,6 +363,24 @@ describe("validateDistributionChange", () => {
     check(false)
   })
 
+  it("keeps identical formulas in their own regions when the first is removed", () => {
+    const doc = parseDocument('<p id="first">Before</p><p id="second">After</p>')
+    const policies = new Map<string, DistributionConfig>()
+    for(const paragraph of doc.querySelectorAll("p")) {
+      const math = doc.createElementNS("http://www.w3.org/1998/Math/MathML", "math")
+      math.append(doc.createElementNS(math.namespaceURI, "mrow"))
+      paragraph.append(math)
+      policies.set(paragraph.id, {...emptyDistributionConfig(), permissions: paragraph.id === "first" ? ["edit"] : []})
+    }
+    const before = snapshot(doc.documentElement, policies)
+    const [first, second] = doc.querySelectorAll("math")
+    first.remove()
+    expect(validateDistributionChange(before, snapshot(doc.documentElement, policies), parseFragment)).toBe(true)
+    doc.querySelector("#first")!.append(first)
+    second.remove()
+    expect(validateDistributionChange(before, snapshot(doc.documentElement, policies), parseFragment)).toBe(false)
+  })
+
   it("moves an explicitly permitted item past fixed siblings without granting movement to those siblings", () => {
     const before = '<html id="root"><head></head><body><p id="fixed-a">A</p><p id="moving">Move</p><p id="fixed-b">B</p></body></html>'
     const after = '<html id="root"><head></head><body><p id="moving">Move</p><p id="fixed-a">A</p><p id="fixed-b">B</p></body></html>'

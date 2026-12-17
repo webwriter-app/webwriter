@@ -302,7 +302,13 @@ export function validateDistributionChange(before, after, parseFragment, authore
       signatures.get(key).push(old)
     }
     for(const next of newElements) if(!next.attrs.id) {
-      const old = signatures.get(JSON.stringify(next))?.shift()
+      const candidates = signatures.get(JSON.stringify(next))
+      if(!candidates?.length) continue
+      // An identical copy in a surviving parent is not a move from a
+      // different editing region just because the earlier copy was deleted.
+      const parent = unchanged.get(parents.get(next))
+      const local = parent && candidates.length > 1 ? candidates.findIndex(node => parents.get(node) === parent) : -1
+      const old = local > 0 ? candidates.splice(local, 1)[0] : candidates.shift()
       if(old) { unchanged.set(next, old); reused.add(old) }
     }
     // Level and numbering changes replace the native tag. A configured root
