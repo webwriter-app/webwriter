@@ -77,6 +77,14 @@ export async function checkReaderBuiltins() {
     }
     const host = author ?? editor.appendix.querySelector<HTMLElement>("dom-editor-reader-toolbox")!
     try {
+      for(const paragraph of [document.getElementById("test-p")!, locked]) {
+        paragraph.dispatchEvent(new PointerEvent("pointerover", {bubbles: true, pointerType: "mouse"}))
+        await frame()
+        const hover = selection.hoverCaret!
+        assert(hover.matches('[part~="hover-caret-native"]') && getComputedStyle(hover).outlineStyle === (reader ? "none" : "dotted"),
+          `${mode} showed the wrong hover outline on ${paragraph.textContent}`)
+        paragraph.dispatchEvent(new PointerEvent("pointerout", {bubbles: true, pointerType: "mouse"}))
+      }
       for(const tag of tags) {
         const target = document.getElementById("test-" + tag) as HTMLElement
         // A middle click explicitly selects even a transparent quote wrapper.

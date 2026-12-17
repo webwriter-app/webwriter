@@ -676,11 +676,15 @@ body::part(hover-caret) {
   box-sizing: border-box;
   width: anchor-size(width);
   height: anchor-size(height);
-  outline: 1px dotted var(--sl-color-gray-400, #94a3b8);
-  outline-offset: 2px;
   pointer-events: none;
   user-select: none;
   z-index: 2147483645;
+}
+
+/* Readers still use the edge to select an element. Only authoring paints it on hover. */
+:where(body:state(ww-authoring))::part(hover-caret) {
+  outline: 1px dotted var(--sl-color-gray-400, #94a3b8);
+  outline-offset: 2px;
 }
 
 body::part(hover-caret-transformed),
@@ -734,9 +738,12 @@ body::part(selection-float-outline) {
   height: calc(100% + 8px);
   overflow: hidden;
   fill: none;
+  stroke-dasharray: 1 3;
+}
+
+:where(body:state(ww-authoring))::part(hover-float-outline) {
   stroke: var(--hover-edge-color, var(--sl-color-gray-400, #94a3b8));
   stroke-width: var(--hover-edge-width, 1px);
-  stroke-dasharray: 1 3;
 }
 
 body::part(selection-float-outline) {
