@@ -798,6 +798,22 @@ describe("distribution controls", () => {
     expect(received[2].config?.items).toEqual([choices[2]])
   })
 
+  it.each(["text", "container", "general"])("defaults Formula on and remembers an explicit restriction for %s", async kind => {
+    const state = makeState({canHaveMarks: kind === "text"})
+    const control = await mount(state, [{id: "element:math", label: "Formula", html: "<math></math>"}])
+    control.general = kind === "general"
+    const received = changes(control)
+    await chooseFromPicker(control, "Formula")
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.checked?.get("mark:math")).toBe("true")
+    expect(received[0].config?.marks).not.toContain("math")
+    control.state = {...state, local: received[0].config}
+    await chooseFromPicker(control, "Formula")
+    expect(menu.checked?.get("mark:math")).toBe("false")
+    expect(received[1].config).toMatchObject({permissions: [], add: [], items: []})
+    expect(received[1].config?.marks).toBeUndefined()
+  })
+
   it("shows a single Formula choice for existing formula presets and removes them together", async () => {
     const formula = {id: "element:math", label: "Formula", html: "<math></math>"}
     const preset = {id: "insert-math:fraction", label: "Fraction", html: "<math><mfrac/></math>"}
@@ -806,7 +822,7 @@ describe("distribution controls", () => {
     const received = changes(control)
     await chooseFromPicker(control, "Formula")
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
-    expect(menu.filteredItems.map(item => item.id)).toEqual(["element:*", "element:math"])
+    expect(menu.filteredItems.map(item => item.id)).toEqual(["element:*", "mark:math"])
     expect(menu.shadowRoot!.querySelector('[aria-label="Formatting"] .item-name')?.textContent).toBe("Formula")
     expect(received).toHaveLength(1)
     expect(received[0].config).toMatchObject({add: [], items: [], permissions: ["edit", "style"]})

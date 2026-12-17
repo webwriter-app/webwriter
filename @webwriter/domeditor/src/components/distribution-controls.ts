@@ -679,20 +679,6 @@ export class DistributionControls extends LitElement {
     group("group:text", "Text", "Paragraph", /^element:(p|h[1-6]|hr|blockquote)$/)
     group("group:lists", "Lists", "List", /^element:(ul|ol)$/)
     group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)
-    if(!this.general && this.targets.every(state => state.canHaveMarks)) {
-      const sets = configs.map(config => {
-        const marks = new Set(config.marks ?? distributionMarks)
-        if(additionSelected(config, "element:math")) marks.add("math")
-        return marks
-      })
-      checked.set("mark:*", status(sets.flatMap(marks => distributionMarks.map(name => marks.has(name)))))
-      entries.push({id: "mark:*", name: "Formatting", icon: "Text", section: "Text", kind: "group"})
-      for(const {name, label, icon} of markChoices) {
-        const id = "mark:" + name
-        checked.set(id, status(sets.map(marks => marks.has(name))))
-        entries.push({id, name: label, icon, section: "Text", kind: "mark"})
-      }
-    }
     // Keep saved choices removable if their package or snippet is gone.
     const choices = new Map(available.map(item => [item.id, item]))
     for(const config of configs) for(const item of config.items) {
@@ -700,12 +686,25 @@ export class DistributionControls extends LitElement {
       if(!additionSelected(config, id) || choices.has(id)) continue
       choices.set(id, id === item.id ? item : {...item, id, label: getElementPresentation(id.slice("element:".length)).name})
     }
+    // A formula is formatting even when it is the only inline choice
+    // admitted by this container. Do not grant insertion to enable it.
+    const text = !this.general && this.targets.every(state => state.canHaveMarks)
+    const formula = choices.delete("element:math")
+    const enabled = (config: DistributionConfig, name: string) =>
+      (config.marks ?? distributionMarks).includes(name) || name === "math" && additionSelected(config, "element:math")
+    if(text) {
+      checked.set("mark:*", status(configs.flatMap(config => distributionMarks.map(name => enabled(config, name)))))
+      entries.push({id: "mark:*", name: "Formatting", icon: "Text", section: "Text", kind: "group"})
+    }
+    for(const {name, label, icon} of markChoices) {
+      if(!text && !(formula && name === "math")) continue
+      const id = "mark:" + name
+      checked.set(id, status(configs.map(config => enabled(config, name))))
+      entries.push({id, name: label, icon, section: "Text", kind: "mark"})
+    }
     // The picker shows one heading. Keep the schema-approved levels as
     // individual templates so readers can still insert the correct level.
     for(const item of choices.values()) {
-      // Text containers already offer Formula in Formatting. Elsewhere the
-      // same row uses the schema-approved element insertion recipe.
-      if(item.id === "element:math" && checked.has("mark:math")) continue
       if(headingId.test(item.id)) {
         const id = "group:headings"
         if(groups.has(id)) continue
@@ -719,8 +718,7 @@ export class DistributionControls extends LitElement {
       checked.set(item.id, status(states))
       const [type, tag] = item.id.split(":")
       if(type === "element") {
-        entries.push({id: item.id, name: item.label, icon: getElementPresentation(tag).icon, section: "Media",
-          ...(tag === "math" ? {kind: "mark"} : {})})
+        entries.push({id: item.id, name: item.label, icon: getElementPresentation(tag).icon, section: "Media"})
       } else {
         const snippet = type === "user-snippet"
         entries.push({id: item.id, name: item.label, section: "Packages", kind: snippet ? "snippet" : "widget",
