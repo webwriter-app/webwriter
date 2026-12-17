@@ -155,22 +155,12 @@ export class DistributionFeature extends EditorFeature {
     const allowed = (nodes: Node[]) => containers.every(element => element && this.editor.schema.isContentValid(
       element, [...element.childNodes, ...nodes]))
     const items: DistributionItem[] = []
-    const include = (id: string, label: string, element: Element) => {
-      if(allowed([element])) items.push({id, label, html: element.outerHTML})
-    }
     for(const {tag, name} of insertionMenuItems) {
       // The empty iframe factory has no approved source, so it fails the
       // same active-content check applied when saving a palette.
-      if(tag && tag !== "iframe") include(`element:${tag}`, name, this.editor.features.manipulation.ribbonElement(tag))
-    }
-    const styles = {
-      ul: ["disc", "circle", "square", "none"],
-      ol: ["decimal", "decimal-leading-zero", "lower-alpha", "upper-alpha", "lower-roman", "upper-roman", "none"],
-    }
-    for(const [tag, values] of Object.entries(styles)) for(const style of values) {
-      const element = this.editor.features.manipulation.ribbonElement(tag) as HTMLElement
-      element.style.listStyleType = style
-      include(`list-style:${tag}:${style}`, `${tag === "ol" ? "Enumeration" : "List"}: ${style}`, element)
+      if(!tag || tag === "iframe") continue
+      const element = this.editor.features.manipulation.ribbonElement(tag)
+      if(allowed([element])) items.push({id: `element:${tag}`, label: name, html: element.outerHTML})
     }
     const template = document.createElement("template")
     for(const item of extra) {

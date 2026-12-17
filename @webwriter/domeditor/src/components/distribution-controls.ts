@@ -63,15 +63,13 @@ const groupingPresets = [1, 2, 3, 4, 5, 0]
 function additionId(id: string) {
   if(id.startsWith("insert-graphic-shape:")) return "element:svg"
   if(id.startsWith("insert-math:")) return "element:math"
+  if(id.startsWith("list-style:ul:")) return "element:ul"
+  if(id.startsWith("list-style:ol:")) return "element:ol"
   return id
 }
 
 function additionSelected(config: DistributionConfig, id: string) {
   return config.permissions.includes("insert") && config.add.some(key => additionId(key) === id)
-}
-
-function standardInsertion(id: string) {
-  return /^(element|insert-graphic-shape|insert-math|list-style):/.test(id)
 }
 
 function groupingName(size: number) {
@@ -656,7 +654,7 @@ export class DistributionControls extends LitElement {
     group("element:*", "Any allowed content", "Section", /^element:/)
     group("group:text", "Text", "Paragraph", /^element:(p|h[1-6]|hr|blockquote)$/)
     group("group:headings", "Headings", "Heading", /^element:h[1-6]$/)
-    group("group:lists", "Lists", "List", /^(element:(ul|ol)$|list-style:)/)
+    group("group:lists", "Lists", "List", /^element:(ul|ol)$/)
     group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)
     // Keep saved choices removable if their package or snippet is gone.
     const choices = new Map(available.map(item => [item.id, item]))
@@ -669,8 +667,8 @@ export class DistributionControls extends LitElement {
       const states = configs.map(config => additionSelected(config, item.id))
       checked.set(item.id, status(states))
       const [type, tag] = item.id.split(":")
-      const icon = type === "element" || type === "list-style" ? getElementPresentation(tag).icon : "Formula"
-      entries.push({id: item.id, name: item.label, icon, section: standardInsertion(item.id) ? "Media" : "Packages"})
+      const icon = type === "element" ? getElementPresentation(tag).icon : "Packages"
+      entries.push({id: item.id, name: item.label, icon, section: type === "element" ? "Media" : "Packages"})
     }
     return {entries, checked, groups}
   }

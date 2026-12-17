@@ -793,6 +793,23 @@ describe("distribution controls", () => {
     expect(received[0].config).toMatchObject({add: [], items: [], permissions: ["edit", "style"]})
   })
 
+  it("keeps List and Enumeration distinct while folding their styles into the corresponding element", async () => {
+    const list = {id: "element:ul", label: "List", html: "<ul></ul>"}
+    const enumeration = {id: "element:ol", label: "Enumeration", html: "<ol></ol>"}
+    const saved = {id: "list-style:ul:circle", label: "Circle", html: '<ul style="list-style-type:circle"></ul>'}
+    const control = await mount(makeState({local: {...inheritedConfig, add: [saved.id], items: [saved]}}),
+      [list, enumeration, saved, {...enumeration, id: "list-style:ol:decimal"}])
+    const received = changes(control)
+    await chooseFromPicker(control, "Enumeration")
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.filteredItems.map(item => item.id)).toEqual(["element:*", "group:lists", "element:ul", "element:ol"])
+    expect(received[0].config?.items).toEqual([saved, enumeration])
+    control.state = makeState({local: received[0].config})
+    await control.updateComplete
+    await chooseFromPicker(control, "List")
+    expect(received[1].config?.items).toEqual([enumeration])
+  })
+
   it("expands groups to exact recipes and omits individual shapes", async () => {
     const items = [
       {id: "element:h2", label: "Heading 2", html: "<h2></h2>"},
