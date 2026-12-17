@@ -495,8 +495,8 @@ describe("DistributionFeature", () => {
     toggle.click()
     expect(toolbar()).toBeNull()
     await settle()
-    expect(feature().getState(first)?.local).toBeNull()
-    expect(permissionMarkers()).toHaveLength(0)
+    expect(feature().getState(first)?.local?.permissions).toEqual(["edit", "style"])
+    expect(permissionMarkers()).toHaveLength(1)
     expect($.selectedElement).toBe(first)
     toggle.click()
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))
@@ -525,7 +525,7 @@ describe("DistributionFeature", () => {
     expect(document.body.innerHTML).toBe(before)
   })
 
-  it("clears overrides on explicit close, preserving grouping and restoring inherited permissions in one undo step", async () => {
+  it("only changes visibility on explicit close, preserving grouping and permission overrides", async () => {
     document.body.innerHTML = "<p>First</p><p>Second</p>"
     const [first, second] = document.querySelectorAll("p")
     setConfig(document.documentElement, makeConfig(["move"]))
@@ -535,7 +535,7 @@ describe("DistributionFeature", () => {
     editor.features.selection.selectElement(first)
     const toggle = editor.appendix.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')!
     expect(toggle.getAttribute("aria-expanded")).toBe("true")
-    expect(toggle.title).toContain("Remove")
+    expect(toggle.title).toBe("Close permissions")
     editor.features.selection.selectElement(second)
     expect(feature().getState(first)?.local).toEqual(local)
     editor.features.selection.selectElement(first)
@@ -546,11 +546,26 @@ describe("DistributionFeature", () => {
     toggle.click()
     await settle()
     expect(toolbar()).toBeNull()
-    expect(permissionMarkers()).toHaveLength(0)
-    expect(feature().getState(first)?.local).toEqual({...makeConfig(["move"]), scope: "group", groupSize: 3})
-    editor.doc.undo()
+    expect(permissionMarkers()).toHaveLength(1)
+    expect(feature().getState(first)?.local).toEqual(local)
+  })
+
+  it("keeps the automatic panel open after removing the last grant until deselection", async () => {
+    document.body.innerHTML = "<p>First</p><p>Second</p>"
+    const [first, second] = document.querySelectorAll("p")
+    setConfig(first, makeConfig(["move"]))
     await settle()
-    expect(feature().getState(document.querySelector("p"))?.local).toEqual(local)
+    editor.features.selection.selectElement(first)
+    const buttons = toolbar()!
+    await buttons.updateComplete
+    buttons.shadowRoot!.querySelector<HTMLButtonElement>('[data-permission="move"]')!.click()
+    await settle()
+    expect(permissionMarkers()).toHaveLength(0)
+    expect(toolbar()).toBe(buttons)
+    editor.features.selection.selectElement(second)
+    expect(toolbar()).toBeNull()
+    editor.features.selection.selectElement(first)
+    expect(toolbar()).toBeNull()
   })
 
   it("toggles the hovered region without moving the caret or overwriting grouping and additions", async () => {

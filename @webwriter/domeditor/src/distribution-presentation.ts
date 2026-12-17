@@ -161,7 +161,6 @@ interface PermissionEditor {
   toggle: HTMLButtonElement
   readonly closeLabel: string
   selected: () => Element | null
-  clear: (element: Element) => boolean
   update: (target: Element | null) => void
 }
 
@@ -232,9 +231,10 @@ export function observeDistributionRegions(root: Document, editor?: PermissionEd
     const isSelected = Boolean(selected && hasPresentationState(selected, "element-selected"))
     if(selectedMarker) setPart(selectedMarker, "distribution-permission-selected", isSelected)
     if(!marked(hovered)) hovered = null
-    if(expanded === false && !marked(selected)) expanded = undefined
-    const show = expanded ?? (isSelected && marked(selected))
-    const target = hovered ?? (show ? selected : null)
+    // Keep an automatically opened panel through edits, including a return
+    // to inherited permissions. A new selection resets the visibility choice.
+    if(expanded === undefined && isSelected && marked(selected)) expanded = true
+    const target = hovered ?? (expanded ? selected : null)
     setPanel(target?.isConnected && known ? target : null)
     const open = Boolean(active && active === selected)
     editor.buttons.toggleAttribute("data-selected", Boolean(active && hasPresentationState(active, "element-selected")))
@@ -302,7 +302,6 @@ export function observeDistributionRegions(root: Document, editor?: PermissionEd
       event.stopPropagation()
       const target = editor.selected()
       if(!target?.isConnected || !known) return
-      if(active === target && !editor.clear(target)) return
       expanded = active !== target
       hovered = null
       refreshSelection()

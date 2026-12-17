@@ -2,8 +2,8 @@ import {insertionMenuItems} from "../insertion"
 import {graphicShapeOptions} from "../graphic"
 import {mathStructureOptions} from "../math"
 import {EditorFeature} from "."
-import {effectiveDistribution, getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, writeDistributionConfig} from "../distribution-dom"
-import {emptyDistributionConfig, supportsDistribution, validateDistributionConfig, type DistributionConfig} from "../distribution.js"
+import {getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, writeDistributionConfig} from "../distribution-dom"
+import {supportsDistribution, validateDistributionConfig, type DistributionConfig} from "../distribution.js"
 import {elementAttributeTargetId} from "../element-attributes"
 import {observeDistributionRegions} from "../distribution-presentation"
 import {DistributionControls, type WidgetPermissionChange} from "../components/distribution-controls"
@@ -116,40 +116,9 @@ export class DistributionFeature extends EditorFeature {
       this.actions.setWidgetPermission({type: "setWidgetPermission", path: state.path, identity, name, value})
       update(target)
     })
-    const clear = (element: Element) => {
-      if(element !== target || !buttons.state || !element.parentElement) return false
-      // The toolbar is read-only while a private ancestor hides this element.
-      if(buttons.state.hiddenByAncestor) return true
-      const state = currentTarget(buttons.state.identity)
-      if(!state || JSON.stringify(state.local) !== JSON.stringify(buttons.state.local)
-        || JSON.stringify(state.widgetPermissions) !== JSON.stringify(buttons.state.widgetPermissions)) {
-        update(element)
-        return false
-      }
-      // Grouping shares the permission record. If it differs, retain just
-      // that grouping with the permissions the parent currently supplies.
-      const {local} = state
-      const flags = state.widgetPermissions?.filter(option => option.value && !option.disabled && !option.readOnly) ?? []
-      if(!local && !flags.length) return true
-      const inherited = effectiveDistribution(element.parentElement)?.config ?? emptyDistributionConfig()
-      const config = local && (local.scope !== inherited.scope || local.groupSize !== inherited.groupSize)
-        ? {...inherited, scope: local.scope, groupSize: local.groupSize} : null
-      const end = this.editor.doc.beginUndoGroup()
-      try {
-        if(local && !this.actions.setDistributionConfig({type: "setDistributionConfig", path: state.path, identity: state.identity, config})) return false
-        for(const option of flags) this.editor.features.widget.setPermission(element, option.name, false)
-        return true
-      }
-      finally { end() }
-    }
     return observeDistributionRegions(document, {
-      append: layer => this.editor.addAppendix(layer), buttons, toggle, update, clear,
-      get closeLabel() {
-        const state = buttons.state
-        return state && !state.hiddenByAncestor && (state.local || state.widgetPermissions?.some(option => option.value && !option.disabled && !option.readOnly))
-          ? t("Remove this element’s permission overrides and restore inherited permissions.")
-          : t("Close permissions")
-      },
+      append: layer => this.editor.addAppendix(layer), buttons, toggle, update,
+      closeLabel: t("Close permissions"),
       selected: () => this.selected,
     })
   }
