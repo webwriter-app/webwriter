@@ -810,7 +810,7 @@ describe("distribution controls", () => {
     expect(received[1].config?.items).toEqual([enumeration])
   })
 
-  it("expands groups to exact recipes and omits individual shapes", async () => {
+  it("shows one Heading for all permitted levels and omits individual shapes", async () => {
     const items = [
       {id: "element:h2", label: "Heading 2", html: "<h2></h2>"},
       {id: "element:h3", label: "Heading 3", html: "<h3></h3>"},
@@ -818,14 +818,19 @@ describe("distribution controls", () => {
     ]
     const control = await mount(makeState(), items)
     const received = changes(control)
-    await chooseFromPicker(control, "Headings")
+    await chooseFromPicker(control, "Heading")
     expect(received[0].config?.items).toEqual(items.slice(0, 2))
     const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
-    expect(menu.filteredItems.some(item => item.name === "Rectangle")).toBe(false)
+    expect(menu.filteredItems.map(item => item.name)).toEqual(["Any allowed content", "Text", "Heading"])
     control.state = makeState({local: received[0].config})
     await control.updateComplete
-    await chooseFromPicker(control, "Heading 2")
-    expect(received[1].config?.items).toEqual([items[1]])
+    await chooseFromPicker(control, "Heading")
+    expect(received[1].config?.items).toEqual([])
+    control.state = makeState({local: {...inheritedConfig, add: [items[0].id], items: [items[0]]}})
+    await control.updateComplete
+    expect(menu.checked?.get("group:headings")).toBe("mixed")
+    await chooseFromPicker(control, "Heading")
+    expect(received[2].config?.items).toEqual(items.slice(0, 2))
   })
 
   it("filters the supplied choices and supports arrow, Enter, and Escape keys", async () => {

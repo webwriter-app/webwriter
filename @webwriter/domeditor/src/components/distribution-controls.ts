@@ -57,6 +57,7 @@ const permissionDescriptions = {
 
 const defaultConfig = emptyDistributionConfig()
 const groupingPresets = [1, 2, 3, 4, 5, 0]
+const headingId = /^element:h[1-6]$/
 
 // Ribbon drags and older policies can name a preset. Present the parent
 // element without rewriting saved templates when the menu opens.
@@ -642,18 +643,19 @@ export class DistributionControls extends LitElement {
     const checked = new Map<string, "true" | "mixed" | "false">()
     const groups = new Map<string, DistributionItem[]>()
     const status = (values: boolean[]) => values.every(Boolean) ? "true" : values.some(Boolean) ? "mixed" : "false"
+    const setMembers = (id: string, members: DistributionItem[]) => {
+      groups.set(id, members)
+      const keys = id === "element:*" ? [id] : members.map(item => item.id)
+      checked.set(id, status(configs.flatMap(config => keys.map(key => additionSelected(config, key)))))
+    }
     const group = (id: string, name: string, icon: string, pattern: RegExp) => {
       const members = available.filter(item => pattern.test(item.id) && item.html)
-      const any = id === "element:*"
-      if(!any && members.length < 2) return
-      groups.set(id, members)
+      if(id !== "element:*" && members.length < 2) return
+      setMembers(id, members)
       entries.push({id, name, icon, section: "Text", kind: "group"})
-      const states = configs.flatMap(config => (any ? [id] : members.map(item => item.id)).map(key => additionSelected(config, key)))
-      checked.set(id, status(states))
     }
     group("element:*", "Any allowed content", "Section", /^element:/)
     group("group:text", "Text", "Paragraph", /^element:(p|h[1-6]|hr|blockquote)$/)
-    group("group:headings", "Headings", "Heading", /^element:h[1-6]$/)
     group("group:lists", "Lists", "List", /^element:(ul|ol)$/)
     group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)
     // Keep saved choices removable if their package or snippet is gone.
@@ -663,7 +665,18 @@ export class DistributionControls extends LitElement {
       if(!additionSelected(config, id) || choices.has(id)) continue
       choices.set(id, id === item.id ? item : {...item, id, label: getElementPresentation(id.slice("element:".length)).name})
     }
+    // The picker shows one heading. Keep the schema-approved levels as
+    // individual templates so readers can still insert the correct level.
     for(const item of choices.values()) {
+      if(headingId.test(item.id)) {
+        const id = "group:headings"
+        if(groups.has(id)) continue
+        const levels = available.filter(option => headingId.test(option.id))
+        setMembers(id, levels)
+        if(!levels.length) checked.set(id, "true")
+        entries.push({id, name: "Heading", icon: "Heading", section: "Text"})
+        continue
+      }
       const states = configs.map(config => additionSelected(config, item.id))
       checked.set(item.id, status(states))
       const [type, tag] = item.id.split(":")
@@ -685,13 +698,14 @@ export class DistributionControls extends LitElement {
     const members = groups.get(id) ?? (item ? [item] : [])
     if(!members.length && !remove) return
     const ids = new Set(members.length ? members.map(member => member.id) : [id])
+    const matches = (key: string) => id === "group:headings" ? headingId.test(key) : ids.has(additionId(key))
     this.updateConfig(config => {
       const any = id === "element:*"
-      if(remove && !any && !config.add.some(key => ids.has(additionId(key)))) return config
+      if(remove && !any && !config.add.some(matches)) return config
       const replace = any || config.add.includes("element:*") || !config.permissions.includes("insert")
       if(!replace && !remove && members.every(member => additionSelected(config, member.id))) return config
-      const add = replace ? [] : config.add.filter(key => !remove || !ids.has(additionId(key)))
-      const items = replace ? [] : config.items.filter(entry => !remove || !ids.has(additionId(entry.id)))
+      const add = replace ? [] : config.add.filter(key => !remove || !matches(key))
+      const items = replace ? [] : config.items.filter(entry => !remove || !matches(entry.id))
       if(!remove) {
         if(any) add.push(id)
         for(const member of members) {
