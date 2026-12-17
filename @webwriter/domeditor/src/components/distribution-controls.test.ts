@@ -780,6 +780,19 @@ describe("distribution controls", () => {
     expect(received[2].config?.items).toEqual([choices[2]])
   })
 
+  it("shows a single Formula choice for existing formula presets and removes them together", async () => {
+    const formula = {id: "element:math", label: "Formula", html: "<math></math>"}
+    const preset = {id: "insert-math:fraction", label: "Fraction", html: "<math><mfrac/></math>"}
+    const local = {...inheritedConfig, add: [preset.id], items: [preset]}
+    const control = await mount(makeState({local}), [preset, formula])
+    const received = changes(control)
+    await chooseFromPicker(control, "Formula")
+    const menu = control.shadowRoot!.querySelector<InsertionMenu>("domeditor-insertion-menu")!
+    expect(menu.filteredItems.map(item => item.id)).toEqual(["element:*", "element:math"])
+    expect(received).toHaveLength(1)
+    expect(received[0].config).toMatchObject({add: [], items: [], permissions: ["edit", "style"]})
+  })
+
   it("expands groups to exact recipes and omits individual shapes", async () => {
     const items = [
       {id: "element:h2", label: "Heading 2", html: "<h2></h2>"},

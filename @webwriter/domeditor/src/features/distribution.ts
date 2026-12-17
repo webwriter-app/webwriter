@@ -1,5 +1,4 @@
 import {insertionMenuItems} from "../insertion"
-import {mathStructureOptions} from "../math"
 import {EditorFeature} from "."
 import {getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, writeDistributionConfig} from "../distribution-dom"
 import {supportsDistribution, validateDistributionConfig, type DistributionConfig, type DistributionItem} from "../distribution.js"
@@ -157,18 +156,12 @@ export class DistributionFeature extends EditorFeature {
       element, [...element.childNodes, ...nodes]))
     const items: DistributionItem[] = []
     const include = (id: string, label: string, element: Element) => {
-      // Formula presets default to display math. Paragraphs accept inline math.
-      if(element.localName === "math" && !allowed([element])) element.setAttribute("display", "inline")
       if(allowed([element])) items.push({id, label, html: element.outerHTML})
     }
     for(const {tag, name} of insertionMenuItems) {
       // The empty iframe factory has no approved source, so it fails the
       // same active-content check applied when saving a palette.
       if(tag && tag !== "iframe") include(`element:${tag}`, name, this.editor.features.manipulation.ribbonElement(tag))
-    }
-    for(const option of mathStructureOptions) {
-      const structure = option.command.slice(10)
-      include(`insert-math:${structure}`, option.title, this.editor.features.math.create(structure)!)
     }
     const styles = {
       ul: ["disc", "circle", "square", "none"],

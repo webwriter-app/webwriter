@@ -58,6 +58,18 @@ const permissionDescriptions = {
 const defaultConfig = emptyDistributionConfig()
 const groupingPresets = [1, 2, 3, 4, 5, 0]
 
+// Ribbon drags and older policies can name a preset. Present the parent
+// element without rewriting saved templates when the menu opens.
+function additionId(id: string) {
+  if(id.startsWith("insert-graphic-shape:")) return "element:svg"
+  if(id.startsWith("insert-math:")) return "element:math"
+  return id
+}
+
+function additionSelected(config: DistributionConfig, id: string) {
+  return config.permissions.includes("insert") && config.add.some(key => additionId(key) === id)
+}
+
 function standardInsertion(id: string) {
   return /^(element|insert-graphic-shape|insert-math|list-style):/.test(id)
 }
@@ -550,7 +562,7 @@ export class DistributionControls extends LitElement {
     const shape = readGraphicShapeDrag(data)
     const ribbon = data.getData(ribbonInsertionDragType)
     const tag = data.getData(elementDragType)
-    const action = shape || ribbon.startsWith("insert-graphic-shape:") ? "element:svg" : ribbon || (tag ? `element:${tag}` : "")
+    const action = shape ? "element:svg" : additionId(ribbon) || (tag ? `element:${tag}` : "")
     const token = data.getData(nodeDragType)
     if(!action && !token) return
     this.requestInsertion(token ? {token} : {action})
@@ -627,20 +639,18 @@ export class DistributionControls extends LitElement {
   // the existing built-in wildcard has a distinct representation on disk.
   private get insertionChoices() {
     const configs = this.targets.map(state => this.configFor(state))
-    const available = this.items.filter(item => !item.id.startsWith("insert-graphic-shape:"))
+    const available = this.items.filter(item => additionId(item.id) === item.id)
     const entries: InsertionMenuItem[] = []
     const checked = new Map<string, "true" | "mixed" | "false">()
     const groups = new Map<string, DistributionItem[]>()
     const status = (values: boolean[]) => values.every(Boolean) ? "true" : values.some(Boolean) ? "mixed" : "false"
-    const selected = (config: DistributionConfig, id: string) =>
-      config.permissions.includes("insert") && config.add.includes(id)
     const group = (id: string, name: string, icon: string, pattern: RegExp) => {
       const members = available.filter(item => pattern.test(item.id) && item.html)
       const any = id === "element:*"
       if(!any && members.length < 2) return
       groups.set(id, members)
       entries.push({id, name, icon, section: "Text", kind: "group"})
-      const states = configs.flatMap(config => (any ? [id] : members.map(item => item.id)).map(key => selected(config, key)))
+      const states = configs.flatMap(config => (any ? [id] : members.map(item => item.id)).map(key => additionSelected(config, key)))
       checked.set(id, status(states))
     }
     group("element:*", "Any allowed content", "Section", /^element:/)
@@ -648,14 +658,15 @@ export class DistributionControls extends LitElement {
     group("group:headings", "Headings", "Heading", /^element:h[1-6]$/)
     group("group:lists", "Lists", "List", /^(element:(ul|ol)$|list-style:)/)
     group("group:media", "Media", "Image", /^element:(picture|audio|video|svg|iframe)$/)
-    group("group:math", "Formulas", "Formula", /^(element:math$|insert-math:)/)
     // Keep saved choices removable if their package or snippet is gone.
     const choices = new Map(available.map(item => [item.id, item]))
     for(const config of configs) for(const item of config.items) {
-      if(selected(config, item.id) && !choices.has(item.id) && !item.id.startsWith("insert-graphic-shape:")) choices.set(item.id, item)
+      const id = additionId(item.id)
+      if(!additionSelected(config, id) || choices.has(id)) continue
+      choices.set(id, id === item.id ? item : {...item, id, label: getElementPresentation(id.slice("element:".length)).name})
     }
     for(const item of choices.values()) {
-      const states = configs.map(config => selected(config, item.id))
+      const states = configs.map(config => additionSelected(config, item.id))
       checked.set(item.id, status(states))
       const [type, tag] = item.id.split(":")
       const icon = type === "element" || type === "list-style" ? getElementPresentation(tag).icon : "Formula"
@@ -678,15 +689,15 @@ export class DistributionControls extends LitElement {
     const ids = new Set(members.length ? members.map(member => member.id) : [id])
     this.updateConfig(config => {
       const any = id === "element:*"
-      if(remove && !any && !config.add.some(key => ids.has(key))) return config
+      if(remove && !any && !config.add.some(key => ids.has(additionId(key)))) return config
       const replace = any || config.add.includes("element:*") || !config.permissions.includes("insert")
-      if(!replace && !remove && members.every(member => config.add.includes(member.id))) return config
-      const add = replace ? [] : config.add.filter(key => !remove || !ids.has(key))
-      const items = replace ? [] : config.items.filter(entry => !remove || !ids.has(entry.id))
+      if(!replace && !remove && members.every(member => additionSelected(config, member.id))) return config
+      const add = replace ? [] : config.add.filter(key => !remove || !ids.has(additionId(key)))
+      const items = replace ? [] : config.items.filter(entry => !remove || !ids.has(additionId(entry.id)))
       if(!remove) {
         if(any) add.push(id)
         for(const member of members) {
-          if(!any && add.includes(member.id)) continue
+          if(!replace && additionSelected(config, member.id)) continue
           if(!any) add.push(member.id)
           items.push(member)
         }
