@@ -1272,13 +1272,16 @@ export class DOMEditor {
     }
     const dragged = this.features.manipulation.draggedElement
     if(dragged) return dragged
+    // A captured document widget can retain a native caret in its slotted content.
+    const captured = this.features.selection.captureSelectedElement
+    if(captured === root) return root
     const anchorNode = document.getSelection()?.anchorNode
     const anchorElement = anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement
     const popupContent = anchorElement?.closest("[popover]")
     if(!this.features.selection.selectedSectionElement && anchorElement && popupElementRole(anchorElement) === "popup"
-      && root.contains(anchorElement) && !$.isElementSelection && !this.features.selection.captureSelectedElement) return anchorElement
+      && root.contains(anchorElement) && !$.isElementSelection && !captured) return anchorElement
     if(!this.features.selection.selectedSectionElement && popupContent && popupElementRole(popupContent) === "content"
-      && root.contains(popupContent) && !$.isElementSelection && !this.features.selection.captureSelectedElement) return anchorElement!
+      && root.contains(popupContent) && !$.isElementSelection && !captured) return anchorElement!
     const target = this.features.manipulation.styleTarget
     const selectedSection = this.features.selection.selectedSectionElement
     if(target !== document.body && target !== root && target !== selectedSection) return target

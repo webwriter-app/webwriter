@@ -453,6 +453,22 @@ describe("embedded canvas", () => {
     return host
   }
 
+  it("deletes the captured block with its contents and restores both on undo", () => {
+    const host = block()
+    host.innerHTML = '<p style="position:absolute;left:40px;top:20px">Keep</p>'
+    const after = targetElement("p")
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    captureNode(host)
+    feature.overlay.querySelector<HTMLButtonElement>("#◆transform-overlay-delete")!.click()
+    expect(host.isConnected).toBe(false)
+    expect(after.isConnected).toBe(true)
+    expect(feature.target).toBeNull()
+    editor.doc.syncFromDOM()
+    editor.doc.undo()
+    expect(document.querySelector("drawing-block > p")?.textContent).toBe("Keep")
+  })
+
   it("resizes from the bottom edge without changing the width or moving items", () => {
     const host = block()
     host.innerHTML = '<p style="position:absolute;left:40px;top:20px">Keep</p>'

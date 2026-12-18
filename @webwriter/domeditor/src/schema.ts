@@ -49,6 +49,16 @@ export type ContentRuleConjunction = {
   max?: number
 }
 
+// Inline parts such as answer fields have to be both inline and phrasing.
+// The ordinary paragraph rule still applies outside an editable widget.
+const paragraphContent = baseSchema.p.content as ContentRuleChoice
+const widgetParagraphContent: ContentRuleChoice = {
+  ...paragraphContent,
+  options: [...paragraphContent.options, {
+    conditions: [{group: "phrasing"}, {group: "widgetinline", selector: ":not([is])"}],
+  }],
+}
+
 /** A node type's content model. Native rules take `min`/`max` occurrence
  * bounds, both defaulting to 1. Rules are matched statefully as child nodes
  * are validated (see `Schema.isNodeValid`). */
@@ -782,6 +792,15 @@ export class Schema {
     return invalidNodes as Element[]
   }
 
+  private isWidgetParagraph(element: Element) {
+    if(element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !element.matches("p:not([is])")
+      || element.closest("caption:not([is]), figcaption:not([is])")) return false
+    for(let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if(ancestor.localName.includes("-") || ancestor.hasAttribute("is")) return isContentfulWidget(ancestor, this)
+    }
+    return false
+  }
+
   /** The content rule of the node's type. */
   private getContentRule(nodeOrKey: Node | string, clone=true) {
     let rule = this.get(nodeOrKey).content
@@ -790,6 +809,7 @@ export class Schema {
       if(role === "content") rule = {group: "flow", min: 1, max: Infinity}
       else if(role === "popup" && nodeOrKey.localName === "span" && nodeOrKey.querySelector(":scope > button[popovertarget]")) rule = {selector: "button[popovertarget]"}
       else if(nodeOrKey.matches("button[popovertarget]") && nodeOrKey.parentElement && popupElementRole(nodeOrKey.parentElement) === "popup") rule = this.get("p").content
+      else if(rule === paragraphContent && this.isWidgetParagraph(nodeOrKey)) rule = widgetParagraphContent
     }
     return clone? structuredClone(rule): rule
   }
@@ -878,8 +898,14 @@ export class Schema {
     if(!(nodeToCheck instanceof Element)) return true;
     if(!this.#repairingContent && !this.allowsLayoutChange(nodeToCheck, content ?? Array.from(nodeToCheck.childNodes))) return false
     if(!this.#repairingContent && (nodeToCheck.matches("p:not([is]), caption:not([is]), figcaption:not([is])")
-      || nodeToCheck.namespaceURI === document.documentElement.namespaceURI && nodeToCheck.closest("caption:not([is]), figcaption:not([is])"))
-      && !(content ?? Array.from(nodeToCheck.childNodes)).every(isParagraphContent)) return false
+      || nodeToCheck.namespaceURI === document.documentElement.namespaceURI && nodeToCheck.closest("caption:not([is]), figcaption:not([is])"))) {
+      for(const child of content ?? Array.from(nodeToCheck.childNodes)) {
+        if(isParagraphContent(child)) continue
+        if(!(child instanceof Element) || child.hasAttribute("is") || this.getContentRule(nodeToCheck, false) !== widgetParagraphContent) return false
+        const groups = this.get(child).group
+        if(!groups?.includes("phrasing") || !groups.includes("widgetinline")) return false
+      }
+    }
     // A widget's data containers are valid under any content model.
     const contentToCheck = (content ?? Array.from(nodeToCheck.childNodes)).filter(child => child.nodeType !== Node.PROCESSING_INSTRUCTION_NODE && !isWidgetDataContainer(child))
     // These authoring restrictions leave existing document trees intact during repair.

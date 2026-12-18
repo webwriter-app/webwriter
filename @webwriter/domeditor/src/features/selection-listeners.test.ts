@@ -127,6 +127,38 @@ describe("document listeners", () => {
     expect(document.body.innerHTML).toBe(before)
   })
 
+  it("ends the breadcrumb at a captured document widget while its control retains a page caret", () => {
+    editor.schema.extendWidgets([{tagName: "demo-widget", editingConfig: {content: "flow*"}}])
+    document.body.innerHTML = '<demo-widget role="document"><demo-page><p>Text</p></demo-page></demo-widget>'
+    const widget = document.body.firstElementChild!
+    const button = document.createElement("button")
+    widget.attachShadow({mode: "open"}).append(document.createElement("slot"), button)
+    const text = widget.querySelector("p")!.firstChild!
+    $.move(text, 1)
+    feature.processSelection()
+    const post = vi.spyOn(editor, "postHostMessage")
+
+    button.focus()
+    button.click()
+    editor.postSelectionPath()
+    expect(feature.captureSelectedElement).toBe(widget)
+    expect($.anchor).toBe(text)
+    expect(post.mock.lastCall?.[0]).toMatchObject({
+      type: selectionChangeEvent,
+      detail: {capture: true, element: {path: [0]}, path: [{path: [0], fillViewport: true}]},
+    })
+
+    button.blur()
+    $.move(text, 2)
+    feature.processSelection()
+    editor.postSelectionPath()
+    expect(feature.captureSelectedElement).toBeNull()
+    expect(post.mock.lastCall?.[0]).toMatchObject({
+      type: selectionChangeEvent,
+      detail: {path: [{path: [0]}, {path: [0, 0]}, {path: [0, 0, 0], name: "Paragraph"}]},
+    })
+  })
+
   it("posts the template instead of BODY as the top-level breadcrumb item", () => {
     document.body.innerHTML = '<demo-widget role="document"></demo-widget>'
     const template = document.body.firstElementChild!

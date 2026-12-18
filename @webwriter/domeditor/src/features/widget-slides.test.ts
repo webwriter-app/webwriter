@@ -77,13 +77,43 @@ describe("embedded free positioning", () => {
     expect(editor.features.selection.captureSelectedElement).toBe(host)
     expect(hasPresentationState(host, "element-capture-selected")).toBe(true)
     expect(editor.features.canvas.cameraActive).toBe(false)
+    block.dispatchEvent(new PointerEvent("pointerdown", init))
+    block.dispatchEvent(new MouseEvent("mousedown", init))
+    document.body.dispatchEvent(new PointerEvent("pointermove", {...init, buttons: 1, clientX: 181}))
+    expect(editor.features.selection.captureSelectedElement).toBe(host)
+    expect(hasPresentationState(host, "element-capture-selected")).toBe(true)
+    expect(editor.features.selection.isInDragSelection).toBe(false)
+    expect(editor.appendix.querySelector('[part="selection-box"]')).toBeNull()
+    document.body.dispatchEvent(new PointerEvent("pointerup", init))
+    expect(editor.features.selection.captureSelectedElement).toBe(host)
     document.body.dispatchEvent(new MouseEvent("dblclick", init))
     expect(editor.features.selection.captureSelectedElement).toBeNull()
     expect(block.querySelector("p")?.style.position).toBe("absolute")
     expect(all.after.textContent).toBe("After")
   })
 
-  it.each(["canvas", "slide"] as const)("starts a box drag inside a %s from a document caret and releases it", name => {
+  it("only promotes a self-hosted block to a node selection, protecting pages and full-page surfaces", () => {
+    const {canvas, slide} = blocks()
+    const selection = editor.features.selection
+    selection.captureElement(canvas)
+    expect(hasPresentationState(canvas, "surface-capture")).toBe(true)
+    selection.selectElement(canvas)
+    expect($.selectedElement).toBe(canvas)
+    expect(hasPresentationState(canvas, "surface-capture")).toBe(false)
+    selection.selectElement(slide)
+    expect($.selectedElement).toBe(canvas)
+
+    document.body.replaceChildren(canvas)
+    canvas.setAttribute("role", "document")
+    selection.captureElement(canvas)
+    selection.selectElement(canvas)
+    expect(selection.captureSelectedElement).toBe(canvas)
+    expect($.selectedElement).toBeUndefined()
+  })
+
+  it.each([
+    ["canvas", false], ["canvas", true], ["slide", false], ["slide", true],
+  ] as const)("starts a box drag inside a %s and releases it (captured: %s)", (name, captured) => {
     const all = blocks()
     const block = all[name]
     block.innerHTML = "<p>A</p><p>B</p>"
@@ -92,12 +122,36 @@ describe("embedded free positioning", () => {
     for(const item of Array.from(block.children)) vi.spyOn(item, "getBoundingClientRect").mockReturnValue(new DOMRect(140, 90, 40, 20))
     const pointer = (type: string, x: number) => (type === "pointerdown" ? block : document.body).dispatchEvent(
       new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 5, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: x - 50}))
+    const host = name === "slide" ? all.deck : all.canvas
+    if(captured) {
+      editor.features.selection.captureElement(host)
+      pointer("pointerdown", 104)
+      pointer("pointermove", 220)
+      pointer("pointercancel", 104)
+      expect(editor.features.selection.captureSelectedElement).toBe(host)
+    }
+    const anchor = $.anchor
     pointer("pointerdown", 104)
     pointer("pointermove", 220)
+    expect(editor.appendix.querySelectorAll('[part~="box-selection-preview"]')).toHaveLength(2)
+    pointer("pointermove", 124)
+    expect(editor.appendix.querySelectorAll('[part~="box-selection-preview"]')).toHaveLength(0)
+    pointer("pointerup", 124)
+    expect($.anchor).toBe(anchor)
+    expect(editor.features.selection.captureSelectedElement).toBe(captured ? host : null)
+    pointer("pointerdown", 104)
+    expect(editor.features.selection.captureSelectedElement).toBe(captured ? host : null)
+    pointer("pointermove", 220)
+    expect(editor.features.selection.captureSelectedElement).toBe(captured ? host : null)
     expect(hasPresentationState(document.body, "box-selecting")).toBe(true)
     expect(editor.features.canvas.cameraRoot).toBeNull()
     pointer("pointerup", 220)
+    expect(editor.features.selection.captureSelectedElement).toBeNull()
     expect(hasPresentationState(document.body, "box-selecting")).toBe(false)
+    expect($.selectedElements).toEqual(Array.from(block.children))
+    pointer("pointerdown", 104)
+    pointer("pointermove", 124)
+    pointer("pointerup", 124)
     expect($.selectedElements).toEqual(Array.from(block.children))
     $.move(all.after.firstChild!, 2)
     expect(editor.features.canvas.editingRoot).toBeNull()
@@ -299,6 +353,9 @@ describe("full-page widget slides", () => {
     editor.positioning.updateEmptyHint(second)
     expect(prompt()).toBeNull()
     expect(editor.positioning.resizeHeight(second)).toBe(false)
+    editor.positioning.syncSelection(p)
+    editor.positioning.syncSelection(null)
+    expect(p.isConnected).toBe(true)
     expect(editor.toHTML(true)).not.toContain("Drop a shape")
   })
 

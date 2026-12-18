@@ -150,7 +150,7 @@ function installGestureFixture({operation, variant, name, target: targetSelector
         canvas.reveal({left: rect.left - 150, top: rect.top - 150, right: rect.right + 150, bottom: rect.bottom + 150})
         await frame()
       }
-      return {elements: document.body.querySelectorAll('*').length, canvasItems: editor.features.canvas.items().length,
+      return {elements: document.body.querySelectorAll('*').length, canvasItems: editor.positioning.items().length,
         images: document.images.length, loadedImages: Array.from(document.images).filter(image => image.naturalWidth > 0).length,
         widgets: [...new Set(Array.from(document.querySelectorAll('*'), element => element.localName).filter(tag => tag.includes('-')))],
         zoom: editor.features.canvas.zoom}

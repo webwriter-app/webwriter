@@ -47,6 +47,34 @@ describe("paragraph content", () => {
     math.setAttribute("display", "block")
     expect(editor.schema.canInsert(paragraph, math, 0)).toBe(false)
   })
+
+  it("allows declared inline answer fields only in an editable widget's paragraphs", () => {
+    const schema = new Schema()
+    schema.extendWidgets([
+      {tagName: "exercise-host", editingConfig: {content: "flow*"}},
+      {tagName: "exercise-answer", editingConfig: {inline: true, group: "phrasing", content: "text*"}},
+      {tagName: "inline-structure", editingConfig: {inline: true, group: ""}},
+      {tagName: "block-widget", editingConfig: {group: "phrasing"}},
+      {tagName: "opaque-widget"},
+    ])
+    const host = document.createElement("exercise-host")
+    host.innerHTML = "<p>A </p><opaque-widget><p>Opaque</p></opaque-widget><figure><p>Body</p><figcaption>Caption</figcaption></figure>"
+    const paragraph = host.querySelector("p")!
+    const field = document.createElement("exercise-answer")
+    field.textContent = "word"
+    expect(schema.canInsert(paragraph, field, 1)).toBe(true)
+    expect(schema.findValidContentTypes(paragraph)).toContain("exercise-answer")
+    for(const parent of [document.createElement("p"), host.querySelector("opaque-widget p")!, host.querySelector("figcaption")!]) {
+      expect(schema.canInsert(parent, field, 0)).toBe(false)
+    }
+    for(const tag of ["inline-structure", "block-widget", "unknown-widget", "img"]) {
+      expect(schema.canInsert(paragraph, document.createElement(tag), 1)).toBe(false)
+    }
+    paragraph.append(field, ".")
+    expect(schema.isContentValid(paragraph)).toBe(true)
+    field.setAttribute("is", "unregistered-part")
+    expect(schema.isContentValid(paragraph)).toBe(false)
+  })
 })
 
 describe("table cell descendant restrictions", () => {

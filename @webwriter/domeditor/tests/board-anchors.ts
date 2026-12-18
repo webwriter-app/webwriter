@@ -36,7 +36,7 @@ export async function checkBoardAnchors(inspect = false) {
     }
     await layout(view); board.refresh(); await layout(view)
     const getControls = () => ({
-      card: appendix.querySelector<HTMLButtonElement>('[part~="board-add-card"][aria-label="Add card to column 1"]')!,
+      card: appendix.querySelector<HTMLButtonElement>('[part~="board-add-card"]')!,
       column: appendix.querySelector<HTMLButtonElement>('[part~="board-add-column"]')!
     })
     let {card: cardButton, column: columnButton} = getControls()
@@ -72,16 +72,16 @@ export async function checkBoardAnchors(inspect = false) {
     const overlayRect = activeOverlay.getBoundingClientRect(), targetRect = frameTarget.getBoundingClientRect()
     near(overlayRect.left, targetRect.left, "selected frame left"); near(overlayRect.top, targetRect.top, "selected frame top")
     near(overlayRect.width, targetRect.width, "selected frame width"); near(overlayRect.height, targetRect.height, "selected frame height")
-    const copyright = activeOverlay.querySelector<HTMLButtonElement>('[part~="transform-overlay-attribution-board"]')
-    assert(copyright && !copyright.hidden, "selected column frame has no copyright control")
-    const copyrightRect = copyright!.getBoundingClientRect()
-    near(copyrightRect.left + copyrightRect.width / 2, overlayRect.left, "copyright corner x")
-    near(copyrightRect.top + copyrightRect.height / 2, overlayRect.top - 3, "copyright top row y")
+    const permissions = activeOverlay.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')
+    assert(permissions && !permissions.hidden, "selected column frame has no permissions control")
+    const permissionsRect = permissions!.getBoundingClientRect()
+    near(permissionsRect.left + permissionsRect.width / 2, overlayRect.left, "permissions corner x")
+    near(permissionsRect.top + permissionsRect.height / 2, overlayRect.top - 3, "permissions top row y")
     const grouper = activeOverlay.querySelector<HTMLButtonElement>('[part~="transform-overlay-group"]')!
     const groupRect = grouper.getBoundingClientRect()
     near(groupRect.left + groupRect.width / 2, overlayRect.left, "group control left edge")
     near(groupRect.top + groupRect.height / 2, overlayRect.top + overlayRect.height / 2, "group control vertical midpoint")
-    assert(groupRect.top >= copyrightRect.bottom, "group control overlaps the copyright corner")
+    assert(groupRect.top >= permissionsRect.bottom, "group control overlaps the permissions corner")
 
     const root = doc.documentElement
     assert(root.scrollWidth > root.clientWidth && root.scrollHeight > root.clientHeight, "fixture did not overflow both axes")
@@ -121,11 +121,11 @@ export async function checkBoardAnchors(inspect = false) {
     editor.features.selection.selectElement(card)
     board.refresh(); await layout(view)
     const cardFrame = board.transformOverlay(card)!
-    const cardCopyright = cardFrame?.querySelector<HTMLButtonElement>('[part~="transform-overlay-attribution-board"]')
-    assert(cardCopyright && !cardCopyright.hidden, "selected card frame has no copyright control")
-    const cardFrameRect = cardFrame.getBoundingClientRect(), cardCopyrightRect = cardCopyright!.getBoundingClientRect()
-    near(cardCopyrightRect.left + cardCopyrightRect.width / 2, cardFrameRect.left, "card copyright corner x")
-    near(cardCopyrightRect.top + cardCopyrightRect.height / 2, cardFrameRect.top - 3, "card copyright top row y")
+    const cardPermissions = cardFrame?.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')
+    assert(cardPermissions && !cardPermissions.hidden, "selected card frame has no permissions control")
+    const cardFrameRect = cardFrame.getBoundingClientRect(), cardPermissionsRect = cardPermissions!.getBoundingClientRect()
+    near(cardPermissionsRect.left + cardPermissionsRect.width / 2, cardFrameRect.left, "card permissions corner x")
+    near(cardPermissionsRect.top + cardPermissionsRect.height / 2, cardFrameRect.top - 3, "card permissions top row y")
     board.setGrouping("new", board.columns()[0]); await layout(view); board.refresh()
     ;({card: cardButton, column: columnButton} = getControls())
     const groupedColumn = board.columns()[0]
@@ -146,11 +146,11 @@ export async function checkBoardAnchors(inspect = false) {
     groupedColumn.dispatchEvent(new (view as Window & typeof globalThis).PointerEvent("pointerdown", {bubbles: true, cancelable: true, button: 0}))
     board.refresh(); await layout(view)
     const groupedFrame = board.transformOverlay(groupedColumn)!
-    const groupedCopyright = groupedFrame?.querySelector<HTMLButtonElement>('[part~="transform-overlay-attribution-board"]')
-    assert(groupedCopyright && !groupedCopyright.hidden, "selected grouped column frame has no copyright control")
-    const groupedFrameRect = groupedFrame.getBoundingClientRect(), groupedCopyrightRect = groupedCopyright!.getBoundingClientRect()
-    near(groupedCopyrightRect.left + groupedCopyrightRect.width / 2, groupedFrameRect.left, "grouped column copyright corner x")
-    near(groupedCopyrightRect.top + groupedCopyrightRect.height / 2, groupedFrameRect.top - 3, "grouped column copyright top row y")
+    const groupedPermissions = groupedFrame?.querySelector<HTMLButtonElement>('[part~="transform-overlay-permissions"]')
+    assert(groupedPermissions && !groupedPermissions.hidden, "selected grouped column frame has no permissions control")
+    const groupedFrameRect = groupedFrame.getBoundingClientRect(), groupedPermissionsRect = groupedPermissions!.getBoundingClientRect()
+    near(groupedPermissionsRect.left + groupedPermissionsRect.width / 2, groupedFrameRect.left, "grouped column permissions corner x")
+    near(groupedPermissionsRect.top + groupedPermissionsRect.height / 2, groupedFrameRect.top - 3, "grouped column permissions top row y")
     groupedColumn.style.rotate = "12deg"
     board.refresh(); await layout(view)
     const rotated = board.transformOverlay(groupedColumn)!
