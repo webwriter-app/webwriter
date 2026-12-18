@@ -3229,7 +3229,9 @@ describe("media editing", () => {
 
   it.each([true, false])("repositions current shields on scroll without rediscovering content (anchors: %s)", async anchors => {
     vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {supports: () => anchors}))
-    document.body.innerHTML = '<article><video src="movie.mp4" controls></video></article><video src="second.mp4" controls></video>'
+    // Keep the text caret off the videos so only the media shields measure them on scroll.
+    document.body.innerHTML = '<p>Text</p><article><video src="movie.mp4" controls></video></article><video src="second.mp4" controls></video>'
+    $.move(document.querySelector("p")!.firstChild!, 1)
     const videos = Array.from(document.querySelectorAll("video"))
     let left = 20
     const reads = videos.map(video => vi.spyOn(video, "getBoundingClientRect").mockImplementation(() => new DOMRect(left, 30, 160, 90)))
