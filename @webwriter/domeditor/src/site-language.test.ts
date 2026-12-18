@@ -64,6 +64,12 @@ describe("preferredLanguage", () => {
     }
   })
 
+  it.each(["de-DE", "de-AT", "de-CH"] as const)("shares live session labels and host placeholders with %s", locale => {
+    expect(t("Session documents", {}, locale)).toBe("Sitzungsdokumente")
+    expect(t("Join live session", {}, locale)).toBe("Sitzung beitreten")
+    expect(t("Refresh from {host}", {host: "example.org"}, locale)).toBe("Von example.org aktualisieren")
+  })
+
   it("uses regional wording and falls back to the shared catalog", () => {
     setLanguage("en-GB", false)
     expect(t("License")).toBe("Licence")
