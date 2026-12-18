@@ -1,21 +1,32 @@
 import {randomUUID} from "node:crypto"
 import {
   AI_TURN_MS,
+  aiReplyHistory,
   completeAIConversation,
   runAIEditTurn,
+  runAITurn,
+  type AICompletionOptions,
+  type AIConversationMessage,
   type AIDocumentToolHandler,
+  type AIEditPlanHooks,
 } from "../ai-client"
 import type {DelegatedDatasetScope} from "../ai-dataset"
 import {createAIProvider, DEFAULT_AI_EFFORT} from "../ai-provider"
 import {estimateAITextTokens} from "../ai-context"
 
 type StepProgress = {completed_steps: string[], pending_steps: string[]}
+type AssistantResult = StepProgress & {
+  summary: string
+  complete: boolean
+  response_kind: "edit" | "ask" | "answer"
+  suggestions?: string[]
+}
 
 type AssistantEvent =
   | {kind: "model", id: string, step_label: string, request: Record<string, unknown>, tool_names: string[]}
   | {kind: "lookup", id: string, tool: string, arguments: Record<string, unknown>}
   | ({kind: "progress", id: string, action: string, summary?: string, edited?: boolean, step_label?: string} & Partial<StepProgress>)
-  | ({kind: "done", summary: string, complete: boolean} & StepProgress)
+  | ({kind: "done"} & AssistantResult)
   | {kind: "error", error: string}
 
 type ExchangeEvent = Extract<AssistantEvent, {id: string}>
@@ -50,6 +61,28 @@ function tokenLimit(value: unknown, fallback: number): number {
   return value
 }
 
+function conversationHistory(value: unknown): AIConversationMessage[] {
+  if(value === undefined) return []
+  if(!Array.isArray(value) || value.length > 12) throw new Error("Supply up to 12 previous assistant conversation messages")
+  let characters = 0
+  return value.map((message: {role?: unknown, content?: unknown, suggestions?: unknown} | null) => {
+    const {role, content, suggestions} = message ?? {}
+    if((role !== "user" && role !== "assistant") || typeof content !== "string" || !content.trim()) {
+      throw new Error("Supply nonempty user or assistant messages")
+    }
+    if(suggestions !== undefined && (role !== "assistant" || !Array.isArray(suggestions) || suggestions.length > 4 ||
+      suggestions.some(value => typeof value !== "string" || value.length > 160 || /[\r\n]/.test(value)))) {
+      throw new Error("Supply at most four short suggested replies with an assistant message")
+    }
+    const text = aiReplyHistory(content, suggestions)
+    if(text.length > 40_000 || characters + text.length > 80_000) {
+      throw new Error("Supply user or assistant messages of up to 40000 characters each and 80000 characters in total")
+    }
+    characters += text.length
+    return {role, content: text}
+  })
+}
+
 /** Bridges one assistant turn to the authenticated caller that owns inference and dataset access. */
 export class HeadlessAssistantTurn {
   private readonly controller = new AbortController()
@@ -68,7 +101,9 @@ export class HeadlessAssistantTurn {
     this.remaining = tokenLimit(state.remaining_tokens, Infinity)
     this.reserve = tokenLimit(state.reserve_tokens, 0)
     const completed = stepList(state.completed_steps), pending = stepList(state.pending_steps)
-    void this.run(brief, model, scope, toolHandler, completed, pending).then(
+    if(state.auto_mode !== undefined && typeof state.auto_mode !== "boolean") throw new Error("Assistant auto_mode must be a boolean")
+    const history = conversationHistory(state.conversation)
+    void this.run(brief, model, scope, toolHandler, completed, pending, history, state.auto_mode === true).then(
       result => this.nextEvent.resolve({kind: "done", ...result}),
       error => this.nextEvent.resolve({kind: "error", error: errorMessage(error)}),
     )
@@ -143,7 +178,7 @@ export class HeadlessAssistantTurn {
   }
 
   private async run(brief: string, model: string, delegatedDatasetScope: DelegatedDatasetScope, handle: AIDocumentToolHandler,
-    previous: string[], pending: string[]) {
+    previous: string[], pending: string[], history: AIConversationMessage[], autoMode: boolean): Promise<AssistantResult> {
     const summaries: string[] = []
     const notices: string[] = []
     const accepted = new Set(previous)
@@ -167,10 +202,24 @@ export class HeadlessAssistantTurn {
     await this.waitForReply({kind: "progress", id: randomUUID(), action: "planning"})
     this.signal.throwIfAborted()
     let creatingDocument = false
+    let structured = false
     try {
       const task = JSON.parse(brief)
-      creatingDocument = task?.mode === "create" && (!task.layout || task.layout === "document")
+      structured = (task?.mode === "create" || task?.mode === "adapt") && typeof task.brief === "string" && Boolean(task.brief.trim())
+      creatingDocument = structured && task.mode === "create" && (!task.layout || task.layout === "document")
     } catch { /* Older clients may send a plain-text brief. */ }
+    const options: AICompletionOptions = {
+      provider: {...createAIProvider("custom"), name: "Edumix", managed: "backend", inferenceUrl, datasetLookupUrl},
+      model,
+      effort: DEFAULT_AI_EFFORT,
+      messages: [...history, {role: "user", content: brief}],
+      signal: this.signal,
+      fetch: this.fetch,
+      toolHandler,
+      providerQuirks: {streaming: false},
+      delegatedDatasetScope,
+      autoMode,
+    }
     let blankDocument = false
     if(creatingDocument && !previous.length && !pending.length && Number.isFinite(this.remaining)) {
       const read = await toolHandler({id: randomUUID(), name: "read_current_document", arguments: {mode: "html", limit: 500}}, {signal: this.signal})
@@ -178,23 +227,12 @@ export class HeadlessAssistantTurn {
       blankDocument = snapshot?.layout === "document" && !snapshot.truncated && typeof snapshot.html === "string" &&
         /^(?:\s|<p>(?:\s|<br\s*\/?>)*<\/p>)*$/i.test(snapshot.html)
     }
-    const assignment = Number.isFinite(this.remaining) || previous.length || pending.length ? {
+    options.assignment = Number.isFinite(this.remaining) || previous.length || pending.length ? {
       completed: previous, pending: previous.length || pending.length ? edits : undefined, blankDocument,
       ordinaryDocument: creatingDocument, inspections,
       canEdit, availableTokens: () => Math.max(0, this.remaining - this.reserve), widgetReferences: new Map<string, string>(),
     } : undefined
-    await runAIEditTurn({
-      provider: {...createAIProvider("custom"), name: "Edumix", managed: "backend", inferenceUrl, datasetLookupUrl},
-      model,
-      effort: DEFAULT_AI_EFFORT,
-      messages: [{role: "user", content: brief}],
-      signal: this.signal,
-      fetch: this.fetch,
-      toolHandler,
-      providerQuirks: {streaming: false},
-      delegatedDatasetScope,
-      assignment,
-    }, {
+    const hooks: AIEditPlanHooks = {
       change: async (options, onPreview) => {
         this.allowReserve = false
         let summary: string | undefined
@@ -237,11 +275,16 @@ export class HeadlessAssistantTurn {
       },
       finish() {},
       notice: message => notices.push(message),
-    })
+    }
+    // Structured assignments and checkpoints already specify the editing work.
+    const response = structured || previous.length || pending.length
+      ? await runAIEditTurn(options, hooks) : await runAITurn(options, hooks)
     this.signal.throwIfAborted()
+    if(response) return {summary: response.message, complete: response.kind === "answer", response_kind: response.kind,
+      suggestions: response.suggestions, completed_steps: [], pending_steps: []}
     if(!accepted.size && !summaries.length) throw new Error("The assistant did not apply a document change.")
     const remaining = outstanding()
     return {summary: [...summaries, ...new Set(notices)].join(" ") || this.label,
-      complete: verified && remaining.length === 0, completed_steps: [...accepted], pending_steps: remaining}
+      complete: verified && remaining.length === 0, response_kind: "edit", completed_steps: [...accepted], pending_steps: remaining}
   }
 }

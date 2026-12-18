@@ -50,6 +50,73 @@ describe("the AI's view of the selection", () => {
   })
 })
 
+describe("protected AI document titles", () => {
+  it("checks removals, partial edits and rewrites before either preview or mutation", async () => {
+    const title = '<h1 id="topic" lang="en">A <em>living</em> planet</h1>'
+    await withAIEditor(title + "<p>Intro</p>", editor => {
+      const state = editor.features.state.actions
+      const body = state.readAIDocument({type: "readAIDocument"}).target
+      const target = aiElementTarget(editor, "h1")
+      const text = document.querySelector("em")!.firstChild!
+      document.getSelection()!.setBaseAndExtent(text, 0, text, 4)
+      const selectionId = state.readAISelection({type: "readAISelection"}).selectionId!
+      const changes: AIChangeOperation[] = [
+        {type: "remove", target},
+        {type: "set_text", target: aiElementTarget(editor, "em"), text: "new"},
+        {type: "replace_selection", selectionId, html: "sleep"},
+        {type: "set_attributes", target, attributes: {id: null}},
+        {type: "set_styles", target, styles: {color: "navy"}},
+        {type: "replace_html", target, html: "<h1>A living planet</h1>"},
+        {type: "replace_document", target: body, html: "<p>Intro</p>"},
+        {type: "set_document_title", target: body, text: "Different"},
+      ]
+      const before = document.body.innerHTML
+      for(const operation of changes) {
+        const options = {operations: [operation], preserveTitle: true, diagnostics: true}
+        const blocked = {status: "invalid", diagnostics: [{code: "protected_title", operationIndex: 0}]}
+        expect(state.checkAIOperations({type: "checkAIOperations", ...options}), operation.type).toMatchObject(blocked)
+        expect(state.previewAIOperations({type: "previewAIOperations", editId: "test", summary: "Edit", ...options})).toMatchObject(blocked)
+        expect(document.body.innerHTML).toBe(before)
+      }
+      expect(state.checkAIOperations({type: "checkAIOperations", operations: [changes[1]]}).status).toBe("checked")
+      expect(state.checkAIOperations({type: "checkAIOperations", preserveTitle: true, operations: [
+        {type: "replace_document", target: body, html: title + "<p>Revised</p>"},
+      ]}).status).toBe("checked")
+      expect(state.checkAIOperations({type: "checkAIOperations", preserveTitle: true, operations: [
+        {type: "remove", target},
+        {type: "insert_html", position: "before", target: aiElementTarget(editor, "p"), html: title},
+      ]}).status).toBe("checked")
+    })
+  })
+
+  it("does not mistake an unrelated duplicate for the protected document heading", async () => {
+    await withAIEditor("<custom-card><h1>Inner</h1></custom-card><h1>Title</h1><h1>Title</h1>", editor => {
+      const state = editor.features.state.actions
+      const target = aiElementTarget(editor, "body > h1")
+      expect(state.checkAIOperations({type: "checkAIOperations", preserveTitle: true, diagnostics: true, operations: [{type: "remove", target}]}))
+        .toMatchObject({status: "invalid", diagnostics: [{code: "protected_title"}]})
+    })
+  })
+
+  it("accepts content after a protected heading and rejects a later destructive step", async () => {
+    await withAIEditor("<h1>Existing</h1>", editor => {
+      const state = editor.features.state.actions
+      const options = {preserveTitle: true, diagnostics: true}
+      const target = aiElementTarget(editor, "h1")
+      const add: AIChangeOperation = {type: "insert_html", position: "after", target, html: "<p>New</p>"}
+      expect(state.checkAIOperations({type: "checkAIOperations", ...options, operations: [add, {type: "remove", target}]}))
+        .toMatchObject({status: "invalid", diagnostics: [{code: "protected_title", operationIndex: 1}]})
+      expect(state.previewAIOperations({type: "previewAIOperations", editId: "keep", summary: "Add content", ...options, operations: [add]}))
+        .toMatchObject({status: "previewing"})
+      state.acceptAIEdit({type: "acceptAIEdit", editId: "keep"})
+      expect(document.querySelector("h1 + p")?.textContent).toBe("New")
+      expect(document.querySelector("h1")?.textContent).toBe("Existing")
+      expect(state.checkAIOperations({type: "checkAIOperations", ...options, operations: [{type: "remove", target: aiElementTarget(editor, "h1")}]}))
+        .toMatchObject({status: "invalid", diagnostics: [{code: "protected_title"}]})
+    })
+  })
+})
+
 describe("AI layout package creation", () => {
   it("uses the installed deck and page with positioned contents and keeps the edit undoable", async() => {
     await withAIEditor("<p></p>", async editor => {
@@ -2146,6 +2213,13 @@ describe("StateFeature", () => {
     editor.appendix.querySelector('.◆ai-review-toolbar button[data-action="reject"]')!.dispatchEvent(toolbarKey)
     expect(toolbarKey.defaultPrevented).toBe(false)
     const reviewChoice = vi.fn((event: Event) => event.preventDefault())
+    window.addEventListener(aiEditReviewEvent, reviewChoice, {once: true})
+    editor.appendix.querySelector<HTMLButtonElement>('.◆ai-review-toolbar button[data-action="revise"]')!.click()
+    expect(reviewChoice).toHaveBeenCalledWith(expect.objectContaining({
+      detail: {editId: "edit-reject", action: "revise"},
+    }))
+    expect(editor.isEditingLocked).toBe(true)
+    expect(editor.toHTML(true)).not.toContain("ai-review-toolbar")
     window.addEventListener(aiEditReviewEvent, reviewChoice, {once: true})
     editor.appendix.querySelector<HTMLButtonElement>('.◆ai-review-toolbar button[data-action="reject"]')!.click()
     expect(reviewChoice).toHaveBeenCalledWith(expect.objectContaining({

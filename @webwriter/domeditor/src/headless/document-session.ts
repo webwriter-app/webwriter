@@ -944,7 +944,8 @@ export class HeadlessDocumentSession {
       if(!Array.isArray(references) || references.length > 24 ||
         !references.every(ref => typeof ref === "string" && delegatedDatasetRef.test(ref))) throw new Error("Invalid assistant references")
       this.assistant = new HeadlessAssistantTurn(brief, model, {search: lookup === true, references},
-        (call, options) => this.callDocumentTool(call.name, call.arguments, options?.signal, call.id.endsWith("/context")), args)
+        (call, options) => this.callDocumentTool(call.name, call.arguments, options?.signal,
+          {prefetch: call.id.endsWith("/context"), preserveTitle: call.preserveTitle}), args)
       return this.assistant.firstEvent()
     }
     if(name === "continue_assistant") {
@@ -957,7 +958,8 @@ export class HeadlessDocumentSession {
     return this.callDocumentTool(name, args)
   }
 
-  private async callDocumentTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, prefetch = false): Promise<unknown> {
+  private async callDocumentTool(name: string, args: Record<string, unknown>, signal?: AbortSignal,
+    {prefetch, preserveTitle}: {prefetch?: boolean, preserveTitle?: boolean} = {}): Promise<unknown> {
     this.assertActive()
     signal?.throwIfAborted()
     switch(name) {
@@ -1015,6 +1017,7 @@ export class HeadlessDocumentSession {
           const {resolved, availableWidgets} = await this.resolveProposal(args)
           return this.editor.features.state.actions.checkAIOperations({
             type: "checkAIOperations",
+            preserveTitle,
             operations: resolved,
             availableWidgets,
             diagnostics: true,
@@ -1044,6 +1047,7 @@ export class HeadlessDocumentSession {
         try {
           const check = this.editor.features.state.actions.checkAIOperations({
             type: "checkAIOperations",
+            preserveTitle,
             operations: resolved,
             availableWidgets,
             diagnostics: name === "queue_document_change",
@@ -1060,6 +1064,7 @@ export class HeadlessDocumentSession {
         try {
           this.editor.features.state.actions.previewAIOperations({
             type: "previewAIOperations",
+            preserveTitle,
             editId,
             summary,
             operations: resolved,

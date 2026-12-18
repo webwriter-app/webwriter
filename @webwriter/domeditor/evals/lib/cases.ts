@@ -6,7 +6,7 @@ import type {AIAttachment} from "../../src/ai-client"
 import {aiStockPrompts} from "../../src/components/ribbon-menu-config"
 
 /** An earlier turn of a conversation: the teacher's message and what they did with the proposal. */
-export type EvalTurn = {request: string, decision?: "accept" | "reject", attachments?: string[]}
+export type EvalTurn = {request: string, decision?: "accept" | "reject", attachments?: string[], expectResponse?: "ask" | "answer" | "reply"}
 
 /** What a request or its whole case can set; a request's own value wins. */
 type Setup = {

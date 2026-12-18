@@ -217,6 +217,10 @@ describe("editor bridge message guards", () => {
       type: aiEditReviewEvent,
       detail: {editId: "edit-1", action: "reject"},
     })).toBe(true)
+    expect(isAIEditReviewMessage({
+      type: aiEditReviewEvent,
+      detail: {editId: "edit-1", action: "revise"},
+    })).toBe(true)
 
     expectAllRejected(isAIEditReviewMessage, [
       null,

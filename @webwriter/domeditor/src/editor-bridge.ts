@@ -276,7 +276,7 @@ export function replayHostPointer(detail: Partial<HostPointerDetail>, doc: Docum
   return !target.dispatchEvent(event)
 }
 
-export type AIEditReviewAction = "accept" | "reject"
+export type AIEditReviewAction = "accept" | "reject" | "revise"
 
 export type AIEditReviewMessage = {
   type: typeof aiEditReviewEvent
@@ -293,7 +293,7 @@ export function isAIEditReviewMessage(value: unknown): value is AIEditReviewMess
     && !!message.detail
     && typeof message.detail === "object"
     && typeof message.detail.editId === "string"
-    && (message.detail.action === "accept" || message.detail.action === "reject")
+    && (message.detail.action === "accept" || message.detail.action === "reject" || message.detail.action === "revise")
 }
 
 export type WidgetReference = {

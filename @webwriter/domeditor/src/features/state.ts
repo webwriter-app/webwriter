@@ -8,7 +8,7 @@ import {stripActiveContent} from "../active-content"
 import {isMarkElement} from "../marks"
 import {captureRangeIdentity, cloneRangeContents, cloneWithoutEditorMarkers, removeEditorMarker, uiMotionDisabled, atomicEditingContainer, cloneInert, getInertDocument, nodeAtPath} from "../utility"
 import {aiPage, validateAIChangeOperations, type AIAttachmentFile, type AIReadDocumentOptions, type AIInspectOptions, type AIChangeOperation, type AIInsertPosition} from "../ai-tools"
-import {AIValidationDraft, AIValidationError, aiValidationDiagnostic, parseAIFragment} from "../ai-document-validation"
+import {AIValidationDraft, AIValidationError, aiValidationDiagnostic, parseAIFragment, protectedTitleError} from "../ai-document-validation"
 import {attachmentDownloadBlob} from "../links"
 import {htmlElementCapabilities} from "../html-element-capabilities"
 import {elementStyleCategories} from "../element-styles"
@@ -413,7 +413,7 @@ export class StateFeature extends EditorFeature {
     return freeLayoutProblem(fragment, mode, parent, item => replaced.some(old => old.isEqualNode(item)), directSurface)
   }
 
-  private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[], checking = false, attachmentFiles: AIAttachmentFile[] = []) {
+  private prepareAIOperations(operations: AIChangeOperation[], availableWidgets: string[], checking = false, attachmentFiles: AIAttachmentFile[] = [], preserveTitle = false) {
     validateAIChangeOperations(operations)
     if(JSON.stringify(operations).length > maximumAIHTMLLength) throw new RangeError("The proposed operation batch is too large")
     if(!Array.isArray(availableWidgets) || availableWidgets.some(tag => typeof tag !== "string")) throw new TypeError("Invalid widget capabilities")
@@ -502,6 +502,7 @@ export class StateFeature extends EditorFeature {
         if(this.resolveAITarget(operation.target, true, true) !== document.body) throw new Error("set_document_title needs a current BODY target from a document or head read")
         const head = this.editor.features.head
         if(this.aiTargets.get(operation.target)?.title !== head.title) throw new Error("The document title changed; read the current document again")
+        if(preserveTitle && operation.text.trim() !== head.title) throw protectedTitleError(draft.index, "title")
         return () => head.writeTitle(operation.text.trim())
       }
       const target = resolve(operation.target, operation.type === "insert_html" ? operation.position === "append" || operation.position === "prepend" ? operation.position : undefined : undefined,
@@ -558,7 +559,8 @@ export class StateFeature extends EditorFeature {
         for(const {name, value, priority} of entries) if(value !== null) probe.style.setProperty(name, value, priority)
         fragment.append(probe)
         if(stripActiveContent(fragment)) throw new Error("Unsupported active CSS in proposal")
-        if(target !== document.body && (documentLayoutMode() === "slides" || documentLayoutMode() === "canvas")) {
+        if(target !== document.body && (preserveTitle && target.closest("h1")
+          || documentLayoutMode() === "slides" || documentLayoutMode() === "canvas")) {
           draft.edit([target.parentElement!], () => {
             const copy = draft.copy(target) as HTMLElement
             for(const {name, value, priority} of entries) {
@@ -688,7 +690,7 @@ export class StateFeature extends EditorFeature {
         throw new AIValidationError(aiValidationDiagnostic(error, index, node instanceof Element ? node.localName : null))
       }
     })
-    const validate = draft.run(availableWidgets)
+    const validate = draft.run(availableWidgets, preserveTitle)
     return () => {
       prepared.forEach(apply => apply())
       validate?.()
@@ -989,7 +991,7 @@ export class StateFeature extends EditorFeature {
     copy.append(label, description)
     const actions = document.createElement("div")
     actions.className = "◆ai-review-actions"
-    for(const [action, text] of [["reject", "Reject"], ["accept", "Accept"]] as const) {
+    for(const [action, text] of [["reject", "Reject"], ["revise", "Revise"], ["accept", "Accept"]] as const) {
       const button = document.createElement("button")
       button.type = "button"
       button.dataset.action = action
@@ -1085,11 +1087,11 @@ export class StateFeature extends EditorFeature {
     return {status: "located"}
   }
   actions = {
-    previewAIOperations: ({editId, summary, operations, availableWidgets = [], rejectGenericSections = false, attachmentFiles, diagnostics}: {
-      type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[], rejectGenericSections?: boolean, attachmentFiles?: AIAttachmentFile[], diagnostics?: boolean
+    previewAIOperations: ({editId, summary, operations, availableWidgets = [], rejectGenericSections = false, attachmentFiles, diagnostics, preserveTitle}: {
+      type: "previewAIOperations", editId: string, summary: string, operations: AIChangeOperation[], availableWidgets?: string[], rejectGenericSections?: boolean, attachmentFiles?: AIAttachmentFile[], diagnostics?: boolean, preserveTitle?: boolean
     }) => {
       let apply
-      try { apply = this.prepareAIOperations(operations, availableWidgets, rejectGenericSections, attachmentFiles) }
+      try { apply = this.prepareAIOperations(operations, availableWidgets, rejectGenericSections, attachmentFiles, preserveTitle) }
       catch(error) {
         if(diagnostics) return {status: "invalid", diagnostics: [aiValidationDiagnostic(error)]}
         throw error
@@ -1097,8 +1099,10 @@ export class StateFeature extends EditorFeature {
       return this.previewAIChange(editId, summary, apply)
     },
     /** Validates operations as a preview would, without applying them, and reports what they change besides adding content. */
-    checkAIOperations: ({operations, availableWidgets = [], selectionIds = [], attachmentFiles, diagnostics}: {type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[], attachmentFiles?: AIAttachmentFile[], diagnostics?: boolean}) => {
-      try { this.prepareAIOperations(operations, availableWidgets, true, attachmentFiles) }
+    checkAIOperations: ({operations, availableWidgets = [], selectionIds = [], attachmentFiles, diagnostics, preserveTitle}: {
+      type: "checkAIOperations", operations: AIChangeOperation[], availableWidgets?: string[], selectionIds?: string[], attachmentFiles?: AIAttachmentFile[], diagnostics?: boolean, preserveTitle?: boolean
+    }) => {
+      try { this.prepareAIOperations(operations, availableWidgets, true, attachmentFiles, preserveTitle) }
       catch(error) {
         if(diagnostics) return {status: "invalid", findings: [], diagnostics: [aiValidationDiagnostic(error)]}
         throw error

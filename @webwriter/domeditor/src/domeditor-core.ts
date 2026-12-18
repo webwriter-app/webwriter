@@ -141,6 +141,7 @@ const appendixStylesheet = createStylesheet(`
   .◆ai-review-toolbar {
     box-sizing: border-box;
     display: flex;
+    flex-wrap: wrap;
     position: fixed;
     z-index: 2147483647;
     pointer-events: auto;
@@ -163,6 +164,7 @@ const appendixStylesheet = createStylesheet(`
 
   .◆ai-review-copy {
     display: flex;
+    flex: 1 1 12rem;
     flex-direction: column;
     min-width: 0;
   }
@@ -177,7 +179,9 @@ const appendixStylesheet = createStylesheet(`
 
   .◆ai-review-actions {
     display: flex;
-    flex: 0 0 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-inline-start: auto;
     gap: 0.5rem;
   }
 

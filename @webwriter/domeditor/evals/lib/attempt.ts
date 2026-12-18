@@ -2,7 +2,7 @@
 // handler, with an in-process editor core on the test document instead of the editor frame.
 import {DOMEditor} from "../../src/domeditor"
 import {DomEditor} from "../../src/components/dom-editor"
-import {completeAIConversation, prepareAIConversation, requestsReadOnlyAI, runAIEditTurn, type AIAttachment, type AICompletionOptions, type AIConversationMessage, type AIDocumentToolCall, type AIPlanStepState} from "../../src/ai-client"
+import {aiReplyHistory, completeAIConversation, runAITurn, type AIAttachment, type AICompletionOptions, type AIConversationMessage, type AIDocumentToolCall, type AIPlanStepState} from "../../src/ai-client"
 import type {AIEffort, AIProviderConfig} from "../../src/ai-provider"
 import {isAIEditTool} from "../../src/ai-tools"
 import {customElementsManifestPath, localizeSnippet, sanitizePackageSnippet, type PackageMember, type WebWriterPackage} from "../../src/packages"
@@ -22,16 +22,18 @@ export type AttemptRecord = {
   outcome: "queued" | "no-change" | "error"
   error?: string
   response?: string
+  responseKind?: "ask" | "answer" | "edit"
+  suggestions?: string[]
   /** The final turn's message; earlier turns with what became of them. */
   requestText: string
-  turns?: {request: string, decision?: string, summary?: string, response?: string, error?: string}[]
+  turns?: {request: string, decision?: string, summary?: string, response?: string, responseKind?: AttemptRecord["responseKind"], suggestions?: string[], error?: string, changed: boolean}[]
   /** The selected text, attachments and start document the turn worked with. */
   selection?: string
   attachments?: {name: string, kind: string, text?: string}[]
   startHtml: string
   /** Proposals of every turn; `turn` counts the earlier turns before it, so the graded turn's have turns.length. */
   proposals: {id: string, turn: number, summary: string, operations: unknown, nextPrompt?: string}[]
-  /** The graded turn's plan as the chat shows it (runAIEditTurn): its todos, the final review last, and notices. */
+  /** The graded turn's plan as the chat shows it: its todos, the final review last, and notices. */
   plan?: {steps: {title: string, state: AIPlanStepState, findings?: string[]}[], notices: string[]}
   /** What read_current_selection last returned to the assistant, to confirm the selection reached it. */
   selectionRead?: {kind?: string, text?: string}
@@ -79,6 +81,7 @@ export type AttemptOptions = {
   catalog?: LoadedPackage[]
   request: string
   turns?: EvalTurn[]
+  autoMode?: boolean
   /** Attachments of the final request and of earlier turns, by file name. */
   attachments?: AIAttachment[]
   turnAttachments?: Map<string, AIAttachment>
@@ -276,25 +279,22 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
       return response
     }
 
-    // One turn as the ribbon runs it (runAIPrompt): the chat so far plus the new message. An editing turn is planned
-    // as todos whose changes the teacher accepts one by one, then checked against the request (runAIEditTurn).
+    // Run the same chat and planning flow as the ribbon, preserving replies and decisions in history.
     const history: AIConversationMessage[] = []
     const turnRecords: NonNullable<AttemptRecord["turns"]> = []
     let plan: AttemptRecord["plan"]
     const runTurn = async (request: string, attachments: AIAttachment[], decision: "accept" | "reject" = "accept") => {
       pending = undefined
       const message: AIConversationMessage = {role: "user", content: request, ...attachments.length ? {attachments} : {}}
-      const readOnly = requestsReadOnlyAI(request)
       const decided: AIDocumentToolCall[] = []
       const steps: NonNullable<AttemptRecord["plan"]>["steps"] = [], notices: string[] = []
       plan = {steps, notices}
       let response: string | undefined, error: string | undefined
+      let responseKind: AttemptRecord["responseKind"], suggestions: string[] | undefined
       try {
         const turnOptions: AICompletionOptions = {provider: options.provider, apiKey: options.apiKey, model: options.model, effort: options.effort,
-          messages: [...history, message], readOnly, toolHandler, fetch: recordingFetch, readPdfText: readPdfTextInNode}
-        turnOptions.context = await prepareAIConversation(turnOptions)
-        if(readOnly) response = await completeAIConversation(turnOptions)
-        else await runAIEditTurn(turnOptions, {
+          messages: [...history, message], autoMode: options.autoMode, toolHandler, fetch: recordingFetch, readPdfText: readPdfTextInNode}
+        const reply = await runAITurn(turnOptions, {
           change: async change => {
             pending = undefined
             await completeAIConversation(change)
@@ -314,23 +314,28 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
           }),
           notice: message => notices.push(message),
         })
+        responseKind = reply?.kind ?? "edit"
+        response = reply?.message
+        suggestions = reply?.suggestions
       }
       catch(caught) { error = caught instanceof Error ? caught.message : String(caught) }
       history.push(message, {role: "assistant", content: decided.length
         ? decided.map(proposal => `Document change ${proposal.id}: ${decision === "accept" ? "accepted" : "rejected"}. ${String(proposal.arguments.summary ?? "")}`).join("\n")
-        : response ?? `The request failed: ${error ?? "no answer"}`})
-      return {proposal: decided.at(-1), proposals: decided, response, error}
+        : response ? aiReplyHistory(response, suggestions) : `The request failed: ${error ?? "no answer"}`})
+      return {proposal: decided.at(-1), response, responseKind, suggestions, error}
     }
     for(const earlier of options.turns ?? []) {
       const files = (earlier.attachments ?? []).map(name => options.turnAttachments?.get(name)).filter((file): file is AIAttachment => Boolean(file))
+      const before = bodyHTML()
       const result = await runTurn(earlier.request, files, earlier.decision)
-      turnRecords.push({request: earlier.request, ...result.proposal ? {decision: earlier.decision ?? "accept", summary: String(result.proposal.arguments.summary ?? "")} : {},
-        ...result.response ? {response: String(clip(result.response, 1000))} : {}, ...result.error ? {error: result.error} : {}})
+      turnRecords.push({request: earlier.request, changed: bodyHTML() !== before, ...result.proposal ? {decision: earlier.decision ?? "accept", summary: String(result.proposal.arguments.summary ?? "")} : {},
+        ...result.response ? {response: String(clip(result.response, 1000))} : {}, ...result.error ? {error: result.error} : {},
+        ...result.responseKind ? {responseKind: result.responseKind} : {}, ...result.suggestions?.length ? {suggestions: result.suggestions} : {}})
       turn++
     }
     const selection = options.selection ? select(options.selection.selector, options.selection.text) : undefined
     const turnStart = bodyHTML()
-    const {proposal, response, error} = await runTurn(options.request, options.attachments ?? [])
+    const {proposal, response, responseKind, suggestions, error} = await runTurn(options.request, options.attachments ?? [])
     const gradedPlan = plan
 
     const html = bodyHTML()
@@ -338,7 +343,11 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
     const checks: CheckIssue[] = []
     // An earlier turn that changed nothing leaves the graded turn a different document than the case meant.
     turnRecords.forEach((record, index) => {
-      if(!record.summary) checks.push({kind: "setup", message: `Earlier turn ${index + 1} queued no change${record.error ? ` (${record.error.slice(0, 120)})` : ""}, so the graded turn started from a different document.`})
+      const expected = options.turns?.[index].expectResponse
+      const replied = record.response && (expected === "reply" ? record.responseKind === "ask" || record.responseKind === "answer" : record.responseKind === expected)
+      if(expected ? !replied : !record.summary) {
+        checks.push({kind: "setup", message: `Earlier turn ${index + 1} did not ${expected ?? "queue a change"}${record.error ? ` (${record.error.slice(0, 120)})` : ""}.`})
+      }
     })
     const checkedPackages = (editor.installedPackages as WebWriterPackage[]).flatMap(pkg => {
       const loaded = byVersion.get(packageVersion(pkg))
@@ -350,6 +359,7 @@ export async function runAttempt(options: AttemptOptions): Promise<AttemptRecord
     return {
       outcome: proposal ? "queued" : error ? "error" : "no-change",
       ...(error ? {error} : {}), ...(response ? {response: String(clip(response, 2000))} : {}),
+      ...responseKind ? {responseKind} : {}, ...suggestions?.length ? {suggestions} : {},
       requestText: options.request, ...turnRecords.length ? {turns: turnRecords} : {}, ...gradedPlan?.steps.length ? {plan: gradedPlan} : {},
       ...selection !== undefined ? {selection, selectionRead} : {},
       ...options.attachments?.length ? {attachments: options.attachments.map(file => ({name: file.name, kind: file.kind, ...file.kind === "text" ? {text: String(clip(file.data, 3000))} : {}}))} : {},

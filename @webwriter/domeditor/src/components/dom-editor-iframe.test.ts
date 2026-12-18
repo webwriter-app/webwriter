@@ -1090,6 +1090,23 @@ describe("DomEditor iframe setup", () => {
     await state.handleAIEditReview("reject", {id: "turn-1/edit-1", name: "queue_document_change", arguments: {}})
     await vi.waitFor(() => expect(state.installedPackages).toEqual([demoPackage]))
 
+    // A replacement proposal must wait for the rejected preview's package reload.
+    await install("retry/install", ["@webwriter/simulation"])
+    await preview("retry/edit")
+    let finishReload!: () => void
+    reload.mockImplementationOnce((async (next: WebWriterPackage[]) => {
+      await new Promise<void>(resolve => { finishReload = resolve })
+      state.installedPackages = next
+    }) as any)
+    const ready = vi.fn()
+    const rejection = state.handleAIEditReview("reject", {id: "retry/edit", name: "queue_document_change", arguments: {}},
+      {revising: true}).then(ready)
+    await vi.waitFor(() => expect(finishReload).toBeTypeOf("function"))
+    expect(ready).not.toHaveBeenCalled()
+    finishReload()
+    await rejection
+    expect(state.installedPackages).toEqual([demoPackage])
+
     // A turn that ends without a proposal also removes what it installed.
     await install("turn-2/call-1", ["@webwriter/simulation"])
     state.handleAITurnEnd()

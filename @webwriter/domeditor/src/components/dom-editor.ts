@@ -4506,6 +4506,7 @@ export class DomEditor extends LitElement {
       try {
         const {resolved, availableWidgets} = await this.resolveAIProposal(call.arguments, options.signal)
         return await this.execute({type: "checkAIOperations", operations: resolved, availableWidgets, diagnostics: true,
+          preserveTitle: call.preserveTitle,
           ...(call.attachmentFiles?.length ? {attachmentFiles: call.attachmentFiles} : {}),
           selectionIds: Array.isArray(call.arguments.selectionIds) ? call.arguments.selectionIds : []}, options).catch(this.withAIWidgetHint)
       }
@@ -4621,7 +4622,9 @@ export class DomEditor extends LitElement {
         const installs = this.aiEditInstalls.get(editId)
         if(installs && !installs.accepted) {
           this.aiEditInstalls.delete(editId)
-          void this.removeAIInstalledPackages(installs.names)
+          const removal = this.removeAIInstalledPackages(installs.names)
+          // A revision reads new targets immediately. Finish any iframe reload before that read.
+          if(options.revising) await removal
         }
       }
     }
@@ -4658,6 +4661,7 @@ export class DomEditor extends LitElement {
       const labels = turnInstalls.map(name => this.installedPackages.find(pkg => pkg.name === name)?.label || name)
       let result: {status?: unknown}
       try { result = await this.execute({type: "previewAIOperations", editId, operations: resolved, availableWidgets, rejectGenericSections: true, diagnostics: true,
+        preserveTitle: call.preserveTitle,
         ...(call.attachmentFiles?.length ? {attachmentFiles: call.attachmentFiles} : {}),
         summary: labels.length ? `${summary} Installs widget package${labels.length === 1 ? "" : "s"}: ${labels.join(", ")}.` : summary}).catch(this.withAIWidgetHint) as {status?: unknown} }
       catch(error) {

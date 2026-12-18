@@ -1,9 +1,10 @@
 import {defaultTreeAdapter, parseFragment, type html, type DefaultTreeAdapterTypes} from "parse5"
 import {AIOperationInputError} from "./ai-tools"
 import type {Schema} from "./schema"
-import {cloneWithoutEditorMarkers, createInertScript, getInertDocument, isContentfulWidget} from "./utility"
+import {cloneWithoutEditorMarkers, createInertScript, getInertDocument, isAtomicEditingElement, isContentfulWidget} from "./utility"
 import {layoutContainerOf, layoutPrimitive, documentLayoutMode} from "./document-layout"
 import {freeLayoutProblem} from "./ai-authoring"
+import {ambiguousGapChoices} from "./ai-assessment-checks"
 import type {ValidateDOMPreview} from "./domdoc"
 
 /** The index refers to the submitted array, including when a later operation
@@ -14,6 +15,12 @@ export type AIValidationDiagnostic = {
 
 export class AIValidationError extends Error {
   constructor(readonly diagnostic: AIValidationDiagnostic) { super(diagnostic.message) }
+}
+
+export function protectedTitleError(operationIndex: number | null, element: "h1" | "title") {
+  const suggestion = "Leave the existing title and its markup intact. Insert the new content after the heading or edit only the requested body content."
+  return new AIValidationError({code: "protected_title", operationIndex, element,
+    message: `The author asked to keep the title unchanged. ${suggestion}`, suggestion})
 }
 
 export function aiValidationDiagnostic(error: unknown, operationIndex: number | null = null, element: string | null = null): AIValidationDiagnostic {
@@ -105,6 +112,7 @@ export class AIValidationDraft {
   readonly kept = new WeakSet<Element>()
   private readonly originals = new Map<Element, Element>()
   private readonly copies = new Map<Node, Node>()
+  private readonly assessments = new Map<Element, number>()
   private readonly bookmarks: (() => void)[] = []
   private readonly edits: {scopes: Element[], apply: () => void, index: number}[] = []
   index = 0
@@ -130,6 +138,14 @@ export class AIValidationDraft {
 
   inserted(fragment: DocumentFragment, preserved: WeakSet<Element>) {
     const copy = this.document.importNode(fragment, true)
+    const assessments = copy.querySelectorAll("webwriter-gap")
+    fragment.querySelectorAll("webwriter-gap").forEach((task, position) => {
+      // Check new tasks even inside a widget whose light DOM is opaque to the editor.
+      for(let element: Element | null = task; element; element = element.parentElement) {
+        if(preserved.has(element)) return
+      }
+      this.assessments.set(assessments[position], this.index)
+    })
     const walk = (before: Element, after: Element) => {
       this.originals.set(after, before)
       if(preserved.has(before)) { this.kept.add(after); return }
@@ -168,9 +184,56 @@ export class AIValidationDraft {
     })
   }
 
-  run(availableWidgets: readonly string[] = []): ValidateDOMPreview | undefined {
+  private validateAssessments() {
+    for(const [element, index] of this.changed) {
+      const task = element.closest("webwriter-gap")
+      if(task && index > (this.assessments.get(task) ?? -1)) this.assessments.set(task, index)
+    }
+    for(const [task, index] of this.assessments) {
+      if(!this.document.body.contains(task)) continue
+      const original = this.originals.get(task)
+      const existing = original && document.body.contains(original) ? ambiguousGapChoices(original) : []
+      const problems = ambiguousGapChoices(task).filter(problem => !existing.includes(problem))
+      if(problems.length) {
+        const suggestion = "Specify the required unit or convention in learner-visible wording, or replace the other valid choices with units that do not fit."
+        throw new AIValidationError({code: "ambiguous_gap_choices", operationIndex: index, element: task.localName,
+          message: `${problems.join(" ")} ${suggestion}`, suggestion})
+      }
+    }
+  }
+
+  /** A recreated heading must keep its authored markup. An existing duplicate
+   * or a heading inside an opaque widget cannot substitute for the title. */
+  private captureTitle() {
+    const headings = new Set<Element>(document.body.querySelectorAll("h1"))
+    const eligible = (node: Element) => {
+      if(node.closest("[hidden], dialog")) return false
+      for(let parent: Node | null = node.parentNode; parent && parent !== node.ownerDocument.body; parent = parent.parentNode) {
+        if(isAtomicEditingElement(parent, this.schema)) return false
+      }
+      return true
+    }
+    const heading = [...headings].find(eligible)
+    if(!heading) return
+    const authored = (node: Element) => cloneWithoutEditorMarkers(node, true, {inert: true})
+    const snapshot = authored(heading)
+    const matches = (node: Element) => eligible(node) && snapshot.isEqualNode(authored(node))
+    const intact = (body: HTMLElement, original: Element) => {
+      if(body.contains(original)) return matches(original)
+      return Array.from(body.querySelectorAll("h1")).some(node =>
+        !headings.has(this.originals.get(node) ?? node) && matches(node))
+    }
+    return {heading, intact}
+  }
+
+  run(availableWidgets: readonly string[] = [], preserveTitle = false): ValidateDOMPreview | undefined {
     if(!this.edits.length) return
-    const roots = new Set(this.edits.flatMap(edit => edit.scopes))
+    const checkAssessments = availableWidgets.includes("webwriter-gap")
+    // Keep an edited gap's prompt, hint and other choices in the same draft.
+    const roots = new Set(this.edits.flatMap(edit => checkAssessments
+      ? edit.scopes.map(scope => scope.closest("webwriter-gap") ?? scope) : edit.scopes))
+    const title = preserveTitle && this.captureTitle()
+    if(title) roots.add(title.heading)
     const shell = (source: Element): Element => {
       const known = this.copies.get(source)
       if(known) return known as Element
@@ -194,11 +257,15 @@ export class AIValidationDraft {
       pair(root, copy)
     }
     for(const capture of this.bookmarks) capture()
+    const heading = title && this.copy(title.heading)
+    let titleChange: number | null = null
     for(const edit of this.edits) {
       this.index = edit.index
       try { edit.apply() }
       catch(error) { throw new AIValidationError(aiValidationDiagnostic(error, edit.index)) }
+      if(title && heading) titleChange = title.intact(this.document.body, heading) ? null : titleChange ?? edit.index
     }
+    if(titleChange !== null) throw protectedTitleError(titleChange, "h1")
     const hosts = new Set(availableWidgets)
     for(const copy of this.originals.keys()) {
       if(this.kept.has(copy) && copy.namespaceURI === "http://www.w3.org/1999/xhtml" && copy.localName.includes("-")) hosts.add(copy.localName)
@@ -221,6 +288,7 @@ export class AIValidationDraft {
       }
     }
     validateAIContent(schema, this.changed, this.kept, this.document.body, legacy)
+    if(checkAssessments) this.validateAssessments()
     const changed: AIChangedContent = new Map()
     const kept = new WeakSet<Element>()
     for(const [copy, live] of this.originals) {
@@ -244,6 +312,7 @@ export class AIValidationDraft {
         }
       }
       if(documentLayoutMode(document.body) !== layout) throw new Error("The document layout changed during review. Read the document and check the change again.")
+      if(title && !title.intact(document.body, title.heading)) throw protectedTitleError(null, "h1")
       validateAIContent(schema, changed, kept, document.body, liveLegacy)
     }
   }

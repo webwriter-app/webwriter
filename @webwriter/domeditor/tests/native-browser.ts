@@ -1688,13 +1688,15 @@ await check("AI messages use normal padding without template whitespace", async 
     assert(composer.scrollTop > 0 && composer.selectionEnd === composer.value.length, "the long prompt did not scroll to its last line")
     assert(inputBox.bottom <= toolbarBox.top + 0.5 && sendBox.top >= inputBox.bottom - 0.5,
       "AI composer controls overlap the textarea scrollport")
-    const host = ribbon as unknown as {handleAIDocumentTool: (call: unknown, chatId: string) => Promise<unknown>}
+    const host = ribbon as unknown as {handleAIDocumentTool: (call: unknown, chatId: string, signal?: AbortSignal,
+      progress?: (message: string) => void, decision?: (choice: unknown) => void) => Promise<unknown>}
     let finishPreview!: (result: {status: string}) => void
     ribbon.aiEditReviewHandler = async action => action === "preview"
       ? new Promise(resolve => {finishPreview = resolve})
       : {status: action === "accept" ? "applied" : action === "undo" ? "undone" : action === "redo" ? "redone" : "rejected"}
     const call = {id: "test-edit", name: "replace_current_document", arguments: {summary: "Add a heading", html: "<h1>Heading</h1>"}}
-    const queued = host.handleAIDocumentTool(call, "chat-1")
+    let decided = false
+    const queued = host.handleAIDocumentTool(call, "chat-1", undefined, undefined, () => { decided = true })
     await ribbon.updateComplete
     const editMessage = ribbon.aiToolboxTarget!.querySelector<HTMLElement>('[data-edit-phase="queued"]')!
     assert(editMessage && editMessage.textContent!.includes("Queued:"), "queued message is missing")
@@ -1718,7 +1720,26 @@ await check("AI messages use normal padding without template whitespace", async 
           "AI action button stretches outside the change card")
       }
     }
-    checkActions(["Accept", "Go to", "Reject"])
+    checkActions(["Accept", "Revise", "Go to", "Reject"])
+    const reviewButtons = Array.from(ribbon.aiToolboxTarget!.querySelectorAll<HTMLButtonElement>(".ai-toolbox-review button"),
+      button => button.getBoundingClientRect())
+    assert(reviewButtons[0].top === reviewButtons[1].top && reviewButtons[2].top === reviewButtons[3].top,
+      "the sidebar strands a review action on a separate line")
+    ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('.ai-toolbox-review [data-kind="revise"]')!.click()
+    await ribbon.updateComplete
+    await layoutFrame()
+    const feedback = ribbon.aiToolboxTarget!.querySelector<HTMLTextAreaElement>(".ai-feedback-input")!
+    const sendFeedback = ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('[data-kind="send"]')!
+    assert(feedback.matches(":focus") && sendFeedback.disabled, "empty revision is not focused or can be submitted")
+    assert(feedback.getBoundingClientRect().bottom <= sendFeedback.getBoundingClientRect().top + 0.5,
+      "revision buttons overlap the comment field")
+    assert(sendFeedback.getBoundingClientRect().right <= ribbon.aiToolboxTarget!.getBoundingClientRect().right + 0.5,
+      "revision buttons overflow the sidebar")
+    ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('[data-kind="cancel"]')!.click()
+    await ribbon.updateComplete
+    await layoutFrame()
+    assert(!decided && ribbon.aiToolboxTarget!.querySelector('[data-kind="revise"]')?.matches(":focus"),
+      "cancelling the comment dismissed the preview or lost keyboard focus")
     ribbon.aiToolboxTarget!.querySelector<HTMLButtonElement>('.ai-toolbox-review [data-kind="approve"]')!.click()
     await layoutFrame()
     await ribbon.updateComplete

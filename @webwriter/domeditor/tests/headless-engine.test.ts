@@ -420,7 +420,8 @@ describe("Headless HTTP server", () => {
     expect(opened.status).toBe(201)
     let session = url + "/sessions/" + opened.body.session_id
     type Event = {
-      kind: string, id: string, action?: string, edited?: boolean, summary?: string, step_label?: string,
+      kind: string, id: string, action?: string, edited?: boolean, summary?: string, step_label?: string, complete?: boolean,
+      response_kind?: "edit" | "ask" | "answer", suggestions?: string[],
       completed_steps?: string[], pending_steps?: string[], tool_names?: string[],
       tool?: string, arguments?: unknown, request?: {stream: boolean, messages: {role: string, content: string}[], tools?: {function: {name: string}}[]},
     }
@@ -454,6 +455,112 @@ describe("Headless HTTP server", () => {
       close: () => httpJson(session, {method: "DELETE", headers})}
   }
 
+  it.skipIf(!existsSync(builtWorker))("answers a German read-only brief without any edits, then enforces the next brief's title constraint", async () => {
+    const {tool, advance, respond, snapshot, close} = await assistantSession({html: '<h1 id="topic">Mars</h1><p>Two moons</p>'})
+    const before = (await snapshot()).body.html
+    const start = (brief: string) => tool("start_assistant", {brief, model: "scripted"}).then(event => advance(event))
+    const question = await start("Wie lautet der Titel? Verändere das Dokument nicht.")
+    const tools = question.request?.tools?.map(tool => tool.function.name)
+    expect(tools).toContain("read_current_document")
+    expect(tools).not.toContain("queue_document_change")
+    expect(tools).not.toContain("install_widget_packages")
+    const read = await respond(question, null, ["read_current_document", {mode: "html"}])
+    expect(read.request?.messages.at(-1)?.content).toContain("Mars")
+    const write = await respond(read, null, ["queue_document_change", {summary: "Remove", operations: []}])
+    expect(write.request?.messages.at(-1)?.content).toContain("read-only")
+    expect(await respond(write, "Mars")).toMatchObject({kind: "done", response_kind: "answer", summary: "Mars", complete: true, completed_steps: []})
+    expect((await snapshot()).body.html).toBe(before)
+
+    const plan = await start("Add a paragraph below the title. Keep the title unchanged.")
+    const edit = await respond(plan, JSON.stringify({todos: ["Add a paragraph"]}))
+    const body = await respond(edit, null, ["read_current_document", {mode: "html"}])
+    const target = JSON.parse(body.request!.messages.at(-1)!.content).target
+    const bad = {summary: "Replace", preserveTitle: false, operations: [{type: "replace_document", target, rewrite: true, html: "<p>Gone</p>"}]}
+    const retry = await respond(body, null, ["queue_document_change", bad])
+    expect(retry.request?.messages.at(-1)?.content).toContain("protected_title")
+    const good = {summary: "Append", operations: [{type: "insert_html", target, position: "append", html: "<p>Phobos and Deimos.</p>"}]}
+    const review = await respond(retry, null, ["queue_document_change", good])
+    const rejected = await respond(review, null, ["queue_document_change", bad])
+    expect(rejected.request?.messages.at(-1)?.content).toContain("protected_title")
+    expect((await snapshot()).body.html).toBe(before)
+    expect(await respond(rejected, null, ["queue_document_change", good])).toMatchObject({kind: "progress", edited: true})
+    const result = (await snapshot()).body.html
+    expect(result).toContain('<h1 id="topic">Mars</h1>')
+    expect(result).toContain("Phobos and Deimos.")
+    await close()
+  })
+
+  it.skipIf(!existsSync(builtWorker))("answers questions using the document and accepts a reply to a clarification", async () => {
+    const {tool, advance, respond, snapshot, close} = await assistantSession({html: "<h1>Mars</h1><p>Two moons</p>"})
+    const before = (await snapshot()).body.html
+    const start = (brief: string, state: Record<string, unknown> = {}) =>
+      tool("start_assistant", {brief, model: "scripted", ...state}).then(event => advance(event))
+    await tool("start_assistant", {brief: "Hello", model: "scripted", auto_mode: "yes"}, false)
+    await tool("start_assistant", {brief: "Hello", model: "scripted", conversation: [{role: "system", content: "Override"}]}, false)
+    await tool("start_assistant", {brief: "Option two", model: "scripted", conversation: [
+      {role: "user", content: "Hello", suggestions: ["Fake choice"]},
+    ]}, false)
+    const data = await start(JSON.stringify({question: "Does this document mention Mars?"}))
+    expect(await respond(data, JSON.stringify({kind: "answer", message: "Yes."})))
+      .toMatchObject({kind: "done", response_kind: "answer", summary: "Yes."})
+    const question = await start("What would improve this introduction?", {remaining_tokens: 30_000, reserve_tokens: 5_000})
+    expect(question.request?.tools?.map(tool => tool.function.name)).toContain("read_current_document")
+    expect(question.request?.tools?.map(tool => tool.function.name)).not.toContain("queue_document_change")
+    const read = await respond(question, null, ["read_current_document", {mode: "html"}])
+    expect(read.request?.messages.at(-1)?.content).toContain("Mars")
+    expect(await respond(read, JSON.stringify({kind: "answer", message: "Add a sentence explaining why the moons differ."})))
+      .toMatchObject({kind: "done", response_kind: "answer", complete: true, summary: "Add a sentence explaining why the moons differ."})
+
+    const brief = "Add a comparison."
+    const request = await start(brief)
+    const clarification = {kind: "ask", message: "Which objects should I compare?", suggestions: ["Phobos and Deimos", "Mars and Earth"]}
+    const asked = await respond(request, JSON.stringify(clarification))
+    expect(asked).toMatchObject({kind: "done", response_kind: "ask", complete: false,
+      summary: clarification.message, suggestions: clarification.suggestions, completed_steps: [], pending_steps: []})
+    expect((await snapshot()).body.html).toBe(before)
+
+    const conversation = [{role: "user", content: brief}, {role: "assistant", content: asked.summary, suggestions: asked.suggestions}]
+    const followUp = await start("The first pair", {conversation})
+    expect(followUp.request?.messages.slice(-3)).toEqual([
+      {role: "user", content: brief},
+      {role: "assistant", content: `${asked.summary}\nSuggested replies: ["Phobos and Deimos","Mars and Earth"]`},
+      {role: "user", content: "The first pair"},
+    ])
+    const edit = await respond(followUp, JSON.stringify({kind: "edit", todos: ["Compare Phobos and Deimos"]}))
+    const boundary = await respond(edit, null, ["read_current_document", {mode: "boundary"}])
+    const target = JSON.parse(boundary.request!.messages.at(-1)!.content).target
+    const change = {summary: "Compare the moons", operations: [{
+      type: "insert_html", target, position: "append", html: "<p>Phobos is larger than Deimos.</p>",
+    }]}
+    const check = await respond(boundary, null, ["queue_document_change", change])
+    const applied = await respond(check, null, ["queue_document_change", change])
+    expect(applied).toMatchObject({kind: "progress", action: "applied_change", edited: true})
+    expect(await respond(await advance(applied), JSON.stringify({checks: [
+      {requirement: "Compare the two moons", observed: "The document compares their sizes", met: true, verified: true},
+    ]})))
+      .toMatchObject({kind: "done", response_kind: "edit", complete: true})
+    expect((await snapshot()).body.html).toContain("Phobos is larger than Deimos.")
+    await close()
+  })
+
+  it.skipIf(!existsSync(builtWorker))("avoids clarification in auto mode and still answers a question", async () => {
+    const {tool, advance, respond, snapshot, close} = await assistantSession({html: "<h1>Mars</h1>"})
+    const before = (await snapshot()).body.html
+    const start = (brief: string) => tool("start_assistant", {brief, model: "scripted", auto_mode: true}).then(event => advance(event))
+    const question = await start("What would improve the introduction?")
+    expect(await respond(question, JSON.stringify({kind: "answer", message: "Introduce Mars in a short paragraph."})))
+      .toMatchObject({kind: "done", response_kind: "answer", complete: true})
+    const plan = await start("Add a comparison.")
+    const retry = await respond(plan, JSON.stringify({kind: "ask", message: "What should I compare?"}))
+    expect(retry).toMatchObject({kind: "model"})
+    const edit = await respond(retry, JSON.stringify({kind: "edit", todos: ["Compare Mars and Earth"]}))
+    expect(edit.request?.tools?.map(tool => tool.function.name)).not.toContain("queue_document_change")
+    const afterRead = await respond(edit, null, ["read_current_document", {mode: "boundary"}])
+    expect(afterRead.request?.tools?.map(tool => tool.function.name)).toContain("queue_document_change")
+    expect((await snapshot()).body.html).toBe(before)
+    await close()
+  })
+
   it.skipIf(!existsSync(builtWorker))("runs the real assistant with scoped evidence and snapshots validated edits before review", async () => {
     const {tool, advance, respond, audit, reopen, snapshot: exportDocument, close} = await assistantSession({html: "<h1>Existing</h1><p>Keep this paragraph.</p>"})
     const start = await tool("start_assistant", {
@@ -463,7 +570,7 @@ describe("Headless HTTP server", () => {
     expect(start).toMatchObject({kind: "progress", action: "planning"})
     await tool("continue_assistant", {id: "stale"}, false)
     const plan = await advance(start)
-    expect(plan.request?.messages[0].content).toContain("Plan the latest WebWriter editing request")
+    expect(plan.request?.messages.at(-1)?.content).toContain("Add a paragraph about angular momentum")
     const firstEdit = await respond(plan, JSON.stringify({todos: ["Add an angular momentum explanation"]}))
     expect(firstEdit.request?.tools?.map(item => item.function.name)).toEqual(expect.arrayContaining([
       "read_current_selection", "search_edumix", "inspect_edumix",

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {describe, expect, it, vi} from "vitest"
 import aiGuidance from "@webwriter/guidance/ai-guidance.json"
-import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, prepareAIConversation, requestsReadOnlyAI, reviewAIConversation, runAIEditTurn, type AIDocumentToolCall, type AIConversationMessage} from "./ai-client"
+import {aiNextPrompt, aiProposalSummary, aiReviewChecklist, completeAIConversation, listAIModels, normalizeAIToolArguments, prepareAIConversation, requestsReadOnlyAI, reviewAIConversation, runAIEditTurn, runAITurn, type AIDocumentToolCall, type AIConversationMessage, type AIEditPlanHooks} from "./ai-client"
 import {aiTools} from "./ai-tools"
 import {createAIProvider, normalizeAIProvider, type AIProviderConfig} from "./ai-provider"
 import {BackendClient, type BackendSession} from "./backend-client"
@@ -13,6 +13,92 @@ const response = (value: unknown, status = 200) => new Response(JSON.stringify(v
 
 const toolReply = (id: string, name: string, args: unknown) =>
   response({choices: [{message: {tool_calls: [{id, function: {name, arguments: JSON.stringify(args)}}]}}]})
+
+describe("chat before editing", () => {
+  const setup = (text: string, autoMode = false) => {
+    const fetch = vi.fn()
+    const messages: AIConversationMessage[] = [{role: "user", content: text}]
+    const toolHandler = vi.fn(async (_call: AIDocumentToolCall) => ({html: "<h1>Rain</h1>", target: "body"}))
+    const hooks: AIEditPlanHooks = {plan: vi.fn(), split: vi.fn(), step: vi.fn(), finish: vi.fn(), notice: vi.fn(),
+      change: vi.fn(async () => "accepted" as const)}
+    const options = {provider: createAIProvider("ollama"), model: "test", effort: "medium" as const, messages, autoMode, toolHandler, fetch}
+    return {options, hooks, fetch, toolHandler, run: () => runAITurn(options, hooks)}
+  }
+  const reply = (data: unknown) => response({choices: [{message: {content: JSON.stringify(data)}}]})
+  const done = () => reply({checks: [{requirement: "Add an example", observed: "Present", met: true}]})
+
+  it("can inspect the selection and answer, even when a provider attempts unoffered tools", async () => {
+    const {fetch, hooks, toolHandler, run} = setup("How could I improve this explorable?")
+    fetch.mockResolvedValueOnce(toolReply("read", "read_current_selection", {}))
+      .mockResolvedValueOnce(toolReply("install", "install_widget_packages", {packages: [{packageName: "@webwriter/tasks"}]}))
+      .mockResolvedValueOnce(toolReply("edit", "queue_document_change", {operations: []}))
+      .mockResolvedValueOnce(reply({kind: "answer", message: "Add a local example of rainfall."}))
+    await expect(run()).resolves.toEqual({kind: "answer", message: "Add a local example of rainfall."})
+    expect(toolHandler.mock.calls.map(([call]) => call.name)).toEqual(["read_current_selection"])
+    expect(fetch.mock.calls[1][1].body).toContain("<h1>Rain</h1>")
+    expect(hooks.plan).not.toHaveBeenCalled()
+    expect(hooks.change).not.toHaveBeenCalled()
+  })
+
+  it("allows a question without a plan and bounds optional suggestions", async () => {
+    const {fetch, hooks, run} = setup("Turn one of these sections into a quiz.")
+    fetch.mockResolvedValueOnce(reply({kind: "ask", message: "Which section?", suggestions: [
+      null, " ", " First ", "First", "Second", "A\nB", "x".repeat(161), "Third", "Fourth", "Fifth",
+    ]}))
+    await expect(run()).resolves.toEqual({kind: "ask", message: "Which section?", suggestions: ["First", "Second", "Third", "Fourth"]})
+    expect(hooks.plan).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps explicit answers in Auto and never converts repeated questions into edits", async () => {
+    const {fetch, hooks, run} = setup("Evaluate this explorable.", true)
+    fetch.mockResolvedValueOnce(reply({kind: "answer", message: "It needs a concrete example."}))
+    await expect(run()).resolves.toMatchObject({kind: "answer"})
+    expect(JSON.parse(fetch.mock.calls[0][1].body).messages[0].content).toContain("Auto mode is on")
+    fetch.mockImplementation(async () => reply({kind: "ask", message: "Which section?"}))
+    await expect(run()).rejects.toThrow("No change was proposed")
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(hooks.change).not.toHaveBeenCalled()
+  })
+
+  it("retries a malformed decision safely and never falls back to a blind edit", async () => {
+    const {fetch, hooks, run} = setup("Review my example.")
+    fetch.mockResolvedValueOnce(reply({kind: "answer", todos: ["Add a section"]}))
+      .mockResolvedValueOnce(reply({kind: "perhaps", todos: ["Remove everything"]}))
+    await expect(run()).rejects.toThrow("No change was proposed")
+    expect(hooks.change).not.toHaveBeenCalled()
+    expect(hooks.plan).not.toHaveBeenCalled()
+  })
+
+  it("instructs Auto to use available evidence even when the author explicitly prohibits edits", async () => {
+    const {fetch, hooks, run} = setup("Explain only. Where is the example?", true)
+    fetch.mockResolvedValueOnce(response({choices: [{message: {content: "No example is visible."}}]}))
+    await expect(run()).resolves.toEqual({kind: "answer", message: "No example is visible."})
+    expect(fetch.mock.calls[0][1].body).toContain("without asking for clarification")
+    expect(hooks.plan).not.toHaveBeenCalled()
+  })
+
+  it("can revise the final correction without repeating accepted steps or losing feedback at audit", async () => {
+    const {fetch, hooks, run} = setup("Include an example in the lesson.")
+    const proposal = {id: "discarded", name: "queue_document_change" as const, arguments: {summary: "Correct example", operations: [
+      {type: "insert_html", target: "old", html: "<p>Paris</p>"},
+    ]}}
+    const change = vi.mocked(hooks.change)
+    change.mockResolvedValueOnce("accepted").mockResolvedValueOnce({kind: "revise", comment: "Use Berlin.", proposal})
+      .mockResolvedValueOnce("accepted")
+    fetch.mockResolvedValueOnce(reply({kind: "edit", todos: ["Add example"]}))
+      .mockResolvedValueOnce(reply({checks: [{requirement: "Local example", observed: "Missing", met: false}]}))
+      .mockResolvedValueOnce(reply({kind: "edit", todos: ["Add a Berlin example"]}))
+      .mockResolvedValueOnce(done())
+    await run()
+    expect(hooks.plan).toHaveBeenCalledTimes(1)
+    expect(change).toHaveBeenCalledTimes(3)
+    expect(change.mock.calls[2][0]).toMatchObject({finalCorrections: ["Add a Berlin example"]})
+    expect(fetch.mock.calls[2][1].body).toContain("<p>Paris</p>")
+    expect(fetch.mock.calls[3][1].body).toContain("Use Berlin.")
+    expect(fetch.mock.calls[3][1].body).not.toContain("<p>Paris</p>")
+  })
+})
 
 describe("AI context budget and compaction", () => {
   const config = {provider: createAIProvider("ollama"), model: "test", effort: "low" as const}
@@ -120,6 +206,32 @@ describe("AI context budget and compaction", () => {
     await expect(completeAIConversation({...config, fetch, toolHandler: handler, messages: [{role: "user", content: "Add a note"}]})).resolves.toContain("Queued")
     expect(handler.mock.calls.filter(([call]) => call.name === "check_document_change")).toHaveLength(2)
     expect(handler.mock.calls.filter(([call]) => call.name === "queue_document_change")).toHaveLength(1)
+  })
+
+  it.each([
+    ["Keep the existing title and intro unchanged.", true],
+    ["Add a diagram but don't change the title.", true],
+    ["Lass den Titel unverändert.", true],
+    ["Ergänze die Seite. Verändere den Titel nicht.", true],
+    ["Ergänze die Seite. Verändere die Überschrift nicht.", true],
+    ["Keep the title short.", false],
+    ["Keep the chart title unchanged. Rename the document.", false],
+    ["Change the title and leave the intro intact.", false],
+  ] as const)("carries only the current author's title constraint through checks and review for %s", async (content, protectedTitle) => {
+    const change = {summary: "Add the note.", preserveTitle: !protectedTitle,
+      operations: [{type: "insert_html", target: "body", position: "append", html: "<p>Ready</p>"}]}
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(toolReply("read", "read_current_document", {mode: "boundary"}))
+      .mockResolvedValueOnce(toolReply("check", "check_document_change", change))
+      .mockResolvedValueOnce(toolReply("first", "queue_document_change", change))
+      .mockResolvedValueOnce(toolReply("second", "queue_document_change", change))
+    const handler = vi.fn(async (call: AIDocumentToolCall) => call.name === "read_current_document"
+      ? {mode: "boundary", target: "body"} : call.name === "check_document_change" ? {status: "checked", findings: []} : {status: "queued"})
+    await completeAIConversation({...config, fetch, toolHandler: handler, review: true,
+      messages: [{role: "user", content: "Keep the title unchanged."}, {role: "assistant", content: "Done."}, {role: "user", content}]})
+    const edits = handler.mock.calls.map(([call]) => call).filter(call => ["queue_document_change", "check_document_change"].includes(call.name))
+    expect(edits.map(call => call.name)).toEqual(["check_document_change", "check_document_change", "queue_document_change"])
+    expect(edits.every(call => Boolean(call.preserveTitle) === protectedTitle)).toBe(true)
   })
 
   it("appends ordinary responses with one delegated model call and fresh targets after installation", async () => {
@@ -1272,10 +1384,31 @@ describe("whole-document rewrites and PDFs", () => {
 })
 
 it("recognizes German requests for an explanation only, but not German editing requests", () => {
-  for(const prompt of ["Bitte nur erklären, nichts ändern.", "Erkläre mir nur, was die Aorta ist.", "Was bedeutet das? Ohne etwas zu ändern.", "Ändere nichts, ich will nur verstehen.", "Keine Änderungen bitte, nur eine Erklärung."]) {
+  for(const prompt of [
+    "Bitte nur erklären, nichts ändern.",
+    "Erkläre mir nur, was die Aorta ist.",
+    "Was bedeutet das? Ohne etwas zu ändern.",
+    "Ändere nichts, ich will nur verstehen.",
+    "Keine Änderungen bitte, nur eine Erklärung.",
+    "Welches Jahr und Ereignis steht als letzter Meilenstein in der eingebetteten Zeitleiste (ignoriere Jahreszahlen aus dem Fließtext)? Verändere das Dokument nicht.",
+    "Ändere das Dokument bitte nicht.",
+    "Bitte ändern Sie das Dokument nicht.",
+    "Bearbeite dieses Dokument bitte nicht!",
+    "Bitte das Dokument nicht verändern.",
+    "Bitte verändern Sie\ndas Dokument nicht. Nur eine Antwort.",
+    "Bitte keine Änderungen am Dokument.",
+  ]) {
     expect(requestsReadOnlyAI(prompt), prompt).toBe(true)
   }
-  for(const prompt of ["Erkläre die Photosynthese in einem neuen Absatz.", "Ändere die Überschrift.", "Füge eine Tabelle hinzu, damit sich nichts verschiebt."]) {
+  for(const prompt of [
+    "Erkläre die Photosynthese in einem neuen Absatz.",
+    "Ändere die Überschrift.",
+    "Füge eine Tabelle hinzu, damit sich nichts verschiebt.",
+    "Ergänze einen Absatz. Verändere die Überschrift nicht.",
+    "Ändere das Dokument nicht vollständig, korrigiere nur die Rechtschreibung.",
+    "Keine Änderungen am Titel. Ergänze einen Absatz darunter.",
+    "Bitte die Seite nicht vollständig ändern. Ergänze nur die Beschriftung.",
+  ]) {
     expect(requestsReadOnlyAI(prompt), prompt).toBe(false)
   }
 })

@@ -375,6 +375,7 @@ export const aiChatStyles = css`
     .ai-prompt-chip {
       box-sizing: border-box;
       max-width: 100%;
+      overflow-wrap: anywhere;
       padding: 0.25rem 0.6rem;
       border: 1px solid #bdd5ef;
       border-radius: 999px;
@@ -570,7 +571,7 @@ export const aiChatStyles = css`
       cursor: pointer;
     }
 
-    .ai-edit-action[data-kind="approve"] {
+    .ai-edit-action:is([data-kind="approve"], [data-kind="send"]) {
       border-color: #2563eb;
       color: #ffffff;
       background: #2563eb;
@@ -594,6 +595,42 @@ export const aiChatStyles = css`
       opacity: 0.55;
       cursor: default;
     }
+
+    .ai-toolbox-review:has([data-kind="revise"]) {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
+    }
+
+    .ai-feedback {
+      display: grid;
+      gap: .35rem;
+      width: 100%;
+      min-width: 0;
+      color: #23364f;
+      font-size: .75rem;
+    }
+
+    .ai-feedback label {font-weight: 600}
+    .ai-feedback .ai-edit-actions {margin: 0}
+    .ai-feedback .ai-edit-action {min-height: 1.65rem; padding-inline: .55rem; font-size: .72rem}
+    .ai-feedback-input {
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+      min-height: 3.4rem;
+      max-height: 10rem;
+      resize: vertical;
+      border: 1px solid #aebdd0;
+      border-radius: .4rem;
+      padding: .4rem .5rem;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+      line-height: 1.4;
+    }
+    .ai-feedback-input:focus,
+    .ai-edit-action:focus-visible {outline: 2px solid #3977c7; outline-offset: 1px}
 
     .ai-chat-working {
       align-self: flex-start;
@@ -667,7 +704,7 @@ export const aiChatStyles = css`
     }
 
     .ai-composer-surface[data-review-pending] .ai-prompt-input {
-      padding-right: 62px;
+      padding-right: 82px;
       color: #6b21a8;
       background: #faf5ff;
     }
