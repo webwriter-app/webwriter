@@ -178,7 +178,7 @@ describe("loadLocalPackage", () => {
         "package.json": JSON.stringify(definition), "test.js": "", "demo.svg": "", "custom.svg": "",
         "custom.html": "<demo-widget></demo-widget>",
         "config.json": JSON.stringify({"./widgets/demo-widget.*": {sharedData: true, content: "text*"}, "./snippets/override": {iconWidget: "demo-custom"}}),
-        "elements.json": JSON.stringify({modules: [{declarations: [{tagName: "demo-widget", effects: [{name: "text-from"}]}]}]}),
+        "elements.json": JSON.stringify({modules: [{declarations: [{tagName: "demo-widget", effects: [{attribute: "text-from"}]}]}]}),
       },
       directories: {
         dist: {files: {"demo.js": ""}},

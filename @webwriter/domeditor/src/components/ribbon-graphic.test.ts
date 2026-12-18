@@ -13,7 +13,7 @@ import type {RibbonButton} from "./ribbon-button"
 beforeEach(() => document.body.replaceChildren())
 
 describe("graphic ribbon", () => {
-  it("keeps graphic alternative text as the last primary option", async () => {
+  it("keeps graphic alternative text last in the ribbon and just before the toolbox permissions", async () => {
     const toolbox = new DomEditorToolbox()
     toolbox.activeTool = "Edit"
     toolbox.graphic = {active: true, capture: true, alternativeText: "A flowchart"}
@@ -25,7 +25,9 @@ describe("graphic ribbon", () => {
     expect(input.value).toBe("A flowchart")
     expect(input.placeholder).toBe("Describe the graphic")
     expect(input.closest('[slot="more"]')).toBeNull()
-    expect(Array.from(drawer.children).filter(child => child.getAttribute("slot") !== "more").at(-1)).toBe(input.closest(".media-primary-options"))
+    const primary = Array.from(drawer.children).filter(child => child.getAttribute("slot") !== "more")
+    expect(primary.at(-2)).toBe(input.closest(".media-primary-options"))
+    expect(primary.at(-1)?.localName).toBe("distribution-controls")
     const listener = vi.fn()
     toolbox.addEventListener("graphic-alternative-text-change", listener)
     input.value = "A revised flowchart"
