@@ -1553,7 +1553,7 @@ describe("graphic editing", () => {
     if(outcome === "commit") {
       // iPad Safari substitutes the inherited fill because it cannot parse
       // context-stroke. The preview still needs the connector's paint.
-      graphic.querySelector("marker path")!.style.fill = "rgb(55, 60, 68)"
+      graphic.querySelector<SVGPathElement>("marker path")!.style.fill = "rgb(55, 60, 68)"
       const supports = CSS.supports.bind(CSS)
       vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {
         supports(property: string, value?: string) {

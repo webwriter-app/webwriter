@@ -193,9 +193,9 @@ describe("HeadlessPackageCache", () => {
     template.innerHTML = `<webwriter-text solution="Lichtenergie treibt die Reaktion an."><p slot="prompt">Erkläre.</p></webwriter-text>`
     const elements = new Map<string, AIWidgetElementReference>([
       ["webwriter-text", {
-        tag: "webwriter-text",
-        attributes: [{name: "solution", type: "string | string[]"}],
-        slots: [{name: "prompt"}],
+        tag: "webwriter-text", description: "Free-text question",
+        attributes: [{name: "solution", type: "string | string[]", description: "Accepted answers"}],
+        slots: [{name: "prompt", description: "Question text"}],
         signals: [],
       }],
     ])

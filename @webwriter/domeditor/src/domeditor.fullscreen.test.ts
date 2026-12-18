@@ -94,7 +94,7 @@ describe("fullscreen appendix", () => {
 
   it("keeps the authored slot outside the fullscreen appendix until printing finishes", async () => {
     const appendix = editor.appendix
-    const slot = appendix.querySelector("slot:not([name])")!
+    const slot = appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
     const authored = Array.from(slot.assignedNodes())
     fullscreen(document.querySelector("#fullscreen"))
     const layer = scope()!

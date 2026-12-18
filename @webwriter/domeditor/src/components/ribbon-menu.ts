@@ -6,6 +6,7 @@ import { ribbonIcon } from "../ribbon-icons"
 import {SNIPPET_LABEL_MAX_LENGTH, insertSubmenuClickGrace, insertSubmenuHoverDelay, isRibbonInsertionDragAction, ribbonElementTag, ribbonInsertionAction, startInsertionDrag} from "../insertion"
 import {InsertionHover, showsInsertionHover, type InsertionHoverSource} from "./insertion-hover"
 import {SiteLanguageController, t} from "../site-language"
+import type {PackageSearch} from "./package-search"
 
 export const isWidgetConversionAction = (action: string) => /^widget-(conversion|import|export):/.test(action)
 
@@ -983,7 +984,7 @@ export class RibbonMenu extends LitElement {
     this.renderRoot?.querySelector<HTMLTextAreaElement>(".item-label-input")?.blur()
     this.openSubmenu = null
     this.openSubmenuToggle = null
-    this.renderRoot?.querySelectorAll("package-search").forEach(search => search.dismissActions())
+    this.renderRoot?.querySelectorAll<PackageSearch>("package-search").forEach(search => search.dismissActions())
     this.renderRoot?.querySelectorAll<RibbonMenu>("ribbon-menu").forEach(menu => menu.closeSubmenus())
     this.renderRoot?.querySelectorAll<HTMLElement>(".submenu").forEach(submenu => {
       if(typeof submenu.hidePopover !== "function") return

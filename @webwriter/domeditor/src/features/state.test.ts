@@ -1211,7 +1211,7 @@ describe("StateFeature", () => {
       const target = aiElementTarget(editor, "read-outline-widget")
       const result = state.readAIDocument({type: "readAIDocument", target, mode: "outline", includeHead: true})
       expect(result).toMatchObject({nodes: [], total: 0, truncated: false, headWritable: ["title"]})
-      expect(result.head).toBeDefined()
+      expect(result).toHaveProperty("head", expect.any(Object))
       expect(result).toHaveProperty("nextOffset", undefined)
       expect(state.readAIEditorCapabilities({type: "readAIEditorCapabilities", topic: "styles"})).toMatchObject({writes: expect.stringContaining("read-only")})
     })
@@ -1327,7 +1327,6 @@ describe("StateFeature", () => {
       const widget = aiElementTarget(editor, "guard-widget")
       const operations: AIChangeOperation[] = kind === "attributes"
         ? [{type: "set_attributes", target: widget, attributes: {title: "New"}}]
-        : kind === "styles" ? [{type: "set_styles", target: widget, styles: {color: "red"}}]
         : kind === "text" ? [{type: "set_text", target: widget, text: "New"}]
         : [{type: "insert_html", target: widget, position: "prepend", html: "<p>New</p>"}]
       const before = editor.toHTML(true)
@@ -1513,6 +1512,7 @@ describe("StateFeature", () => {
     expect(read({type: "readAIDocument", target: outline.nodes[0].target})).toMatchObject({html: '<hgroup><h1 id="title">Title</h1></hgroup>', truncated: false, tagName: "hgroup", htmlScope: "node"})
     // Out-of-range pages are clamped; a page that is not a number is still refused.
     expect(read({type: "readAIDocument", offset: -1})).toMatchObject({offset: 0})
+    // @ts-expect-error Exercise runtime validation of a nonnumeric offset from an external caller.
     expect(() => read({type: "readAIDocument", offset: "first"})).toThrow("nonnegative integer offset")
     document.documentElement.removeAttribute("lang")
     expect(read({type: "readAIDocument"})).not.toHaveProperty("language")
@@ -2330,7 +2330,9 @@ describe("AI document operations preserve authored layout DOM", () => {
   it.each(["before", "after"] as const)("previews and exports a Board with its title operation %s the body rewrite", async order => {
     await withAIEditor("<p></p>", async editor => {
       const state = editor.features.state.actions
-      const {target, head} = state.readAIDocument({type: "readAIDocument", includeHead: true})
+      const original = state.readAIDocument({type: "readAIDocument", includeHead: true})
+      if(!("head" in original) || !original.head) throw new Error("Missing requested document head")
+      const {target, head} = original
       const title = "Haiku & Seasons <Archive>"
       const html = '<section class="ww-board-column"><h2>Spring</h2><article class="ww-board-card"><p>Petals fall softly</p></article></section>'
       const operations: AIChangeOperation[] = [
@@ -2344,14 +2346,14 @@ describe("AI document operations preserve authored layout DOM", () => {
       expect(editor.features.head.title).toBe(title)
       expect(documentLayoutMode()).toBe("board")
       state.rejectAIEdit({type: "rejectAIEdit", editId: "discard"})
-      expect(editor.features.head.title).toBe(head!.title)
+      expect(editor.features.head.title).toBe(head.title)
       expect(documentLayoutMode()).toBe("document")
       preview("keep")
       state.acceptAIEdit({type: "acceptAIEdit", editId: "keep"})
       const exported = new DOMParser().parseFromString(await editor.serializeHTML(), "text/html")
       expect(exported.head.querySelector("title")?.textContent).toBe(title)
       expect(state.undoAIEdit({type: "undoAIEdit", editId: "keep"})).toMatchObject({status: "undone"})
-      expect(editor.features.head.title).toBe(head!.title)
+      expect(editor.features.head.title).toBe(head.title)
       expect(documentLayoutMode()).toBe("document")
     })
   })

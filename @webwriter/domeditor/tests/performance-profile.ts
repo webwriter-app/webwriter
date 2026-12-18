@@ -2,6 +2,7 @@ import {SharedDOMDoc, sharedDOMBody} from '../src/domdoc'
 import {DomEditor} from '../src/components/dom-editor'
 import {publishEditorDocument} from '../src/editor-document-sync'
 import type {DOMEditor} from '../src/domeditor'
+import type {LayoutViewport} from '../src/layout-viewport'
 import * as Y from 'yjs'
 import {gestureProfiles} from './performance-gestures'
 
@@ -442,7 +443,7 @@ async function layoutProfile(mode: LayoutMode, size: number) {
     Object.assign(selection, {nativeSelection: statistics(selectionTimes.slice(3)), nextFrame: statistics(selectionFrameTimes.slice(3))})
 
     const viewport = doc.querySelector<HTMLElement>('.ww-slides-viewport')
-    const viewer = (editor.features.canvas as any).viewer as {camera: {x: number}, wheel: (event: WheelEvent) => void} | null
+    const viewer = editor.features.canvas['viewer'] as (Pick<LayoutViewport, 'handleEvent'> & {camera: {x: number}}) | null
     const position = () => mode === 'canvas' ? viewer!.camera.x : mode === 'slides' ? viewport!.scrollLeft
       : mode === 'board' ? view.scrollX : view.scrollY
     let scrollCount = 0, scrollChanges = 0
