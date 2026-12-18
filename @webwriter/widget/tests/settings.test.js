@@ -6,8 +6,8 @@ const {
   SettingsCore, formatDuration, localized, normalizeSetting, parseDuration, parseSetting, sameSetting, serializeSetting, settingAttribute, settingChoices, settingDefault, settingKind,
 } = await import("../settings.js")
 
-const population = {type: Number, default: 200, min: 10, max: 2000}
-const showChart = {type: Boolean, default: true}
+const population = {type: "number", default: 200, min: 10, max: 2000}
+const showChart = {type: "checkbox", default: true}
 const speed = {type: "number", default: 1, steps: [0.5, 1, 2, 4]}
 const layout = {type: "select", default: "grid", options: [{value: "grid"}, {label: "Lists", children: [{value: "rows"}, {value: "columns"}]}]}
 const tags = {type: "select", multiple: true, options: [{value: "a"}, {value: "b"}, {value: "c"}]}
@@ -19,13 +19,13 @@ test("the kind, default and attribute of a setting follow its declaration", () =
   assert.equal(settingKind(tags), "list")
   assert.equal(settingKind({}), "string")
   assert.equal(settingDefault(population), 200)
-  assert.equal(settingDefault({type: Boolean}), false)
+  assert.equal(settingDefault({type: "checkbox"}), false)
   assert.deepEqual(settingDefault(tags), [])
-  assert.equal(settingDefault({type: String}), undefined)
+  assert.equal(settingDefault({type: "text"}), undefined)
   assert.equal(settingAttribute("stepSize", population), "step-size")
   // A boolean that defaults to true is stored by the presence of its negative attribute.
   assert.equal(settingAttribute("showChart", showChart), "no-show-chart")
-  assert.equal(settingAttribute("showChart", {type: Boolean}), "show-chart")
+  assert.equal(settingAttribute("showChart", {type: "checkbox"}), "show-chart")
   assert.equal(settingAttribute("showChart", {...showChart, attribute: "hide-chart"}), "hide-chart")
   assert.deepEqual(settingChoices(layout).map(choice => choice.value), ["grid", "rows", "columns"])
 })
@@ -40,7 +40,7 @@ test("an attribute is parsed into a valid value, and what does not fit gives the
   assert.equal(parseSetting(speed, "1.4"), 1)
   assert.equal(parseSetting(showChart, null), true)
   assert.equal(parseSetting(showChart, ""), false)
-  assert.equal(parseSetting({type: Boolean}, ""), true)
+  assert.equal(parseSetting({type: "checkbox"}, ""), true)
   assert.equal(parseSetting(layout, "rows"), "rows")
   assert.equal(parseSetting(layout, "circle"), "grid")
   assert.deepEqual(parseSetting(tags, '["c","a","x"]'), ["a", "c"])
@@ -50,9 +50,9 @@ test("an attribute is parsed into a valid value, and what does not fit gives the
   assert.equal(parseSetting({type: "color", default: "#000000"}, "red"), "#000000")
   assert.equal(parseSetting({type: "date"}, "2026-02-30"), "2026-02-30")
   assert.equal(parseSetting({type: "date"}, "30.02.2026"), undefined)
-  assert.equal(parseSetting({type: String, pattern: "[a-z]+", maxlength: 3}, "abc"), "abc")
-  assert.equal(parseSetting({type: String, pattern: "[a-z]+", maxlength: 3}, "abcd"), undefined)
-  assert.equal(parseSetting({type: String, pattern: "[a-z]+"}, "a1"), undefined)
+  assert.equal(parseSetting({type: "text", pattern: "[a-z]+", maxlength: 3}, "abc"), "abc")
+  assert.equal(parseSetting({type: "text", pattern: "[a-z]+", maxlength: 3}, "abcd"), undefined)
+  assert.equal(parseSetting({type: "text", pattern: "[a-z]+"}, "a1"), undefined)
 })
 
 test("a value is serialized for its attribute, and the default is never written", () => {
@@ -62,8 +62,8 @@ test("a value is serialized for its attribute, and the default is never written"
   assert.equal(serializeSetting(population, null), null)
   assert.equal(serializeSetting(showChart, false), "")
   assert.equal(serializeSetting(showChart, true), null)
-  assert.equal(serializeSetting({type: Boolean}, true), "")
-  assert.equal(serializeSetting({type: Boolean}, false), null)
+  assert.equal(serializeSetting({type: "checkbox"}, true), "")
+  assert.equal(serializeSetting({type: "checkbox"}, false), null)
   assert.equal(serializeSetting(tags, ["c", "a"]), '["a","c"]')
   assert.equal(serializeSetting(tags, []), null)
   assert.equal(serializeSetting(layout, "columns"), "columns")
@@ -119,7 +119,7 @@ test("durations are read and shown as the editor's duration control does", () =>
   assert.equal(parseDuration("1:2:3:4"), undefined)
   assert.equal(parseDuration("soon"), undefined)
   assert.equal(parseDuration("9".repeat(400)), undefined)
-  assert.equal(parseSetting({type: Number, control: "duration"}, "-5"), 0)
+  assert.equal(parseSetting({type: "duration"}, "-5"), 0)
 })
 
 test("localized text is picked by the exact tag, then the language, then the fallback", () => {
@@ -136,7 +136,7 @@ test("localized text is picked by the exact tag, then the language, then the fal
 
 test("the generated editor options name the stored attribute, inverted for a negative boolean", () => {
   const declarations = {
-    population: {...population, label: {_: "Population"}, group: "model"},
+    population: {...population, label: {_: "Population"}},
     showChart,
     speed: {...speed, disabled: widget => (widget.hasAttribute("locked") ? {_: "Locked"} : false)},
   }
@@ -145,15 +145,12 @@ test("the generated editor options name the stored attribute, inverted for a neg
     host.attachShadow({mode: "open"})
     const core = new SettingsCore(host, {declarations})
     assert.deepEqual(core.editorOptions(), {
-      population: {type: Number, min: 10, max: 2000, label: {_: "Population"}, group: "model", attribute: "population"},
-      showChart: {type: Boolean, attribute: "no-show-chart", inverted: true},
+      population: {type: "number", min: 10, max: 2000, label: {_: "Population"}, attribute: "population"},
+      showChart: {type: "checkbox", attribute: "no-show-chart", inverted: true},
       speed: {type: "number", steps: [0.5, 1, 2, 4], attribute: "speed"},
     })
     host.setAttribute("locked", "")
-    assert.deepEqual(core.editorOptions().speed, {type: "number", steps: [0.5, 1, 2, 4], attribute: "speed", disabled: true, disabledReason: {_: "Locked"}})
-    // The form for an editor that cannot write a negative attribute.
-    const property = new SettingsCore(host, {declarations, negativeBooleans: "property"})
-    assert.deepEqual(property.editorOptions().showChart, {type: Boolean, attribute: false})
+    assert.deepEqual(core.editorOptions().speed, {type: "number", steps: [0.5, 1, 2, 4], attribute: "speed", disabled: {_: "Locked"}})
     // The attribute is the state: reading and writing go through it.
     assert.equal(core.get("showChart"), true)
     assert.equal(core.set("showChart", false), true)
@@ -166,4 +163,16 @@ test("the generated editor options name the stored attribute, inverted for a neg
     assert.equal(host.hasAttribute("population"), false)
   }
   finally { remove() }
+})
+
+test("choice controls share selection validation and trees store lists", () => {
+  for(const type of ["radio", "segmented", "select"]) {
+    const declaration = {type, options: [{value: "low"}, {value: "high"}]}
+    assert.equal(normalizeSetting(declaration, "high"), "high")
+    assert.equal(normalizeSetting(declaration, "other", "low"), "low")
+  }
+  const tree = {type: "tree", options: [{children: [{value: "one"}, {value: "two"}]}]}
+  assert.equal(settingKind(tree), "list")
+  assert.deepEqual(normalizeSetting(tree, ["two", "one"]), ["one", "two"])
+  assert.deepEqual(normalizeSetting(tree, ["other"]), [])
 })

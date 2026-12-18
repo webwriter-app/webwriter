@@ -14,7 +14,7 @@
 // The editor's code comes from ../domeditor in the same repository. Without
 // it, or without the built package, the checks that need them say that they
 // were skipped.
-import { assert, check, deepActive, drag, equal, frame, key, point, pointer, run, settled, typeInto, until } from "../../test/harness";
+import { assert, check, deepActive, drag, equal, frame, key, observeTransactions, point, pointer, run, settled, typeInto, until } from "../../test/harness";
 import { manage, type ManagedScope } from "../order-exercise/editor";
 
 // ── The editor's side ─────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ type Editor = {
     sanitizePackageSnippet(html: string): string;
     localizeSnippet(html: string, locale: string): string;
     Schema: new () => Schema;
-    widgetDeclarations(widget: Element, kind: "options" | "actions" | "permissions"): Record<string, unknown>;
+    widgetControls(widget: Element): Record<"fields" | "buttons" | "permissions" | "groups", Record<string, unknown>>;
     readWidgetOption(widget: Element, name: string, raw: unknown, locale: string): OptionState;
     widgetActionState(name: string, declaration: unknown, locale: string): ActionState;
 };
@@ -53,8 +53,11 @@ async function loadEditor(): Promise<Editor | undefined> {
             import("../../../domeditor/src/widget-options"),
         ]);
         return Object.assign({}, ...modules) as Editor;
-    } catch {
-        return undefined;
+    } catch (error) {
+        // A checkout without the editor can still run the standalone examples.
+        // Initialization errors in an available editor must fail this suite.
+        if (error instanceof TypeError && /failed to fetch dynamically imported module/i.test(error.message)) return undefined;
+        throw error;
     }
 }
 
@@ -184,8 +187,8 @@ const $$ = <E extends Element = HTMLElement>(host: Element, selector: string) =>
 /**
  * The undo steps the editor would record for what happens to a widget, by its rules
  * (domeditor `domdoc.ts`, `features/widget.ts`): every batch of mutations is one change of
- * the document; `ww-transactionstart` on the widget opens an undo group, which first takes
- * what is pending and then collects every change until `ww-transactionend`. A change outside
+ * the document. `ww-transaction` on the widget opens an undo group, which first takes
+ * what is pending and then collects every change until `detail.signal` aborts. A change outside
  * a group is a step of its own here; the editor merges such steps while they follow each
  * other within half a second. `stop()` returns one entry per step: `group` or `loose`, and
  * what changed (`@attribute`, `children`, `text`, or `data` for the data block, which the editor
@@ -206,25 +209,15 @@ function undoSteps(widget: Element): { stop(): string[] } {
     const observer = new MutationObserver(take);
     observer.observe(widget, { attributes: true, childList: true, characterData: true, subtree: true });
     const abort = new AbortController();
-    widget.addEventListener(
-        "ww-transactionstart",
-        (event) => {
-            if (event.target !== widget) return;
-            take(observer.takeRecords());
-            group = [];
-        },
-        { signal: abort.signal },
-    );
-    widget.addEventListener(
-        "ww-transactionend",
-        (event) => {
-            if (event.target !== widget || !group) return;
-            take(observer.takeRecords());
-            if (group.length) steps.push(`group ${group.join(" ")}`);
+    observeTransactions(widget, (phase, origin) => {
+        if (origin !== widget) return;
+        take(observer.takeRecords());
+        if (phase === "start") group = [];
+        else {
+            if (group?.length) steps.push(`group ${group.join(" ")}`);
             group = null;
-        },
-        { signal: abort.signal },
-    );
+        }
+    }, { signal: abort.signal });
     return {
         stop() {
             take(observer.takeRecords());
@@ -317,11 +310,18 @@ packageCheck("drawer: the options, actions and permissions the editor reads from
     for (const snippet of snippets) {
         const name = snippet.exportName.replace(/^\.\/snippets\/|\.html$/g, "");
         await withSnippet(name, "edit", (widget) => {
-            const options = Object.entries(editor!.widgetDeclarations(widget, "options")).map(([option, raw]) => editor!.readWidgetOption(widget, option, raw, "en"));
-            const actions = Object.entries(editor!.widgetDeclarations(widget, "actions"))
-                .filter(([action]) => typeof (widget as unknown as Record<string, unknown>)[action] === "function")
-                .map(([action, raw]) => editor!.widgetActionState(action, raw, "en"));
-            const permissions = Object.keys(editor!.widgetDeclarations(widget, "permissions"));
+            const controls = editor!.widgetControls(widget);
+            const options = Object.entries(controls.fields).map(([option, raw]) => editor!.readWidgetOption(widget, option, raw, "en"));
+            const actions = Object.entries(controls.buttons).map(([action, raw]) => {
+                assert(typeof (widget as unknown as Record<string, unknown>)[action] === "function", `${widget.localName} has a method for ${action}`);
+                return editor!.widgetActionState(action, raw, "en");
+            });
+            const permissions = Object.keys(controls.permissions);
+            if (name === "settings-plain") {
+                equal(Object.keys(controls.groups), ["time", "look"]);
+                equal(options.find((field) => field.name === "length")?.type, "duration");
+                equal(permissions, ["allowVolume"]);
+            }
             for (const option of options) {
                 assert(option.label && option.label !== option.name, `${widget.localName}: option ${option.name} has a label`);
                 assert(option.attribute === null || /^[a-z][a-z0-9-]*$/.test(option.attribute), `${widget.localName}: option ${option.name} has a plain attribute (${option.attribute})`);

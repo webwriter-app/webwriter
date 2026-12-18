@@ -2,7 +2,7 @@
 // editor that manages the scope. The same helper on a plain element with the
 // shared runtime of @webwriter/widget is checked in examples/data-plain.
 import { html } from "lit";
-import { assert, check, equal, events, listeners, mount, mutations, settled, until, wait, warnings } from "../../test/harness";
+import { assert, atTransactionEnd, check, equal, listeners, mount, mutations, settled, transactions, until, wait, warnings } from "../../test/harness";
 import { DATA_URL_LIMIT, fromDataURL, sameJson, toDataURL, type DataBlockKind, type DataErrorDetail, type SetDataOptions } from "@webwriter/widget/data";
 import { transaction } from "@webwriter/widget/transaction";
 import { jsonData } from "@webwriter/lit/data";
@@ -40,13 +40,27 @@ class DocumentProbe extends DataProbe {
 class ParticipantProbe extends DataProbe {
     static block: DataBlockKind = "participant";
 }
-/** Replaces the hook the Lit binding wraps, as a class field declared after the helper does. */
-class OverridingProbe extends DataProbe {
-    seen = 0;
-    dataChanged = () => void this.seen++;
+/** Observe the raw runtime data separately from the helper's validated responses. */
+class SnapshotProbe extends DataProbe {
+    seen: (string | null)[] = [];
+    #unsubscribe?: () => void;
+    #read = () => {
+        const { data } = this.widgetRuntime.getSnapshot();
+        if (this.seen.at(-1) !== data) this.seen.push(data);
+    };
+    connectedCallback() {
+        this.#unsubscribe = this.widgetRuntime.subscribe(this.#read);
+        super.connectedCallback();
+        this.#read();
+    }
+    disconnectedCallback() {
+        this.#unsubscribe?.();
+        this.#unsubscribe = undefined;
+        super.disconnectedCallback();
+    }
 }
 customElements.define("ww-data-probe", DataProbe);
-customElements.define("ww-data-overriding", OverridingProbe);
+customElements.define("ww-data-snapshot", SnapshotProbe);
 customElements.define("ww-data-slow", SlowProbe);
 customElements.define("ww-data-document", DocumentProbe);
 customElements.define("ww-data-participant", ParticipantProbe);
@@ -134,24 +148,24 @@ check("data: invalid JSON and invalid snapshots are ignored and reported, valid 
     equal(widget.shadowRoot!.querySelector("output")!.textContent, "4");
 });
 
-check("data: a widget that replaces dataChanged() with a field still gets outside changes, after its next render", async () => {
-    const widget = await mount<AnyProbe & { seen: number }>(markup(`{"count":1}`, "ww-data-overriding"));
+check("data: raw runtime snapshots and validated responses observe authored updates", async () => {
+    const widget = await mount<SnapshotProbe>(markup(`{"count":1}`, "ww-data-snapshot"));
     equal([widget.store.get().count, widget.changes.length], [1, 1]);
     block(widget)!.textContent = `{"count":2}`;
     await settled(widget);
-    equal(widget.seen, 2, "the widget's own field received the snapshots, so the binding's wrapper is gone");
+    equal(widget.seen, [`{"count":1}`, `{"count":2}`], "the widget observed the raw snapshots");
     equal([widget.store.get().count, widget.changes.length], [2, 2]);
     equal(widget.shadowRoot!.querySelector("output")!.textContent, "2");
     // What the helper filters out: outside WebWriter the runtime delivers the widget's own write as a snapshot too.
     widget.store.set({ count: 3 });
     await settled(widget);
-    equal([widget.seen, widget.changes.length], [3, 2], "the runtime echoed the write; the helper did not report it");
+    equal([widget.seen.length, widget.changes.length], [3, 2], "the runtime echoed the write; the helper did not report it");
 });
 
 check("data: several set() calls in one task are one write, an unchanged value is none", async () => {
     const widget = await mount<AnyProbe>(markup(`{"count":1}`));
     const changes = mutations(widget);
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     widget.store.set({ count: 2 });
     widget.store.set({ tags: ["a"] });
     widget.store.set({ count: 3 });
@@ -159,7 +173,7 @@ check("data: several set() calls in one task are one write, an unchanged value i
     await settled(widget);
     equal(stored(widget), { count: 3, tags: ["a"] });
     equal(writes(changes.stop()), 1, "one write");
-    equal(log.log, ["ww-transactionstart", "ww-transactionend"], "in one transaction");
+    equal(log.log, ["start", "end"], "in one transaction");
 
     const again = mutations(widget);
     widget.store.set({ count: 3 });
@@ -173,7 +187,7 @@ check("data: several set() calls in one task are one write, an unchanged value i
 check("data: with debounce a burst is one write in one transaction, and get() is current meanwhile", async () => {
     const widget = await mount<AnyProbe>(markup(`{"count":0}`, "ww-data-slow"));
     const changes = mutations(widget);
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     for (let count = 1; count <= 5; count++) {
         widget.store.set({ count });
         await wait(5);
@@ -184,7 +198,7 @@ check("data: with debounce a burst is one write in one transaction, and get() is
     await wait(250);
     equal(stored(widget).count, 5);
     equal(writes(changes.stop()), 1, "one write");
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"], "one transaction pair");
+    equal(log.stop(), ["start", "end"], "one transaction");
     equal(widget.changes.length, 0, "and no change reported for it");
 });
 
@@ -228,15 +242,15 @@ check("data: set() inside a synchronous transaction is written before the transa
     for (const tag of ["ww-data-probe", "ww-data-slow"]) {
         const widget = await mount<AnyProbe>(markup(`{"count":0}`, tag));
         let atEnd = "";
-        widget.addEventListener("ww-transactionend", () => (atEnd = block(widget)!.textContent!), { once: true });
-        const log = events("ww-transactionstart", "ww-transactionend");
+        atTransactionEnd(widget, () => (atEnd = block(widget)!.textContent!));
+        const log = transactions();
         transaction(widget, () => {
             widget.setAttribute("title", "changed together");
             widget.store.set({ count: 6 });
         });
         equal(JSON.parse(atEnd).count, 6, `${tag}: the write is inside the transaction`);
         await wait(250);
-        equal(log.stop(), ["ww-transactionstart", "ww-transactionend"], `${tag}: one pair, nothing written later`);
+        equal(log.stop(), ["start", "end"], `${tag}: one transaction, nothing written later`);
     }
 });
 

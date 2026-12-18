@@ -13,7 +13,7 @@ export type UseShortcuts = {
 }
 
 /**
- * Shortcuts. Declare the keys on the class's `static actions`; the component
+ * Shortcuts. Declare the keys on the widget’s `options` field; the component
  * hands the methods to the host with `defineExpose({action})`.
  */
 export function useShortcuts(options?: BindingOptions<ShortcutsOptions>): UseShortcuts

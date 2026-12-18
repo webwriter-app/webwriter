@@ -7,4 +7,4 @@ export function useWidget(host: WidgetHost): WidgetSnapshot
 export function createReactWidget<Host extends WidgetHost = WidgetHost>(
   component: ComponentType<{host: Host}>,
   shadowOptions?: Omit<ShadowRootInit, "mode">,
-): CustomElementConstructor & {new (): WidgetHost, readonly widgetAttributes: readonly string[]}
+): CustomElementConstructor & {new (): WidgetHost, readonly observedAttributes: readonly string[]}

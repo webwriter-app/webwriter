@@ -38,18 +38,17 @@ const TEXTS = ["label", "description", "placeholder"] as const
 const computes = (choice: SettingChoice): boolean => typeof choice.label === "function" || typeof choice.description === "function" || !!choice.children?.some(computes)
 
 /** The value types of the editor's option declaration that a setting can hold: all but objects and arrays. */
-export type SettingType = Exclude<NonNullable<OptionDeclaration["type"]>, ObjectConstructor | ArrayConstructor | "object" | "array">
+export type SettingType = Exclude<NonNullable<OptionDeclaration["type"]>, "object" | "array" | "button" | "file">
 
 /** The fields of a setting that this module reads. */
 export type SettingFields = {
-  /** Default `String`. */
+  /** Default `"text"`. */
   readonly type?: SettingType
   /** The value while the attribute is absent. Never written to the document. */
   readonly default?: SettingValue
   readonly label?: SettingText
   readonly description?: SettingText
   readonly placeholder?: SettingText
-  readonly group?: string
   /** Limits of a number. A value outside is moved to the nearest limit. */
   readonly min?: number
   readonly max?: number
@@ -59,10 +58,7 @@ export type SettingFields = {
   /** The choices of a `select`. With `multiple`, the value is a list of them. */
   readonly options?: readonly SettingChoice[]
   readonly multiple?: boolean
-  /** The editor's control. `"duration"` makes a number a time in seconds, shown as `m:ss`. */
-  readonly control?: "checkbox" | "switch" | "select" | "radio" | "segmented" | "input" | "range" | "duration" | "tree"
   readonly unit?: string
-  readonly multiline?: boolean
   /** Limits of a text. A text that does not fit is refused. */
   readonly pattern?: string
   readonly minlength?: number
@@ -79,7 +75,7 @@ export type SettingFields = {
    * Turns the setting off: return true, or the reason as text. It receives
    * the widget; type the parameter by what is read, `(widget: {population: number}) => …`.
    */
-  readonly disabled?: (widget: never) => boolean | LocalizedText | null | undefined
+  readonly disabled?: boolean | LocalizedText | ((widget: never) => boolean | LocalizedText | null | undefined)
 }
 
 /**
@@ -96,15 +92,15 @@ export type SettingsDeclarations = Readonly<Record<string, SettingDeclaration>>
 
 type Leaf<C> = C extends {children: readonly (infer Child)[]} ? Leaf<Child> : C extends {value: infer Value extends string} ? Value : never
 type Choice<D> = D extends {options: readonly (infer C)[]} ? ([Leaf<C>] extends [never] ? string : Leaf<C>) : string
-type Plain<D> = D extends {type: BooleanConstructor | "boolean"}
+type Plain<D> = D extends {type: "checkbox" | "switch"}
   ? boolean
-  : D extends {type: NumberConstructor | "number"}
+  : D extends {type: "number" | "range" | "duration"}
     ? D extends {steps: readonly (infer Step extends number)[]}
       ? Step
       : number
-    : D extends {type: "select"; multiple: true}
+    : D extends {type: "select"; multiple: true} | {type: "tree"}
       ? readonly Choice<D>[]
-      : D extends {type: "select"}
+      : D extends {type: "select" | "radio" | "segmented"}
         ? Choice<D>
         : string
 
@@ -114,7 +110,7 @@ type Plain<D> = D extends {type: BooleanConstructor | "boolean"}
  * to the Lit mixin as a literal give choices as unions.
  */
 export type SettingValues<S> = {
-  -readonly [Name in keyof S]: S[Name] extends {default: SettingValue} | {type: BooleanConstructor | "boolean"} | {type: "select"; multiple: true}
+  -readonly [Name in keyof S]: S[Name] extends {default: SettingValue} | {type: "checkbox" | "switch"} | {type: "select"; multiple: true} | {type: "tree"}
     ? Plain<S[Name]>
     : Plain<S[Name]> | undefined
 }
@@ -129,9 +125,9 @@ export type SettingKind = "boolean" | "number" | "string" | "list"
 /** The kind of a declaration: `list` is a `select` with `multiple`, `string` everything that is not a boolean or a number. */
 export function settingKind(declaration: SettingDeclaration): SettingKind {
   const {type} = declaration
-  if(type === Boolean || type === "boolean") return "boolean"
-  if(type === Number || type === "number") return "number"
-  return type === "select" && declaration.multiple === true ? "list" : "string"
+  if(type === "checkbox" || type === "switch") return "boolean"
+  if(type === "number" || type === "range" || type === "duration") return "number"
+  return type === "tree" || type === "select" && declaration.multiple === true ? "list" : "string"
 }
 
 const NO_CHOICES: readonly string[] = Object.freeze([])
@@ -180,7 +176,7 @@ function fitsText(declaration: SettingDeclaration, text: string): boolean {
   if(typeof type === "string" && FORMATS[type] && !FORMATS[type].test(text)) return false
   if(minlength !== undefined && text.length < minlength) return false
   if(maxlength !== undefined && text.length > maxlength) return false
-  if(type === "select") {
+  if(type === "select" || type === "radio" || type === "segmented") {
     const listed = settingChoices(declaration)
     if(listed.length && !listed.some(choice => choice.value === text)) return false
   }
@@ -194,8 +190,8 @@ function fitsText(declaration: SettingDeclaration, text: string): boolean {
 }
 
 function limitNumber(declaration: SettingDeclaration, number: number): number {
-  const {steps, control} = declaration
-  const min = declaration.min ?? (control === "duration" ? 0 : -Infinity)
+  const {steps, type} = declaration
+  const min = declaration.min ?? (type === "duration" ? 0 : -Infinity)
   const limited = Math.min(Math.max(number, min), declaration.max ?? Infinity)
   if(!steps?.length) return limited
   return steps.reduce((nearest, step) => (Math.abs(step - limited) < Math.abs(nearest - limited) ? step : nearest))
@@ -282,7 +278,7 @@ const isControl = (element: Element | null | undefined): element is Control =>
   element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
 
 /** A duration is shown as `m:ss` in a text field. Every other control of a number shows the number. */
-const showsDuration = (control: Control, declaration: SettingDeclaration) => declaration.control === "duration" && PLAIN_TEXT.test(control.type)
+const showsDuration = (control: Control, declaration: SettingDeclaration) => declaration.type === "duration" && PLAIN_TEXT.test(control.type)
 /** A slider over `steps` moves through their positions, because a range input has only even steps. */
 const stepsThrough = (control: Control, declaration: SettingDeclaration) => control.type === "range" && !!declaration.steps?.length
 /** One of several controls that share a setting and stand for one choice each. */
@@ -355,14 +351,6 @@ export type SettingsOptions = CoreOptions & {
    * closed without a `change` event, in milliseconds. Default 5000.
    */
   entryTimeout?: number
-  /**
-   * How a boolean that is stored as a negative attribute is declared to the
-   * editor. `"inverted"` (the default) generates the attribute with
-   * `inverted: true`: the editor writes the negative attribute itself.
-   * `"property"` generates `attribute: false`, so that the editor sets the
-   * property and the widget reflects it, for an editor without `inverted`.
-   */
-  negativeBooleans?: "property" | "inverted"
   messages?: MessagesOption<SettingsMessages>
 }
 
@@ -377,7 +365,7 @@ export type SettingsSnapshot = {
 export type EditorOption = OptionDeclaration
 
 /** One option as `editorOptions()` generates it: the declaration, whether it is turned off, and always its attribute. */
-export type GeneratedOption = OptionDeclaration & {attribute: string | false}
+export type GeneratedOption = OptionDeclaration & {attribute: string}
 
 type Entry = {control: Control; close: () => void; timer: ReturnType<typeof setTimeout> | undefined}
 
@@ -461,8 +449,8 @@ export class SettingsCore extends ModuleCore<SettingsSnapshot> {
 
   /** True, or the reason, while the setting's `disabled` function turns it off. */
   disabledOf(name: string): LocalizedText | boolean {
-    const disabled = this.declarations[name]?.disabled as ((widget: HTMLElement) => boolean | LocalizedText | null | undefined) | undefined
-    return disabled?.(this.host) || false
+    const disabled = this.declarations[name]?.disabled
+    return (typeof disabled === "function" ? disabled(this.host as never) : disabled) ?? false
   }
 
   /** The label of a setting, or of one of its choices, in the widget's language. Without a declared label it is the name or the value. */
@@ -499,17 +487,15 @@ export class SettingsCore extends ModuleCore<SettingsSnapshot> {
   /**
    * The editor's option declarations (`options` on the widget). Each names
    * its attribute. A boolean that defaults to true is stored by its negative
-   * attribute and declared with `inverted: true` (see the `negativeBooleans`
-   * option for the other form).
+   * attribute and declared with `inverted: true`.
    */
   editorOptions(): Record<string, GeneratedOption> {
-    const property = this.#options.negativeBooleans === "property"
     const entries = Object.entries(this.declarations).map(([name, declaration]): [string, GeneratedOption] => {
       const {default: _default, disabled: _disabled, ...passed} = declaration
       const off = this.disabledOf(name)
       const attribute = settingAttribute(name, declaration)
-      const stored = !negative(declaration) ? {attribute} : property ? {attribute: false as const} : {attribute, inverted: true}
-      const turnedOff = !off ? {} : off === true ? {disabled: true} : {disabled: true, disabledReason: off}
+      const stored = !negative(declaration) ? {attribute} : {attribute, inverted: true}
+      const turnedOff = off === false ? {} : {disabled: off}
       // A setting's fields are those of the option, read-only. Fields this module does not know are passed as they are.
       return [name, {...passed, ...this.#computed(declaration), ...stored, ...turnedOff} as GeneratedOption]
     })
@@ -583,7 +569,6 @@ export class SettingsCore extends ModuleCore<SettingsSnapshot> {
   #lint() {
     const {host} = this
     const owner = host.constructor
-    const groups = (host as {optionGroups?: object}).optionGroups ?? (owner as {optionGroups?: object}).optionGroups ?? {}
     for(const [name, declaration] of Object.entries(this.declarations)) {
       const own = Object.getOwnPropertyDescriptor(host, name)
       // The module's own properties are accessors. A class field is a value.
@@ -599,13 +584,6 @@ export class SettingsCore extends ModuleCore<SettingsSnapshot> {
           owner,
           `setting-type:${name}`,
           `<${host.localName}>: the setting "${name}" is an object or an array. Structured content belongs in the data block or in child elements; the setting is treated as text.`,
-        )
-      }
-      if(declaration.group !== undefined && !Object.hasOwn(groups, declaration.group)) {
-        warnOnce(
-          owner,
-          `setting-group:${declaration.group}`,
-          `<${host.localName}>: the setting "${name}" names the group "${declaration.group}", which is not declared in static optionGroups.`,
         )
       }
     }
@@ -722,7 +700,7 @@ export class SettingsCore extends ModuleCore<SettingsSnapshot> {
       const text =
         typeof value !== "number"
           ? null
-          : declaration.control === "duration"
+          : declaration.type === "duration"
             ? formatDuration(value)
             : declaration.unit
               ? `${value} ${declaration.unit}`

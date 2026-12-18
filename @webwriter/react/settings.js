@@ -1,7 +1,7 @@
+import {bindOptions} from "@webwriter/widget/base"
 import {useLayoutEffect, useMemo} from "react"
-import {resolveDeclarations} from "@webwriter/widget"
 import {SettingsCore} from "@webwriter/widget/settings"
-import {useCore, useHostMembers} from "./base.js"
+import {useCore} from "./base.js"
 
 export {formatDuration, parseDuration} from "@webwriter/widget/settings"
 
@@ -18,7 +18,7 @@ export {formatDuration, parseDuration} from "@webwriter/widget/settings"
  * The editor reads it again when it changes.
  *
  * While the component is mounted the host has the editor's `options` (the
- * class's `static options`, with function texts answered, and one per setting)
+ * widget’s `options` field, and one per setting)
  * and a property per setting.
  */
 export function useSettings(host, declarations, options) {
@@ -27,7 +27,7 @@ export function useSettings(host, declarations, options) {
     (o, rendered) => new SettingsCore(host, {rendered, ...(declarations ? {declarations} : {}), ...o}),
     options,
   )
-  useHostMembers(host, {options: () => ({...resolveDeclarations(host, host.constructor.options), ...core.editorOptions()})})
+  useLayoutEffect(() => bindOptions(host, () => core.editorOptions()), [host, core])
   useLayoutEffect(() => {
     const restore = core.defineProperties(host)
     if(restore) return restore

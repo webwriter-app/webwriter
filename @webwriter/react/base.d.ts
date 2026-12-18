@@ -80,8 +80,5 @@ export function useEvent(
 /** Makes methods of the host run `handlers` while the component is mounted: the actions the editor's drawer and `Shortcuts` call as `host.name()`. */
 export function useActions(host: HTMLElement, handlers: Record<string, (...args: any[]) => unknown> | undefined): void
 
-/** Defines getters on the host while the component is mounted, such as the `options` the editor reads from an instance. A member the instance has is left alone. */
-export function useHostMembers(host: HTMLElement, members: Record<string, () => unknown>): void
-
 /** Throws for a host without a widget runtime. */
 export function requireRuntime(host: HTMLElement, what: string): void

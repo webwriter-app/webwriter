@@ -1,7 +1,7 @@
+import {bindOptions} from "@webwriter/widget/base"
 import {computed} from "@angular/core"
-import {resolveDeclarations} from "@webwriter/widget"
 import {SettingsCore} from "@webwriter/widget/settings"
-import {declareOnHost, injectModule, injectRendered} from "./base.js"
+import {injectModule, injectRendered} from "./base.js"
 
 export {parseSetting, serializeSetting, settingAttribute, settingDefault} from "@webwriter/widget/settings"
 
@@ -9,7 +9,7 @@ export {parseSetting, serializeSetting, settingAttribute, settingDefault} from "
  * Binds Settings. The declarations are the host class's `static settings`, or
  * the `declarations` option. Each setting is one attribute of the host; the
  * binding also gives the host one property per setting and the editor's
- * `options`: the class's `static options` and one entry per setting.
+ * `options`: the widget’s `options` field and one entry per setting.
  *
  * A label, description or placeholder may be a function of the widget, for a
  * text from the widget's own catalog; the editor reads it again when it changes.
@@ -21,9 +21,9 @@ export function injectSettings(options = {}) {
   const snapshot = injectModule(SettingsCore, {rendered: injectRendered(), ...options}, (core, host) => {
     const names = Object.keys(core.declarations).filter(name => !(name in host))
     const restore = core.defineProperties(host)
-    const options = declareOnHost(host, "options", () => ({...resolveDeclarations(host, host.constructor.options), ...core.editorOptions()}))
+    const unbind = bindOptions(host, () => core.editorOptions())
     return () => {
-      options()
+      unbind()
       if(restore) restore()
       else for(const name of names) delete host[name]
     }

@@ -3,10 +3,10 @@
     tag: "ww-b-world",
     shadow: "open",
     extend: (Base) =>
-      class World extends withDeclarations(withWidgetRuntime(Base)) {
-        static actions = {
-          fit: { label: { _: "Fit" }, shortcut: "F" },
-          remove: { label: { _: "Remove the last chip" }, shortcut: "Delete" },
+      class World extends withWidgetRuntime(Base) {
+        options = {
+          fit: { type: "button", label: { _: "Fit" }, shortcut: "F" },
+          remove: { type: "button", label: { _: "Remove the last chip" }, shortcut: "Delete" },
         }
         // The Delete key has nothing to do without a chip: the action declines it.
         remove() {
@@ -20,7 +20,7 @@
 />
 
 <script module>
-  import { withDeclarations, withWidgetRuntime } from "@webwriter/svelte"
+  import { withWidgetRuntime } from "@webwriter/svelte"
 </script>
 
 <script>

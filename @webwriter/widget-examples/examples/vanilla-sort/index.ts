@@ -19,8 +19,8 @@ template.innerHTML = `
 export class VanillaSort extends HTMLElement {
     // Without a Lit property the attribute would be "allowreordering", for the editor and for the module.
     // Naming it in the declaration tells both.
-    static permissions = {
-        allowReordering: { label: { _: "Learners may reorder the items in this widget" }, attribute: "allow-reordering" },
+    options = {
+        allowReordering: { type: "checkbox" as const, permission: true, label: { _: "Learners may reorder the items in this widget" }, attribute: "allow-reordering" },
     };
 
     #permissions = new PermissionsCore(this);

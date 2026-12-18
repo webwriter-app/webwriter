@@ -3,8 +3,10 @@
     tag: "ww-b-exercise",
     shadow: "open",
     extend: (Base) =>
-      class Quiz extends withExercise(withDeclarations(withWidgetRuntime(Base))) {
-        static actions = { clear: { label: (widget) => ({ _: `Clear ${widget.noun}` }) } }
+      class Quiz extends withExercise(withWidgetRuntime(Base)) {
+        get options() {
+          return { ...super.options, clear: { type: "button", label: { _: `Clear ${this.noun}` } } }
+        }
         noun = "answer"
         clear() {}
       },
@@ -12,7 +14,7 @@
 />
 
 <script module>
-  import { withDeclarations, withWidgetRuntime } from "@webwriter/svelte"
+  import { withWidgetRuntime } from "@webwriter/svelte"
   import { exerciseStore, scoreOf, withExercise } from "@webwriter/svelte/exercise"
 </script>
 

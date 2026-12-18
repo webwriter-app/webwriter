@@ -1,4 +1,5 @@
-import { addedListeners, assert, check, editorSetOption, equal, events, frame, listeners, listenerTypes, mount, mutations, run, typeInto, until, warnings } from "../../test/harness";
+import { widgetControls } from "@webwriter/widget/widget-options";
+import { addedListeners, assert, check, editorSetOption, equal, events, frame, listeners, listenerTypes, mount, mutations, run, transactions, typeInto, until, warnings } from "../../test/harness";
 import { formatDuration, parseDuration, SettingsCore, type SettingsDeclarations } from "@webwriter/widget/settings";
 import type { SettingsPlain } from "./index";
 import "./index";
@@ -101,22 +102,24 @@ check("types: durations are read and written as the editor's control does", () =
 check("options: one per setting next to the class's own, each with its attribute and the editor's fields unchanged", async () => {
     const widget = await card();
     // Read as plain records: the fields of every type of option at once.
-    const options: Record<string, Record<string, any>> = widget.options;
-    equal(Object.keys(options), ["caption", ...Object.keys(widget.settingsCore.declarations)], "static options are kept in front");
-    for (const [name, option] of Object.entries(options).slice(1)) {
+    const { fields, permissions, groups } = widgetControls(widget);
+    const options = { ...permissions, ...fields } as Record<string, Record<string, any>>;
+    equal(Object.keys(groups), ["time", "look"]);
+    equal(Object.keys(options).sort(), ["caption", "allowVolume", ...Object.keys(widget.settingsCore.declarations)].sort());
+    for (const [name, option] of Object.entries(options).filter(([name]) => name !== "caption")) {
         assert(typeof option.attribute === "string" || option.attribute === false, `${name} names its attribute`);
         assert(!("default" in option) && typeof option.disabled !== "function", `${name} passes no module field on`);
     }
     equal([options.sound.attribute, options.loop.attribute, options.heading.attribute, options.days.attribute], ["no-sound", "loop", "heading", "days"], "a boolean that is true by default has the negative attribute");
     equal([options.sound.inverted, "inverted" in options.loop, "inverted" in options.heading], [true, false, false], "and says that it is inverted");
-    assert(options.length.type === Number && options.heading.type === String && options.sound.type === Boolean, "constructors are passed on as they are");
+    assert(options.length.type === "duration" && options.heading.type === "text" && options.sound.type === "checkbox", "each option names its control");
     equal(
-        [options.length.control, options.length.min, options.length.max, options.length.group, options.size.steps, options.size.unit, options.volume.step, options.loop.control, options.theme.control],
+        [options.length.type, options.length.min, options.length.max, options.length.group, options.size.steps, options.size.unit, options.volume.step, options.loop.type, options.theme.type],
         ["duration", 5, 7200, "time", [16, 24, 40, 64], "px", 0.1, "switch", "segmented"],
     );
-    equal([options.days.type, options.days.multiple, options.shows.control, options.shape.options![1].children!.length], ["select", true, "tree", 2]);
+    equal([options.days.type, options.days.multiple, options.shows.type, options.shape.options![1].children!.length], ["select", true, "tree", 2]);
     equal([options.accent.type, options.accent.swatches, options.code.pattern, options.code.minlength, options.code.maxlength], ["color", ["#2563eb", "#16a34a", "#dc2626"], "[A-Z]{3}-\\d{2}", 6, 6]);
-    equal([options.note.multiline, options.heading.placeholder, options.target.type, options.target.selector], [true, { _: "What the time is for" }, "reference", "ww-settings-plain"]);
+    equal([options.note.type, options.heading.placeholder, options.target.type, options.target.selector], ["textarea", { _: "What the time is for" }, "reference", "ww-settings-plain"]);
     equal(["start", "day", "until", "contact", "link", "phone", "pin"].map((name) => options[name].type), ["time", "date", "datetime-local", "email", "url", "tel", "password"]);
 });
 
@@ -133,7 +136,7 @@ check("options: the editor's writes arrive for every kind, also the inverted boo
 
 check("options: by default the editor writes the negative attribute of an inverted boolean itself", async () => {
     const host = await mount(`<div><template shadowrootmode="open"><input type="checkbox" data-ww-setting="chart"></template></div>`);
-    const declarations = { chart: { type: Boolean, default: true }, plain: { type: Boolean } } satisfies SettingsDeclarations;
+    const declarations = { chart: { type: "checkbox", default: true }, plain: { type: "checkbox" } } satisfies SettingsDeclarations;
     const core = new SettingsCore(host, { declarations });
     core.connect();
     const { chart, plain }: Record<string, Record<string, any>> = core.editorOptions();
@@ -147,19 +150,14 @@ check("options: by default the editor writes the negative attribute of an invert
     core.disconnect();
 });
 
-check("options: negativeBooleans names the form: 'inverted' is the default, and 'property' declares attribute: false for an editor that sets the property", async () => {
-    const declarations = { chart: { type: Boolean, default: true }, plain: { type: Boolean } } satisfies SettingsDeclarations;
-    const markup = `<div><template shadowrootmode="open"><input type="checkbox" data-ww-setting="chart"></template></div>`;
-    const named = new SettingsCore(await mount(markup), { declarations, negativeBooleans: "inverted" });
-    equal([named.editorOptions().chart.attribute, (named.editorOptions().chart as { inverted?: boolean }).inverted], ["no-chart", true]);
-
-    const host = await mount<HTMLElement & { chart: boolean; options: unknown }>(markup);
-    const core = new SettingsCore(host, { declarations, negativeBooleans: "property" });
+check("options: a widget can expose a setting as a property when its setter owns reflection", async () => {
+    const host = await mount<HTMLElement & { chart: boolean; options: unknown }>(
+        `<div><template shadowrootmode="open"><input type="checkbox" data-ww-setting="chart"></template></div>`,
+    );
+    const core = new SettingsCore(host, { declarations: { chart: { type: "checkbox", default: true } } });
     core.defineProperties();
     core.connect();
-    host.options = core.editorOptions(); // where the editor reads the declaration
-    const { chart, plain } = core.editorOptions();
-    equal([chart.attribute, "inverted" in chart, plain.attribute, "inverted" in plain], [false, false, "plain", false]);
+    host.options = { chart: { type: "checkbox", attribute: false } };
     // What the editor does for `attribute: false`: it sets the property, and the widget reflects it.
     equal([editorSetOption(host, "chart", false), host.chart, host.hasAttribute("no-chart")], [true, false, true]);
     await frame();
@@ -313,7 +311,7 @@ check("disabled: the control is off with the reason as its description, the opti
     await frame();
     const volume = control(widget, "volume");
     const log = events("optionschange");
-    equal([volume.disabled, volume.hasAttribute("aria-description"), "disabled" in widget.options.volume], [false, false, false]);
+    equal([volume.disabled, volume.hasAttribute("aria-description"), "disabled" in widget.settingsCore.editorOptions().volume], [false, false, false]);
     widget.rounds = 2;
     await frame();
     equal(log.log, [], "no event for an ordinary change");
@@ -321,7 +319,7 @@ check("disabled: the control is off with the reason as its description, the opti
     widget.sound = false;
     await until(() => log.log.length === 1, "optionschange was not dispatched when the result changed");
     equal([volume.disabled, volume.getAttribute("aria-description"), volume.title], [true, "The sound is off", "The sound is off"]);
-    equal([widget.options.volume.disabled, widget.options.volume.disabledReason], [true, { _: "The sound is off", de: "Der Ton ist aus" }]);
+    equal(widget.settingsCore.editorOptions().volume.disabled, { _: "The sound is off", de: "Der Ton ist aus" });
     equal(widget.settingsCore.getSnapshot().disabled, { volume: { _: "The sound is off", de: "Der Ton ist aus" } });
     equal(editorSetOption(widget, "volume", 0.2), false, "the editor refuses the write");
     typeInto(volume, "0.9", "input", "change");
@@ -333,7 +331,7 @@ check("disabled: the control is off with the reason as its description, the opti
     await until(() => volume.getAttribute("aria-description") === "Der Ton ist aus", "the reason did not follow the language");
     widget.removeAttribute("no-sound");
     await until(() => !volume.disabled, "the control was not turned on again by a change of the attribute");
-    equal([volume.hasAttribute("aria-description"), volume.hasAttribute("title"), "disabled" in widget.options.volume, log.stop().filter((type) => type === "optionschange").length >= 2], [false, false, false, true]);
+    equal([volume.hasAttribute("aria-description"), volume.hasAttribute("title"), "disabled" in widget.settingsCore.editorOptions().volume, log.stop().filter((type) => type === "optionschange").length >= 2], [false, false, false, true]);
 });
 
 check("access: a bound control works in both modes, and data-ww-can on its label keeps it to those who may", async () => {
@@ -360,8 +358,8 @@ check("access: a bound control works in both modes, and data-ww-can on its label
 
 check("undo: an entry is one transaction from its first input to its change, and ends without one on blur, at rest and on disconnect", async () => {
     const widget = await card();
-    const log = events("ww-transactionstart", "ww-transactionend");
-    const steps = () => log.log.map((type) => (type === "ww-transactionstart" ? "start" : "end")).join(" ");
+    const log = transactions();
+    const steps = () => log.log.join(" ");
     const volume = control(widget, "volume");
     for (const value of ["0.6", "0.7", "0.8"]) typeInto(volume, value);
     equal([widget.getAttribute("volume"), steps()], ["0.8", "start"], "the attribute is written with every input, inside one open transaction");
@@ -384,12 +382,10 @@ check("undo: an entry is one transaction from its first input to its change, and
     await until(() => steps() === "start end start end start end", "an entry at rest did not end by itself", 5000);
     equal(widget.volume, 0.2);
 
-    // The widget has left the document by the time its transaction ends, so the event is seen on the widget itself.
-    const own: string[] = [];
-    for (const type of ["ww-transactionstart", "ww-transactionend"]) widget.addEventListener(type, () => own.push(type));
+    // The document can still observe the signal after the widget disconnects.
     typeInto(volume, "0.3");
     widget.remove();
-    await until(() => own.length === 2, "the open transaction did not end on disconnect");
+    await until(() => steps() === "start end start end start end start end", "the open transaction did not end on disconnect");
     log.stop();
 });
 
@@ -397,7 +393,7 @@ check("undo: an entry is one transaction from its first input to its change, and
 
 class OwnTemplate extends HTMLElement {
     static settings = {
-        speed: { type: Number, default: 2, min: 1, max: 8, label: { _: "Speed" }, disabled: (host: HTMLElement) => host.hasAttribute("locked") && { _: "Locked" } },
+        speed: { type: "number", default: 2, min: 1, max: 8, label: { _: "Speed" }, disabled: (host: HTMLElement) => host.hasAttribute("locked") && { _: "Locked" } },
         mode: { type: "select", default: "a", options: [{ value: "a" }, { value: "b", label: { _: "Second mode", de: "Zweiter Modus" } }], label: { _: "Mode", de: "Modus" } },
         tint: { type: "color", default: "#000000", swatches: ["#ff0000"] },
     } satisfies SettingsDeclarations;
@@ -449,7 +445,7 @@ check("template: a label, a name, a caption, choices, a step and a list that the
 // ── Development warnings and teardown ─────────────────────────────────────
 
 class Careless extends HTMLElement {
-    static settings = { size: { type: Number, default: 1, group: "missing" }, items: { type: Array as unknown as StringConstructor } } satisfies SettingsDeclarations;
+    static settings = { size: { type: "number", default: 1 }, items: { type: "array" as "text" } } satisfies SettingsDeclarations;
     size = 3;
     core = new SettingsCore(this);
     constructor() {
@@ -459,7 +455,7 @@ class Careless extends HTMLElement {
 }
 customElements.define("ww-settings-careless", Careless);
 
-check("development: a shadowing field, an undeclared group, a structured type, an unknown name and a mark without Permissions are reported once", async () => {
+check("development: a shadowing field, a structured type, an unknown name and a mark without Permissions are reported once", async () => {
     const log = warnings();
     const host = await mount<Careless>(`<ww-settings-careless></ww-settings-careless>`);
     host.core.connect();
@@ -468,10 +464,10 @@ check("development: a shadowing field, an undeclared group, a structured type, a
     host.core.connect();
     host.core.disconnect();
     const messages = log.stop();
-    for (const part of [`a class field named "size" shadows the setting`, `names the group "missing"`, `"items" is an object or an array`, `data-ww-setting="sise" names no declared setting`, `marked data-ww-can, but the widget has no Permissions`]) {
+    for (const part of [`a class field named "size" shadows the setting`, `"items" is an object or an array`, `data-ww-setting="sise" names no declared setting`, `marked data-ww-can, but the widget has no Permissions`]) {
         equal(messages.filter((message) => message.includes(part)).length, 1, `warning about: ${part}`);
     }
-    equal(messages.length, 5);
+    equal(messages.length, 4);
 
     // Warnings are counted per class, so a class that has not been checked yet shows whether the example is clean.
     customElements.define("ww-settings-plain-again", class extends (customElements.get("ww-settings-plain") as typeof HTMLElement) {});

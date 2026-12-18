@@ -52,7 +52,7 @@ export class Bench extends ExampleElement {
         allowEditing: { type: Boolean, attribute: "allow-editing", reflect: true },
     };
 
-    static permissions = { allowEditing: { label: { _: "Learners may change the scene" } } };
+    options = { allowEditing: { type: "checkbox" as const, permission: true, label: { _: "Learners may change the scene" } } };
 
     static styles = css`
         :host { display: block; font: 12px system-ui, sans-serif; --ww-scene-selection: rgb(200, 0, 120); }

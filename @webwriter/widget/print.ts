@@ -45,23 +45,19 @@ export function documentAddress(doc: Document = document): string | null {
   }
 }
 
-// Shown on paper only. The class is the editor's print hook: it covers a print preview that sends no print media.
+// Keep the note ready in the shadow tree. The browser switches its visibility for print.
 const css = `
 [data-ww-print-note] { display: none; box-sizing: border-box; margin-block: 0.5em; padding: 0.5em 0.75em; border: 1px solid currentColor; font: 0.875em/1.4 system-ui, sans-serif; break-inside: avoid; overflow-wrap: anywhere; }
 @media print { [data-ww-print-note] { display: block; } }
-:host(.ww-beforeprint) [data-ww-print-note] { display: block; }
 [data-ww-print-address] { display: block; margin-block-start: 0.25em; font-family: ui-monospace, monospace; }
 `
 
 /**
- * A short note that appears on paper only, for a widget that has no print view: the
- * interactive content is not shown, and the reader is told to open the document
- * online, with its address where known. The text is in the widget's language.
+ * A localized note for a widget that has no print view. It tells the reader to
+ * open the document online and includes the document address when known.
  *
- * The note is a `<p data-ww-print-note>`. The module fills one that the template has, so
- * the widget decides where it goes; without one it adds its own at the end of the shadow root.
- * It is hidden on screen, and shown for the `print` media and while the editor marks the widget
- * with the class `ww-beforeprint`.
+ * The module fills a `<p data-ww-print-note>` in the template or appends its own at
+ * the end of the shadow root. The note is hidden on screen and shown by `@media print`.
  */
 export class PrintNoteCore extends ModuleCore<PrintNoteSnapshot> {
   #messages: Messages<PrintMessages>

@@ -1,5 +1,5 @@
 import {ModuleCore, warnOnce, type CoreOptions} from "./base.js"
-import type {WidgetHost, WidgetRuntime, WidgetSnapshot} from "./index.js"
+import type {WidgetDataScope, WidgetHost, WidgetRuntime, WidgetSnapshot} from "./index.js"
 import {isEditing} from "./permissions.js"
 import {transaction, transactionOpen} from "./transaction.js"
 
@@ -8,15 +8,15 @@ import {transaction, transactionOpen} from "./transaction.js"
  * passed as it is; another source of the block gives these three members.
  */
 export type DataRuntime = Pick<WidgetRuntime, "subscribe" | "setData"> & {
-  /** `data` is the text of the block, `dataReady` is false while a managed scope loads, `dataSlot` is the block's `slot`. */
-  getSnapshot(): Pick<WidgetSnapshot, "data" | "dataReady"> & Partial<Pick<WidgetSnapshot, "dataSlot">>
+  /** `data` is the text of the block. `dataReady` is false while a managed scope loads. */
+  getSnapshot(scope?: WidgetDataScope): Pick<WidgetSnapshot, "data" | "dataReady"> & Partial<Pick<WidgetSnapshot, "dataBlock">>
 }
 
 /**
  * What a block holds, which decides how the helper creates it:
  * - `"participant"`: the data of a reader or a session. The block gets
  *   `slot="data"`, so the host keeps it per participant (or per group, or for
- *   everyone, with `shared`).
+ *   everyone, with `data-scope`).
  * - `"document"`: content of the document that every reader sees, saved with
  *   the document.
  *
@@ -36,6 +36,8 @@ export type JsonDataOptions<T extends object> = CoreOptions & {
   changed?: (value: T) => void
   /** The kind of block the first write creates. Default: `"participant"`. */
   block?: DataBlockKind
+  /** Read and write the participant block with this explicit data-scope attribute. */
+  scope?: WidgetDataScope
   /** Default: `host.widgetRuntime`. */
   runtime?: DataRuntime
   /** How to tell edit mode. Default: `isEditing(host)`. */
@@ -243,14 +245,14 @@ export class JsonDataCore<T extends object> extends ModuleCore<JsonDataSnapshot<
     this.#editing = editing
     if(left) this.#write()
     this.#read()
-    if(this.#waiting && this.#runtime.getSnapshot().dataReady) this.#write()
+    if(this.#waiting && this.#runtime.getSnapshot(this.#options.scope).dataReady) this.#write()
   }
 
   /** Take in the block's current text if the scope is ready and the text is new. */
   #read() {
     // The runtime tells its subscribers during a write. That text is the core's own: #write() notes it.
     if(this.#writing) return
-    const {data, dataReady, dataSlot} = this.#runtime.getSnapshot()
+    const {data, dataReady, dataBlock} = this.#runtime.getSnapshot(this.#options.scope)
     if(!dataReady || data === this.#seen) return
     this.#seen = data
     const defaults = this.#options.defaults as Json
@@ -264,7 +266,7 @@ export class JsonDataCore<T extends object> extends ModuleCore<JsonDataSnapshot<
       this.#publish()
       return this.#report(error, data)
     }
-    if(data !== null && dataSlot !== undefined) this.#checkKind(dataSlot)
+    if(dataBlock) this.#checkKind(dataBlock.getAttribute("slot"))
     this.#invalid = false
     const before = this.#base
     // Empty for the echo of the helper's own write and for the same value serialised in another way.
@@ -294,7 +296,7 @@ export class JsonDataCore<T extends object> extends ModuleCore<JsonDataSnapshot<
     if(!this.#pending) return
     const runtime = this.#runtime
     // The scope is pending: keep the change and write it when the scope is ready.
-    if(this.host.isConnected && !runtime.getSnapshot().dataReady) return void (this.#waiting = true)
+    if(this.host.isConnected && !runtime.getSnapshot(this.#options.scope).dataReady) return void (this.#waiting = true)
     // A snapshot that arrived since the change must not be overwritten.
     this.#read()
     if(this.#invalid && !this.#force) {
@@ -314,10 +316,11 @@ export class JsonDataCore<T extends object> extends ModuleCore<JsonDataSnapshot<
         if(part === undefined) delete next[key]
         else next[key] = part
       }
-      const create = runtime.getSnapshot().data === null && (this.#options.block ?? "participant") === "participant"
+      const create = runtime.getSnapshot(this.#options.scope).data === null && (this.#options.block ?? "participant") === "participant"
       this.#writing = true
       try {
-        transaction(this.host, () => runtime.setData("application/json", JSON.stringify(next), create ? {slot: "data"} : undefined))
+        const attrs: Record<string, string> | undefined = this.#options.scope ? {"data-scope": this.#options.scope} : create ? {slot: "data"} : undefined
+        transaction(this.host, () => runtime.setData("application/json", JSON.stringify(next), attrs))
       } catch(error) {
         this.#writing = false
         // A disconnected widget cannot write to a managed scope: try again after the reconnect.
@@ -330,7 +333,7 @@ export class JsonDataCore<T extends object> extends ModuleCore<JsonDataSnapshot<
       this.#writing = false
       this.#base = next
       this.#invalid = this.#force = false
-      const written = runtime.getSnapshot()
+      const written = runtime.getSnapshot(this.#options.scope)
       // The runtime may store the text in another form, for example with "<" escaped.
       this.#seen = written.data
       // A participant block that was just created belongs to the host from now on. Until its

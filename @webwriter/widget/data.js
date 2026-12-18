@@ -129,12 +129,12 @@ class JsonDataCore extends ModuleCore {
     this.#editing = editing;
     if (left) this.#write();
     this.#read();
-    if (this.#waiting && this.#runtime.getSnapshot().dataReady) this.#write();
+    if (this.#waiting && this.#runtime.getSnapshot(this.#options.scope).dataReady) this.#write();
   }
   /** Take in the block's current text if the scope is ready and the text is new. */
   #read() {
     if (this.#writing) return;
-    const { data, dataReady, dataSlot } = this.#runtime.getSnapshot();
+    const { data, dataReady, dataBlock } = this.#runtime.getSnapshot(this.#options.scope);
     if (!dataReady || data === this.#seen) return;
     this.#seen = data;
     const defaults = this.#options.defaults;
@@ -148,7 +148,7 @@ class JsonDataCore extends ModuleCore {
       this.#publish();
       return this.#report(error, data);
     }
-    if (data !== null && dataSlot !== void 0) this.#checkKind(dataSlot);
+    if (dataBlock) this.#checkKind(dataBlock.getAttribute("slot"));
     this.#invalid = false;
     const before = this.#base;
     const changed = [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(parsed)])].filter((key) => !sameJson(before[key], parsed[key]));
@@ -172,7 +172,7 @@ class JsonDataCore extends ModuleCore {
     this.#waiting = false;
     if (!this.#pending) return;
     const runtime = this.#runtime;
-    if (this.host.isConnected && !runtime.getSnapshot().dataReady) return void (this.#waiting = true);
+    if (this.host.isConnected && !runtime.getSnapshot(this.#options.scope).dataReady) return void (this.#waiting = true);
     this.#read();
     if (this.#invalid && !this.#force) {
       warnOnce(
@@ -191,10 +191,11 @@ class JsonDataCore extends ModuleCore {
         if (part === void 0) delete next[key];
         else next[key] = part;
       }
-      const create = runtime.getSnapshot().data === null && (this.#options.block ?? "participant") === "participant";
+      const create = runtime.getSnapshot(this.#options.scope).data === null && (this.#options.block ?? "participant") === "participant";
       this.#writing = true;
       try {
-        transaction(this.host, () => runtime.setData("application/json", JSON.stringify(next), create ? { slot: "data" } : void 0));
+        const attrs = this.#options.scope ? { "data-scope": this.#options.scope } : create ? { slot: "data" } : void 0;
+        transaction(this.host, () => runtime.setData("application/json", JSON.stringify(next), attrs));
       } catch (error) {
         this.#writing = false;
         if (error instanceof DOMException && error.name === "InvalidStateError") return void (this.#waiting = true);
@@ -206,7 +207,7 @@ class JsonDataCore extends ModuleCore {
       this.#writing = false;
       this.#base = next;
       this.#invalid = this.#force = false;
-      const written = runtime.getSnapshot();
+      const written = runtime.getSnapshot(this.#options.scope);
       this.#seen = written.data;
       if (this.host.isConnected && !written.dataReady) {
         this.#waiting = true;

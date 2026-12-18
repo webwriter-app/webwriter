@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {spawnSync} from "node:child_process"
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
+import {closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {fileURLToPath} from "node:url"
@@ -9,6 +9,23 @@ import {expect, it} from "vitest"
 const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url))
 const docs = new URL("../domeditor/docs/widgets/", import.meta.url)
 
+// The CLI redirects long guides to a temporary file when stdout is a pipe.
+// Redirect it explicitly here so every test can inspect the complete Markdown.
+function retrieve(ids: string) {
+  const directory = mkdtempSync(join(tmpdir(), "webwriter-guidance-test-"))
+  const path = join(directory, "guides.md")
+  const output = openSync(path, "w")
+  try {
+    const result = spawnSync(process.execPath, [cli, "retrieve", ids], {stdio: ["ignore", output, "pipe"]})
+    expect(result.status).toBe(0)
+    return readFileSync(path, "utf8")
+  }
+  finally {
+    closeSync(output)
+    rmSync(directory, {recursive: true, force: true})
+  }
+}
+
 function run(...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], {encoding: "utf8"})
 }
@@ -16,7 +33,7 @@ function run(...args: string[]) {
 it.each([
   ["widget package exports", "reference/distribution"],
   ["participant data scopes", "guides/sharing"],
-  ["optionschange", "reference/options-actions"],
+  ["optionschange", "reference/options"],
   ["withWidgetRuntime", "reference/adapters"],
 ])("finds %s in the WebWriter documentation", (query, id) => {
   const result = run("search", query)
@@ -33,14 +50,53 @@ it("lists distinct documentation paths and omits example files", () => {
   expect(ids).toEqual(expect.arrayContaining(["index", "guides/index", "reference/index"]))
   expect(new Set(ids).size).toBe(ids.length)
   expect(ids.some(id => id.startsWith("examples/"))).toBe(false)
+  expect(ids.some(id => id.startsWith("reference/.shared/"))).toBe(false)
+})
+
+it("keeps the task categories and all guide links in the offline guide index", () => {
+  const markdown = retrieve("guides/index")
+  const sections = markdown.split(/^## /m).slice(1)
+  expect(sections.map(section => section.split("\n")[0])).toEqual([
+    "Authoring", "Presentation", "State and participation", "Build and distribution",
+  ])
+  expect(sections[0]).toContain("[Support editing](editing.md)")
+  expect(retrieve("guides/editing")).toContain("## Configure the drawer")
+  expect(sections[2]).toContain("[Make data reactive](reactivity.md)")
+  const guides = sections.map(section => Array.from(section.matchAll(/\]\(([\w-]+)\.md\)/g), match => match[1]))
+  expect(guides.map(group => group.length)).toEqual([4, 4, 4, 4])
+  expect(new Set(guides.flat()).size).toBe(16)
+  const listed = JSON.parse(run("list").stdout).map(({id}) => id)
+    .filter(id => id.startsWith("guides/") && id !== "guides/index")
+  expect(listed.sort()).toEqual(guides.flat().map(name => `guides/${name}`).sort())
+  expect(markdown).not.toContain("<!-- widget-capabilities -->")
+})
+
+it("groups the reference pages by topic in the offline index", () => {
+  const sections = retrieve("reference/index").split(/^## /m).slice(1)
+  expect(sections.map(section => [
+    section.split("\n")[0],
+    Array.from(section.matchAll(/\]\(([\w-]+)\.md\)/g), match => match[1]),
+  ])).toEqual([
+    ["Package and document structure", ["distribution", "keywords", "editing-configuration", "content-expressions"]],
+    ["Editor integration", ["runtime", "options", "styling"]],
+    ["Data and connections", ["connections", "data", "aggregated-view", "standalone"]],
+    ["Tools and libraries", ["adapters", "build-test", "guidance"]],
+  ])
+})
+
+it("includes the matching permission examples on the public reference pages", () => {
+  for(const [id, example] of [["reference/lit", "@webwriter/lit/permissions"], ["reference/adapters", "@webwriter/widget/permissions"]]) {
+    const markdown = retrieve(id)
+    expect(markdown).toContain("### Permissions")
+    expect(markdown).toContain(example)
+    expect(markdown).toContain("permission: true")
+    expect(markdown).not.toContain("<!-- include:.shared/")
+  }
 })
 
 it("retrieves the Markdown for multiple IDs in order", () => {
   const ids = ["reference/distribution", "guides/migrations"]
-  const result = run("retrieve", ids.join(","))
-
-  expect(result.status).toBe(0)
-  expect(result.stdout).toBe(ids.map(id => {
+  expect(retrieve(ids.join(","))).toBe(ids.map(id => {
     const markdown = readFileSync(new URL(`${id}.md`, docs), "utf8")
     return `--- docs/widgets/${id}.md ---\n\n${markdown.trimEnd()}\n`
   }).join("\n"))
@@ -93,6 +149,36 @@ it("resolves manifest badges without losing format, language, or version values"
       ["widget-lang-fr-CA", ["guides/localization"]],
       ["widget-online", ["guides/libraries"]],
       ["widget-convertible-from-.puml", ["guides/conversions"]],
+    ])
+  }
+  finally {
+    rmSync(directory, {recursive: true})
+  }
+})
+
+it("infers manifest badges from exports and declarations without importing the widget", () => {
+  const directory = mkdtempSync(join(tmpdir(), "widget metadata "))
+  try {
+    const manifest = join(directory, "package.json")
+    writeFileSync(manifest, JSON.stringify({
+      keywords: ["webwriter-widget", "widget-responsive"],
+      exports: {
+        "./tests/demo.*": {browser: "./test.*"}, "./widgets/ww-poll.js": "./poll.js",
+        "./editing-config.json": {default: "./config.json"}, "./custom-elements.json": "./elements.json",
+      },
+      editingConfig: {"./widgets/ww-poll": {sharedData: true}},
+    }))
+    writeFileSync(join(directory, "config.json"), JSON.stringify({"./widgets/ww-poll.js": {sharedData: false, content: "p+"}}))
+    writeFileSync(join(directory, "elements.json"), JSON.stringify({modules: [{declarations: [
+      {tagName: "ww-poll", members: [{kind: "field", name: "options"}], signals: [{name: "votes"}]},
+    ]}]}))
+    const result = run("badges", manifest)
+    expect(result.status).toBe(0)
+    const badges = JSON.parse(result.stdout)
+    expect(badges.find(({keyword}) => keyword === "widget-configurable").guides).toEqual(["guides/editing"])
+    expect(badges.map(({keyword}) => keyword).sort()).toEqual([
+      "webwriter-widget", "widget-configurable", "widget-has-content", "widget-reactive",
+      "widget-responsive", "widget-shareable", "widget-testable",
     ])
   }
   finally {

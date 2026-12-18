@@ -46,3 +46,47 @@ export function normalizeEditingConfig(config) {
 export function mergeEditingConfig(external, inline) {
   return mergeConfigValue(normalizeEditingConfig(external), normalizeEditingConfig(inline))
 }
+
+/** Match script and wildcard exports exactly as the package loader does. */
+export function packageScriptPath(target) {
+  if(target?.endsWith(".*")) return target.slice(0, -1) + "js"
+  if(/\.(?:m?js|ts)$/i.test(target)) return target
+}
+
+const list = value => Array.isArray(value) ? value : []
+const named = value => typeof value === "string" && value.trim().length > 0
+
+/** Resolve badges without running the package or changing its npm discovery keywords. */
+export function packageKeywords(manifest, editingConfig = normalizeEditingConfig(manifest.editingConfig), elements) {
+  const generated = new Set()
+  const tags = new Set()
+  for(const [name, target] of Object.entries(manifest.exports ?? {})) {
+    if(!packageScriptPath(resolvePackageExport(target))) continue
+    if(name.startsWith("./tests/")) generated.add("widget-testable")
+    if(!name.startsWith("./widgets/") || name.endsWith(".icon.svg")) continue
+    const key = editingConfigKey(name)
+    tags.add(key.split("/").at(-1))
+    const config = editingConfig[key]
+    if(config?.sharedData === true) generated.add("widget-shareable")
+    const children = typeof config?.content === "string" && config.content.match(/[a-z_][\w-]*/gi)
+    if(children && children.some(child => child !== "script")) generated.add("widget-has-content")
+  }
+  for(const module of list(elements?.modules)) {
+    for(const declaration of list(module?.declarations)) {
+      if(!tags.has(declaration?.tagName)) continue
+      const fields = list(declaration.members).filter(field => field?.kind === "field" && !field.static
+        && (!field.privacy || field.privacy === "public")
+        && (field.default === undefined || typeof field.default === "string" && !/^\s*(\{\s*\}|null|undefined)\s*$/.test(field.default)))
+      const settings = list(declaration.mixins).some(mixin => mixin?.name === "Settings" && mixin.package === "@webwriter/lit/settings")
+      if(settings || fields.some(field => field.name === "options")) generated.add("widget-configurable")
+      if(list(declaration.signals).some(signal => named(signal?.name)) || list(declaration.effects).some(effect => named(effect?.attribute))
+        || fields.some(field => field.name === "signals" || field.name === "effects")) generated.add("widget-reactive")
+    }
+  }
+  // Tests and sharing require a corresponding export or config. Other capabilities
+  // can be implemented without machine-readable declarations, e.g. a content slot.
+  const keywords = list(manifest.keywords).filter(keyword => typeof keyword === "string"
+    && !/^widget-(testable|shareable)$/i.test(keyword))
+  for(const keyword of keywords) generated.delete(keyword.toLowerCase())
+  return [...keywords, ...generated]
+}

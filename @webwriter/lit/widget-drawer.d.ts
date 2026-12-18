@@ -6,7 +6,7 @@ export type WidgetStorageDestination = {
     kind: "http";
     url: string;
 };
-/** Opt-in settings, actions, conversions, and result storage for a widget.
+/** Opt-in settings, actions and result storage for a widget.
  * Register this component in the widget's scoped registry and pass the widget. */
 export declare class WidgetDrawer extends LitElement {
     static properties: {
@@ -61,10 +61,7 @@ export declare class WidgetDrawer extends LitElement {
     private invoke;
     private pick;
     private filePicked;
-    private formats;
-    private convert;
     private renderActions;
-    private renderConversions;
     private renderStorage;
     protected render(): typeof nothing | import("lit-html").TemplateResult<1>;
 }

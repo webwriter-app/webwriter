@@ -1,5 +1,5 @@
+import type {Options} from "@webwriter/widget"
 import type {LitElement, PropertyDeclaration} from "lit"
-import {resolveDeclarations} from "@webwriter/widget"
 import {
   SettingsCore,
   normalizeSetting,
@@ -8,7 +8,6 @@ import {
   serializeSetting,
   settingAttribute,
   settingDefault,
-  type EditorOption,
   type SettingDeclaration,
   type SettingsDeclarations,
   type SettingsOptions,
@@ -25,19 +24,18 @@ type Constructor<T = object> = new (...args: any[]) => T
 export type SettingsHost = {
   /** The core: `set(name, value)` writes a setting as one undo step, `labelOf(name)` gives its label in the widget's language. */
   readonly settingsCore: SettingsCore
-  /** The editor's option declarations: the class's `static options` and one per setting. */
-  readonly options: Record<string, EditorOption>
+  /** The editor's option declarations: the base instance's controls and one per setting. */
+  readonly options: Options
 }
 
 /**
  * Options of the mixin: those of the core that a widget chooses. A boolean
  * that defaults to true is declared to the editor with its negative attribute
- * and `inverted: true`; `negativeBooleans: "property"` declares it with
- * `attribute: false` instead, for an editor that does not know `inverted`.
+ * and `inverted: true`.
  */
-export type SettingsMixinOptions = Pick<SettingsOptions, "entryTimeout" | "negativeBooleans" | "messages">
+export type SettingsMixinOptions = Pick<SettingsOptions, "entryTimeout" | "messages">
 
-type LitClass = typeof LitElement & {settings?: SettingsDeclarations; options?: Record<string, EditorOption>}
+type LitClass = typeof LitElement & {settings?: SettingsDeclarations}
 
 const stored = new WeakMap<object, Record<string, SettingValue | undefined>>()
 const defined = new WeakSet<object>()
@@ -80,14 +78,14 @@ function defineSetting(Class: LitClass, name: string, declaration: SettingDeclar
  * mixin, which also types the properties, choices as unions:
  *
  *     class Sim extends Settings(LitElementWw, {
- *         population: {type: Number, default: 200, min: 10, max: 2000},
- *         showChart: {type: Boolean, default: true},      // stored as no-show-chart, declared with inverted: true
+ *         population: {type: "number", default: 200, min: 10, max: 2000},
+ *         showChart: {type: "checkbox", default: true},      // stored as no-show-chart, declared with inverted: true
  *     }) {}
  *
  * A label, description or placeholder may be a function of the widget, for a
  * text from the widget's own catalog. The editor reads it again when it changes:
  *
- *     speed: {type: Number, label: (widget: {msg: MsgFn}) => widget.msg("Speed")}
+ *     speed: {type: "number", label: (widget: {msg: MsgFn}) => widget.msg("Speed")}
  *
  * `static settings = {…}` on a class that extends `Settings(LitElementWw)`
  * does the same, but TypeScript then needs a `declare` for every property.
@@ -122,9 +120,8 @@ export function Settings<Base extends Constructor<LitElement>, const S extends S
       })
     }
 
-    get options(): Record<string, EditorOption> {
-      // The class's own options may have texts that are functions; the editor gets their answers.
-      return {...resolveDeclarations(this, (this.constructor as LitClass).options as never), ...this.settingsCore.editorOptions()} as Record<string, EditorOption>
+    get options(): Options {
+      return {...Reflect.get(base.prototype, "options", this), ...this.settingsCore.editorOptions()}
     }
   }
   return WithSettings as unknown as Base & Constructor<SettingsHost & SettingValues<S>> & {settings?: SettingsDeclarations}

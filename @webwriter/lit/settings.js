@@ -1,4 +1,3 @@
-import { resolveDeclarations } from "@webwriter/widget";
 import {
   SettingsCore,
   normalizeSetting,
@@ -64,7 +63,7 @@ function Settings(base, declarations, options = {}) {
       });
     }
     get options() {
-      return { ...resolveDeclarations(this, this.constructor.options), ...this.settingsCore.editorOptions() };
+      return { ...Reflect.get(base.prototype, "options", this), ...this.settingsCore.editorOptions() };
     }
   }
   return WithSettings;

@@ -39,30 +39,33 @@ export const getMochaConfig = () => ({
 })
 
 /**
- * Connect an effect of a widget to a source for the length of a test, the way
- * the editor does for an authored link. Create the source with `signal` or
- * `computed` from `@webwriter/widget/signals`, or from `@webwriter/lit`, so
- * that the source and the widget share one Signals implementation.
- *
- * Looks the effect up in the widget's `effects` (instance first, then
- * the class). Throws when the widget has no such effect, or when `shape` is
- * given and the effect lists `accepts` without it, which is where the editor
- * would leave the link unconnected.
+ * Connect a receiving widget to a published signal for the length of a test.
+ * Pass the same declaration the widget publishes, including its read-only
+ * signal and any shape that a receiving effect requires.
  *
  * @param {HTMLElement} widget The receiving widget.
  * @param {string} attribute The effect attribute, such as `"data-from"`.
- * @param {{get(): unknown}} source The signal to connect.
- * @param {{shape?: string}} [options] The declared shape of the source.
+ * @param {import("@webwriter/widget").SignalDeclaration} source A published entry, such as `sensor.signals.temperature`.
  * @returns {{lifetime: AbortSignal, disconnect(): void}} `disconnect()` aborts the lifetime like the editor does when the link ends. It is safe to call twice.
  */
-export function connectEffect(widget, attribute, source, options = {}) {
-  const effect = (widget.effects ?? widget.constructor.effects)?.[attribute]
-  if(typeof effect?.connect !== "function") throw new Error(`<${widget.localName}> declares no effect "${attribute}"`)
-  const {shape} = options
-  if(shape !== undefined && Array.isArray(effect.accepts) && effect.accepts.length && !effect.accepts.includes(shape)) {
-    throw new Error(`Effect "${attribute}" of <${widget.localName}> accepts ${effect.accepts.join(", ")}, not ${shape}`)
+export function connectEffect(widget, attribute, source) {
+  const effects = widget.effects
+  const effect = effects && Object.hasOwn(effects, attribute) && effects[attribute]
+  if(!/^[a-z_][a-z0-9_.-]*$/.test(attribute) || typeof effect?.connect !== "function") {
+    throw new Error(`<${widget.localName}> declares no effect "${attribute}"`)
+  }
+  const {signal, shape} = source ?? {}
+  if(!signal || typeof signal !== "object" || typeof signal.get !== "function" || "set" in signal) {
+    throw new TypeError("Pass a signal declaration with a read-only signal")
+  }
+  if(Array.isArray(effect.accepts) && effect.accepts.length && (typeof shape !== "string" || !effect.accepts.includes(shape))) {
+    throw new Error(`Effect "${attribute}" of <${widget.localName}> accepts ${effect.accepts.join(", ")}. Received ${shape ?? "no shape"}.`)
   }
   const controller = new AbortController()
-  effect.connect.call(widget, source, controller.signal)
+  try { effect.connect.call(widget, signal, controller.signal) }
+  catch(error) {
+    controller.abort()
+    throw error
+  }
   return {lifetime: controller.signal, disconnect: () => controller.abort()}
 }

@@ -15,5 +15,5 @@ export type ShortcutsBinding = {
   labelsOf(action: string): string[]
 }
 
-/** Binds Shortcuts. The keys are on `static actions`; define the methods with `injectActions()`. A method that returns `false` declines the key. */
+/** Binds Shortcuts. The keys are on `options`; define the methods with `injectActions()`. A method that returns `false` declines the key. */
 export function injectShortcuts(options?: BindingOptions<ShortcutsOptions>): ShortcutsBinding

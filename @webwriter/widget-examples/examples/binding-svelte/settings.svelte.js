@@ -1,5 +1,5 @@
 import 'svelte/internal/disclose-version';
-import { withDeclarations, withWidgetRuntime } from "@webwriter/svelte";
+import { withWidgetRuntime } from "@webwriter/svelte";
 import { withSettings } from "@webwriter/svelte/settings";
 import * as $ from 'svelte/internal/client';
 import { helpStore } from "@webwriter/svelte/help";
@@ -9,12 +9,11 @@ import { settingsStore } from "@webwriter/svelte/settings";
 
 const settings = {
 	speed: {
-		type: Number,
+		type: "range",
 		default: 1,
 		min: 0,
 		max: 10,
 		step: 1,
-		control: "range",
 		label: (widget) => ({ _: `Speed of ${widget.subject}` }),
 		description: (widget) => ({ _: `How fast ${widget.subject} runs` })
 	},
@@ -30,7 +29,7 @@ const settings = {
 			{ value: "busy", label: { _: "Busy" } }
 		]
 	},
-	loud: { type: Boolean, default: true, label: { _: "Loud" } }
+	loud: { type: "checkbox", default: true, label: { _: "Loud" } }
 };
 
 var root = $.from_html(`<form class="svelte-1dw4jtp"><label><span data-ww-setting-label="speed"></span><input type="range" data-ww-setting="speed"/></label> <label><span data-ww-setting-label="mode"></span><select data-ww-setting="mode"></select></label> <label><span data-ww-setting-label="loud"></span><input type="checkbox" data-ww-setting="loud"/></label></form> <p class="speed"> </p> <button data-ww-help="Resets the card" data-ww-can="allowReset" class="reset">Reset</button> <button data-ww-help-toggle="" class="help">?</button> <p class="mode"> </p> <p class="print-text"> </p> <p class="help-state"> </p>`, 1);
@@ -87,18 +86,18 @@ export default function Settings($$anchor, $$props) {
 	$$cleanup();
 }
 
-customElements.define('ww-b-settings', $.create_custom_element(Settings, {}, [], [], { mode: 'open' }, (Base) => class Card extends withSettings(withDeclarations(withWidgetRuntime(Base)), settings) {
-	// A text of a declaration may be a function of the widget: here of its `subject`.
+customElements.define('ww-b-settings', $.create_custom_element(Settings, {}, [], [], { mode: 'open' }, (Base) => class Card extends withSettings(withWidgetRuntime(Base), settings) {
 	subject = "the card";
 
-	static options = {
-		note: {
-			type: String,
-			label: (widget) => ({ _: `Note on ${widget.subject}` })
-		}
-	};
-
-	static permissions = {
-		allowReset: { label: (widget) => ({ _: `Reset ${widget.subject}` }) }
-	};
+	get options() {
+		return {
+			...super.options,
+			note: { type: "text", label: { _: `Note on ${this.subject}` } },
+			allowReset: {
+				type: "checkbox",
+				permission: true,
+				label: { _: `Reset ${this.subject}` }
+			}
+		};
+	}
 }));

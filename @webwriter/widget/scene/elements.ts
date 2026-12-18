@@ -2,6 +2,7 @@
 // one tells its `ww-scene` when it was added, changed or removed, and the scene
 // mirrors it into its renderer.
 import {MARKERS, type MarkerKind, type OutlineKind, type Point, type Rect, type Route} from "./geometry.js"
+import {sharedSheet, sheet} from "./controls.js"
 
 /** What a scene element needs from the `ww-scene` around it. */
 export interface SceneLike extends HTMLElement {
@@ -14,18 +15,12 @@ export interface SceneLike extends HTMLElement {
 /** What a `ww-image` or a `ww-sprites` batch draws: an image URL or an image source such as a canvas. */
 export type Picture = string | CanvasImageSource
 
-function sheet(css: string): CSSStyleSheet {
-  const result = new CSSStyleSheet()
-  result.replaceSync(css)
-  return result
-}
-
 /**
  * Defaults for the children of a scene or a group. They are `::slotted` rules, so
  * any rule of the widget wins. Drawn elements generate no box; the renderer reads
  * their computed style.
  */
-export const slottedSheet = sheet(`
+export const slottedSheet = sharedSheet(`
 ::slotted(*) { pointer-events: auto; }
 ::slotted(ww-path), ::slotted(ww-shape), ::slotted(ww-text), ::slotted(ww-image), ::slotted(ww-sprites) { display: none; }
 ::slotted(ww-path) { fill: none; stroke: currentColor; stroke-width: 1px; }
@@ -50,15 +45,22 @@ class Placement {
 
   constructor(
     readonly element: HTMLElement,
-    shared: CSSStyleSheet[],
+    readonly shared: ((doc: Document) => CSSStyleSheet)[],
   ) {
     const root = element.attachShadow({mode: "open"})
     root.innerHTML = "<slot></slot>"
-    root.adoptedStyleSheets = shared
-    if(TYPED_ATTR) return
-    const own = sheet(":host {}")
-    root.adoptedStyleSheets = [...shared, own]
-    this.#rule = (own.cssRules[0] as CSSStyleRule).style
+    this.adopt()
+  }
+
+  adopt() {
+    const root = this.element.shadowRoot!
+    const sheets = this.shared.map(get => get(root.ownerDocument))
+    if(!TYPED_ATTR) {
+      const own = sheet(root.ownerDocument, ":host {}")
+      this.#rule = (own.cssRules[0] as CSSStyleRule).style
+      sheets.push(own)
+    }
+    root.adoptedStyleSheets = sheets
   }
 
   /** `values` are what the attributes say. `preview`, if given, overrides them for now. */
@@ -153,7 +155,7 @@ export abstract class SceneItem extends HTMLElement {
   }
 }
 
-const nodeSheet = sheet(`
+const nodeSheet = sharedSheet(`
 :host { position: absolute; left: 0; top: 0; box-sizing: border-box;
     translate: attr(x px, 0px) attr(y px, 0px); width: attr(width px, auto); height: attr(height px, auto); }
 :host([movable]) { touch-action: none; user-select: none; }
@@ -202,6 +204,10 @@ export class SceneNode extends SceneItem {
   static attributes = ["width", "height", "resizable", "outline", "radius"]
   #placement = new Placement(this, [nodeSheet])
   #ownTabindex = false
+
+  adoptedCallback() {
+    this.#placement.adopt()
+  }
 
   connectedCallback() {
     super.connectedCallback()
@@ -272,7 +278,7 @@ export class SceneNode extends SceneItem {
   }
 }
 
-const groupSheet = sheet(`:host { position: absolute; left: 0; top: 0; transform-origin: 0 0;
+const groupSheet = sharedSheet(`:host { position: absolute; left: 0; top: 0; transform-origin: 0 0;
     translate: attr(x px, 0px) attr(y px, 0px); scale: attr(scale type(<number>), 1); }
 :host([frame]) { fill: none; stroke: currentColor; stroke-width: 1px; }`)
 
@@ -291,6 +297,10 @@ const groupSheet = sheet(`:host { position: absolute; left: 0; top: 0; transform
 export class SceneGroup extends SceneItem {
   static attributes = ["scale", "frame", "padding", "label", "radius"]
   #placement = new Placement(this, [groupSheet, slottedSheet])
+
+  adoptedCallback() {
+    this.#placement.adopt()
+  }
 
   /** The `scale` attribute. Default 1. */
   get scale(): number {
@@ -315,7 +325,7 @@ export class SceneGroup extends SceneItem {
 /** A waypoint of a path, as an offset from one of its two ends. */
 export type Waypoint = {x: number; y: number; from: "start" | "end"}
 
-const pathSheet = sheet(`::slotted(ww-text) { display: none; fill: currentColor; stroke: none; stroke-width: 1px; stroke-dasharray: none; }`)
+const pathSheet = sharedSheet(`::slotted(ww-text) { display: none; fill: currentColor; stroke: none; stroke-width: 1px; stroke-dasharray: none; }`)
 
 /**
  * A line between two ends, written `node:port` or only `node` (`from` / `to`),
@@ -359,7 +369,11 @@ export class ScenePath extends SceneItem {
     // The labels of a path are its children. This is where they get their styles.
     const root = this.attachShadow({mode: "open"})
     root.innerHTML = "<slot></slot>"
-    root.adoptedStyleSheets = [pathSheet]
+    root.adoptedStyleSheets = [pathSheet(this.ownerDocument)]
+  }
+
+  adoptedCallback() {
+    this.shadowRoot!.adoptedStyleSheets = [pathSheet(this.ownerDocument)]
   }
 
   /** The line of a path that is not attached to ports. */

@@ -39,9 +39,10 @@ const plain = value => typeof value === "string" ? value.trim() : isRecord(value
 
 /**
  * Reads declarations that the widget code runs on and that are literal enough to read without running it:
- * `Settings(Base, {...})` from @webwriter/lit or `static settings`, `static signals` and `static effects`.
+ * `Settings(Base, {...})` from @webwriter/lit or `static settings`, and the instance fields or getters
+ * `signals` and `effects`.
  * Objects may be given directly, as a constant of the same or an imported module (named, default,
- * re-exported or through a namespace), or as the static field of another class; `...super.signals` and the
+ * re-exported or through a namespace), or as a field of another class. `...super.signals` and the
  * like are marked so that the plugin merges what the superclass declares. Texts that are functions are read
  * as the source text of their `msg("…")` call. A JSDoc comment on an entry describes it.
  */
@@ -134,9 +135,8 @@ function declarationReader(ts, root) {
     if(ts.isArrayLiteralExpression(node)) return node.elements.map(element => value(element, source, depth + 1)).filter(item => item !== undefined)
     if(ts.isObjectLiteralExpression(node)) return Object.fromEntries(entries(node, source, depth).map(entry => [entry.name, entry.value]))
     if(ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return messageText(node)
+    if(ts.isCallExpression(node) && (node.expression.text === "msg" || node.expression.name?.text === "msg")) return messageText(node)
     if(ts.isIdentifier(node)) {
-      // Type constructors stand for their type, as the settings helper reads them.
-      if(["Boolean", "Number", "String"].includes(node.text)) return node.text.toLowerCase()
       const target = resolveName(node.text, source)
       return target?.node ? value(target.node, target.source, depth + 1) : undefined
     }
@@ -145,17 +145,30 @@ function declarationReader(ts, root) {
       return target ? value(target.node, target.source, depth + 1) : undefined
     }
   }
-  /** What `X.y` stands for: a static field of a class, an export of a namespace import, or a property of an object. */
+  /** Follow a class field, a getter's returned literal, an imported name or an object property. */
   function member(node, source, depth) {
     if(depth > 8) return
     const expression = unwrap(node.expression)
+    if(expression.kind === ts.SyntaxKind.ThisKeyword) {
+      const owner = ts.findAncestor(node, ts.isClassDeclaration)
+      const field = owner && classMember(ts, owner, node.name.text)
+      return field ? {node: field, source} : undefined
+    }
     const target = ts.isIdentifier(expression) ? resolveName(expression.text, source)
+      : ts.isNewExpression(expression) ? {node: expression, source}
       : ts.isPropertyAccessExpression(expression) ? member(expression, source, depth + 1) : undefined
     if(!target) return
     if(target.namespace) return exported(node.name.text, target.namespace, depth + 1)
     const owner = unwrap(target.node)
+    if(ts.isNewExpression(owner) && ts.isIdentifier(owner.expression)) {
+      const type = resolveName(owner.expression.text, target.source)
+      if(!type?.node || !ts.isClassDeclaration(type.node)) return
+      const field = classMember(ts, type.node, node.name.text)
+      return field ? {node: field, source: type.source} : undefined
+    }
     if(ts.isClassDeclaration(owner)) {
-      const initializer = staticMember(ts, owner, node.name.text)
+      if(instanceDeclarations.has(node.name.text)) return
+      const initializer = classMember(ts, owner, node.name.text, true)
       return initializer ? {node: initializer, source: target.source} : undefined
     }
     const found = object(owner, target.source, depth + 1)
@@ -185,6 +198,11 @@ function declarationReader(ts, root) {
         continue
       }
       const name = nameOf(property.name)
+      // Remember the presence of a method (in particular connect()) without evaluating its body.
+      if(name !== undefined && ts.isMethodDeclaration(property)) {
+        result.push({name})
+        continue
+      }
       if(name === undefined || !(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))) continue
       const item = ts.isPropertyAssignment(property) ? value(property.initializer, source, depth + 1) : value(property.name, source, depth + 1)
       const doc = ts.getJSDocCommentsAndTags(property).filter(ts.isJSDoc).map(jsdoc => ts.getTextOfJSDocComment(jsdoc.comment) ?? "").join("\n").trim()
@@ -192,7 +210,7 @@ function declarationReader(ts, root) {
     }
     return result
   }
-  /** The object literal an expression stands for, following constants, imports and static fields. */
+  /** The object literal an expression stands for, following constants, imports and class members. */
   function object(node, source, depth = 0) {
     node = unwrap(node)
     if(!node || depth > 6) return
@@ -218,19 +236,30 @@ function findCall(ts, node, name) {
   return found
 }
 
-const staticMember = (ts, node, name) => node.members.find(member => ts.isPropertyDeclaration(member)
-  && member.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword)
-  && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && member.name.text === name)?.initializer
+const instanceDeclarations = new Set(["signals", "effects", "options"])
+
+/** Never call a getter. Only a direct return can supply a declaration to the analyzer. */
+function classMember(ts, node, name, isStatic = false) {
+  const member = node.members.find(item => (ts.isPropertyDeclaration(item) || ts.isGetAccessorDeclaration(item))
+    && Boolean(item.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword)) === isStatic
+    && item.name.text === name)
+  return member?.initializer ?? member?.body?.statements.find(ts.isReturnStatement)?.expression
+}
 
 const choiceValues = options => Array.isArray(options) ? options.flatMap(choice => isRecord(choice)
   ? Array.isArray(choice.children) ? choiceValues(choice.children) : choice.value === undefined ? [] : [choice.value] : []) : []
 
 const formats = {date: "YYYY-MM-DD", time: "HH:MM", "datetime-local": "YYYY-MM-DDTHH:MM", color: "#rrggbb"}
 
+function settingKind({type, multiple}) {
+  if(type === "checkbox" || type === "switch") return "boolean"
+  if(type === "number" || type === "range" || type === "duration") return "number"
+  return type === "tree" || type === "select" && multiple === true ? "list" : "string"
+}
+
 /** The attribute and property of a setting, as `Settings` from @webwriter/lit declares them. */
 function settingApi(name, declaration, doc) {
-  const kind = declaration.type === "boolean" ? "boolean" : declaration.type === "number" ? "number"
-    : declaration.type === "select" && declaration.multiple === true ? "list" : "string"
+  const kind = settingKind(declaration)
   // A boolean that defaults to true is stored by the presence of a negative attribute.
   const negative = kind === "boolean" && declaration.default === true
   const attribute = (typeof declaration.attribute === "string" ? declaration.attribute : negative ? `no-${kebab(name)}` : kebab(name)).toLowerCase()
@@ -240,7 +269,7 @@ function settingApi(name, declaration, doc) {
     : kind === "number" ? Array.isArray(declaration.steps) && declaration.steps.length ? declaration.steps.join(" | ") : "number"
     : kind === "list" ? choices.length ? `(${union})[]` : "string[]"
     : choices.length ? union
-    : typeof declaration.type === "string" && declaration.type !== "string" && declaration.type !== "select" ? `string (${formats[declaration.type] ?? declaration.type})` : "string"
+    : typeof declaration.type === "string" && !["text", "textarea", "radio", "segmented", "select"].includes(declaration.type) ? `string (${formats[declaration.type] ?? declaration.type})` : "string"
   const {min, max, step, unit, pattern} = declaration
   const notes = [
     typeof min === "number" && typeof max === "number" ? `From ${min} to ${max}${unit ? ` ${unit}` : ""}.` : typeof min === "number" ? `At least ${min}${unit ? ` ${unit}` : ""}.` : typeof max === "number" ? `At most ${max}${unit ? ` ${unit}` : ""}.` : unit ? `In ${unit}.` : "",
@@ -269,17 +298,18 @@ export function settingDefaultProblem(name, declaration) {
   const changed = used => `the setting "${name}" declares the default ${declared}, but the widget uses ${JSON.stringify(used)}; declare that instead.`
   const invalid = reason => `the default ${declared} of the setting "${name}" ${reason}; the widget keeps it anyway, so declare a valid default.`
   const choices = choiceValues(declaration.options)
-  if(declaration.type === "boolean") return typeof value === "boolean" ? undefined : invalid("is not true or false")
-  if(declaration.type === "number") {
+  const kind = settingKind(declaration)
+  if(kind === "boolean") return typeof value === "boolean" ? undefined : invalid("is not true or false")
+  if(kind === "number") {
     const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN
     if(!Number.isFinite(number)) return invalid("is not a number")
-    const min = declaration.min ?? (declaration.control === "duration" ? 0 : -Infinity)
+    const min = declaration.min ?? (declaration.type === "duration" ? 0 : -Infinity)
     const limited = Math.min(Math.max(number, min), declaration.max ?? Infinity)
     const steps = Array.isArray(declaration.steps) ? declaration.steps.filter(step => typeof step === "number") : []
     const used = steps.length ? steps.reduce((nearest, step) => Math.abs(step - limited) < Math.abs(nearest - limited) ? step : nearest) : limited
     return used === value ? undefined : changed(used)
   }
-  if(declaration.type === "select" && declaration.multiple === true) {
+  if(kind === "list") {
     if(!Array.isArray(value) || !value.every(item => typeof item === "string")) return invalid("is not a list of texts")
     const unlisted = choices.length ? value.filter(item => !choices.includes(item)) : []
     return unlisted.length ? invalid(`lists ${unlisted.map(item => JSON.stringify(item)).join(", ")}, which ${unlisted.length === 1 ? "is not an option" : "are not options"}`) : undefined
@@ -290,7 +320,7 @@ export function settingDefaultProblem(name, declaration) {
   if(format && !format.test(text)) return invalid(`does not have the ${declaration.type} format ${formats[declaration.type]}`)
   if(typeof declaration.minlength === "number" && text.length < declaration.minlength) return invalid(`is shorter than ${declaration.minlength} characters`)
   if(typeof declaration.maxlength === "number" && text.length > declaration.maxlength) return invalid(`is longer than ${declaration.maxlength} characters`)
-  if(declaration.type === "select" && choices.length && !choices.includes(text)) return invalid("is not one of its options")
+  if(["select", "radio", "segmented"].includes(declaration.type) && choices.length && !choices.includes(text)) return invalid("is not one of its options")
   if(typeof declaration.pattern === "string") {
     try { if(!new RegExp(`^(?:${declaration.pattern})$`, "v").test(text)) return invalid(`does not match its pattern`) }
     catch { /* A pattern that does not compile limits nothing, as in the browser. */ }
@@ -354,11 +384,11 @@ const effectAttributeOf = effect => ({name: effect.attribute, type: {text: "#id[
   description: `${sentence(effect.description)}${effect.accepts?.length ? ` Reads a signal of shape ${effect.accepts.join(" or ")}.` : ""}`.trim()})
 
 /**
- * Documents what the widget code declares: settings become attributes and properties, `static signals`
- * and `static effects` become the `signals` and `effects` of the declaration (effects are also
+ * Documents what the widget code declares: settings become attributes and properties, instance
+ * signals and effects become the `signals` and `effects` of the declaration (effects are also
  * attributes), and `@data` tags become `dataBlocks` with their schema, copied in from the package's file.
- * A subclass inherits these as JavaScript inherits static fields: its own replace its superclass's, unless
- * they spread `super.x` in. Attribute names are written as HTML reads them, in lowercase, and attributes of
+ * A subclass can replace its inherited maps or spread a base getter with `...super.x`.
+ * Attribute names are written as HTML reads them, in lowercase, and attributes of
  * private or protected properties are left out.
  */
 export function declarationsPlugin({root = process.cwd(), warn = message => console.warn(message)} = {}) {
@@ -386,11 +416,11 @@ export function declarationsPlugin({root = process.cwd(), warn = message => cons
         return list
       }
       const settingsCall = findCall(ts, node.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression, "Settings")
-      const settings = entriesOf(settingsCall?.arguments[1], "settings") ?? entriesOf(staticMember(ts, node, "settings"), "settings")
-      const signals = entriesOf(staticMember(ts, node, "signals"), "signals")
-      const effects = entriesOf(staticMember(ts, node, "effects"), "effects")
+      const settings = entriesOf(settingsCall?.arguments[1], "settings") ?? entriesOf(classMember(ts, node, "settings", true), "settings")
+      const signals = entriesOf(classMember(ts, node, "signals"), "signals")
+      const effects = entriesOf(classMember(ts, node, "effects"), "effects")
       const tags = ts.getJSDocTags(node)
-      if(tags.some(tag => tag.tagName.text === "signal")) warn(`${declaration.name}: @signal tags are not read; declare published signals in static signals.`)
+      if(tags.some(tag => tag.tagName.text === "signal")) warn(`${declaration.name}: @signal tags are not read. Publish each signal in the instance's signals map.`)
       const dataBlocks = tags.filter(tag => tag.tagName.text === "data").flatMap(tag => {
         const parsed = parseDataTag(ts.getTextOfJSDocComment(tag.comment) ?? "")
         if(!parsed) {
@@ -416,10 +446,10 @@ export function declarationsPlugin({root = process.cwd(), warn = message => cons
         const declared = pending.get(declaration)
         if(!declared) continue
         if(declared.settings) applySettings(declaration, declared.settings, warn)
-        if(declared.signals) declaration.signals = declared.signals.filter(entry => isRecord(entry.value)).map(({name, value, doc}) => ({name,
+        if(declared.signals) declaration.signals = declared.signals.filter(({value}) => isRecord(value) && Object.hasOwn(value, "signal")).map(({name, value, doc}) => ({name,
           ...plain(value.shape) ? {shape: plain(value.shape)} : {}, description: doc || plain(value.description) || plain(value.label)}))
         if(declared.effects) {
-          declaration.effects = declared.effects.filter(entry => isRecord(entry.value)).flatMap(({name, value, doc}) => {
+          declaration.effects = declared.effects.filter(({value}) => isRecord(value) && Object.hasOwn(value, "connect")).flatMap(({name, value, doc}) => {
             // The editor ignores effects under other names, so documenting them would mislead.
             if(!effectAttribute.test(name)) {
               warn(`${declaration.name}: the effect "${name}" is ignored by WebWriter; name effects in lowercase, such as "${kebab(name)}".`)
@@ -434,9 +464,12 @@ export function declarationsPlugin({root = process.cwd(), warn = message => cons
           }
         }
         if(declared.dataBlocks.length) declaration.dataBlocks = declared.dataBlocks
-        // The static declarations that were read are documented above, not as members.
-        const read = new Set([declared.settings && "settings", declared.signals && "signals", declared.effects && "effects"].filter(Boolean))
-        if(declaration.members) declaration.members = declaration.members.filter(member => !(member.static && read.has(member.name)))
+        // A map already documented above should not also appear as a raw property.
+        if(declaration.members) declaration.members = declaration.members.filter(member => {
+          if(member.kind !== "field") return true
+          if(member.static) return !instanceDeclarations.has(member.name) && !(member.name === "settings" && declared.settings)
+          return member.name !== "conversions" && !(member.name === "signals" && declared.signals || member.name === "effects" && declared.effects)
+        })
       }
     },
     packageLinkPhase({customElementsManifest}) {
@@ -455,7 +488,7 @@ export function declarationsPlugin({root = process.cwd(), warn = message => cons
       const inherited = (declaration, key, depth = 0) => {
         const id = `${key}:${classes.findIndex(item => item.declaration === declaration)}`
         if(memo.has(id)) return memo.get(id)
-        // A class without @data tags has no data blocks of its own; an empty static field replaces its superclass's.
+        // A class without @data tags has no data blocks of its own. An empty map replaces its superclass's.
         const declared = key === "dataBlocks" ? pending.get(declaration)?.dataBlocks.length : pending.get(declaration)?.[key]
         const own = declared ? declaration[key] ?? [] : declaration[key]
         const parent = depth < 20 ? find(declaration.superclass) : undefined

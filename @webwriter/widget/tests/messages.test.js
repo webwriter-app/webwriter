@@ -230,3 +230,19 @@ test("the shipped catalogs load through the same mechanism", async () => {
   assert.equal(german.dropped("A", "B"), "A abgelegt: B.")
   assert.equal(german.cancelled(), "Abgebrochen.")
 })
+
+test("file imports check bytes before reading and report the limit in the widget language", async () => {
+  const {checkFileSize, sharedMessages} = await import("../messages/shared/index.js")
+  const host = document.createElement("div")
+  const bytes = size => ({size, text() { throw new Error("unexpected read") }})
+  await checkFileSize(host, bytes(1024 ** 2))
+  await checkFileSize(host, bytes(8 * 1024 ** 2), 8)
+  await assert.rejects(checkFileSize(host, bytes(1024 ** 2 + 1)), /The file is too large.*1 MiB/)
+  host.lang = "de-AT"
+  await assert.rejects(checkFileSize(host, bytes(8 * 1024 ** 2 + 1), 8), /Die Datei ist zu groß.*8 MiB/)
+  await assert.rejects(checkFileSize(host, bytes(0), NaN), RangeError)
+  for(const locale of sharedMessages.locales) {
+    const catalog = await loadMessages(sharedMessages, locale)
+    assert.match(catalog.fileTooLarge("16 MiB"), /16 MiB/, locale)
+  }
+})

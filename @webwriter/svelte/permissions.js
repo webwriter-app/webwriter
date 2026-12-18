@@ -9,7 +9,7 @@ export {can, isEditing} from "@webwriter/widget/permissions"
  * Read `$permissions.can(name)` and `$permissions.editing` in the template;
  * they are answered again when the mode or a permission changes. A
  * permission's attribute is the lower-case name unless the declaration says
- * `attribute`. Declare the permissions in `static permissions` of the class.
+ * `attribute`. Use `permission: true` on boolean options.
  */
 export function permissionsStore(host, options = {}) {
   return bindCore(host, options, options => new PermissionsCore(host, options), {

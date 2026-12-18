@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import {spawnSync} from "node:child_process"
-import {existsSync, fstatSync, mkdtempSync, readFileSync, writeFileSync} from "node:fs"
+import {existsSync, fstatSync, mkdtempSync, readFileSync, realpathSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
-import {delimiter, dirname, join} from "node:path"
+import {delimiter, dirname, join, sep} from "node:path"
 import {fileURLToPath} from "node:url"
 
-import {loadWidgetDocs, loadWidgetKeywords} from "./docs.mjs"
+import {loadManifestTools, loadWidgetDocs, loadWidgetKeywords} from "./docs.mjs"
 
 const skill = "webwriter-guidance"
 const usage = `Usage: ${skill} <command>
@@ -13,7 +13,7 @@ const usage = `Usage: ${skill} <command>
   search <query>          Find WebWriter widget docs
   list                    List documentation IDs and descriptions
   retrieve <id[,id...]>   Read the full Markdown for one or more pages
-  badges [package.json]   List badges and guide IDs. With a manifest, resolve its keywords and report invalid ones
+  badges [package.json]   List badges and guide IDs. With a manifest, infer badges and report invalid keywords
   install [options]       Install the skill using the Vercel Skills CLI
   uninstall [options]     Remove the skill using the Vercel Skills CLI`
 const stopWords = new Set("a an and are as at be by can do for from how i in is it of on or the to use what which with you".split(" "))
@@ -113,7 +113,7 @@ function keywordProblem(keyword, catalog, {isced}) {
   return value && validValue[entry.keyword]?.(value) ? undefined : `"${keyword}" needs a value: ${valueHint[entry.keyword]}.`
 }
 
-function printBadges(manifestPath) {
+async function printBadges(manifestPath) {
   const {badges, guides, isced} = loadWidgetKeywords()
   const catalog = Object.entries(badges).map(([keyword, {label, pattern, description}]) => ({
     keyword, label, pattern, ...(description ? {description} : {}),
@@ -124,12 +124,25 @@ function printBadges(manifestPath) {
     return
   }
 
-  const {keywords = []} = JSON.parse(readFileSync(manifestPath, "utf8"))
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
+  const {keywords = []} = manifest
   if(!Array.isArray(keywords) || keywords.some(keyword => typeof keyword !== "string")) {
     throw new Error("Expected package.json keywords to be an array of strings.")
   }
+  const {mergeEditingConfig, packageKeywords, resolveCustomElementsManifestPath, resolvePackageExport} = await loadManifestTools()
+  const directory = dirname(realpathSync(manifestPath))
+  const readMetadata = path => {
+    if(!path) return
+    try {
+      const file = realpathSync(join(directory, path))
+      if(file.startsWith(directory + sep)) return JSON.parse(readFileSync(file, "utf8"))
+    }
+    catch { /* Optional metadata may be unavailable before building the widget. */ }
+  }
+  const config = mergeEditingConfig(readMetadata(resolvePackageExport(manifest.exports?.["./editing-config.json"])), manifest.editingConfig)
+  const elements = readMetadata(resolveCustomElementsManifestPath(manifest))
   const declared = [], problems = []
-  for(const keyword of new Set(keywords)) {
+  for(const keyword of new Set(packageKeywords(manifest, config, elements))) {
     const problem = keywordProblem(keyword, catalog, {isced})
     if(problem) {
       problems.push(problem)
@@ -185,7 +198,7 @@ function runSkills(args) {
   process.exitCode = result.status ?? 1
 }
 
-function main([command, ...args]) {
+async function main([command, ...args]) {
   const argument = args.join(" ").trim()
   if(command === "--help" || command === "-h") {
     console.log(usage)
@@ -198,7 +211,7 @@ function main([command, ...args]) {
     return
   }
   if(command === "badges" && args.length <= 1) {
-    printBadges(args[0])
+    await printBadges(args[0])
     return
   }
   const ids = argument.split(/[,\s]+/).filter(Boolean)
@@ -212,7 +225,7 @@ function main([command, ...args]) {
 }
 
 try {
-  main(process.argv.slice(2))
+  await main(process.argv.slice(2))
 }
 catch(error) {
   console.error(error.message)

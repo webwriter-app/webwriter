@@ -64,7 +64,7 @@ class WidgetOptions extends LitElement {
       }));
     }}>${action.label}</button>
       ${action.description ? html`<span class="develop-field-help">${action.description}</span>` : nothing}
-      ${action.disabled && action.disabledReason ? html`<span class="develop-field-help">${action.disabledReason}</span>` : nothing}
+      ${typeof action.disabled === "string" ? html`<span class="develop-field-help">${action.disabled}</span>` : nothing}
       ${action.error ? html`<span role="alert">${action.error}</span>` : nothing}
     </div>`;
     return html`<div class="widget-actions">${widgetActionRows(actions).map((row) => row.length === 1 ? button(row[0]) : html`<div class="choice-group widget-action-group" role="group">${row.map(button)}</div>`)}</div>`;

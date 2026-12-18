@@ -1,6 +1,6 @@
 // Checks of the data-block helper without a framework: the core on a plain
 // custom element with the shared runtime of @webwriter/widget.
-import { assert, check, equal, events, listeners, mount, mutations, run, settled, until, warnings } from "../../test/harness";
+import { assert, atTransactionEnd, check, equal, listeners, mount, mutations, run, settled, transactions, until, warnings } from "../../test/harness";
 import type { DataBlockKind, DataErrorDetail } from "@webwriter/widget/data";
 import { transaction } from "@webwriter/widget/transaction";
 import { manage } from "../order-exercise/editor";
@@ -37,13 +37,13 @@ const errors = (widget: Element) => {
 check("plain: a click votes; the block keeps unknown keys; a new widget reads it back", async () => {
     const widget = await mount<PollElement>(markup(`{"vote":"tea","extra":{"kept":true},"note":"a<b"}`));
     equal([pressed(widget), widget.changes.length], [["tea"], 1], "the vote on load is shown and reported once");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     choice(widget, "coffee").click();
     equal([widget.store.get().vote, pressed(widget)], ["coffee", ["coffee"]], "the value and the interface answer at once");
     await settled(widget);
     equal(stored(widget), { vote: "coffee", extra: { kept: true }, note: "a<b" }, "unknown keys are kept");
     assert(!block(widget)!.textContent!.includes("<"), "the runtime escaped the text, so it differs from what was passed");
-    equal([log.stop(), widget.changes.length], [["ww-transactionstart", "ww-transactionend"], 1], "one undo step, and the widget's own write is not reported as a change");
+    equal([log.stop(), widget.changes.length], [["start", "end"], 1], "one undo step, and the widget's own write is not reported as a change");
     const copy = await mount<PollElement>(widget.outerHTML);
     equal(pressed(copy), ["coffee"]);
     choice(copy, "coffee").click();
@@ -152,7 +152,7 @@ check("plain: a debounced vote is one write, flushed on leaving edit mode, insid
     equal(writes(changes.stop()), 1, "one write for the burst");
 
     let atEnd = "";
-    widget.addEventListener("ww-transactionend", () => (atEnd = block(widget)!.textContent!), { once: true });
+    atTransactionEnd(widget, () => (atEnd = block(widget)!.textContent!));
     transaction(widget, () => {
         widget.setAttribute("title", "changed together");
         choice(widget, "coffee").click();

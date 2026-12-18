@@ -5,7 +5,7 @@ export {formatDuration, parseDuration} from "@webwriter/widget/settings"
 export type {EditorOption, GeneratedOption, SettingDeclaration, SettingsDeclarations, SettingsMessages, SettingText, SettingValue, SettingValues} from "@webwriter/widget/settings"
 
 /** Options of the hook: those of the core that a widget chooses. */
-export type SettingsHookOptions = Pick<SettingsOptions, "entryTimeout" | "negativeBooleans" | "messages" | "rendered">
+export type SettingsHookOptions = Pick<SettingsOptions, "entryTimeout" | "messages" | "rendered">
 
 /**
  * React binding of Settings. `declarations` default to the class's
@@ -14,8 +14,8 @@ export type SettingsHookOptions = Pick<SettingsOptions, "entryTimeout" | "negati
  * module: leave them uncontrolled. A label, description or placeholder (also of
  * a choice) may be a function of the widget, for a text from the widget's own
  * catalog: `label: (widget: {msg: MsgFn}) => widget.msg("Speed")`. While
- * mounted, the host has the editor's `options` (the class's `static options`,
- * with function texts answered, and one per setting) and a property per setting.
+ * mounted, the host has the editor's `options` (the widget’s `options` field,
+ * and one per setting) and a property per setting.
  */
 export function useSettings<const S extends SettingsDeclarations = {}>(
   host: HTMLElement,

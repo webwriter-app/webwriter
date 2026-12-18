@@ -1,3 +1,4 @@
+import type { Options } from "@webwriter/lit";
 import { css, html, type PropertyValues } from "lit";
 import { Permissions } from "@webwriter/lit/permissions";
 import { Playback } from "@webwriter/lit/playback";
@@ -20,9 +21,9 @@ const COLOR = { healthy: "#3b82f6", recovered: "#9ca3af" };
  * Permissions opens one control to readers.
  */
 export class Epidemic extends Settings(ExampleElement, {
-    population: { type: Number, default: 120, min: 10, max: 400, step: 10, label: { _: "Population", de: "Bevölkerung" } },
-    infectivity: { type: Number, default: 0.3, min: 0, max: 1, step: 0.05, control: "range", label: { _: "Infectivity", de: "Ansteckung" } },
-    showChart: { type: Boolean, default: true, label: { _: "Show chart" } }, // stored as no-show-chart
+    population: { type: "number", default: 120, min: 10, max: 400, step: 10, label: { _: "Population", de: "Bevölkerung" } },
+    infectivity: { type: "range", default: 0.3, min: 0, max: 1, step: 0.05, label: { _: "Infectivity", de: "Ansteckung" } },
+    showChart: { type: "checkbox", default: true, label: { _: "Show chart" } }, // stored as no-show-chart
     movement: {
         type: "select",
         default: "random",
@@ -31,18 +32,18 @@ export class Epidemic extends Settings(ExampleElement, {
         // Typed by shape: naming the widget class here would make its type depend on itself.
         disabled: (widget: { population: number }) => widget.population < 20 && { _: "Needs at least 20 people" },
     },
-    recovery: { type: Number, control: "duration", default: 6, min: 1, max: 120, label: { _: "Recovery time", de: "Genesungszeit" } },
+    recovery: { type: "duration", default: 6, min: 1, max: 120, label: { _: "Recovery time", de: "Genesungszeit" } },
     accent: { type: "color", default: "#dc2626", swatches: ["#dc2626", "#d97706", "#7c3aed"], label: { _: "Color of the infected", de: "Farbe der Infizierten" } },
 }) {
-    static permissions = {
-        allowInfectivity: { label: { _: "Learners may change infectivity in this widget" } },
-    };
-
-    static actions = {
-        toggle: { label: { _: "Play or pause" }, shortcut: "Space" },
-        restart: { label: { _: "Restart" }, shortcut: "R" },
-        raiseInfectivity: { label: { _: "Raise infectivity" }, shortcut: "Mod+ArrowUp", can: "allowInfectivity" },
-    };
+    get options(): Options {
+        return {
+            allowInfectivity: { type: "checkbox" as const, permission: true, label: { _: "Learners may change infectivity in this widget" } },
+            toggle: { type: "button" as const, label: { _: "Play or pause" }, shortcut: "Space" },
+            restart: { type: "button" as const, label: { _: "Restart" }, shortcut: "R" },
+            raiseInfectivity: { type: "button" as const, label: { _: "Raise infectivity" }, shortcut: "Mod+ArrowUp", can: "allowInfectivity" },
+            ...super.options,
+        };
+    }
 
     static styles = css`
         :host { display: block; }

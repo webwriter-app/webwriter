@@ -10,7 +10,7 @@ import { computed as litComputed, isTable as litIsTable } from "@webwriter/lit";
 // @ts-expect-error The file is plain JavaScript with JSDoc.
 import { connectEffect } from "../../../build/test.js";
 
-type Connect = (widget: HTMLElement, attribute: string, source: ReadableSignal, options?: { shape?: string }) => { lifetime: AbortSignal; disconnect(): void };
+type Connect = (widget: HTMLElement, attribute: string, source: SignalDeclaration) => { lifetime: AbortSignal; disconnect(): void };
 const connect = connectEffect as Connect;
 
 check("signals: the standard shapes have guards that reject near misses", () => {
@@ -52,9 +52,10 @@ check("signals: watchSignal calls back now and once per batch of changes, and st
 });
 
 class Meter extends HTMLElement {
-    static signals: Record<string, SignalDeclaration> = { history: { shape: "series", description: "Readings since the page loaded." } };
     #history = signal<number[]>([1]);
-    signals = { history: computed(() => this.#history.get()) };
+    signals = {
+        history: { shape: "series", description: "Readings since the page loaded.", signal: computed(() => this.#history.get()) },
+    } satisfies Record<string, SignalDeclaration>;
     push(value: number) {
         this.#history.set([...this.#history.get(), value]);
     }
@@ -63,7 +64,7 @@ customElements.define("ww-signals-meter", Meter);
 
 class Chart extends LitElementWw {
     #source = signal<ReadableSignal<number[]> | null>(null);
-    static effects: Record<string, EffectDeclaration> = {
+    effects = {
         "series-from": {
             accepts: ["series"],
             connect(this: Chart, source, lifetime) {
@@ -71,7 +72,7 @@ class Chart extends LitElementWw {
                 lifetime.addEventListener("abort", () => this.#source.set(null), { once: true });
             },
         },
-    };
+    } satisfies Record<string, EffectDeclaration>;
     render() {
         return html`<output>${this.#source.get()?.get().join(",") ?? "none"}</output>`;
     }
@@ -83,7 +84,7 @@ check("signals: a widget that is not a Lit element publishes, and a Lit receiver
     const chart = await mount<Chart>(`<ww-signals-chart></ww-signals-chart>`);
     const text = () => chart.shadowRoot!.querySelector("output")!.textContent;
     equal(text(), "none");
-    const link = connect(chart, "series-from", meter.signals.history, { shape: (meter.constructor as typeof Meter).signals.history.shape });
+    const link = connect(chart, "series-from", meter.signals.history);
     await settled(chart);
     equal(text(), "1");
     meter.push(5);
@@ -100,14 +101,17 @@ check("signals: the test helper refuses what the editor would leave unconnected"
     const chart = await mount<Chart>(`<ww-signals-chart></ww-signals-chart>`);
     const source = litComputed(() => 1);
     let message = "";
-    try { connect(chart, "series-from", source, { shape: "number" }); } catch (error) { message = (error as Error).message; }
-    assert(/accepts series, not number/.test(message), `a shape the effect does not accept: ${message}`);
+    try { connect(chart, "series-from", { shape: "number", signal: source }); } catch (error) { message = (error as Error).message; }
+    assert(/accepts series.*Received number/.test(message), `a shape the effect does not accept: ${message}`);
     message = "";
-    try { connect(chart, "other-from", source); } catch (error) { message = (error as Error).message; }
+    try { connect(chart, "other-from", { shape: "number", signal: source }); } catch (error) { message = (error as Error).message; }
     assert(/declares no effect "other-from"/.test(message), `an effect the widget does not declare: ${message}`);
+    message = "";
+    try { connect(chart, "series-from", { shape: "series", signal: signal([1]) }); } catch (error) { message = (error as Error).message; }
+    assert(/read-only signal/.test(message), `a writable signal cannot be connected: ${message}`);
     equal(chart.shadowRoot!.querySelector("output")!.textContent, "none", "nothing was connected");
     // Lit's `computed` and the one of @webwriter/widget are the same implementation, so either feeds either.
-    const link = connect(chart, "series-from", litComputed(() => [2, 3]));
+    const link = connect(chart, "series-from", { shape: "series", signal: litComputed(() => [2, 3]) });
     await settled(chart);
     equal(chart.shadowRoot!.querySelector("output")!.textContent, "2,3");
     link.disconnect();

@@ -1,4 +1,4 @@
-import type {ActionDeclaration} from "@webwriter/widget"
+import type {Options} from "@webwriter/widget"
 import type {
   ExerciseActionName,
   ExerciseActions,
@@ -11,6 +11,7 @@ import type {
 import type {BindingOptions} from "./base.js"
 
 export {
+  withExercise,
   exerciseAggregate,
   exerciseMessages,
   exerciseOptions,
@@ -43,8 +44,8 @@ export type UseExercise<Response, Solution = Response, Score extends ExerciseSco
   readonly summary: string
   readonly text: ExerciseMessages
   readonly revealed: boolean
-  /** The static actions of the class and the helper's own; also on the host. */
-  readonly actions: Record<string, ActionDeclaration> & ExerciseActions
+  /** The widget's own options and the helper's own; also on the host. */
+  readonly options: Options & ExerciseActions
   available(name: ExerciseActionName): boolean
   check(): void
   reset(): void
@@ -53,16 +54,11 @@ export type UseExercise<Response, Solution = Response, Score extends ExerciseSco
   answer(value: Response & Solution): void
 }
 
-/**
- * The form callbacks of an exercise widget, which the browser reads from the
- * class: `class WwOrder extends exerciseForm(createVueWidget(Order)) {}`.
- */
-export function exerciseForm<T extends abstract new (...args: any[]) => HTMLElement>(Base: T): T
 
 /**
  * The Exercise helper. The component hands `check` and `reset` (and
  * `showSolution`) to the host with `defineExpose()`.
  */
 export function useExercise<Response, Solution = Response, Score extends ExerciseScore = ExerciseScore>(
-  options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "actions">,
+  options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "declareOptions">,
 ): UseExercise<Response, Solution, Score>

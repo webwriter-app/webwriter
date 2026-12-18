@@ -1,80 +1,44 @@
-import {LitElement, adoptStyles, type PropertyDeclaration} from "lit"
+import {LitElement, adoptStyles} from "lit"
 import {SignalWatcher} from "@lit-labs/signals"
+import {DECLARATION_NAMES} from "@webwriter/widget/base"
 import type * as WidgetOptions from "@webwriter/widget"
-import {WidgetRuntime, hasComputedDeclarations, requestMedia, resolveDeclarations, widgetLanguage, widgetRuntimeAttributes, type WidgetDataContext,
-  type Declared, type LocalizedText, type ActionDeclaration, type OptionGroupDeclaration, type PermissionDeclaration,
-  type ConvertFromDeclarations, type ConvertToDeclarations} from "@webwriter/widget"
+import {WidgetRuntime, requestMedia, widgetLanguage, widgetRuntimeAttributes,
+  type LocalizedText, type Options,
+  type Conversions} from "@webwriter/widget"
 
-export {isDataBlockType, requestMedia, resolveDeclarations, type Declared, type DeclaredFlag, type DeclaredText, type WidgetDataContext, type WidgetDataMode, type LocalizedText,
-  type OptionAvailability, type OptionGroupDeclaration, type PermissionDeclaration, type SelectOptionChoice, type ActionDeclaration,
-  type MediaOptionKind, type RequestMediaDetail,
-  type ConvertFromDeclarations, type ConvertToDeclarations, type FileExtensionKey, type MediaTypeKey, type FileFormatKey,
-  type ElementImportHandler, type FileImportHandler, type FileImportResult, type ElementExportHandler, type FileExportHandler} from "@webwriter/widget"
+// Inspector
+export {requestMedia, widgetInternals, withStatePreservingMoves, type LocalizedText, type Options, type OptionAvailability, type OptionGroupDeclaration,
+  type OptionDeclaration, type BooleanOptionDeclaration, type StringOptionDeclaration, type NumberOptionDeclaration,
+  type DateOptionDeclaration, type DatetimeLocalOptionDeclaration, type EmailOptionDeclaration, type PasswordOptionDeclaration,
+  type TelOptionDeclaration, type TimeOptionDeclaration, type UrlOptionDeclaration, type ObjectOptionDeclaration,
+  type ColorOptionDeclaration, type MediaOptionDeclaration, type ReferenceOptionDeclaration, type SelectOptionDeclaration,
+  type SelectOptionChoice, type ActionDeclaration, type ShortcutKey, type MediaOptionKind, type RequestMediaDetail} from "@webwriter/widget"
+export {renderWidgetOptionField, renderWidgetOptions} from "./widget-option-controls"
+export {widgetOptionControlStyles} from "./widget-option-controls.styles"
+export * from "./widget-options"
 
+// Connections
 export * from "@lit-labs/signals"
 export {isNumber, isString, isBoolean, isSeries, isTable, hasShape, effectAccepts, type Table, type Series, type SignalShape, type SignalShapes,
   type SignalValue, type SignalDeclaration, type EffectDeclaration, type ReadableSignal} from "@webwriter/widget"
 
-export {WidgetDrawer, type WidgetStorageDestination} from "./widget-drawer"
-export {renderWidgetOptionField, renderWidgetOptions} from "./widget-option-controls"
-export {widgetOptionControlStyles} from "./widget-option-controls.styles"
-export * from "./widget-options"
-export {BrowserWidgetResultStorage, HttpWidgetResultStorage, WidgetResultConflict, widgetResultEndpoint} from "./widget-result-storage"
-export type {WidgetResult, WidgetResultStorage, WidgetResultType, StoredWidgetResult} from "./widget-result-storage"
+// Responses
+export {isDataBlockType, type WidgetDataScope, type WidgetDataMode, type WidgetSnapshot,
+  type GameView, type RefereeInput, type RefereeState} from "@webwriter/widget"
 
-/** Lit options also accept Lit reactive property configuration. */
-type LitOption<T extends {type?: unknown}> = T & Omit<PropertyDeclaration<NonNullable<T["type"]>>, "type" | "attribute">
-
-export interface BooleanOptionDeclaration extends LitOption<WidgetOptions.BooleanOptionDeclaration> {}
-export interface StringOptionDeclaration extends LitOption<WidgetOptions.StringOptionDeclaration> {}
-export interface NumberOptionDeclaration extends LitOption<WidgetOptions.NumberOptionDeclaration> {}
-export interface DateOptionDeclaration extends LitOption<WidgetOptions.DateOptionDeclaration> {}
-export interface DatetimeLocalOptionDeclaration extends LitOption<WidgetOptions.DatetimeLocalOptionDeclaration> {}
-export interface EmailOptionDeclaration extends LitOption<WidgetOptions.EmailOptionDeclaration> {}
-export interface PasswordOptionDeclaration extends LitOption<WidgetOptions.PasswordOptionDeclaration> {}
-export interface TelOptionDeclaration extends LitOption<WidgetOptions.TelOptionDeclaration> {}
-export interface TimeOptionDeclaration extends LitOption<WidgetOptions.TimeOptionDeclaration> {}
-export interface UrlOptionDeclaration extends LitOption<WidgetOptions.UrlOptionDeclaration> {}
-export interface ObjectOptionDeclaration extends LitOption<WidgetOptions.ObjectOptionDeclaration> {}
-export interface ColorOptionDeclaration extends LitOption<WidgetOptions.ColorOptionDeclaration> {}
-export interface MediaOptionDeclaration extends LitOption<WidgetOptions.MediaOptionDeclaration> {}
-export interface ReferenceOptionDeclaration extends LitOption<WidgetOptions.ReferenceOptionDeclaration> {}
-export interface SelectOptionDeclaration extends LitOption<WidgetOptions.SelectOptionDeclaration> {}
-
-export type OptionDeclaration =
-| BooleanOptionDeclaration
-| StringOptionDeclaration
-| NumberOptionDeclaration
-| DateOptionDeclaration
-| DatetimeLocalOptionDeclaration
-| EmailOptionDeclaration
-| PasswordOptionDeclaration
-| TelOptionDeclaration
-| TimeOptionDeclaration
-| UrlOptionDeclaration
-| ObjectOptionDeclaration
-| ColorOptionDeclaration
-| MediaOptionDeclaration
-| SelectOptionDeclaration
-| ReferenceOptionDeclaration
+// Editor integration
+export type {Conversions, ElementImportHandler, ElementExportHandler} from "@webwriter/widget"
 
 const registries = new WeakMap<typeof LitElementWw, CustomElementRegistry>()
 // Declaration merging permits both getters and fields in widget subclasses
 // without installing accessors that can intercept existing instance writes.
 export interface LitElementWw {
-  get options(): Record<string, OptionDeclaration> | undefined
-  get actions(): Record<string, ActionDeclaration> | undefined
-  /** Per-instance editor declarations, including empty maps, override static maps. */
-  get permissions(): Record<string, PermissionDeclaration> | undefined
-  /** The signals this widget publishes by name. Publish read-only `computed` signals and keep each instance stable. */
-  get signals(): Record<string, WidgetOptions.ReadableSignal<any>> | undefined
-  /** Per-instance effect declarations override the static map. */
+  /** A field or getter. Dispatch optionschange when the declarations change. */
+  get options(): Options | undefined
+  /** Named outputs with metadata and stable read-only signals. */
+  get signals(): Record<string, WidgetOptions.SignalDeclaration> | undefined
+  /** Each name is a lowercase effect attribute. */
   get effects(): Record<string, WidgetOptions.EffectDeclaration> | undefined
-  get optionGroups(): Record<string, OptionGroupDeclaration> | undefined
-  /** Per-instance conversions into the widget. They take precedence over the static map. */
-  get convertFrom(): ConvertFromDeclarations<this> | undefined
-  /** Per-instance conversions out of the widget. They take precedence over the static map. */
-  get convertTo(): ConvertToDeclarations<this> | undefined
 }
 
 const warnedDeclarations = new WeakMap<Function, Set<string>>()
@@ -93,7 +57,7 @@ function warnForDeclarationClashes(widget: LitElementWw) {
     const prototype = Object.getPrototypeOf(value)
     return prototype === Object.prototype || prototype === null
   }
-  for(const name of ["permissions", "options", "actions", "data", "localize"]) {
+  for(const name of DECLARATION_NAMES) {
     if(warned.has(name)) continue
     let valid: boolean
     try {
@@ -118,38 +82,11 @@ export class LitElementWw extends SignalWatcher(LitElement) {
   // Wider than CustomElementConstructor: component libraries type properties such as
   // `autocorrect` differently from the DOM library, and their classes have to fit here.
   static scopedElements: Record<string, new (...parameters: any[]) => Element> = {}
-  // A text of a static declaration may be a function of the widget, for a text from the widget's own catalog.
-  static readonly options: Record<string, Declared<OptionDeclaration>> = {}
-  static readonly actions: Record<string, Declared<ActionDeclaration>> = {}
-  declare static readonly permissions?: Record<string, Declared<PermissionDeclaration>>
-  /** What the widget says about each published signal, by name: its value shape, label and description. */
-  declare static readonly signals?: Record<string, WidgetOptions.SignalDeclaration>
-  /** The effect attributes the widget can receive, each with the shapes it accepts. */
-  declare static readonly effects?: Record<string, WidgetOptions.EffectDeclaration>
-  static readonly optionGroups: Record<string, Declared<OptionGroupDeclaration>> = {}
-  /** What the widget accepts: a file extension or media type for a file, any other key is an HTML tag. */
-  declare static readonly convertFrom?: ConvertFromDeclarations
-  /** What the widget produces: a file extension or media type for a file, any other key is an HTML tag. */
-  declare static readonly convertTo?: ConvertToDeclarations
+  /** Synchronous import and export handlers by native HTML tag. */
+  declare static readonly conversions?: Conversions
   static readonly dataType: string | undefined = undefined
 
   protected localize?: {getLocale: () => string, setLocale: (locale: string) => Promise<void>}
-
-  constructor() {
-    super()
-    // The editor reads plain maps. A static declaration with a text that is a function is therefore
-    // answered on the instance, with the functions asked. A member a subclass defines itself is left alone,
-    // and a later write replaces the accessor, so that an instance field works under both field semantics.
-    const declared = this.constructor as unknown as Record<string, Record<string, Declared<object>> | undefined>
-    for(const kind of ["options", "actions", "permissions", "optionGroups"] as const) {
-      if(kind in this || !hasComputedDeclarations(declared[kind])) continue
-      Object.defineProperty(this, kind, {
-        configurable: true,
-        get: () => resolveDeclarations(this, declared[kind]),
-        set: (value: unknown) => Object.defineProperty(this, kind, {value, writable: true, configurable: true, enumerable: true}),
-      })
-    }
-  }
 
   /** One native registry per concrete widget class, shared by its instances. */
   get registry() {
@@ -178,10 +115,6 @@ export class LitElementWw extends SignalWatcher(LitElement) {
 
   get editable() { return this.isContentEditable }
 
-  /** Empty opts into local storage. A URL supplies the initial remote destination. */
-  get standalone() { return this.#runtime.standalone }
-  set standalone(value: string | null) { this.#runtime.standalone = value }
-
   /** An explicit lang="" stops inheritance. Inherited values stay off the DOM. */
   get lang(): string { return widgetLanguage(this) }
   set lang(value: string | null) {
@@ -195,14 +128,15 @@ export class LitElementWw extends SignalWatcher(LitElement) {
 
   attributeChangedCallback(name: string, oldValue: string | null, value: string | null) {
     super.attributeChangedCallback(name, oldValue, value)
-    if(widgetRuntimeAttributes.includes(name)) this.#runtime.attributeChanged(name, oldValue, value)
+    this.#runtime.attributeChanged(name, oldValue, value)
   }
 
   #runtime = new WidgetRuntime(this, {
     language: () => this.lang,
     editable: () => this.editable,
     update: (name, previous) => {
-      this.requestUpdate(name, previous)
+      if(name === "editable" || name === "data" || name === "lang") this.requestUpdate(name, previous)
+      else this.requestUpdate()
       if(name === "lang" && this.isConnected && this.localize) {
         const failed = (error: unknown) => {
           this.dispatchEvent(new CustomEvent("localizationerror", {detail: {error}}))
@@ -212,24 +146,14 @@ export class LitElementWw extends SignalWatcher(LitElement) {
         catch(error) { failed(error) }
       }
     },
-    dataPending: context => this.dataPending(context),
-    dataChanged: (value, context) => this.dataChanged(value, context),
-    dataError: (error, context) => this.dataError(error, context),
   })
 
   get widgetRuntime() { return this.#runtime }
-
-  languageChanged() { this.#runtime.contextChanged() }
 
   get data() { return this.#runtime.data }
   set data(value: string | null) { this.setData(this.dataType ?? "text/plain", value ?? "") }
   get dataType() { return this.#runtime.dataType }
   get dataReady() { return this.#runtime.dataReady }
-
-  /** Update the widget's presentation when the data scope changes. */
-  protected dataPending(context: WidgetDataContext): void {}
-  protected dataChanged(value: string | null, context: WidgetDataContext): void {}
-  protected dataError(error: Error, context: WidgetDataContext): void {}
 
   /** Updates a data block in place, preserving its identity and attributes. */
   setData(type: string, value: string, attrs: LocalizedText = {}) {

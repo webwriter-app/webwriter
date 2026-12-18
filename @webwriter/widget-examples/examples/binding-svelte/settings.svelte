@@ -3,32 +3,32 @@
     tag: "ww-b-settings",
     shadow: "open",
     extend: (Base) =>
-      class Card extends withSettings(withDeclarations(withWidgetRuntime(Base)), settings) {
-        // A text of a declaration may be a function of the widget: here of its `subject`.
+      class Card extends withSettings(withWidgetRuntime(Base), settings) {
         subject = "the card"
-        static options = {
-          note: { type: String, label: (widget) => ({ _: `Note on ${widget.subject}` }) },
-        }
-        static permissions = {
-          allowReset: { label: (widget) => ({ _: `Reset ${widget.subject}` }) },
+        get options() {
+          return {
+            ...super.options,
+            note: { type: "text", label: { _: `Note on ${this.subject}` } },
+            allowReset: { type: "checkbox", permission: true, label: { _: `Reset ${this.subject}` } },
+          }
         }
       },
   }}
 />
 
 <script module>
-  import { withDeclarations, withWidgetRuntime } from "@webwriter/svelte"
+  import { withWidgetRuntime } from "@webwriter/svelte"
   import { withSettings } from "@webwriter/svelte/settings"
 
   const settings = {
-    speed: { type: Number, default: 1, min: 0, max: 10, step: 1, control: "range", label: (widget) => ({ _: `Speed of ${widget.subject}` }), description: (widget) => ({ _: `How fast ${widget.subject} runs` }) },
+    speed: { type: "range", default: 1, min: 0, max: 10, step: 1, label: (widget) => ({ _: `Speed of ${widget.subject}` }), description: (widget) => ({ _: `How fast ${widget.subject} runs` }) },
     mode: {
       type: "select",
       default: "calm",
       label: { _: "Mode" },
       options: [{ value: "calm", label: (widget) => ({ _: `${widget.subject} calm` }) }, { value: "busy", label: { _: "Busy" } }],
     },
-    loud: { type: Boolean, default: true, label: { _: "Loud" } },
+    loud: { type: "checkbox", default: true, label: { _: "Loud" } },
   }
 </script>
 

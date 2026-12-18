@@ -78,20 +78,22 @@ function exportChecks(name: Name) {
         equal(inked(flat), flat.width * flat.height, "a JPEG has no transparency: it is painted on white");
     });
 
-    both("print: the scene knows when the document is printed, by event and by the editor's class", async () => {
+    both("print: the scene flushes pending changes synchronously at the start of printing", async () => {
         const widget = await draw();
         const scene = sceneOf(widget);
         equal(scene.printing, false, "not printing at first");
-        window.dispatchEvent(new Event("beforeprint"));
-        equal(scene.printing, true, "beforeprint");
-        window.dispatchEvent(new Event("afterprint"));
+        scene.restyle();
+        const before = scene.stats.flushes;
+        try {
+            window.dispatchEvent(new Event("beforeprint"));
+            equal(scene.printing, true, "beforeprint");
+            equal(scene.stats.flushes, before + 1, "ready before the event returns");
+            window.dispatchEvent(new Event("beforeprint"));
+            equal(scene.stats.flushes, before + 1, "a repeat does not recapture the scene");
+        } finally {
+            window.dispatchEvent(new Event("afterprint"));
+        }
         equal(scene.printing, false, "afterprint");
-        widget.classList.add("ww-beforeprint");
-        await frame();
-        equal(scene.printing, true, "the editor's class on the widget");
-        widget.classList.remove("ww-beforeprint");
-        await frame();
-        equal(scene.printing, false, "and without it");
     });
 
     both("print: a scene stops watching when it is removed", async () => {
@@ -163,6 +165,55 @@ check("export: an empty scene has no picture", async () => {
     let rejected = false;
     await scene.toImage().catch(() => (rejected = true));
     assert(rejected, "toImage rejects");
+});
+
+check("print: a scene tracks its own window, overlapping signals and reconnection", async () => {
+    class PrintScene extends Scene {
+        changes: boolean[] = [];
+        protected override printed(on: boolean) {
+            this.changes.push(on);
+        }
+    }
+    customElements.define("ww-export-print", PrintScene);
+    const child = await mount<HTMLIFrameElement>("<iframe></iframe>");
+    const view = child.contentWindow!;
+    const query = view.matchMedia("print");
+    let matches = true;
+    Object.defineProperty(query, "matches", { get: () => matches });
+    const matchMedia = view.matchMedia.bind(view);
+    view.matchMedia = (name) => name === "print" ? query : matchMedia(name);
+    const media = (value: boolean) => {
+        matches = value;
+        query.dispatchEvent(new Event("change"));
+    };
+    const host = document.createElement("section");
+    const scene = host.attachShadow({ mode: "open" }).appendChild(new PrintScene());
+    child.contentDocument!.body.append(host);
+    equal(view.getComputedStyle(scene).display, "block", "the scene keeps its stylesheet in the new document");
+    equal(scene.changes, [true], "initial print media");
+    view.dispatchEvent(new Event("beforeprint"));
+    media(false);
+    equal(scene.printing, true, "the print event is still active");
+    view.dispatchEvent(new Event("afterprint"));
+    equal(scene.changes, [true, false], "both signals ended");
+    window.dispatchEvent(new Event("beforeprint"));
+    equal(scene.printing, false, "the parent window is independent");
+    window.dispatchEvent(new Event("afterprint"));
+    media(true);
+    view.dispatchEvent(new Event("beforeprint"));
+    view.dispatchEvent(new Event("afterprint"));
+    equal(scene.printing, true, "print media is still active");
+    host.remove();
+    media(false);
+    view.dispatchEvent(new Event("beforeprint"));
+    equal(scene.changes, [true, false, true, false], "disconnect resets once and stops listening");
+    child.parentElement!.append(host);
+    view.dispatchEvent(new Event("afterprint"));
+    media(true);
+    equal(scene.printing, false, "the previous document no longer owns the scene");
+    window.dispatchEvent(new Event("beforeprint"));
+    window.dispatchEvent(new Event("afterprint"));
+    equal(scene.changes, [true, false, true, false, true, false], "follows the new window once");
 });
 
 exportChecks("svg");

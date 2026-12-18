@@ -1,6 +1,6 @@
 {
   "name": "@webwriter/react",
-  "version": "1.2.1",
+  "version": "2.0.0",
   "description": "React adapter for WebWriter widgets",
   "license": "MIT",
   "repository": {
@@ -73,7 +73,6 @@
   "files": [
     "index.js",
     "index.d.ts",
-    "form.js",
     "base.js",
     "base.d.ts",
     "permissions.js",
@@ -102,7 +101,7 @@
     "exercise.d.ts"
   ],
   "dependencies": {
-    "@webwriter/widget": "^1.7.0"
+    "@webwriter/widget": "^2.0.0"
   },
   "peerDependencies": {
     "react": "^19.0.0",

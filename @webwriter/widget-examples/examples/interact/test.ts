@@ -2,7 +2,7 @@
 // preview of a move (`ww-moving`), clicks (`ww-activate`), wires (capacity, taking an end to another port or off,
 // connecting by two clicks, a pending wire the widget draws, whole nodes), context menus and the background,
 // hit testing, constraints, the undo host and the end of the first layout.
-import { assert, check, deepActive, equal, frame, key, mount, mutations, point, pointer, run, settled, until, wait, type Point } from "../../test/harness";
+import { assert, check, deepActive, equal, frame, key, mount, mutations, observeTransactions, point, pointer, run, settled, until, wait, type Point } from "../../test/harness";
 import type { ActivateDetail, BackgroundDetail, ConnectDetail, ConnectingDetail, ContextDetail, DisconnectDetail, MoveDetail, MovingDetail, ReconnectDetail, ResizeDetail, SceneBase, SceneItem } from "@webwriter/widget/scene";
 import { Interact, Outer } from "./index";
 
@@ -758,16 +758,16 @@ for (const inner of ["outermost", "function", "own"] as const) {
         await settled(outer);
         const component = outer.shadowRoot!.firstElementChild as HTMLElement;
         const node = component.shadowRoot!.querySelector<HTMLElement>("[data-ww-key=n]")!;
-        const origins: { type: string; origin: EventTarget }[] = [];
+        const origins: { phase: string; origin: EventTarget }[] = [];
         const abort = new AbortController();
         // What the editor does: it takes a step only from an event whose origin is the widget itself.
-        for (const type of ["ww-transactionstart", "ww-transactionend"]) document.addEventListener(type, (event) => origins.push({ type, origin: event.composedPath()[0] }), { capture: true, signal: abort.signal });
+        observeTransactions(document, (phase, origin) => origins.push({ phase, origin }), { capture: true, signal: abort.signal });
         await sweep(node, point(node), by(point(node), 30, 0));
         await settled(outer);
         abort.abort();
         const wanted = inner === "own" ? component : outer;
-        equal(origins.map((one) => one.type), ["ww-transactionstart", "ww-transactionend"]);
-        assert(origins.every((one) => one.origin === wanted), "both events start on the expected host");
+        equal(origins.map((one) => one.phase), ["start", "end"]);
+        assert(origins.every((one) => one.origin === wanted), "the signal belongs to the expected host");
     });
 }
 

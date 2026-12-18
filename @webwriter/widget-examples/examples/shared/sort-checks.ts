@@ -1,5 +1,5 @@
 // Checks shared by the Lit and the plain sort example: same markup, same behaviour.
-import { animations, assert, check, deepActive, drag, editorSetPermission, equal, events, frame, key, listeners, mount, mutations, point, pointer, settled, wait } from "../../test/harness";
+import { animations, assert, check, deepActive, drag, editorSetPermission, equal, frame, key, listeners, mount, mutations, observeTransactions, point, pointer, settled, transactions, wait } from "../../test/harness";
 import type { DragCommitDetail, DragPickDetail } from "@webwriter/widget/drag";
 import { click } from "./sort-input";
 import { can } from "@webwriter/widget/permissions";
@@ -61,7 +61,7 @@ export function sortChecks(tag: string) {
     check("pointer: Escape cancels and leaves the DOM untouched", async () => {
         const list = await mount(markup());
         const changes = mutations(list);
-        const log = events("ww-dragcommit", "ww-transactionstart");
+        const log = transactions("ww-dragcommit");
         await drag(handle(list, 0), below(list.children[3]), {
             cancel: true,
             held: () => equal(lifted(list).length, 1, "the drag was running"),
@@ -100,7 +100,7 @@ export function sortChecks(tag: string) {
     check("keyboard: Escape cancels and leaves the DOM untouched", async () => {
         const list = await mount(markup());
         const changes = mutations(list);
-        const log = events("ww-dragcommit", "ww-transactionstart");
+        const log = transactions("ww-dragcommit");
         handle(list, 1).focus();
         key("Enter");
         key("ArrowUp");
@@ -153,8 +153,9 @@ export function sortChecks(tag: string) {
     });
 
     check("permission: the declaration is the editor's own, and the editor's switch is what grants", async () => {
-        const list = await mount(markup(""));
-        const declared = (list.constructor as unknown as { permissions: Record<string, { label: { _: string } }> }).permissions;
+        const list = await mount<HTMLElement & { options: Record<string, { permission?: boolean; label: { _: string } }> }>(markup(""));
+        const declared = list.options;
+        assert(declared.allowReordering.permission === true);
         equal(Object.keys(declared), ["allowReordering"]);
         assert(/in this widget/.test(declared.allowReordering.label._), "the label says where the permission applies");
         assert(!can(list, "allowReordering") && !list.hasAttribute("allow-reordering"));
@@ -194,27 +195,24 @@ export function sortChecks(tag: string) {
         list.setAttribute("contenteditable", "");
         await settled(list);
         assert(!button.hidden && button.offsetParent !== null, "visible for authors");
-        const log = events("ww-transactionstart", "ww-transactionend");
+        const log = transactions();
         button.click();
         equal(order(list), ["Apple", "Banana", "Cherry", "Date"]);
-        equal(log.stop(), ["ww-transactionstart", "ww-transactionend"]);
+        equal(log.stop(), ["start", "end"]);
         list.removeAttribute("contenteditable");
         await settled(list);
         assert(button.hidden, "hidden again in read mode");
     });
 
-    check("transaction: one start and one end around a commit, with the change in between", async () => {
+    check("transaction: the commit starts with the old order and the signal aborts with the new order", async () => {
         const list = await mount(markup());
         const seen: string[] = [];
         const abort = new AbortController();
-        for (const type of ["ww-transactionstart", "ww-dragcommit", "ww-transactionend"]) {
-            document.addEventListener(type, (event) => {
-                if (event.composedPath().includes(list)) seen.push(`${type}:${order(list)[0]}`);
-            }, { signal: abort.signal });
-        }
+        observeTransactions(list, (phase) => seen.push(`${phase}:${order(list)[0]}`), { signal: abort.signal });
+        list.addEventListener("ww-dragcommit", () => seen.push(`ww-dragcommit:${order(list)[0]}`), { signal: abort.signal });
         await drag(handle(list, 0), below(list.children[3]));
         abort.abort();
-        equal(seen, ["ww-transactionstart:Cherry", "ww-dragcommit:Cherry", "ww-transactionend:Apple"]);
+        equal(seen, ["start:Cherry", "ww-dragcommit:Cherry", "end:Apple"]);
     });
 
     check("commit: a cancelled ww-dragcommit changes nothing", async () => {
@@ -279,7 +277,7 @@ export function sortChecks(tag: string) {
         equal(order(list), ["Apple", "Banana", "Date", "Cherry"], "a click on a place in the list drops it there");
         assert(list.children[3] === first && /^Dropped Cherry/.test(live(list)), "the same element, and the drop is announced");
 
-        const log = events("ww-dragcommit", "ww-transactionstart");
+        const log = transactions("ww-dragcommit");
         click(handle(list, 0));
         click(document.body);
         assert(!target.hasAttribute("data-ww-drop-candidate") && /^Cancelled/.test(live(list)), "a click outside the widget puts it back");
@@ -377,7 +375,7 @@ export function sortChecks(tag: string) {
     check("cleanup: disconnecting during a drag ends it without a commit", async () => {
         const before = listeners();
         const list = await mount(markup());
-        const log = events("ww-dragcommit", "ww-transactionstart");
+        const log = transactions("ww-dragcommit");
         const first = list.children[0];
         const start = point(handle(list, 0));
         pointer(handle(list, 0), "pointerdown", start);

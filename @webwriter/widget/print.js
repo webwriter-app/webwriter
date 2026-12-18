@@ -19,7 +19,6 @@ function documentAddress(doc = document) {
 const css = `
 [data-ww-print-note] { display: none; box-sizing: border-box; margin-block: 0.5em; padding: 0.5em 0.75em; border: 1px solid currentColor; font: 0.875em/1.4 system-ui, sans-serif; break-inside: avoid; overflow-wrap: anywhere; }
 @media print { [data-ww-print-note] { display: block; } }
-:host(.ww-beforeprint) [data-ww-print-note] { display: block; }
 [data-ww-print-address] { display: block; margin-block-start: 0.25em; font-family: ui-monospace, monospace; }
 `;
 class PrintNoteCore extends ModuleCore {

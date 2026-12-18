@@ -1,4 +1,4 @@
-import { assert, check, deepActive, equal, events, frame, key, listeners, mount, mutations, point, pointer, settled, transactionSteps, until, wait, warnings } from "../../test/harness";
+import { assert, check, deepActive, equal, frame, key, listeners, mount, mutations, point, pointer, settled, transactions, transactionSteps, until, wait, warnings } from "../../test/harness";
 import { html, LitElement } from "lit";
 import { PointerGesture } from "@webwriter/widget/gesture";
 import { transactionOpen } from "@webwriter/widget/transaction";
@@ -8,13 +8,13 @@ import { $, $$, canvasView, diagram, fitted, layerView, middle, near, wheel } fr
 
 // ── Probes ────────────────────────────────────────────────────────────────
 
-/** A plain element on the core alone. The template comes from the page; `ViewportProbe.options` is taken by the next instance. */
+/** A plain element on the core alone. The template comes from the page; `ViewportProbe.configuration` is taken by the next instance. */
 class ViewportProbe extends HTMLElement {
-    static options: ViewportOptions = {};
+    static configuration: ViewportOptions = {};
     core!: ViewportCore;
     connectedCallback() {
-        this.core ??= new ViewportCore(this, ViewportProbe.options);
-        ViewportProbe.options = {};
+        this.core ??= new ViewportCore(this, ViewportProbe.configuration);
+        ViewportProbe.configuration = {};
         this.core.connect();
         this.core.refresh();
     }
@@ -25,7 +25,7 @@ class ViewportProbe extends HTMLElement {
 customElements.define("ww-viewport-probe", ViewportProbe);
 
 async function probe(template: string, options: ViewportOptions = {}, attributes = "") {
-    ViewportProbe.options = options;
+    ViewportProbe.configuration = options;
     const host = await mount<ViewportProbe>(`<ww-viewport-probe ${attributes}><template shadowrootmode="open">${template}</template></ww-viewport-probe>`);
     const win = host.shadowRoot!.querySelector<HTMLElement>("[data-ww-viewport]");
     if (win && win.getAttribute("data-ww-viewport") !== "external") await until(() => host.core.getSnapshot().width > 0, "the probe's viewport never opened");
@@ -422,7 +422,7 @@ check("viewport: an author's drag of a node is the widget's press, in world coor
     await settled(view);
     const node = $$<SVGCircleElement>(view, ".node")[0]; // authored at 150,150
     const start = point(node);
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     assert(!pointer(node, "pointerdown", start, { pointerType: "mouse" }), "the widget claims the press with preventDefault()");
     pointer(node, "pointermove", { x: start.x + 80, y: start.y + 40 });
     await until(() => near(Number($$<SVGCircleElement>(view, ".node")[0].getAttribute("cx")), 190), "the node did not follow the pointer");
@@ -431,7 +431,7 @@ check("viewport: an author's drag of a node is the widget's press, in world coor
     pointer(node, "pointerup", { x: start.x + 80, y: start.y + 40 });
     await until(() => view.nodes.startsWith("190,170"), `80 × 40 px on screen are 40 × 20 in the world: ${view.nodes}`);
     await settled(view);
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"]);
+    equal(log.stop(), ["start", "end"]);
 
     // Space or the middle button is the module's claim, made on the way down, and the widget respects it.
     stage.focus();
@@ -617,13 +617,13 @@ check("viewport: panning can be restricted to one axis", async () => {
 check("viewport: the view is saved to the named attribute as one undo step", async () => {
     const { view, stage, world, button } = await diagram(`allow-panning contenteditable style="width: 600px"`);
     equal(view.hasAttribute("view"), false, "opening writes nothing");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     const changes = mutations(view);
     for (let i = 0; i < 4; i++) wheel(world, point(stage), { deltaY: -100, ctrlKey: true });
     equal(view.hasAttribute("view"), false, "nothing is written while the view is moving");
     await until(() => view.hasAttribute("view"), "the view was not saved");
     await settled(view);
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"], "one gesture is one transaction");
+    equal(log.stop(), ["start", "end"], "one gesture is one transaction");
     equal(changes.stop().filter((record) => record.target === view).map((record) => record.attributeName), ["view"], "and one write");
     const [x, y, scale] = view.getAttribute("view")!.split(" ").map(Number);
     const centre = view.viewport.toWorld(middle(stage).x, middle(stage).y);

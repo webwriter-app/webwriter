@@ -1,6 +1,6 @@
 // Checks of everything the two renderers share, on the bench of bench.ts. The
 // circuit page runs them on the SVG renderer and the swarm page on Pixi.
-import { assert, check, deepActive, equal, events, frame, key, listeners, mount, mutations, point, pointer, until, type Point } from "../../test/harness";
+import { assert, check, deepActive, equal, events, frame, key, listeners, mount, mutations, point, pointer, transactions, until, type Point } from "../../test/harness";
 import type { SceneBase, SceneErrorDetail } from "@webwriter/widget/scene";
 import { BROKEN_URL, RED_URL, type Bench, type Socket } from "./bench";
 
@@ -438,7 +438,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
         const widget = await bench();
         const scene = sceneOf(widget);
         const crate = item(widget, "crate");
-        const log = events("ww-transactionstart", "ww-move", "ww-transactionend");
+        const log = transactions("ww-move");
         const changes = mutations(widget);
         await sweep(scene, { x: 65, y: 245 }, { x: 128, y: 283 }, {}, {
             held() {
@@ -448,7 +448,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
             },
         });
         await rendered(widget);
-        equal(log.stop(), ["ww-transactionstart", "ww-move", "ww-transactionend"]);
+        equal(log.stop(), ["start", "ww-move", "end"]);
         equal(widget.log, ["select:crate", "move:crate@100,270"], "the press selected it, the release moved it");
         equal(widget.places.crate, { x: 100, y: 270 });
         equal(bounds(widget, "crate"), { x: 100, y: 270, width: 50, height: 30 }, "the render put it there");
@@ -511,7 +511,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
     both("move: Escape and a refused commit change nothing", async () => {
         const widget = await bench();
         const scene = sceneOf(widget);
-        const log = events("ww-move", "ww-transactionstart");
+        const log = transactions("ww-move");
         await sweep(scene, { x: 65, y: 245 }, { x: 165, y: 245 }, {}, { cancel: true });
         await rendered(widget);
         equal(log.stop(), [], "Escape: no event, no transaction");
@@ -529,7 +529,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
         assert(key("ArrowRight"), "an item that is not selected does not move, and the key is left alone");
         key(" ");
         await rendered(widget);
-        const log = events("ww-transactionstart", "ww-move", "ww-transactionend");
+        const log = transactions("ww-move");
         assert(!key("ArrowRight"), "the key is consumed");
         await frame();
         equal(bounds(widget, "crate").x, 50, "one grid step, as a preview");
@@ -542,7 +542,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
         equal(log.log, [], "nothing is committed while the keys go on");
         assert(!key("Enter"), "Enter commits");
         await rendered(widget);
-        equal(log.stop(), ["ww-transactionstart", "ww-move", "ww-transactionend"], "one move, one undo step");
+        equal(log.stop(), ["start", "ww-move", "end"], "one move, one undo step");
         equal(widget.log.at(-1), "move:crate@60,280");
         equal(spoken(widget), "Moved.");
         equal(widget.selection, ["crate"], "Enter was the move's and did not change the selection");
@@ -597,7 +597,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
         const deep = item(widget, "n3").querySelector("ww-socket")!.shadowRoot!.querySelector<HTMLElement>("[data-ww-port]")!;
         const from = scene.portPosition("n1:out")!;
         const to = scene.portPosition("n3:deep")!;
-        const log = events("ww-transactionstart", "ww-connect", "ww-transactionend", "ww-move", "ww-select");
+        const log = transactions("ww-connect", "ww-move", "ww-select");
         // Released 10px beside the port: the wire attaches to the nearest accepting port within reach.
         await sweep(scene, from, { x: to.x - 8, y: to.y + 6 }, {}, {
             held() {
@@ -610,7 +610,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
             },
         });
         await rendered(widget);
-        equal(log.stop(), ["ww-transactionstart", "ww-connect", "ww-transactionend"], "no move and no selection from a port");
+        equal(log.stop(), ["start", "ww-connect", "end"], "no move and no selection from a port");
         equal(widget.log, ["connect:n1:out>n3:deep:wire"]);
         const wire = bounds(widget, "wire2");
         assert(near(wire.x, from.x, 2.5) && near(wire.x + wire.width, to.x, 2.5), "the widget added the wire, and it is drawn between the ports");
@@ -649,10 +649,10 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
         key("ArrowUp");
         equal(spoken(widget), "deep of n3, 3 of 4.", "and back");
         equal(widget.selection, [], "the keys are the wire's: nothing was selected or moved");
-        const log = events("ww-transactionstart", "ww-connect", "ww-transactionend");
+        const log = transactions("ww-connect");
         key(" ");
         await rendered(widget);
-        equal(log.stop(), ["ww-transactionstart", "ww-connect", "ww-transactionend"]);
+        equal(log.stop(), ["start", "ww-connect", "end"]);
         equal(widget.log, ["connect:n1:out>n3:deep:wire"]);
         equal(spoken(widget), "Connected out of First to deep of n3.");
         equal(getComputedStyle(link).display, "none");
@@ -705,7 +705,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
         widget.selection = ["note"];
         await rendered(widget);
         equal(note.shadowRoot!.querySelectorAll("[part=handle]").length, 8);
-        const log = events("ww-transactionstart", "ww-resize", "ww-transactionend", "ww-move");
+        const log = transactions("ww-resize", "ww-move");
         const se = handle("se");
         await sweep(scene, se, { x: se.x + 44, y: se.y + 27 }, {}, {
             held() {
@@ -714,7 +714,7 @@ export function sharedChecks(tag: string, name: "svg" | "pixi") {
             },
         });
         await rendered(widget);
-        equal(log.stop(), ["ww-transactionstart", "ww-resize", "ww-transactionend"]);
+        equal(log.stop(), ["start", "ww-resize", "end"]);
         equal(widget.note, { x: 40, y: 120, width: 160, height: 90 });
         const nw = handle("nw");
         await sweep(scene, nw, { x: nw.x + 300, y: nw.y + 300 });

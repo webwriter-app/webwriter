@@ -1,5 +1,5 @@
-import type {ActionDeclaration} from "@webwriter/widget"
-import type {ExerciseActionName, ExerciseActions, ExerciseCore, ExerciseMessages, ExerciseOptions, ExerciseScore, ExerciseSnapshot} from "@webwriter/widget/exercise"
+import type {Options} from "@webwriter/widget"
+import type {withExercise as withFormCallbacks, ExerciseActionName, ExerciseActions, ExerciseCore, ExerciseMessages, ExerciseOptions, ExerciseScore, ExerciseSnapshot} from "@webwriter/widget/exercise"
 import type {CoreStore} from "./base.js"
 
 export {
@@ -26,15 +26,15 @@ type Constructor<T = object> = new (...args: any[]) => T
 
 /** What `withExercise()` adds to the element: the methods and the declaration the editor uses. */
 export type ExerciseHost = {
-  /** The class's `static actions` and the helper's own, with their availability. */
-  readonly actions: Record<string, ActionDeclaration> & Partial<ExerciseActions>
+  /** The base instance options and the helper's own, with their availability. */
+  readonly options: Options & Partial<ExerciseActions>
   check(): void
   reset(): void
   showSolution(show?: boolean): void
 }
 
-/** Makes the element form-associated and forwards the form callbacks, `check`, `reset`, `showSolution` and `actions` to the bound helper. */
-export function withExercise<Base extends Constructor<HTMLElement>>(Base: Base): Base & Constructor<ExerciseHost> & {formAssociated: true}
+/** Makes the element form-associated and forwards the form callbacks, `check`, `reset`, `showSolution` and `options` to the bound helper. */
+export function withExercise<Base extends Constructor<HTMLElement>>(Base: Base): ReturnType<typeof withFormCallbacks<Base>> & Constructor<ExerciseHost>
 
 /** The value of the store: the snapshot, and what the template reads from the core when it evaluates it. */
 export type ExerciseView<Score extends ExerciseScore = ExerciseScore> = ExerciseSnapshot & {
@@ -56,5 +56,5 @@ export type ExerciseStore<Response, Solution = Response, Score extends ExerciseS
 /** The Exercise helper. The element class needs `withExercise()`. */
 export function exerciseStore<Response, Solution = Response, Score extends ExerciseScore = ExerciseScore>(
   host: HTMLElement,
-  options: Omit<ExerciseOptions<Response, Solution, Score>, "actions" | "root"> & {root?: ExerciseOptions<Response, Solution, Score>["root"]},
+  options: Omit<ExerciseOptions<Response, Solution, Score>, "declareOptions" | "root"> & {root?: ExerciseOptions<Response, Solution, Score>["root"]},
 ): ExerciseStore<Response, Solution, Score>

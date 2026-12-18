@@ -45,8 +45,10 @@ for(const file of files) if(file.endsWith(".js") && !existsSync(join(root, file.
 
 // utf8: a catalog in another script stays as written, not as \u escapes of twice the size.
 const shared = {absWorkingDir: root, target: "es2022", format: "esm", charset: "utf8", logLevel: "warning"}
-await build({...shared, entryPoints: ["index.ts"], bundle: true, outfile: "index.js"})
+// Emit the relative .js imports before bundling the entry so a single build
+// always picks up edits to widget-data-block.ts.
 await build({...shared, entryPoints: sources, outdir: ".", outbase: "."})
+await build({...shared, entryPoints: ["index.ts"], bundle: true, outfile: "index.js"})
 // Hash the compiled string value, not a function's source: minification of a
 // consuming widget must not change the authorized bootstrap bytes.
 const {sandboxBootstrapSource} = await import(pathToFileURL(join(root, "sandbox-bootstrap.js")).href)

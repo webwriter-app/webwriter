@@ -13,32 +13,29 @@ Import `LitElementWw` from `@webwriter/lit`. Call `super` when you override a [l
 
 | Member | Purpose |
 |---|---|
-| `standalone` | The reflected attribute value. Its value is `null` when the attribute is absent. Render a [standalone widget drawer](#standalone-widget-drawer) to show the controls. |
 | `editable` | Getter for `isContentEditable`. Updates when the widget or an ancestor changes editing mode. |
 | `lang` | The reactive language. Without an explicit value, it uses the language from the nearest ancestor that sets it. |
 | `static scopedElements` | Maps tag names to component classes. All instances of the same widget class share its native registry. |
 | `registry` | The widget class's native `CustomElementRegistry`. |
 | `static properties` | Lit [reactive property](https://lit.dev/docs/components/properties/) declarations. Declare option metadata separately. |
-| `static options` / `static actions` | Default widget drawer declarations. Use instance getters `get options()` and `get actions()` for declarations that depend on widget state. |
-| `static signals` / `static effects`, `signals` / `effects` | Declare what the widget publishes and receives. `static signals` maps a signal name to its `shape`, `label` and `description`. `static effects` maps an effect attribute to `connect`, `label`, `description` and `accepts`. The instance `signals` object holds the read-only signals. See [Signals](#signals). |
-| `widgetRuntime` | The widget's public `WidgetRuntime` instance, shared with its language and data hooks. |
+| `options` or `get options()` | The [options map](../domeditor/docs/widgets/reference/options.md) defines all drawer controls, groups and permissions. |
+| `signals`, `effects` | [Publish and receive values](../domeditor/docs/widgets/reference/connections.md). Each signal entry holds its `signal` and optional metadata. Each effect supplies `connect(signal, lifetime)`. |
+| `static conversions` | [Convert HTML](../domeditor/docs/widgets/guides/conversions.md) with `from` and `to` handlers grouped by tag. |
+| `widgetRuntime` | The widget's public `WidgetRuntime` instance, with `getSnapshot()` and `subscribe(listener)` for language, data and editing state. |
 | `localize` | Optional `{getLocale, setLocale}` connection from [`@lit/localize`](https://lit.dev/docs/localization/overview/). |
 | `static dataType` | Default MIME type for an inert data block. The initial value is undefined. |
 | `dataType` | Type of the current data block. It uses the class default when necessary. |
-| `data` | Raw text of the direct scoped data block. Without a scoped block, it uses the first direct inert script child that has no `src`. The value is `null` when no block exists. A write uses `dataType` or `text/plain`. |
+| `data` | Raw text of the direct scoped data block. Without a scoped block, it uses the first direct inert script child without `src` outside the reserved `data` and `solution` slots. The value is `null` when no block exists. A write uses `dataType` or `text/plain`. |
 | `setData(type, value, attrs?)` | Creates a block or updates the current block. An update keeps the block's identity and attributes. The method rejects executable types, `src`, and unsafe closing script tags. It escapes `<` characters in JSON. |
 | `dataReady` | Indicates that the current data scope accepts writes. |
-| `dataPending(context)` | Override to show that a participant scope is loading. |
-| `dataChanged(text, context)` | Override to read initial, accepted local, remote, and undo or redo snapshots. Update the display without writing data. |
-| `dataError(error, context)` | Override to display a connection or data validation error. |
 
-Data hooks receive raw text and a `{block, mode}` context. Modes are `individual`, `all`, `group`, or `local`. Override these hooks to respond to changes in the data block. The base class requests the current state on connection. This also applies to late custom element upgrades. The hooks apply only to the widget's own data block.
+Read `this.widgetRuntime.getSnapshot()` in `render()` for `dataReady`, `dataError`, `dataBlock` and `dataMode`. The mode is `individual`, `all`, `group` or `local`. Lit schedules updates for runtime changes. For side effects outside rendering, subscribe while connected and call the returned unsubscribe function on disconnect.
 
 A write through `data` or `setData()` throws `InvalidStateError` while a managed scope is pending. After a validation error on a ready scope, the widget can try a corrected write.
 
-For scoped data, use a [data block](../domeditor/docs/widgets/reference/data.md) with JSON or XML and `slot="data"`. Set `sharedData: true` in the editing configuration. The authoring tool supplies the scoped data connection. Outside the managed runtime, authored data stays local. The hooks use `mode: "local"`.
+For scoped data, use a [data block](../domeditor/docs/widgets/reference/data.md) with type `application/json` and `slot="data"`. Set `sharedData: true` in the editing configuration. The authoring tool supplies the scoped data connection. Outside the managed runtime, authored data stays local. The snapshot has `dataMode: "local"`.
 
-Changes to the data block through the DOM also cause a call to `dataChanged`. A replacement block starts a new data connection. A write through a helper keeps the current block.
+Changing the data block through the DOM also updates the snapshot. A replacement block starts a new data connection. A write through a helper keeps the current block.
 
 The base class uses [native scoped registry APIs](../domeditor/docs/widgets/reference/runtime.md#scoped-custom-element-registries) directly.
 
@@ -50,38 +47,56 @@ Declare Lit reactive properties in `static properties`. Set fields such as `refl
 
 If an option has no `attribute`, the authoring tool uses the attribute name from the matching Lit property declaration. A property with `attribute: false` or `state: true` has no option attribute by default.
 
-Replace legacy `option` and `action` decorators with `static options` and `static actions`. Use `static optionGroups` for group declarations. The authoring tool records the DOM changes from an action as one undo step. The drawer ignores `placeholder` in a Lit action declaration. [Options and actions](../domeditor/docs/widgets/reference/options-actions.md) describes the interface.
+Put fields, groups and method buttons in [`options`](../domeditor/docs/widgets/reference/options.md). For changing declarations, use [`get options()` and `optionschange`](../domeditor/docs/widgets/reference/options.md#dynamic-declarations). In TypeScript, use `satisfies Options` to keep literal control types. Mark a checkbox or switch with `permission: true` to show it in the Edit toolbox. DOM changes from a button form one undo step.
 
 ## Conversions in Lit
 
-`LitElementWw` types `static convertFrom` and `static convertTo`, and the instance members `convertFrom` and `convertTo`. An instance member has priority over the static map. A key that starts with a dot, such as `.json`, or holds a slash, such as `image/png`, declares a file format. Every other key is the lowercase tag of an HTML element, such as `ul`. Import and export handlers take the widget as `this` and are given by method name or as functions.
+Declare synchronous HTML conversions in `static conversions`. Keys are lowercase native tag names. For files, add [actions](../domeditor/docs/widgets/reference/options.md#action-declaration).
 
 ```ts
-import {LitElementWw, type ConvertFromDeclarations, type ConvertToDeclarations} from "@webwriter/lit"
+import {LitElementWw, type Conversions, type Options} from "@webwriter/lit"
 
 class WwPackingList extends LitElementWw {
-  static convertFrom = {
-    ul: "loadList",
-    ".json": "importJson",
-  } satisfies ConvertFromDeclarations<WwPackingList>
-
-  static convertTo = {
-    ul: "toList",
-    "text/plain": "exportText",
-  } satisfies ConvertToDeclarations<WwPackingList>
+  static conversions = {
+    ul: {from: "loadList", to: "toList"},
+  } satisfies Conversions<WwPackingList>
+  options = {
+    importJson: {type: "file", label: "Import JSON", accept: ".json,application/json"},
+    exportText: {type: "button", label: "Export text"},
+  } satisfies Options
 
   loadList(fragment: DocumentFragment) { this.replaceChildren(fragment) }
-  async importJson(file: File) {
-    if(file.size > 1024 * 1024) throw new Error("The file is larger than 1 MiB.") // Localize the text with msg()
-    const items: string[] = JSON.parse(await file.text())
-    return () => this.replaceChildren(...items.map(text => Object.assign(document.createElement("li"), {textContent: text})))
-  }
   toList() { return this.querySelector(":scope > ul")?.cloneNode(true) as Element | null }
-  exportText() { return new File([this.textContent ?? ""], "list.txt", {type: "text/plain"}) }
+
+  async importJson([file]: File[]) {
+    if(file.size > 1024 * 1024) throw new Error("The file is larger than 1 MiB.")
+    const items: unknown = JSON.parse(await file.text())
+    if(!Array.isArray(items) || items.length > 500 || !items.every(item => typeof item === "string")) {
+      throw new Error("Expected an array of up to 500 strings.")
+    }
+    const list = this.ownerDocument.createElement("ul")
+    for(const text of items) list.append(Object.assign(this.ownerDocument.createElement("li"), {textContent: text}))
+    return () => this.replaceChildren(list)
+  }
+
+  exportText() {
+    const items = this.querySelectorAll(":scope > ul > li")
+    return new File([Array.from(items, item => item.textContent).join("\n")], "list.txt", {type: "text/plain"})
+  }
 }
 ```
 
-`satisfies` checks each handler against the kind of its key. A file key rejects a handler that returns an element, and a handler of a tag key must not return a `File`. Without `satisfies`, a plain `static convertFrom = {...}` is checked against the base class when the class is declared. Annotate the parameters of handlers that you write inline, such as `(file: File) => ...`. The types are `ConvertFromDeclarations`, `ConvertToDeclarations`, `ElementImportHandler`, `FileImportHandler`, `FileImportResult`, `ElementExportHandler`, `FileExportHandler`, `FileExtensionKey`, `MediaTypeKey`, and `FileFormatKey`. The [conversion guide](../domeditor/docs/widgets/guides/conversions.md) explains the keys and how an import reports a bad file. The [runtime reference](../domeditor/docs/widgets/reference/runtime.md#conversions) lists the return values.
+Use `satisfies` to check tag names and handler types at the declaration. See the [conversion guide](../domeditor/docs/widgets/guides/conversions.md) for validation and [runtime reference](../domeditor/docs/widgets/reference/runtime.md#conversions) for the return values.
+
+## Shoelace themes
+
+If the widget uses Shoelace 2, import its components separately and include the shared stylesheet in the widget entry point.
+
+```js
+import "@webwriter/lit/shoelace.css"
+```
+
+The stylesheet supplies Shoelace's design tokens and follows the document's `color-scheme`. It includes a light fallback for browsers without `light-dark()`. Remove the direct import of Shoelace's `light.css` to avoid forcing the entire lesson into light mode. Use the [document theme properties](../domeditor/docs/widgets/guides/theming.md#document-theme-properties-and-fallback-values) for your own controls and surfaces.
 
 ## Modules
 
@@ -102,7 +117,7 @@ Most modules are Lit [reactive controllers](https://lit.dev/docs/composition/con
 | [Playback](#playback) | `@webwriter/lit/playback` | `Playback` | Run steps, a simulation, or media with play, pause, and seek controls. |
 | [Data block](#data-block-jsondata) | `@webwriter/lit/data` | `jsonData` | Read and write a JSON [data block](../domeditor/docs/widgets/reference/data.md). |
 | [Localization](#localization-localizer-widgetmsg) | `@webwriter/lit/localize` | `localizer`, `widgetMsg` | Show the widget's own text in the document language. |
-| [Exercise](#exercise) | `@webwriter/lit/exercise` | `Exercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, `obfuscated` | Build a question with a response, a solution, feedback, and form submission. |
+| [Exercise](#exercise) | `@webwriter/lit/exercise` | `Exercise`, `withExercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, `obfuscated` | Build a question with a response, a solution, feedback, and form submission. |
 | [Helpers](#helpers-transaction-and-whilevisible) | `@webwriter/widget/transaction`, `@webwriter/widget/visible` | `transaction`, `whileVisible` | Group a change into one undo step. Run a frame loop only while the widget is on screen. |
 
 These rules apply to every module.
@@ -111,17 +126,17 @@ These rules apply to every module.
 - A module that changes the document wraps the change and the next render in one [undo transaction](../domeditor/docs/widgets/reference/runtime.md#undo-transactions). A module with the option `rendered` waits for the render that it supplies. The binding sets it to the host's `updateComplete`.
 - A module writes to the widget's shadow DOM. It writes to the host or to authored children only where its section says so. It removes its listeners, observers, timers, and adopted styles when the widget disconnects.
 - Modules show and speak their own text in the widget's language. Each language loads on first use. Pass `messages` to a module to replace a text.
-- Do not store a controller in a public member named `permissions`, `options`, `actions`, `data`, or `localize`. The editor reads these members as declarations. Use a private field such as `#permissions`. The widget warns in development when it finds a controller there.
+- Do not store a controller in a public member named `options`, `data`, or `localize`. The editor reads these members as declarations. Use a private field such as `#settings`. The widget warns in development when it finds a controller there.
 
 ### Permissions
 
-Permissions turns each entry of `static permissions` into one answer, `can(name)`. Use it to hide controls that readers may not use and to give other modules a `can` function.
+Permissions checks each boolean option marked `permission: true` with `can(name)`. Use it to hide controls that readers may not use and to give other modules a `can` function.
 
 Import `Permissions` and `widgetPermissions` from `@webwriter/lit/permissions`. The module also exports the functions `can(host, name)` and `isEditing(host)`, which answer for a widget or for any element in its shadow tree without holding the controller.
 
 | Declaration | Meaning |
 |---|---|
-| [`static permissions`](../domeditor/docs/widgets/reference/options-actions.md#element-permissions) | The editor's declaration. A granted permission is an empty attribute on the widget. |
+| [options marked `permission: true`](../domeditor/docs/widgets/reference/options.md#element-permissions) | The editor's declaration. A granted permission is an empty attribute on the widget. |
 | `data-ww-can="name"` | Hides the shadow element while `can(name)` is false. |
 | `data-ww-can="edit"` | Shows the shadow element in edit mode only. |
 | `data-ww-can-mode="disable"` | Makes the element with `data-ww-can` inert instead of hidden. |
@@ -130,7 +145,7 @@ Import `Permissions` and `widgetPermissions` from `@webwriter/lit/permissions`. 
 The controller has `can(name)` and `editing`. The widget renders again when either answer changes.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Permissions} from "@webwriter/lit/permissions"
 import {html, nothing} from "lit"
 
@@ -140,9 +155,9 @@ class WwHintCard extends LitElementWw {
     open: {state: true},
   }
 
-  static permissions = {
-    allowHint: {label: {_: "Learners may reveal the hint in this widget"}},
-  }
+  options = {
+    allowHint: {type: "checkbox", permission: true, label: {_: "Learners may reveal the hint in this widget"}},
+  } satisfies Options
 
   declare allowHint: boolean
   declare open: boolean
@@ -181,21 +196,21 @@ customElements.define("ww-hint-card", WwHintCard)
 
 Settings turns a list of declarations into reflected attributes, entries of the Widget drawer, and bound form controls. Use it for widgets with several settings that the author or the reader changes.
 
-Import `Settings` from `@webwriter/lit/settings`. It is a class mixin: `Settings(LitElementWw, declarations, options?)`. Each setting becomes a reflected reactive property and an entry of `options`. The property types follow the declarations. A `select` is a union of its choices. The mixin options are `entryTimeout`, `negativeBooleans`, and `messages`. The instance has `settingsCore`, whose `set(name, value)` writes a setting as one undo step and whose `labelOf(name, choice?)` gives a label in the widget's language.
+Import `Settings` from `@webwriter/lit/settings`. It is a class mixin: `Settings(LitElementWw, declarations, options?)`. Each setting becomes a reflected reactive property and an entry of `options`. The property types follow the declarations. A `select` is a union of its choices. The mixin options are `entryTimeout` and `messages`. The instance has `settingsCore`, whose `set(name, value)` writes a setting as one undo step and whose `labelOf(name, choice?)` gives a label in the widget's language.
 
 | Declaration field | Meaning |
 |---|---|
-| `type` | `String` (default), `Number`, `Boolean`, `"select"`, `"color"`, `"date"`, `"time"`, `"datetime-local"`, `"email"`, `"url"`, `"tel"`, `"password"`, or `"reference"`. Objects and arrays are not settings. |
+| `type` | The [field type](../domeditor/docs/widgets/reference/options.md#option-declaration), default `"text"`. Settings support scalar fields and choice lists. Use `"duration"` for seconds and `"textarea"` for multiline text. |
 | `default` | The value while the attribute is absent. It is never written to the document. |
 | `label`, `description`, `placeholder` | Text for the drawer. Each may be a [function of the widget](#texts-from-the-widgets-catalog). |
-| `group` | An ID from `static optionGroups`. |
 | `min`, `max`, `step`, `steps` | Limits of a number. A value outside is moved to the nearest limit, or onto the nearest of `steps`. |
-| `options`, `multiple` | The choices of a `select`. Nest choices in `children`. With `multiple` the value is a list. |
-| `control` | The drawer control. `"duration"` makes a number a time in seconds that shows as `m:ss`. |
-| `unit`, `multiline`, `swatches` | Unit of a number, multi-line text, and suggested colors. |
+| `options`, `multiple` | Use `multiple` on a `select` for a list of values. A `tree` takes nested `children` and always stores a list of leaf values. |
+| `unit`, `swatches` | Unit of a number and suggested colors. |
 | `pattern`, `minlength`, `maxlength` | Limits of a text. The module refuses a text that does not fit. |
 | `attribute` | The attribute. The default is the name in kebab case, with `no-` in front for a boolean that defaults to true. |
-| `disabled` | A function of the widget. It returns true, or the reason as text, to turn the setting off. |
+| `disabled` | Set `true` or give a localized explanation to disable a setting. The Settings helper also accepts a function that computes this value from the widget. |
+
+To group the generated fields, return `{simulation: {label: "Simulation", controls: this.settingsCore.editorOptions()}}` from `get options()`. Include any fixed entries you still need in that map.
 
 The module also reads `data-ww-setting="name"` on a form control and `data-ww-setting-label="name"` on an element. It fills `data-ww-setting-label` with the label while the template leaves the element empty. Use `"name=value"` for the label of one choice.
 
@@ -205,9 +220,9 @@ import {Settings} from "@webwriter/lit/settings"
 import {html} from "lit"
 
 class WwSimulation extends Settings(LitElementWw, {
-  population: {type: Number, default: 200, min: 10, max: 2000, step: 10, label: {_: "Population", de: "Bevölkerung"}},
-  speed: {type: Number, default: 1, steps: [0.5, 1, 2], control: "range", label: {_: "Speed"}},
-  showChart: {type: Boolean, default: true, label: {_: "Show chart"}},
+  population: {type: "number", default: 200, min: 10, max: 2000, step: 10, label: {_: "Population", de: "Bevölkerung"}},
+  speed: {type: "range", default: 1, steps: [0.5, 1, 2], label: {_: "Speed"}},
+  showChart: {type: "checkbox", default: true, label: {_: "Show chart"}},
   mode: {
     type: "select",
     default: "random",
@@ -230,15 +245,15 @@ class WwSimulation extends Settings(LitElementWw, {
 customElements.define("ww-simulation", WwSimulation)
 ```
 
-- A setting is an attribute of the widget. A boolean that defaults to true is stored by the attribute `no-show-chart` and is declared to the drawer with `inverted: true`. `negativeBooleans: "property"` declares it with `attribute: false` instead, for an editor that does not know `inverted`.
+- A setting is an attribute of the widget. A boolean that defaults to true is stored by the attribute `no-show-chart` and is declared to the drawer with `inverted: true`.
 - A list is stored as JSON in its attribute. The module never corrects an attribute that it reads. A value that does not fit gives the default.
 - Assigning a property reflects the attribute at the next render. `settingsCore.set()` writes it as one undo step and returns false for a value that the setting refuses.
 - A bound control shows the value, the limits, and the enabled state. The module sets `min`, `max`, `step`, `pattern`, `minlength`, `maxlength`, `list`, `aria-label`, and `aria-description` where the template has not. It fills an empty `<select>` with the declared choices. A slider over `steps` moves through their positions.
 - Entry in a bound control is one undo step. The step ends at the `change` event, when the control loses focus, or after `entryTimeout` milliseconds (default 5000).
 - A turned off setting disables its control and its drawer entry. Code can still write it.
 - A bound control that sits inside an element with `data-ww-can` refuses input that a reader may not make. Add [Permissions](#permissions) to hide the control as well.
-- A class field named like a setting shadows its property. The module warns in development. It also warns about a `group` that `static optionGroups` does not declare.
-- The instance's `options` combine the class's `static options` and one entry per setting.
+- A class field named like a setting shadows its property. The module warns in development.
+- The `options` getter includes one entry per setting. Add fixed controls in a getter that returns `{...super.options, ...fixedControls}`.
 - `static settings = {…}` on a class that extends `Settings(LitElementWw)` declares the same settings. TypeScript then needs a `declare` for every property.
 
 #### Texts from the widget's catalog
@@ -254,7 +269,7 @@ import {html} from "lit"
 
 class WwSpeedometer extends Settings(LitElementWw, {
   speed: {
-    type: Number,
+    type: "number",
     default: 1,
     min: 0.5,
     max: 4,
@@ -293,7 +308,7 @@ customElements.define("ww-speedometer", WwSpeedometer)
 
 Shortcuts runs an action from a key. Use it for keys that belong to the widget, such as Delete in a diagram or the arrow keys of a slideshow.
 
-Import `Shortcuts` from `@webwriter/lit/shortcuts`. The keys are declared on [`static actions`](../domeditor/docs/widgets/reference/options-actions.md#action-declaration). The controller has `keysOf(action)`, `labelsOf(action)`, and `running`. `labelsOf` returns the keys as a person reads them on this platform and in the widget's language, such as `⌘D` or `Ctrl+D`. The options are `rendered`, `apple`, and `messages`.
+Import `Shortcuts` from `@webwriter/lit/shortcuts`. The keys are declared on [`options`](../domeditor/docs/widgets/reference/options.md#action-declaration). The controller has `keysOf(action)`, `labelsOf(action)`, and `running`. `labelsOf` returns the keys as a person reads them on this platform and in the widget's language, such as `⌘D` or `Ctrl+D`. The options are `rendered`, `apple`, and `messages`.
 
 | Declaration | Meaning |
 |---|---|
@@ -306,7 +321,7 @@ Import `Shortcuts` from `@webwriter/lit/shortcuts`. The keys are declared on [`s
 A key runs the method of the same name on the widget, as the drawer does. A method that returns `false` declines the key.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Shortcuts} from "@webwriter/lit/shortcuts"
 import {html} from "lit"
 
@@ -316,14 +331,11 @@ class WwItemList extends LitElementWw {
     selected: {state: true},
   }
 
-  static permissions = {
-    allowRemoving: {label: {_: "Learners may remove items in this widget"}},
-  }
-
-  static actions = {
-    remove: {label: {_: "Remove item"}, shortcut: ["Delete", "Backspace"], can: "allowRemoving"},
-    clear: {label: {_: "Clear selection"}, shortcut: "Escape", hidden: true},
-  }
+  options = {
+    allowRemoving: {type: "checkbox", permission: true, label: {_: "Learners may remove items in this widget"}},
+    remove: {type: "button", label: {_: "Remove item"}, shortcut: ["Delete", "Backspace"], can: "allowRemoving"},
+    clear: {type: "button", label: {_: "Clear selection"}, shortcut: "Escape", hidden: true},
+  } satisfies Options
 
   declare allowRemoving: boolean
   declare selected: Element | undefined
@@ -371,9 +383,9 @@ customElements.define("ww-item-list", WwItemList)
 Keys typed in a text field are the field's: in a `<textarea>`, an `<input>` that takes text, an element with the role `textbox`, `searchbox`, `combobox`, or `spinbutton`, and an editable region. A shortcut does not run there. That is right for most keys and leaves a code editor without a Run key. Opt a key in with `inText: true` in the object form of `shortcut`. The list can mix strings and objects.
 
 ```ts
-static actions = {
-  run: {label: {_: "Run"}, shortcut: [{key: "Mod+Enter", inText: true}, "R"]},
-  stop: {label: {_: "Stop"}, shortcut: {key: "Escape", inText: true}},
+options = {
+  run: {type: "button", label: {_: "Run"}, shortcut: [{key: "Mod+Enter", inText: true}, "R"]},
+  stop: {type: "button", label: {_: "Stop"}, shortcut: {key: "Escape", inText: true}},
 }
 ```
 
@@ -414,7 +426,7 @@ In `ww-dragcommit`, `index` and `before` are set for an index target and null ot
 Both events are cancelable and bubble. The first example orders authored children and picks them up by pointer and keyboard only, because a click selects them. The children are focusable in the authored markup, such as `<li tabindex="0">`. Drag moves the children itself.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Drag} from "@webwriter/lit/drag"
 import {Permissions} from "@webwriter/lit/permissions"
 import {html, nothing} from "lit"
@@ -424,9 +436,9 @@ class WwSortList extends LitElementWw {
     allowReordering: {type: Boolean, attribute: "allow-reordering", reflect: true},
   }
 
-  static permissions = {
-    allowReordering: {label: {_: "Learners may reorder the items"}},
-  }
+  options = {
+    allowReordering: {type: "checkbox", permission: true, label: {_: "Learners may reorder the items"}},
+  } satisfies Options
 
   declare allowReordering: boolean
 
@@ -526,7 +538,7 @@ The attributes in the subsections below refine the wheel, the first view, the fi
 The options are `can`, `canSave`, `bounds`, `margin`, `adapter`, `rendered`, `messages`, and the options behind the attributes below: `wheel`, `start`, `resize`, and `fit`. `bounds` returns the extent of the content in world coordinates for the canvas form. Fit shows it, and panning stays within it. `margin` is how far in CSS pixels the content can be panned past each edge of `bounds`.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Permissions} from "@webwriter/lit/permissions"
 import {Viewport} from "@webwriter/lit/viewport"
 import {html} from "lit"
@@ -537,9 +549,9 @@ class WwFloorPlan extends LitElementWw {
     allowPanning: {type: Boolean, attribute: "allow-panning", reflect: true},
   }
 
-  static permissions = {
-    allowPanning: {label: {_: "Learners may pan and zoom the plan"}},
-  }
+  options = {
+    allowPanning: {type: "checkbox", permission: true, label: {_: "Learners may pan and zoom the plan"}},
+  } satisfies Options
 
   declare src: string
   declare allowPanning: boolean
@@ -872,7 +884,7 @@ All events bubble out of the widget's shadow root. `pointer` is `{x, y, clientX,
 
 ```ts
 import {css, html} from "lit"
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {SceneController} from "@webwriter/lit/scene"
 import {sceneElements, type MoveDetail, type SelectDetail} from "@webwriter/widget/scene"
 
@@ -887,9 +899,9 @@ class WwBoxes extends LitElementWw {
     selection: {state: true},
   }
 
-  static permissions = {
-    allowMoving: {label: {_: "Learners may move the boxes"}},
-  }
+  options = {
+    allowMoving: {type: "checkbox", permission: true, label: {_: "Learners may move the boxes"}},
+  } satisfies Options
 
   static styles = css`
     ww-scene { height: 240px; border: 1px solid #c8c8c8; }
@@ -1233,7 +1245,7 @@ The example connects a source to two blocks. The source output takes two wires, 
 
 ```ts
 import {css, html} from "lit"
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Permissions} from "@webwriter/lit/permissions"
 import {SceneController, type ConnectDetail, type DisconnectDetail, type MoveDetail, type ReconnectDetail} from "@webwriter/lit/scene"
 import {sceneElements} from "@webwriter/widget/scene"
@@ -1249,9 +1261,9 @@ class WwSignalBoard extends LitElementWw {
     places: {state: true},
   }
 
-  static permissions = {
-    allowWiring: {label: {_: "Learners may wire the blocks"}},
-  }
+  options = {
+    allowWiring: {type: "checkbox", permission: true, label: {_: "Learners may wire the blocks"}},
+  } satisfies Options
 
   static styles = css`
     ww-scene { height: 220px; border: 1px solid #c8c8c8; --ww-scene-selection: #db2777; }
@@ -1460,7 +1472,7 @@ URL.revokeObjectURL(link.href)
 - An image from another origin that a script cannot read keeps its address in the SVG, and an SVG that is turned into a picture cannot load it. Give such an image a CORS header, or leave `nodes` out of a rasterized picture that holds one.
 - A browser may refuse a picture whose SVG holds a node with a cross-origin resource. `toImage` then rejects with a message.
 
-**Printing.** A scene prints correctly with no code of the widget. It watches four signals: `beforeprint` and `afterprint` on the window, the `print` media query, and the class `ww-beforeprint` on the widget and the elements around it. Printing to PDF without a window sends no `beforeprint`, so the media query matters there. `scene.printing`, also on the controller, is true while any of them says so.
+**Printing.** A scene follows `beforeprint` and `afterprint` on its own window. It also checks the `print` media query when it connects and when the query changes. This covers previews that emulate print media. `scene.printing` is true during the print event cycle or while the query matches. The controller exposes the same value.
 
 - The default renderer is SVG and HTML, which print as vectors and text. It reads its styles again when the `print` media query changes, so a style that is written for `@media print` applies.
 - `PixiScene` draws on a WebGL canvas, which prints blank or stale at 96 pixels per inch. While the document is printed it draws the scene again at 300 pixels per inch, within the limits of the browser (8 192 pixels on a side), copies the result to a 2D canvas, and shows that in place of the WebGL canvas. The canvas has `part="print"`. The WebGL canvas is hidden meanwhile and comes back at screen resolution when printing ends. The picture keeps its proportions in the box that the page gives the scene.
@@ -1484,7 +1496,7 @@ class WwSimulation extends LitElementWw {
 ```
 
 - The note is a `<p data-ww-print-note>` in the shadow root. The module adds one at the end of the shadow root. If the template has an element with `data-ww-print-note`, the module fills that one, so the widget decides where the note goes. Fill the template element only through the module: it replaces the content.
-- The note is hidden on screen. It is shown for `@media print` and while the host has the class `ww-beforeprint`. The widget can restyle it through `[data-ww-print-note]` and `[data-ww-print-address]`, the line with the address.
+- The note is hidden on screen. `@media print` makes it visible on paper and in PDFs. The widget can restyle it through `[data-ww-print-note]` and `[data-ww-print-address]`, the line with the address.
 - The address is the `<link rel="canonical">` of the page, else the address of the page itself if it is a public `http` or `https` address (not `localhost`, `127.x.x.x`, `*.localhost`, or `*.test`), without its fragment. A document in the editor or from a file has no address, so the note has only the text. `documentAddress()` is exported for a widget that wants the same logic.
 - `text` and `address` of the controller are reactive.
 - The options are `address` (a string, a function that returns one, or `null` for no address), `messages` to replace the text, and `root`.
@@ -1660,7 +1672,7 @@ The module dispatches `localizationerror` on the host with `detail: {locale, err
 
 ```ts
 import type {MsgFn} from "@lit/localize"
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {localizer, widgetMsg} from "@webwriter/lit/localize"
 import {LitElement, html} from "lit"
 
@@ -1675,16 +1687,12 @@ class WwBadge extends LitElement {
 class WwGreeting extends LitElementWw {
   static scopedElements = {"ww-badge": WwBadge}
 
-  static options = {
-    loud: {type: Boolean, label: (widget: {msg: MsgFn}) => widget.msg("Greet loudly")},
-  }
-
-  static actions = {
-    reset: {label: (widget: {msg: MsgFn}) => widget.msg("Reset"), confirm: (widget: {msg: MsgFn}) => widget.msg("Reset the greeting?")},
-  }
-
-  static permissions = {
-    allowReset: {label: (widget: {msg: MsgFn}) => widget.msg("Learners may reset the greeting")},
+  get options(): Options {
+    return {
+      loud: {type: "checkbox", label: this.msg("Greet loudly")},
+      allowReset: {type: "checkbox", permission: true, label: this.msg("Learners may reset the greeting")},
+      reset: {type: "button", label: this.msg("Reset"), confirm: this.msg("Reset the greeting?")},
+    }
   }
 
   localize = localizer(this, {
@@ -1694,7 +1702,7 @@ class WwGreeting extends LitElementWw {
     drawer: true,
   })
 
-  msg = this.localize.msg
+  msg: MsgFn = this.localize.msg
 
   reset() {
     this.removeAttribute("loud")
@@ -1708,9 +1716,7 @@ class WwGreeting extends LitElementWw {
 customElements.define("ww-greeting", WwGreeting)
 ```
 
-The text of `static options`, `static actions`, `static optionGroups`, and `static permissions` may be a function of the widget, such as `label: (widget) => widget.msg("Reset")`. This also holds for `description`, `placeholder`, `confirm`, `disabledReason`, and the `label` and `description` of a choice. The editor reads plain maps, so the base class answers these declarations on the instance with the functions asked. A member that the subclass defines itself, such as `get options()`, is left alone. Type the parameter by what the function reads, as in `(widget: {msg: MsgFn})`.
-
-`hidden`, `disabled`, and `readOnly` (where the declaration has it: options and permissions) may be functions of the widget in the same way. A function returns a boolean, and the editor reads the answer when it shows or runs the option or action. Use this to hide an action that has nothing to act on, such as `hidden: (widget) => widget.snapshots.length === 0`. A function that throws counts as `disabled` and `readOnly` but never as `hidden`. After a change of the state that the function reads, dispatch a bubbling `optionschange` event from the widget so that the editor reads the declarations again. See [Options and actions](../domeditor/docs/widgets/reference/options-actions.md#function-values).
+Use `this.msg()` in `get options()`. With `drawer: true`, the localizer sends `optionschange` when the language changes. Send this event yourself when a declaration changes for another reason. See [Dynamic declarations](../domeditor/docs/widgets/reference/options.md#dynamic-declarations).
 
 - Keep `msg` typed as `MsgFn`. The extraction of `@lit/localize-tools` finds a message by the type of the function that is called. [Localize a widget](../domeditor/docs/widgets/guides/localization.md) describes the catalog files.
 - Accept any language tag in `setLocale()`. It matches the tag to one of `sourceLocale` and `targetLocales`. It never rejects.
@@ -1724,7 +1730,7 @@ The text of `static options`, `static actions`, `static optionGroups`, and `stat
 
 Exercise holds the part of a question that is the same in every exercise: the submission through a form, the `submitted` lock, the Check, Reset, and Show solution actions, the feedback mode, and the spoken summary. The widget keeps reading the response, grading, and rendering.
 
-Import `Exercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, and `obfuscated` from `@webwriter/lit/exercise`. The class needs `static formAssociated = true`. Spread `exerciseProperties` into `static properties` and `exerciseOptions` into `static options`. They add the attributes `feedback`, `required`, and `submitted` and the drawer entries for the first two. [Aggregated view](../domeditor/docs/widgets/reference/aggregated-view.md) describes `static aggregate`, which `exerciseAggregate` builds.
+Import `Exercise`, `withExercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, and `obfuscated` from `@webwriter/lit/exercise`. Extend `withExercise(LitElementWw)` to opt into native form association. Spread `exerciseProperties` into `static properties` and combine `exerciseOptions` with `this.#exercise.options` in the instance getter. They add the attributes `feedback`, `required`, and `submitted` and the drawer entries for the first two. [Aggregated view](../domeditor/docs/widgets/reference/aggregated-view.md) describes `static aggregate`, which `exerciseAggregate` builds.
 
 | Option | Meaning |
 |---|---|
@@ -1738,23 +1744,19 @@ Import `Exercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrd
 | `serialize(response)` | The form value. The default is a string as it is and anything else as JSON. |
 | `announce`, `messages`, `rendered` | Speak the summary (default true), replace texts, and wait for the render. |
 
-The controller has `editing`, `locked`, `mode`, `result`, `summary`, `revealed`, `text`, `seed`, `internals`, `available(name)`, `check()`, `reset()`, `showSolution(show?)`, `respond(response)`, and `answer(value)`. The widget declares the helper's actions with `get actions() { return this.#exercise.actions }` and has a method for each action. It forwards the platform's form callbacks.
+The controller has `editing`, `locked`, `mode`, `result`, `summary`, `revealed`, `text`, `seed`, `internals`, `available(name)`, `check()`, `reset()`, `showSolution(show?)`, `respond(response)`, and `answer(value)`. The widget declares the helper's actions with `get options() { return {...exerciseOptions, ...this.#exercise.options} }` and has a method for each action. It forwards the platform's form callbacks.
 
 ```ts
 import {LitElementWw} from "@webwriter/lit"
 import {jsonData} from "@webwriter/lit/data"
-import {Exercise, exerciseOptions, exerciseProperties, obfuscated, scoreOf} from "@webwriter/lit/exercise"
+import {Exercise, withExercise, exerciseOptions, exerciseProperties, obfuscated, scoreOf} from "@webwriter/lit/exercise"
 import {html, nothing} from "lit"
 
-class WwQuestion extends LitElementWw {
-  static formAssociated = true
-
+class WwQuestion extends withExercise(LitElementWw) {
   static properties = {
     ...exerciseProperties,
     solution: {converter: obfuscated, reflect: true},
   }
-
-  static options = {...exerciseOptions}
 
   declare solution: string | undefined
 
@@ -1768,8 +1770,8 @@ class WwQuestion extends LitElementWw {
     anchor: () => this.renderRoot.querySelector("input"),
   })
 
-  get actions() {
-    return this.#exercise.actions
+  get options() {
+    return {...exerciseOptions, ...this.#exercise.options}
   }
 
   check() {
@@ -1778,18 +1780,6 @@ class WwQuestion extends LitElementWw {
 
   reset() {
     this.#exercise.reset()
-  }
-
-  formResetCallback() {
-    this.#exercise.formReset()
-  }
-
-  formDisabledCallback(disabled: boolean) {
-    this.#exercise.formDisabled(disabled)
-  }
-
-  formStateRestoreCallback(state: unknown, mode: string) {
-    this.#exercise.formStateRestore(state, mode)
   }
 
   render() {
@@ -1825,7 +1815,7 @@ The author writes the choices as `<data>` children and ticks the correct one in 
 - In edit mode `answer(value)` records the solution with `record`. In read mode it stores the response with `respond`. Nothing else in the module writes the solution. `check()` and `reset()` never touch it. No feedback is shown in edit mode.
 - A response that the widget stores with `respond()` or `answer()` removes the `submitted` attribute in the same undo step. A response that arrives from outside leaves it.
 - While `submitted` is present in read mode, `locked` is true and the actions are unavailable. Pass `() => !exercise.locked` as `can` to the modules that change the response, such as Drag.
-- The form value is the response, and null until the reader has answered. With the `required` attribute a missing response is a `valueMissing` error. Forward `formResetCallback`, `formDisabledCallback`, and `formStateRestoreCallback`, as in the example. A disabled fieldset locks the widget.
+- The form value is the response, and null until the reader has answered. With the `required` attribute a missing response is a `valueMissing` error. `withExercise` forwards reset, disabled state and restoration to the controller. `widgetInternals(this)` returns the same internals as `this.#exercise.internals`.
 - `result` is the score while feedback is shown, otherwise null. Feedback appears after Check, or, with `feedback="submit"`, once the response is submitted. A new response ends the feedback of Check.
 - The summary is spoken when feedback appears. Pass `announce: false` when the widget shows it in an `<output>`, which is a live region.
 - The solution is stored with `obfuscated`. It is hidden from a glance at the source, not encrypted. Anyone who reads the document source can recover it.
@@ -1836,7 +1826,7 @@ The author writes the choices as `<data>` children and ticks the correct one in 
 
 Two small functions of `@webwriter/widget` serve widgets that use no module for the task.
 
-`transaction(host, change)` from `@webwriter/widget/transaction` runs `change` as one [undo step](../domeditor/docs/widgets/reference/runtime.md#undo-transactions). It dispatches `ww-transactionstart` on the host before `change` and `ww-transactionend` after it, also when `change` throws. If `change` returns a promise, the step ends when the promise settles.
+`transaction(host, change)` from `@webwriter/widget/transaction` runs `change` as one [undo step](../domeditor/docs/widgets/reference/runtime.md#undo-transactions). It dispatches a bubbling, composed `ww-transaction` event on the host. The helper aborts `event.detail.signal` when the callback returns, throws or finishes an asynchronous operation. Nested calls on the same host share the step.
 
 `whileVisible(host, step, options?)` from `@webwriter/widget/visible` calls `step(dt)` once per animation frame, with the seconds since the last frame. It returns `{running, stop()}`. `options.maxDelta` cuts the longest frame, in seconds. The default is 0.1.
 
@@ -1909,9 +1899,11 @@ The `@webwriter/lit` package re-exports [Lit Signals](https://lit.dev/docs/data/
 
 When you build widgets separately, use compatible dependency versions. Use `@webwriter/build --shared-dependencies` so the widgets use one polyfill instance. With a different bundler, keep `@webwriter/lit`, Lit Signals, and the polyfill external.
 
-The [runtime signal interface](../domeditor/docs/widgets/reference/runtime.md#signals) describes effect declarations and connection syntax. The example clears its source when the connection aborts.
+The [runtime signal interface](../domeditor/docs/widgets/reference/connections.md) describes effect declarations and connection syntax. The example clears its source when the connection aborts.
 
-`@webwriter/lit` also re-exports the [value shapes](../domeditor/docs/widgets/reference/runtime.md#value-shapes): the types `SignalShape`, `SignalShapes`, `SignalValue`, `SignalDeclaration`, `EffectDeclaration`, `ReadableSignal`, `Table` and `Series`, and the guards `isNumber`, `isString`, `isBoolean`, `isSeries`, `isTable`, `hasShape` and `effectAccepts`. `LitElementWw` types `static signals`, `static effects` and the instance members `signals` and `effects` with them. A widget declares `static signals = {history: {shape: "series", label: "Loss history"}}` and `static effects = {"series-from": {accepts: ["series"], connect}}`. The editor lists only matching sources for an effect with `accepts`.
+For the [value shapes](../domeditor/docs/widgets/reference/connections.md#value-shapes), `@webwriter/lit` re-exports the types `SignalShape`, `SignalShapes`, `SignalValue`, `SignalDeclaration`, `EffectDeclaration`, `ReadableSignal`, `Table` and `Series`, and the guards `isNumber`, `isString`, `isBoolean`, `isSeries`, `isTable`, `hasShape` and `effectAccepts`.
+
+Declare `signals` and `effects` on each instance. For a history chart, `signals = {history: {signal: this.#history, shape: "series", label: "Loss history"}}` gives the editor both the output and its description. Keep `this.#history` stable when the data changes. An effect with `accepts: ["series"]` lists and connects only to series outputs.
 
 A widget that does not use Lit imports `signal`, `computed` and `watchSignal` from `@webwriter/widget/signals`. They use the implementation of `@webwriter/lit`, so both kinds of widget in one document share it. The [Make data reactive guide](../domeditor/docs/widgets/guides/reactivity.md#publish-without-lit) shows an example.
 
@@ -1928,7 +1920,7 @@ import {LitElementWw, computed, html, signal} from "@webwriter/lit"
 
 class WwTemperatureSensor extends HTMLElement {
   #temperature = signal(20)
-  signals = {celsius: computed(() => this.#temperature.get())}
+  signals = {celsius: {shape: "number", signal: computed(() => this.#temperature.get())}}
 
   set celsius(value) {
     this.#temperature.set(value)
@@ -1938,13 +1930,16 @@ class WwTemperatureSensor extends HTMLElement {
 class WwFahrenheitConverter extends HTMLElement {
   #input = signal(null)
   signals = {
-    fahrenheit: computed(() => {
-      const celsius = this.#input.get()?.get()
-      return celsius == null ? null : celsius * 1.8 + 32
-    })
+    fahrenheit: {
+      label: "Fahrenheit",
+      signal: computed(() => {
+        const celsius = this.#input.get()?.get()
+        return celsius == null ? null : celsius * 1.8 + 32
+      }),
+    },
   }
 
-  static effects = {
+  effects = {
     effect: {
       label: {en: "Temperature sensor"},
       connect(source, lifetime) {
@@ -1963,7 +1958,7 @@ class WwTemperatureDisplay extends LitElementWw {
     return html`<output>${value == null ? "—" : `${value} °F`}</output>`
   }
 
-  static effects = {
+  effects = {
     effect: {
       label: {en: "Temperature reading"},
       connect(source, lifetime) {
@@ -1986,7 +1981,8 @@ Use computed signals for values that depend on other signals. A watcher that wri
 Render `WidgetDrawer` in an embedded widget to show settings, file operations, and result storage. Set `standalone` on the widget host. Register the drawer in the widget's scoped registry. Pass the widget instance to the drawer.
 
 ```js
-import {LitElementWw, WidgetDrawer} from "@webwriter/lit"
+import {LitElementWw} from "@webwriter/lit"
+import {WidgetDrawer} from "@webwriter/lit/standalone"
 import {html} from "lit"
 
 class WwQuiz extends LitElementWw {
@@ -2002,13 +1998,13 @@ class WwQuiz extends LitElementWw {
 }
 ```
 
-The drawer appears when the widget has `standalone` and has controls to show. The `LitElementWw.standalone` property reflects the attribute as a string. If the attribute is absent, the property is `null`. WebWriter supplies the drawer for widgets in its documents.
+The drawer appears when the widget has `standalone` and has controls to show. The optional drawer reads the attribute directly. Import its storage adapters from `@webwriter/lit/standalone`. WebWriter supplies the drawer for widgets in its documents.
 
-### Settings, actions, and file conversions
+### Settings and actions
 
-Use the same [option and action declarations](../domeditor/docs/widgets/reference/options-actions.md) for the standalone drawer. The drawer uses the standard validation, groups, and action confirmation. When dynamic declarations change, dispatch `optionschange` from the widget. Reference options list matching, defined custom elements with unique IDs. These elements come from the widget's document or shadow root.
+Use the same [options map](../domeditor/docs/widgets/reference/options.md) for the standalone drawer. The drawer uses the standard validation, groups, and action confirmation. When dynamic declarations change, dispatch `optionschange` from the widget. Reference options list matching, defined custom elements with unique IDs. These elements come from the widget's document or shadow root.
 
-The **Import and export** group lists the file formats with handlers in `convertFrom` and `convertTo`. The authoring tool handles native tag conversions. An import handler receives one `File` and returns a function that applies the result. An export handler returns a `File` for download. The authoring tool and standalone drawer use the same [conversion interface](../domeditor/docs/widgets/reference/runtime.md#conversions).
+For [file actions](../domeditor/docs/widgets/guides/conversions.md#add-file-actions), the drawer passes a `File[]` to a method with file input, runs a prepared edit when the widget is unchanged, and downloads a returned `File`. The authoring tool handles conversions between native HTML and widgets.
 
 ### Saving results
 

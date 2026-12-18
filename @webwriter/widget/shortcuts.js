@@ -3,6 +3,7 @@ import { Messages } from "./messages.js";
 import { shortcutsMessages } from "./messages/shortcuts/index.js";
 import { can } from "./permissions.js";
 import { transaction } from "./transaction.js";
+import { widgetControls, widgetMethod } from "./widget-options.js";
 import { shortcutsMessages as shortcutsMessages2 } from "./messages/shortcuts/index.js";
 function entriesOf(shortcut) {
   if (shortcut === void 0) return [];
@@ -139,8 +140,7 @@ class ShortcutsCore extends ModuleCore {
   }
   /** The declared actions. An instance declaration replaces the static one, as in the editor. */
   get actions() {
-    const host = this.host;
-    return host.actions ?? host.constructor.actions ?? {};
+    return widgetControls(this.host).buttons;
   }
   /**
    * The keys that run an action, as declared. Empty for an action that
@@ -148,12 +148,11 @@ class ShortcutsCore extends ModuleCore {
    * takes a file. Keys the editor reserves are left out.
    */
   keysOf(action) {
-    return this.#entries(action).map((entry) => entry.key);
+    return this.#entries(this.actions[action]).map((entry) => entry.key);
   }
   /** The keys of an action with their `inText` flag. */
-  #entries(action) {
-    const declared = this.actions[action];
-    if (!declared || declared.disabled === true || declared.confirm || declared.input) return [];
+  #entries(declared) {
+    if (!declared || declared.confirm !== void 0 || declared.type === "file" || declared.disabled !== void 0 && declared.disabled !== false || declared.hidden !== void 0 && typeof declared.hidden !== "boolean") return [];
     return entriesOf(declared.shortcut).filter((entry) => !isReservedShortcut(entry.key));
   }
   /** The keys of an action as a person reads them on this platform and in the widget's language, for a tooltip or a menu. */
@@ -277,12 +276,11 @@ class ShortcutsCore extends ModuleCore {
     const where = target instanceof Element ? this.#elsewhere(target, path, event) : null;
     if (where === "other") return;
     const textOnly = where === "text";
-    const host = this.host;
+    const actions = Object.entries(this.actions);
     for (const by of ["key", "code"]) {
-      for (const name of Object.keys(this.actions)) {
-        if (!this.#entries(name).some((entry) => (!textOnly || entry.inText) && match(parse(entry.key), event, this.#apple) === by)) continue;
-        const action = this.actions[name];
-        const method = host[name];
+      for (const [name, action] of actions) {
+        if (!this.#entries(action).some((entry) => (!textOnly || entry.inText) && match(parse(entry.key), event, this.#apple) === by)) continue;
+        const method = widgetMethod(this.host, name);
         if (typeof method !== "function" || action.can && !can(this.host, action.can)) continue;
         if (!this.#snapshot.running.includes(name) && this.#run(name, method) === false) continue;
         event.preventDefault();

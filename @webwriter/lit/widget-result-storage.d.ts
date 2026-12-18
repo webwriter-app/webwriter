@@ -1,4 +1,4 @@
-export type WidgetResultType = "application/json" | "application/xml";
+export type WidgetResultType = "application/json";
 export type WidgetResult = {
     type: WidgetResultType;
     text: string;
@@ -20,7 +20,7 @@ export declare class BrowserWidgetResultStorage implements WidgetResultStorage {
     private key;
     constructor(storage: Storage, key: string);
     load(signal: AbortSignal): Promise<{
-        type: WidgetResultType;
+        type: "application/json";
         text: string;
         revision: string;
     } | null>;
@@ -33,7 +33,7 @@ export declare class HttpWidgetResultStorage implements WidgetResultStorage {
     constructor(endpoint: URL, request?: typeof fetch);
     private fetch;
     load(signal: AbortSignal): Promise<{
-        type: WidgetResultType;
+        type: "application/json";
         text: string;
         revision: string;
     } | null>;

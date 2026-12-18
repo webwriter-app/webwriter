@@ -1,8 +1,9 @@
-import type {ActionDeclaration} from "@webwriter/widget"
+import type {Options} from "@webwriter/widget"
 import type {ExerciseActionName, ExerciseActions, ExerciseMessages, ExerciseOptions, ExerciseScore, FeedbackMode} from "@webwriter/widget/exercise"
 import type {BindingOptions} from "./base.js"
 
 export {
+  withExercise,
   exerciseAggregate,
   exerciseMessages,
   exerciseOptions,
@@ -23,13 +24,13 @@ export {isObfuscated, obfuscate, obfuscated, reveal} from "@webwriter/widget/obf
 
 /**
  * React binding of the Exercise helper, for a class with
- * `static formAssociated = true`. While mounted, the host has the `check`,
- * `reset` and `showSolution` methods and the `actions` declaration; the form
+ * `withExercise(Base)`. While mounted, the host has the `check`,
+ * `reset` and `showSolution` methods and the `options` declaration; the form
  * callbacks reach the helper through `createReactWidget()`.
  */
 export function useExercise<Response, Solution = Response, Score extends ExerciseScore = ExerciseScore>(
   host: HTMLElement,
-  options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "actions">,
+  options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "declareOptions">,
 ): {
   readonly internals: ElementInternals
   /** A random number per widget instance, for `firstOrder()`. */
@@ -43,7 +44,7 @@ export function useExercise<Response, Solution = Response, Score extends Exercis
   readonly result: Score | null
   readonly summary: string
   readonly text: ExerciseMessages
-  readonly actions: Record<string, ActionDeclaration> & ExerciseActions
+  readonly options: Options & ExerciseActions
   available(name: ExerciseActionName): boolean
   check(): void
   reset(): void

@@ -152,33 +152,6 @@ export function useActions(host, handlers) {
   }, [host, names])
 }
 
-/**
- * Defines getters on the host while the component is mounted, such as the
- * declarations (`options`, `actions`) the editor reads from the instance.
- * `members` maps a name to its getter, which runs on every read. A member the
- * instance already has is left alone, except the accessor that
- * `createReactWidget()` installs for a static declaration with function texts:
- * the getter replaces it while the component is mounted.
- */
-export function useHostMembers(host, members) {
-  useLayoutEffect(() => {
-    const defined = []
-    for(const [name, get] of Object.entries(members)) {
-      const own = Object.getOwnPropertyDescriptor(host, name)
-      if(own && !own.get?.[Symbol.for("@webwriter/react:declared")]) continue
-      Object.defineProperty(host, name, {configurable: true, enumerable: true, get})
-      defined.push([name, own])
-    }
-    return () => {
-      for(const [name, own] of defined) {
-        if(own) Object.defineProperty(host, name, own)
-        else delete host[name]
-      }
-    }
-    // The getters read the core's current state; they are defined once per host.
-  }, [host])
-}
-
 /** Throws for a host that has no widget runtime, with the way to get one. */
 export function requireRuntime(host, what) {
   if(!host?.widgetRuntime) throw new TypeError(`${what} needs the widget runtime: the host is not an element of createReactWidget().`)

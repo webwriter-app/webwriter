@@ -29,7 +29,7 @@ Search and list return JSON arrays of `{id, description}` entries. If the descri
 Retrieve the full Markdown for the matching IDs. Pair a task guide with an interface reference when you need exact fields or event behavior.
 
 ```sh
-npx -y @webwriter/guidance retrieve "guides/live-sessions,reference/options-actions"
+npx -y @webwriter/guidance retrieve "guides/live-sessions,reference/options"
 ```
 
 If the CLI saves long output to a temporary file, read that file in full. Retrieved pages are source Markdown. Select the example for the relevant framework and follow linked docs and example files as needed.

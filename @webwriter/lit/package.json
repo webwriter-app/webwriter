@@ -1,6 +1,6 @@
 {
   "name": "@webwriter/lit",
-  "version": "3.4.1",
+  "version": "4.0.0",
   "description": "Base classes for widget components with lit (WebWriter)",
   "publishConfig": {
     "access": "public"
@@ -8,7 +8,7 @@
   "module": "index.js",
   "types": "index.d.ts",
   "browser": "index.js",
-  "sideEffects": false,
+  "sideEffects": ["./shoelace.css"],
   "author": "Frederic Salmen <frederic@fsalmen.de>",
   "license": "MIT",
   "repository": {
@@ -17,10 +17,16 @@
     "directory": "@webwriter/lit"
   },
   "exports": {
+    "./shoelace.css": "./shoelace.css",
     ".": {
       "source": "./index.ts",
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./standalone": {
+      "source": "./standalone.ts",
+      "types": "./standalone.d.ts",
+      "default": "./standalone.js"
     },
     "./widget-options": {
       "source": "./widget-options.ts",
@@ -94,6 +100,7 @@
     }
   },
   "files": [
+    "shoelace.css",
     "*.js",
     "!*.test.js",
     "*.d.ts"
@@ -117,12 +124,13 @@
   "devDependencies": {
     "@happy-dom/global-registrator": "~20.8.9",
     "@lit/localize": "^0.12.2",
+    "@shoelace-style/shoelace": "2.20.1",
     "esbuild": "^0.25.4",
     "typescript": "^7.0.2"
   },
   "type": "module",
   "dependencies": {
     "@lit-labs/signals": "0.3.0",
-    "@webwriter/widget": "^1.6.0"
+    "@webwriter/widget": "^2.0.0"
   }
 }

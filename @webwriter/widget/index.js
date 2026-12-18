@@ -24,14 +24,34 @@ function isDataBlockType(type) {
 function isDataBlock(element) {
   return element.namespaceURI === "http://www.w3.org/1999/xhtml" && element.localName === "script" && !element.hasAttribute("src") && isDataBlockType(element.getAttribute("type") ?? "");
 }
+function isWidgetDataScope(value) {
+  return value === "individual" || value === "group" || value === "all";
+}
+function widgetDataScope(widget, block, policy) {
+  const scope = block?.getAttribute("data-scope") ?? policy ?? widget.getAttribute("data-scope") ?? "individual";
+  return isWidgetDataScope(scope) ? scope : null;
+}
 function isScopedWidgetDataType(type) {
-  return type === "application/json" || type === "application/xml";
+  return type === "application/json";
 }
 function isScopedWidgetDataBlock(element) {
   return !!element && isDataBlock(element) && element.getAttribute("slot") === "data" && isScopedWidgetDataType(element.getAttribute("type"));
 }
+function scopedWidgetDataBlocks(widget) {
+  const blocks = /* @__PURE__ */ new Map();
+  for (const child of widget.children) {
+    if (!isScopedWidgetDataBlock(child)) continue;
+    const scope = child.getAttribute("data-scope");
+    if (!blocks.has(scope)) blocks.set(scope, child);
+  }
+  return blocks;
+}
 function scopedWidgetDataBlock(widget) {
-  return Array.from(widget.children).find(isScopedWidgetDataBlock);
+  const blocks = scopedWidgetDataBlocks(widget);
+  return blocks.get(null) ?? blocks.values().next().value;
+}
+function widgetDataBlock(widget) {
+  return scopedWidgetDataBlock(widget) ?? Array.from(widget.children).find((child) => isDataBlock(child) && child.getAttribute("slot") !== "solution" && child.getAttribute("slot") !== "data") ?? null;
 }
 
 // options.ts
@@ -79,44 +99,6 @@ function effectAccepts(effect, shape) {
 }
 
 // index.ts
-var DECLARED_TEXTS = ["label", "description", "placeholder", "confirm", "disabledReason"];
-var DECLARED_FLAGS = ["hidden", "disabled", "readOnly"];
-var FLAG_ON_ERROR = { hidden: false, disabled: true, readOnly: true };
-var DECLARED_LISTS = ["options", "children"];
-function isComputed(entry) {
-  if (!entry || typeof entry !== "object") return false;
-  const fields = entry;
-  return DECLARED_TEXTS.some((key) => typeof fields[key] === "function") || DECLARED_FLAGS.some((key) => typeof fields[key] === "function") || DECLARED_LISTS.some((key) => Array.isArray(fields[key]) && fields[key].some(isComputed));
-}
-function resolveEntry(widget, entry) {
-  if (!isComputed(entry)) return entry;
-  const resolved = { ...entry };
-  for (const key of DECLARED_TEXTS) if (typeof resolved[key] === "function") {
-    try {
-      resolved[key] = resolved[key](widget);
-    } catch {
-      resolved[key] = void 0;
-    }
-  }
-  for (const key of DECLARED_FLAGS) if (typeof resolved[key] === "function") {
-    let answer;
-    try {
-      answer = resolved[key](widget);
-    } catch {
-      answer = FLAG_ON_ERROR[key];
-    }
-    resolved[key] = answer === void 0 ? void 0 : !!answer;
-  }
-  for (const key of DECLARED_LISTS) if (Array.isArray(resolved[key])) resolved[key] = resolved[key].map((choice) => resolveEntry(widget, choice));
-  return resolved;
-}
-function hasComputedDeclarations(declarations) {
-  return !!declarations && typeof declarations === "object" && Object.values(declarations).some(isComputed);
-}
-function resolveDeclarations(widget, declarations) {
-  if (!hasComputedDeclarations(declarations)) return declarations;
-  return Object.fromEntries(Object.entries(declarations).map(([name, entry]) => [name, resolveEntry(widget, entry)]));
-}
 var offlineAssets = /* @__PURE__ */ new WeakMap();
 function assetURL(url, owner = document) {
   const href = new URL(url).href;
@@ -133,9 +115,20 @@ function assetURL(url, owner = document) {
   }
   return embedded;
 }
+var internals = /* @__PURE__ */ new WeakMap();
+function widgetInternals(host, existing) {
+  const current = internals.get(host);
+  if (current) {
+    if (existing && existing !== current) throw new TypeError("The widget already has different internals");
+    return current;
+  }
+  const value = existing ?? host.attachInternals();
+  internals.set(host, value);
+  return value;
+}
 var contextFollowers = /* @__PURE__ */ new WeakMap();
 var dataEvents = ["datapending", "datachange", "dataerror", "datarelease"];
-var widgetRuntimeAttributes = ["contenteditable", "lang", "shared", "id", "standalone"];
+var widgetRuntimeAttributes = ["contenteditable", "lang", "data-scope", "id"];
 function widgetLanguage(host) {
   for (let node = host; node; ) {
     const source = node.closest("[lang]");
@@ -149,46 +142,44 @@ var WidgetRuntime = class {
   constructor(host, callbacks = {}) {
     this.host = host;
     this.callbacks = callbacks;
+    const names = host.constructor.observedAttributes ?? [];
+    this.#attributes = [...new Set(names)].filter((name) => !widgetRuntimeAttributes.includes(name) && !callbacks.frameworkAttributes?.includes(name));
   }
+  #attributes;
   #observedDocument;
   #language;
   #editable;
   #listeners = /* @__PURE__ */ new Set();
-  #snapshot;
+  #snapshots = /* @__PURE__ */ new Map();
   get lang() {
     return this.callbacks.language?.() ?? widgetLanguage(this.host);
   }
   get editable() {
     return this.callbacks.editable?.() ?? this.host.isContentEditable;
   }
-  get standalone() {
-    return this.host.getAttribute("standalone");
-  }
-  set standalone(value) {
-    if (value === null) this.host.removeAttribute("standalone");
-    else this.host.setAttribute("standalone", value);
-  }
-  /** The same snapshot object is returned until an observed value changes. */
-  getSnapshot = () => {
-    const dataBlock = this.dataBlock;
-    const previous = this.#snapshot;
-    const attributes = Object.fromEntries((this.callbacks.attributes?.() ?? []).map((name) => [name, this.host.getAttribute(name)]));
+  /** Pass a data-scope override to read that block. Snapshots are stable until an observed value changes. */
+  getSnapshot = (scope) => {
+    const dataBlock = scope ? scopedWidgetDataBlocks(this.host).get(scope) ?? null : this.dataBlock;
+    const state = this.#current(dataBlock);
+    const previous = this.#snapshots.get(scope);
+    const attributes = Object.fromEntries(this.#attributes.map((name) => [name, this.host.getAttribute(name)]));
     const sameAttributes = previous && Object.keys(attributes).length === Object.keys(previous.attributes).length && Object.entries(attributes).every(([name, value]) => previous.attributes[name] === value);
     const next = {
       editable: this.editable,
       lang: this.lang,
-      standalone: this.standalone,
       attributes: sameAttributes ? previous.attributes : Object.freeze(attributes),
       data: dataBlock?.textContent ?? null,
-      dataType: this.#typeOf(dataBlock),
       dataBlock,
-      dataSlot: dataBlock?.getAttribute("slot") ?? null,
-      dataMode: this.#mode,
-      dataReady: this.#isDataReady(dataBlock),
-      dataError: this.#error
+      dataMode: state?.mode ?? "local",
+      dataReady: (!scope || !!dataBlock) && this.#isDataReady(dataBlock, state),
+      dataError: state?.error ?? null,
+      scopeId: state?.identity.scopeId,
+      participantId: state?.identity.participantId,
+      members: state?.identity.members
     };
     if (previous && Object.entries(next).every(([key, value]) => previous[key] === value)) return previous;
-    return this.#snapshot = Object.freeze(next);
+    this.#snapshots.set(scope, Object.freeze(next));
+    return next;
   };
   /** Subscribe to host updates and return an unsubscribe function. */
   subscribe = (listener) => {
@@ -205,12 +196,9 @@ var WidgetRuntime = class {
     if (oldValue === value) return;
     if (name === "lang" || name === "contenteditable") {
       this.contextChanged();
-      if (this.callbacks.attributes?.().includes(name)) this.#publish(name, oldValue);
-    } else if (name === "shared" || name === "id") {
-      this.#readyBlock = null;
+    } else if (name === "data-scope" || name === "id") {
       if (this.host.isConnected) this.#syncData();
-      else if (this.callbacks.attributes?.().includes(name)) this.#publish(name, oldValue);
-    } else this.#publish(name, oldValue);
+    } else if (this.#attributes.includes(name)) this.#publish(name, oldValue);
   }
   contextChanged() {
     const language = this.lang, editable = this.editable;
@@ -226,15 +214,17 @@ var WidgetRuntime = class {
     }
   }
   get dataBlock() {
-    return scopedWidgetDataBlock(this.host) ?? Array.from(this.host.children).find((child) => isDataBlock(child)) ?? null;
+    return widgetDataBlock(this.host);
   }
   #scope(block) {
+    const override = block?.getAttribute("data-scope");
     return JSON.stringify([
       this.host.ownerDocument.documentElement.id,
       this.host.id,
-      this.host.getAttribute("shared"),
       block?.type,
       block?.getAttribute("slot"),
+      override,
+      override ?? this.host.getAttribute("data-scope"),
       ...Array.from(this.host.childNodes).filter((node) => node.nodeType === 7 && node.nodeName === "ww-grouping").map((node) => node.nodeValue)
     ]);
   }
@@ -245,102 +235,108 @@ var WidgetRuntime = class {
     this.setData(this.dataType ?? "text/plain", value ?? "");
   }
   get dataType() {
-    return this.#typeOf(this.dataBlock);
+    return this.dataBlock?.type ?? this.host.constructor.dataType;
   }
-  #typeOf(block) {
-    return block?.type ?? this.host.constructor.dataType;
-  }
-  #block;
-  #bindingScope;
-  #readyBlock = null;
-  #readyScope;
-  #managed = false;
-  #lastText;
-  #mode = "local";
+  #states = /* @__PURE__ */ new Map();
   #syncing = false;
+  #firstBlock;
   #contentObserver;
-  #error = null;
   /** False while the current participant scope is loading or unavailable. */
   get dataReady() {
     return this.#isDataReady(this.dataBlock);
   }
-  #isDataReady(block) {
-    if (!this.host.isConnected) return false;
-    if (!isScopedWidgetDataBlock(block)) return true;
-    const scope = this.#scope(block);
-    return block === this.#block && this.#bindingScope === scope && (!this.#managed || block === this.#readyBlock && this.#readyScope === scope);
+  #current(block) {
+    const state = this.#states.get(block);
+    return state && state.scope === this.#scope(block) ? state : void 0;
   }
-  #context(block = this.dataBlock) {
-    return { block, mode: this.#mode };
+  #isDataReady(block, state = this.#current(block)) {
+    return this.host.isConnected && (!isScopedWidgetDataBlock(block) || !!state?.ready);
+  }
+  #state(block) {
+    const scope = this.#scope(block);
+    const current = this.#states.get(block);
+    if (current?.scope === scope) return current;
+    const state = { scope, mode: "local", managed: false, ready: false, error: null, identity: {} };
+    this.#states.set(block, state);
+    return state;
   }
   #syncData() {
     if (!this.host.isConnected || this.#syncing) return;
     this.#syncing = true;
     try {
-      const block = this.dataBlock, scope = this.#scope(block);
-      if (block !== this.#block || scope !== this.#bindingScope) {
-        this.#block = block;
-        this.#bindingScope = scope;
-        this.#readyBlock = null;
-        this.#error = null;
-        this.#managed = false;
-        this.#mode = "local";
-        if (isScopedWidgetDataBlock(block)) {
+      const blocks = new Set(scopedWidgetDataBlocks(this.host).values());
+      if (!blocks.size) blocks.add(this.dataBlock);
+      const first = blocks.values().next().value;
+      let changed = blocks.size !== this.#states.size || this.#firstBlock !== first;
+      this.#firstBlock = first;
+      for (const block of this.#states.keys()) if (!blocks.has(block)) this.#states.delete(block);
+      for (const block of blocks) {
+        const previous = this.#states.get(block);
+        const state = this.#state(block);
+        if (state !== previous) changed = true;
+        if (state !== previous && isScopedWidgetDataBlock(block)) {
           const Request = this.host.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
           const request = new Request("datarequest", { bubbles: true, cancelable: true });
-          if (!block.dispatchEvent(request)) this.#managed = true;
+          if (!block.dispatchEvent(request)) state.managed = true;
         }
-        if (!this.#managed) this.#acceptData("local");
-      } else if (!this.#managed && this.data !== this.#lastText) this.#acceptData("local");
-      this.#publish("data");
+        if (!state.managed && state.lastText !== (block?.textContent ?? null)) {
+          this.#acceptData(block, state);
+          changed = true;
+        }
+      }
+      if (changed) this.#publish("data");
     } finally {
       this.#syncing = false;
     }
   }
-  #acceptData(mode) {
-    this.#mode = mode;
-    this.#readyBlock = this.dataBlock;
-    this.#readyScope = this.#scope(this.#readyBlock);
-    this.#lastText = this.data;
-    this.#error = null;
-    this.callbacks.dataChanged?.(this.data, this.#context());
-    this.#publish("data");
+  #acceptData(block, state) {
+    state.ready = true;
+    state.lastText = block?.textContent ?? null;
+    state.error = null;
   }
   #dataEvent = (event) => {
-    const block = this.dataBlock;
-    if (!this.host.isConnected || !block || event.target !== block || !isScopedWidgetDataBlock(block)) return;
+    const block = event.target;
+    if (!this.host.isConnected || block?.parentElement !== this.host || !isScopedWidgetDataBlock(block) || scopedWidgetDataBlocks(this.host).get(block.getAttribute("data-scope")) !== block) return;
     if (event.type === "datarelease") {
-      this.#block = void 0;
+      this.#states.delete(block);
       this.#syncData();
       return;
     }
     const detail = event.detail;
-    this.#managed = true;
-    this.#block = block;
-    this.#bindingScope = this.#scope(block);
-    if (detail?.mode) this.#mode = detail.mode;
-    else if (this.#mode === "local") this.#mode = !this.host.hasAttribute("shared") ? "individual" : this.host.getAttribute("shared") === "group" ? "group" : "all";
-    if (event.type === "datachange") this.#acceptData(this.#mode);
-    else {
+    const state = this.#state(block);
+    state.managed = true;
+    if (detail?.mode) state.mode = detail.mode;
+    else if (state.mode === "local") state.mode = widgetDataScope(this.host, block) ?? "local";
+    if (event.type === "datachange") {
+      const { scopeId, participantId, members } = detail ?? {};
+      const previous = state.identity.members;
+      const sameMembers = previous && members && previous.length === members.length && previous.every((id, i) => id === members[i]);
+      state.identity = { scopeId, participantId, members: sameMembers ? previous : members && Object.freeze([...members]) };
+      this.#acceptData(block, state);
+    } else {
       if (event.type === "datapending") {
-        this.#readyBlock = null;
-        this.#error = null;
-        this.callbacks.dataPending?.(this.#context(block));
+        state.ready = false;
+        state.identity = {};
+        state.error = null;
       } else {
-        this.#error = new Error(detail?.message ?? "Widget data is unavailable");
-        this.callbacks.dataError?.(this.#error, this.#context(block));
+        state.error = new Error(detail?.message ?? "Widget data is unavailable");
       }
-      this.#publish("data");
     }
+    if (!this.#syncing) this.#publish("data");
   };
-  /** Updates a data block in place, preserving its identity and attributes.
-   * A managed block cannot be written until its current scope is ready. */
+  /** Updates a data block in place. Pass {"data-scope": "individual"} to target
+   * an explicit override. A managed block must be ready before a write. */
   setData(type, value, attrs = {}) {
     if (!isDataBlockType(type)) throw new TypeError(`'${type}' is not a data block type`);
     if (Object.keys(attrs).some((name) => name.toLowerCase() === "src")) throw new TypeError("Data blocks cannot have src");
     this.#syncData();
-    const old = this.dataBlock;
-    if (old && this.#managed && !this.dataReady) throw new DOMException("Wait for the current data scope to become ready", "InvalidStateError");
+    const scope = Object.entries(attrs).find(([name]) => name.toLowerCase() === "data-scope")?.[1];
+    if (scope !== void 0 && !isWidgetDataScope(scope)) throw new TypeError("Unknown widget data-scope");
+    const old = scope ? scopedWidgetDataBlocks(this.host).get(scope) : this.dataBlock;
+    const slot = Object.entries(attrs).find(([name]) => name.toLowerCase() === "slot")?.[1] ?? old?.getAttribute("slot");
+    if (slot === "data" && type !== "application/json") throw new TypeError("Widget data requires application/json");
+    if (scope && !old) throw new DOMException("Missing widget data-scope block", "InvalidStateError");
+    if (old && this.#states.get(old)?.managed && !this.#isDataReady(old)) throw new DOMException("Wait for the current data scope to become ready", "InvalidStateError");
     const text = type === "application/json" ? value.replace(/</g, "\\u003c") : value;
     if (/<\/script[\s/>]/i.test(text)) throw new TypeError("Data blocks cannot contain a closing script tag");
     const block = old ?? this.host.ownerDocument.createElement("script");
@@ -348,6 +344,8 @@ var WidgetRuntime = class {
     block.type = type;
     block.textContent = text;
     if (!old) this.host.append(block);
+    const state = this.#current(block);
+    if (state && !state.managed) this.#acceptData(block, state);
     this.#publish("data");
   }
   connect() {
@@ -364,13 +362,13 @@ var WidgetRuntime = class {
       contextFollowers.set(doc, followers);
     }
     followers.runtimes.add(this);
+    this.#states.clear();
     this.#language = void 0;
     this.contextChanged();
     const events = doc.defaultView?.EventTarget.prototype ?? EventTarget.prototype;
     for (const type of dataEvents) events.addEventListener.call(host, type, this.#dataEvent);
     this.#contentObserver = new Observer(() => this.#syncData());
-    this.#contentObserver.observe(host, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["type", "src", "slot"] });
-    this.#block = void 0;
+    this.#contentObserver.observe(host, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["type", "src", "slot", "data-scope"] });
     this.#syncData();
   }
   disconnect() {
@@ -381,7 +379,11 @@ var WidgetRuntime = class {
     this.#contentObserver = void 0;
     const events = doc.defaultView?.EventTarget.prototype ?? EventTarget.prototype;
     for (const type of dataEvents) events.removeEventListener.call(this.host, type, this.#dataEvent);
-    this.#readyBlock = null;
+    for (const state of this.#states.values()) {
+      state.ready = false;
+      state.identity = {};
+    }
+    this.#snapshots.clear();
     const followers = contextFollowers.get(doc);
     followers?.runtimes.delete(this);
     if (followers && !followers.runtimes.size) {
@@ -390,14 +392,21 @@ var WidgetRuntime = class {
     }
   }
 };
+function withStatePreservingMoves(Base) {
+  return class extends Base {
+    connectedMoveCallback() {
+      this.widgetRuntime.contextChanged();
+      super.connectedMoveCallback?.();
+    }
+  };
+}
 function withWidgetRuntime(Base) {
   return class WidgetElement extends Base {
-    static widgetAttributes = [];
     static get observedAttributes() {
-      return [.../* @__PURE__ */ new Set([...super.observedAttributes ?? [], ...widgetRuntimeAttributes, ...this.widgetAttributes])];
+      return [.../* @__PURE__ */ new Set([...super.observedAttributes ?? [], ...widgetRuntimeAttributes])];
     }
     widgetRuntime = new WidgetRuntime(this, {
-      attributes: () => this.constructor.widgetAttributes
+      frameworkAttributes: Base.observedAttributes
     });
     connectedCallback() {
       this.widgetRuntime.connect();
@@ -417,7 +426,6 @@ export {
   WidgetRuntime,
   assetURL,
   effectAccepts,
-  hasComputedDeclarations,
   hasShape,
   isBoolean,
   isDataBlockType,
@@ -426,8 +434,9 @@ export {
   isString,
   isTable,
   requestMedia,
-  resolveDeclarations,
+  widgetInternals,
   widgetLanguage,
   widgetRuntimeAttributes,
+  withStatePreservingMoves,
   withWidgetRuntime
 };

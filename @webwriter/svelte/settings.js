@@ -1,5 +1,4 @@
 import {tick} from "svelte"
-import {resolveDeclarations} from "@webwriter/widget"
 import {SettingsCore} from "@webwriter/widget/settings"
 import {rootOf} from "./base.js"
 import {bindCore} from "./bind.js"
@@ -10,23 +9,23 @@ export {normalizeSetting, parseSetting, serializeSetting, settingAttribute, sett
  * Settings for a Svelte widget, added to the class in `customElement.extend`:
  *
  *     extend: Base => withSettings(withWidgetRuntime(Base), {
- *       population: {type: Number, default: 200, min: 10, max: 2000},
+ *       population: {type: "number", default: 200, min: 10, max: 2000},
  *     })
  *
  * Each declared setting is one attribute of the host and one property of the
  * same name, read from and written to the attribute (a write is one undo
  * step), and an entry of the editor's `options`: the instance's `options` are
- * the class's `static options` and the generated ones. Do not declare the
+ * the widget’s `options` field and the generated ones. Do not declare the
  * settings as Svelte props. A component reads them with `settingsStore()`.
  *
  * A label, description or placeholder, of a setting or of one of its choices,
  * may be a function of the widget, for a text from the widget's own catalog.
  * The editor reads it again when it changes:
  *
- *     speed: {type: Number, label: widget => widget.msg("Speed")}
+ *     speed: {type: "number", label: widget => widget.msg("Speed")}
  *
- * The same holds for the texts of the class's `static options`, which the
- * instance's `options` answer.
+ * For other dynamic drawer entries, extend the returned class and spread
+ * `super.options` into the result of its `get options()`.
  */
 export function withSettings(Base, declarations = {}, options = {}) {
   class WithSettings extends Base {
@@ -35,8 +34,7 @@ export function withSettings(Base, declarations = {}, options = {}) {
     settingsCore = new SettingsCore(this, {...options, declarations, root: () => rootOf(this), rendered: () => tick()})
 
     get options() {
-      // The class's own options may have texts that are functions; the editor gets their answers.
-      return {...resolveDeclarations(this, this.constructor.options), ...this.settingsCore.editorOptions()}
+      return {...super.options, ...this.settingsCore.editorOptions()}
     }
   }
   for(const name of Object.keys(declarations)) {

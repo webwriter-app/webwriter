@@ -14,8 +14,8 @@ export class SortList extends ExampleElement {
         allowReordering: { type: Boolean, attribute: "allow-reordering", reflect: true },
     };
 
-    static permissions = {
-        allowReordering: { label: { _: "Learners may reorder the items in this widget" } },
+    options = {
+        allowReordering: { type: "checkbox" as const, permission: true, label: { _: "Learners may reorder the items in this widget" } },
     };
 
     static styles = css`

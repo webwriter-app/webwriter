@@ -1,5 +1,6 @@
+import { widgetInternals } from "./index.js";
 import { announcer } from "./announce.js";
-import { ModuleCore, warnOnce } from "./base.js";
+import { bindOptions, ModuleCore, warnOnce } from "./base.js";
 import { messageLocale, Messages } from "./messages.js";
 import { exerciseMessages } from "./messages/exercise/index.js";
 import { reveal } from "./obfuscate.js";
@@ -36,7 +37,7 @@ const exerciseOptions = {
     ]
   },
   required: {
-    type: Boolean,
+    type: "checkbox",
     get label() {
       return textMap(exerciseMessages, "requiredOption");
     }
@@ -73,14 +74,16 @@ function exerciseAggregate(options) {
   const { value } = options;
   const extract = typeof value === "function" ? value : (data) => data?.[value] ?? void 0;
   return ({ widget }) => {
-    const authored = parseWidget(widget.html);
+    const authored = options.shape === "selection" || options.reference ? parseWidget(widget.html) : null;
     const result = { value: extract };
     if (options.id !== void 0) result.id = options.id;
     if (options.title !== void 0) result.title = options.title;
     const solution = options.solution === false ? void 0 : reveal(widget.attributes[options.solution ?? "solution"]);
     const reference = solution === void 0 || !options.reference ? solution : options.reference(solution, authored);
     if (reference !== void 0) result.reference = reference;
-    if (!("items" in options)) return { ...result, shape: options.shape, ...options.bins !== void 0 ? { bins: options.bins } : {} };
+    if (options.shape === "custom") return { ...result, shape: options.shape, element: options.element };
+    if (options.shape === "text") return { ...result, shape: options.shape };
+    if (options.shape === "number") return { ...result, shape: options.shape, ...options.bins !== void 0 ? { bins: options.bins } : {} };
     const ids = /* @__PURE__ */ new Set();
     const items = (authored ? options.items(authored) : []).filter(({ id, label }) => {
       if (typeof id !== "string" || typeof label !== "string" || ids.has(id)) return false;
@@ -88,6 +91,32 @@ function exerciseAggregate(options) {
       return true;
     });
     return { ...result, shape: options.shape, items };
+  };
+}
+const forms = /* @__PURE__ */ new WeakMap();
+function withExercise(Base) {
+  return class extends Base {
+    static formAssociated = true;
+    #form = { disabled: false };
+    constructor(...args) {
+      super(...args);
+      forms.set(this, this.#form);
+    }
+    formResetCallback() {
+      super.formResetCallback?.();
+      if (this.#form.core) this.#form.core.formReset();
+      else this.#form.pending = { reset: true };
+    }
+    formDisabledCallback(disabled) {
+      super.formDisabledCallback?.(disabled);
+      this.#form.disabled = disabled;
+      this.#form.core?.formDisabled(disabled);
+    }
+    formStateRestoreCallback(state, mode) {
+      super.formStateRestoreCallback?.(state, mode);
+      if (this.#form.core) this.#form.core.formStateRestore(state, mode);
+      else if (mode === "restore") this.#form.pending = { state, mode };
+    }
   };
 }
 class ExerciseCore extends ModuleCore {
@@ -113,7 +142,7 @@ class ExerciseCore extends ModuleCore {
     super(host, options);
     this.#options = options;
     this.#messages = new Messages(host, exerciseMessages, options.messages);
-    this.internals = options.internals ?? host.attachInternals();
+    this.internals = widgetInternals(host, options.internals);
   }
   getSnapshot() {
     return this.#state;
@@ -158,23 +187,32 @@ class ExerciseCore extends ModuleCore {
   get revealed() {
     return this.#revealed && this.available("showSolution");
   }
-  /** Whether an action can run now. The same answer as `actions[name].disabled`, for the widget's own buttons. */
+  // Reading grants also reads the widget's options, which can include these buttons.
+  #checkingPermission = false;
+  /** Whether an action can run now. The same answer as `options[name].disabled`, for the widget's own buttons. */
   available(name) {
     if (name === "showSolution") {
       const permission = this.#options.showSolution;
-      return permission !== void 0 && this.#options.solution() !== void 0 && can(this.host, permission);
+      if (this.#checkingPermission || permission === void 0 || this.#options.solution() === void 0) return false;
+      this.#checkingPermission = true;
+      try {
+        return can(this.host, permission);
+      } finally {
+        this.#checkingPermission = false;
+      }
     }
     if (this.locked) return false;
     if (name === "check") return this.mode === "check" && this.#options.solution() !== void 0;
     return this.#response() !== void 0 || this.#checked || this.#revealed;
   }
   /**
-   * The `actions` declaration: labels and availability. Labels are localized
+   * The `options` declaration: labels and availability. Labels are localized
    * text from the helper's catalogs, which the editor resolves in the
    * author's language. A label the widget overrides with `messages` is used as it is.
    */
-  get actions() {
+  get options() {
     const action = (name, label) => ({
+      type: "button",
       label: this.#label(label),
       disabled: !this.available(name)
     });
@@ -255,6 +293,20 @@ class ExerciseCore extends ModuleCore {
     this.#update();
   }
   onConnect() {
+    const form = forms.get(this.host);
+    if (form) {
+      this.#disabled = form.disabled;
+      form.core = this;
+      this.cleanup(() => {
+        if (form.core === this) form.core = void 0;
+      });
+      const pending = form.pending;
+      form.pending = void 0;
+      if (pending) {
+        if ("reset" in pending) this.formReset();
+        else this.formStateRestore(pending.state, pending.mode);
+      }
+    }
     if (this.#options.announce !== false) {
       const live = announcer(this.root);
       this.cleanup(live.release);
@@ -316,7 +368,7 @@ class ExerciseCore extends ModuleCore {
     const shown = this.#shows(this.#options.solution());
     if (shown && this.#shown === false) this.#speak();
     this.#shown = shown;
-    const actions = this.actions;
+    const actions = this.options;
     const availability = JSON.stringify([actions.check.disabled, actions.reset.disabled, actions.showSolution?.disabled, next.revealed]);
     if (this.#availability !== void 0 && availability !== this.#availability) {
       this.host.dispatchEvent(new Event("optionschange", { bubbles: true, composed: true }));
@@ -358,24 +410,18 @@ class ExerciseCore extends ModuleCore {
     return own === void 0 ? textMap(exerciseMessages, key) : { _: own };
   }
   /**
-   * Puts the `actions` declaration on the host, with the static actions of
-   * its class, unless the class has a member of that name or the `actions`
+   * Combines the actions with a fixed options field on the host, unless the
+   * widget supplies an explicit getter or the `declareOptions`
    * option is false. A binding whose library supports a getter on the class
-   * turns it off and lets the widget declare it: `get actions() { return this.#exercise.actions }`.
+   * turns it off and lets the widget declare it: `get options() { return this.#exercise.options }`.
    */
   #declare() {
     const host = this.host;
-    for (const name of Object.keys(this.actions)) {
+    for (const name of Object.keys(this.options)) {
       if (typeof host[name] === "function") continue;
       warnOnce(host.constructor, `exercise:${name}`, `<${host.localName}>: the action "${name}" is declared, but the widget has no method ${name}().`);
     }
-    if (this.#options.actions === false || "actions" in host) return;
-    Object.defineProperty(host, "actions", {
-      configurable: true,
-      enumerable: true,
-      get: () => ({ ...host.constructor.actions, ...this.actions })
-    });
-    this.cleanup(() => delete host.actions);
+    if (this.#options.declareOptions !== false) this.cleanup(bindOptions(host, () => this.options));
   }
 }
 export {
@@ -385,5 +431,6 @@ export {
   exerciseOptions,
   firstOrder,
   parseWidget,
-  scoreOf
+  scoreOf,
+  withExercise
 };

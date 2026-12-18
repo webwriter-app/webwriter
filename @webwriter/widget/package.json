@@ -1,6 +1,6 @@
 {
   "name": "@webwriter/widget",
-  "version": "1.7.0",
+  "version": "2.0.0",
   "description": "DOM-backed runtime for WebWriter widgets",
   "license": "MIT",
   "repository": {
@@ -123,6 +123,11 @@
       "source": "./localize.ts",
       "types": "./localize.d.ts",
       "default": "./localize.js"
+    },
+    "./aggregate": {
+      "source": "./aggregate.ts",
+      "types": "./aggregate.d.ts",
+      "default": "./aggregate.js"
     },
     "./exercise": {
       "source": "./exercise.ts",

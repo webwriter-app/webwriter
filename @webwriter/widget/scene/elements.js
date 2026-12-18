@@ -1,10 +1,6 @@
 import { MARKERS } from "./geometry.js";
-function sheet(css) {
-  const result = new CSSStyleSheet();
-  result.replaceSync(css);
-  return result;
-}
-const slottedSheet = sheet(`
+import { sharedSheet, sheet } from "./controls.js";
+const slottedSheet = sharedSheet(`
 ::slotted(*) { pointer-events: auto; }
 ::slotted(ww-path), ::slotted(ww-shape), ::slotted(ww-text), ::slotted(ww-image), ::slotted(ww-sprites) { display: none; }
 ::slotted(ww-path) { fill: none; stroke: currentColor; stroke-width: 1px; }
@@ -14,16 +10,23 @@ const TYPED_ATTR = CSS.supports("translate", "attr(x px, 0px) attr(y px, 0px)") 
 class Placement {
   constructor(element, shared) {
     this.element = element;
+    this.shared = shared;
     const root = element.attachShadow({ mode: "open" });
     root.innerHTML = "<slot></slot>";
-    root.adoptedStyleSheets = shared;
-    if (TYPED_ATTR) return;
-    const own = sheet(":host {}");
-    root.adoptedStyleSheets = [...shared, own];
-    this.#rule = own.cssRules[0].style;
+    this.adopt();
   }
   #rule = null;
   #preview = null;
+  adopt() {
+    const root = this.element.shadowRoot;
+    const sheets = this.shared.map((get) => get(root.ownerDocument));
+    if (!TYPED_ATTR) {
+      const own = sheet(root.ownerDocument, ":host {}");
+      this.#rule = own.cssRules[0].style;
+      sheets.push(own);
+    }
+    root.adoptedStyleSheets = sheets;
+  }
   /** `values` are what the attributes say. `preview`, if given, overrides them for now. */
   set(values, preview) {
     if (this.#rule) for (const [name, value] of Object.entries(values)) this.#rule.setProperty(name, value);
@@ -91,7 +94,7 @@ class SceneItem extends HTMLElement {
     else this.#states.delete(name);
   }
 }
-const nodeSheet = sheet(`
+const nodeSheet = sharedSheet(`
 :host { position: absolute; left: 0; top: 0; box-sizing: border-box;
     translate: attr(x px, 0px) attr(y px, 0px); width: attr(width px, auto); height: attr(height px, auto); }
 :host([movable]) { touch-action: none; user-select: none; }
@@ -117,6 +120,9 @@ class SceneNode extends SceneItem {
   static attributes = ["width", "height", "resizable", "outline", "radius"];
   #placement = new Placement(this, [nodeSheet]);
   #ownTabindex = false;
+  adoptedCallback() {
+    this.#placement.adopt();
+  }
   connectedCallback() {
     super.connectedCallback();
     this.place();
@@ -178,12 +184,15 @@ class SceneNode extends SceneItem {
     );
   }
 }
-const groupSheet = sheet(`:host { position: absolute; left: 0; top: 0; transform-origin: 0 0;
+const groupSheet = sharedSheet(`:host { position: absolute; left: 0; top: 0; transform-origin: 0 0;
     translate: attr(x px, 0px) attr(y px, 0px); scale: attr(scale type(<number>), 1); }
 :host([frame]) { fill: none; stroke: currentColor; stroke-width: 1px; }`);
 class SceneGroup extends SceneItem {
   static attributes = ["scale", "frame", "padding", "label", "radius"];
   #placement = new Placement(this, [groupSheet, slottedSheet]);
+  adoptedCallback() {
+    this.#placement.adopt();
+  }
   /** The `scale` attribute. Default 1. */
   get scale() {
     return this.num("scale", 1);
@@ -201,7 +210,7 @@ class SceneGroup extends SceneItem {
     this.#placement.set({ translate: `${this.num("x")}px ${this.num("y")}px`, scale: String(this.scale) }, preview && { translate: `${preview.x}px ${preview.y}px` });
   }
 }
-const pathSheet = sheet(`::slotted(ww-text) { display: none; fill: currentColor; stroke: none; stroke-width: 1px; stroke-dasharray: none; }`);
+const pathSheet = sharedSheet(`::slotted(ww-text) { display: none; fill: currentColor; stroke: none; stroke-width: 1px; stroke-dasharray: none; }`);
 class ScenePath extends SceneItem {
   static attributes = ["from", "to", "route", "bend", "loop", "waypoints", "marker-start", "marker-end", "hit-width", "rewire"];
   #points = null;
@@ -209,7 +218,10 @@ class ScenePath extends SceneItem {
     super();
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = "<slot></slot>";
-    root.adoptedStyleSheets = [pathSheet];
+    root.adoptedStyleSheets = [pathSheet(this.ownerDocument)];
+  }
+  adoptedCallback() {
+    this.shadowRoot.adoptedStyleSheets = [pathSheet(this.ownerDocument)];
   }
   /** The line of a path that is not attached to ports. */
   get points() {

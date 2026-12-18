@@ -10,7 +10,6 @@ export class LanguagePicker extends HTMLElementBase {
   #select: HTMLSelectElement
   #placeholder: HTMLOptionElement
   #unlisted: HTMLOptionElement
-  #languages = new Map<string, string>()
 
   constructor() {
     super()
@@ -32,7 +31,6 @@ export class LanguagePicker extends HTMLElementBase {
       const option = document.createElement("option")
       option.value = value
       option.textContent = label
-      this.#languages.set(value.toLowerCase(), value)
       this.#select.append(option)
     }
     this.#select.addEventListener("change", event => {
@@ -83,7 +81,10 @@ export class LanguagePicker extends HTMLElementBase {
 
   #selectValue() {
     const value = this.value
-    const listed = this.#languages.get(value.toLowerCase())
+    // Widget subclasses can add domain-specific choices to the native select.
+    const key = value.toLowerCase()
+    const listed = Array.from(this.#select.options).find(option =>
+      option !== this.#unlisted && option.value.toLowerCase() === key)?.value
     if(value && !listed) {
       this.#unlisted.value = value
       this.#unlisted.textContent = documentLanguageName(value)

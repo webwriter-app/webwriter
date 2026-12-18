@@ -23,7 +23,7 @@ export const BOARD = { x: 0, y: 0, width: 1200, height: 800 };
 export class WorldView extends ExampleElement {
     static properties = { grid: { type: Number }, drawer: { type: Boolean }, chips: { state: true } };
 
-    static actions = { fit: { label: { _: "Fit" }, shortcut: "F" } };
+    options = { fit: { type: "button" as const, label: { _: "Fit" }, shortcut: "F" } };
 
     static styles = css`
         :host { display: flex; width: 640px; height: 260px; }

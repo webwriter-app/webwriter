@@ -1,10 +1,10 @@
 // Checks of @webwriter/vue, with real Vue components made by createVueWidget() in a real browser. There is no
 // single-file compiler in this build, so the components are plain `defineComponent` objects with render functions.
 // Every module the binding has mounts and works once; the calls and options added to match the Lit binding
-// (Scene, Viewport, Drag, Settings, Shortcuts, declarations with texts that are functions) are checked in detail.
-import { assert, check, drag, equal, frame, key, mount, point, pointer, run, until, type Point } from "../../test/harness";
+// (Scene, Viewport, Drag, Settings, Shortcuts, declaration getters) are checked in detail.
+import { assert, check, drag, editorSetOption, equal, frame, key, mount, point, pointer, run, until, type Point } from "../../test/harness";
 import { defineComponent, h, reactive, ref, useHost } from "vue";
-import { createVueWidget, useWidget, resolveDeclarations } from "@webwriter/vue";
+import { createVueWidget, useWidget } from "@webwriter/vue";
 import { defineSceneElements, useScene, type MoveDetail, type MovingDetail } from "@webwriter/vue/scene";
 import { useViewport, type ViewportFitDetail } from "@webwriter/vue/viewport";
 import { useDrag } from "@webwriter/vue/drag";
@@ -16,7 +16,7 @@ import { usePlayback } from "@webwriter/vue/playback";
 import { usePrintNote } from "@webwriter/vue/print";
 import { useJsonData } from "@webwriter/vue/data";
 import { useLocalize } from "@webwriter/vue/localize";
-import { useExercise } from "@webwriter/vue/exercise";
+import { useExercise, withExercise } from "@webwriter/vue/exercise";
 import type { SceneBase } from "@webwriter/widget/scene";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,11 +24,10 @@ type Any = any;
 
 defineSceneElements();
 
-/** Defines a widget element: a component made by createVueWidget() and the static declarations of its class. */
-function widget(tag: string, component: Any, statics: Record<string, unknown> = {}) {
-    const Element = class extends createVueWidget(component) {};
-    Object.assign(Element, statics);
-    customElements.define(tag, Element);
+/** Register a component with optional fixed instance controls. */
+function widget(tag: string, component: Any, options?: Record<string, unknown>) {
+    const Base = createVueWidget(component);
+    customElements.define(tag, options ? class extends Base { readonly options = { ...options }; } : Base);
 }
 
 const near = (a: number, b: number, tolerance = 1.5) => Math.abs(a - b) <= tolerance;
@@ -348,27 +347,27 @@ const Tunable = defineComponent({
         const host = useHost() as Any;
         const settings = useSettings({
             declarations: {
-                speed: { type: Number, default: 5, min: 1, max: 10, label: (widget: HTMLElement) => `Speed in ${widget.getAttribute("data-unit") ?? "x"}`, description: (widget: HTMLElement) => `Unit: ${widget.dataset.unit ?? "none"}` },
-                mode: { type: String, default: "a", options: [{ value: "a", label: (widget: HTMLElement) => `A of ${widget.dataset.unit ?? "x"}` }, { value: "b", label: "B" }] },
-                showGrid: { type: Boolean, default: true },
+                speed: { type: "number", default: 5, min: 1, max: 10, label: (widget: HTMLElement) => `Speed in ${widget.getAttribute("data-unit") ?? "x"}`, description: (widget: HTMLElement) => `Unit: ${widget.dataset.unit ?? "none"}` },
+                mode: { type: "select", default: "a", options: [{ value: "a", label: (widget: HTMLElement) => `A of ${widget.dataset.unit ?? "x"}` }, { value: "b", label: "B" }] },
+                showGrid: { type: "checkbox", default: true },
             },
         });
         Object.assign(host, { settings });
         return () => h("div", [h("span", { class: "speed" }, String(settings.get("speed"))), h("span", { class: "label" }, settings.labelOf("speed")), h("span", { class: "choice" }, settings.labelOf("mode", "a"))]);
     },
 });
-widget("ww-vue-tunable", Tunable, { options: { extra: { type: String, label: (widget: HTMLElement) => `Extra ${widget.dataset.unit ?? "x"}` } } });
+widget("ww-vue-tunable", Tunable, { extra: { type: "text", label: "Extra" } });
 
 check("settings: a label that is a function of the widget is asked again when the widget changes", async () => {
     const host = await open<Any>(`<ww-vue-tunable></ww-vue-tunable>`);
     equal(host.options.speed.label, "Speed in x", "the editor's options hold the answer, not the function");
     equal(host.options.speed.description, "Unit: none");
     equal(host.options.mode.options[0].label, "A of x", "also the label of a choice");
-    equal(host.options.extra.label, "Extra x", "and a text of the class's own `static options`");
+    equal(host.options.extra.label, "Extra", "and a text from the fixed instance options");
     equal(inside(host, ".label").textContent, "Speed in x", "labelOf answers the same");
     host.setAttribute("data-unit", "px");
     equal(host.options.speed.label, "Speed in px", "the editor reads it again");
-    equal(host.options.extra.label, "Extra px");
+    equal(host.options.extra.label, "Extra");
     await until(() => inside(host, ".label").textContent === "Speed in px", "the component renders the new label");
     equal(inside(host, ".choice").textContent, "A of px");
     equal(typeof host.options.speed.label, "string");
@@ -393,35 +392,39 @@ const Declared = defineComponent({
         return () => h("p", "declared");
     },
 });
-const plain = (text: string) => (widget: HTMLElement) => `${text} ${widget.dataset.n ?? "0"}`;
-widget("ww-vue-declared", Declared, {
-    options: { size: { type: Number, label: plain("Size"), description: "fixed" } },
-    actions: { reset: { label: plain("Reset"), shortcut: "R" } },
-    permissions: { allowEditing: { label: plain("Allow editing") } },
-    optionGroups: { look: { label: plain("Look") } },
+customElements.define("ww-vue-declared", class extends createVueWidget(Declared) {
+    get options() {
+        return {
+            look: {
+                label: `Look ${this.dataset.n}`,
+                controls: {
+                    size: { type: "number", label: `Size ${this.dataset.n}`, description: "fixed" },
+                },
+            },
+            allowEditing: { type: "checkbox" as const, permission: true, label: `Allow editing ${this.dataset.n}` },
+            reset: { type: "button", label: `Reset ${this.dataset.n}`, shortcut: "R" },
+        };
+    }
 });
-widget("ww-vue-fixed", Declared, { options: { size: { type: Number, label: "Size" } } });
+widget("ww-vue-fixed", Declared, { size: { type: "number", label: "Size" } });
 
-check("declarations: static options, actions, permissions and optionGroups with texts that are functions are answered on the instance", async () => {
+check("declarations: the instance supplies current labels for options, actions, permissions and option groups", async () => {
     const host = await open<Any>(`<ww-vue-declared data-n="1"></ww-vue-declared>`);
-    equal(host.options.size.label, "Size 1");
-    equal(host.options.size.description, "fixed", "a fixed text stays");
-    equal(host.actions.reset.label, "Reset 1");
-    equal(host.actions.reset.shortcut, "R", "other fields stay");
-    equal(host.permissions.allowEditing.label, "Allow editing 1");
-    equal(host.optionGroups.look.label, "Look 1");
+    equal(host.options.look.controls.size.label, "Size 1");
+    equal(host.options.look.controls.size.description, "fixed", "a fixed text stays");
+    equal(host.options.reset.label, "Reset 1");
+    equal(host.options.reset.shortcut, "R", "other fields stay");
+    equal(host.options.allowEditing.label, "Allow editing 1");
+    equal(host.options.look.label, "Look 1");
     host.dataset.n = "2";
-    equal(host.options.size.label, "Size 2", "asked again at every read");
-    host.options = { own: {} };
-    equal(Object.keys(host.options), ["own"], "a write replaces the accessor, as in the Lit binding");
-    equal(resolveDeclarations(host, (host.constructor as Any).actions)!.reset.label, "Reset 2", "and resolveDeclarations is exported");
+    equal(host.options.look.controls.size.label, "Size 2", "asked again at every read");
+    equal(host.options.reset.label, "Reset 2");
 });
 
-check("declarations: a class without a computed text gets no accessor", async () => {
+check("declarations: fixed options belong to the widget instance", async () => {
     const host = await open<Any>(`<ww-vue-fixed></ww-vue-fixed>`);
-    equal(Object.hasOwn(host, "options"), false);
-    equal(host.options, undefined, "the editor then reads the static map");
-    equal((host.constructor as Any).options.size.label, "Size");
+    equal(Object.hasOwn(host, "options"), true);
+    equal(host.options.size.label, "Size");
 });
 
 // ── Shortcuts ─────────────────────────────────────────────────────────────
@@ -440,7 +443,7 @@ const Keyed = defineComponent({
         return () => h("div", { class: "target", tabindex: "0" }, shortcuts.labelsOf("second").join(" "));
     },
 });
-widget("ww-vue-keyed", Keyed, { actions: { first: { label: "First", shortcut: "Enter" }, second: { label: "Second", shortcut: "Enter" } } });
+widget("ww-vue-keyed", Keyed, { first: { type: "button", label: "First", shortcut: "Enter" }, second: { type: "button", label: "Second", shortcut: "Enter" } });
 
 check("shortcuts: an action that returns false declines the key and the next action with it runs; otherwise the first keeps it", async () => {
     const host = await open<Any>(`<ww-vue-keyed></ww-vue-keyed>`);
@@ -466,7 +469,7 @@ const Gated = defineComponent({
         return () => h("p", { class: "state" }, `${permissions.editing}/${permissions.can("allowEditing")}`);
     },
 });
-widget("ww-vue-gated", Gated, { permissions: { allowEditing: { label: "Allow editing" } } });
+widget("ww-vue-gated", Gated, { allowEditing: { type: "checkbox" as const, permission: true, label: "Allow editing" } });
 
 check("permissions: editing and can() follow the mode and the author's grant, and the component renders again", async () => {
     const host = await open<Any>(`<ww-vue-gated></ww-vue-gated>`);
@@ -586,28 +589,53 @@ check("localize: msg answers in the widget's language, and follows its `lang`", 
 });
 
 const Asked = defineComponent({
-    setup() {
+    setup(_props, { expose }) {
         const host = useHost() as Any;
         const answer = ref<string | undefined>(undefined);
+        const settings = useSettings({ declarations: { attempts: { type: "number", min: 1, default: 3, label: "Attempts" } } });
         const exercise = useExercise({
             response: () => answer.value,
             respond: (response: string | undefined) => void (answer.value = response),
             solution: () => "yes",
             score: (response: string | undefined, solution: string) => ({ marks: [response === solution], correct: response === solution ? 1 : 0, total: 1 }),
         });
-        Object.assign(host, { exercise, answer });
+        expose({ check: exercise.check, reset: exercise.reset, extra: () => exercise.respond("yes") });
+        Object.assign(host, { exercise, answer, settings });
         return () => h("p", { class: "mode" }, `${exercise.mode}`);
     },
 });
-widget("ww-vue-asked", Asked, { actions: { extra: { label: (widget: HTMLElement) => `Extra ${widget.dataset.n ?? "0"}` } } });
+customElements.define("ww-vue-asked", class extends withExercise(createVueWidget(Asked)) {
+    options = { extra: { type: "button" as const, label: "Extra" } };
+});
 
-check("exercise: the helper declares its actions next to the class's, with function texts answered", async () => {
-    const host = await open<Any>(`<ww-vue-asked data-n="3"></ww-vue-asked>`);
-    assert(["check", "reset"].every((name) => name in host.actions), `the helper's actions: ${Object.keys(host.actions)}`);
-    equal(host.actions.extra.label, "Extra 3", "a text of the class's static actions that is a function");
+check("exercise: the helper declares its actions and takes part in the form", async () => {
+    const form = await mount<HTMLFormElement>(`<form><ww-vue-asked name="answer"></ww-vue-asked></form>`);
+    const host = form.firstElementChild as Any;
+    await until(() => typeof host.extra === "function", "Vue exposes the exercise actions");
+    assert(["check", "reset"].every((name) => name in host.options), `the helper's actions: ${Object.keys(host.options)}`);
+    equal(host.options.extra.label, "Extra", "the class action keeps its label");
     equal(typeof host.exercise.available("check"), "boolean");
-    host.exercise.respond("yes");
+    host.extra();
     equal(host.answer.value, "yes");
+    equal(new FormData(form).get("answer"), "yes");
+    form.reset();
+    equal(host.answer.value, undefined);
+    equal(new FormData(form).has("answer"), false);
+});
+
+check("settings and exercise contribute to one declaration and release it on unmount", async () => {
+    const host = await open<Any>(`<ww-vue-asked></ww-vue-asked>`);
+    const types = () => Object.fromEntries(Object.entries(host.options).map(([name, option]) => [name, (option as { type: string }).type]));
+    equal(types(), { extra: "button", attempts: "number", check: "button", reset: "button" });
+    assert(editorSetOption(host, "attempts", 5));
+    equal([host.settings.get("attempts"), host.getAttribute("attempts")], [5, "5"]);
+    host.extra();
+    host.reset();
+    equal(host.answer.value, undefined);
+    equal(host.options.attempts.attribute, "attempts");
+    host.remove();
+    await until(() => Object.keys(host.options).join() === "extra", "unmount releases both declaration providers");
+    equal(host.options.extra.label, "Extra");
 });
 
 check("useWidget: the snapshot of the widget runtime is a readonly ref", async () => {

@@ -1,3 +1,5 @@
+import type {Options} from "./options.js"
+
 /** How a core finds the widget's shadow root. Needed for closed roots (Lit: `() => host.renderRoot`). */
 export type RootSource = () => ShadowRoot | null | undefined
 
@@ -7,10 +9,46 @@ export type CoreOptions = {
   root?: RootSource
 }
 
+type OptionsSource = () => Options
+type OptionBinding = {
+  read: OptionsSource
+  sources: Set<OptionsSource>
+  original?: PropertyDescriptor
+}
+const bindings = new WeakMap<HTMLElement, OptionBinding>()
+
+/** Compose helper controls with a fixed instance field for the duration of a
+ * binding. An explicit getter owns its map and can compose helpers itself. */
+export function bindOptions(host: HTMLElement, read: OptionsSource): () => void {
+  let binding = bindings.get(host)
+  if(!binding) {
+    const original = Object.getOwnPropertyDescriptor(host, "options")
+    if(original ? !original.configurable || !("value" in original) : "options" in host) return () => {}
+    const sources = new Set<OptionsSource>()
+    const merged = () => {
+      const options: Options = {...original?.value}
+      for(const source of sources) Object.assign(options, source())
+      return options
+    }
+    binding = {sources, read: merged, original}
+    Object.defineProperty(host, "options", {get: merged, configurable: true, enumerable: true})
+    bindings.set(host, binding)
+  }
+  const current = binding
+  current.sources.add(read)
+  return () => {
+    if(!current.sources.delete(read) || current.sources.size) return
+    bindings.delete(host)
+    if(Object.getOwnPropertyDescriptor(host, "options")?.get !== current.read) return
+    if(current.original) Object.defineProperty(host, "options", current.original)
+    else Reflect.deleteProperty(host, "options")
+  }
+}
+
 // ── Development warnings ──────────────────────────────────────────────────
 
 /** Public members that `LitElementWw` and the editor read as declarations of a widget. */
-export const DECLARATION_NAMES = ["permissions", "options", "actions", "data", "localize"] as const
+export const DECLARATION_NAMES = ["options", "data", "localize"] as const
 
 /** True for Lit's development build and for a page served from loopback: the test `@webwriter/lit` uses for its own warnings. */
 export function isDevelopment(): boolean {

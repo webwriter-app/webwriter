@@ -27,14 +27,11 @@ export type PrintNoteSnapshot = {
  */
 export declare function documentAddress(doc?: Document): string | null;
 /**
- * A short note that appears on paper only, for a widget that has no print view: the
- * interactive content is not shown, and the reader is told to open the document
- * online, with its address where known. The text is in the widget's language.
+ * A localized note for a widget that has no print view. It tells the reader to
+ * open the document online and includes the document address when known.
  *
- * The note is a `<p data-ww-print-note>`. The module fills one that the template has, so
- * the widget decides where it goes; without one it adds its own at the end of the shadow root.
- * It is hidden on screen, and shown for the `print` media and while the editor marks the widget
- * with the class `ww-beforeprint`.
+ * The module fills a `<p data-ww-print-note>` in the template or appends its own at
+ * the end of the shadow root. The note is hidden on screen and shown by `@media print`.
  */
 export declare class PrintNoteCore extends ModuleCore<PrintNoteSnapshot> {
     #private;

@@ -221,6 +221,7 @@ export declare abstract class SceneMirror extends HTMLElement implements SceneLi
     /** True while a forwarded event is being dispatched on its scene element. */
     protected forwarding: boolean;
     constructor();
+    adoptedCallback(): void;
     connectedCallback(): void;
     disconnectedCallback(): void;
     attributeChangedCallback(name: string): void;
@@ -349,9 +350,8 @@ export declare abstract class SceneMirror extends HTMLElement implements SceneLi
      */
     toImage(options?: ImageOptions): Promise<Blob>;
     /**
-     * True while the document is printed: between `beforeprint` and `afterprint`, while
-     * the `print` media query matches (a headless print fires no `beforeprint`), and while
-     * the widget around the scene has the editor's class `ww-beforeprint`.
+     * True between the owning window's `beforeprint` and `afterprint` events
+     * or while its `print` media query matches, including media emulation.
      */
     get printing(): boolean;
     /** The outline of an item in scene coordinates: a path's line, or the corners of a box. Empty for what is not rendered. */

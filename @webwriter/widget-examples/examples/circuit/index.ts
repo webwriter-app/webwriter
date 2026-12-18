@@ -51,8 +51,8 @@ export class Circuit extends ExampleElement {
         wireRoute: { attribute: false },
     };
 
-    static permissions = {
-        allowEditing: { label: { _: "Learners may change the circuit" } },
+    options = {
+        allowEditing: { type: "checkbox" as const, permission: true, label: { _: "Learners may change the circuit" } },
     };
 
     static styles = css`

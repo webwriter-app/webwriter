@@ -14,11 +14,11 @@ export class Stepper extends ExampleElement {
     static shadowRootOptions: ShadowRootInit = { ...ExampleElement.shadowRootOptions, slotAssignment: "manual" };
     static properties = { interval: { type: Number, reflect: true } };
     // The navigation keys need no button in the drawer: a hidden action keeps its key.
-    static actions = {
-        toggle: { label: { _: "Play or pause" }, shortcut: "Space" },
-        next: { label: { _: "Next step" }, shortcut: ["ArrowRight", "PageDown"], hidden: true },
-        previous: { label: { _: "Previous step" }, shortcut: ["ArrowLeft", "PageUp"], hidden: true },
-        first: { label: { _: "First step" }, shortcut: "Home", hidden: true },
+    options = {
+        toggle: { type: "button" as const, label: { _: "Play or pause" }, shortcut: "Space" },
+        next: { type: "button" as const, label: { _: "Next step" }, shortcut: ["ArrowRight", "PageDown"], hidden: true },
+        previous: { type: "button" as const, label: { _: "Previous step" }, shortcut: ["ArrowLeft", "PageUp"], hidden: true },
+        first: { type: "button" as const, label: { _: "First step" }, shortcut: "Home", hidden: true },
     };
     static styles = styles;
 

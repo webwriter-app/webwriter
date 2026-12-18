@@ -1,8 +1,9 @@
+import { widgetControls } from "@webwriter/widget/widget-options";
 // Checks of the Exercise helper on the ordering question.
-import { animations, assert, check, drag, equal, events, key, listeners, mount, mutations, point, settled, warnings } from "../../test/harness";
+import { animations, assert, atTransactionEnd, check, drag, equal, events, key, listeners, mount, mutations, point, settled, transactions, warnings } from "../../test/harness";
 import { html } from "lit";
 import { exerciseAggregate, firstOrder } from "@webwriter/widget/exercise";
-import { Exercise, scoreOf } from "@webwriter/lit/exercise";
+import { Exercise, scoreOf, withExercise } from "@webwriter/lit/exercise";
 import { ExampleElement } from "../shared/base";
 import { isObfuscated, obfuscate, obfuscated, reveal } from "@webwriter/widget/obfuscate";
 import { editor, MISSING, type Editor } from "./host";
@@ -35,8 +36,8 @@ check("exercise: a reader's drag becomes the response, in the data block and in 
     equal(new FormData(form).has("steps"), false, "no response, no form value");
 
     let atEnd = "";
-    widget.addEventListener("ww-transactionend", () => (atEnd = block(widget).textContent!), { once: true });
-    const log = events("ww-transactionstart", "ww-dragcommit", "ww-transactionend");
+    atTransactionEnd(widget, () => (atEnd = block(widget).textContent!));
+    const log = transactions("ww-dragcommit");
     const changes = mutations(widget);
     await drag(items(widget)[0], below(items(widget)[2]), {
         held: () => equal(block(widget).textContent, "{}", "nothing is written before the release"),
@@ -45,7 +46,7 @@ check("exercise: a reader's drag becomes the response, in the data block and in 
     equal(widget.response, ["a", "c", "b"]);
     equal(stored(widget), { order: ["a", "c", "b"] });
     equal(new FormData(form).get("steps"), `["a","c","b"]`);
-    equal(log.stop(), ["ww-transactionstart", "ww-dragcommit", "ww-transactionend"], "one transaction around the commit");
+    equal(log.stop(), ["start", "ww-dragcommit", "end"], "one transaction around the commit");
     equal(JSON.parse(atEnd), { order: ["a", "c", "b"] }, "and the write is inside it");
     equal(changes.stop().filter((record) => record.target !== block(widget)).length, 0, "nothing but the data block was written to the document");
 
@@ -87,10 +88,10 @@ check("exercise: submitted locks the input, and removing it unlocks", async () =
     equal(shown(widget), ["c", "b", "a"], "the stored response is shown");
     assert(button(widget, "check").disabled && button(widget, "reset").disabled, "Check and Reset are disabled");
     assert(items(widget).every((item) => !item.hasAttribute("data-ww-drag")), "the items are not draggable");
-    assert(widget.actions.check.disabled && widget.actions.reset.disabled, "the drawer actions are unavailable");
+    assert(widget.options.check.disabled && widget.options.reset.disabled, "the drawer actions are unavailable");
 
     const changes = mutations(widget);
-    const log = events("ww-dragcommit", "ww-transactionstart");
+    const log = transactions("ww-dragcommit");
     await drag(items(widget)[0], below(items(widget)[2]));
     items(widget)[0].focus();
     key(" ");
@@ -105,7 +106,7 @@ check("exercise: submitted locks the input, and removing it unlocks", async () =
     widget.removeAttribute("submitted"); // the reader chrome opens a new attempt
     await settled(widget);
     equal(options.stop(), ["optionschange"], "the editor is told that the actions changed");
-    assert(!button(widget, "check").disabled && !widget.actions.reset.disabled, "unlocked");
+    assert(!button(widget, "check").disabled && !widget.options.reset.disabled, "unlocked");
     await drag(items(widget)[0], below(items(widget)[2]));
     equal(stored(widget).order, ["b", "a", "c"]);
 });
@@ -113,11 +114,11 @@ check("exercise: submitted locks the input, and removing it unlocks", async () =
 check("exercise: a change of the response withdraws the submission, in the same undo step", async () => {
     const widget = await mount<OrderExercise>(markup(`submitted`, `{"order":["c","b","a"]}`));
     let atEnd: [string | null, string] | undefined;
-    widget.addEventListener("ww-transactionend", () => (atEnd = [widget.getAttribute("submitted"), block(widget).textContent!]), { once: true });
-    const log = events("ww-transactionstart", "ww-transactionend");
+    atTransactionEnd(widget, () => (atEnd = [widget.getAttribute("submitted"), block(widget).textContent!]));
+    const log = transactions();
     widget.reset(); // unavailable in the interface while submitted; this is what any response change does
     equal(atEnd, [null, "{}"], "attribute and data block changed inside one transaction");
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"]);
+    equal(log.stop(), ["start", "end"]);
     await settled(widget);
     assert(!widget.submitted && !widget.hasAttribute("submitted"));
     equal(shown(widget), ["b", "a", "c"]);
@@ -156,7 +157,7 @@ check("exercise: Check marks each item and announces a summary; a new response e
 
 check("exercise: with feedback=\"submit\" there is no Check, and the feedback appears with the submission", async () => {
     const widget = await mount<OrderExercise>(markup(`feedback="submit" lang="en"`));
-    assert(button(widget, "check").hidden && widget.actions.check.disabled, "no Check button and no Check action");
+    assert(button(widget, "check").hidden && widget.options.check.disabled, "no Check button and no Check action");
     await drag(items(widget)[0], below(items(widget)[2]));
     widget.check();
     await settled(widget);
@@ -172,13 +173,13 @@ check("exercise: in edit mode the same drag records the solution, obfuscated, an
     const widget = await mount<OrderExercise>(markup(`contenteditable`, "{}", null));
     equal(widget.solution, undefined);
     assert(!button(widget, "check") && !button(widget, "reset"), "an author gets no Check and no Reset");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     let atEnd: string | null = null;
-    widget.addEventListener("ww-transactionend", () => (atEnd = widget.getAttribute("solution")), { once: true });
+    atTransactionEnd(widget, () => (atEnd = widget.getAttribute("solution")));
     await drag(items(widget)[1], above(items(widget)[0])); // a in front of b
     equal(widget.solution, ["a", "b", "c"]);
     equal(reveal(atEnd), ["a", "b", "c"], "the attribute was written inside the transaction");
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"]);
+    equal(log.stop(), ["start", "end"]);
     equal(block(widget).textContent, "{}", "the data block, which belongs to the reader, is untouched");
     equal(shown(widget), ["a", "b", "c"], "the author sees the solution");
 
@@ -217,18 +218,19 @@ editorCheck("exercise: the aggregate declaration resolves in the editor's own co
         ],
     );
     const resolved = resolveAggregate(widget, context)!;
-    equal(resolved.config.shape, "ordering");
-    equal((resolved.config as { items: unknown }).items, [
-        { id: "b", label: "Boil the water" },
-        { id: "a", label: "Add the tea" },
-        { id: "c", label: "Cool it down" },
-    ]);
+    equal([resolved.config.shape, resolved.config.element, resolved.selectedId], ["custom", "ww-order-summary", "ordering"]);
+    const renderer = document.createElement("ww-order-summary", { customElementRegistry: widget.registry }) as InstanceType<typeof OrderExercise.scopedElements["ww-order-summary"]>;
+    renderer.aggregate = resolved.context;
+    const rows = [...renderer.shadowRoot!.querySelectorAll("tr")].slice(1);
+    equal(rows.map((row) => row.querySelector("th")!.textContent), ["Boil the water", "Add the tea", "Cool it down"]);
+    equal(rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent)), [["1", "1", "0"], ["1", "1", "0"], ["0", "0", "2"]]);
+    equal(renderer.shadowRoot!.querySelectorAll(".reference").length, 3);
     equal(resolved.values, [["a", "b", "c"], ["b", "a", "c"]], "value() gives each response");
     equal(resolved.context.missing, 2, "no response and no snapshot count as missing");
     equal(resolved.context.reference, SOLUTION, "the reference is the revealed solution");
 
     const declaration = OrderExercise.aggregate({ widget: { attributes: {}, html: "<ww-order-exercise></ww-order-exercise>" } });
-    equal([declaration.items, declaration.reference, declaration.value(null), declaration.value({ order: ["a"] })], [[], undefined, undefined, ["a"]]);
+    equal([declaration.reference, declaration.value(null), declaration.value({ order: ["a"] })], [undefined, undefined, ["a"]]);
 });
 
 check("exercise: showing the solution needs the permission", async () => {
@@ -277,7 +279,7 @@ check("exercise: a disabled fieldset locks the widget through the platform's cal
     await settled(widget);
     assert(widget.matches(":disabled"), "the platform treats the widget as disabled");
     assert(items(widget).every((item) => !item.hasAttribute("data-ww-drag")) && button(widget, "check").disabled && button(widget, "reset").disabled, "locked");
-    assert(widget.actions.check.disabled && widget.actions.reset.disabled, "the actions are unavailable");
+    assert(widget.options.check.disabled && widget.options.reset.disabled, "the actions are unavailable");
     assert(!widget.hasAttribute("submitted"), "disabled is not submitted");
     const changes = mutations(widget);
     await drag(items(widget)[0], below(items(widget)[2]));
@@ -293,14 +295,14 @@ check("exercise: a disabled fieldset locks the widget through the platform's cal
 check("exercise: a form state the browser restores becomes the response, and leaves a submission alone", async () => {
     const form = await mount<HTMLFormElement>(`<form>${markup(`name="steps" submitted`)}</form>`);
     const widget = form.firstElementChild as OrderExercise;
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     // What the platform does after a reload or a navigation back, with the state the helper gave setFormValue().
     widget.formStateRestoreCallback(`["c","a","b"]`, "restore");
     await settled(widget);
     equal([widget.response, shown(widget), stored(widget)], [["c", "a", "b"], ["c", "a", "b"], { order: ["c", "a", "b"] }]);
     equal(new FormData(form).get("steps"), `["c","a","b"]`);
     assert(widget.hasAttribute("submitted"), "a restore from outside does not withdraw the submission");
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"], "one undo step");
+    equal(log.stop(), ["start", "end"], "one undo step");
 
     widget.formStateRestoreCallback(`["a","b","c"]`, "restore");
     widget.formStateRestoreCallback(`["b","c","a"]`, "autocomplete");
@@ -314,12 +316,12 @@ check("exercise: a form state the browser restores becomes the response, and lea
 
 check("exercise: the widget declares the helper's actions with a getter of its class, with availability, and the editor is told when it changes", async () => {
     const widget = await mount<OrderExercise>(markup(`lang="en"`));
-    assert(typeof Object.getOwnPropertyDescriptor(OrderExercise.prototype, "actions")?.get === "function", "the class has the getter that LitElementWw supports");
-    assert(!Object.hasOwn(widget, "actions"), "so the helper puts no accessor on the instance");
-    equal(Object.keys(widget.actions), ["check", "reset", "showSolution"]);
-    const state = () => [widget.actions.check.disabled, widget.actions.reset.disabled, widget.actions.showSolution!.disabled];
+    assert(typeof Object.getOwnPropertyDescriptor(OrderExercise.prototype, "options")?.get === "function", "the class has the getter that LitElementWw supports");
+    assert(!Object.hasOwn(widget, "options"), "so the helper puts no accessor on the instance");
+    equal(Object.keys(widgetControls(widget).buttons), ["check", "reset", "showSolution"]);
+    const state = () => [widget.options.check.disabled, widget.options.reset.disabled, widget.options.showSolution!.disabled];
     equal(state(), [false, true, true], "nothing to reset yet, and the solution needs the permission");
-    for (const name of Object.keys(widget.actions)) assert(typeof (widget as unknown as Record<string, unknown>)[name] === "function", `the widget has a method ${name}()`);
+    for (const name of Object.keys(widgetControls(widget).buttons)) assert(typeof (widget as unknown as Record<string, unknown>)[name] === "function", `the widget has a method ${name}()`);
 
     const log = events("optionschange");
     await drag(items(widget)[0], below(items(widget)[2]));
@@ -327,10 +329,10 @@ check("exercise: the widget declares the helper's actions with a getter of its c
     widget.setAttribute("allow-solution", "");
     await settled(widget);
     equal([state(), log.log.length], [[false, false, false], 2], "the permission makes the solution available");
-    equal(widget.actions.showSolution!.label, { _: "Show solution" });
+    equal(widget.options.showSolution!.label, { _: "Show solution" });
     widget.showSolution();
     await settled(widget);
-    equal([widget.actions.showSolution!.label, log.log.length], [{ _: "Hide solution" }, 3], "the action is a toggle and its label follows");
+    equal([widget.options.showSolution!.label, log.log.length], [{ _: "Hide solution" }, 3], "the action is a toggle and its label follows");
     widget.setAttribute("feedback", "submit");
     await settled(widget);
     equal([state(), log.log.length], [[true, false, false], 4], "no Check with feedback after submitting");
@@ -340,15 +342,14 @@ check("exercise: the widget declares the helper's actions with a getter of its c
 
     const parent = widget.parentElement!;
     widget.remove();
-    equal(Object.keys(widget.actions), ["check", "reset", "showSolution"], "the getter also answers for a disconnected widget");
+    equal(Object.keys(widgetControls(widget).buttons), ["check", "reset", "showSolution"], "the getter also answers for a disconnected widget");
     parent.append(widget);
     await settled(widget);
-    equal([Object.keys(widget.actions), Object.hasOwn(widget, "actions")], [["check", "reset", "showSolution"], false], "and nothing was put on the instance by the reconnect");
+    equal([Object.keys(widgetControls(widget).buttons), Object.hasOwn(widget, "options")], [["check", "reset", "showSolution"], false], "and nothing was put on the instance by the reconnect");
 });
 
-/** An exercise whose class forgot the getter: the editor would only find the static actions. */
-class Undeclared extends ExampleElement {
-    static formAssociated = true;
+/** An exercise whose class forgot the getter: the editor cannot see the helper's actions. */
+class Undeclared extends withExercise(ExampleElement) {
     readonly #exercise = new Exercise<string[]>(this, {
         response: () => undefined,
         respond: () => {},
@@ -362,7 +363,7 @@ class Undeclared extends ExampleElement {
         this.#exercise.reset();
     }
     get declared() {
-        return this.#exercise.actions;
+        return this.#exercise.options;
     }
     render() {
         return html`<p>Nothing to answer.</p>`;
@@ -378,22 +379,24 @@ check("exercise: a Lit widget that does not declare the helper's actions is told
     const messages = log.stop();
     equal(
         messages.filter((message) => message.includes("ww-undeclared-exercise")),
-        ["<ww-undeclared-exercise>: the widget does not declare the actions of its Exercise helper. Add `get actions() { return this.#exercise.actions }` to the class."],
+        ["<ww-undeclared-exercise>: the widget does not declare the actions of its Exercise helper. Add `get options() { return this.#exercise.options }` to the class."],
         "one warning for the class, with what to write",
     );
     equal(messages.filter((message) => message.includes("ww-order-exercise")), [], "a widget with the getter is not warned");
-    equal([Object.hasOwn(first, "actions"), first.actions, Object.hasOwn(second, "actions")], [false, undefined, false], "the binding leaves the declaration to the class");
-    equal([Object.keys(first.declared), Object.keys(declared.actions)], [["check", "reset"], ["check", "reset", "showSolution"]], "the helper has it ready for the getter");
+    equal([Object.hasOwn(first, "options"), first.options, Object.hasOwn(second, "options")], [false, undefined, false], "the binding leaves the declaration to the class");
+    equal([Object.keys(first.declared), Object.keys(widgetControls(declared).buttons)], [["check", "reset"], ["check", "reset", "showSolution"]], "the helper has it ready for the getter");
 });
 
-check("exercise: the static actions of the class stay beside the helper's", async () => {
+check("exercise: a subclass adds an action beside the helper's", async () => {
     class WithHint extends OrderExercise {
-        static actions = { hint: { label: { _: "Hint" } } };
+        get options() {
+            return { ...super.options, hint: { type: "button" as const, label: { _: "Hint" } } };
+        }
         hint() {}
     }
     customElements.define("ww-order-with-hint", WithHint);
     const widget = await mount<WithHint>(markup().replaceAll("ww-order-exercise", "ww-order-with-hint"));
-    equal(Object.keys(widget.actions), ["hint", "check", "reset", "showSolution"]);
+    equal(Object.keys(widgetControls(widget).buttons), ["check", "reset", "showSolution", "hint"]);
 });
 
 check("exercise: the first order a reader sees is never the solution, and a shuffle is the same in every render", async () => {
@@ -542,7 +545,7 @@ editorCheck("exercise: the aggregate helper follows the editor's rules for every
 
     let refused = false;
     try {
-        resolve(exerciseAggregate({ shape: "ordering", items: () => [], value: "order" }), {}, "<ww-x></ww-x>", []);
+        resolve(exerciseAggregate({ shape: "selection", items: () => [], value: "choice" }), {}, "<ww-x></ww-x>", []);
     } catch {
         refused = true;
     }

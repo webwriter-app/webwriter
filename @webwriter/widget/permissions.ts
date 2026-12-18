@@ -1,6 +1,7 @@
 import {ModuleCore, warnOnce, type CoreOptions} from "./base.js"
 import type {WidgetHost} from "./index.js"
 import {adoptStyles} from "./styles.js"
+import {isRecord, widgetControls, widgetOptionDeclaration} from "./widget-options.js"
 
 /** Options of `PermissionsCore`. */
 export type PermissionsOptions = CoreOptions & {
@@ -41,15 +42,6 @@ export const PERMISSIONS_REQUEST = "ww-permissionsrequest"
 /** The event of `PERMISSIONS_REQUEST`. */
 export type PermissionsRequest = CustomEvent<{provide(source: PermissionsSource): void}>
 
-type Declarations = Record<string, unknown>
-type Declared = {permissions?: unknown}
-
-function isDeclarationMap(value: unknown): value is Declarations {
-  if(!value || typeof value !== "object") return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
 /** The widget an element belongs to: the element itself, or the outermost host whose shadow tree it is in. */
 function widgetOf(element: Element): HTMLElement {
   let widget = element
@@ -85,7 +77,7 @@ export function isEditing(host: Element): boolean {
 }
 
 /**
- * The widget side of the editor's `static permissions`. `can(name)` is true in
+ * The widget side of the editor's boolean options marked `permission: true`. `can(name)` is true in
  * edit mode, and in read mode while the permission's attribute is on the host.
  * `can("edit")` is true in edit mode only.
  *
@@ -113,10 +105,16 @@ export class PermissionsCore extends ModuleCore<PermissionsSnapshot> implements 
    * one, as in the editor. `edit` is reserved and never a permission.
    */
   get names(): string[] {
-    const names = Object.keys(this.#declarations)
-    if(!names.includes("edit")) return names
-    warnOnce(this.host.constructor, "permission:edit", `<${this.host.localName}>: "edit" is reserved for author-only controls and cannot be the name of a permission.`)
-    return names.filter(name => name !== "edit")
+    return Object.keys(this.#declarations)
+  }
+
+  get #declarations() {
+    const declarations = widgetControls(this.host).permissions
+    if(Object.hasOwn(declarations, "edit")) {
+      warnOnce(this.host.constructor, "permission:edit", `<${this.host.localName}>: "edit" is reserved for author-only controls and cannot be the name of a permission.`)
+      delete declarations.edit
+    }
+    return declarations
   }
 
   /**
@@ -125,15 +123,14 @@ export class PermissionsCore extends ModuleCore<PermissionsSnapshot> implements 
    * name, then the lowercase name. The `attribute` option comes first.
    */
   attributeOf(name: string): string {
+    return this.#attributeOf(name, this.#declarations[name])
+  }
+
+  #attributeOf(name: string, raw: unknown): string {
     const mapped = this.#options.attribute?.(name)
     if(mapped) return mapped
-    const declaration = this.#declarations[name]
-    if(isDeclarationMap(declaration) && typeof declaration.attribute === "string") return declaration.attribute
-    // Read by name, as the editor does, so that no framework is imported here.
-    const properties: unknown = (this.host.constructor as {elementProperties?: unknown}).elementProperties
-    const property: unknown = properties instanceof Map ? properties.get(name) : undefined
-    const attribute = isDeclarationMap(property) ? property.attribute : undefined
-    return typeof attribute === "string" ? attribute : name.toLowerCase()
+    const declaration = widgetOptionDeclaration(this.host, name, raw ?? {})
+    return isRecord(declaration) && typeof declaration.attribute === "string" ? declaration.attribute : name.toLowerCase()
   }
 
   /** True in edit mode. */
@@ -151,7 +148,8 @@ export class PermissionsCore extends ModuleCore<PermissionsSnapshot> implements 
   can(name: string): boolean {
     if(this.editing) return true
     if(name === "edit") return false
-    if(this.names.includes(name)) return this.host.hasAttribute(this.attributeOf(name))
+    const declarations = this.#declarations
+    if(Object.hasOwn(declarations, name)) return this.host.hasAttribute(this.#attributeOf(name, declarations[name]))
     return this.#widget?.can(name) ?? false
   }
 
@@ -175,6 +173,7 @@ export class PermissionsCore extends ModuleCore<PermissionsSnapshot> implements 
     // The runtime also reports a mode that an ancestor changed.
     const runtime = this.#runtime
     if(runtime) this.cleanup(runtime.subscribe(() => this.#update()))
+    this.listen(this.host, "optionschange", event => { if(event.target === this.host) this.#update() })
     this.#observer = new MutationObserver(() => this.#update())
     this.cleanup(() => {
       this.#observer?.disconnect()
@@ -195,29 +194,28 @@ export class PermissionsCore extends ModuleCore<PermissionsSnapshot> implements 
     return (this.host as Partial<WidgetHost>).widgetRuntime
   }
 
-  get #declarations(): Declarations {
-    const host = this.host as HTMLElement & Declared
-    const own = host.permissions
-    // A member that holds something else, such as a controller, is not a declaration.
-    if(isDeclarationMap(own)) return own
-    const shared = (host.constructor as Declared).permissions
-    return isDeclarationMap(shared) ? shared : {}
-  }
-
   #update(force = false) {
-    const names = this.names
-    const attributes = ["contenteditable", ...names.map(name => this.attributeOf(name))]
+    // A single getter read supplies the observer, the snapshot and every marked control.
+    const declarations = this.#declarations
+    const attributes = ["contenteditable"]
+    const granted: string[] = []
+    for(const [name, raw] of Object.entries(declarations)) {
+      const attribute = this.#attributeOf(name, raw)
+      attributes.push(attribute)
+      if(this.host.hasAttribute(attribute)) granted.push(name)
+    }
     if(this.#observer && attributes.join() !== this.#observed) {
       this.#observed = attributes.join()
       this.#observer.observe(this.host, {attributeFilter: attributes})
     }
     const editing = this.editing
-    const granted = names.filter(name => this.host.hasAttribute(this.attributeOf(name)))
     const before = this.#snapshot
     const changed = force || editing !== before.editing || granted.join() !== before.granted.join()
     if(changed) this.#snapshot = {editing, granted}
     for(const element of this.root.querySelectorAll<HTMLElement>("[data-ww-can]")) {
-      const allowed = this.can(element.dataset.wwCan!)
+      const name = element.dataset.wwCan!
+      const allowed = editing || (name !== "edit" && (Object.hasOwn(declarations, name)
+        ? granted.includes(name) : this.#widget?.can(name) ?? false))
       if(element.dataset.wwCanMode === "disable") {
         if(element.inert === allowed) element.inert = !allowed
       } else if(!!element.hidden === allowed) element.hidden = !allowed

@@ -2,17 +2,15 @@
 // repository: the editor's own resolution of `static aggregate`. The import
 // sits in a `try`, so a page also loads if that file is gone: `editor` is then
 // undefined, and the checks that need it report that they were skipped (`MISSING`).
-import type { ExerciseAggregateContext } from "@webwriter/widget/exercise";
+import type { AggregateContext as Context } from "@webwriter/widget/aggregate";
 
 /** A participant's snapshot as the editor passes it to the aggregated view. */
 export type Participant = { id: string; name: string; snapshot?: { data?: { status: string; format: string; mode: string; scopeId?: string; text?: string } } };
 
-type Context = ExerciseAggregateContext & { readonly missing: number; readonly reference?: unknown };
-
 /** The part of the editor's `widget-aggregate.ts` the checks use. */
 export type Editor = {
     aggregateContext(widget: { id: string; attributes: Record<string, string>; html: string }, participants: Participant[]): Context;
-    resolveAggregate(widget: Element, context: Context, aggregateId?: string): { config: { shape: string; items?: unknown }; values: unknown[]; context: Context; selectedId: string } | null;
+    resolveAggregate(widget: Element, context: Context, aggregateId?: string): { config: { shape: string; items?: unknown; element?: string }; values: unknown[]; context: Context; selectedId: string } | null;
 };
 
 async function loadEditor(): Promise<Editor | undefined> {

@@ -4,9 +4,25 @@
 /** The event the editor sends on the document after the document theme changed. It bubbles and carries no data a widget needs. */
 export const THEME_CHANGE = "ww-themechange"
 
-const controls = new CSSStyleSheet()
+/** Constructed sheets belong to one document. An iframe can host a scene created elsewhere. */
+export function sheet(doc: Document, css: string) {
+  const Sheet = doc.defaultView?.CSSStyleSheet ?? CSSStyleSheet
+  const result = new Sheet()
+  result.replaceSync(css)
+  return result
+}
+
+export function sharedSheet(css: string) {
+  const sheets = new WeakMap<Document, CSSStyleSheet>()
+  return (doc: Document) => {
+    let result = sheets.get(doc)
+    if(!result) sheets.set(doc, result = sheet(doc, css))
+    return result
+  }
+}
+
 // A rule without specificity, so that any rule of the widget wins. The scene writes `--ww-scene-counter` (1 divided by the zoom) on its layer.
-controls.replaceSync(
+const controlSheet = sharedSheet(
   ":where([data-ww-control]) { transform-origin: var(--ww-control-origin, center); scale: min(max(1, var(--ww-scene-counter, 1)), var(--ww-control-limit, 6)); }",
 )
 
@@ -17,8 +33,10 @@ const scenes = new WeakMap<Document | ShadowRoot, number>()
  * out. The rule is adopted into the root, so that it reaches the nodes the widget renders: a constructed sheet,
  * which writes nothing into the document. Returns what takes it away again when the last scene of the root is gone.
  */
-export function adoptControls(root: Node): () => void {
-  if(!(root instanceof Document || root instanceof ShadowRoot)) return () => {}
+export function adoptControls(node: Node): () => void {
+  if(!("adoptedStyleSheets" in node)) return () => {}
+  const root = node as Document | ShadowRoot
+  const controls = controlSheet(root.ownerDocument ?? root)
   scenes.set(root, (scenes.get(root) ?? 0) + 1)
   if(!root.adoptedStyleSheets.includes(controls)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, controls]
   return () => {

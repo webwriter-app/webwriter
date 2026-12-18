@@ -13,7 +13,7 @@ export type PermissionsBinding = {
   readonly editing: Signal<boolean>
 }
 
-/** Binds Permissions to the widget of the component. The declaration is the host class's `static permissions`. */
+/** Binds Permissions to the widget of the component. Use `permission: true` on boolean options. */
 export function injectPermissions(options?: BindingOptions<PermissionsOptions>): PermissionsBinding
 
 /** The answers of the surrounding widget, for a child component. */

@@ -63,7 +63,7 @@ import {
   type Rect,
   type Transform,
 } from "./geometry.js"
-import {adoptControls, THEME_CHANGE} from "./controls.js"
+import {adoptControls, sharedSheet, sheet, THEME_CHANGE} from "./controls.js"
 import {measurePorts, type Port, type Ports} from "./ports.js"
 import {sceneToImage, sceneToSVG, type ImageOptions, type SnapshotOptions, type SnapshotSource} from "./snapshot.js"
 
@@ -222,8 +222,7 @@ const NODE_ATTRIBUTES = new Set([
 /** Attributes the module itself writes into a node's content. */
 const MODULE_ATTRIBUTES = new Set(["tabindex", "role", "aria-label", "data-ww-port-candidate", "data-ww-port-over"])
 
-const sceneSheet = new CSSStyleSheet()
-sceneSheet.replaceSync(`
+const sceneSheet = sharedSheet(`
 :host { display: block; position: relative; overflow: hidden; }
 [part=surface] { position: absolute; inset: 0; outline: none; }
 [part=surface] > svg, [part=surface] > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -373,10 +372,7 @@ export abstract class SceneMirror extends HTMLElement implements SceneLike {
   constructor() {
     super()
     const root = this.attachShadow({mode: "open"})
-    const view = new CSSStyleSheet()
-    view.replaceSync("[part=layer] { translate: 0px 0px; scale: 1; --ww-scene-zoom: 1; --ww-scene-counter: 1; }")
-    this.#viewRule = (view.cssRules[0] as CSSStyleRule).style
-    root.adoptedStyleSheets = [sceneSheet, slottedSheet, view]
+    this.#viewRule = this.#adoptSheets("translate: 0px 0px; scale: 1; --ww-scene-zoom: 1; --ww-scene-counter: 1;")
     root.innerHTML = `<div part="surface" tabindex="-1"><div part="layer"><svg part="proxies"></svg><slot></slot><svg part="overlay"><path part="link"/><rect part="marquee"/><g part="handles"/></svg></div></div><span part="probe" hidden></span>`
     this.surface = root.firstElementChild as HTMLElement
     this.#probe = root.lastElementChild as HTMLElement
@@ -384,11 +380,22 @@ export abstract class SceneMirror extends HTMLElement implements SceneLike {
     this.overlay = {marquee: root.querySelector("[part=marquee]")!, link: root.querySelector("[part=link]")!, handles: root.querySelector("[part=handles]")!}
   }
 
+  #adoptSheets(style: string) {
+    const doc = this.ownerDocument
+    const view = sheet(doc, `[part=layer] { ${style} }`)
+    this.shadowRoot!.adoptedStyleSheets = [sceneSheet(doc), slottedSheet(doc), view]
+    return (view.cssRules[0] as CSSStyleRule).style
+  }
+
+  adoptedCallback() {
+    this.#viewRule = this.#adoptSheets(this.#viewRule.cssText)
+  }
+
   connectedCallback() {
     const {signal} = (this.#scope = new AbortController())
     const settled = (this.#settled = this.#waiting())
     // Nodes take the size of their text, so the layout is not settled before the fonts are there.
-    void document.fonts.ready.then(() => {
+    void this.ownerDocument.fonts.ready.then(() => {
       if(this.#settled !== settled) return
       settled.fonts = true
       this.#schedule()
@@ -433,11 +440,11 @@ export abstract class SceneMirror extends HTMLElement implements SceneLike {
       this.unmount()
     })
     this.connected(signal)
-    this.#watchPrinting(signal)
     this.#watchTheme(signal)
     this.#follow()
     this.#backdrop()
     this.restructure()
+    this.#watchPrinting(signal)
   }
 
   disconnectedCallback() {
@@ -1501,52 +1508,42 @@ export abstract class SceneMirror extends HTMLElement implements SceneLike {
   }
 
   /**
-   * True while the document is printed: between `beforeprint` and `afterprint`, while
-   * the `print` media query matches (a headless print fires no `beforeprint`), and while
-   * the widget around the scene has the editor's class `ww-beforeprint`.
+   * True between the owning window's `beforeprint` and `afterprint` events
+   * or while its `print` media query matches, including media emulation.
    */
   get printing(): boolean {
     return this.#printing
   }
 
   #watchPrinting(signal: AbortSignal) {
-    const media = matchMedia("print")
-    const ancestors: Element[] = []
-    for(let node: Element | null = this; node; ) {
-      const parent: Element | null = node.parentElement ?? ((node.getRootNode() as ShadowRoot).host ?? null)
-      if(parent) ancestors.push(parent)
-      node = parent
-    }
-    let flagged = false
+    const view = this.ownerDocument.defaultView
+    if(!view) return
+    const media = view.matchMedia("print")
+    let inPrintEvent = false
     const update = () => {
-      const now = flagged || media.matches || ancestors.some(element => element.classList.contains("ww-beforeprint"))
+      const now = !signal.aborted && (inPrintEvent || media.matches)
       if(now === this.#printing) return
+      // The browser can take its snapshot before the next microtask or frame.
+      if(now) this.flush()
       this.#printing = now
       this.printed(now)
     }
-    const before = () => ((flagged = true), update())
-    const after = () => ((flagged = false), update())
-    window.addEventListener("beforeprint", before, {signal})
-    window.addEventListener("afterprint", after, {signal})
-    media.addEventListener(
-      "change",
-      () => {
-        // Styles can differ on paper, and the layout of the page is another one.
-        this.restyle()
-        this.remeasure()
-        update()
-      },
-      {signal},
-    )
-    const classes = new MutationObserver(update)
-    for(const element of ancestors) classes.observe(element, {attributes: true, attributeFilter: ["class"]})
-    signal.addEventListener("abort", () => {
-      classes.disconnect()
-      if(this.#printing) {
-        this.#printing = false
-        this.printed(false)
-      }
-    })
+    view.addEventListener("beforeprint", () => {
+      inPrintEvent = true
+      update()
+    }, {signal})
+    view.addEventListener("afterprint", () => {
+      inPrintEvent = false
+      update()
+    }, {signal})
+    media.addEventListener("change", () => {
+      // Print styles can change while the native print dialog is already open.
+      this.restyle()
+      this.remeasure()
+      update()
+      this.#current()
+    }, {signal})
+    signal.addEventListener("abort", update, {once: true})
     update()
   }
 

@@ -1,4 +1,31 @@
-const DECLARATION_NAMES = ["permissions", "options", "actions", "data", "localize"];
+const bindings = /* @__PURE__ */ new WeakMap();
+function bindOptions(host, read) {
+  let binding = bindings.get(host);
+  if (!binding) {
+    const original = Object.getOwnPropertyDescriptor(host, "options");
+    if (original ? !original.configurable || !("value" in original) : "options" in host) return () => {
+    };
+    const sources = /* @__PURE__ */ new Set();
+    const merged = () => {
+      const options = { ...original?.value };
+      for (const source of sources) Object.assign(options, source());
+      return options;
+    };
+    binding = { sources, read: merged, original };
+    Object.defineProperty(host, "options", { get: merged, configurable: true, enumerable: true });
+    bindings.set(host, binding);
+  }
+  const current = binding;
+  current.sources.add(read);
+  return () => {
+    if (!current.sources.delete(read) || current.sources.size) return;
+    bindings.delete(host);
+    if (Object.getOwnPropertyDescriptor(host, "options")?.get !== current.read) return;
+    if (current.original) Object.defineProperty(host, "options", current.original);
+    else Reflect.deleteProperty(host, "options");
+  };
+}
+const DECLARATION_NAMES = ["options", "data", "localize"];
 function isDevelopment() {
   return "litIssuedWarnings" in globalThis || ["localhost", "127.0.0.1", "[::1]"].includes(globalThis.location?.hostname ?? "");
 }
@@ -144,6 +171,7 @@ class ModuleCore {
 export {
   DECLARATION_NAMES,
   ModuleCore,
+  bindOptions,
   isDevelopment,
   warnIfDeclarationName,
   warnOnce,

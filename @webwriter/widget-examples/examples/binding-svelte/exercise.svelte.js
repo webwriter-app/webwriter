@@ -1,5 +1,5 @@
 import 'svelte/internal/disclose-version';
-import { withDeclarations, withWidgetRuntime } from "@webwriter/svelte";
+import { withWidgetRuntime } from "@webwriter/svelte";
 import { exerciseStore, scoreOf, withExercise } from "@webwriter/svelte/exercise";
 import * as $ from 'svelte/internal/client';
 
@@ -60,10 +60,13 @@ export default function Exercise($$anchor, $$props) {
 
 $.delegate(['click']);
 
-customElements.define('ww-b-exercise', $.create_custom_element(Exercise, {}, [], [], { mode: 'open' }, (Base) => class Quiz extends withExercise(withDeclarations(withWidgetRuntime(Base))) {
-	static actions = {
-		clear: { label: (widget) => ({ _: `Clear ${widget.noun}` }) }
-	};
+customElements.define('ww-b-exercise', $.create_custom_element(Exercise, {}, [], [], { mode: 'open' }, (Base) => class Quiz extends withExercise(withWidgetRuntime(Base)) {
+	get options() {
+		return {
+			...super.options,
+			clear: { type: "button", label: { _: `Clear ${this.noun}` } }
+		};
+	}
 
 	noun = "answer";
 

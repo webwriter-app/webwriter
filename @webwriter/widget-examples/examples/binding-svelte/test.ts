@@ -1,5 +1,5 @@
 // Checks of @webwriter/svelte against the real Svelte 5: a widget element made with the binding's own mixins
-// (withWidgetRuntime, withSettings, withExercise, withDeclarations), mounted in the page, in edit and read mode.
+// (withWidgetRuntime, withSettings, withExercise), mounted in the page, in edit and read mode.
 // The components are the .svelte files of this folder, compiled by compile.mjs.
 //
 // One check at least for every module the binding has (it mounts, the state is there, a behaviour works), and for
@@ -10,7 +10,7 @@
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import { sceneElements, type MoveDetail, type MovingDetail, type SceneBase, type ConnectDetail } from "@webwriter/widget/scene";
-import { withDeclarations, widgetStore } from "@webwriter/svelte";
+import { widgetStore } from "@webwriter/svelte";
 import { coreStore, listen, rootOf } from "@webwriter/svelte/base";
 import { settingsStore } from "@webwriter/svelte/settings";
 import { assert, check, editorSetOption, editorSetPermission, equal, frame, key, listeners, mount, point, pointer, run, transactionSteps, until, wait, type Point } from "../../test/harness";
@@ -436,7 +436,7 @@ check("settings: a label that is a function of the widget is asked again, so the
     equal(widget.options.speed.description, { _: "How fast the card runs" }, "and its description");
     equal(widget.options.mode.options[0].label, { _: "the card calm" }, "and the label of a choice");
     equal(widget.options.mode.options[1].label, { _: "Busy" }, "a fixed text stays");
-    equal(widget.options.note.label, { _: "Note on the card" }, "the texts of the class's static options too");
+    equal(widget.options.note.label, { _: "Note on the card" }, "and a label added by the options getter");
     widget.subject = "the clock";
     equal(widget.options.speed.label, { _: "Speed of the clock" }, "a change of the widget shows");
     equal(widget.options.note.label, { _: "Note on the clock" });
@@ -446,40 +446,14 @@ check("settings: a label that is a function of the widget is asked again, so the
     store.refresh();
     await settled();
     equal(text(widget, "[data-ww-setting-label=speed]"), "Speed of the clock", "and so does the label the core writes into the template");
-    // The options are plain maps for a reader that does not ask the widget.
-    assert(typeof (widget.constructor as any).options.note.label === "function", "the static map is unchanged");
 });
 
-check("declarations: withDeclarations answers computed texts of options, actions, permissions and optionGroups on the instance", async () => {
+check("declarations: permission options can depend on the widget", async () => {
     const widget = await board("ww-b-settings");
-    equal(widget.permissions.allowReset.label, { _: "Reset the card" });
+    equal(widget.options.allowReset.label, { _: "Reset the card" });
+    assert(widget.options.allowReset.permission);
     widget.subject = "the clock";
-    equal(widget.permissions.allowReset.label, { _: "Reset the clock" }, "asked on every read");
-    class Plain extends withDeclarations(HTMLElement) {
-        static options = { x: { type: String, label: (w: { name: string }) => ({ _: `X of ${w.name}` }) } };
-        static actions = { go: { label: (w: { name: string }) => ({ _: `Go ${w.name}` }) } };
-        static optionGroups = { g: { label: (w: { name: string }) => ({ _: `Group ${w.name}` }) } };
-        static permissions = { p: { label: { _: "Fixed" } } };
-        name = "one";
-    }
-    customElements.define("ww-b-plain", Plain);
-    const plain = document.createElement("ww-b-plain") as Plain & Record<string, any>;
-    equal(plain.options.x.label, { _: "X of one" });
-    equal(plain.actions.go.label, { _: "Go one" });
-    equal(plain.optionGroups.g.label, { _: "Group one" });
-    equal(plain.permissions, undefined, "a map without a computed text is not answered on the instance");
-    plain.name = "two";
-    equal(plain.options.x.label, { _: "X of two" });
-    plain.options = { y: { type: String } };
-    equal(Object.keys(plain.options), ["y"], "a later write replaces the accessor");
-    class Own extends withDeclarations(HTMLElement) {
-        static options = { x: { type: String, label: () => ({ _: "static" }) } };
-        get options() {
-            return { own: { type: String } };
-        }
-    }
-    customElements.define("ww-b-own", Own);
-    equal(Object.keys((document.createElement("ww-b-own") as any).options), ["own"], "a member the class defines itself is left alone");
+    equal(widget.options.allowReset.label, { _: "Reset the clock" });
 });
 
 check("permissions: $permissions answers for the mode and the author's grant, edit and read", async () => {
@@ -593,12 +567,15 @@ check("localize: the store follows the language of the widget and loads the cata
 // ── 5. Exercise ───────────────────────────────────────────────────────────
 
 check("exercise: the response is stored, check shows the score, the actions are the editor's, a text of one may be a function", async () => {
-    const widget = await board("ww-b-exercise");
+    const form = await mount<HTMLFormElement>(`<form><ww-b-exercise name="answer"></ww-b-exercise></form>`);
+    const widget = form.firstElementChild as Widget;
+    await settled();
     const exercise = widget.exercise as Store;
     assert((widget.constructor as any).formAssociated, "form-associated");
     equal(text(widget, ".state"), "open -");
     await click(q(widget, ".choice:nth-child(1)"));
     equal(text(widget, ".state"), "open a");
+    equal(new FormData(form).get("answer"), "a");
     equal(exercise.core.result, null, "no feedback before Check");
     await click(q(widget, ".check"));
     equal([exercise.core.result.correct, exercise.core.result.total], [0, 1]);
@@ -606,14 +583,15 @@ check("exercise: the response is stored, check shows the score, the actions are 
     equal(get(exercise as any).summary, text(widget, "output"));
     assert(exercise.available("reset"), "an action that can run");
     // The editor reads the declaration of the instance.
-    const names = Object.keys(widget.actions);
+    const names = Object.keys(widget.options);
     assert(names.includes("check") && names.includes("reset") && names.includes("clear"), `the helper's own and the class's: ${names.join()}`);
-    equal(widget.actions.clear.label, { _: "Clear answer" }, "a computed text is resolved");
+    equal(widget.options.clear.label, { _: "Clear answer" }, "a computed text is resolved");
     widget.noun = "choice";
-    equal(widget.actions.clear.label, { _: "Clear choice" }, "and asked again");
-    widget.reset();
+    equal(widget.options.clear.label, { _: "Clear choice" }, "and asked again");
+    form.reset();
     await settled();
-    equal(text(widget, ".state"), "open -", "reset() of the host reaches the helper");
+    equal(text(widget, ".state"), "open -", "the browser's reset reaches the helper");
+    equal(new FormData(form).has("answer"), false);
 });
 
 // ── 6. The binding's base ─────────────────────────────────────────────────

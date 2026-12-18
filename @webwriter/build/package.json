@@ -1,6 +1,6 @@
 {
   "name": "@webwriter/build",
-  "version": "1.16.0",
+  "version": "2.0.0",
   "description": "Developer tools for WebWriter packages (build process, documentation, localization)",
   "author": "Frederic Salmen <frederic@fsalmen.de>",
   "license": "MIT",

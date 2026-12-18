@@ -3,8 +3,8 @@ import {live} from "lit/directives/live.js"
 import {renderWidgetOptionField, renderWidgetOptions} from "./widget-option-controls"
 import {widgetOptionControlStyles} from "./widget-option-controls.styles"
 import {
-  isWidgetFileFormat, matchesWidgetFileFormat, readWidgetOption, validWidgetOptionValue, widgetActionState,
-  widgetActionRows, widgetConversionMethod, widgetDeclarations, widgetOptionAttributeValue, widgetOptionGroupState, widgetReferenceOption,
+  acceptsWidgetFile, readWidgetOption, validWidgetOptionValue, widgetActionState, widgetActionAvailable,
+  widgetActionRows, widgetMethod, widgetControls, widgetOptionAttributeValue, widgetOptionGroupState, widgetReferenceOption,
   type UnknownRecord, type WidgetActionState, type WidgetOptionValue,
 } from "./widget-options"
 import {widgetResultBlock, WidgetResultBinding, type WidgetResultStatus} from "./widget-result-binding"
@@ -16,7 +16,7 @@ type FileSelection = {accept: string, multiple?: boolean, select: (files: File[]
 const authoredDefaults = new WeakMap<HTMLScriptElement, {type: WidgetResultType, text: string}>()
 const browser: WidgetStorageDestination = {kind: "browser"}
 
-/** Opt-in settings, actions, conversions, and result storage for a widget.
+/** Opt-in settings, actions and result storage for a widget.
  * Register this component in the widget's scoped registry and pass the widget. */
 export class WidgetDrawer extends LitElement {
   static properties = {
@@ -47,7 +47,7 @@ export class WidgetDrawer extends LitElement {
     :is(button, input, select, summary):focus-visible { outline: 2px solid #3977c7; outline-offset: 2px; }
     .widget-action { width: 100%; }
     .widget-action[data-intent="danger"], .error { color: #a72c25; }
-    .choice-group, .conversion-group { display: flex; flex-wrap: wrap; gap: .25rem; }
+    .choice-group { display: flex; flex-wrap: wrap; gap: .25rem; }
     .choice-group > * { flex: 1 1 auto; }
     .storage-controls {
       display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .3rem .5rem;
@@ -286,7 +286,7 @@ export class WidgetDrawer extends LitElement {
   private setOption = (name: string, value: WidgetOptionValue) => {
     const widget = this.target
     if(!this.active(widget)) return
-    const declarations = widgetDeclarations(widget, "options")
+    const declarations = widgetControls(widget).fields
     if(!Object.hasOwn(declarations, name)) return
     const option = this.option(widget, name, declarations[name])
     if(option.hidden || option.disabled || option.readOnly || !validWidgetOptionValue(option, value, widget)) {
@@ -316,8 +316,8 @@ export class WidgetDrawer extends LitElement {
   }
 
   private action(widget: HTMLElement, name: string) {
-    const declarations = widgetDeclarations(widget, "actions")
-    const method = Object.hasOwn(declarations, name) ? widgetConversionMethod(widget, name) : undefined
+    const declarations = widgetControls(widget).buttons
+    const method = Object.hasOwn(declarations, name) ? widgetMethod(widget, name) : undefined
     return method ? {method, state: widgetActionState(name, declarations[name], this.locale(widget))} : undefined
   }
 
@@ -346,15 +346,35 @@ export class WidgetDrawer extends LitElement {
     if(action.state.confirm && !this.confirm(action.state.confirm)) return
     const invoke = async (files?: File[]) => {
       const current = this.action(widget, name)
-      if(!this.active(widget) || current?.method !== action.method || current.state.hidden || current.state.disabled
-        || current.state.confirm !== action.state.confirm || JSON.stringify(current.state.input) !== JSON.stringify(action.state.input)) return
-      if(files && !current.state.input?.multiple && files.length !== 1) return
+      if(!this.active(widget) || current?.method !== action.method || !widgetActionAvailable(action.state, current.state)) return
+      if(files && !current.state.multiple && files.length !== 1) return
       await this.run(name, async () => {
-        if(files) await action.method.call(widget, files)
-        else await action.method.call(widget)
+        const invocation = this.running
+        if(files?.some(file => !acceptsWidgetFile(file, current.state.accept))) {
+          throw new TypeError("Choose a file matching " + current.state.accept + ".")
+        }
+        const before = files && widget.outerHTML
+        const result = await (files ? action.method.call(widget, files) : action.method.call(widget))
+        if(this.running !== invocation || !this.active(widget)) return
+        if(files && (result === null || result === false)) throw new Error("The file could not be imported into the selected widget.")
+        const view = widget.ownerDocument.defaultView!
+        if(files && typeof result === "function" || result instanceof view.File) {
+          const latest = this.action(widget, name)
+          if(latest?.method !== action.method || !widgetActionAvailable(action.state, latest.state)
+            || before && widget.outerHTML !== before) throw new Error("The widget changed before the file action finished.")
+          if(typeof result === "function") result.call(widget)
+          else {
+            const url = view.URL.createObjectURL(result)
+            const link = widget.ownerDocument.createElement("a")
+            link.href = url
+            link.download = result.name
+            link.click()
+            view.setTimeout(() => view.URL.revokeObjectURL(url), 1000)
+          }
+        }
       })
     }
-    if(action.state.input) this.pick({accept: action.state.input.accept ?? "", multiple: action.state.input.multiple, select: invoke})
+    if(action.state.type === "file") this.pick({accept: action.state.accept ?? "", multiple: action.state.multiple, select: invoke})
     else void invoke()
   }
 
@@ -381,79 +401,16 @@ export class WidgetDrawer extends LitElement {
     if(files.length) void selection.select(files)
   }
 
-  private formats(widget: HTMLElement, direction: "convertFrom" | "convertTo") {
-    return Object.entries(widgetDeclarations(widget, direction))
-      .filter(([format, declaration]) => isWidgetFileFormat(format) && widgetConversionMethod(widget, declaration))
-      .map(([format]) => format)
-  }
-
-  private convert(widget: HTMLElement, direction: "convertFrom" | "convertTo", format: string) {
-    if(!this.active(widget) || this.running || this.fileSelection) return
-    const lookup = () => {
-      const declarations = widgetDeclarations(widget, direction)
-      return Object.hasOwn(declarations, format) ? widgetConversionMethod(widget, declarations[format]) : undefined
-    }
-    const method = lookup()
-    if(!method) return
-    const execute = async (files?: File[]) => this.run(`${direction}:${format}`, async () => {
-      if(!this.active(widget) || lookup() !== method) return
-      const file = files?.[0]
-      if(direction === "convertFrom" && (!file || !matchesWidgetFileFormat(file, format))) {
-        throw new TypeError(`Choose a ${format} file to import.`)
-      }
-      const snapshot = file ? widget.outerHTML : null
-      const result: unknown = await (file ? method.call(widget, file) : method.call(widget))
-      if(!this.active(widget) || lookup() !== method) return
-      // A declined import reads as a failure without a message, as in the editor; a declined export stays quiet.
-      if(result === null || result === false) {
-        if(file) throw new Error("The file could not be imported into the selected widget.")
-        return
-      }
-      if(snapshot !== null && snapshot !== widget.outerHTML) throw new Error("The widget changed before the file could be imported.")
-      if(file) {
-        if(typeof result !== "function") throw new TypeError("A file importer must return a function that applies the imported content.")
-        result.call(widget)
-      }
-      else {
-        const view = widget.ownerDocument.defaultView!
-        if(!(result instanceof view.File) || !result.name || !matchesWidgetFileFormat(result, format)) {
-          throw new TypeError(`The widget must return a ${format} file.`)
-        }
-        const url = view.URL.createObjectURL(result)
-        const link = widget.ownerDocument.createElement("a")
-        link.href = url
-        link.download = result.name
-        link.click()
-        view.setTimeout(() => view.URL.revokeObjectURL(url), 1000)
-      }
-    })
-    if(direction === "convertFrom") this.pick({accept: format, select: execute})
-    else void execute()
-  }
-
   private renderActions(actions: WidgetActionState[]) {
     const button = (action: WidgetActionState) => html`<div class="widget-action-item">
       <button type="button" class="widget-action" data-intent=${action.intent ?? nothing}
         ?disabled=${action.disabled || this.running || this.fileSelection} @click=${() => this.invoke(action.name)}>${action.label}</button>
       ${action.description ? html`<span class="develop-field-help">${action.description}</span>` : nothing}
-      ${action.disabled && action.disabledReason ? html`<span class="develop-field-help">${action.disabledReason}</span>` : nothing}
+      ${typeof action.disabled === "string" ? html`<span class="develop-field-help">${action.disabled}</span>` : nothing}
       ${this.actionError?.name === action.name ? html`<span class="widget-action-error" role="alert">${this.actionError.message}</span>` : nothing}
     </div>`
     return html`<div class="widget-actions">${widgetActionRows(actions).map(row => row.length === 1
       ? button(row[0]) : html`<div class="choice-group widget-action-group" role="group">${row.map(button)}</div>`)}</div>`
-  }
-
-  private renderConversions(widget: HTMLElement) {
-    const imports = this.formats(widget, "convertFrom")
-    const exports = this.formats(widget, "convertTo")
-    if(!imports.length && !exports.length) return nothing
-    const buttons = (formats: string[], direction: "convertFrom" | "convertTo", label: string) => formats.map(format => html`
-      <button type="button" ?disabled=${this.running || this.fileSelection}
-        @click=${() => this.convert(widget, direction, format)}>${label} ${format}</button>
-    `)
-    return html`<div class="conversion-group" role="group" aria-label="Import and export">
-      ${buttons(imports, "convertFrom", "Import")}${buttons(exports, "convertTo", "Export")}
-    </div>`
   }
 
   private renderStorage() {
@@ -478,21 +435,19 @@ export class WidgetDrawer extends LitElement {
   protected render() {
     const widget = this.target
     if(!this.active(widget)) return nothing
-    const options = Object.entries(widgetDeclarations(widget, "options")).map(([name, declaration]) => this.option(widget, name, declaration))
-    const actions = Object.keys(widgetDeclarations(widget, "actions")).flatMap(name => {
-      const action = this.action(widget, name)
-      return action ? [action.state] : []
-    })
-    const groups = Object.entries(widgetDeclarations(widget, "optionGroups"))
-      .map(([name, declaration]) => widgetOptionGroupState(name, declaration, this.locale(widget)))
+    const {fields, buttons, groups: sections} = widgetControls(widget)
+    const locale = this.locale(widget)
+    const options = Object.entries(fields).map(([name, declaration]) => this.option(widget, name, declaration))
+    const actions = Object.entries(buttons).flatMap(([name, declaration]) =>
+      widgetMethod(widget, name) ? [widgetActionState(name, declaration, locale)] : [])
+    const groups = Object.entries(sections).map(([name, declaration]) => widgetOptionGroupState(name, declaration, locale))
     const controls = renderWidgetOptions(options, actions, groups,
       option => renderWidgetOptionField(option, this.setOption), actions => this.renderActions(actions))
-    const conversions = this.renderConversions(widget)
-    if(controls === nothing && conversions === nothing && !this.defaults) return nothing
+    if(controls === nothing && !this.defaults) return nothing
     return html`<details class="drawer" part="drawer">
       <summary part="summary">Widget settings</summary>
       <div class="contents">
-        ${controls}${conversions}
+        ${controls}
         ${this.running ? html`<span role="status">Working…</span>` : nothing}
         ${this.actionError && !actions.some(action => action.name === this.actionError?.name)
           ? html`<p class="error" role="alert">${this.actionError.message}</p>` : nothing}

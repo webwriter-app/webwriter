@@ -1,4 +1,4 @@
-import { addedListeners, assert, check, deepActive, drag, equal, events, key, listeners, listenerTypes, mount, point, pointer, run, settled, type Point } from "../../test/harness";
+import { addedListeners, assert, atTransactionEnd, check, deepActive, drag, equal, key, listeners, listenerTypes, mount, point, pointer, run, settled, transactions, type Point } from "../../test/harness";
 import type { DragCommitDetail } from "@webwriter/widget/drag";
 import { click, glided, hold } from "../shared/sort-input";
 import type { Palette } from "./index";
@@ -33,7 +33,7 @@ check("copy: a palette shape dropped on the canvas creates one at the grid point
     const button = swatch(widget, "circle");
     const before = button.getBoundingClientRect();
     const seen = commits(widget);
-    const log = events("ww-dragpick", "ww-transactionstart", "ww-dragcommit", "ww-transactionend");
+    const log = transactions("ww-dragpick", "ww-dragcommit");
     // The press is at the button's centre, so its centre goes where the pointer goes.
     const centre = { x: 133, y: 87 };
     const expected = { x: snap(centre.x - before.width / 2), y: snap(centre.y - before.height / 2) };
@@ -49,13 +49,13 @@ check("copy: a palette shape dropped on the canvas creates one at the grid point
     equal(widget.shapes, [], "nothing changes before the release");
 
     let rendered = -1;
-    document.addEventListener("ww-transactionend", () => (rendered = root(widget).querySelectorAll(".shape").length), { once: true });
+    atTransactionEnd(document, () => (rendered = root(widget).querySelectorAll(".shape").length));
     pointer(button, "pointerup", onCanvas(widget, centre.x, centre.y));
     await settled(widget);
     equal(rendered, 1, "the transaction ended after the widget rendered the new shape");
     equal(button.getAnimations().length, 0, "the button is back at once: it does not glide home");
     await glided(widget);
-    equal(log.stop(), ["ww-dragpick", "ww-transactionstart", "ww-dragcommit", "ww-transactionend"]);
+    equal(log.stop(), ["ww-dragpick", "start", "ww-dragcommit", "end"]);
     equal(shapes(widget), [`s1:circle@${expected.x},${expected.y}`]);
     equal(JSON.parse(widget.getAttribute("shapes")!), widget.shapes, "the shapes are in the attribute");
     const [detail] = seen;
@@ -82,7 +82,7 @@ check("move: a placed shape follows the pointer on the grid; a drop on its own p
     assert(seen[0].source === canvas(widget), "the source is the canvas the shape sits in");
     assert(!root(widget).querySelector("[data-ww-dragging], [data-ww-drop-over], [data-ww-drop-candidate], [data-ww-drag-overlay]"), "nothing is left behind");
 
-    const log = events("ww-dragcommit", "ww-transactionstart");
+    const log = transactions("ww-dragcommit");
     const again = point(shape(widget, "s1"));
     await drag(shape(widget, "s1"), { x: again.x + 7, y: again.y + 5 });
     equal([shapes(widget), log.stop()], [["s1:square@80,80"], []], "less than half a step snaps back: no commit and no transaction");

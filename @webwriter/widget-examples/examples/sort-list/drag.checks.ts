@@ -1,7 +1,7 @@
 // Checks of Drag on small shadow trees written per check, for what the sort
 // list itself does not show: rows, slots, capacity, gating, re-rendering,
 // transforms, scrolling and the rules for presses, clicks and keys.
-import { assert, check, deepActive, drag, equal, events, fakeFrames, frame, key, mount, mutations, point, pointer, until, wait } from "../../test/harness";
+import { assert, check, deepActive, drag, equal, fakeFrames, frame, key, mount, mutations, point, pointer, transactions, until, wait } from "../../test/harness";
 import { click, glided, hold, moveTo, type DragFixture } from "../shared/sort-input";
 
 const fixture = (shadow: string, light = "", attributes = "") =>
@@ -580,11 +580,11 @@ check("focus: it returns to the dropped item at once, while the items still glid
 check("commit: a cancelled commit leaves an empty transaction and puts the item back", async () => {
     const host = await mount<DragFixture>(fixture(`${ROW}${row("abcd")}`));
     host.addEventListener("ww-dragcommit", (event) => event.preventDefault(), { capture: true });
-    const log = events("ww-transactionstart", "ww-dragcommit", "ww-transactionend");
+    const log = transactions("ww-dragcommit");
     const changes = mutations(part(host, ".row"));
     await drag(item(host, "a"), point(item(host, "d"), 0.9, 0.5));
     await glided(host);
-    equal(log.stop(), ["ww-transactionstart", "ww-dragcommit", "ww-transactionend"], "the start has to come before the event that can be cancelled");
+    equal(log.stop(), ["start", "ww-dragcommit", "end"], "the start has to come before the event that can be cancelled");
     equal([order(host), changes.stop().filter((record) => record.type === "childList").length, running(host)], ["abcd", 0, 0]);
     assert(!root(host).querySelector("[data-ww-dragging], [data-ww-drop-candidate], [data-ww-drag-overlay]"), "nothing is left");
 });

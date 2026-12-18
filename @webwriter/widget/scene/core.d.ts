@@ -5,7 +5,7 @@ import type { SceneItem, ScenePath } from "./elements.js";
 import type { Point, Rect } from "./geometry.js";
 import type { ImageOptions, SnapshotOptions } from "./snapshot.js";
 import type { SceneMessages } from "../messages/scene/index.js";
-/** A permission per action, by the name it has in the widget's `static permissions`. An action without a name is allowed. */
+/** A permission per action, by the name it has in the widget's permission options. An action without a name is allowed. */
 export type ScenePermissions = Partial<Record<SceneAction, string>>;
 /** Options of `SceneCore`. */
 export type SceneOptions = CoreOptions & {

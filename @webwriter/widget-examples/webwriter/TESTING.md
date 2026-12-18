@@ -21,7 +21,7 @@ Expected after loading:
 - The editor's own loader reads the folder without a warning, and its schema takes the editing configuration.
 - Every module loads as the editor loads it and defines its tag. The editor's import-map linking needs no network for them.
 - Every snippet passes the editor's sanitizer unchanged, fits the content expressions, and renders without console output. This is checked in an emulated editing frame (`designMode` on, `id` and `contenteditable=""` on each widget) and as a reader sees it.
-- The main interaction of each widget works in that emulated frame, and the mutations fall inside one `ww-transactionstart` / `ww-transactionend` pair where one undo step is expected.
+- The main interaction of each widget works in that emulated frame. Where one undo step is expected, all its mutations occur between the widget’s `ww-transaction` event and the abort of `event.detail.signal`.
 
 They do not cover anything below. The emulation has no real undo stack, no widget drawer, no selection handling, no wheel handling, no preview frame and no live session.
 

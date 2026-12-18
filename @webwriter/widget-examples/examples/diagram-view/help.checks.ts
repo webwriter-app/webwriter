@@ -89,13 +89,13 @@ async function panel(layout: ToolPanel["layout"], width: number, height = 300, a
     return view;
 }
 
-/** A plain element on the core alone. The template comes from the page; `HelpProbe.options` is taken by the next instance. */
+/** A plain element on the core alone. The template comes from the page; `HelpProbe.configuration` is taken by the next instance. */
 class HelpProbe extends HTMLElement {
-    static options: HelpOptions = {};
+    static configuration: HelpOptions = {};
     core!: HelpCore;
     connectedCallback() {
-        this.core ??= new HelpCore(this, HelpProbe.options);
-        HelpProbe.options = {};
+        this.core ??= new HelpCore(this, HelpProbe.configuration);
+        HelpProbe.configuration = {};
         this.core.connect();
         this.core.refresh();
     }
@@ -106,7 +106,7 @@ class HelpProbe extends HTMLElement {
 customElements.define("ww-help-probe", HelpProbe);
 
 async function probe(template: string, options: HelpOptions = {}, attributes = "") {
-    HelpProbe.options = options;
+    HelpProbe.configuration = options;
     const host = await mount<HelpProbe>(`<ww-help-probe ${attributes}><template shadowrootmode="open">${template}</template></ww-help-probe>`);
     await frame(2);
     return host;

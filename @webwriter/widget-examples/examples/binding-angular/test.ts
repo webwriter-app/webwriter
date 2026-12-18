@@ -3,16 +3,16 @@
 // components when the page runs: `component(Class, template)` applies the `Component` decorator by hand.
 // Every widget is made with `createAngularWidget` and mounted in the page. The checks cover every module binding of the package
 // and, for what the binding gained from the cores, the calls and options of Scene, Viewport, Drag, Settings,
-// Shortcuts and the declarations with texts that are functions of the widget.
+// Shortcuts and the declarations provided by instance getters.
 import "@angular/compiler";
 import { Component, computed, CUSTOM_ELEMENTS_SCHEMA, signal, type Type } from "@angular/core";
-import { assert, check, drag, editorSetPermission, equal, frame, key, mount, mutations, point, pointer, run, typeInto, until, type Point } from "../../test/harness";
+import { assert, check, drag, editorSetPermission, equal, frame, key, mount, mutations, observeTransactions, point, pointer, run, typeInto, until, type Point } from "../../test/harness";
 import { createAngularWidget, injectWidget, injectWidgetHost } from "@webwriter/angular";
 import { injectActions } from "@webwriter/angular/base";
 import { injectDrag } from "@webwriter/angular/drag";
 import { injectHelp } from "@webwriter/angular/help";
 import { injectJsonData } from "@webwriter/angular/data";
-import { injectExercise, scoreOf } from "@webwriter/angular/exercise";
+import { injectExercise, scoreOf, withExercise } from "@webwriter/angular/exercise";
 import { injectLocalize, injectWidgetMsg } from "@webwriter/angular/localize";
 import { injectPermissions, injectWidgetPermissions } from "@webwriter/angular/permissions";
 import { injectPlayback } from "@webwriter/angular/playback";
@@ -41,7 +41,7 @@ function component(Class: Type<unknown>, template: string, imports: Type<unknown
 /** What the widget a component runs in keeps for the checks: the component itself. */
 const expose = (instance: object) => void ((injectWidgetHost() as Any).probe = instance);
 
-/** Registers a widget of a component and returns its tag. `extend` adds the static declarations the widget class has. */
+/** Registers a widget of a component and returns its tag. `extend` supplies the widget class for its declarations. */
 async function define(Class: Type<unknown>, template: string, options: { styles?: string; extend?: (Base: Any) => Any; imports?: Type<unknown>[] } = {}): Promise<string> {
     component(Class, template, options.imports);
     const Base = await createAngularWidget(Class, { styles: options.styles });
@@ -80,10 +80,13 @@ const plain = await define(
     {
         extend: (Base) =>
             class extends Base {
-                static permissions = { allowReset: { type: Boolean, label: (widget: HTMLElement) => ({ _: `Reset ${widget.getAttribute("data-tag")}` }) } };
-                // A text that is a function of the widget.
-                static options = { caption: { type: String, label: (widget: HTMLElement) => ({ _: `Caption of ${widget.getAttribute("data-tag")}` }) } };
-                static actions = { clear: { label: (widget: HTMLElement) => ({ _: `Clear ${widget.getAttribute("data-tag")}` }) } };
+                get options() {
+                    return {
+                        allowReset: { type: "checkbox" as const, permission: true, label: { _: `Reset ${this.getAttribute("data-tag")}` } },
+                        caption: { type: "text", label: { _: `Caption of ${this.getAttribute("data-tag")}` } },
+                        clear: { type: "button" as const, label: { _: `Clear ${this.getAttribute("data-tag")}` } },
+                    };
+                }
             },
     },
 );
@@ -109,17 +112,13 @@ check("permissions: a read-mode widget has the permission only when the author g
     await until(() => text(widget, ".editing") === "true" && text(widget, ".can") === "true", "edit mode");
 });
 
-check("declarations: a text that is a function of the widget is answered on the instance, and the static map keeps the function", async () => {
+check("declarations: instance getters return the current labels for options, grants and actions", async () => {
     const widget = await show(plain, `data-tag="one"`);
-    const Widget = widget.constructor as Any;
-    assert(typeof Widget.options.caption.label === "function", "the static declaration is untouched");
     equal(widget.options.caption.label, { _: "Caption of one" });
-    equal(widget.actions.clear.label, { _: "Clear one" });
-    equal(widget.permissions.allowReset.label, { _: "Reset one" });
+    equal(widget.options.clear.label, { _: "Clear one" });
+    equal(widget.options.allowReset.label, { _: "Reset one" });
     widget.setAttribute("data-tag", "two");
-    equal([widget.options.caption.label, widget.actions.clear.label], [{ _: "Caption of two" }, { _: "Clear two" }], "asked again at every read");
-    widget.options = { own: { type: String } };
-    equal(Object.keys(widget.options), ["own"], "a later write replaces the accessor");
+    equal([widget.options.caption.label, widget.options.clear.label], [{ _: "Caption of two" }, { _: "Clear two" }], "asked again at every read");
 });
 
 // ── Settings ──────────────────────────────────────────────────────────────
@@ -144,8 +143,8 @@ const gauge = await define(
             class extends Base {
                 static settings = {
                     // A label that is a function of the widget, for a text from the widget's own catalog.
-                    speed: { type: Number, default: 5, min: 1, max: 10, step: 1, label: (widget: HTMLElement) => ({ _: `Speed ${widget.getAttribute("data-tag")}` }), placeholder: (widget: HTMLElement) => ({ _: `p ${widget.getAttribute("data-tag")}` }) },
-                    loud: { type: Boolean, default: true, label: { _: "Loud" } },
+                    speed: { type: "number", default: 5, min: 1, max: 10, step: 1, label: (widget: HTMLElement) => ({ _: `Speed ${widget.getAttribute("data-tag")}` }), placeholder: (widget: HTMLElement) => ({ _: `p ${widget.getAttribute("data-tag")}` }) },
+                    loud: { type: "checkbox", default: true, label: { _: "Loud" } },
                     mode: {
                         type: "select",
                         default: "slow",
@@ -156,8 +155,10 @@ const gauge = await define(
                         ],
                     },
                 };
-                static options = { caption: { type: String, label: (widget: HTMLElement) => ({ _: `Caption ${widget.getAttribute("data-tag")}` }) } };
-                static actions = { reset: { label: (widget: HTMLElement) => ({ _: `Reset ${widget.getAttribute("data-tag")}` }) } };
+                options = {
+                    caption: { type: "text", label: { _: "Caption" } },
+                    reset: { type: "button", label: { _: "Reset" } },
+                };
             },
     },
 );
@@ -200,20 +201,18 @@ check("settings: a label that is a function of the widget is read again when the
     equal(widget.options.mode.options[0].label._, "Slow two", "also the label of a choice");
 });
 
-check("settings: options of the editor hold the class's options with their texts answered, and the settings", async () => {
+check("settings: the binding merges the class options and the generated settings", async () => {
     const widget = await show(gauge, `data-tag="one"`);
-    equal(Object.keys(widget.options).sort(), ["caption", "loud", "mode", "speed"]);
-    equal(widget.options.caption.label, { _: "Caption one" }, "a static option, with its function asked");
-    equal(widget.actions.reset.label, { _: "Reset one" }, "an action, though the component made the host's reset method");
+    equal(Object.keys(widget.options).sort(), ["caption", "loud", "mode", "reset", "speed"]);
+    equal(widget.options.caption.label, { _: "Caption" }, "a fixed instance option");
+    equal(widget.options.reset.label, { _: "Reset" }, "an action, though the component made the host's reset method");
     widget.reset();
     equal(widget.probe.resets, 1, "the action is a method of the host");
     widget.setAttribute("data-tag", "two");
-    equal(widget.options.caption.label, { _: "Caption two" });
-    // The component is gone: the settings leave the editor's options, the static option stays and stays computed.
+    equal(widget.options.reset.label, { _: "Reset" });
     widget.remove();
     await frame(2);
-    equal(Object.keys(widget.options), ["caption"], "no settings without the component");
-    equal(widget.options.caption.label, { _: "Caption two" }, "the accessor of the class's declarations is back");
+    equal(Object.keys(widget.options), ["caption", "reset"], "unmount restores the fixed instance options");
     equal("speed" in widget, false, "the property of a setting is gone with the component");
 });
 
@@ -234,10 +233,10 @@ class Keys {
 const keys = await define(Keys, `<button class="target">go</button><output class="keys">{{ shortcuts.labelsOf("second").join(",") }}</output><output class="running">{{ shortcuts.running().length }}</output>`, {
     extend: (Base) =>
         class extends Base {
-            static actions = {
-                first: { label: { _: "First" }, shortcut: "X" },
-                second: { label: { _: "Second" }, shortcut: "X" },
-                third: { label: { _: "Third" }, shortcut: "Q" },
+            options = {
+                first: { type: "button" as const, label: { _: "First" }, shortcut: "X" },
+                second: { type: "button" as const, label: { _: "Second" }, shortcut: "X" },
+                third: { type: "button" as const, label: { _: "Third" }, shortcut: "Q" },
             };
         },
 });
@@ -368,13 +367,11 @@ check("scene: measureText gives the size of a text from a font, without drawing 
 check("scene: a move with real pointer events shows ww-moving, commits ww-move, and the template renders the new place", async () => {
     const widget = await laidOut(await show(board));
     const a = node(widget, "a");
-    const origins: { type: string; origin: EventTarget }[] = [];
-    const log = (type: string) => widget.addEventListener(type, (event: Event) => origins.push({ type, origin: event.composedPath()[0] }));
+    const undo: { phase: string; origin: EventTarget }[] = [];
     const seen: CustomEvent[] = [];
     for (const type of ["ww-moving", "ww-move"]) widget.addEventListener(type, (event: Event) => seen.push(event as CustomEvent));
     const abort = new AbortController();
-    for (const type of ["ww-transactionstart", "ww-transactionend"]) document.addEventListener(type, (event) => origins.push({ type, origin: event.composedPath()[0] }), { capture: true, signal: abort.signal });
-    void log;
+    observeTransactions(document, (phase, origin) => undo.push({ phase, origin }), { capture: true, signal: abort.signal });
     const start = point(a, 0.3, 0.5);
     const target: Point = { x: start.x + 60, y: start.y + 40 };
     pointer(a, "pointerdown", start);
@@ -395,8 +392,7 @@ check("scene: a move with real pointer events shows ww-moving, commits ww-move, 
     assert(move.pointer && near(move.pointer.clientX, target.x), "the commit carries the pointer too");
     equal(widget.probe.places().a, { x: 100, y: 80 });
     await until(() => a.getAttribute("x") === "100", "the component rendered the new place");
-    const undo = origins.filter((one) => one.type.startsWith("ww-transaction"));
-    equal(undo.map((one) => one.type), ["ww-transactionstart", "ww-transactionend"], "one undo step");
+    equal(undo.map((one) => one.phase), ["start", "end"], "one undo step");
     assert(undo.every((one) => one.origin === widget.shadowRoot!.firstElementChild), "opened on the element `undoHost` names");
 });
 
@@ -737,26 +733,32 @@ class Quiz {
 }
 const quiz = await define(Quiz, `<output class="result">{{ exercise.result()?.correct ?? "-" }}</output><output class="locked">{{ exercise.locked() }}</output><output class="summary">{{ exercise.summary() }}</output>`, {
     extend: (Base) =>
-        class extends Base {
-            static actions = { share: { label: (widget: HTMLElement) => ({ _: `Share ${widget.getAttribute("data-tag")}` }) } };
+        class extends withExercise(Base) {
+            options = { share: { type: "button" as const, label: { _: "Share" } } };
         },
 });
 
-check("exercise: respond, check and reset run through the helper; the host has the actions, the class's own with their texts answered", async () => {
-    const widget = await show(quiz, `data-tag="one"`);
+check("exercise: respond, check and reset run through the helper; the host combines exercise actions and class actions", async () => {
+    const form = await mount<HTMLFormElement>(`<form><fieldset disabled><${quiz} name="answer"></${quiz}></fieldset></form>`);
+    const widget = form.querySelector(quiz) as Any;
+    await until(() => widget.probe && widget.shadowRoot?.querySelector(".locked")?.textContent === "true", "the fieldset was disabled before the component mounted");
+    form.querySelector("fieldset")!.disabled = false;
+    await until(() => text(widget, ".locked") === "false", "the form enables the widget");
     const exercise = widget.probe.exercise;
     equal(typeof widget.check, "function", "the host has check()");
-    equal([Object.keys(widget.actions).sort(), widget.actions.share.label], [["check", "reset", "share"], { _: "Share one" }], "the static action keeps a computed text");
+    equal([Object.keys(widget.options).sort(), widget.options.share.label], [["check", "reset", "share"], { _: "Share" }], "the fixed action keeps its label");
     equal(text(widget, ".result"), "-");
     exercise.respond("b");
+    equal(new FormData(form).get("answer"), "b");
     widget.check();
     await until(() => text(widget, ".result") === "1", "the score");
     assert(text(widget, ".summary").length > 0, "a summary");
     exercise.respond("a");
     widget.check();
     await until(() => text(widget, ".result") === "0");
-    widget.reset();
-    await until(() => text(widget, ".result") === "-", "reset");
+    form.reset();
+    await until(() => text(widget, ".result") === "-", "form reset");
+    equal(new FormData(form).has("answer"), false);
     widget.setAttribute("submitted", "");
     await until(() => text(widget, ".locked") === "true", "a submitted widget is locked");
 });

@@ -97,7 +97,7 @@ export class SceneController extends CoreController<SceneCore> {
     return this.core.toImage(options)
   }
 
-  /** True while the document is printed (`beforeprint` to `afterprint`, the `print` media query, or the editor's `ww-beforeprint` class on the widget). A scene prints at print resolution by itself; this is for a widget that adapts further. */
+  /** True between the owning window's `beforeprint` and `afterprint` events or while its `print` media query matches. The scene prepares its own print rendering. */
   get printing(): boolean {
     return this.core.printing
   }

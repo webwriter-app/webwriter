@@ -5,6 +5,6 @@ export * from "@webwriter/widget"
 
 export function createVueWidget(component: Component, options?: Omit<CustomElementOptions, "shadowRoot">): {
   new (initialProps?: Record<string, unknown>): VueElement & WidgetHost
-  readonly widgetAttributes: readonly string[]
+  readonly observedAttributes: readonly string[]
 }
 export function useWidget(host?: WidgetHost): Readonly<ShallowRef<WidgetSnapshot>>

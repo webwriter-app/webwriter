@@ -2,7 +2,8 @@ import { css, html, LitElement, nothing } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { jsonData } from "@webwriter/lit/data";
 import { Drag, type DragCommitDetail } from "@webwriter/lit/drag";
-import { Exercise, exerciseAggregate, exerciseOptions, exerciseProperties, firstOrder, obfuscated, scoreOf } from "@webwriter/lit/exercise";
+import { Exercise, exerciseAggregate, exerciseOptions, exerciseProperties, firstOrder, obfuscated, parseWidget, scoreOf, withExercise } from "@webwriter/lit/exercise";
+import { orderingAggregate } from "@webwriter/widget/aggregate";
 import { localizer, widgetMsg } from "@webwriter/lit/localize";
 import { Permissions } from "@webwriter/lit/permissions";
 import { ExampleElement } from "../shared/base";
@@ -42,9 +43,14 @@ export class OrderMark extends LitElement {
  * obfuscated attribute) or the response (the data block). What is left here is
  * what an ordering question is: its entries, its order, its score, its template.
  */
-export class OrderExercise extends ExampleElement {
-    static formAssociated = true;
-    static scopedElements = { "ww-order-mark": OrderMark };
+export class OrderExercise extends withExercise(ExampleElement) {
+    static scopedElements = {
+        "ww-order-mark": OrderMark,
+        "ww-order-summary": orderingAggregate(({ widget }) => {
+            const authored = parseWidget(widget.html);
+            return { items: authored ? entriesOf(authored).map(({ id, text }) => ({ id, label: text })) : [] };
+        }),
+    };
 
     static properties = {
         ...exerciseProperties,
@@ -53,18 +59,11 @@ export class OrderExercise extends ExampleElement {
         allowSolution: { type: Boolean, attribute: "allow-solution", reflect: true },
     };
 
-    static options = {
-        ...exerciseOptions,
-        shuffle: { type: Boolean, label: { _: "Shuffle for each reader", de: "Für jede Person mischen" } },
-    };
-
-    static permissions = {
-        allowSolution: { label: { _: "Learners may reveal the solution", de: "Lernende dürfen die Lösung anzeigen" } },
-    };
-
     static aggregate = exerciseAggregate({
-        shape: "ordering",
-        items: (widget) => entriesOf(widget).map(({ id, text }) => ({ id, label: text })),
+        shape: "custom",
+        element: "ww-order-summary",
+        id: "ordering",
+        title: "Ordering",
         value: "order",
     });
 
@@ -135,8 +134,13 @@ export class OrderExercise extends ExampleElement {
     }
 
     // The actions: the editor reads the declaration from this getter and calls the method with the name of the action.
-    get actions() {
-        return this.#exercise.actions;
+    get options() {
+        return {
+            ...exerciseOptions,
+            ...this.#exercise.options,
+            shuffle: { type: "checkbox" as const, label: { _: "Shuffle for each reader", de: "Für jede Person mischen" } },
+            allowSolution: { type: "checkbox" as const, permission: true, label: { _: "Learners may reveal the solution", de: "Lernende dürfen die Lösung anzeigen" } },
+        };
     }
     check() {
         this.#exercise.check();
@@ -146,17 +150,6 @@ export class OrderExercise extends ExampleElement {
     }
     showSolution() {
         this.#exercise.showSolution();
-    }
-
-    // The platform calls these on the element, so they cannot live in the helper.
-    formResetCallback() {
-        this.#exercise.formReset();
-    }
-    formDisabledCallback(disabled: boolean) {
-        this.#exercise.formDisabled(disabled);
-    }
-    formStateRestoreCallback(state: unknown, mode: string) {
-        this.#exercise.formStateRestore(state, mode);
     }
 
     // The validity interface of a form control, for scripts that treat the widget as one.

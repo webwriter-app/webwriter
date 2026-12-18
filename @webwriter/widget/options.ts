@@ -2,81 +2,69 @@ export type LocalizedText = string | Record<string, string>
 
 export interface OptionAvailability {
   hidden?: boolean
-  disabled?: boolean
-  disabledReason?: LocalizedText
+  /** A localized explanation also disables the control. */
+  disabled?: boolean | LocalizedText
 }
 
 export interface OptionGroupDeclaration {
   label?: LocalizedText
   description?: LocalizedText
-  collapsible?: boolean
-  collapsed?: boolean
-  advanced?: boolean
+  /** Initial disclosure state. Omit for a permanently visible group. */
+  open?: boolean
+  controls: Record<string, OptionDeclaration>
 }
 
-interface BaseOptionDeclaration<TypeHint=any> extends OptionAvailability {
-  attribute?: boolean | string
-  group?: string
+/** Keys of controls are property names or method names, unique across the widget. */
+export type Options = Record<string, OptionDeclaration | OptionGroupDeclaration>
+
+interface BaseOptionDeclaration<T extends string> extends OptionAvailability {
+  attribute?: string | false
   readOnly?: boolean
   unit?: string
-  type?: TypeHint
+  type: T
   label?: LocalizedText
   placeholder?: LocalizedText
   description?: LocalizedText
 }
 
-export interface BooleanOptionDeclaration extends BaseOptionDeclaration<BooleanConstructor | "boolean"> {
-  control?: "checkbox" | "switch"
+export interface BooleanOptionDeclaration extends BaseOptionDeclaration<"checkbox" | "switch"> {
+  /** Show a positive, attribute-backed grant in the Edit toolbox. */
+  permission?: boolean
   /** An attribute-backed option is true when its negative attribute is absent. */
   inverted?: boolean
 }
 
-/** A boolean widget capability shown under Edit in element distribution permissions. */
-export interface PermissionDeclaration extends Pick<BooleanOptionDeclaration, "label" | "description" | "hidden" | "disabled" | "disabledReason" | "readOnly"> {
-  attribute?: string
-}
-
-interface InputOptionDeclaration<TypeHint=any> extends BaseOptionDeclaration<TypeHint> {
+interface InputOptionDeclaration<T extends string> extends BaseOptionDeclaration<T> {
   pattern?: string
   minlength?: number
   maxlength?: number
-  autocapitalize?: "none" | "characters" | "words" | "sentences"
-  spellcheck?: "true" | "false"
-  autocomplete?: HTMLInputElement["autocomplete"]
-  inputmode?: "none" | "text" | "decimal" | "numeric" | "tel" | "search" | "email" | "url"
 }
 
-export interface StringOptionDeclaration extends InputOptionDeclaration<StringConstructor | "string"> {
-  /** Show a language picker for a BCP 47 tag. */
-  control?: "language"
-  multiline?: boolean
+export type StringOptionDeclaration = Omit<InputOptionDeclaration<"text">, "type"> & {
+  /** Plain text is the default control. */
+  type?: "text" | "textarea" | "language"
 }
 
-export interface NumberOptionDeclaration extends InputOptionDeclaration<NumberConstructor | "number"> {
-  control?: "input" | "range" | "duration"
-  steps?: number[]
+export interface NumberOptionDeclaration extends BaseOptionDeclaration<"number" | "range" | "duration"> {
+  steps?: readonly number[]
   min?: number
   max?: number
   step?: number
 }
 
-export interface DateOptionDeclaration extends InputOptionDeclaration<"date"> {
-  min?: number
-  max?: number
+interface TemporalOption<T extends string> extends BaseOptionDeclaration<T> {
+  min?: string
+  max?: string
   step?: number
 }
-export interface DatetimeLocalOptionDeclaration extends InputOptionDeclaration<"datetime-local"> {
-  min?: number
-  max?: number
-  step?: number
-}
-export interface EmailOptionDeclaration extends InputOptionDeclaration<"email"> {}
-export interface PasswordOptionDeclaration extends InputOptionDeclaration<"password"> {}
-export interface TelOptionDeclaration extends InputOptionDeclaration<"tel"> {}
-export interface TimeOptionDeclaration extends InputOptionDeclaration<"time"> {}
-export interface UrlOptionDeclaration extends InputOptionDeclaration<"url"> {}
-
-export interface ObjectOptionDeclaration extends BaseOptionDeclaration<ObjectConstructor | "object" | ArrayConstructor | "array"> {}
+export type DateOptionDeclaration = TemporalOption<"date">
+export type DatetimeLocalOptionDeclaration = TemporalOption<"datetime-local">
+export type EmailOptionDeclaration = InputOptionDeclaration<"email">
+export type PasswordOptionDeclaration = InputOptionDeclaration<"password">
+export type TelOptionDeclaration = InputOptionDeclaration<"tel">
+export type TimeOptionDeclaration = TemporalOption<"time">
+export type UrlOptionDeclaration = InputOptionDeclaration<"url">
+export type ObjectOptionDeclaration = BaseOptionDeclaration<"object" | "array">
 
 export type MediaOptionKind = "image" | "audio" | "video"
 
@@ -116,7 +104,7 @@ export function requestMedia(host: Element, options?: {media?: MediaOptionKind, 
 }
 
 export interface ColorOptionDeclaration extends BaseOptionDeclaration<"color"> {
-  swatches?: string[]
+  swatches?: readonly string[]
 }
 
 export type SelectOptionChoice = {
@@ -126,7 +114,7 @@ export type SelectOptionChoice = {
   children?: never
 } | {
   label?: LocalizedText
-  children: SelectOptionChoice[]
+  children: readonly SelectOptionChoice[]
   value?: never
 }
 
@@ -135,11 +123,9 @@ export interface ReferenceOptionDeclaration extends BaseOptionDeclaration<"refer
   excludeSelf?: boolean
 }
 
-export interface SelectOptionDeclaration extends BaseOptionDeclaration<"select"> {
-  control?: "select" | "radio" | "segmented" | "tree"
-  multiple?: boolean
-  options?: SelectOptionChoice[]
-}
+export type SelectOptionDeclaration = BaseOptionDeclaration<"select" | "radio" | "segmented" | "tree"> & {
+  options?: readonly SelectOptionChoice[]
+} & ({type: "select", multiple?: boolean} | {type: "radio" | "segmented" | "tree"})
 
 export type OptionDeclaration =
 | BooleanOptionDeclaration
@@ -157,61 +143,37 @@ export type OptionDeclaration =
 | MediaOptionDeclaration
 | SelectOptionDeclaration
 | ReferenceOptionDeclaration
+| ActionDeclaration
+
+/** Set `inText` to allow this shortcut while typing in a text field. */
+export type ShortcutKey = string | {readonly key: string, readonly inText?: boolean}
 
 export interface ActionDeclaration extends OptionAvailability {
-  /** Native chooser input; the action method receives transient File[]. */
-  input?: {type: "file", accept?: string, multiple?: boolean}
-  group?: string
+  type: "button" | "file"
+  /** File controls pass a transient File[] to the method, even for one file. */
+  accept?: string
+  multiple?: boolean
   /** Joins adjacent visible actions with the same ID within an option group. */
   buttonGroup?: string
   icon?: string
   intent?: "default" | "danger"
   confirm?: LocalizedText
   label?: LocalizedText
-  placeholder?: LocalizedText
   description?: LocalizedText
+  /** Optional key bindings for the shortcuts module. */
+  shortcut?: ShortcutKey | readonly ShortcutKey[]
+  /** Permission required to run the shortcut. */
+  can?: string
 }
 
 // ── Conversions ────────────────────────────────────────────────────────────
 
-/** A key of a conversion map that names a file format: an extension such as `.json`. */
-export type FileExtensionKey = `.${string}`
-/** A key of a conversion map that names a file format: a concrete media type such as `image/png`. */
-export type MediaTypeKey = `${string}/${string}`
-/** A key of a conversion map that names a file format. Every other key is the lowercase tag of an HTML element. */
-export type FileFormatKey = FileExtensionKey | MediaTypeKey
-
-/** What a file import prepares: a function that applies the result, or `null`/`false` to decline. */
-export type FileImportResult = (() => void) | null | false
-
-/** `convertFrom`, tag key: receives a detached fragment with a copy of the source element and sets the widget's content. Returns nothing or `true`, or `false` to decline. */
+/** Synchronous conversions between a widget and native HTML elements. */
 export type ElementImportHandler<Widget = any> = (this: Widget, fragment: DocumentFragment) => void | boolean
-/** `convertFrom`, file key: receives one file. Throws or rejects with a localized `Error` for a bad file. */
-export type FileImportHandler<Widget = any> = (this: Widget, file: File) => FileImportResult | Promise<FileImportResult>
-/** `convertTo`, tag key: returns a detached element, or a detached fragment of sibling elements of that tag, or `null` to decline. */
 export type ElementExportHandler<Widget = any> = (this: Widget) => Element | DocumentFragment | null
-/** `convertTo`, file key: returns a file with the declared extension or media type, or `null`/`false` to decline. */
-export type FileExportHandler<Widget = any> = (this: Widget) => File | null | false | Promise<File | null | false>
 
-/** A handler, or the name of a method of the widget. */
-type Handler<Function> = Function | string
-
-/**
- * What a widget accepts. A key that is a file extension (`.json`) or a media type (`image/png`) names a file
- * format; every other key is the lowercase tag of a native HTML element (`ul`).
- */
-export interface ConvertFromDeclarations<Widget = any> {
-  [format: FileExtensionKey]: Handler<FileImportHandler<Widget>>
-  [format: MediaTypeKey]: Handler<FileImportHandler<Widget>>
-  [tag: string]: Handler<ElementImportHandler<Widget>> | Handler<FileImportHandler<Widget>>
-}
-
-/**
- * What a widget produces. A key that is a file extension (`.json`) or a media type (`text/plain`) names a file
- * format; every other key is the lowercase tag of a native HTML element (`ul`).
- */
-export interface ConvertToDeclarations<Widget = any> {
-  [format: FileExtensionKey]: Handler<FileExportHandler<Widget>>
-  [format: MediaTypeKey]: Handler<FileExportHandler<Widget>>
-  [tag: string]: Handler<ElementExportHandler<Widget>> | Handler<FileExportHandler<Widget>>
-}
+/** Synchronous conversions declared once per native HTML tag on the class. */
+export type Conversions<Widget = any> = Partial<Record<keyof HTMLElementTagNameMap, {
+  from?: string | ElementImportHandler<Widget>
+  to?: string | ElementExportHandler<Widget>
+}>>

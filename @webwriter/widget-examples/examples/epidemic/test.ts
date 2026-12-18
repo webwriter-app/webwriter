@@ -1,4 +1,5 @@
-import { addedListeners, assert, check, editorSetOption, equal, events, fakeFrames, frame, key, listeners, listenerTypes, mount, mutations, run, settled, typeInto, until, warnings } from "../../test/harness";
+import type { Options } from "@webwriter/lit";
+import { addedListeners, assert, atTransactionEnd, check, editorSetOption, equal, events, fakeFrames, frame, key, listeners, listenerTypes, mount, mutations, run, settled, transactions, typeInto, until, warnings } from "../../test/harness";
 import { html } from "lit";
 import type { MsgFn } from "@lit/localize";
 import { localizer } from "@webwriter/lit/localize";
@@ -85,11 +86,11 @@ check("settings: the generated options have the shape the editor documents", asy
     const widget = await mount<Epidemic>(`<ww-epidemic></ww-epidemic>`);
     // Read as plain records: the fields of every type of option at once.
     const options: Record<string, Record<string, any>> = widget.options;
-    equal(Object.keys(options), ["population", "infectivity", "showChart", "movement", "recovery", "accent"]);
+    equal(Object.keys(options), ["allowInfectivity", "toggle", "restart", "raiseInfectivity", "population", "infectivity", "showChart", "movement", "recovery", "accent"]);
     const { population, infectivity, showChart, movement } = options;
-    assert(population.type === Number && showChart.type === Boolean && movement.type === "select", "the type is passed on as declared");
+    assert(population.type === "number" && showChart.type === "checkbox" && movement.type === "select", "the type is passed on as declared");
     equal({ ...population, type: 0 }, { type: 0, min: 10, max: 400, step: 10, label: { _: "Population", de: "Bevölkerung" }, attribute: "population" });
-    equal([infectivity.control, infectivity.attribute, infectivity.step], ["range", "infectivity", 0.05]);
+    equal([infectivity.type, infectivity.attribute, infectivity.step], ["range", "infectivity", 0.05]);
     // A boolean that is true by default is stored as the negative attribute. `inverted` tells the editor to write it for false.
     equal({ ...showChart, type: 0 }, { type: 0, label: { _: "Show chart" }, attribute: "no-show-chart", inverted: true });
     equal(movement.options.map((choice: { value: string }) => choice.value), ["random", "calm", "still"]);
@@ -124,7 +125,7 @@ check("settings: optionschange when a disabled result or the language changes", 
     widget.population = 10;
     await settled(widget);
     equal(log.log.length, 1);
-    equal([widget.options.movement.disabled, widget.options.movement.disabledReason], [true, { _: "Needs at least 20 people" }]);
+    equal(widget.settingsCore.editorOptions().movement.disabled, { _: "Needs at least 20 people" });
     equal(control(widget, "movement").disabled, true, "the bound control is off too");
     equal(editorSetOption(widget, "movement", "calm"), false, "and the editor refuses the write");
 
@@ -163,14 +164,14 @@ check("settings: a bound control shows value, limits and label", async () => {
 
 check("settings: a bound control writes back at once, and an entry from first input to change is one undo step", async () => {
     const widget = await mount<Epidemic>(`<ww-epidemic contenteditable></ww-epidemic>`);
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     const infectivity = control(widget, "infectivity");
     typeInto(infectivity, "0.45");
     equal([widget.infectivity, widget.getAttribute("infectivity")], [0.45, "0.45"], "the attribute is written with the input event");
     typeInto(infectivity, "0.55");
     typeInto(infectivity, "0.65");
     await frame();
-    equal([widget.getAttribute("infectivity"), log.log], ["0.65", ["ww-transactionstart"]], "a slider drag stays one open transaction");
+    equal([widget.getAttribute("infectivity"), log.log], ["0.65", ["start"]], "a slider drag stays one open transaction");
     typeInto(infectivity, "0.65", "change");
     await until(() => log.log.length === 2, "the transaction did not end with the change event");
 
@@ -183,15 +184,14 @@ check("settings: a bound control writes back at once, and an entry from first in
     typeInto(control<HTMLSelectElement>(widget, "movement"), "calm", "change");
     equal([widget.movement, widget.getAttribute("movement")], ["calm", "calm"]);
     await until(() => log.log.length === 6, "one transaction per control");
-    equal(log.stop().filter((type) => type === "ww-transactionstart").length, 3);
+    equal(log.log, ["start", "end", "start", "end", "start", "end"]);
 
-    // An entry that is never committed ends with the widget. The widget has left the document by then,
-    // so the event no longer reaches the document: it is only seen on the widget itself.
-    const open: string[] = [];
-    for (const name of ["ww-transactionstart", "ww-transactionend"]) widget.addEventListener(name, () => open.push(name));
+    // The signal remains observable from the document when the widget is removed.
     typeInto(infectivity, "0.2");
+    equal(log.log.slice(6), ["start"]);
     widget.remove();
-    await until(() => open.length === 2, "the open transaction did not end on disconnect");
+    await until(() => log.log.length === 8, "the open transaction did not end on disconnect");
+    equal(log.stop().slice(6), ["start", "end"]);
 });
 
 check("settings: a field is not rewritten while the author types, and shows the stored value afterwards", async () => {
@@ -239,12 +239,14 @@ check("settings and permissions: a reader gets only the control the author opene
 
 /** As written in the specification: `static settings` on the class. TypeScript needs `declare` for each property. */
 class SpecForm extends Settings(ExampleElement) {
-    static options = { title: { type: String, label: { _: "Title" } } };
+    get options(): Options {
+        return { title: { type: "text" as const, label: { _: "Title" } }, ...super.options };
+    }
     static settings = {
-        speed: { type: Number, default: 2, min: 1, max: 8 },
-        loop: { type: Boolean },
+        speed: { type: "number", default: 2, min: 1, max: 8 },
+        loop: { type: "checkbox" },
         accent: { type: "color", default: "#ff0000", attribute: "accent-color" },
-        gridLines: { type: Boolean, default: true },
+        gridLines: { type: "checkbox", default: true },
         caption: {},
     } satisfies SettingsDeclarations;
     declare speed: number;
@@ -263,7 +265,7 @@ class SpecForm extends Settings(ExampleElement) {
 customElements.define("ww-settings-spec-form", SpecForm);
 
 class SpecFormChild extends SpecForm {
-    static settings = { ...SpecForm.settings, extra: { type: Number, default: 1 } } satisfies SettingsDeclarations;
+    static settings = { ...SpecForm.settings, extra: { type: "number", default: 1 } } satisfies SettingsDeclarations;
     declare extra: number;
 }
 customElements.define("ww-settings-spec-child", SpecFormChild);
@@ -273,8 +275,9 @@ check("settings: `static settings` on the class gives the same properties, next 
     equal([widget.speed, widget.loop, widget.accent, widget.gridLines, widget.caption], [8, true, "#00ff00", false, "Hi"]);
     const first = widget.changes[0].filter((name) => name in SpecForm.settings);
     equal(first, ["accent", "caption", "gridLines", "loop", "speed"], "the first update sees every setting with a value");
-    equal(Object.keys(widget.options), ["title", "speed", "loop", "accent", "gridLines", "caption"], "static options are kept");
-    equal([widget.options.accent.attribute, widget.options.gridLines.attribute, widget.options.loop.attribute], ["accent-color", "no-grid-lines", "loop"]);
+    equal(Object.keys(widget.options), ["title", "speed", "loop", "accent", "gridLines", "caption"], "the title remains alongside the settings");
+    const declared = widget.settingsCore.editorOptions();
+    equal([declared.accent.attribute, declared.gridLines.attribute, declared.loop.attribute], ["accent-color", "no-grid-lines", "loop"]);
     equal(["inverted" in widget.options.accent, (widget.options.gridLines as { inverted?: boolean }).inverted, "inverted" in widget.options.loop], [false, true, false], "only the boolean that is true by default is inverted");
     widget.loop = false;
     widget.caption = undefined;
@@ -289,8 +292,8 @@ check("settings: `static settings` on the class gives the same properties, next 
 });
 
 const probeSettings = {
-    size: { type: Number, default: 3, min: 1, max: 9, label: { _: "Size", fr: "Taille" } },
-    wrap: { type: Boolean, default: true },
+    size: { type: "number", default: 3, min: 1, max: 9, label: { _: "Size", fr: "Taille" } },
+    wrap: { type: "checkbox", default: true },
     mode: { type: "select", default: "a", options: [{ value: "a" }, { label: { _: "More" }, children: [{ value: "b" }, { value: "c" }] }], disabled: (host: HTMLElement) => host.hasAttribute("locked") },
 } satisfies SettingsDeclarations;
 
@@ -397,7 +400,7 @@ check("settings: a duration and a color in a Lit template, with captions that su
     typeInto(accent, "#7c3aed", "input", "change");
     await settled(widget);
     equal([widget.recovery, widget.getAttribute("recovery"), recovery.value, widget.accent, widget.getAttribute("accent")], [90, "90", "1:30", "#7c3aed", "#7c3aed"]);
-    equal([editorSetOption(widget, "recovery", 12), editorSetOption(widget, "recovery", 500), (widget.options.recovery as { control?: string }).control], [true, false, "duration"]);
+    equal([editorSetOption(widget, "recovery", 12), editorSetOption(widget, "recovery", 500), widget.settingsCore.editorOptions().recovery.type], [true, false, "duration"]);
     await settled(widget);
     equal([widget.recovery, recovery.value], [12, "0:12"]);
 
@@ -425,8 +428,8 @@ check("settings: a setting that is turned off describes its control with the rea
 class Dependent extends Settings(
     ExampleElement,
     {
-        size: { type: Number, default: 1, min: 1, max: 9 },
-        big: { type: Boolean },
+        size: { type: "number", default: 1, min: 1, max: 9 },
+        big: { type: "checkbox" },
         tags: { type: "select", multiple: true, options: [{ value: "a" }, { value: "b" }, { value: "c" }] },
     },
     { entryTimeout: 80 },
@@ -445,9 +448,9 @@ customElements.define("ww-settings-dependent", Dependent);
 check("settings: the undo step of an entry spans the render that follows from it, and ends by itself when the control rests", async () => {
     const widget = await mount<Dependent>(`<ww-settings-dependent contenteditable></ww-settings-dependent>`);
     const range = control(widget, "size");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     const atEnd = { big: null as boolean | null };
-    const watch = () => widget.addEventListener("ww-transactionend", () => (atEnd.big = widget.hasAttribute("big")), { once: true });
+    const watch = () => atTransactionEnd(widget, () => (atEnd.big = widget.hasAttribute("big")));
     watch();
     typeInto(range, "7", "input", "change");
     equal([widget.getAttribute("size"), widget.hasAttribute("big")], ["7", false], "the setting is written at once; what the widget derives from it follows with its render");
@@ -463,7 +466,7 @@ check("settings: the undo step of an entry spans the render that follows from it
     watch();
     equal([widget.settingsCore.set("size", 8), log.log.length], [true, 5]);
     await until(() => log.log.length === 6, "the transaction of a write through the core did not end");
-    equal([atEnd.big, log.stop().filter((type) => type === "ww-transactionstart").length], [true, 3], "a write through the core is one step with its render too");
+    equal([atEnd.big, log.stop().filter((type) => type === "start").length], [true, 3], "a write through the core is one step with its render too");
 });
 
 check("settings: a list is a Lit property with one identity per selection, reflected as JSON", async () => {
@@ -541,34 +544,33 @@ check("shortcuts: a Mod combination needs its permission and is one undo step th
     const widget = await mount<Epidemic>(`<ww-epidemic></ww-epidemic>`);
     const stage = widget.shadowRoot!.querySelector<HTMLElement>(".stage")!;
     stage.focus();
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     equal(key("ArrowUp", stage, mod), true, "without the permission the key is not consumed");
     await settled(widget);
     equal([widget.infectivity, log.log], [0.3, []]);
 
     widget.toggleAttribute("allowinfectivity", true);
     let attributeAtEnd: string | null = "not seen";
-    widget.addEventListener("ww-transactionend", () => (attributeAtEnd = widget.getAttribute("infectivity")), { once: true });
+    atTransactionEnd(widget, () => (attributeAtEnd = widget.getAttribute("infectivity")));
     equal([key("ArrowUp", stage, notMod), key("ArrowUp", stage, { ...mod, shiftKey: true })], [true, true], "another modifier is another key");
     equal(key("ArrowUp", stage, mod), false);
-    equal([widget.infectivity.toFixed(2), log.log], ["0.35", ["ww-transactionstart"]], "the method ran inside an open transaction");
+    equal([widget.infectivity.toFixed(2), log.log], ["0.35", ["start"]], "the method ran inside an open transaction");
     await until(() => log.log.length === 2, "the transaction did not end");
-    equal([log.stop(), attributeAtEnd], [["ww-transactionstart", "ww-transactionend"], "0.35"], "the reflected attribute was written before the end");
+    equal([log.stop(), attributeAtEnd], [["start", "end"], "0.35"], "the reflected attribute was written before the end");
 });
 
 class KeysProbe extends HTMLElement {
-    static permissions = { allowDeleting: {} };
-    static actions = {
-        save: { shortcut: "Mod+S" },
-        slow: { shortcut: "S" },
-        erase: { shortcut: ["Delete", "Backspace"], can: "allowDeleting" },
-        rename: { shortcut: "F2", can: "edit" },
-        wipe: { shortcut: "W", confirm: { _: "Really?" } },
-        load: { shortcut: "L", input: { type: "file" } },
-        off: { shortcut: "O", disabled: true },
-        help: { shortcut: "?" },
-        zoomIn: { shortcut: "Mod++" },
-        missing: { shortcut: "M" },
+    options = { allowDeleting: { type: "checkbox" as const, permission: true },
+        save: { type: "button" as const, shortcut: "Mod+S" },
+        slow: { type: "button" as const, shortcut: "S" },
+        erase: { type: "button" as const, shortcut: ["Delete", "Backspace"], can: "allowDeleting" },
+        rename: { type: "button" as const, shortcut: "F2", can: "edit" },
+        wipe: { type: "button" as const, shortcut: "W", confirm: { _: "Really?" } },
+        load: { type: "file" as const, shortcut: "L" },
+        off: { type: "button" as const, shortcut: "O", disabled: true },
+        help: { type: "button" as const, shortcut: "?" },
+        zoomIn: { type: "button" as const, shortcut: "Mod++" },
+        missing: { type: "button" as const, shortcut: "M" },
     };
     core = new ShortcutsCore(this, { apple: false });
     log: string[] = [];
@@ -591,6 +593,20 @@ class KeysProbe extends HTMLElement {
 }
 customElements.define("ww-keys-probe", KeysProbe);
 
+check("shortcuts core: invalid availability and confirmation cannot enable a key", async () => {
+    const probe = await mount<KeysProbe>(`<ww-keys-probe></ww-keys-probe>`);
+    const stage = probe.shadowRoot!.querySelector<HTMLElement>(".stage")!;
+    const callback = () => { throw new Error("must not run"); };
+    for (const field of ["disabled", "hidden", "confirm"]) {
+        Object.assign(probe, { options: { help: { type: "button", shortcut: "H", [field]: callback } } });
+        equal(probe.core.keysOf("help"), []);
+        equal(key("h", stage), true);
+    }
+    Object.defineProperty(probe, "options", { get() { throw new Error("unavailable"); } });
+    equal(probe.core.keysOf("help"), []);
+    equal(probe.log, []);
+});
+
 check("shortcuts core: which declarations a key runs", async () => {
     const probe = await mount<KeysProbe>(`<ww-keys-probe></ww-keys-probe>`);
     const stage = probe.shadowRoot!.querySelector<HTMLElement>(".stage")!;
@@ -612,18 +628,18 @@ check("shortcuts core: which declarations a key runs", async () => {
 check("shortcuts core: a promise keeps the undo step open, and the action does not run twice meanwhile", async () => {
     const probe = await mount<KeysProbe>(`<ww-keys-probe></ww-keys-probe>`);
     const stage = probe.shadowRoot!.querySelector<HTMLElement>(".stage")!;
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     let notified = 0;
     probe.core.subscribe(() => notified++);
     equal(key("s", stage), false);
-    equal([probe.log, probe.core.getSnapshot().running, log.log], [["slow"], ["slow"], ["ww-transactionstart"]]);
+    equal([probe.log, probe.core.getSnapshot().running, log.log], [["slow"], ["slow"], ["start"]]);
     equal(key("s", stage), false, "the key is still consumed");
     equal(probe.log, ["slow"], "but the action is not started again");
     await frame(2);
-    equal(log.log, ["ww-transactionstart"], "still open");
+    equal(log.log, ["start"], "still open");
     probe.finish!();
     await until(() => log.log.length === 2, "the transaction did not end");
-    equal([log.stop(), probe.core.getSnapshot().running, notified], [["ww-transactionstart", "ww-transactionend"], [], 2]);
+    equal([log.stop(), probe.core.getSnapshot().running, notified], [["start", "end"], [], 2]);
     key("s", stage);
     equal(probe.log, ["slow", "slow"], "afterwards it runs again");
     probe.finish!();
@@ -645,18 +661,18 @@ check("shortcuts core: the author's typing in authored text and in the widget's 
 });
 
 class RunProbe extends HTMLElement {
-    static actions = {
-        run: { shortcut: [{ key: "Mod+Enter", inText: true }, "R"] },
-        stop: { shortcut: { key: "Escape", inText: true } },
-        greedy: { shortcut: { key: "G", inText: true } },
-        plain: { shortcut: "Mod+K" },
+    options = {
+        run: { type: "button" as const, shortcut: [{ key: "Mod+Enter", inText: true }, "R"] },
+        stop: { type: "button" as const, shortcut: { key: "Escape", inText: true } },
+        greedy: { type: "button" as const, shortcut: { key: "G", inText: true } },
+        plain: { type: "button" as const, shortcut: "Mod+K" },
     };
     core = new ShortcutsCore(this, { apple: false });
     log: string[] = [];
     constructor() {
         super();
         this.attachShadow({ mode: "open" }).innerHTML = `<div tabindex="0" class="stage"></div><textarea class="code"></textarea><input class="field"><div contenteditable class="note">note</div><div role="textbox" tabindex="0" class="box"></div>`;
-        for (const name of Object.keys(RunProbe.actions)) (this as Widget)[name] = () => void this.log.push(name);
+        for (const name of Object.keys(this.options)) (this as Widget)[name] = () => void this.log.push(name);
     }
     connectedCallback() {
         this.core.connect();
@@ -759,21 +775,21 @@ class ClosedPad extends ClosedField {
 customElements.define("ww-closed-pad", ClosedPad);
 
 class KeymapProbe extends HTMLElement {
-    static actions = {
-        duplicate: { shortcut: "Mod+D" },
-        all: { shortcut: "Mod+A" },
-        quit: { shortcut: "Mod+Q" },
-        group: { shortcut: "Alt+G" },
-        mute: { shortcut: "M" },
-        dive: { shortcut: "V" },
-        one: { shortcut: "1" },
-        altOne: { shortcut: "Alt+1" },
-        upper: { shortcut: "Shift+A" },
-        next: { shortcut: ["ArrowRight", "pagedown"], hidden: true },
-        play: { shortcut: "Space" },
-        more: { shortcut: "Plus" },
-        erase: { shortcut: ["Delete", "Backspace"] },
-        off: { shortcut: "O", disabled: true },
+    options = {
+        duplicate: { type: "button" as const, shortcut: "Mod+D" },
+        all: { type: "button" as const, shortcut: "Mod+A" },
+        quit: { type: "button" as const, shortcut: "Mod+Q" },
+        group: { type: "button" as const, shortcut: "Alt+G" },
+        mute: { type: "button" as const, shortcut: "M" },
+        dive: { type: "button" as const, shortcut: "V" },
+        one: { type: "button" as const, shortcut: "1" },
+        altOne: { type: "button" as const, shortcut: "Alt+1" },
+        upper: { type: "button" as const, shortcut: "Shift+A" },
+        next: { type: "button" as const, shortcut: ["ArrowRight", "pagedown"], hidden: true },
+        play: { type: "button" as const, shortcut: "Space" },
+        more: { type: "button" as const, shortcut: "Plus" },
+        erase: { type: "button" as const, shortcut: ["Delete", "Backspace"] },
+        off: { type: "button" as const, shortcut: "O", disabled: true },
     };
     core = new ShortcutsCore(this, { apple: false });
     log: string[] = [];
@@ -789,7 +805,7 @@ class KeymapProbe extends HTMLElement {
             <ww-closed-field class="field"></ww-closed-field>
             <ww-closed-pad class="pad" data-ww-shortcuts="on"></ww-closed-pad>
             <ww-closed-pad class="focused-pad" tabindex="0"></ww-closed-pad>`;
-        for (const name of Object.keys(KeymapProbe.actions)) (this as Widget)[name] = () => void this.log.push(name);
+        for (const name of Object.keys(this.options)) (this as Widget)[name] = () => void this.log.push(name);
     }
     inner<E extends HTMLElement = HTMLElement>(name: string): E {
         return this.shadowRoot!.querySelector<E>(`.${name}`)!;
@@ -821,13 +837,13 @@ check("shortcuts core: key names ignore case, Space and Plus are aliases, Shift 
 
 check("shortcuts core: undo, redo and save stay with the editor whatever is declared, and the declaration is reported", async () => {
     class Greedy extends HTMLElement {
-        static actions = { undoIt: { shortcut: "Mod+Z" }, redoIt: { shortcut: ["Mod+Shift+Z", "Ctrl+Y"] }, save: { shortcut: "Meta+S" }, saveAs: { shortcut: "Mod+Shift+S" } };
+        options = { undoIt: { type: "button" as const, shortcut: "Mod+Z" }, redoIt: { type: "button" as const, shortcut: ["Mod+Shift+Z", "Ctrl+Y"] }, save: { type: "button" as const, shortcut: "Meta+S" }, saveAs: { type: "button" as const, shortcut: "Mod+Shift+S" } };
         core = new ShortcutsCore(this, { apple: false });
         log: string[] = [];
         constructor() {
             super();
             this.attachShadow({ mode: "open" }).innerHTML = `<div tabindex="0"></div>`;
-            for (const name of Object.keys(Greedy.actions)) (this as Widget)[name] = () => void this.log.push(name);
+            for (const name of Object.keys(this.options)) (this as Widget)[name] = () => void this.log.push(name);
         }
         connectedCallback() {
             this.core.connect();
@@ -909,7 +925,7 @@ check("shortcuts: keys are shown per platform and language, and a marked button 
 
     const announced = (name: string) => probe.inner(name).getAttribute("aria-keyshortcuts");
     equal([announced("erase"), announced("duplicate"), announced("off"), announced("nothing")], ["Delete Backspace", "Control+D", null, null]);
-    (probe as Widget).actions = { ...KeymapProbe.actions, erase: { shortcut: "Delete", disabled: true }, duplicate: { shortcut: ["Mod+D", "Mod+Shift+D"] } };
+    (probe as Widget).options = { ...probe.options, erase: { type: "button", shortcut: "Delete", disabled: true }, duplicate: { type: "button", shortcut: ["Mod+D", "Mod+Shift+D"] } };
     core.refresh();
     equal([announced("erase"), announced("duplicate")], [null, "Control+D Control+Shift+D"], "after a render the buttons follow the declaration");
 
@@ -920,9 +936,9 @@ check("shortcuts: keys are shown per platform and language, and a marked button 
 });
 
 check("shortcuts core: a widget whose keys can never arrive is reported", async () => {
-    const define = (tag: string, template: string, actions: Record<string, { shortcut: string }>) => {
+    const define = (tag: string, template: string, options: Record<string, { type: "button"; shortcut: string }>) => {
         class Stage extends HTMLElement {
-            static actions = actions;
+            options = options;
             core = new ShortcutsCore(this);
             constructor() {
                 super();
@@ -938,8 +954,8 @@ check("shortcuts core: a widget whose keys can never arrive is reported", async 
         }
         customElements.define(tag, Stage);
     };
-    define("ww-keys-unreachable", `<canvas></canvas><p>Text</p>`, { go: { shortcut: "G" } });
-    define("ww-keys-reachable", `<canvas tabindex="0"></canvas>`, { go: { shortcut: "G" } });
+    define("ww-keys-unreachable", `<canvas></canvas><p>Text</p>`, { go: { type: "button", shortcut: "G" } });
+    define("ww-keys-reachable", `<canvas tabindex="0"></canvas>`, { go: { type: "button", shortcut: "G" } });
     define("ww-keys-none", `<canvas></canvas>`, {});
     const reported = warnings();
     await mount(`<ww-keys-unreachable></ww-keys-unreachable>`);
@@ -985,7 +1001,7 @@ check("shortcuts core: a widget that connects while it is fullscreen reads the d
     equal(listeners(document), before);
 
     class Bare extends HTMLElement {
-        static actions = { go: { shortcut: "G" } };
+        options = { go: { type: "button" as const, shortcut: "G" } };
         core = new ShortcutsCore(this);
         went = 0;
         go() {
@@ -1034,9 +1050,9 @@ type Texts = { msg: MsgFn };
 
 /** A widget whose drawer texts come from its own catalog. */
 class Translated extends Settings(ExampleElement, {
-    speed: { type: Number, default: 1, label: (widget: Texts) => widget.msg("Check"), description: (widget: Texts) => ({ _: `${widget.msg("Check")}!` }) },
+    speed: { type: "number", default: 1, label: (widget: Texts) => widget.msg("Check"), description: (widget: Texts) => ({ _: `${widget.msg("Check")}!` }) },
     mode: { type: "select", default: "a", options: [{ value: "a", label: (widget: Texts) => widget.msg("Check") }, { value: "b", label: "B" }] },
-    plain: { type: Boolean, label: { _: "Plain", de: "Einfach" } },
+    plain: { type: "checkbox", label: { _: "Plain", de: "Einfach" } },
 }) {
     localize = localizer(this, { sourceLocale: "en", targetLocales: ["de"], load: async () => ({ templates: { [CHECK]: "Prüfen" } }) });
     msg = this.localize.msg;
@@ -1060,7 +1076,7 @@ check("settings: a text that is a function is asked with the widget, and the edi
     ];
     equal(texts(), ["Check", { _: "Check!" }, ["Check", "B"], "Check", "Check", ["Check", "B"], "Check"]);
     equal(options().plain.label, { _: "Plain", de: "Einfach" }, "a text that is no function is passed as it is");
-    assert(options().speed.type === Number && options().speed.attribute === "speed", "the other fields are passed as before");
+    assert(options().speed.type === "number" && options().speed.attribute === "speed", "the other fields are passed as before");
 
     const heard: string[] = [];
     widget.addEventListener("optionschange", () => heard.push(options().speed.label));
@@ -1076,7 +1092,7 @@ check("settings: a text that is a function is asked with the widget, and the edi
 
 check("shortcuts core: an action that returns false leaves the key to the next action, and then to the page", async () => {
     class Decliner extends HTMLElement {
-        static actions = { cancel: { shortcut: "Escape" }, close: { shortcut: "Escape" }, later: { shortcut: "Enter" } };
+        options = { cancel: { type: "button" as const, shortcut: "Escape" }, close: { type: "button" as const, shortcut: "Escape" }, later: { type: "button" as const, shortcut: "Enter" } };
         core = new ShortcutsCore(this, { apple: false });
         log: string[] = [];
         busy = true;
@@ -1112,7 +1128,7 @@ check("shortcuts core: an action that returns false leaves the key to the next a
     const reached: string[] = [];
     const page = new AbortController();
     document.addEventListener("keydown", (event) => reached.push(event.key), { signal: page.signal });
-    const steps = events("ww-transactionstart", "ww-transactionend");
+    const steps = transactions();
     equal([key("Escape", stage), probe.log, reached], [false, ["cancel"], []], "the first action takes the key");
     equal([key("Escape", stage), probe.log, reached], [false, ["cancel", "close"], []], "it declines, and the next action with the key takes it");
     equal([key("Escape", stage), probe.log, reached], [true, ["cancel", "close"], ["Escape"]], "both decline: the key is not consumed and reaches the page");

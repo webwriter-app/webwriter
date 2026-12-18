@@ -5,7 +5,7 @@ export type {ShortcutAction, ShortcutKey, ShortcutsMessages, ShortcutsSnapshot} 
 
 /**
  * React binding of Shortcuts. The keys are declared on the class's
- * `static actions`; `handlers` run them (see `useActions()`), each as one undo
+ * `options`; `handlers` run them (see `useActions()`), each as one undo
  * step that stays open until React rendered. A handler that returns `false`
  * declines the key: it had nothing to do, and the key goes to the next action
  * that has it.

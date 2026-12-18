@@ -2,16 +2,14 @@
 // two say the same. Edit the reference, then run `node scripts/readmes.mjs`.
 // `node scripts/readmes.mjs --check` writes nothing and fails if a README differs.
 //
-// A README is the text of its part of the reference with two changes that its place
-// requires: the title loses the number of the reference chapter, and a link to another
-// page of the documentation points at that page from the package folder.
+// Keep the reference text and resolve its documentation links from the package folder.
 import {readFileSync, writeFileSync, existsSync} from "node:fs"
 import {dirname, join, posix} from "node:path"
 import {fileURLToPath} from "node:url"
+import {readReference as read} from "../@webwriter/guidance/docs.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const reference = "@webwriter/domeditor/docs/widgets/reference"
-const read = file => readFileSync(join(root, reference, file), "utf8")
 
 /** The block of one library in adapters.md and the sections after the last block, which hold for every library. */
 function adapter(library) {
@@ -41,7 +39,6 @@ function placed(text) {
     .map((part, index) => index % 2
       ? part
       : part
-        .replace(/^# [A-Z]\d+\. /m, "# ")
         .replace(/\]\((?![a-z][a-z+.-]*:|#|\/)([^)\s]+)\)/g, (_, target) => `](${posix.join(toReference, target)})`))
     .join("")
 }

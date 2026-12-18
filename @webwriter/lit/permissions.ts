@@ -9,8 +9,8 @@ export {can, isEditing, type PermissionsSnapshot, type PermissionsSource} from "
  * host re-renders when the mode or a permission changes. A permission's
  * attribute is taken from the Lit property of the same name.
  *
- * Store it in a private field: `#permissions = new Permissions(this)`. The
- * editor reads a public member named `permissions` as the declaration.
+ * Store the controller in a private field such as `#permissions = new Permissions(this)`.
+ * Declare each permission in `options` as a boolean control with `permission: true`.
  */
 export class Permissions extends CoreController<PermissionsCore> {
   constructor(host: CoreHost, options: BindingOptions<PermissionsOptions> = {}) {

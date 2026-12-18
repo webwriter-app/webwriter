@@ -30,7 +30,10 @@ export function writePackageDeclarations(root, {rootDir = ".", compilerFlags = [
         visit(existsSync(join(emitted, `${target}.d.ts`)) ? `${target}.d.ts` : `${target}/index.d.ts`)
       }
     }
-    for(const target of Object.values(manifest.exports)) visit(target.types.replace(/^\.\//, ""))
+    for(const target of Object.values(manifest.exports)) {
+      if(typeof target === "string" && target.endsWith(".css")) continue
+      visit(target.types.replace(/^\.\//, ""))
+    }
     for(const file of files) if(file.endsWith(".d.ts") && !wanted.has(file)) rmSync(join(root, file))
     for(const file of wanted) {
       mkdirSync(dirname(join(root, file)), {recursive: true})

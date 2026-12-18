@@ -1,4 +1,4 @@
-import { assert, check, deepActive, equal, events, frame, key, listeners, mount, mutations, point, pointer, run, settled, until, warnings, type Point } from "../../test/harness";
+import { assert, check, deepActive, equal, events, frame, key, listeners, mount, mutations, point, pointer, run, settled, transactions, transactionSteps, until, warnings, type Point } from "../../test/harness";
 import { sceneElements, type ConnectDetail, type MoveDetail, type ResizeDetail, type Scene, type SceneErrorDetail, type SelectDetail } from "@webwriter/widget/scene";
 import "../swarm/bench";
 import { sharedChecks } from "../swarm/shared.checks";
@@ -392,10 +392,8 @@ check("move: a drag previews, then commits one ww-move inside one transaction", 
     const widget = await circuit();
     const not = item(widget, "not");
     let detail: MoveDetail | undefined;
-    const model: string[] = [];
+    const model = transactionSteps(widget, () => JSON.parse(widget.getAttribute("model")!).gates[3].x);
     widget.addEventListener("ww-move", (event) => (detail = (event as CustomEvent<MoveDetail>).detail));
-    widget.addEventListener("ww-transactionstart", () => model.push(`start ${JSON.parse(widget.getAttribute("model")!).gates[3].x}`));
-    widget.addEventListener("ww-transactionend", () => model.push(`end ${JSON.parse(widget.getAttribute("model")!).gates[3].x}`));
     const before = ends(drawn(widget, "w3")).to;
     const changes = mutations(widget);
     await sweep(not, point(not), by(not, 63, 38), {}, {
@@ -412,7 +410,7 @@ check("move: a drag previews, then commits one ww-move inside one transaction", 
     equal([detail!.dx, detail!.dy], [60, 40]);
     equal([gate(widget, "not").x, gate(widget, "not").y], [400, 120], "the widget's handler changed the model");
     equal(getComputedStyle(not).translate, "400px 120px", "and the render put the node there");
-    equal(model, ["start 340", "end 400"], "the transaction spans the render that reflects the model");
+    equal(model.stop(), ["start 340", "end 400"], "the transaction spans the render that reflects the model");
     equal(selected(widget), ["not"], "the press selected the node");
 });
 
@@ -441,7 +439,7 @@ check("move: Escape and a refused commit change nothing", async () => {
     const widget = await circuit();
     const not = item(widget, "not");
     const before = drawn(widget, "w3").getAttribute("d");
-    const log = events("ww-move", "ww-transactionstart");
+    const log = transactions("ww-move");
     await sweep(not, point(not), by(not, 60, 40), {}, { cancel: true });
     await settled(widget);
     equal(log.stop(), [], "Escape: no event, no transaction");
@@ -518,7 +516,7 @@ check("resize: handles of the selected node, limits, grid and commit", async () 
 
     let detail: ResizeDetail | undefined;
     widget.addEventListener("ww-resize", (event) => (detail = (event as CustomEvent<ResizeDetail>).detail));
-    const log = events("ww-transactionstart", "ww-resize", "ww-transactionend", "ww-move");
+    const log = transactions("ww-resize", "ww-move");
     const se = handle(widget, "note", "se");
     await sweep(se, point(se), by(se, 44, 27), {}, {
         held() {
@@ -527,7 +525,7 @@ check("resize: handles of the selected node, limits, grid and commit", async () 
         },
     });
     await settled(widget);
-    equal(log.stop(), ["ww-transactionstart", "ww-resize", "ww-transactionend"]);
+    equal(log.stop(), ["start", "ww-resize", "end"]);
     equal({ ...detail, item: undefined }, { key: "note", x: 190, y: 200, width: 220, height: 90 } as never);
     equal(widget.model.note, { x: 190, y: 200, width: 220, height: 90, text: "Connect NOT to OUT." });
 
@@ -561,7 +559,7 @@ check("connect: a drag from a port to a port commits ww-connect", async () => {
     const link = sceneOf(widget).shadowRoot!.querySelector<SVGElement>("[part=link]")!;
     let detail: ConnectDetail | undefined;
     widget.addEventListener("ww-connect", (event) => (detail = (event as CustomEvent<ConnectDetail>).detail));
-    const log = events("ww-transactionstart", "ww-connect", "ww-transactionend", "ww-move", "ww-select");
+    const log = transactions("ww-connect", "ww-move", "ww-select");
     // Released 15px beside the port: it attaches to the nearest accepting port within reach.
     await sweep(source, point(source), by(target, -12, 9), {}, {
         held() {
@@ -572,7 +570,7 @@ check("connect: a drag from a port to a port commits ww-connect", async () => {
         },
     });
     await settled(widget);
-    equal(log.stop(), ["ww-transactionstart", "ww-connect", "ww-transactionend"], "no move and no selection from a port");
+    equal(log.stop(), ["start", "ww-connect", "end"], "no move and no selection from a port");
     equal([detail!.from, detail!.to, detail!.kind], ["not:out", "out:a", "wire"]);
     assert(detail!.source === source && detail!.target === target);
     equal(widget.model.wires.at(-1), { id: "w4", from: "not", to: "out", input: "a" });
@@ -616,10 +614,10 @@ check("action: deleting the selection removes gates, their wires and selected wi
     await click(item(widget, "and"));
     await click(proxy(widget, "w3"), { ctrlKey: true });
     const node = item(widget, "and");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     widget.shadowRoot!.querySelector<HTMLButtonElement>("#delete")!.click();
     await settled(widget);
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"]);
+    equal(log.stop(), ["start", "end"]);
     assert(!node.isConnected, "the gate is gone");
     equal(background(widget).querySelectorAll("path").length, 0, "w1 and w2 lost their gate, w3 was selected");
     equal(sceneOf(widget).shadowRoot!.querySelectorAll("[part=proxy].line").length, 0, "their proxies too");
@@ -687,7 +685,7 @@ check("keyboard: a gate is moved with the arrow keys and two gates are wired fro
     not.focus();
     key(" ");
     await settled(widget);
-    const log = events("ww-transactionstart", "ww-move", "ww-connect", "ww-transactionend");
+    const log = transactions("ww-move", "ww-connect");
     key("ArrowRight");
     key("ArrowRight");
     key("ArrowDown", undefined, { shiftKey: true });
@@ -714,7 +712,7 @@ check("keyboard: a gate is moved with the arrow keys and two gates are wired fro
     await settled(widget);
     equal(widget.model.wires.at(-1), { id: "w4", from: "not", to: "out", input: "a" }, "the next input is the one of OUT, and Enter connects to it");
     equal(spoken(widget), "Connected out of not to a of out.");
-    equal(log.stop(), ["ww-transactionstart", "ww-move", "ww-transactionend", "ww-transactionstart", "ww-connect", "ww-transactionend", "ww-transactionstart", "ww-connect", "ww-transactionend"], "each of them one undo step");
+    equal(log.stop(), ["start", "ww-move", "end", "start", "ww-connect", "end", "start", "ww-connect", "end"], "each of them one undo step");
 });
 
 check("group and image: the legend moves as one, by pointer and by keyboard, and its picture is drawn once loaded", async () => {

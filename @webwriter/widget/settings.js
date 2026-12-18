@@ -10,9 +10,9 @@ const TEXTS = ["label", "description", "placeholder"];
 const computes = (choice) => typeof choice.label === "function" || typeof choice.description === "function" || !!choice.children?.some(computes);
 function settingKind(declaration) {
   const { type } = declaration;
-  if (type === Boolean || type === "boolean") return "boolean";
-  if (type === Number || type === "number") return "number";
-  return type === "select" && declaration.multiple === true ? "list" : "string";
+  if (type === "checkbox" || type === "switch") return "boolean";
+  if (type === "number" || type === "range" || type === "duration") return "number";
+  return type === "tree" || type === "select" && declaration.multiple === true ? "list" : "string";
 }
 const NO_CHOICES = Object.freeze([]);
 function settingDefault(declaration) {
@@ -46,7 +46,7 @@ function fitsText(declaration, text) {
   if (typeof type === "string" && FORMATS[type] && !FORMATS[type].test(text)) return false;
   if (minlength !== void 0 && text.length < minlength) return false;
   if (maxlength !== void 0 && text.length > maxlength) return false;
-  if (type === "select") {
+  if (type === "select" || type === "radio" || type === "segmented") {
     const listed = settingChoices(declaration);
     if (listed.length && !listed.some((choice) => choice.value === text)) return false;
   }
@@ -58,8 +58,8 @@ function fitsText(declaration, text) {
   }
 }
 function limitNumber(declaration, number) {
-  const { steps, control } = declaration;
-  const min = declaration.min ?? (control === "duration" ? 0 : -Infinity);
+  const { steps, type } = declaration;
+  const min = declaration.min ?? (type === "duration" ? 0 : -Infinity);
   const limited = Math.min(Math.max(number, min), declaration.max ?? Infinity);
   if (!steps?.length) return limited;
   return steps.reduce((nearest, step) => Math.abs(step - limited) < Math.abs(nearest - limited) ? step : nearest);
@@ -118,7 +118,7 @@ function serializeSetting(declaration, value) {
 const TEXT_ENTRY = /^(text|search|url|tel|email|password|number|date|time|datetime-local|textarea)$/;
 const PLAIN_TEXT = /^(text|search|url|tel|email|password|textarea)$/;
 const isControl = (element) => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement;
-const showsDuration = (control, declaration) => declaration.control === "duration" && PLAIN_TEXT.test(control.type);
+const showsDuration = (control, declaration) => declaration.type === "duration" && PLAIN_TEXT.test(control.type);
 const stepsThrough = (control, declaration) => control.type === "range" && !!declaration.steps?.length;
 const isChoice = (control, kind) => control.type === "radio" || control.type === "checkbox" && kind !== "boolean";
 function setAttribute(element, name, value) {
@@ -229,7 +229,7 @@ class SettingsCore extends ModuleCore {
   /** True, or the reason, while the setting's `disabled` function turns it off. */
   disabledOf(name) {
     const disabled = this.declarations[name]?.disabled;
-    return disabled?.(this.host) || false;
+    return (typeof disabled === "function" ? disabled(this.host) : disabled) ?? false;
   }
   /** The label of a setting, or of one of its choices, in the widget's language. Without a declared label it is the name or the value. */
   labelOf(name, choice) {
@@ -261,17 +261,15 @@ class SettingsCore extends ModuleCore {
   /**
    * The editor's option declarations (`options` on the widget). Each names
    * its attribute. A boolean that defaults to true is stored by its negative
-   * attribute and declared with `inverted: true` (see the `negativeBooleans`
-   * option for the other form).
+   * attribute and declared with `inverted: true`.
    */
   editorOptions() {
-    const property = this.#options.negativeBooleans === "property";
     const entries = Object.entries(this.declarations).map(([name, declaration]) => {
       const { default: _default, disabled: _disabled, ...passed } = declaration;
       const off = this.disabledOf(name);
       const attribute = settingAttribute(name, declaration);
-      const stored = !negative(declaration) ? { attribute } : property ? { attribute: false } : { attribute, inverted: true };
-      const turnedOff = !off ? {} : off === true ? { disabled: true } : { disabled: true, disabledReason: off };
+      const stored = !negative(declaration) ? { attribute } : { attribute, inverted: true };
+      const turnedOff = off === false ? {} : { disabled: off };
       return [name, { ...passed, ...this.#computed(declaration), ...stored, ...turnedOff }];
     });
     return Object.fromEntries(entries);
@@ -335,7 +333,6 @@ class SettingsCore extends ModuleCore {
   #lint() {
     const { host } = this;
     const owner = host.constructor;
-    const groups = host.optionGroups ?? owner.optionGroups ?? {};
     for (const [name, declaration] of Object.entries(this.declarations)) {
       const own = Object.getOwnPropertyDescriptor(host, name);
       if (own && "value" in own) {
@@ -350,13 +347,6 @@ class SettingsCore extends ModuleCore {
           owner,
           `setting-type:${name}`,
           `<${host.localName}>: the setting "${name}" is an object or an array. Structured content belongs in the data block or in child elements; the setting is treated as text.`
-        );
-      }
-      if (declaration.group !== void 0 && !Object.hasOwn(groups, declaration.group)) {
-        warnOnce(
-          owner,
-          `setting-group:${declaration.group}`,
-          `<${host.localName}>: the setting "${name}" names the group "${declaration.group}", which is not declared in static optionGroups.`
         );
       }
     }
@@ -461,7 +451,7 @@ class SettingsCore extends ModuleCore {
       if (limits.step === void 0) this.#own(control, "step", "any");
       if (control.type !== "range") return;
       const value = this.get(control.dataset.wwSetting);
-      const text = typeof value !== "number" ? null : declaration.control === "duration" ? formatDuration(value) : declaration.unit ? `${value} ${declaration.unit}` : through ? String(value) : null;
+      const text = typeof value !== "number" ? null : declaration.type === "duration" ? formatDuration(value) : declaration.unit ? `${value} ${declaration.unit}` : through ? String(value) : null;
       this.#own(control, "aria-valuetext", text);
     } else if (kind === "string" && PLAIN_TEXT.test(control.type)) {
       const { pattern, minlength, maxlength } = declaration;

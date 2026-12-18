@@ -10,12 +10,12 @@ type Constructor<T = object> = new (...args: any[]) => T
 export type SettingsHost = {
   /** The core: `set(name, value)` writes a setting as one undo step. */
   readonly settingsCore: SettingsCore
-  /** The editor's option declarations: the class's `static options` and one per setting. */
+  /** The editor's option declarations: the widget’s `options` field and one per setting. */
   readonly options: Record<string, EditorOption>
 }
 
 /** The options of the mixin: the core's, except those the mixin sets. */
-export type SettingsMixinOptions = Pick<SettingsOptions, "entryTimeout" | "negativeBooleans" | "messages">
+export type SettingsMixinOptions = Pick<SettingsOptions, "entryTimeout" | "messages">
 
 /** Adds the settings to a custom element class, for `customElement.extend`. */
 export function withSettings<Base extends Constructor<HTMLElement>, const S extends SettingsDeclarations = {}>(

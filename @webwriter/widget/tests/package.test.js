@@ -10,7 +10,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
 const subpaths = Object.keys(manifest.exports).filter(subpath => subpath !== ".").map(subpath => subpath.slice(2))
 /** The modules a widget chooses between. The others are what they are built on. */
-const features = ["drag", "viewport", "help", "scene", "settings", "shortcuts", "playback", "data", "localize", "exercise"]
+const features = ["drag", "viewport", "help", "scene", "settings", "shortcuts", "playback", "data", "localize", "exercise", "aggregate"]
 const featureOf = file => features.find(name => file === `${name}.js` || file.startsWith(`${name}/`) || file.startsWith(`messages/${name}/`))
 const isCatalog = file => /^messages\/[a-z]+\/(?!index\.js$|catalogs\.js$)[^/]+\.js$/.test(file)
 

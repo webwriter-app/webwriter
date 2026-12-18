@@ -22,8 +22,8 @@ export class DiagramView extends ExampleElement {
         allowPanning: { type: Boolean, attribute: "allow-panning", reflect: true },
     };
 
-    static permissions = {
-        allowPanning: { label: { _: "Learners may pan and zoom the diagram" } },
+    options = {
+        allowPanning: { type: "checkbox" as const, permission: true, label: { _: "Learners may pan and zoom the diagram" } },
     };
 
     static styles = css`

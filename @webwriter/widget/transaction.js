@@ -1,31 +1,26 @@
 const open = /* @__PURE__ */ new WeakMap();
-function send(target, type, detail) {
-  target.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail }));
-}
-function ancestors(host) {
-  const path = [];
-  for (let node = host; node; ) {
-    node = node instanceof ShadowRoot ? node.host : node.parentNode;
-    if (node) path.push(node);
-  }
-  return path;
-}
 function close(host, state) {
   if (open.get(host) !== state) return;
   open.delete(host);
   state.watch?.disconnect();
-  const former = host.isConnected ? void 0 : state.path.find((node) => node.isConnected);
-  send(host, "ww-transactionend");
-  if (former) send(former, "ww-transactionend", { host });
+  state.lifetime.abort();
 }
 function watch(host, state) {
-  if (state.watch || !host.isConnected) return;
-  state.watch = new MutationObserver(() => {
-    if (!host.isConnected) close(host, state);
-  });
-  for (const node of state.path) {
-    if (node.nodeType === Node.DOCUMENT_NODE || node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) state.watch.observe(node, { childList: true, subtree: true });
+  if (state.watch || open.get(host) !== state) return;
+  const Observer = host.ownerDocument.defaultView?.MutationObserver ?? MutationObserver;
+  const observer = state.watch = new Observer(check);
+  function check() {
+    if (open.get(host) !== state) return;
+    if (!host.isConnected) return close(host, state);
+    observer.disconnect();
+    let node = host;
+    while (node) {
+      node = node.parentNode ?? node.host ?? null;
+      if (node) observer.observe(node, { childList: true });
+    }
   }
+  if (host.isConnected) check();
+  else queueMicrotask(check);
 }
 function transactionOpen(host) {
   return open.has(host);
@@ -34,27 +29,33 @@ function transaction(host, change) {
   let state = open.get(host);
   if (state) state.depth++;
   else {
-    state = { depth: 1, path: ancestors(host) };
+    const view = host.ownerDocument.defaultView;
+    state = { depth: 1, lifetime: new (view?.AbortController ?? AbortController)() };
     open.set(host, state);
-    send(host, "ww-transactionstart");
+    const Event = view?.CustomEvent ?? CustomEvent;
+    host.dispatchEvent(new Event("ww-transaction", {
+      bubbles: true,
+      composed: true,
+      detail: { signal: state.lifetime.signal }
+    }));
   }
   const current = state;
   const end = () => {
     if (--current.depth === 0) close(host, current);
   };
-  let result;
+  let async = false;
   try {
-    result = change();
-  } catch (error) {
-    end();
-    throw error;
+    const result = change();
+    if (result && typeof result.then === "function") {
+      watch(host, current);
+      const pending = Promise.resolve(result).finally(end);
+      async = true;
+      return pending;
+    }
+    return result;
+  } finally {
+    if (!async) end();
   }
-  if (result instanceof Promise) {
-    watch(host, current);
-    return result.finally(end);
-  }
-  end();
-  return result;
 }
 export {
   transaction,

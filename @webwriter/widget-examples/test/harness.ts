@@ -2,6 +2,9 @@
 // checks with check() and ends with run(). The runner (test/run.mjs) collects
 // what run() reports.
 
+import type { TransactionDetail } from "@webwriter/widget/transaction";
+import { readWidgetOption, validWidgetOptionValue, widgetControls, widgetOptionAttributeValue } from "@webwriter/widget/widget-options";
+
 /** A position in client coordinates. */
 export type Point = { x: number; y: number };
 type Result = { name: string; ok: boolean; error?: string; known?: string };
@@ -238,25 +241,6 @@ export async function drag(from: Element, to: Element | Point, steps: DragSteps 
 type Declaration = Record<string, unknown>;
 const isMap = (value: unknown): value is Declaration => !!value && typeof value === "object" && !Array.isArray(value);
 
-/** A widget's declarations as the editor reads them: the instance member if it is a map, otherwise the static one. */
-function editorDeclarations(widget: HTMLElement, kind: "options" | "permissions"): Record<string, unknown> {
-    const own = (widget as unknown as Declaration)[kind];
-    if (isMap(own)) return own;
-    const shared = (widget.constructor as unknown as Declaration)[kind];
-    return isMap(shared) ? shared : {};
-}
-
-/** The editor's attribute of a declaration: its own `attribute`, then the Lit property's, then the lowercase name. Null for `attribute: false`. */
-function editorAttribute(widget: HTMLElement, name: string, declaration: Declaration): string | null {
-    let attribute = declaration.attribute;
-    if (typeof attribute !== "string" && attribute !== false) {
-        const properties = (widget.constructor as unknown as { elementProperties?: unknown }).elementProperties;
-        const property: unknown = properties instanceof Map ? properties.get(name) : undefined;
-        if (isMap(property)) attribute = property.attribute;
-    }
-    return attribute === false ? null : typeof attribute === "string" ? attribute : name.toLowerCase();
-}
-
 /**
  * What the editor does for a change in its drawer (domeditor `features/widget.ts`
  * with `@webwriter/lit` `widget-options.ts`): find the attribute, check that the
@@ -267,23 +251,15 @@ function editorAttribute(widget: HTMLElement, name: string, declaration: Declara
  * Returns false if the editor would refuse the change.
  */
 export function editorSetOption(widget: HTMLElement, name: string, value: string | number | boolean | null): boolean {
-    const declaration = editorDeclarations(widget, "options")[name];
+    const declaration = widgetControls(widget).fields[name];
     if (!isMap(declaration)) throw new TypeError(`The widget has no option '${name}'`);
-    const attribute = editorAttribute(widget, name, declaration);
-    const kind = declaration.type === Boolean ? "boolean" : declaration.type === Number ? "number" : typeof declaration.type === "string" ? declaration.type : "string";
-    if (declaration.hidden === true || declaration.disabled === true || declaration.readOnly === true) return false;
-    if (value !== null && value !== "") {
-        const { min = -Infinity, max = Infinity } = declaration as { min?: number; max?: number };
-        if (kind === "boolean" && typeof value !== "boolean") return false;
-        if (kind === "number" && (typeof value !== "number" || value < min || value > max)) return false;
-        if (kind === "select" && !(Array.isArray(declaration.options) && declaration.options.some((choice: { value?: unknown }) => choice.value === value))) return false;
-    }
-    if (attribute === null) (widget as unknown as Declaration)[name] = value;
+    const option = readWidgetOption(widget, name, declaration, widget.lang || "en");
+    if (option.hidden || option.disabled || option.readOnly || !validWidgetOptionValue(option, value, widget)) return false;
+    if (option.attribute === null) (widget as unknown as Declaration)[name] = value;
     else {
-        const inverted = kind === "boolean" && declaration.inverted === true;
-        const text = kind === "boolean" ? (value === !inverted ? "" : null) : value === null || value === "" ? null : String(value);
-        if (text === null) widget.removeAttribute(attribute);
-        else widget.setAttribute(attribute, text);
+        const text = widgetOptionAttributeValue(option.type, value, option.multiple, option.inverted);
+        if (text === null) widget.removeAttribute(option.attribute);
+        else widget.setAttribute(option.attribute, text);
     }
     return true;
 }
@@ -294,12 +270,13 @@ export function editorSetOption(widget: HTMLElement, name: string, value: string
  * attribute is set or removed. Returns false if the editor would refuse.
  */
 export function editorSetPermission(widget: HTMLElement, name: string, granted: boolean): boolean {
-    const declarations = editorDeclarations(widget, "permissions");
+    const declarations = widgetControls(widget).permissions;
     const declaration = Object.hasOwn(declarations, name) ? declarations[name] : undefined;
     if (!isMap(declaration)) return false;
-    const attribute = editorAttribute(widget, name, declaration);
+    const option = readWidgetOption(widget, name, declaration, widget.lang || "en");
+    const attribute = option.attribute;
     if (!attribute || !/^[a-z_][a-z0-9_.-]*$/i.test(attribute) || ["style", "class", "is", "id", "contenteditable"].includes(attribute.toLowerCase())) return false;
-    if (declaration.hidden === true || declaration.disabled === true || declaration.readOnly === true) return false;
+    if (option.hidden || option.disabled || option.readOnly) return false;
     widget.toggleAttribute(attribute, granted);
     return true;
 }
@@ -377,16 +354,42 @@ EventTarget.prototype.removeEventListener = function (type: string, listener: an
     return remove.call(this, type, listener, options);
 };
 
-/**
- * Records the undo steps of a widget: for every `ww-transactionstart` and `ww-transactionend` on
- * it, what `read()` returned at that moment. `["start 500", "end 600"]` is one step that holds the
- * change. `stop()` returns the list.
- */
+/** Keep the event's origin while its composed path is available, even if the host later disconnects. */
+export function observeTransactions(target: EventTarget, record: (phase: "start" | "end", origin: EventTarget) => void, options: AddEventListenerOptions = {}) {
+    target.addEventListener("ww-transaction", (event) => {
+        const origin = event.composedPath()[0];
+        const { signal } = (event as CustomEvent<TransactionDetail>).detail;
+        signal.addEventListener("abort", () => record("end", origin), { once: true, signal: options.signal });
+        record("start", origin);
+    }, options);
+}
+
+/** Read the result synchronously when the next transaction's signal aborts. */
+export function atTransactionEnd(target: EventTarget, read: () => void) {
+    observeTransactions(target, (phase) => {
+        if (phase === "end") read();
+    }, { once: true });
+}
+
+/** Record transaction boundaries alongside other events that reach the document. */
+export function transactions(...types: string[]) {
+    const { log, stop } = events(...types);
+    const observer = new AbortController();
+    observeTransactions(document, (phase) => log.push(phase), { capture: true, signal: observer.signal });
+    return {
+        log,
+        stop() {
+            observer.abort();
+            return stop();
+        },
+    };
+}
+
+/** Sample the widget when its transaction opens and when its signal aborts. */
 export function transactionSteps(widget: Element, read: () => unknown): { stop(): string[] } {
     const log: string[] = [];
     const ended = new AbortController();
-    widget.addEventListener("ww-transactionstart", () => void log.push(`start ${read()}`), { signal: ended.signal });
-    widget.addEventListener("ww-transactionend", () => void log.push(`end ${read()}`), { signal: ended.signal });
+    observeTransactions(widget, (phase) => log.push(`${phase} ${read()}`), { signal: ended.signal });
     return {
         stop() {
             ended.abort();

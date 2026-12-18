@@ -1,6 +1,6 @@
 import {isScopedWidgetDataType} from "../widget/widget-data-block.js"
 
-export type WidgetResultType = "application/json" | "application/xml"
+export type WidgetResultType = "application/json"
 export type WidgetResult = {type: WidgetResultType, text: string}
 export type StoredWidgetResult = WidgetResult & {revision: string}
 
@@ -18,16 +18,8 @@ export function isWidgetResultType(type: unknown): type is WidgetResultType {
 }
 
 export function validateWidgetResult(result: WidgetResult) {
-  if(result.type === "application/json") {
-    if(result.text.trim()) JSON.parse(result.text)
-  }
-  else {
-    if(/<\/script[\s/>]/i.test(result.text)) throw new Error("XML results cannot contain a closing script tag.")
-    const parsed = new DOMParser().parseFromString(result.text, "application/xml")
-    if(parsed.getElementsByTagNameNS("http://www.mozilla.org/newlayout/xml/parsererror.xml", "parsererror").length) {
-      throw new Error("The widget result must contain valid XML.")
-    }
-  }
+  if(!isWidgetResultType(result.type)) throw new TypeError("Widget results require application/json")
+  if(result.text.trim()) JSON.parse(result.text)
 }
 
 export class BrowserWidgetResultStorage implements WidgetResultStorage {
@@ -79,11 +71,11 @@ export class HttpWidgetResultStorage implements WidgetResultStorage {
   }
 
   async load(signal: AbortSignal) {
-    const response = await this.fetch({method: "GET", headers: {Accept: "application/json, application/xml"}}, signal)
+    const response = await this.fetch({method: "GET", headers: {Accept: "application/json"}}, signal)
     if(response.status === 404) return null
     if(response.status !== 200) throw new Error(`Could not load the remote result (HTTP ${response.status}).`)
     const type = response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase()
-    if(!isWidgetResultType(type)) throw new Error("The endpoint must return a JSON or XML result.")
+    if(!isWidgetResultType(type)) throw new Error("The endpoint must return a JSON result.")
     const revision = strongETag(response)
     if(!revision) throw new Error("The endpoint must return a strong ETag.")
     return {type, text: await response.text(), revision}

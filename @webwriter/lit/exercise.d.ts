@@ -1,7 +1,6 @@
 import { ExerciseCore, type ExerciseActionName, type ExerciseActions, type ExerciseMessages, type ExerciseOptions, type ExerciseScore, type FeedbackMode } from "@webwriter/widget/exercise";
-import { type ActionDeclaration } from "@webwriter/widget";
 import { CoreController, type BindingOptions, type CoreHost } from "./base.js";
-export { exerciseAggregate, exerciseMessages, exerciseOptions, firstOrder, parseWidget, scoreOf, type AggregateItem, type ExerciseAction, type ExerciseActionName, type ExerciseActions, type ExerciseAggregateContext, type ExerciseMessages, type ExerciseOptions, type ExerciseScore, type FeedbackMode, } from "@webwriter/widget/exercise";
+export { withExercise, exerciseAggregate, exerciseMessages, exerciseOptions, firstOrder, parseWidget, scoreOf, type AggregateItem, type ExerciseAction, type ExerciseActionName, type ExerciseActions, type ExerciseAggregateContext, type ExerciseMessages, type ExerciseOptions, type ExerciseScore, type FeedbackMode, } from "@webwriter/widget/exercise";
 export { isObfuscated, obfuscate, obfuscated, reveal } from "@webwriter/widget/obfuscate";
 /**
  * The Lit properties behind the attributes the helper reads, for
@@ -26,7 +25,7 @@ export declare const exerciseProperties: {
 /**
  * Lit binding of the Exercise helper:
  *
- *     static formAssociated = true
+ *     // Extend withExercise(LitElementWw) to wire the form callbacks.
  *     #exercise = new Exercise(this, {
  *         response: () => this.#data.get().order,
  *         respond: (order) => this.#data.set({order}),
@@ -36,19 +35,17 @@ export declare const exerciseProperties: {
  *     })
  *     check() { this.#exercise.check() }
  *     reset() { this.#exercise.reset() }
- *     formResetCallback() { this.#exercise.formReset() }
  *
  * Read `locked`, `result`, `summary`, `revealed` and `available()` in
  * `render()`; the host re-renders when they change.
  *
  * The widget declares the actions itself, with the getter `LitElementWw`
- * supports. `actions` of the helper holds the static actions of the class
- * and the helper's own, with their current availability:
+ * supports. Spread the helper’s actions into the other controls:
  *
- *     get actions() { return this.#exercise.actions }
+ *     get options() { return this.#exercise.options }
  */
 export declare class Exercise<Response, Solution = Response, Score extends ExerciseScore = ExerciseScore> extends CoreController<ExerciseCore<Response, Solution, Score>> {
-    constructor(host: CoreHost, options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "actions">);
+    constructor(host: CoreHost, options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "declareOptions">);
     hostConnected(): void;
     /** The host's `ElementInternals`: `validity`, `checkValidity()`, `form`. */
     get internals(): ElementInternals;
@@ -68,8 +65,8 @@ export declare class Exercise<Response, Solution = Response, Score extends Exerc
     get text(): ExerciseMessages;
     /** The solution is shown. */
     get revealed(): boolean;
-    /** The `actions` declaration of the widget: the static actions of its class and the helper's own. */
-    get actions(): Record<string, ActionDeclaration> & ExerciseActions;
+    /** The exercise actions with their current availability. */
+    get options(): ExerciseActions;
     /** Whether an action can run now, for the widget's own buttons. */
     available(name: ExerciseActionName): boolean;
     /** The `check` action. */

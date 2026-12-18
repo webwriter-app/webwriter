@@ -7,12 +7,12 @@ GlobalRegistrator.register()
 // LitElementWw and the modules warn in Lit's development build, which sets this.
 globalThis.litIssuedWarnings ??= new Set()
 const {html} = await import('lit')
-const {LitElementWw} = await import('./index.js')
+const {LitElementWw, widgetInternals} = await import('./index.js')
 const {CoreController} = await import('./base.js')
 const {Permissions, widgetPermissions} = await import('./permissions.js')
 const {Settings} = await import('./settings.js')
 const {jsonData} = await import('./data.js')
-const {Exercise, exerciseOptions, scoreOf} = await import('./exercise.js')
+const {Exercise, exerciseOptions, scoreOf, withExercise} = await import('./exercise.js')
 const {Shortcuts} = await import('./shortcuts.js')
 const {Help} = await import('./help.js')
 const {matchLocale} = await import('./localize.js')
@@ -81,7 +81,11 @@ test('a binding connects its core with the host, refreshes it after a render and
 test('Permissions answers from the mode and the granted attributes, and hides marked elements', async () => {
   class Widget extends TestWidget {
     static properties = {allowReordering: {type: Boolean, attribute: 'allow-reordering', reflect: true}}
-    static permissions = {allowReordering: {label: {_: 'Reorder'}}, allowReset: {attribute: 'resettable'}}
+    options = {
+      allowReordering: {type: "checkbox", permission: true, label: {_: 'Reorder'}},
+      allowReset: {type: "checkbox", permission: true, attribute: 'resettable'},
+      ordinary: {type: "checkbox"},
+    }
     #permissions = new Permissions(this, {editing: () => this.hasAttribute('editing')})
     can(name) {return this.#permissions.can(name)}
     render() {return html`<button data-ww-can="allowReordering">Sort</button><button data-ww-can="edit">Author</button><ww-inner></ww-inner>`}
@@ -97,6 +101,8 @@ test('Permissions answers from the mode and the granted attributes, and hides ma
     assert.equal(widget.can('allowReordering'), true)
     assert.equal(widget.can('allowReset'), false)
     assert.equal(widget.can('unknown'), false)
+    widget.setAttribute('ordinary', '')
+    assert.equal(widget.can('ordinary'), false)
     assert.equal(sort.hidden, false)
     assert.equal(author.hidden, true)
     widget.setAttribute('resettable', '')
@@ -110,39 +116,58 @@ test('Permissions answers from the mode and the granted attributes, and hides ma
   finally {remove()}
 })
 
-test('a public member that holds a binding is reported once, by LitElementWw alone', async () => {
+test('a public permissions controller follows optionschange and rebinds the granting attribute', async () => {
   class Widget extends TestWidget {
-    permissions = new Permissions(this)
+    permissions = new Permissions(this, {editing: () => false})
+    grant = 'allow-reset'
+    reads = 0
+    get options() {
+      this.reads++
+      return {allowReset: {type: "checkbox", permission: true, attribute: this.grant}}
+    }
+    render() {return html`<button data-ww-can="allowReset">Reset</button>`}
   }
   let mounted
   const seen = await warnings(async () => (mounted = await mount(Widget)))
-  mounted.remove()
-  assert.equal(seen.length, 1)
-  assert.match(seen[0], /uses "permissions" for a value that conflicts with the WebWriter widget API/)
+  const {widget, remove} = mounted
+  try {
+    assert.equal(seen.length, 0)
+    const reset = widget.shadowRoot.querySelector('button')
+    widget.setAttribute('new-grant', '')
+    assert.equal(reset.hidden, true)
+    widget.grant = 'new-grant'
+    widget.reads = 0
+    widget.dispatchEvent(new Event('optionschange', {bubbles: true}))
+    assert.equal(widget.reads, 1)
+    assert.equal(reset.hidden, false)
+    widget.removeAttribute('new-grant')
+    await settled()
+    assert.equal(reset.hidden, true)
+    assert.equal(widget.permissions.can('allowReset'), false)
+  }
+  finally {remove()}
 })
 
 test('Settings makes reflected properties and declares a negative boolean as inverted', async () => {
   const declarations = {
-    population: {type: Number, default: 200, min: 10, max: 2000, label: {_: 'Population'}},
-    showChart: {type: Boolean, default: true},
+    population: {type: "number", default: 200, min: 10, max: 2000, label: {_: 'Population'}},
+    showChart: {type: "checkbox", default: true},
     layout: {type: 'select', default: 'grid', options: [{value: 'grid'}, {value: 'rows'}]},
   }
   class Widget extends Settings(TestWidget, declarations) {
-    static options = {title: {type: String}}
+    get options() {return {title: {type: "text"}, ...super.options}}
     render() {return html`<input data-ww-setting="population" type="number">`}
   }
-  class Legacy extends Settings(TestWidget, declarations, {negativeBooleans: 'property'}) {}
   const {widget, remove} = await mount(Widget, {attributes: {population: '500', 'no-show-chart': ''}})
-  const legacy = await mount(Legacy)
   try {
     assert.equal(widget.population, 500)
     assert.equal(widget.showChart, false)
     assert.equal(widget.layout, 'grid')
     assert.equal(widget.shadowRoot.querySelector('input').value, '500')
     assert.deepEqual(widget.options, {
-      title: {type: String},
-      population: {type: Number, min: 10, max: 2000, label: {_: 'Population'}, attribute: 'population'},
-      showChart: {type: Boolean, attribute: 'no-show-chart', inverted: true},
+      title: {type: "text"},
+      population: {type: "number", min: 10, max: 2000, label: {_: 'Population'}, attribute: 'population'},
+      showChart: {type: "checkbox", attribute: 'no-show-chart', inverted: true},
       layout: {type: 'select', options: [{value: 'grid'}, {value: 'rows'}], attribute: 'layout'},
     })
     // The editor writes the negative attribute itself; the property follows.
@@ -159,23 +184,19 @@ test('Settings makes reflected properties and declares a negative boolean as inv
     widget.population = 200
     await widget.updateComplete
     assert.equal(widget.hasAttribute('population'), false)
-    assert.deepEqual(legacy.widget.options.showChart, {type: Boolean, attribute: false})
   }
-  finally {remove(); legacy.remove()}
+  finally {remove()}
 })
 
-test('the data binding works on the public widgetRuntime and leaves the data hooks alone', async () => {
+test('the data binding and subscribers observe the same snapshots', async () => {
   const hooks = []
   class Widget extends TestWidget {
     data_ = jsonData(this, {defaults: {count: 0}, block: 'document', editing: () => false})
-    dataChanged(value) {hooks.push(value)}
     render() {return html`<output>${this.data_.get().count}</output>`}
   }
   const {widget, remove} = await mount(Widget, {content: '<script type="application/json">{"count": 2}</script>'})
   try {
-    // The hook is the method of the class: nothing wrapped it on the instance.
-    assert.equal(Object.hasOwn(widget, 'dataChanged'), false)
-    assert.equal(widget.dataChanged, Widget.prototype.dataChanged)
+    const unsubscribe = widget.widgetRuntime.subscribe(() => hooks.push(widget.widgetRuntime.getSnapshot().data))
     assert.equal(widget.shadowRoot.querySelector('output').textContent, '2')
     widget.data_.set({count: 3})
     assert.equal(widget.data_.unsaved, true)
@@ -183,12 +204,13 @@ test('the data binding works on the public widgetRuntime and leaves the data hoo
     await widget.updateComplete
     assert.deepEqual(JSON.parse(widget.widgetRuntime.getSnapshot().data), {count: 3})
     assert.equal(widget.shadowRoot.querySelector('output').textContent, '3')
-    // A change from outside reaches the binding and the widget's own hook.
+    // A change from outside reaches the binding and the widget's own subscription.
     widget.querySelector('script').textContent = '{"count": 7}'
     await settled()
     await widget.updateComplete
     assert.equal(widget.shadowRoot.querySelector('output').textContent, '7')
     assert.equal(hooks.at(-1), '{"count": 7}')
+    unsubscribe()
   }
   finally {remove()}
 })
@@ -197,10 +219,8 @@ test('the data binding works on the public widgetRuntime and leaves the data hoo
 const internals = () => ({value: undefined, validity: {}, setFormValue(value) {this.value = value}, setValidity(flags) {this.validity = flags}})
 
 test('Exercise declares its actions through the getter of the class, not on the instance', async () => {
-  class Widget extends TestWidget {
-    static formAssociated = true
-    static actions = {shuffle: {label: {_: 'Shuffle'}}}
-    static options = {...exerciseOptions}
+  class Widget extends withExercise(TestWidget) {
+    get options() {return {...exerciseOptions, allowSolution: {type: "checkbox", permission: true, attribute: "allow-solution"}, shuffle: {type: 'button', label: {_: 'Shuffle'}}, ...this.exercise.options}}
     response = undefined
     exercise = new Exercise(this, {
       internals: internals(),
@@ -212,7 +232,6 @@ test('Exercise declares its actions through the getter of the class, not on the 
       showSolution: 'allowSolution',
       editing: () => false,
     })
-    get actions() {return this.exercise.actions}
     check() {this.exercise.check()}
     reset() {this.exercise.reset()}
     showSolution() {this.exercise.showSolution()}
@@ -223,29 +242,44 @@ test('Exercise declares its actions through the getter of the class, not on the 
   const {widget, remove} = mounted
   try {
     assert.deepEqual(seen, [])
-    assert.equal(Object.hasOwn(widget, 'actions'), false)
-    assert.deepEqual(Object.keys(widget.actions), ['shuffle', 'check', 'reset', 'showSolution'])
-    assert.deepEqual(widget.actions.shuffle, {label: {_: 'Shuffle'}})
-    assert.equal(widget.actions.check.label._, 'Check')
-    assert.equal(widget.actions.check.disabled, false)
-    assert.equal(widget.actions.reset.disabled, true)
+    assert.equal(Object.hasOwn(widget, 'options'), false)
+    assert.deepEqual(Object.keys(widget.options), ['feedback', 'required', 'allowSolution', 'shuffle', 'check', 'reset', 'showSolution'])
+    assert.deepEqual(widget.options.shuffle, {type: 'button', label: {_: 'Shuffle'}})
+    assert.equal(widget.options.check.label._, 'Check')
+    assert.equal(widget.options.check.disabled, false)
+    assert.equal(widgetInternals(widget), widget.exercise.internals)
+    assert.equal(Widget.formAssociated, true)
+    widget.formDisabledCallback(true)
+    assert.equal(widget.exercise.locked, true)
+    widget.formDisabledCallback(false)
+    assert.equal(widget.exercise.locked, false)
+    widget.formStateRestoreCallback('["a", "b"]', "restore")
+    assert.deepEqual(widget.response, ['a', 'b'])
+    widget.formResetCallback()
+    assert.equal(widget.response, undefined)
+    assert.equal(widget.options.reset.disabled, true)
+    assert.equal(widget.options.showSolution.disabled, true)
+    widget.setAttribute('allow-solution', '')
+    assert.equal(widget.options.showSolution.disabled, false)
+    widget.removeAttribute('allow-solution')
+    assert.equal(widget.options.showSolution.disabled, true)
     // The availability is current at every read, and a change is announced to the editor.
     const events = []
     widget.addEventListener('optionschange', () => events.push('optionschange'))
     widget.exercise.respond(['a', 'x'])
     await settled()
     await widget.updateComplete
-    assert.equal(widget.actions.reset.disabled, false)
+    assert.equal(widget.options.reset.disabled, false)
     assert.ok(events.length >= 1)
     widget.check()
     assert.deepEqual({...widget.exercise.result}, {correct: 1, total: 2, marks: [true, false]})
     assert.equal(widget.exercise.summary, '1 of 2 correct.')
-    assert.equal(widget.constructor.options.feedback.label._, 'Feedback')
+    assert.equal(widget.options.feedback.label._, 'Feedback')
   }
   finally {remove()}
 })
 
-test('a widget that forgets the actions getter is told how to write it', async () => {
+test('a widget that forgets the options getter is told how to write it', async () => {
   class Widget extends TestWidget {
     static formAssociated = true
     exercise = new Exercise(this, {internals: internals(), response: () => undefined, respond: () => {}, solution: () => 1, record: () => {}, score: () => scoreOf([true])})
@@ -256,15 +290,15 @@ test('a widget that forgets the actions getter is told how to write it', async (
   const seen = await warnings(async () => (mounted = await mount(Widget)))
   try {
     assert.equal(seen.length, 1)
-    assert.match(seen[0], /get actions\(\) \{ return this\.#exercise\.actions \}/)
-    assert.equal('actions' in mounted.widget, false)
+    assert.match(seen[0], /get options\(\) \{ return this\.#exercise\.options \}/)
+    assert.equal('options' in mounted.widget, false)
   }
   finally {mounted.remove()}
 })
 
 test('module text follows the effective language of the widget runtime and arrives per language', async () => {
   class Widget extends TestWidget {
-    static actions = {duplicate: {shortcut: 'Mod+Shift+Delete', label: {_: 'Duplicate'}}}
+    options = {duplicate: {type: 'button', shortcut: 'Mod+Shift+Delete', label: {_: 'Duplicate'}}}
     shortcuts = new Shortcuts(this)
     help = new Help(this)
     renders = 0

@@ -4,7 +4,7 @@ import {useActions, useCore} from "./base.js"
 
 /**
  * React binding of Shortcuts. The keys are declared on the class, in
- * `static actions`; `handlers` are the functions that run (they become
+ * `options`; `handlers` are the functions that run (they become
  * methods of the host, see `useActions()`). A key runs one as one undo step
  * that stays open until React rendered. A handler that returns `false` declines
  * the key: it had nothing to do, and the key goes to the next action that has it.

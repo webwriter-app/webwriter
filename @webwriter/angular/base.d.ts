@@ -21,8 +21,5 @@ export function injectModule<Core extends ModuleCore<any>, Options extends CoreO
   setup?: (core: Core, host: WidgetHost) => void | (() => void),
 ): ModuleRef<Core>
 
-/** Puts methods on the host for the lifetime of the component, for the actions of `static actions`. */
+/** Puts methods on the host for the lifetime of the component, for the actions of `options`. */
 export function injectActions(handlers: Record<string, (...args: any[]) => unknown>): void
-
-/** Defines a getter on the host unless it has that member. The accessor that `createAngularWidget` installs for declarations with function texts is replaced meanwhile and put back. Returns the function that removes it. */
-export function declareOnHost(host: object, name: string, get: () => unknown): () => void

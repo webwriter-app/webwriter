@@ -10,9 +10,10 @@ import {JSDOM} from 'jsdom'
 import xliff2js from 'xliff/xliff2js'
 import {xliffFromUnits} from './localize.js'
 import {widgetLocales} from './widget-locales.js'
-import {resolveCustomElementsManifestPath} from './package-manifest.js'
+import {packageKeywords, resolveCustomElementsManifestPath} from './package-manifest.js'
 import {README_MARKERS, analyzerGlobs, editingConfigKey, inheritancePlugin, mergeEditingConfig, readmeManualPart, renderReadme, snippetExamples, widgetReference, widgetSources} from './document.js'
 import {declarationsPlugin, parseDataTag, settingDefaultProblem} from './manifest-plugin.js'
+import {connectEffect} from './test.js'
 
 const run = promisify(execFile)
 const buildScript = fileURLToPath(new URL('./build.js', import.meta.url))
@@ -225,6 +226,78 @@ test('custom elements manifest paths prefer the explicit path and use browser ex
   assert.equal(resolveCustomElementsManifestPath({}), undefined)
 })
 
+test('badges use exported scripts, merged settings and public declarations of the exported widgets', () => {
+  const manifest = {keywords: ['webwriter-widget', 'widget-responsive'], exports: {
+    './tests/demo.*': {source: './demo.ts', browser: {import: './tests/demo.*'}},
+    './widgets/group/ww-poll.js': './poll.js',
+    './widgets/ww-help.css': './help.css',
+  }}
+  const config = mergeEditingConfig({
+    './widgets/group/ww-poll.*': {sharedData: false, content: 'p+'},
+  }, {'./widgets/group/ww-poll.js': {sharedData: true}})
+  const elements = {modules: [{declarations: [
+    {tagName: 'ww-poll', members: [{kind: 'field', name: 'options'}], signals: [{name: 'votes'}]},
+  ]}]}
+  assert.deepEqual(packageKeywords(manifest, config, elements).sort(),
+    [...manifest.keywords, 'widget-testable', 'widget-shareable', 'widget-has-content', 'widget-configurable', 'widget-reactive'].sort())
+  assert.deepEqual(manifest.keywords, ['webwriter-widget', 'widget-responsive'])
+  const mixed = {tagName: 'ww-poll', mixins: [{name: 'Settings', package: '@webwriter/lit/settings'}]}
+  assert.ok(packageKeywords(manifest, {}, {modules: [{declarations: [mixed]}]}).includes('widget-configurable'))
+  const receiver = {tagName: 'ww-poll', effects: [{attribute: 'data-from', accepts: ['table']}]}
+  assert.ok(packageKeywords(manifest, {}, {modules: [{declarations: [receiver]}]}).includes('widget-reactive'))
+})
+
+test('badge inference ignores non-scripts, data-only children, private fields and unrelated custom elements', () => {
+  const manifest = {keywords: ['widget-testable', 'widget-shareable', 'widget-editable'], exports: {
+    './tests/style.css': './style.css', './tests/source.js': {source: './test.ts'},
+    './widgets/ww-quiz.js': './quiz.js', './widgets/ww-other.icon.svg': './other.svg',
+  }, editingConfig: {
+    './widgets/ww-quiz': {content: '(script? script*)'}, './widgets/ww-other': {sharedData: true, content: 'inline*'},
+  }}
+  const elements = {modules: [null, {declarations: [
+    {tagName: 'ww-other', signals: [{}], members: [{kind: 'field', name: 'options'}]},
+    {tagName: 'ww-quiz', signals: [null], members: [{kind: 'method', name: 'signals'},
+      ...['signals', 'effects', 'options'].map(name => ({kind: 'field', name, static: true})),
+      {kind: 'field', name: 'options', privacy: 'private'}, {kind: 'field', name: 'effects', default: '{}'}]},
+  ]}]}
+  assert.deepEqual(packageKeywords(manifest, undefined, elements), ['widget-editable'])
+  assert.deepEqual(packageKeywords({keywords: ['widget-has-content', 'widget-reactive']}, {}, {modules: {}}),
+    ['widget-has-content', 'widget-reactive'])
+})
+
+test('connectEffect uses an instance declaration and releases the subscription, including failed setup', () => {
+  const calls = []
+  class Receiver {
+    localName = 'ww-receiver'
+    get effects() {
+      return {from: {accepts: ['number'], connect(signal, lifetime) {
+        calls.push([this, signal])
+        lifetime.addEventListener('abort', () => calls.push('released'))
+      }}, broken: {connect(signal, lifetime) {
+        lifetime.addEventListener('abort', () => calls.push('cancelled'))
+        throw new Error('failed setup')
+      }}}
+    }
+  }
+  const widget = new Receiver()
+  const published = {shape: 'number', label: 'Score', signal: {get: () => 4}}
+  const link = connectEffect(widget, 'from', published)
+  assert.deepEqual(calls, [[widget, published.signal]])
+  assert.equal(link.lifetime.aborted, false)
+  link.disconnect()
+  link.disconnect()
+  assert.equal(link.lifetime.aborted, true)
+  assert.equal(calls.length, 2)
+  assert.equal(calls.at(-1), 'released')
+  assert.throws(() => connectEffect(widget, 'from', {signal: published.signal}), /accepts number/)
+  assert.throws(() => connectEffect(widget, 'from', {...published, shape: 'table'}), /accepts number/)
+  assert.throws(() => connectEffect(widget, 'from', published.signal), /read-only/)
+  assert.throws(() => connectEffect(widget, 'from', {...published, signal: {get() {}, set() {}}}), /read-only/)
+  assert.throws(() => connectEffect({constructor: {effects: widget.effects}}, 'from', published), /declares no effect/)
+  assert.throws(() => connectEffect(widget, 'broken', published), /failed setup/)
+  assert.equal(calls.at(-1), 'cancelled')
+})
+
 test('the documentation analyzer reads only the folders of the widget sources', () => {
   const sources = widgetSources({
     './widgets/ww-a.*': {source: './src/widgets/ww-a.ts', default: './dist/widgets/ww-a.*'},
@@ -260,8 +333,8 @@ test('document works without a network connection and keeps dist and catalogs ou
     await writeFile(join(directory, 'src/widgets/ww-set.js'), [
       'import {CHOICES} from "./choices.js"', 'const Settings = (base, declarations) => base',
       '/** Settings from code. */', 'export class WwSet extends Settings(HTMLElement, {',
-      '  /** How many planets to show. */', '  count: {type: Number, default: 8, min: 1, max: 8},',
-      '  showMoons: {type: Boolean, default: true, label: widget => widget.msg("Show moons")},',
+      '  /** How many planets to show. */', '  count: {type: "number", default: 8, min: 1, max: 8},',
+      '  showMoons: {type: "switch", default: true, label: widget => widget.msg("Show moons")},',
       '  sort: {type: "select", default: "size", options: CHOICES},', '}) {}', 'customElements.define("ww-set", WwSet)', ''].join('\n'))
     await writeFile(join(directory, 'snippets/filled.html'), '<ww-doc title="Planets"><p>Mercury is closest to the sun.</p></ww-doc>')
     await writeFile(join(directory, 'editing-config.json'), JSON.stringify({'./widgets/ww-doc': {group: 'default', label: {_:'Default widget'}}}))
@@ -274,8 +347,8 @@ test('document works without a network connection and keeps dist and catalogs ou
     await writeFile(join(directory, 'src/widgets/ww-doc.js'), [
       'import {WwBase} from "./base.js"', '/**', ' * A documented widget.', ' * @data {schemas/doc.schema.json} - The planets, as JSON.',
       ' * @data {https://example.org/score.xsd} script[type="application/xml"] - A score.', ' */', 'export class WwDoc extends WwBase {',
-      '  static signals = {', '    /** The planet the reader picked. */', '    picked: {shape: "string"},', '  }',
-      '  static effects = {"data-from": {accepts: ["table"], label: {_: "Planets from"}, connect() {}}}',
+      '  signals = {', '    /** The planet the reader picked. */', '    picked: {shape: "string", signal: computed(() => this.title)},', '  }',
+      '  effects = {"data-from": {accepts: ["table"], label: {_: "Planets from"}, connect() {}}}',
       '  static properties = {startTime: {type: Number}}', '  /** The title. */', '  title = ""', '  #own = 1', '}', 'customElements.define("ww-doc", WwDoc)', ''].join('\n'))
     await writeFile(join(directory, 'dist/chunks/chunk.js'), 'export class Chunk extends HTMLElement {}\ncustomElements.define("ww-chunk", Chunk)\n')
     await writeFile(join(directory, 'localization/generated/de.js'), 'export const templates = {}\n')
@@ -326,7 +399,7 @@ test('document works without a network connection and keeps dist and catalogs ou
   finally {await rm(directory, {recursive: true, force: true})}
 })
 
-test('the declarations plugin follows imports and inherits static declarations as JavaScript does', async () => {
+test('the declarations plugin follows imports, instance fields, getters and inherited maps without running code', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'webwriter-build-declarations-'))
   try {
     await mkdir(join(directory, 'src/widgets/shared'), {recursive: true})
@@ -334,24 +407,41 @@ test('the declarations plugin follows imports and inherits static declarations a
     await writeFile(join(directory, 'package.json'), JSON.stringify({name: 'plain-widgets', version: '1.0.0', type: 'module',
       exports: {'./widgets/ww-a.*': {source: './src/widgets/ww-a.js'}, './widgets/ww-s.*': {source: './src/widgets/ww-s.js'}}}))
     await writeFile(join(directory, 'schemas/state.json'), JSON.stringify({$schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object'}))
-    await writeFile(join(directory, 'src/widgets/shared/index.ts'), 'export const SPEED = {type: Number, default: 1, min: 0, max: 5}\n')
+    await writeFile(join(directory, 'src/widgets/shared/index.ts'), 'export const SPEED = {type: "number", default: 1, min: 0, max: 5}\n')
     await writeFile(join(directory, 'src/widgets/decl.js'), 'export const NAMED = {level: {type: "select", options: [{value: "easy"}, {value: "hard"}], default: "easy"}}\nexport default {tags: {type: "select", multiple: true}}\n')
     await writeFile(join(directory, 'src/widgets/barrel.js'), 'export {NAMED} from "./decl.js"\n')
+    await writeFile(join(directory, 'src/widgets/publisher.ts'), [
+      'export class Publisher {',
+      '  constructor() { throw new Error("Do not instantiate widget dependencies") }',
+      '  readonly signals = {score: {shape: "number", label: "Points.", signal: computed(() => 4)}} as const',
+      '}',
+    ].join('\n'))
     await writeFile(join(directory, 'src/widgets/ww-a.js'), [
+      'import {Publisher} from "./publisher.js"',
       '/** @data {schemas/state.json} - The state. */',
-      'class LocalBase extends HTMLElement {', '  static signals = {score: {shape: "number", description: "Points."}}',
-      '  static effects = {source: {label: "Source", connect() {}}}', '}',
+      'class LocalBase extends HTMLElement {', '  #score = computed(() => 4)',
+      '  get signals() { return {score: {shape: "number", description: "Points.", signal: this.#score}} }',
+      '  get effects() { return {source: {label: this.msg("Source"), connect() {}}} }', '}',
       '/** Inherits from a class the module does not export. */', 'export class WwA extends LocalBase {}',
-      '/** Replaces the effects. */', 'export class WwB extends WwA {', '  static effects = {"data-from": {connect() {}}, dataTo: {connect() {}}}', '}',
-      '/** Adds to the signals. */', 'export class WwC extends WwA {', '  static signals = {...super.signals, extra: {shape: "string", description: "More."}}', '}',
-      '/** Takes signals from another class. */', 'export class WwD extends HTMLElement {', '  static signals = {...LocalBase.signals}', '}',
-      ...['a', 'b', 'c', 'd'].map(tag => `customElements.define("ww-${tag}", Ww${tag.toUpperCase()})`), ''].join('\n'))
+      '/** Replaces the effects. */', 'export class WwB extends WwA {', '  effects = {"data-from": {connect() {}}, dataTo: {connect() {}}}', '}',
+      '/** Adds to the signals. */', 'export class WwC extends WwA {', '  #extra = computed(() => "x")',
+      '  get signals() { return {...super.signals, extra: {shape: "string", description: "More.", signal: this.#extra}} }',
+      '  get effects() { return {...super.effects, second: {accepts: ["string"], connect: this.receive}} }', '}',
+      '/** Takes signals from another instance. */', 'export class WwD extends HTMLElement {', '  #publisher = new Publisher()',
+      '  get signals() { return {...this.#publisher.signals} }', '}',
+      'export class WwE extends HTMLElement {', '  static options = {visible: {type: "checkbox"}}',
+      '  static effects = {from: {connect() {}}}', '  static signals = {x: {shape: "string"}}',
+      '  conversions = {ul: {from: this.read}}', '}',
+      'export class WwF extends HTMLElement {', '  options = {visible: {type: "checkbox"}}',
+      '  static conversions = {ul: {from: readList, to: writeList}}',
+      '  signals = {missing: {shape: "number"}, bare: {get() {}}}', '  effects = {missing: {accepts: ["table"]}}', '}',
+      ...['a', 'b', 'c', 'd', 'e', 'f'].map(tag => `customElements.define("ww-${tag}", Ww${tag.toUpperCase()})`), ''].join('\n'))
     await writeFile(join(directory, 'src/widgets/ww-s.js'), [
       'import {SPEED} from "./shared"', 'import DEFAULTS from "./decl.js"', 'import {NAMED} from "./barrel.js"', 'import * as decl from "./decl.js"',
-      'const Settings = (base, declarations) => base', 'const range = () => ({type: Number})', 'const make = () => ({})',
+      'const Settings = (base, declarations) => base', 'const range = () => ({type: "range"})', 'const make = () => ({})',
       '/** Settings from a folder, a default import and a computed entry. */', 'export class WwS extends Settings(HTMLElement, {speed: SPEED, ...DEFAULTS, size: range(), mode: {type: "select", options: [{value: "a"}, {value: "b"}], default: "a"}}) {}',
       '/** Overrides a setting. */', 'export class WwT extends Settings(WwS, {mode: {type: "select", options: [{value: "x"}, {value: "y"}], default: "x"}}) {}',
-      '/** Settings through a re-export and a namespace. */', 'export class WwU extends Settings(HTMLElement, {...NAMED, other: decl.NAMED.level, count: {type: Number, default: 50, max: 10}}) {}',
+      '/** Settings through a re-export and a namespace. */', 'export class WwU extends Settings(HTMLElement, {...NAMED, other: decl.NAMED.level, count: {type: "number", default: 50, max: 10}}) {}',
       '/** Settings that cannot be read. */', 'export class WwV extends Settings(HTMLElement, make()) {}',
       ...['s', 't', 'u', 'v'].map(tag => `customElements.define("ww-${tag}", Ww${tag.toUpperCase()})`), ''].join('\n'))
     const script = `const {document} = await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL('./document.js', import.meta.url))).href)}); await document()`
@@ -368,9 +458,16 @@ test('the declarations plugin follows imports and inherits static declarations a
     assert.deepEqual(declarations.WwB.effects, [{attribute: 'data-from', description: ''}])
     assert.deepEqual(attributes('WwB'), [['data-from', '#id[signal]', undefined]])
     assert.match(output, /WwB: the effect "dataTo" is ignored by WebWriter; name effects in lowercase, such as "data-to"\./)
-    // `...super.signals` and `...LocalBase.signals` bring the other class's signals in.
+    // A spread can read a base getter or a field on an imported helper instance.
     assert.deepEqual(declarations.WwC.signals.map(signal => signal.name), ['score', 'extra'])
-    assert.deepEqual(declarations.WwD.signals.map(signal => signal.name), ['score'])
+    assert.deepEqual(declarations.WwC.effects.map(effect => effect.attribute), ['source', 'second'])
+    assert.deepEqual(declarations.WwD.signals, declarations.WwA.signals)
+    for(const name of ['WwE', 'WwF']) {
+      assert.equal(declarations[name].signals, undefined)
+      assert.equal(declarations[name].effects, undefined)
+    }
+    assert.deepEqual(declarations.WwE.members ?? [], [])
+    assert.deepEqual(declarations.WwF.members.map(member => [member.name, !!member.static]), [['options', false], ['conversions', true]])
     // Settings from a folder's index, a default import, a re-export and a namespace import.
     assert.deepEqual(attributes('WwS'), [['speed', 'number', '1'], ['tags', 'string[]', undefined], ['mode', '"a" | "b"', '"a"']])
     assert.deepEqual(attributes('WwT').find(([name]) => name === 'mode'), ['mode', '"x" | "y"', '"x"'])
@@ -399,7 +496,7 @@ const fixtureManifest = {schemaVersion: '1.0.0', modules: [
     {name: 'columns', fieldName: 'columns', deprecated: true, description: 'Use CSS instead.'},
   ], {
     members: [{kind: 'field', name: 'label', attribute: 'label'}, {kind: 'field', name: 'mode', attribute: 'mode'},
-      {kind: 'field', name: 'options', static: true, description: 'Static registry.'},
+      {kind: 'field', name: 'conversions', static: true, description: 'Static registry.'},
       {kind: 'field', name: 'value', description: 'The selected answers.'}, {kind: 'field', name: 'internal', privacy: 'private', description: 'Hidden.'},
       {kind: 'method', name: 'reset', description: 'Clears the selection.'}, {kind: 'method', name: 'render'}],
     slots: [{name: '', description: 'The answer options.'}, {name: 'prompt'}],
@@ -489,26 +586,29 @@ test('a setting default that the widget would change or that is invalid is repor
   assert.match(problem({type: 'color', default: '#FF0000'}), /declares the default "#FF0000", but the widget uses "#ff0000"/)
   assert.match(problem({type: 'number', default: 5000, min: 10, max: 2000}), /but the widget uses 2000/)
   assert.match(problem({type: 'number', default: 7, steps: [1, 5, 10]}), /but the widget uses 5/)
-  assert.match(problem({type: 'number', default: -3, control: 'duration'}), /but the widget uses 0/)
+  assert.match(problem({type: 'duration', default: -3}), /but the widget uses 0/)
   assert.match(problem({type: 'select', options: [{value: 'a'}], default: 'z'}), /is not one of its options; the widget keeps it anyway/)
   assert.match(problem({type: 'select', multiple: true, options: [{value: 'a'}], default: ['a', 'b']}), /lists "b", which is not an option/)
   assert.match(problem({type: 'date', default: '2024-13-01'}), /does not have the date format YYYY-MM-DD/)
-  assert.match(problem({type: 'boolean', default: 'yes'}), /is not true or false/)
-  assert.match(problem({type: 'string', pattern: '[A-Z]{3}', default: 'ab'}), /does not match its pattern/)
-  for(const declaration of [{type: 'number', default: 5, min: 0, max: 10}, {type: 'select', options: [{value: 'a'}], default: 'a'}, {type: 'boolean', default: true}, {type: 'string'}]) {
+  assert.match(problem({type: 'range', default: 10, max: 5}), /but the widget uses 5/)
+  assert.match(problem({type: 'tree', default: ['x'], options: [{children: [{value: 'a'}]}]}), /is not an option/)
+  for(const type of ['segmented', 'radio']) assert.match(problem({type, default: 'x', options: [{value: 'a'}]}), /is not one of its options/)
+  assert.match(problem({type: 'checkbox', default: 'yes'}), /is not true or false/)
+  assert.match(problem({type: 'text', pattern: '[A-Z]{3}', default: 'ab'}), /does not match its pattern/)
+  for(const declaration of [{type: 'number', default: 5, min: 0, max: 10}, {type: 'select', options: [{value: 'a'}], default: 'a'}, {type: 'switch', default: true}, {type: 'text'}]) {
     assert.equal(problem(declaration), '')
   }
 })
 
 test('a @data tag names a schema, optionally the block, and describes it', () => {
   assert.deepEqual(parseDataTag('{schemas/machine.schema.json} - The machine,\n as JSON.'), {schema: 'schemas/machine.schema.json', description: 'The machine, as JSON.'})
-  assert.deepEqual(parseDataTag('{https://www.w3.org/2021/06/musicxml40/musicxml.xsd} script[type="application/xml"][slot="data"] - The score.'),
-    {schema: 'https://www.w3.org/2021/06/musicxml40/musicxml.xsd', selector: 'script[type="application/xml"][slot="data"]', description: 'The score.'})
+  assert.deepEqual(parseDataTag('{schemas/score.schema.json} script[type="application/json"][slot="data"] - The score.'),
+    {schema: 'schemas/score.schema.json', selector: 'script[type="application/json"][slot="data"]', description: 'The score.'})
   assert.deepEqual(parseDataTag('{schemas/labels.json} script[data-labels]'), {schema: 'schemas/labels.json', selector: 'script[data-labels]', description: ''})
   assert.equal(parseDataTag('no schema here'), undefined)
 })
 
-test('the declarations plugin inherits static declarations, reads attribute names as HTML does and leaves out hidden ones', () => {
+test('the declarations plugin inherits published signals, reads attribute names as HTML does and leaves out hidden ones', () => {
   const warnings = []
   const manifest = {modules: [
     {path: 'src/base.ts', declarations: [{kind: 'class', name: 'Base', signals: [{name: 'score', shape: 'number', description: 'Points.'}],
@@ -527,15 +627,15 @@ test('the declarations plugin inherits static declarations, reads attribute name
 })
 
 test('editing config is merged entry by entry under the keys WebWriter uses, and shown as text', () => {
-  assert.deepEqual(mergeEditingConfig({'./widgets/ww-a.*': {label: {_: 'A', de: 'A'}, importFormats: ['.csv']}, 'snippets/demo.html': {label: {_: 'Demo'}}},
+  assert.deepEqual(mergeEditingConfig({'./widgets/ww-a.*': {label: {_: 'A', de: 'A'}, derivedAttributes: ['width']}, 'snippets/demo.html': {label: {_: 'Demo'}}},
     {'./widgets/ww-a': {label: {de: 'Ä'}}, './snippets/demo': {}}),
-    {'./widgets/ww-a': {label: {_: 'A', de: 'Ä'}, importFormats: ['.csv']}, './snippets/demo': {label: {_: 'Demo'}}})
+    {'./widgets/ww-a': {label: {_: 'A', de: 'Ä'}, derivedAttributes: ['width']}, './snippets/demo': {label: {_: 'Demo'}}})
   const pkg = {...fixturePackage, exports: {...fixturePackage.exports, './snippets/planets.html': './snippets/planets.html'},
-    editingConfig: {...fixturePackage.editingConfig, './widgets/ww-b': {importFormats: ['.csv', 'text/csv'], label: {_: 'Text answer'}, empty: ''}, './snippets/planets': {label: {_: 'Solar system'}}}}
+    editingConfig: {...fixturePackage.editingConfig, './widgets/ww-b': {derivedAttributes: ['width', 'height'], label: {_: 'Text answer'}, empty: ''}, './snippets/planets': {label: {_: 'Solar system'}}}}
   const manifest = structuredClone(fixtureManifest)
   manifest.modules[1].declarations[0].attributes[0] = {...label, description: 'Shown above\nthe task.\n\nA second paragraph:\n- first\n- second'}
   const {text} = renderReadme({pkg, manifest})
-  assert.match(text, /\*\*Editing config:\*\* `importFormats: \.csv, text\/csv` · `label: Text answer`\n/)
+  assert.match(text, /\*\*Editing config:\*\* `derivedAttributes: width, height` · `label: Text answer`\n/)
   assert.match(text, /Examples and templates that WebWriter inserts as they are: Quiz \(`@fixture\/my-quiz\/snippets\/quiz\.html`\), Solar system \(/)
   assert.match(text, /\| Shown above the task\.<br><br>A second paragraph:<br>- first<br>- second \|/)
 })

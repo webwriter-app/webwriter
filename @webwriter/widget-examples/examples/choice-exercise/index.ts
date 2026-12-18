@@ -1,6 +1,6 @@
 import { css, html, nothing } from "lit";
 import { jsonData } from "@webwriter/lit/data";
-import { Exercise, exerciseAggregate, exerciseOptions, exerciseProperties, firstOrder, obfuscated, scoreOf } from "@webwriter/lit/exercise";
+import { Exercise, exerciseAggregate, exerciseOptions, exerciseProperties, firstOrder, obfuscated, scoreOf, withExercise } from "@webwriter/lit/exercise";
 import { localizer } from "@webwriter/lit/localize";
 import { Permissions } from "@webwriter/lit/permissions";
 import { ExampleElement } from "../shared/base";
@@ -23,8 +23,7 @@ function choicesOf(widget: ParentNode): Choice[] {
  * summary come from the helper's own catalogs; only the widget's own
  * sentences go through its localizer.
  */
-export class ChoiceExercise extends ExampleElement {
-    static formAssociated = true;
+export class ChoiceExercise extends withExercise(ExampleElement) {
 
     static properties = {
         ...exerciseProperties,
@@ -32,16 +31,6 @@ export class ChoiceExercise extends ExampleElement {
         multiple: { type: Boolean, reflect: true },
         shuffle: { type: Boolean, reflect: true },
         allowSolution: { type: Boolean, attribute: "allow-solution", reflect: true },
-    };
-
-    static options = {
-        ...exerciseOptions,
-        multiple: { type: Boolean, label: { _: "Several answers", de: "Mehrere Antworten" } },
-        shuffle: { type: Boolean, label: { _: "Shuffle for each reader", de: "Für jede Person mischen" } },
-    };
-
-    static permissions = {
-        allowSolution: { label: { _: "Learners may reveal the solution", de: "Lernende dürfen die Lösung anzeigen" } },
     };
 
     static aggregate = exerciseAggregate({
@@ -107,8 +96,14 @@ export class ChoiceExercise extends ExampleElement {
     }
 
     // The actions: the editor reads the declaration from this getter and calls the method with the name of the action.
-    get actions() {
-        return this.#exercise.actions;
+    get options() {
+        return {
+            ...exerciseOptions,
+            ...this.#exercise.options,
+            multiple: { type: "checkbox" as const, label: { _: "Several answers", de: "Mehrere Antworten" } },
+            shuffle: { type: "checkbox" as const, label: { _: "Shuffle for each reader", de: "Für jede Person mischen" } },
+            allowSolution: { type: "checkbox" as const, permission: true, label: { _: "Learners may reveal the solution", de: "Lernende dürfen die Lösung anzeigen" } },
+        };
     }
     check() {
         this.#exercise.check();
@@ -118,16 +113,6 @@ export class ChoiceExercise extends ExampleElement {
     }
     showSolution() {
         this.#exercise.showSolution();
-    }
-
-    formResetCallback() {
-        this.#exercise.formReset();
-    }
-    formDisabledCallback(disabled: boolean) {
-        this.#exercise.formDisabled(disabled);
-    }
-    formStateRestoreCallback(state: unknown, mode: string) {
-        this.#exercise.formStateRestore(state, mode);
     }
 
     /** Waits for the catalog before the first paint, so that a German page never shows the English text first. */

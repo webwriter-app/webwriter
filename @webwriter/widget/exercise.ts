@@ -2,8 +2,9 @@
 // part in the host's Submit step, the `submitted` lock, the check, reset and
 // show-solution actions, the feedback mode and the spoken summary. Reading the
 // response, grading and rendering stay with the widget.
+import {widgetInternals} from "./index.js"
 import {announcer} from "./announce.js"
-import {ModuleCore, warnOnce, type CoreOptions} from "./base.js"
+import {bindOptions, ModuleCore, warnOnce, type CoreOptions} from "./base.js"
 import {messageLocale, Messages, type MessageSource, type MessagesOption} from "./messages.js"
 import {exerciseMessages, type ExerciseMessages} from "./messages/exercise/index.js"
 import {reveal} from "./obfuscate.js"
@@ -38,8 +39,8 @@ function textMap<T>(source: MessageSource<T>, key: StringKeys<T>): Record<string
 export type FeedbackMode = "check" | "submit"
 
 /**
- * The drawer options every exercise has, for `static options`:
- * `static options = {...exerciseOptions, …}`. `feedback` is stored in the
+ * The drawer options every exercise has, for `options`:
+ * `options = {...exerciseOptions, …}`. `feedback` is stored in the
  * `feedback` attribute (`"submit"`, otherwise Check) and `required` in the
  * `required` attribute; the helper reads both from the host. The labels are
  * read when the editor asks for them, with the catalogs that have arrived.
@@ -66,17 +67,17 @@ export const exerciseOptions = {
     ],
   },
   required: {
-    type: Boolean,
+    type: "checkbox",
     get label(): LocalizedText {
       return textMap(exerciseMessages, "requiredOption")
     },
   },
 } satisfies Record<string, OptionDeclaration>
 
-/** An entry of the `actions` declaration the helper builds. */
+/** An entry of the `options` declaration the helper builds. */
 export type ExerciseAction = ActionDeclaration & {label: LocalizedText; disabled: boolean}
 
-/** The `actions` declaration the helper builds. `showSolution` is there if the widget named its permission. */
+/** The `options` declaration the helper builds. `showSolution` is there if the widget named its permission. */
 export type ExerciseActions = {check: ExerciseAction; reset: ExerciseAction; showSolution?: ExerciseAction}
 
 /** The names of the actions the helper declares. The widget has a method of the same name for each. */
@@ -132,7 +133,7 @@ export function firstOrder<T>(items: readonly T[], options: FirstOrderOptions<T>
 
 // ── The aggregated view ───────────────────────────────────────────────────
 
-/** An item of a `selection` or `ordering` view. */
+/** An item of a `selection` view. */
 export type AggregateItem = {id: string; label: string}
 
 /** The part of the editor's aggregate context that the declaration reads: a snapshot of the widget, not the element. */
@@ -159,23 +160,24 @@ type AggregateCommon = {
 
 /** Options of `exerciseAggregate()` for the shapes with items. */
 export type ItemsAggregateOptions = AggregateCommon & {
-  shape: "selection" | "ordering"
+  shape: "selection"
   /** The authored items, read from a copy of the widget that was parsed from its HTML. */
   items: (widget: Element) => readonly AggregateItem[]
 }
 
+type ValueShape =
+  | {shape: "number"; bins?: number}
+  | {shape: "text"}
+  | {shape: "custom"; element: string}
+
 /** Options of `exerciseAggregate()` for the shapes without items. */
-export type ValueAggregateOptions = AggregateCommon & {
-  shape: "number" | "text"
-  /** `number` only: how many bins the distribution has. */
-  bins?: number
-}
+export type ValueAggregateOptions = AggregateCommon & ValueShape
 
 type AggregateResult = {id?: string; title?: string; value: (data: unknown) => unknown; reference?: unknown}
 /** What a declaration made by `exerciseAggregate()` returns for the shapes with items. */
-export type ItemsAggregate = AggregateResult & {shape: "selection" | "ordering"; items: readonly AggregateItem[]}
+export type ItemsAggregate = AggregateResult & {shape: "selection"; items: readonly AggregateItem[]}
 /** What a declaration made by `exerciseAggregate()` returns for the shapes without items. */
-export type ValueAggregate = AggregateResult & {shape: "number" | "text"; bins?: number}
+export type ValueAggregate = AggregateResult & ValueShape
 
 /** The widget of an aggregate context as an inert element, to read its children and attributes. Null if the HTML holds none. */
 export function parseWidget(html: string): Element | null {
@@ -189,7 +191,7 @@ export function parseWidget(html: string): Element | null {
  * the widget already has: how to read its items, where the response is in the
  * data block, and the attribute with the obfuscated solution.
  *
- *     static aggregate = exerciseAggregate({shape: "ordering", items: entriesOf, value: "order"})
+ *     static aggregate = exerciseAggregate({shape: "selection", items: entriesOf, value: "choice"})
  *
  * The result is a function of the editor's context, as the editor expects,
  * because the items and the solution depend on the widget instance. It
@@ -202,14 +204,16 @@ export function exerciseAggregate(options: ItemsAggregateOptions | ValueAggregat
   const {value} = options
   const extract = typeof value === "function" ? value : (data: unknown) => (data as Record<string, unknown> | null | undefined)?.[value] ?? undefined
   return ({widget}) => {
-    const authored = parseWidget(widget.html)
+    const authored = options.shape === "selection" || options.reference ? parseWidget(widget.html) : null
     const result: AggregateResult = {value: extract}
     if(options.id !== undefined) result.id = options.id
     if(options.title !== undefined) result.title = options.title
     const solution = options.solution === false ? undefined : reveal(widget.attributes[options.solution ?? "solution"])
     const reference = solution === undefined || !options.reference ? solution : options.reference(solution, authored)
     if(reference !== undefined) result.reference = reference
-    if(!("items" in options)) return {...result, shape: options.shape, ...(options.bins !== undefined ? {bins: options.bins} : {})}
+    if(options.shape === "custom") return {...result, shape: options.shape, element: options.element}
+    if(options.shape === "text") return {...result, shape: options.shape}
+    if(options.shape === "number") return {...result, shape: options.shape, ...(options.bins !== undefined ? {bins: options.bins} : {})}
     const ids = new Set<string>()
     const items = (authored ? options.items(authored) : []).filter(({id, label}) => {
       // The editor refuses a view with a repeated id: the first item of an id counts.
@@ -241,7 +245,7 @@ export type ExerciseOptions<Response, Solution = Response, Score extends Exercis
   score: (response: Response | undefined, solution: Solution) => Score
   /** The form value of a response. Default: a string as it is, anything else as JSON. */
   serialize?: (response: Response) => string | File | FormData
-  /** The host's `ElementInternals`, if the widget attached them itself. Default: `host.attachInternals()`. */
+  /** The host's `ElementInternals`, if the widget attached them itself. Default: `widgetInternals(host)`. */
   internals?: ElementInternals
   /** The element the browser points at when it reports a missing response. */
   anchor?: () => HTMLElement | null | undefined
@@ -254,8 +258,8 @@ export type ExerciseOptions<Response, Solution = Response, Score extends Exercis
   rendered?: () => Promise<unknown>
   /** False if the widget shows the summary in an `<output>`, which is a live region of its own. Default: the summary is spoken. */
   announce?: boolean
-  /** False if the widget declares `actions` itself, from `core.actions`. Default: the helper puts the declaration on the host. */
-  actions?: boolean
+  /** False if the widget declares `options` itself, from `core.options`. Default: the helper puts the declaration on the host. */
+  declareOptions?: boolean
   /** Texts that replace the helper's own, in every language. A function is asked on every read, so it can answer with the widget's `msg`. */
   messages?: MessagesOption<ExerciseMessages>
 }
@@ -274,23 +278,67 @@ export type ExerciseSnapshot = {
   readonly revealed: boolean
 }
 
-type Declared = {actions?: Record<string, unknown>; formAssociated?: boolean}
+type FormCallbacks = {
+  formResetCallback?(): void
+  formDisabledCallback?(disabled: boolean): void
+  formStateRestoreCallback?(state: unknown, mode: string): void
+}
+type FormBinding = {
+  core?: Pick<ExerciseCore<unknown>, "formReset" | "formDisabled" | "formStateRestore">
+  disabled: boolean
+  pending?: {reset: true} | {state: unknown, mode: string}
+}
+const forms = new WeakMap<HTMLElement, FormBinding>()
+
+/** Install the native callbacks before registration. A framework may mount
+ * its controller after the browser has already disabled or restored a field. */
+export function withExercise<T extends new (...args: any[]) => HTMLElement & FormCallbacks>(Base: T): T & {
+  new (...args: any[]): Required<FormCallbacks>
+  readonly formAssociated: true
+} {
+  return class extends Base {
+    static readonly formAssociated = true
+    readonly #form: FormBinding = {disabled: false}
+
+    constructor(...args: any[]) {
+      super(...args)
+      forms.set(this, this.#form)
+    }
+
+    formResetCallback() {
+      super.formResetCallback?.()
+      if(this.#form.core) this.#form.core.formReset()
+      else this.#form.pending = {reset: true}
+    }
+
+    formDisabledCallback(disabled: boolean) {
+      super.formDisabledCallback?.(disabled)
+      this.#form.disabled = disabled
+      this.#form.core?.formDisabled(disabled)
+    }
+
+    formStateRestoreCallback(state: unknown, mode: string) {
+      super.formStateRestoreCallback?.(state, mode)
+      if(this.#form.core) this.#form.core.formStateRestore(state, mode)
+      else if(mode === "restore") this.#form.pending = {state, mode}
+    }
+  }
+}
+
+type Declared = {options?: Record<string, unknown>; formAssociated?: boolean}
 
 /**
  * The shared part of an exercise widget.
  *
  * - **Form.** The form value is the response and is `null` until the reader
  *   has answered. With the `required` attribute a missing response is a
- *   `valueMissing` error. The class needs `static formAssociated = true` and
- *   forwards the platform's callbacks: `formResetCallback()` to `formReset()`,
- *   `formDisabledCallback(disabled)` to `formDisabled(disabled)` and
- *   `formStateRestoreCallback(state, mode)` to `formStateRestore(state, mode)`.
+ *   `valueMissing` error. Extend `withExercise(Base)` to install the native form callbacks.
  * - **Submitted.** While the `submitted` attribute is present in read mode,
  *   `locked` is true and the actions are unavailable. A response the widget
  *   stores with `respond()` or `answer()` removes the attribute in the same
  *   undo step. A response that arrives from outside leaves it.
  * - **Actions.** `check`, `reset` and, if `showSolution` names a permission,
- *   `showSolution`. The declaration with their availability is `actions`; it
+ *   `showSolution`. The declaration with their availability is `options`; it
  *   is put on the host and followed by `optionschange` when it changes. The
  *   widget has a method of the same name for each, which calls the core.
  * - **Feedback.** `result` is the score while feedback is shown, otherwise
@@ -324,7 +372,7 @@ export class ExerciseCore<Response, Solution = Response, Score extends ExerciseS
     super(host, options)
     this.#options = options
     this.#messages = new Messages(host, exerciseMessages, options.messages)
-    this.internals = options.internals ?? host.attachInternals()
+    this.internals = widgetInternals(host, options.internals)
   }
 
   getSnapshot(): ExerciseSnapshot {
@@ -381,11 +429,17 @@ export class ExerciseCore<Response, Solution = Response, Score extends ExerciseS
     return this.#revealed && this.available("showSolution")
   }
 
-  /** Whether an action can run now. The same answer as `actions[name].disabled`, for the widget's own buttons. */
+  // Reading grants also reads the widget's options, which can include these buttons.
+  #checkingPermission = false
+
+  /** Whether an action can run now. The same answer as `options[name].disabled`, for the widget's own buttons. */
   available(name: ExerciseActionName): boolean {
     if(name === "showSolution") {
       const permission = this.#options.showSolution
-      return permission !== undefined && this.#options.solution() !== undefined && can(this.host, permission)
+      if(this.#checkingPermission || permission === undefined || this.#options.solution() === undefined) return false
+      this.#checkingPermission = true
+      try { return can(this.host, permission) }
+      finally { this.#checkingPermission = false }
     }
     if(this.locked) return false
     if(name === "check") return this.mode === "check" && this.#options.solution() !== undefined
@@ -393,12 +447,13 @@ export class ExerciseCore<Response, Solution = Response, Score extends ExerciseS
   }
 
   /**
-   * The `actions` declaration: labels and availability. Labels are localized
+   * The `options` declaration: labels and availability. Labels are localized
    * text from the helper's catalogs, which the editor resolves in the
    * author's language. A label the widget overrides with `messages` is used as it is.
    */
-  get actions(): ExerciseActions {
+  get options(): ExerciseActions {
     const action = (name: ExerciseActionName, label: "check" | "reset" | "showSolution" | "hideSolution"): ExerciseAction => ({
+      type: "button",
       label: this.#label(label),
       disabled: !this.available(name),
     })
@@ -490,6 +545,18 @@ export class ExerciseCore<Response, Solution = Response, Score extends ExerciseS
   }
 
   protected onConnect() {
+    const form = forms.get(this.host)
+    if(form) {
+      this.#disabled = form.disabled
+      form.core = this
+      this.cleanup(() => { if(form.core === this) form.core = undefined })
+      const pending = form.pending
+      form.pending = undefined
+      if(pending) {
+        if("reset" in pending) this.formReset()
+        else this.formStateRestore(pending.state, pending.mode)
+      }
+    }
     if(this.#options.announce !== false) {
       const live = announcer(this.root)
       this.cleanup(live.release)
@@ -558,7 +625,7 @@ export class ExerciseCore<Response, Solution = Response, Score extends ExerciseS
     const shown = this.#shows(this.#options.solution())
     if(shown && this.#shown === false) this.#speak()
     this.#shown = shown
-    const actions = this.actions
+    const actions = this.options
     const availability = JSON.stringify([actions.check.disabled, actions.reset.disabled, actions.showSolution?.disabled, next.revealed])
     if(this.#availability !== undefined && availability !== this.#availability) {
       this.host.dispatchEvent(new Event("optionschange", {bubbles: true, composed: true}))
@@ -605,23 +672,17 @@ export class ExerciseCore<Response, Solution = Response, Score extends ExerciseS
   }
 
   /**
-   * Puts the `actions` declaration on the host, with the static actions of
-   * its class, unless the class has a member of that name or the `actions`
+   * Combines the actions with a fixed options field on the host, unless the
+   * widget supplies an explicit getter or the `declareOptions`
    * option is false. A binding whose library supports a getter on the class
-   * turns it off and lets the widget declare it: `get actions() { return this.#exercise.actions }`.
+   * turns it off and lets the widget declare it: `get options() { return this.#exercise.options }`.
    */
   #declare() {
     const host = this.host as HTMLElement & Declared & Record<string, unknown>
-    for(const name of Object.keys(this.actions)) {
+    for(const name of Object.keys(this.options)) {
       if(typeof host[name] === "function") continue
       warnOnce(host.constructor, `exercise:${name}`, `<${host.localName}>: the action "${name}" is declared, but the widget has no method ${name}().`)
     }
-    if(this.#options.actions === false || "actions" in host) return
-    Object.defineProperty(host, "actions", {
-      configurable: true,
-      enumerable: true,
-      get: () => ({...(host.constructor as Declared).actions, ...this.actions}),
-    })
-    this.cleanup(() => delete host.actions)
+    if(this.#options.declareOptions !== false) this.cleanup(bindOptions(host, () => this.options))
   }
 }

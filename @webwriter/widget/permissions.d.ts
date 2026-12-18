@@ -52,7 +52,7 @@ export declare function can(host: Element, name: string): boolean;
 /** Edit mode for a widget or for any element in its shadow tree, where `isContentEditable` is false. */
 export declare function isEditing(host: Element): boolean;
 /**
- * The widget side of the editor's `static permissions`. `can(name)` is true in
+ * The widget side of the editor's boolean options marked `permission: true`. `can(name)` is true in
  * edit mode, and in read mode while the permission's attribute is on the host.
  * `can("edit")` is true in edit mode only.
  *

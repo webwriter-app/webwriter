@@ -7,11 +7,12 @@ import {
   type ExerciseScore,
   type FeedbackMode,
 } from "@webwriter/widget/exercise"
-import {resolveDeclarations, type ActionDeclaration, type Declared} from "@webwriter/widget"
+import {widgetControls} from "@webwriter/widget/widget-options"
 import {warnOnce} from "@webwriter/widget/base"
 import {CoreController, type BindingOptions, type CoreHost} from "./base.js"
 
 export {
+  withExercise,
   exerciseAggregate,
   exerciseMessages,
   exerciseOptions,
@@ -45,7 +46,7 @@ export const exerciseProperties = {
 /**
  * Lit binding of the Exercise helper:
  *
- *     static formAssociated = true
+ *     // Extend withExercise(LitElementWw) to wire the form callbacks.
  *     #exercise = new Exercise(this, {
  *         response: () => this.#data.get().order,
  *         respond: (order) => this.#data.set({order}),
@@ -55,31 +56,29 @@ export const exerciseProperties = {
  *     })
  *     check() { this.#exercise.check() }
  *     reset() { this.#exercise.reset() }
- *     formResetCallback() { this.#exercise.formReset() }
  *
  * Read `locked`, `result`, `summary`, `revealed` and `available()` in
  * `render()`; the host re-renders when they change.
  *
  * The widget declares the actions itself, with the getter `LitElementWw`
- * supports. `actions` of the helper holds the static actions of the class
- * and the helper's own, with their current availability:
+ * supports. Spread the helper’s actions into the other controls:
  *
- *     get actions() { return this.#exercise.actions }
+ *     get options() { return this.#exercise.options }
  */
 export class Exercise<Response, Solution = Response, Score extends ExerciseScore = ExerciseScore> extends CoreController<ExerciseCore<Response, Solution, Score>> {
-  constructor(host: CoreHost, options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "actions">) {
+  constructor(host: CoreHost, options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "declareOptions">) {
     // The core puts an accessor on the instance only for a host that has no other way to declare its actions.
-    super(host, root => new ExerciseCore<Response, Solution, Score>(host, {rendered: () => host.updateComplete, ...options, actions: false, root}))
+    super(host, root => new ExerciseCore<Response, Solution, Score>(host, {rendered: () => host.updateComplete, ...options, declareOptions: false, root}))
   }
 
   override hostConnected() {
     super.hostConnected()
-    const declared = (this.host as CoreHost & {actions?: Record<string, unknown>}).actions
+    const declared = widgetControls(this.host).buttons
     if(!declared?.check) {
       warnOnce(
         this.host.constructor,
         "exercise:actions",
-        `<${this.host.localName}>: the widget does not declare the actions of its Exercise helper. Add \`get actions() { return this.#exercise.actions }\` to the class.`,
+        `<${this.host.localName}>: the widget does not declare the actions of its Exercise helper. Add \`get options() { return this.#exercise.options }\` to the class.`,
       )
     }
   }
@@ -129,11 +128,9 @@ export class Exercise<Response, Solution = Response, Score extends ExerciseScore
     return this.core.revealed
   }
 
-  /** The `actions` declaration of the widget: the static actions of its class and the helper's own. */
-  get actions(): Record<string, ActionDeclaration> & ExerciseActions {
-    // A widget that defines `get actions()` itself gets no accessor from `LitElementWw`, so texts that are functions are answered here.
-    const shared = (this.host.constructor as {actions?: Record<string, Declared<ActionDeclaration>>}).actions
-    return {...resolveDeclarations<ActionDeclaration>(this.host, shared), ...this.core.actions}
+  /** The exercise actions with their current availability. */
+  get options(): ExerciseActions {
+    return this.core.options
   }
 
   /** Whether an action can run now, for the widget's own buttons. */

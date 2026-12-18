@@ -56,14 +56,91 @@ test("scoped data takes precedence over the first inert local block", () => {
   try {
     assert.equal(isDataBlockType("Application/JSON; charset=utf-8"), true)
     assert.equal(isDataBlockType("TEXT/JavaScript; charset=utf-8"), false)
-    assert.equal(host.widgetRuntime.dataBlock, host.querySelector("#scoped"))
-    host.querySelector("#scoped").remove()
     const directJson = host.querySelector("#next-scoped")
     assert.equal(host.widgetRuntime.dataBlock, directJson)
     directJson.remove()
     assert.equal(host.widgetRuntime.dataBlock, host.querySelector("#local"))
   }
   finally { host.remove() }
+})
+
+test("the snapshot exposes its block and preserves non-response script types and slots", () => {
+  const host = widget('<script slot="score" type="application/musicxml+xml">&lt;note/&gt;</script>')
+  try {
+    const runtime = host.widgetRuntime
+    const snapshot = runtime.getSnapshot()
+    assert.equal("dataType" in snapshot, false)
+    assert.equal("dataSlot" in snapshot, false)
+    assert.equal(snapshot.dataBlock.slot, "score")
+    assert.equal(snapshot.dataBlock.type, "application/musicxml+xml")
+    runtime.data = "<note/>"
+    assert.equal(runtime.getSnapshot().dataBlock, snapshot.dataBlock)
+    assert.equal(runtime.dataType, "application/musicxml+xml")
+    assert.equal(runtime.data, "<note/>")
+  }
+  finally { host.remove() }
+})
+
+test("changing the widget default invalidates only inherited responses", () => {
+  const host = widget(`
+    <script type="application/json" slot="data">{}</script>
+    <script type="application/json" slot="data" data-scope="individual">{}</script>
+  `)
+  const requests = []
+  host.addEventListener("datarequest", event => {
+    requests.push(event.target)
+    event.preventDefault()
+  })
+  const runtime = host.widgetRuntime
+  try {
+    const own = runtime.getSnapshot("individual")
+    host.setAttribute("data-scope", "all")
+    assert.deepEqual(requests, [runtime.dataBlock])
+    assert.equal(runtime.dataReady, false)
+    assert.equal(runtime.getSnapshot("individual"), own)
+    runtime.dataBlock.dispatchEvent(new CustomEvent("datachange", {bubbles: true}))
+    assert.equal(runtime.getSnapshot().dataMode, "all")
+    host.setAttribute("data-scope", "group")
+    assert.equal(runtime.dataReady, false)
+    runtime.dataBlock.dispatchEvent(new CustomEvent("datachange", {bubbles: true}))
+    assert.equal(runtime.getSnapshot().dataMode, "group")
+    assert.equal(runtime.getSnapshot("individual"), own)
+  }
+  finally { host.remove() }
+})
+
+test("solution blocks are never implicit response targets", () => {
+  const host = widget(`
+    <script type="application/json" slot="solution">{"key":1}</script>
+  `)
+  try {
+    assert.equal(host.widgetRuntime.dataBlock, null)
+    host.widgetRuntime.setData("application/json", '{"move":1}', {slot: "data"})
+    assert.equal(host.querySelector('[slot="solution"]').textContent, '{"key":1}')
+    assert.equal("standalone" in host.widgetRuntime.getSnapshot(), false)
+    assert.equal(host.widgetRuntime.data, '{"move":1}')
+  }
+  finally { host.remove() }
+})
+
+test("two JSON helpers write independently to the inherited and overridden blocks", async () => {
+  const host = widget(`
+    <script type="application/json" slot="data">{"turn":0}</script>
+    <script type="application/json" slot="data" data-scope="individual">{"hand":[1]}</script>
+  `)
+  const board = new JsonDataCore(host, {defaults: {turn: 0}})
+  const hand = new JsonDataCore(host, {defaults: {hand: []}, scope: "individual"})
+  try {
+    board.connect()
+    hand.connect()
+    assert.deepEqual(hand.get(), {hand: [1]})
+    board.set({turn: 1})
+    hand.set({hand: [2]})
+    await settled()
+    assert.deepEqual(JSON.parse(host.widgetRuntime.data), {turn: 1})
+    assert.deepEqual(JSON.parse(host.widgetRuntime.getSnapshot("individual").data), {hand: [2]})
+  }
+  finally { board.disconnect(); hand.disconnect(); host.remove() }
 })
 
 test("the helper reads the block through the widget runtime, over the defaults", async () => {
@@ -88,7 +165,7 @@ test("a change is visible at once and written once per task, with unknown keys k
   const host = widget('<script type="application/json">{"count": 3, "kept": true}</script>')
   const core = new JsonDataCore(host, {defaults: {count: 0, label: "none"}, editing: () => false})
   const transactions = []
-  host.addEventListener("ww-transactionstart", () => transactions.push("start"))
+  host.addEventListener("ww-transaction", () => transactions.push("start"))
   try {
     core.connect()
     core.set({count: 5})

@@ -3,7 +3,7 @@ import {ShortcutsCore} from "@webwriter/widget/shortcuts"
 import {injectModule, injectRendered} from "./base.js"
 
 /**
- * Binds Shortcuts. The keys are declared on the host class's `static actions`;
+ * Binds Shortcuts. The keys are declared on the host's `options`;
  * the methods they run are the host's: define them with `injectActions()`.
  * A method that returns `false` declines the key: the next action that has it runs, then the page.
  */

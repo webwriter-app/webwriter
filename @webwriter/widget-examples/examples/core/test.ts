@@ -2,7 +2,7 @@
 // class, the transaction helper, the Permissions details, and Drag with
 // shadow-rendered, keyed items in a row. The other files of this folder add
 // the checks of the foundation, the messages and the rest of Permissions.
-import { animations, assert, check, drag, equal, events, key, listeners, mount, point, run, settled } from "../../test/harness";
+import { animations, assert, check, drag, equal, key, listeners, mount, point, run, settled, transactions } from "../../test/harness";
 import { html, LitElement } from "lit";
 import { ModuleCore } from "@webwriter/widget/base";
 import type { DragCommitDetail } from "@webwriter/widget/drag";
@@ -88,29 +88,29 @@ check("base: a closed shadow root is reached through the root option", async () 
 
 check("transaction: wraps a synchronous change and returns its value", async () => {
     const host = await mount("<div></div>");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     equal(transaction(host, () => (host.title = "x")), "x");
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"]);
+    equal(log.stop(), ["start", "end"]);
 });
 
 check("transaction: ends when a returned promise settles, also on rejection", async () => {
     const host = await mount("<div></div>");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     const pending = transaction(host, async () => {
         await Promise.resolve();
         return 7;
     });
-    equal(log.log, ["ww-transactionstart"], "still open while the promise is pending");
+    equal(log.log, ["start"], "still open while the promise is pending");
     equal(await pending, 7);
     const error = await transaction(host, async () => {
         throw new Error("no");
     }).catch((reason) => reason.message);
-    equal([error, ...log.stop()], ["no", "ww-transactionstart", "ww-transactionend", "ww-transactionstart", "ww-transactionend"]);
+    equal([error, ...log.stop()], ["no", "start", "end", "start", "end"]);
 });
 
 check("transaction: ends when the change throws", async () => {
     const host = await mount("<div></div>");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     let thrown = "";
     try {
         transaction(host, () => {
@@ -119,27 +119,30 @@ check("transaction: ends when the change throws", async () => {
     } catch (error) {
         thrown = (error as Error).message;
     }
-    equal([thrown, ...log.stop()], ["no", "ww-transactionstart", "ww-transactionend"]);
+    equal([thrown, ...log.stop()], ["no", "start", "end"]);
 });
 
-check("transaction: nested calls for one host send one pair, other hosts their own", async () => {
+check("transaction: nested calls share one signal per host", async () => {
     const host = await mount("<div><p></p></div>");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     await transaction(host, async () => {
         transaction(host, () => {});
         await transaction(host, async () => {});
-        equal(log.log, ["ww-transactionstart"], "inner transactions add nothing");
+        equal(log.log, ["start"], "inner transactions add nothing");
     });
-    equal(log.log, ["ww-transactionstart", "ww-transactionend"]);
+    equal(log.log, ["start", "end"]);
     transaction(host, () => transaction(host.firstElementChild!, () => {}));
-    equal(log.stop().length, 6, "a child host sends its own pair inside the parent's");
+    equal(log.stop(), ["start", "end", "start", "start", "end", "end"], "a child host opens its own step inside the parent's");
 });
 
 // ── Permissions ───────────────────────────────────────────────────────────
 
 class Gated extends LitElement {
     static properties = { allowAdding: { type: Boolean, attribute: "allow-adding" }, allowDeleting: { type: Boolean } };
-    static permissions = { allowAdding: { label: { _: "add" } }, allowDeleting: { label: { _: "delete" } } };
+    options = {
+        allowAdding: { type: "checkbox" as const, permission: true, label: { _: "add" } },
+        allowDeleting: { type: "checkbox" as const, permission: true, label: { _: "delete" } },
+    };
     // Not named `permissions`: that instance field is the editor's per-instance declaration.
     gate = new Permissions(this);
     renders = 0;
@@ -194,7 +197,7 @@ check("permissions: the core alone uses lowercase names, an instance declaration
     const core = new PermissionsCore(host, { editing: () => editing });
     core.connect();
     assert(!core.can("allowHints") && mark.hidden, "a permission that is not declared is not granted by its attribute");
-    (host as HTMLElement & { permissions?: object }).permissions = { allowHints: {} };
+    (host as HTMLElement & { options?: object }).options = { allowHints: { type: "checkbox" as const, permission: true } };
     core.refresh();
     assert(core.can("allowHints") && !mark.hidden, "declared on the instance");
     host.removeAttribute("allowhints");
@@ -351,66 +354,51 @@ check("drag: data-ww-drag-via names the ways an item is picked up, and the other
 
 // ── Declarations whose texts come from the widget ─────────────────────────
 
-/** A widget whose drawer texts are functions of the widget, as for texts from its own catalog. */
+/** Localized drawer labels and availability are read from the current instance. */
 class Labelled extends ExampleElement {
-    static actions = {
-        reset: { label: (widget: { word: string }) => widget.word, confirm: (widget: { word: string }) => ({ _: `${widget.word}?` }) },
-        plain: { label: { _: "Plain" } },
-    };
-    static optionGroups = { view: { label: (widget: { word: string }) => `${widget.word} group` } };
-    static permissions = { allowReset: { label: (widget: { word: string }) => `${widget.word} allowed` } };
-    static options = { size: { type: "select" as const, label: (widget: { word: string }) => widget.word, options: [{ value: "s", label: (widget: { word: string }) => `${widget.word} small` }] } };
     word = "Reset";
+    items = 0;
+    get options() {
+        return {
+            view: {
+                label: `${this.word} group`,
+                controls: {
+                    size: { type: "select" as const, label: this.word, options: [{ value: "s", label: `${this.word} small` }], readOnly: this.items === 3 },
+                },
+            },
+            allowReset: { type: "checkbox" as const, permission: true, label: `${this.word} allowed`, disabled: this.items === 0 },
+            reset: { type: "button" as const, label: this.word, confirm: { _: `${this.word}?` } },
+            plain: { type: "button" as const, label: { _: "Plain" } },
+            clear: {
+                type: "button" as const,
+                hidden: this.items === 0,
+                disabled: this.items > 5 && { _: "Too many" },
+            },
+        };
+    }
     reset() {}
     plain() {}
+    clear() {}
 }
 customElements.define("ww-labelled", Labelled);
 
-/** The same with an instance field, which takes precedence as before. */
-class LabelledOwn extends Labelled {
-    actions = { own: { label: { _: "Own" } } };
-}
-customElements.define("ww-labelled-own", LabelledOwn);
-
-check("declarations: a text that is a function is answered for the widget, and the editor reads plain maps", async () => {
+check("declarations: the instance supplies localized actions, choices and permissions", async () => {
     const el = await mount<Labelled>("<ww-labelled></ww-labelled>");
-    const read = (kind: string) => (el as unknown as Record<string, Record<string, any>>)[kind];
-    equal(read("actions"), { reset: { label: "Reset", confirm: { _: "Reset?" } }, plain: { label: { _: "Plain" } } });
-    equal([read("optionGroups").view.label, read("permissions").allowReset.label], ["Reset group", "Reset allowed"]);
-    equal([read("options").size.label, read("options").size.options[0].label, read("options").size.type], ["Reset", "Reset small", "select"]);
+    equal(el.options.reset, { type: "button", label: "Reset", confirm: { _: "Reset?" } });
+    equal([el.options.view.label, el.options.allowReset.label], ["Reset group", "Reset allowed"]);
+    equal([el.options.view.controls.size.label, el.options.view.controls.size.options[0].label, el.options.view.controls.size.type], ["Reset", "Reset small", "select"]);
     el.word = "Zurücksetzen";
-    equal(read("actions").reset.label, "Zurücksetzen", "asked again on every read");
-    assert(typeof Labelled.actions.reset.label === "function", "the static declaration keeps the function");
-    const own = await mount<LabelledOwn>("<ww-labelled-own></ww-labelled-own>");
-    equal(own.actions, { own: { label: { _: "Own" } } }, "an instance field replaces the answer");
-    const plain = await mount<Chips>("<ww-chips></ww-chips>");
-    assert(!Object.hasOwn(plain, "actions"), "a widget without such texts gets no instance member");
+    equal(el.options.reset.label, "Zurücksetzen");
+    equal(el.options.plain.label, { _: "Plain" });
 });
 
-/** Availability that depends on the widget: an action with nothing to act on is hidden. */
-class Available extends ExampleElement {
-    static actions = {
-        clear: { hidden: (widget: { items: number }) => widget.items === 0, disabled: (widget: { items: number }) => widget.items > 5, disabledReason: (widget: { items: number }) => (widget.items > 5 ? { _: "Too many" } : undefined), label: { _: "Clear" } },
-        broken: { disabled: () => { throw new Error("no"); } },
-        fixed: { hidden: false },
-    };
-    static options = { size: { type: Number, readOnly: (widget: { items: number }) => widget.items === 3 } };
-    static permissions = { allowClear: { disabled: (widget: { items: number }) => widget.items === 0 } };
-    items = 0;
-    clear() {}
-}
-customElements.define("ww-available", Available);
-
-check("declarations: hidden, disabled and readOnly may be functions of the widget, asked again on every read", async () => {
-    const el = await mount<Available>("<ww-available></ww-available>");
-    const read = (kind: string) => (el as unknown as Record<string, Record<string, any>>)[kind];
-    equal([read("actions").clear.hidden, read("actions").clear.disabled, read("actions").clear.disabledReason], [true, false, undefined], "nothing to clear: hidden");
+check("declarations: availability follows the current state at every read", async () => {
+    const el = await mount<Labelled>("<ww-labelled></ww-labelled>");
+    equal([el.options.clear.hidden, el.options.clear.disabled], [true, false]);
     el.items = 3;
-    equal([read("actions").clear.hidden, read("options").size.readOnly], [false, true], "follows the state without a new declaration");
+    equal([el.options.clear.hidden, el.options.view.controls.size.readOnly], [false, true]);
     el.items = 6;
-    equal([read("actions").clear.disabled, read("actions").clear.disabledReason], [true, { _: "Too many" }]);
-    equal([read("actions").broken.disabled, read("actions").fixed.hidden, read("permissions").allowClear.disabled], [true, false, false], "a failing function refuses; a fixed value stays");
-    assert(typeof Available.actions.clear.hidden === "function", "the static declaration keeps the function");
+    equal([el.options.clear.disabled, el.options.allowReset.disabled], [{ _: "Too many" }, false]);
 });
 
 run();

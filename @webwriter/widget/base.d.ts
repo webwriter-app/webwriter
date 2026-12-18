@@ -1,3 +1,4 @@
+import type { Options } from "./options.js";
 /** How a core finds the widget's shadow root. Needed for closed roots (Lit: `() => host.renderRoot`). */
 export type RootSource = () => ShadowRoot | null | undefined;
 /** Options every core takes. */
@@ -5,8 +6,12 @@ export type CoreOptions = {
     /** Default: `host.shadowRoot`. */
     root?: RootSource;
 };
+type OptionsSource = () => Options;
+/** Compose helper controls with a fixed instance field for the duration of a
+ * binding. An explicit getter owns its map and can compose helpers itself. */
+export declare function bindOptions(host: HTMLElement, read: OptionsSource): () => void;
 /** Public members that `LitElementWw` and the editor read as declarations of a widget. */
-export declare const DECLARATION_NAMES: readonly ["permissions", "options", "actions", "data", "localize"];
+export declare const DECLARATION_NAMES: readonly ["options", "data", "localize"];
 /** True for Lit's development build and for a page served from loopback: the test `@webwriter/lit` uses for its own warnings. */
 export declare function isDevelopment(): boolean;
 /** Logs a warning in development, once per `owner` (usually the widget class) and `key`. */
@@ -84,3 +89,4 @@ export declare abstract class ModuleCore<Snapshot = unknown> {
      */
     protected whileAllowed(can: () => boolean, until?: AbortSignal): AbortSignal;
 }
+export {};

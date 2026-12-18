@@ -8,7 +8,7 @@ export {can, isEditing} from "@webwriter/widget/permissions"
 /**
  * Binds Permissions to the widget. Call `can(name)` and read `editing()` in
  * the template: they re-render the component when the mode or a permission
- * changes. The declaration is the host class's `static permissions`.
+ * changes. Use `permission: true` on boolean options.
  */
 export function injectPermissions(options = {}) {
   const snapshot = injectModule(PermissionsCore, options)

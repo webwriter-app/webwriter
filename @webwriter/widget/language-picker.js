@@ -6,7 +6,6 @@ class LanguagePicker extends HTMLElementBase {
   #select;
   #placeholder;
   #unlisted;
-  #languages = /* @__PURE__ */ new Map();
   constructor() {
     super();
     const root = this.attachShadow({ mode: "open", delegatesFocus: true });
@@ -27,7 +26,6 @@ class LanguagePicker extends HTMLElementBase {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = label;
-      this.#languages.set(value.toLowerCase(), value);
       this.#select.append(option);
     }
     this.#select.addEventListener("change", (event) => {
@@ -85,7 +83,8 @@ class LanguagePicker extends HTMLElementBase {
   }
   #selectValue() {
     const value = this.value;
-    const listed = this.#languages.get(value.toLowerCase());
+    const key = value.toLowerCase();
+    const listed = Array.from(this.#select.options).find((option) => option !== this.#unlisted && option.value.toLowerCase() === key)?.value;
     if (value && !listed) {
       this.#unlisted.value = value;
       this.#unlisted.textContent = documentLanguageName(value);

@@ -1,30 +1,11 @@
 import { ModuleCore, type CoreOptions } from "./base.js";
 import { type MessagesOption } from "./messages.js";
 import { type ShortcutsMessages } from "./messages/shortcuts/index.js";
-import type { ActionDeclaration } from "./options.js";
+import type { ActionDeclaration, ShortcutKey } from "./options.js";
 export { shortcutsMessages, type ShortcutsMessages } from "./messages/shortcuts/index.js";
-/**
- * The fields of an entry in `static actions` that this module reads:
- * `shortcut` and `can`, which it adds to the editor's action declaration, and
- * the fields of that declaration that decide whether a key may run the action.
- */
-export type ShortcutAction = Readonly<Pick<ActionDeclaration, "disabled" | "hidden" | "confirm" | "input">> & {
-    /**
-     * A key such as `"Delete"`, `"Space"` or `"Mod+D"`, or a list. `Mod` is ⌘ on Apple devices and Ctrl elsewhere.
-     * A key that also works while the reader types in a text field is written `{key: "Mod+Enter", inText: true}`.
-     */
-    readonly shortcut?: ShortcutKey | readonly ShortcutKey[];
-    /** The permission that allows the key for a reader. `"edit"` keeps it to authors. */
-    readonly can?: string;
-};
-/**
- * One key of an action: the key, or an object that opts the key in to run from text entry.
- * Without `inText` a key typed in a field, a text role or an editable region is the field's.
- */
-export type ShortcutKey = string | {
-    readonly key: string;
-    readonly inText?: boolean;
-};
+export type { ShortcutKey };
+/** Fields of a button declaration used to decide whether a key may invoke its method. */
+export type ShortcutAction = Readonly<Pick<ActionDeclaration, "disabled" | "hidden" | "confirm" | "type" | "shortcut" | "can">>;
 /** Options of `ShortcutsCore`. */
 export type ShortcutsOptions = CoreOptions & {
     /** Resolves when the widget has rendered a change. Lit: `() => host.updateComplete`. Keeps the undo step open until then. */
@@ -67,7 +48,7 @@ export declare function formatShortcut(shortcut: string, format?: ShortcutFormat
 /** A shortcut in the form of `aria-keyshortcuts`: `"Mod+D"` is `Meta+D` on Apple devices and `Control+D` elsewhere. */
 export declare function ariaShortcut(shortcut: string, apple?: boolean): string;
 /**
- * Keys for the entries of `static actions` that have a `shortcut`. A key runs
+ * Keys for the entries of `options` that have a `shortcut`. A key runs
  * the method of the same name on the host, as the editor's drawer does, as one
  * undo step. It is handled only when the keydown comes from inside the widget,
  * or from anywhere while the widget is fullscreen.

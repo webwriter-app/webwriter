@@ -10,5 +10,5 @@ export function createAngularWidget(
   options?: {application?: ApplicationRef, styles?: string},
 ): Promise<{
   new (): WidgetHost
-  readonly widgetAttributes: readonly string[]
+  readonly observedAttributes: readonly string[]
 }>

@@ -46,7 +46,7 @@ import {
   turnedBox,
   turned
 } from "./geometry.js";
-import { adoptControls, THEME_CHANGE } from "./controls.js";
+import { adoptControls, sharedSheet, sheet, THEME_CHANGE } from "./controls.js";
 import { measurePorts } from "./ports.js";
 import { sceneToImage, sceneToSVG } from "./snapshot.js";
 const FORWARDED = ["pointerdown", "pointerup", "pointermove", "pointerover", "pointerout", "click", "dblclick", "contextmenu"];
@@ -83,8 +83,7 @@ const NODE_ATTRIBUTES = /* @__PURE__ */ new Set([
   "data-ww-port-over"
 ]);
 const MODULE_ATTRIBUTES = /* @__PURE__ */ new Set(["tabindex", "role", "aria-label", "data-ww-port-candidate", "data-ww-port-over"]);
-const sceneSheet = new CSSStyleSheet();
-sceneSheet.replaceSync(`
+const sceneSheet = sharedSheet(`
 :host { display: block; position: relative; overflow: hidden; }
 [part=surface] { position: absolute; inset: 0; outline: none; }
 [part=surface] > svg, [part=surface] > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -196,20 +195,26 @@ class SceneMirror extends HTMLElement {
   constructor() {
     super();
     const root = this.attachShadow({ mode: "open" });
-    const view = new CSSStyleSheet();
-    view.replaceSync("[part=layer] { translate: 0px 0px; scale: 1; --ww-scene-zoom: 1; --ww-scene-counter: 1; }");
-    this.#viewRule = view.cssRules[0].style;
-    root.adoptedStyleSheets = [sceneSheet, slottedSheet, view];
+    this.#viewRule = this.#adoptSheets("translate: 0px 0px; scale: 1; --ww-scene-zoom: 1; --ww-scene-counter: 1;");
     root.innerHTML = `<div part="surface" tabindex="-1"><div part="layer"><svg part="proxies"></svg><slot></slot><svg part="overlay"><path part="link"/><rect part="marquee"/><g part="handles"/></svg></div></div><span part="probe" hidden></span>`;
     this.surface = root.firstElementChild;
     this.#probe = root.lastElementChild;
     this.#standIns = root.querySelector("[part=proxies]");
     this.overlay = { marquee: root.querySelector("[part=marquee]"), link: root.querySelector("[part=link]"), handles: root.querySelector("[part=handles]") };
   }
+  #adoptSheets(style) {
+    const doc = this.ownerDocument;
+    const view = sheet(doc, `[part=layer] { ${style} }`);
+    this.shadowRoot.adoptedStyleSheets = [sceneSheet(doc), slottedSheet(doc), view];
+    return view.cssRules[0].style;
+  }
+  adoptedCallback() {
+    this.#viewRule = this.#adoptSheets(this.#viewRule.cssText);
+  }
   connectedCallback() {
     const { signal } = this.#scope = new AbortController();
     const settled = this.#settled = this.#waiting();
-    void document.fonts.ready.then(() => {
+    void this.ownerDocument.fonts.ready.then(() => {
       if (this.#settled !== settled) return;
       settled.fonts = true;
       this.#schedule();
@@ -251,11 +256,11 @@ class SceneMirror extends HTMLElement {
       this.unmount();
     });
     this.connected(signal);
-    this.#watchPrinting(signal);
     this.#watchTheme(signal);
     this.#follow();
     this.#backdrop();
     this.restructure();
+    this.#watchPrinting(signal);
   }
   disconnectedCallback() {
     this.#scope?.abort();
@@ -1216,50 +1221,39 @@ class SceneMirror extends HTMLElement {
     return sceneToImage(this.#snapshot, options);
   }
   /**
-   * True while the document is printed: between `beforeprint` and `afterprint`, while
-   * the `print` media query matches (a headless print fires no `beforeprint`), and while
-   * the widget around the scene has the editor's class `ww-beforeprint`.
+   * True between the owning window's `beforeprint` and `afterprint` events
+   * or while its `print` media query matches, including media emulation.
    */
   get printing() {
     return this.#printing;
   }
   #watchPrinting(signal) {
-    const media = matchMedia("print");
-    const ancestors = [];
-    for (let node = this; node; ) {
-      const parent = node.parentElement ?? (node.getRootNode().host ?? null);
-      if (parent) ancestors.push(parent);
-      node = parent;
-    }
-    let flagged = false;
+    const view = this.ownerDocument.defaultView;
+    if (!view) return;
+    const media = view.matchMedia("print");
+    let inPrintEvent = false;
     const update = () => {
-      const now = flagged || media.matches || ancestors.some((element) => element.classList.contains("ww-beforeprint"));
+      const now = !signal.aborted && (inPrintEvent || media.matches);
       if (now === this.#printing) return;
+      if (now) this.flush();
       this.#printing = now;
       this.printed(now);
     };
-    const before = () => (flagged = true, update());
-    const after = () => (flagged = false, update());
-    window.addEventListener("beforeprint", before, { signal });
-    window.addEventListener("afterprint", after, { signal });
-    media.addEventListener(
-      "change",
-      () => {
-        this.restyle();
-        this.remeasure();
-        update();
-      },
-      { signal }
-    );
-    const classes = new MutationObserver(update);
-    for (const element of ancestors) classes.observe(element, { attributes: true, attributeFilter: ["class"] });
-    signal.addEventListener("abort", () => {
-      classes.disconnect();
-      if (this.#printing) {
-        this.#printing = false;
-        this.printed(false);
-      }
-    });
+    view.addEventListener("beforeprint", () => {
+      inPrintEvent = true;
+      update();
+    }, { signal });
+    view.addEventListener("afterprint", () => {
+      inPrintEvent = false;
+      update();
+    }, { signal });
+    media.addEventListener("change", () => {
+      this.restyle();
+      this.remeasure();
+      update();
+      this.#current();
+    }, { signal });
+    signal.addEventListener("abort", update, { once: true });
     update();
   }
   /** The outline of an item in scene coordinates: a path's line, or the corners of a box. Empty for what is not rendered. */

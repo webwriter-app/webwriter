@@ -4,7 +4,7 @@ import {CoreController, type BindingOptions, type CoreHost} from "./base.js"
 export type {ShortcutAction, ShortcutKey, ShortcutsMessages, ShortcutsSnapshot} from "@webwriter/widget/shortcuts"
 
 /**
- * Lit binding of Shortcuts. The keys are declared on `static actions`; the
+ * Lit binding of Shortcuts. The keys are declared on `options`; the
  * undo step of an action stays open until the host has rendered. A button
  * marked `data-ww-shortcut="action"` gets its `aria-keyshortcuts`.
  */

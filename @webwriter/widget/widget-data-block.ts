@@ -19,8 +19,20 @@ export function isDataBlock(element: ScriptCandidate) {
     && !element.hasAttribute("src") && isDataBlockType(element.getAttribute("type") ?? "")
 }
 
-export function isScopedWidgetDataType(type: unknown): type is "application/json" | "application/xml" {
-  return type === "application/json" || type === "application/xml"
+export type WidgetDataScope = "individual" | "group" | "all"
+
+export function isWidgetDataScope(value: unknown): value is WidgetDataScope {
+  return value === "individual" || value === "group" || value === "all"
+}
+
+/** An explicit block wins over the distribution policy and widget default. Never widen an invalid scope. */
+export function widgetDataScope(widget: Element, block?: Element, policy?: WidgetDataScope): WidgetDataScope | null {
+  const scope = block?.getAttribute("data-scope") ?? policy ?? widget.getAttribute("data-scope") ?? "individual"
+  return isWidgetDataScope(scope) ? scope : null
+}
+
+export function isScopedWidgetDataType(type: unknown): type is "application/json" {
+  return type === "application/json"
 }
 
 export function isScopedWidgetDataBlock(element: Element | null): element is HTMLScriptElement {
@@ -28,7 +40,27 @@ export function isScopedWidgetDataBlock(element: Element | null): element is HTM
     && isScopedWidgetDataType(element.getAttribute("type"))
 }
 
-/** The first direct data block that participates in widget data binding. */
+/** One direct block per declaration. Keep the legacy first-block rule for duplicates. */
+export function scopedWidgetDataBlocks(widget: Element) {
+  const blocks = new Map<string | null, HTMLScriptElement>()
+  for(const child of widget.children) {
+    if(!isScopedWidgetDataBlock(child)) continue
+    const scope = child.getAttribute("data-scope")
+    if(!blocks.has(scope)) blocks.set(scope, child)
+  }
+  return blocks
+}
+
+/** Single-block consumers use the inherited block, even if an override comes first. */
 export function scopedWidgetDataBlock(widget: Element) {
-  return Array.from(widget.children).find(isScopedWidgetDataBlock)
+  const blocks = scopedWidgetDataBlocks(widget)
+  return blocks.get(null) ?? blocks.values().next().value
+}
+
+/** The runtime and authoring checks use the same local fallback. */
+export function widgetDataBlock(widget: Element) {
+  return scopedWidgetDataBlock(widget)
+    ?? Array.from(widget.children).find((child): child is HTMLScriptElement => isDataBlock(child)
+      && child.getAttribute("slot") !== "solution" && child.getAttribute("slot") !== "data")
+    ?? null
 }

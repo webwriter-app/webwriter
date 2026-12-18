@@ -70,8 +70,12 @@ The build and the runner find the folder by itself. Do not edit `scripts/build.m
 What an example must do itself:
 
 - A change to the document that no module makes goes through `transaction(this, change)`, so that it is one undo step. Lit writes a reflected attribute at the render, so the step lasts until then: `transaction(this, async () => { this.running = !this.running; await this.updateComplete; })`.
-- A widget with the Exercise binding declares the helper's actions with a getter: `get actions() { return this.#exercise.actions }`. The binding warns in development if the getter is missing.
-- A widget keeps its controllers in private fields. `LitElementWw` reports a public member named `permissions`, `options`, `actions`, `data` or `localize` that holds something else than a declaration.
+- Wrap the element class with `withExercise(Base)` from the framework’s exercise module so native form callbacks reach its controller. A Lit widget exposes the controller’s actions through `get options() { return this.#exercise.options }` and can spread it alongside its other controls. React, Vue and Angular hooks compose their controls with the host’s fixed options field. See [Choice Exercise](examples/choice-exercise/index.ts) and the [React form checks](examples/binding-react/test.tsx).
+- Declare HTML conversions in one class-level `conversions` map keyed by native tag. [The conversion checks](examples/core/conversions.checks.ts) show method names and functions in the `from` and `to` slots.
+- Publish signals through the instance’s `signals` map. Each entry supplies its shape and read-only signal. Effects live on the receiving instance, and `connectEffect(widget, attribute, declaration)` takes the entire published entry. See the [signal checks](examples/core/signals.checks.ts).
+- Read raw data with `widgetRuntime.getSnapshot()`. Use `widgetRuntime.subscribe()` for updates and unsubscribe on disconnect. See the [data checks](examples/order-exercise/data.checks.ts).
+- Extend `super.observedAttributes` when a native widget adds observed attributes. A widget that can update its context while staying connected can opt into `withStatePreservingMoves(Base)`. See the [runtime check](examples/core/foundation.checks.ts).
+- Keep controllers in private fields. The editor reads `options`, `data` and `localize` as declarations.
 
 ## Add and run checks
 
@@ -118,7 +122,8 @@ The harness (`test/harness.ts`):
 | `deepActive()` | The focused element, through open shadow roots. |
 | `mutations(node).stop()` | Mutation records of a subtree, to prove that nothing was written. |
 | `events(...types).stop()` | Names of events in the order they reached the document. |
-| `transactionSteps(widget, read).stop()` | The undo steps of a widget: what `read()` returned at each `ww-transactionstart` and `ww-transactionend`. `["start 5", "end 105"]` is one step that holds the write. |
+| `transactions(...types).stop()` | Records `start` when the document receives `ww-transaction` and `end` when its signal aborts, alongside the named events. |
+| `transactionSteps(widget, read).stop()` | Samples `read()` at the start and end of each undo step. `["start 5", "end 105"]` shows the write happened inside one step. |
 | `editorSetOption(widget, name, value)`, `editorSetPermission(widget, name, granted)` | What the editor does for a change in its drawer: it finds the attribute and writes it, or the property for `attribute: false`. For a boolean with `inverted: true` it writes the attribute for false and removes it for true. |
 | `listeners(...targets)` | Number of listeners currently registered (default: window and document), for cleanup checks. |
 | `listenerTypes(...targets)`, `addedListeners(before, ...targets)` | The event types that are listened for, and those that were added since `before`. A connected module with text has one `online` listener on the window (see "Module text"). |
@@ -174,7 +179,7 @@ The rest of this file describes how the libraries are built, as the examples and
 - Everything that must end on disconnect is registered in `onConnect()` with `this.listen()`, `this.cleanup()` or `this.signal`. There is no `onDisconnect()`.
 - `onRefresh()` runs after the widget rendered. Read the template then, and never keep nodes across renders.
 - State is an immutable snapshot. Replace it, then call `this.notify()`. `getSnapshot()` returns the same object until the state changes.
-- A change to the document goes through `transaction(host, change)` from `transaction.ts`. `transactionOpen(host)` tells whether one is open. If `change` returns a promise, the transaction ends when it settles. If the host leaves the document while its transaction is open, the transaction ends at once and the place the host was attached to sends a second `ww-transactionend`, with `detail.host`, because the host's own event no longer reaches the document.
+- A change to the document goes through `transaction(host, change)` from `transaction.ts`. The host dispatches one bubbling, composed `ww-transaction` event when the step opens. Listen for `abort` on `event.detail.signal` to see when it ends, even if the host disconnects. Aborting closes the step and preserves its edits. Nested calls on the same host share a step. A returned promise keeps it open until it settles or the host leaves the document. Use `transactionOpen(host)` to check whether a step is open.
 - Markers are `data-ww-*` attributes on the shadow template. Events are `ww-*` CustomEvents with `bubbles: true, composed: true`.
 - Module CSS goes into the shadow root with `adoptStyles(root, css)` from `styles.ts`. It returns the function that removes the sheet; `adoptStyles(root, css).sheet` is the sheet, for a module that changes its rules later. Module elements, such as an overlay, are appended to the shadow root and removed in a `cleanup()`.
 - Nothing is written to authored (light DOM) elements except the change that is committed. Use Web Animations instead of style attributes.
@@ -184,7 +189,7 @@ The rest of this file describes how the libraries are built, as the examples and
 - Text a module speaks or shows comes from `Messages`, and it speaks through `announcer(root)`. See "Module text" below.
 - Relative imports inside the libraries are written with `.js`. Every `.ts` has its built `.js` beside it (`npm run build` in the package).
 - The Lit binding extends `CoreController` from `@webwriter/lit/base` and only forwards what a template needs. If only some changes of the core show in a template, it overrides `shouldRender()` and returns false for the others.
-- A core that is stored in a public member named `permissions`, `options`, `actions`, `data` or `localize` reports that in development (Lit's development build, or a page on loopback), because the editor reads those members as declarations. A Lit binding in such a member is reported by `LitElementWw`; the binding itself says nothing. `warnOnce(owner, key, message)` from `base.ts` is there for a module's own development warnings.
+- A core that is stored in a public member named `options`, `data` or `localize` reports that in development (Lit's development build, or a page on loopback), because the editor reads those members as declarations. A Lit binding in such a member is reported by `LitElementWw`; the binding itself says nothing. `warnOnce(owner, key, message)` from `base.ts` is there for a module's own development warnings.
 
 Template for a new module:
 
@@ -295,11 +300,28 @@ A module speaks through one polite live region per widget, `announce.ts`: `annou
 
 ### Settings and the editor's options
 
-`SettingsCore.editorOptions()` generates one option per setting, each with its attribute. A boolean that is true by default is stored by a negative attribute (`no-show-chart`). By default it is declared with that attribute and `inverted: true`, and the editor writes the attribute for false. `negativeBooleans: "property"` declares it with `attribute: false` instead, for an editor that sets the property; `core.defineProperties()` or the Lit mixin gives the host that property.
+Declare fixed fields, buttons and groups in an instance `options` field. For labels and availability that depend on the widget, use `get options()` and dispatch a bubbling `optionschange` event when they change. The editor reads the returned map as a whole. Each control key names a property or method on the widget.
+
+```ts
+options = {
+    heading: { type: "text", label: "Heading" },
+    time: {
+        label: "Time",
+        controls: {
+            length: { type: "duration", label: "Length" },
+            start: { type: "time", label: "Starts at" },
+        },
+    },
+    restart: { type: "button", label: "Restart" },
+    importJson: { type: "file", label: "Import JSON", accept: ".json" },
+} as const
+```
+
+`SettingsCore.editorOptions()` generates one option per setting with its storage attribute. For example, the `showChart` checkbox defaults to true and uses `no-show-chart` with `inverted: true`, so clearing the checkbox adds the attribute. For a Lit widget that extends `Settings`, include `...super.options` in the getter alongside the widget’s controls. The [plain countdown card](examples/settings-plain/index.ts) puts generated options into groups alongside a caption and a permission.
 
 ### Permissions for modules
 
-`permissions.ts` answers for the editor's `static permissions`. Besides the controller it has what other modules and inner components need:
+`permissions.ts` checks the widget's boolean options marked `permission: true`. Modules and components can query the controller or use the following helpers.
 
 | Need | Use |
 | --- | --- |
@@ -307,4 +329,4 @@ A module speaks through one polite live region per widget, `announce.ts`: `annou
 | A component inside the widget's shadow tree, where `isContentEditable` is false | Lit: `#permissions = widgetPermissions(this)` from `@webwriter/lit/permissions` gives `can(name)` and `editing` of the widget and re-renders the component when they change. `new Permissions(this)` in such a component follows the widget in the same way and also handles `data-ww-can` in the component's own template. Without Lit: `requestPermissions(element)` returns the widget's `PermissionsSource` (`can`, `editing`, `subscribe`). The request is the event `ww-permissionsrequest`; a widget answers it for itself and for its shadow tree, not for slotted children. |
 | Cancel a running interaction when the answer turns false | In a core: `const lost = this.whileAllowed(() => this.#can(), gesture.ended)`, then `lost.addEventListener("abort", () => gesture.cancel())`. `can()` is asked again when an attribute of the host or of a widget around it changes, which is how the mode and the permissions change, also by undo or by a collaborator, and on every `refresh()`, which is when a widget's own conditions change. The watch ends with the signal passed as `until` and on disconnect, and then never reports a loss. Outside a core: `watchAllowed(host, can, until)` from `base.ts` returns `{ signal, check() }`. |
 
-The attribute of a permission follows the editor: `attribute` in the declaration, then the attribute of the Lit property with the permission's name, then the lowercase name. A widget without Lit properties names the attribute in the declaration, which the editor reads too: `static permissions = { allowReordering: { label: {…}, attribute: "allow-reordering" } }`. `edit` is reserved and never a permission.
+A permission uses its explicit `attribute`, the attribute of the Lit property with the same name, or the lowercase permission name, in that order. For example, a plain element can declare `options = { allowReordering: { type: "checkbox", permission: true, attribute: "allow-reordering" } }`. Use `get options()` and a bubbling `optionschange` event when the declaration changes. The name `edit` is reserved for author-only controls.

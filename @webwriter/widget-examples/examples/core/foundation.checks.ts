@@ -3,11 +3,38 @@
 // interaction watch, the development warning, and the harness clocks.
 import { assert, check, equal, events, fakeFrames, frame, listeners, mount, point, pointer, settled, typeInto, warnings } from "../../test/harness";
 import { html, LitElement } from "lit";
+import { withStatePreservingMoves, withWidgetRuntime } from "@webwriter/widget";
 import { ModuleCore, watchAllowed } from "@webwriter/widget/base";
 import { PointerGesture, type GestureSample } from "@webwriter/widget/gesture";
 import { adoptStyles } from "@webwriter/widget/styles";
-import { transaction, transactionOpen, type TransactionEndDetail } from "@webwriter/widget/transaction";
+import { transaction, transactionOpen, type TransactionDetail } from "@webwriter/widget/transaction";
 import { CoreController } from "@webwriter/lit/base";
+
+class NativeWidget extends withStatePreservingMoves(withWidgetRuntime(HTMLElement)) {
+    static get observedAttributes() { return [...super.observedAttributes, "data-label"]; }
+    connections = 0;
+    connectedCallback() {
+        super.connectedCallback();
+        this.connections++;
+    }
+}
+customElements.define("ww-native-runtime-check", NativeWidget);
+
+check("runtime: native attributes extend observation and an opted-in move keeps the connection", async () => {
+    const container = await mount(`<div><div lang="en"><ww-native-runtime-check data-label="first"></ww-native-runtime-check></div><div lang="de" contenteditable></div></div>`);
+    const widget = container.querySelector("ww-native-runtime-check") as NativeWidget;
+    const snapshots = () => widget.widgetRuntime.getSnapshot();
+    equal([snapshots().attributes["data-label"], snapshots().lang, snapshots().editable], ["first", "en", false]);
+    let notified: string | null = null;
+    const stop = widget.widgetRuntime.subscribe(() => { notified = snapshots().attributes["data-label"]; });
+    try {
+        widget.setAttribute("data-label", "updated");
+        equal(notified, "updated");
+        container.lastElementChild!.moveBefore(widget, null);
+        equal([widget.connections, snapshots().lang, snapshots().editable], [1, "de", true]);
+    }
+    finally { stop(); }
+});
 
 // ── Styles ────────────────────────────────────────────────────────────────
 
@@ -52,43 +79,46 @@ check("transaction: transactionOpen() answers per host, through a pending promis
     assert(!transactionOpen(host), "closed after a change that throws");
 });
 
-check("transaction: a host that leaves the document ends at once, from where it was attached", async () => {
+check("transaction: the document observes one signal per step even if the host disconnects", async () => {
     const box = await mount("<div><section><p></p></section></div>");
     const section = box.querySelector("section")!;
     const host = box.querySelector("p")!;
-    const ends: [string, boolean][] = [];
+    const signals: AbortSignal[] = [];
+    const ends: boolean[] = [];
     const abort = new AbortController();
     document.addEventListener(
-        "ww-transactionend",
-        (event) => void ends.push([(event.target as Element).localName, (event as CustomEvent<TransactionEndDetail | null>).detail?.host === host]),
+        "ww-transaction",
+        (event) => {
+            assert(event.bubbles && event.composed && event.composedPath()[0] === host);
+            const { signal } = (event as CustomEvent<TransactionDetail>).detail;
+            assert(!signal.aborted);
+            signals.push(signal);
+            signal.addEventListener("abort", () => ends.push(host.isConnected));
+        },
         { signal: abort.signal },
     );
-    const starts = events("ww-transactionstart");
-    let own = 0;
-    host.addEventListener("ww-transactionend", (event) => event.target === host && own++);
 
     let finish!: () => void;
     const pending = transaction(host, () => new Promise<void>((done) => (finish = done)));
     section.append(host); // a move within one task keeps the transaction open
     await frame();
-    assert(transactionOpen(host) && ends.length === 0, "a moved host stays open");
+    assert(transactionOpen(host) && !signals[0].aborted && ends.length === 0, "a moved host stays open");
     host.remove();
     await frame();
-    equal(ends, [["section", true]], "the end that reaches the document comes from the former parent and names the host");
-    equal(own, 1, "listeners on the host itself still get the host's own end");
-    assert(!transactionOpen(host));
+    equal(ends, [false], "the document's listener saw the abort after removal");
+    assert(signals[0].aborted && !transactionOpen(host));
     finish();
     await pending;
-    equal([ends.length, own], [1, 1], "the promise that settles later sends no second end");
+    equal(ends, [false], "settling the promise later does not close the transaction twice");
 
     section.append(host);
     transaction(host, () => host.remove());
-    equal(ends, [["section", true], ["section", true]], "also when the change itself removes the host");
+    equal(ends, [false, false], "also when the change itself removes the host");
 
     section.append(host);
     transaction(host, () => {});
-    equal(ends[2], ["p", false], "a connected host sends its own end, without detail");
-    equal(starts.stop().length, 3);
+    equal(ends, [false, false, true], "a connected host closes its step the same way");
+    equal([signals.length, new Set(signals).size], [3, 3], "each transaction has its own signal");
     abort.abort();
 });
 
@@ -225,7 +255,7 @@ check("watch: watchAllowed on an element inside a widget follows the widget's at
 
 class PublicMember extends HTMLElement {
     permissions?: unknown;
-    actions?: unknown;
+    options?: unknown;
 }
 customElements.define("ww-public-member", PublicMember);
 
@@ -235,7 +265,10 @@ check("warning: a core in a public member that the editor reads as a declaration
     for (const host of hosts) {
         host.attachShadow({ mode: "open" });
         const core = new Hold(host);
-        host.actions = core;
+        host.permissions = core;
+        core.connect();
+        core.disconnect();
+        host.options = core;
         core.connect();
         core.disconnect();
     }
@@ -243,8 +276,8 @@ check("warning: a core in a public member that the editor reads as a declaration
     fine.attachShadow({ mode: "open" });
     new Hold(fine).connect();
     const messages = log.stop();
-    equal(messages.length, 1, "once for the class, and not for a core that is held elsewhere");
-    assert(/<ww-public-member>.*"actions".*private field/.test(messages[0]), messages[0]);
+    equal(messages.length, 1, "once for the reserved member, and no warning for permissions");
+    assert(/<ww-public-member>.*"options".*private field/.test(messages[0]), messages[0]);
 });
 
 // ── Binding ───────────────────────────────────────────────────────────────

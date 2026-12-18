@@ -1,5 +1,5 @@
 import type {Signal} from "@angular/core"
-import type {ActionDeclaration, WidgetHost} from "@webwriter/widget"
+import type {ActionDeclaration} from "@webwriter/widget"
 import type {
   ExerciseActionName,
   ExerciseActions,
@@ -12,6 +12,7 @@ import type {
 import type {BindingOptions, ModuleRef} from "./base.js"
 
 export {
+  withExercise,
   exerciseAggregate,
   exerciseMessages,
   exerciseOptions,
@@ -62,18 +63,12 @@ export type ExerciseBinding<Response, Solution = Response, Score extends Exercis
   respond(response: Response | undefined): void
   /** The solution in edit mode, the response in read mode. */
   answer(value: Response & Solution): void
-  formReset(): void
-  formDisabled(disabled: boolean): void
-  formStateRestore(state: unknown, mode?: string): void
 }
 
 /**
- * Binds the Exercise helper. The host gets the `actions` declaration and the
+ * Binds the Exercise helper. The host gets the `options` declaration and the
  * methods `check()`, `reset()` and `showSolution()`, unless the class has them.
  */
 export function injectExercise<Response, Solution = Response, Score extends ExerciseScore = ExerciseScore>(
-  options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "actions">,
+  options: Omit<BindingOptions<ExerciseOptions<Response, Solution, Score>>, "declareOptions">,
 ): ExerciseBinding<Response, Solution, Score>
-
-/** The binding of a widget, for `formResetCallback()` and the other callbacks of a form-associated class. */
-export function exerciseOf(host: WidgetHost): ExerciseBinding<any, any, any> | undefined

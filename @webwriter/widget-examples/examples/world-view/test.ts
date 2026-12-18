@@ -9,16 +9,16 @@ import { BOARD, type WorldView } from "./index";
 
 // ── Probe: a core on a plain element ──────────────────────────────────────
 
-/** A plain element on the core alone. `GapProbe.options` is taken by the next instance. */
+/** A plain element on the core alone. `GapProbe.configuration` is taken by the next instance. */
 class GapProbe extends HTMLElement {
-    static options: ViewportOptions = {};
+    static configuration: ViewportOptions = {};
     core!: ViewportCore;
     /** Every `ww-viewportfit` that reached the host. */
     fits: ViewportFitDetail[] = [];
     connectedCallback() {
         if (!this.core) {
-            this.core = new ViewportCore(this, GapProbe.options);
-            GapProbe.options = {};
+            this.core = new ViewportCore(this, GapProbe.configuration);
+            GapProbe.configuration = {};
             this.addEventListener("ww-viewportfit", (event) => this.fits.push((event as CustomEvent<ViewportFitDetail>).detail));
         }
         this.core.connect();
@@ -37,7 +37,7 @@ const BIG: WorldBox = { x: 0, y: 0, width: 800, height: 500 };
 const SMALL: WorldBox = { x: 0, y: 0, width: 100, height: 50 };
 
 async function probe(template: string, options: ViewportOptions = {}, attributes = `style="width: 400px"`) {
-    GapProbe.options = options;
+    GapProbe.configuration = options;
     const host = await mount<GapProbe>(`<ww-gap-probe ${attributes}><template shadowrootmode="open">${template}</template></ww-gap-probe>`);
     await until(() => host.core.getSnapshot().width > 0, "the probe's viewport never opened");
     await frame(2);
@@ -235,7 +235,7 @@ check("centerOn and setView: animated, and never under prefers-reduced-motion", 
 });
 
 check("centerOn: a call before the window has a size is applied when it opens", async () => {
-    GapProbe.options = { bounds: () => BIG, margin: 5000 };
+    GapProbe.configuration = { bounds: () => BIG, margin: 5000 };
     const host = await mount<GapProbe>(`<ww-gap-probe style="width: 400px; display: none"><template shadowrootmode="open">${surface()}</template></ww-gap-probe>`);
     let done = false;
     const call = host.core.centerOn({ x: 700, y: 200 }, 1).then(() => (done = true));
@@ -636,7 +636,7 @@ check("drag: without the viewport option a world target is measured as a point t
 /** A plain widget that has only a style in its shadow root when it connects, and gets its stage at the first render. */
 function late(tag: string, stage: string) {
     class Late extends HTMLElement {
-        static actions = { go: { shortcut: "G" } };
+        options = { go: { type: "button" as const, shortcut: "G" } };
         core = new ShortcutsCore(this);
         constructor() {
             super();
@@ -686,7 +686,7 @@ check("shortcuts: a widget whose first render has nothing to focus is reported a
 
 check("shortcuts: a Lit widget with its stage in the first render is not reported at load", async () => {
     class Stage extends LitElement {
-        static actions = { go: { shortcut: "G" } };
+        options = { go: { type: "button" as const, shortcut: "G" } };
         readonly #shortcuts = new Shortcuts(this);
         go() {}
         render() {

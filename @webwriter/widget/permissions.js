@@ -1,11 +1,7 @@
 import { ModuleCore, warnOnce } from "./base.js";
 import { adoptStyles } from "./styles.js";
+import { isRecord, widgetControls, widgetOptionDeclaration } from "./widget-options.js";
 const PERMISSIONS_REQUEST = "ww-permissionsrequest";
-function isDeclarationMap(value) {
-  if (!value || typeof value !== "object") return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 function widgetOf(element) {
   let widget = element;
   for (let root = widget.getRootNode(); root instanceof ShadowRoot; root = widget.getRootNode()) widget = root.host;
@@ -39,10 +35,15 @@ class PermissionsCore extends ModuleCore {
    * one, as in the editor. `edit` is reserved and never a permission.
    */
   get names() {
-    const names = Object.keys(this.#declarations);
-    if (!names.includes("edit")) return names;
-    warnOnce(this.host.constructor, "permission:edit", `<${this.host.localName}>: "edit" is reserved for author-only controls and cannot be the name of a permission.`);
-    return names.filter((name) => name !== "edit");
+    return Object.keys(this.#declarations);
+  }
+  get #declarations() {
+    const declarations = widgetControls(this.host).permissions;
+    if (Object.hasOwn(declarations, "edit")) {
+      warnOnce(this.host.constructor, "permission:edit", `<${this.host.localName}>: "edit" is reserved for author-only controls and cannot be the name of a permission.`);
+      delete declarations.edit;
+    }
+    return declarations;
   }
   /**
    * The attribute that grants a permission, by the editor's rule: `attribute`
@@ -50,14 +51,13 @@ class PermissionsCore extends ModuleCore {
    * name, then the lowercase name. The `attribute` option comes first.
    */
   attributeOf(name) {
+    return this.#attributeOf(name, this.#declarations[name]);
+  }
+  #attributeOf(name, raw) {
     const mapped = this.#options.attribute?.(name);
     if (mapped) return mapped;
-    const declaration = this.#declarations[name];
-    if (isDeclarationMap(declaration) && typeof declaration.attribute === "string") return declaration.attribute;
-    const properties = this.host.constructor.elementProperties;
-    const property = properties instanceof Map ? properties.get(name) : void 0;
-    const attribute = isDeclarationMap(property) ? property.attribute : void 0;
-    return typeof attribute === "string" ? attribute : name.toLowerCase();
+    const declaration = widgetOptionDeclaration(this.host, name, raw ?? {});
+    return isRecord(declaration) && typeof declaration.attribute === "string" ? declaration.attribute : name.toLowerCase();
   }
   /** True in edit mode. */
   get editing() {
@@ -73,7 +73,8 @@ class PermissionsCore extends ModuleCore {
   can(name) {
     if (this.editing) return true;
     if (name === "edit") return false;
-    if (this.names.includes(name)) return this.host.hasAttribute(this.attributeOf(name));
+    const declarations = this.#declarations;
+    if (Object.hasOwn(declarations, name)) return this.host.hasAttribute(this.#attributeOf(name, declarations[name]));
     return this.#widget?.can(name) ?? false;
   }
   getSnapshot() {
@@ -90,6 +91,9 @@ class PermissionsCore extends ModuleCore {
     this.cleanup(adoptStyles(this.root, "[data-ww-can][hidden] { display: none !important; }"));
     const runtime = this.#runtime;
     if (runtime) this.cleanup(runtime.subscribe(() => this.#update()));
+    this.listen(this.host, "optionschange", (event) => {
+      if (event.target === this.host) this.#update();
+    });
     this.#observer = new MutationObserver(() => this.#update());
     this.cleanup(() => {
       this.#observer?.disconnect();
@@ -107,27 +111,26 @@ class PermissionsCore extends ModuleCore {
   get #runtime() {
     return this.host.widgetRuntime;
   }
-  get #declarations() {
-    const host = this.host;
-    const own = host.permissions;
-    if (isDeclarationMap(own)) return own;
-    const shared = host.constructor.permissions;
-    return isDeclarationMap(shared) ? shared : {};
-  }
   #update(force = false) {
-    const names = this.names;
-    const attributes = ["contenteditable", ...names.map((name) => this.attributeOf(name))];
+    const declarations = this.#declarations;
+    const attributes = ["contenteditable"];
+    const granted = [];
+    for (const [name, raw] of Object.entries(declarations)) {
+      const attribute = this.#attributeOf(name, raw);
+      attributes.push(attribute);
+      if (this.host.hasAttribute(attribute)) granted.push(name);
+    }
     if (this.#observer && attributes.join() !== this.#observed) {
       this.#observed = attributes.join();
       this.#observer.observe(this.host, { attributeFilter: attributes });
     }
     const editing = this.editing;
-    const granted = names.filter((name) => this.host.hasAttribute(this.attributeOf(name)));
     const before = this.#snapshot;
     const changed = force || editing !== before.editing || granted.join() !== before.granted.join();
     if (changed) this.#snapshot = { editing, granted };
     for (const element of this.root.querySelectorAll("[data-ww-can]")) {
-      const allowed = this.can(element.dataset.wwCan);
+      const name = element.dataset.wwCan;
+      const allowed = editing || name !== "edit" && (Object.hasOwn(declarations, name) ? granted.includes(name) : this.#widget?.can(name) ?? false);
       if (element.dataset.wwCanMode === "disable") {
         if (element.inert === allowed) element.inert = !allowed;
       } else if (!!element.hidden === allowed) element.hidden = !allowed;

@@ -2,7 +2,7 @@
 
 ## Establish the current behavior
 
-Identify the target widget exports, their package manifest, existing tests and fixtures, and the author and reader tasks affected by the request. Start with the declared badges and add checks for capabilities the request affects. Use the whole catalog for a broad review and mark unrelated capabilities out of scope.
+Identify the target widget exports, their package manifest, existing tests and fixtures, and the author and reader tasks affected by the request. Start with the resolved badges and add checks for capabilities the request affects. Use the whole catalog for a broad review and mark unrelated capabilities out of scope.
 
 ```sh
 npx -y @webwriter/guidance badges ./package.json
@@ -10,7 +10,7 @@ npx -y @webwriter/guidance badges
 npx -y @webwriter/guidance retrieve "reference/keywords,guides/focus,guides/sharing"
 ```
 
-`badges` uses the documentation's badge-to-guide mapping and reports guide IDs for `retrieve`. With a manifest path it resolves declared keywords, retaining specific language tags, formats, and migration versions. It reports unknown or malformed keywords and invalid ISCED codes on standard error and sets a failing exit status. The keyword reference lists valid values, the evidence for each badge and the ISCED code lists. Retrieve the guides for the checks in scope. For a package with several widget exports, verify which exports support each relevant package-level claim.
+`badges` uses the documentation's badge-to-guide mapping and reports guide IDs for `retrieve`. With a manifest path it infers badges from the exports, editing configuration and custom elements manifest and resolves declared keywords, retaining specific language tags, formats and migration versions. It reports unknown or malformed keywords and invalid ISCED codes on standard error and sets a failing exit status. The keyword reference lists valid values, the evidence for each badge and the ISCED code lists. Retrieve the guides for the checks in scope. For a package with several widget exports, verify which exports support each relevant package-level claim.
 
 Keep an audit row for each relevant badge and each declared value. Record the affected export, expected behavior, observed behavior and evidence, and status. Use `Verified`, `Gap`, `Needs decision`, `Out of scope`, or `Unverified` when evidence is unavailable. A manifest entry alone is a claim. Verify it against behavior.
 
@@ -37,4 +37,4 @@ For example, if a poll's default sharing scope is unclear, ask who should see vo
 
 ## Verify and report
 
-Test the affected flows with a fresh widget and representative saved content. Recheck the declared badge claims against the result. Update manifest keywords to reflect verified capabilities within the agreed scope. If a badge is unsupported and retaining or dropping the capability is a design decision, record the gap and ask. Report completed fixes and evidence alongside any pending decisions or unverified claims.
+Test the affected flows with a fresh widget and representative saved content. Recheck the declared badge claims against the result. Keep `webwriter-widget` for discovery. Omit badges the CLI already infers and update the remaining keywords to reflect verified capabilities within the agreed scope. If a badge is unsupported and retaining or dropping the capability is a design decision, record the gap and ask. Report completed fixes and evidence alongside any pending decisions or unverified claims.

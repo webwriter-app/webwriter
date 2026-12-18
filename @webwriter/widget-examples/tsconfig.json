@@ -14,7 +14,7 @@
     "skipLibCheck": true,
     "useDefineForClassFields": true,
     "verbatimModuleSyntax": true,
-    "types": [],
+    "types": ["vite/client"],
     "paths": {
       "@webwriter/widget": [
         "../widget/index.ts"

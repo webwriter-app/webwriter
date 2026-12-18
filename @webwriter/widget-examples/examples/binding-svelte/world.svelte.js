@@ -1,5 +1,5 @@
 import 'svelte/internal/disclose-version';
-import { withDeclarations, withWidgetRuntime } from "@webwriter/svelte";
+import { withWidgetRuntime } from "@webwriter/svelte";
 import * as $ from 'svelte/internal/client';
 import { dragStore } from "@webwriter/svelte/drag";
 import { shortcutsStore } from "@webwriter/svelte/shortcuts";
@@ -109,10 +109,14 @@ export default function World($$anchor, $$props) {
 
 $.delegate(['click']);
 
-customElements.define('ww-b-world', $.create_custom_element(World, {}, [], [], { mode: 'open' }, (Base) => class World extends withDeclarations(withWidgetRuntime(Base)) {
-	static actions = {
-		fit: { label: { _: "Fit" }, shortcut: "F" },
-		remove: { label: { _: "Remove the last chip" }, shortcut: "Delete" }
+customElements.define('ww-b-world', $.create_custom_element(World, {}, [], [], { mode: 'open' }, (Base) => class World extends withWidgetRuntime(Base) {
+	options = {
+		fit: { type: "button", label: { _: "Fit" }, shortcut: "F" },
+		remove: {
+			type: "button",
+			label: { _: "Remove the last chip" },
+			shortcut: "Delete"
+		}
 	};
 
 	// The Delete key has nothing to do without a chip: the action declines it.

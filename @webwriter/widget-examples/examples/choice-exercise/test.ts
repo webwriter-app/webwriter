@@ -1,8 +1,9 @@
 // Checks of the Exercise helper on a choice question, of its core on a plain
 // element, and of how the helper's own catalogs and a widget's localizer agree.
 import { html } from "lit";
-import { assert, check, equal, events, listeners, mount, mutations, run, settled, typeInto, until, warnings } from "../../test/harness";
-import { ExerciseCore, exerciseMessages, firstOrder, type ExerciseActions } from "@webwriter/widget/exercise";
+import { assert, atTransactionEnd, check, equal, events, listeners, mount, mutations, run, settled, transactions, typeInto, until, warnings } from "../../test/harness";
+import { ExerciseCore, exerciseMessages, firstOrder, withExercise, type ExerciseActions } from "@webwriter/widget/exercise";
+import { widgetInternals } from "@webwriter/widget";
 import type { Catalog } from "@webwriter/widget/localize";
 import { obfuscate, reveal } from "@webwriter/widget/obfuscate";
 import { Exercise } from "@webwriter/lit/exercise";
@@ -45,13 +46,13 @@ check("language: the helper's catalog is a file that is loaded for the language:
         const page = await mount(`<div lang="en">${markup()}</div>`);
         const widget = page.firstElementChild as ChoiceExercise;
         await settled(widget);
-        equal([button(widget, "check").textContent!.trim(), widget.actions.check.label], ["Check", { _: "Check" }]);
+        equal([button(widget, "check").textContent!.trim(), widget.options.check.label], ["Check", { _: "Check" }]);
 
         const log = events("optionschange");
         page.lang = "de";
-        equal([widget.actions.check.label, Object.hasOwn(exerciseMessages.catalogs, "de")], [{ _: "Check" }, false], "the language changed and the catalog is not there: the text is still English");
+        equal([widget.options.check.label, Object.hasOwn(exerciseMessages.catalogs, "de")], [{ _: "Check" }, false], "the language changed and the catalog is not there: the text is still English");
         await until(() => button(widget, "check").textContent!.trim() === "Prüfen", "the helper's text was not rendered again when its catalog arrived");
-        equal(widget.actions.check.label, { _: "Check", de: "Prüfen" }, "the label of the action has the German text as well");
+        equal(widget.options.check.label, { _: "Check", de: "Prüfen" }, "the label of the action has the German text as well");
         equal(log.stop(), ["optionschange", "optionschange"], "the editor is told with the change of language, and again when the catalog has arrived");
     } finally {
         root.removeAttribute("lang");
@@ -65,12 +66,12 @@ check("choice: a click becomes the response, in the data block and in the form v
     equal([widget.response, new FormData(form).has("planet")], [undefined, false], "no response until the reader answers: the form value is null");
 
     let atEnd = "";
-    widget.addEventListener("ww-transactionend", () => (atEnd = block(widget).textContent!), { once: true });
-    const log = events("ww-transactionstart", "ww-transactionend");
+    atTransactionEnd(widget, () => (atEnd = block(widget).textContent!));
+    const log = transactions();
     const changes = mutations(widget);
     await click(widget, "b");
     equal([widget.response, stored(widget), new FormData(form).get("planet")], [["b"], { choice: ["b"] }, `["b"]`]);
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"], "one undo step");
+    equal(log.stop(), ["start", "end"], "one undo step");
     equal(JSON.parse(atEnd), { choice: ["b"] }, "with the write inside it");
     equal(changes.stop().filter((record) => record.target !== block(widget)).length, 0, "nothing but the data block was written to the document");
 
@@ -124,7 +125,7 @@ check("choice: submitted locks the interface; a change by the widget withdraws i
     const widget = await mount<ChoiceExercise>(markup(`submitted`, `{"choice":["b"]}`));
     equal(ticked(widget), ["b"], "the stored response is shown");
     assert(inputs(widget).every((each) => each.disabled) && button(widget, "check").disabled && button(widget, "reset").disabled, "inputs and buttons are disabled");
-    equal([widget.actions.check.disabled, widget.actions.reset.disabled], [true, true], "and the actions unavailable");
+    equal([widget.options.check.disabled, widget.options.reset.disabled], [true, true], "and the actions unavailable");
     const changes = mutations(widget);
     input(widget, "c").click();
     await settled(widget);
@@ -136,11 +137,11 @@ check("choice: submitted locks the interface; a change by the widget withdraws i
     assert(widget.hasAttribute("submitted") && inputs(widget).every((each) => each.disabled), "and the submission stays");
 
     let atEnd: [string | null, string] | undefined;
-    widget.addEventListener("ww-transactionend", () => (atEnd = [widget.getAttribute("submitted"), block(widget).textContent!]), { once: true });
-    const log = events("ww-transactionstart", "ww-transactionend");
+    atTransactionEnd(widget, () => (atEnd = [widget.getAttribute("submitted"), block(widget).textContent!]));
+    const log = transactions();
     widget.reset(); // any change the widget makes to the response
     equal(atEnd, [null, "{}"], "the attribute and the data block changed inside one transaction");
-    equal(log.stop(), ["ww-transactionstart", "ww-transactionend"]);
+    equal(log.stop(), ["start", "end"]);
     await settled(widget);
     assert(!inputs(widget).some((each) => each.disabled), "unlocked");
     await click(widget, "a");
@@ -181,7 +182,7 @@ check("choice: Check marks each choice and speaks the summary from the helper's 
 
 check("choice: with feedback=\"submit\" there is no Check, and the feedback is shown and spoken with the submission", async () => {
     const widget = await mount<ChoiceExercise>(markup(`feedback="submit" lang="en"`));
-    assert(button(widget, "check").hidden && widget.actions.check.disabled, "no Check button and no Check action");
+    assert(button(widget, "check").hidden && widget.options.check.disabled, "no Check button and no Check action");
     await click(widget, "a");
     widget.check();
     await settled(widget);
@@ -198,13 +199,13 @@ check("choice: in edit mode the same click records the solution, obfuscated, in 
     const widget = await mount<ChoiceExercise>(markup(`contenteditable multiple lang="en"`, "{}", null));
     equal([widget.solution, text(widget, "instruction")], [undefined, "Tick the correct answers."]);
     assert(!button(widget, "check"), "an author gets no Check button");
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     let atEnd: string | null = null;
-    widget.addEventListener("ww-transactionend", () => (atEnd = widget.getAttribute("solution")), { once: true });
+    atTransactionEnd(widget, () => (atEnd = widget.getAttribute("solution")));
     input(widget, "b").click();
-    equal([log.log, widget.hasAttribute("solution")], [["ww-transactionstart"], false], "the step is open and the attribute not written yet");
+    equal([log.log, widget.hasAttribute("solution")], [["start"], false], "the step is open and the attribute not written yet");
     await settled(widget);
-    equal([log.stop(), reveal(atEnd)], [["ww-transactionstart", "ww-transactionend"], ["b"]], "it ended after the render that wrote the attribute");
+    equal([log.stop(), reveal(atEnd)], [["start", "end"], ["b"]], "it ended after the render that wrote the attribute");
     await click(widget, "a");
     equal([widget.solution, ticked(widget)], [["a", "b"], ["a", "b"]], "the author sees the solution ticked");
     assert(!widget.getAttribute("solution")!.includes("a") || !widget.getAttribute("solution")!.includes('"'), "not readable in the source");
@@ -217,7 +218,7 @@ check("choice: in edit mode the same click records the solution, obfuscated, in 
 
 check("choice: showing the solution needs the permission, and the action is a toggle", async () => {
     const widget = await mount<ChoiceExercise>(markup(`lang="en"`));
-    assert(button(widget, "reveal").hidden && widget.actions.showSolution!.disabled, "hidden and unavailable without the permission");
+    assert(button(widget, "reveal").hidden && widget.options.showSolution!.disabled, "hidden and unavailable without the permission");
     widget.showSolution();
     await settled(widget);
     equal(marks(widget), ["none", "none", "none"], "calling the action without the permission shows nothing");
@@ -286,7 +287,7 @@ check("choice: a removed widget leaves no listener behind", async () => {
     widget.remove();
     equal(listeners(), before, "nothing left on window or document");
     assert(!widget.shadowRoot!.querySelector("[data-ww-live]"), "the live region is gone");
-    assert(!Object.hasOwn(widget, "actions"), "the actions are the getter of the class: the helper never put anything on the instance");
+    assert(!Object.hasOwn(widget, "options"), "the actions are the getter of the class: the helper never put anything on the instance");
     parent.append(widget);
     await settled(widget);
     equal([ticked(widget), listeners(widget, widget.shadowRoot!)], [["b"], internal], "it works again after a reconnect, with the same listeners");
@@ -320,9 +321,9 @@ check("language: the helper's text and the widget's own text are in the same lan
     observer.disconnect();
 
     // Drawer labels are localized text maps with one entry per catalog that has arrived: the editor picks the author's language.
-    equal(widget.actions.check.label, { _: "Check", de: "Prüfen" });
-    equal(widget.actions.showSolution!.label, { _: "Show solution", de: "Lösung anzeigen" });
-    equal((ChoiceExercise.options.feedback.options[1].label as Record<string, string>).de, "Nach dem Abgeben");
+    equal(widget.options.check.label, { _: "Check", de: "Prüfen" });
+    equal(widget.options.showSolution!.label, { _: "Show solution", de: "Lösung anzeigen" });
+    equal((widget.options.feedback.options[1].label as Record<string, string>).de, "Nach dem Abgeben");
     // The helper still tells the editor with every change of the widget's language: a catalog may have arrived with it,
     // and a widget may pass labels in its own language. The German catalog was there, so it is once per change.
     equal(log.stop(), ["optionschange", "optionschange"], "a language change sends one optionschange");
@@ -333,11 +334,11 @@ type Deferred = { promise: Promise<Catalog>; resolve(catalog: Catalog): void };
 function probe(targetLocales: string[], sourceLocale = "en") {
     let resolve!: Deferred["resolve"];
     const gate: Deferred = { promise: new Promise((done) => (resolve = done)), resolve: (catalog) => resolve(catalog) };
-    class LanguageProbe extends ExampleElement {
-        static formAssociated = true;
+    class LanguageProbe extends withExercise(ExampleElement) {
         localize = localizer(this, { sourceLocale, targetLocales, load: () => gate.promise });
         msg = this.localize.msg;
         exercise = new Exercise<string>(this, { response: () => undefined, respond: () => {}, solution: () => undefined, score: () => ({ correct: 0, total: 0 }) });
+        get options() { return this.exercise.options; }
         check() {}
         reset() {}
         render() {
@@ -391,12 +392,11 @@ check("language: inside another shadow tree the widget and the helper's text bot
 
 /** The declaration the helper puts on the instance. Declared as an accessor, so that a subclass may also define the getter itself. */
 interface PlainAnswer {
-    get actions(): ExerciseActions | undefined;
+    get options(): ExerciseActions | undefined;
 }
 /** A free-text answer on the core alone. */
-class PlainAnswer extends HTMLElement {
-    static formAssociated = true;
-    static options: Partial<ConstructorParameters<typeof ExerciseCore<string>>[1]> = {};
+class PlainAnswer extends withExercise(HTMLElement) {
+    static exerciseConfig: Partial<ConstructorParameters<typeof ExerciseCore<string>>[1]> = {};
     value: string | undefined;
     readonly exercise = new ExerciseCore<string>(this, {
         response: () => this.value,
@@ -404,7 +404,7 @@ class PlainAnswer extends HTMLElement {
         solution: () => reveal(this.getAttribute("solution")) as string | undefined,
         score: (value, solution) => ({ correct: value === solution ? 1 : 0, total: 1 }),
         anchor: () => this.shadowRoot!.querySelector("input"),
-        ...(this.constructor as typeof PlainAnswer).options,
+        ...(this.constructor as typeof PlainAnswer).exerciseConfig,
     });
     constructor() {
         super();
@@ -414,11 +414,15 @@ class PlainAnswer extends HTMLElement {
             this.render();
         });
     }
+    #unsubscribe?: () => void;
     connectedCallback() {
+        this.#unsubscribe = this.exercise.subscribe(() => this.render());
         this.exercise.connect();
         this.render();
     }
     disconnectedCallback() {
+        this.#unsubscribe?.();
+        this.#unsubscribe = undefined;
         this.exercise.disconnect();
     }
     check() {
@@ -428,9 +432,6 @@ class PlainAnswer extends HTMLElement {
     reset() {
         this.exercise.reset();
         this.render();
-    }
-    formResetCallback() {
-        this.reset();
     }
     render() {
         const field = this.shadowRoot!.querySelector("input")!;
@@ -446,6 +447,7 @@ check("core: a plain element takes part in the form with the same helper", async
     const form = await mount<HTMLFormElement>(`<form><ww-plain-answer name="capital" required lang="de" solution="${obfuscate("Paris")}"></ww-plain-answer></form>`);
     const widget = form.firstElementChild as PlainAnswer;
     const field = widget.shadowRoot!.querySelector("input")!;
+    equal(widgetInternals(widget), widget.exercise.internals, "the host and helper share one ElementInternals");
     equal([new FormData(form).has("capital"), widget.exercise.internals.validity.valueMissing], [false, true]);
     equal(widget.exercise.internals.validationMessage, "Bitte beantworte diese Aufgabe.", "the validation message is in the widget's language");
     widget.lang = "en";
@@ -454,39 +456,38 @@ check("core: a plain element takes part in the form with the same helper", async
     typeInto(field, "Lyon", "input", "change");
     equal(new FormData(form).get("capital"), "Lyon", "a text response is the form value as it is, not as JSON");
     assert(widget.exercise.internals.validity.valid && form.checkValidity());
-    equal(Object.keys(widget.actions!), ["check", "reset"], "no showSolution without a permission for it");
+    equal(Object.keys(widget.options!), ["check", "reset"], "no showSolution without a permission for it");
     widget.check();
     equal([widget.shadowRoot!.querySelector("output")!.textContent, live(widget)], ["0 of 1 correct.", "0 of 1 correct."]);
 
     widget.setAttribute("submitted", "");
     await until(() => widget.exercise.getSnapshot().locked, "the core follows the attribute by itself");
     widget.render();
-    assert(field.disabled && widget.actions!.check.disabled, "locked");
+    assert(field.disabled && widget.options!.check.disabled, "locked");
     widget.reset();
     assert(!widget.hasAttribute("submitted") && !field.disabled, "a change by the widget withdraws the submission");
     form.reset();
     equal([widget.value, new FormData(form).has("capital")], [undefined, false]);
 
     widget.remove();
-    assert(!Reflect.has(widget, "actions") && !widget.shadowRoot!.querySelector("[data-ww-live]"), "disconnected: the declaration and the live region are gone");
+    assert(!Reflect.has(widget, "options") && !widget.shadowRoot!.querySelector("[data-ww-live]"), "disconnected: the declaration and the live region are gone");
     widget.setAttribute("submitted", "");
     await settled(widget);
     assert(!widget.exercise.getSnapshot().submitted, "and the core no longer follows the widget's attributes");
 });
 
 check("core: development warnings for a class that cannot take part in Submit or lacks an action's method, and the ways to opt out", async () => {
-    class NoForm extends PlainAnswer {
-        static formAssociated = false;
-    }
+    class NoForm extends PlainAnswer {}
+    Object.defineProperty(NoForm, "formAssociated", { value: false });
     class NoReset extends PlainAnswer {}
     Object.defineProperty(NoReset.prototype, "reset", { value: undefined });
     class OwnActions extends PlainAnswer {
-        static options = { actions: false, serialize: (value: string) => value.toUpperCase(), announce: false };
+        static exerciseConfig = { declareOptions: false, serialize: (value: string) => value.toUpperCase(), announce: false };
     }
     class Getter extends PlainAnswer {
         // A plain element is free to declare the getter itself. The helper then leaves it alone.
-        get actions() {
-            return { ...this.exercise.actions, hint: { label: { _: "Hint" }, disabled: false } };
+        get options() {
+            return { ...this.exercise.options, hint: { type: "button" as const, label: { _: "Hint" }, disabled: false } };
         }
     }
     customElements.define("ww-plain-noform", NoForm);
@@ -503,11 +504,11 @@ check("core: development warnings for a class that cannot take part in Submit or
 
     const form = await mount<HTMLFormElement>(`<form><ww-plain-own name="own"></ww-plain-own><ww-plain-getter></ww-plain-getter></form>`);
     const [own, getter] = form.children as unknown as PlainAnswer[];
-    assert(!Reflect.has(own, "actions"), "actions: false leaves the host alone");
+    assert(!Reflect.has(own, "options"), "declareOptions: false leaves the host alone");
     assert(!own.shadowRoot!.querySelector("[data-ww-live]"), "announce: false creates no live region");
     typeInto(own.shadowRoot!.querySelector("input")!, "rome", "change");
     equal(new FormData(form).get("own"), "ROME", "serialize decides the form value");
-    equal(Object.keys(getter.actions!), ["check", "reset", "hint"], "a getter of the class is not replaced");
+    equal(Object.keys(getter.options!), ["check", "reset", "hint"], "a getter of the class is not replaced");
 });
 
 run();

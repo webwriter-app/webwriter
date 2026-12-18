@@ -1,19 +1,18 @@
 // A countdown card as a plain custom element: no Lit and no other framework,
 // only the cores. Every type a setting can hold appears once.
 import { PermissionsCore } from "@webwriter/widget/permissions";
-import { formatDuration, SettingsCore, type EditorOption, type SettingsDeclarations, type SettingValues } from "@webwriter/widget/settings";
+import { formatDuration, SettingsCore, type SettingsDeclarations, type SettingValues } from "@webwriter/widget/settings";
 
 export const settings = {
-    heading: { type: String, default: "Break", maxlength: 24, label: { _: "Heading", de: "Überschrift" }, placeholder: { _: "What the time is for" } },
-    note: { type: String, multiline: true, label: { _: "Note", de: "Notiz" } },
-    length: { type: Number, control: "duration", default: 300, min: 5, max: 7200, group: "time", label: { _: "Length", de: "Dauer" } },
-    start: { type: "time", group: "time", label: { _: "Starts at", de: "Beginnt um" } },
-    day: { type: "date", group: "time", label: { _: "Day", de: "Tag" } },
-    until: { type: "datetime-local", group: "time", label: { _: "Open until" } },
+    heading: { type: "text", default: "Break", maxlength: 24, label: { _: "Heading", de: "Überschrift" }, placeholder: { _: "What the time is for" } },
+    note: { type: "textarea", label: { _: "Note", de: "Notiz" } },
+    length: { type: "duration", default: 300, min: 5, max: 7200, label: { _: "Length", de: "Dauer" } },
+    start: { type: "time", label: { _: "Starts at", de: "Beginnt um" } },
+    day: { type: "date", label: { _: "Day", de: "Tag" } },
+    until: { type: "datetime-local", label: { _: "Open until" } },
     days: {
         type: "select",
         multiple: true,
-        group: "time",
         label: { _: "Days", de: "Tage" },
         options: [
             { value: "mon", label: { _: "Monday", de: "Montag" } },
@@ -21,32 +20,29 @@ export const settings = {
             { value: "fri", label: { _: "Friday", de: "Freitag" } },
         ],
     },
-    size: { type: Number, default: 24, steps: [16, 24, 40, 64], unit: "px", control: "range", group: "look", label: { _: "Size", de: "Größe" } },
-    volume: { type: Number, default: 0.5, min: 0, max: 1, step: 0.1, control: "range", label: { _: "Volume", de: "Lautstärke" }, disabled: (card: { sound: boolean }) => !card.sound && { _: "The sound is off", de: "Der Ton ist aus" } },
-    rounds: { type: Number, default: 1, min: 1, max: 9, step: 1, label: { _: "Rounds", de: "Runden" } },
-    sound: { type: Boolean, default: true, label: { _: "Sound", de: "Ton" } }, // stored as no-sound
-    loop: { type: Boolean, control: "switch", label: { _: "Repeat", de: "Wiederholen" } },
+    size: { type: "range", default: 24, steps: [16, 24, 40, 64], unit: "px", label: { _: "Size", de: "Größe" } },
+    volume: { type: "range", default: 0.5, min: 0, max: 1, step: 0.1, label: { _: "Volume", de: "Lautstärke" }, disabled: (card: { sound: boolean }) => !card.sound && { _: "The sound is off", de: "Der Ton ist aus" } },
+    rounds: { type: "number", default: 1, min: 1, max: 9, step: 1, label: { _: "Rounds", de: "Runden" } },
+    sound: { type: "checkbox", default: true, label: { _: "Sound", de: "Ton" } }, // stored as no-sound
+    loop: { type: "switch", label: { _: "Repeat", de: "Wiederholen" } },
     theme: {
-        type: "select",
+        type: "segmented",
         default: "auto",
-        control: "segmented",
-        group: "look",
         label: { _: "Theme", de: "Thema" },
         options: [{ value: "auto", label: { _: "Automatic", de: "Automatisch" } }, { value: "light", label: { _: "Light", de: "Hell" } }, { value: "dark", label: { _: "Dark", de: "Dunkel" } }],
     },
     shape: {
         type: "select",
         default: "ring",
-        group: "look",
         label: { _: "Shape", de: "Form" },
         options: [
             { value: "ring", label: { _: "Ring" } },
             { label: { _: "Bars", de: "Balken" }, children: [{ value: "bar-thin", label: { _: "Thin", de: "Dünn" } }, { value: "bar-wide", label: { _: "Wide", de: "Breit" } }] },
         ],
     },
-    shows: { type: "select", multiple: true, control: "tree", default: ["minutes", "seconds"], options: [{ value: "hours" }, { value: "minutes" }, { value: "seconds" }], label: { _: "Shows" } },
-    accent: { type: "color", default: "#2563eb", swatches: ["#2563eb", "#16a34a", "#dc2626"], group: "look", label: { _: "Accent", de: "Akzent" } },
-    code: { type: String, pattern: "[A-Z]{3}-\\d{2}", minlength: 6, maxlength: 6, label: { _: "Room code" } },
+    shows: { type: "tree", default: ["minutes", "seconds"], options: [{ value: "hours" }, { value: "minutes" }, { value: "seconds" }], label: { _: "Shows" } },
+    accent: { type: "color", default: "#2563eb", swatches: ["#2563eb", "#16a34a", "#dc2626"], label: { _: "Accent", de: "Akzent" } },
+    code: { type: "text", pattern: "[A-Z]{3}-\\d{2}", minlength: 6, maxlength: 6, label: { _: "Room code" } },
     contact: { type: "email", label: { _: "Contact" } },
     link: { type: "url", label: { _: "More" } },
     phone: { type: "tel", label: { _: "Phone" } },
@@ -106,9 +102,10 @@ export interface SettingsPlain extends SettingValues<typeof settings> {}
 
 export class SettingsPlain extends HTMLElement {
     static settings = settings;
-    static optionGroups = { time: { label: { _: "Time", de: "Zeit" } }, look: { label: { _: "Look", de: "Aussehen" } } };
-    static options = { caption: { type: String, label: { _: "Caption" } } };
-    static permissions = { allowVolume: { label: { _: "Learners may change the volume in this widget" }, attribute: "allow-volume" } };
+    readonly #ownOptions = {
+        caption: { type: "text" as const, label: { _: "Caption" } },
+        allowVolume: { type: "checkbox" as const, permission: true, label: { _: "Learners may change the volume in this widget" }, attribute: "allow-volume" },
+    };
 
     #permissions = new PermissionsCore(this);
     #settings = new SettingsCore(this, { entryTimeout: 400 });
@@ -125,9 +122,15 @@ export class SettingsPlain extends HTMLElement {
         return this.#settings;
     }
 
-    /** The editor's option declarations: the class's own and one per setting. */
-    get options(): Record<string, EditorOption> {
-        return { ...SettingsPlain.options, ...this.#settings.editorOptions() };
+    /** The editor reads the caption, permission and one option per setting. */
+    get options() {
+        const { length, start, day, until, days, size, theme, shape, accent, ...rest } = this.#settings.editorOptions();
+        return {
+            ...this.#ownOptions,
+            ...rest,
+            time: { label: { _: "Time", de: "Zeit" }, controls: { length, start, day, until, days } },
+            look: { label: { _: "Look", de: "Aussehen" }, controls: { size, theme, shape, accent } },
+        };
     }
 
     connectedCallback() {

@@ -1,6 +1,6 @@
 {
   "name": "@webwriter/guidance",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "WebWriter widget documentation search, coding agent skill, and the AI guidance WebWriter shares with Edumix",
   "license": "MIT",
   "type": "module",
@@ -22,6 +22,7 @@
     "ai-guidance.json",
     "cli.mjs",
     "docs.mjs",
+    "dist/package-manifest.js",
     "dist/widget-docs.json",
     "skills"
   ],

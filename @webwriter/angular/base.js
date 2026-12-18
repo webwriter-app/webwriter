@@ -58,7 +58,7 @@ export function injectModule(Core, options = {}, setup) {
 
 /**
  * Puts the handlers on the host as methods for the lifetime of the component,
- * for the actions the widget declares in `static actions`: the editor and
+ * for the actions the widget declares in `options`: the editor and
  * Shortcuts call `host[name]()`; a handler that returns `false` declines the key.
  * A method the host class defines itself is left alone.
  */
@@ -73,20 +73,4 @@ export function injectActions(handlers) {
   inject(DestroyRef).onDestroy(() => {
     for(const name of defined) delete host[name]
   })
-}
-
-/**
- * Defines a getter on the host for the lifetime of the component, unless the host class has a member of that name.
- * The accessor that `createAngularWidget` installs for static declarations with function texts is replaced for
- * that time: the getter is expected to include those declarations. Returns the function that removes it.
- */
-export function declareOnHost(host, name, get) {
-  const own = Object.getOwnPropertyDescriptor(host, name)
-  const replaced = own?.get?.declared ? own : undefined
-  if(name in host && !replaced) return () => {}
-  Object.defineProperty(host, name, {get, configurable: true, enumerable: true})
-  return () => {
-    if(replaced) Object.defineProperty(host, name, replaced)
-    else delete host[name]
-  }
 }

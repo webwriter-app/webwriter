@@ -1,6 +1,7 @@
 var mr_default = {
   cancelled: "रद्द केले.",
-  notAllowed: "रद्द केले. येथे आता हे करण्यास परवानगी नाही."
+  notAllowed: "रद्द केले. येथे आता हे करण्यास परवानगी नाही.",
+  fileTooLarge: (size) => `फाइल खूप मोठी आहे. कमाल आकार ${size} आहे.`
 };
 export {
   mr_default as default

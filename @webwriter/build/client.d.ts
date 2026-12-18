@@ -253,3 +253,10 @@ declare module '*/generated/locale-codes' {
   export const targetLocales: readonly string[];
   export const allLocales: readonly string[];
 }
+declare module '@webwriter/build/test' {
+  /** Connect a receiver to one published entry and abort its lifetime with disconnect(). */
+  export function connectEffect(widget: HTMLElement, attribute: string, source: import('@webwriter/widget').SignalDeclaration): {
+    lifetime: AbortSignal;
+    disconnect(): void;
+  };
+}

@@ -39,7 +39,7 @@ export declare class SceneController extends CoreController<SceneCore> {
     toSVG(options?: SnapshotOptions): string | null;
     /** The first scene as a picture: PNG by default, `scale` pixels per scene pixel (2 by default), `type` a MIME type such as `image/jpeg`. Rejects for an empty scene. */
     toImage(options?: ImageOptions): Promise<Blob>;
-    /** True while the document is printed (`beforeprint` to `afterprint`, the `print` media query, or the editor's `ww-beforeprint` class on the widget). A scene prints at print resolution by itself; this is for a widget that adapts further. */
+    /** True between the owning window's `beforeprint` and `afterprint` events or while its `print` media query matches. The scene prepares its own print rendering. */
     get printing(): boolean;
     /** Reads every computed style again, for a change of style that no observer sees, such as a new style rule. */
     restyle(): void;

@@ -30,6 +30,8 @@ const { metafile } = await build({
     sourcemap: true,
     metafile: true,
     logLevel: "warning",
+    // The local editor package uses this mode to omit Vite's locale glob imports.
+    define: { "import.meta.env.MODE": '"reader"' },
     // The frameworks of the bindings (react, vue, svelte, @angular/*) are installed in the checkout only.
     nodePaths: [frameworkModules],
     plugins: [repositoryLibraries()],

@@ -50,7 +50,7 @@ customElements.define("ww-print-lit", LitNote);
 const noteOf = (host: Element) => host.shadowRoot!.querySelector<HTMLElement>("[data-ww-print-note]")!;
 const ENGLISH = printMessages.defaults.note;
 
-check("print note: a note at the end of the shadow root that is hidden on screen and shown for the editor's class", async () => {
+check("print note: the note is ready in the shadow root and print media controls its visibility", async () => {
     const host = await mount<PlainNote>(`<ww-print-plain></ww-print-plain>`);
     await frame();
     const note = noteOf(host);
@@ -59,11 +59,22 @@ check("print note: a note at the end of the shadow root that is hidden on screen
     equal(host.shadowRoot!.lastElementChild, note, "at its end");
     equal(note.textContent, ENGLISH, "in English without a language");
     equal(getComputedStyle(note).display, "none", "hidden on screen");
-    host.classList.add("ww-beforeprint");
-    equal(getComputedStyle(note).display, "block", "shown while the editor prints");
-    host.classList.remove("ww-beforeprint");
-    equal(getComputedStyle(note).display, "none", "and hidden again");
+    const rules = host.shadowRoot!.adoptedStyleSheets.flatMap((sheet) => [...sheet.cssRules]);
+    const print = rules.find((rule): rule is CSSMediaRule => rule instanceof CSSMediaRule && rule.conditionText === "print");
+    assert(print && [...print.cssRules].some((rule) => rule instanceof CSSStyleRule && note.matches(rule.selectorText) && rule.style.display === "block"), "shown in print media");
     equal(host.note.getSnapshot(), { text: ENGLISH, address: null }, "the snapshot");
+});
+
+check("print note: styles and the address belong to the document that hosts the widget", async () => {
+    const frame = await mount<HTMLIFrameElement>("<iframe></iframe>");
+    const doc = frame.contentDocument!;
+    doc.head.innerHTML = '<link rel="canonical" href="https://example.org/lesson">';
+    const host = doc.body.appendChild(document.createElement("ww-print-template"));
+    const note = noteOf(host);
+    equal(note.querySelector("[data-ww-print-address]")?.textContent, "https://example.org/lesson");
+    equal(doc.defaultView!.getComputedStyle(note).display, "none");
+    host.remove();
+    equal(host.shadowRoot!.adoptedStyleSheets.length, 0);
 });
 
 check("print note: the text is in the widget's language, in every shipped language", async () => {

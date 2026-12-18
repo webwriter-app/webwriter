@@ -1,32 +1,17 @@
 import {ModuleCore, warnOnce, type CoreOptions} from "./base.js"
 import {Messages, type MessagesOption} from "./messages.js"
 import {shortcutsMessages, type ShortcutsMessages} from "./messages/shortcuts/index.js"
-import type {ActionDeclaration} from "./options.js"
+import type {ActionDeclaration, ShortcutKey} from "./options.js"
 import {can} from "./permissions.js"
 import {transaction} from "./transaction.js"
+import {widgetControls, widgetMethod} from "./widget-options.js"
 
 export {shortcutsMessages, type ShortcutsMessages} from "./messages/shortcuts/index.js"
 
-/**
- * The fields of an entry in `static actions` that this module reads:
- * `shortcut` and `can`, which it adds to the editor's action declaration, and
- * the fields of that declaration that decide whether a key may run the action.
- */
-export type ShortcutAction = Readonly<Pick<ActionDeclaration, "disabled" | "hidden" | "confirm" | "input">> & {
-  /**
-   * A key such as `"Delete"`, `"Space"` or `"Mod+D"`, or a list. `Mod` is ⌘ on Apple devices and Ctrl elsewhere.
-   * A key that also works while the reader types in a text field is written `{key: "Mod+Enter", inText: true}`.
-   */
-  readonly shortcut?: ShortcutKey | readonly ShortcutKey[]
-  /** The permission that allows the key for a reader. `"edit"` keeps it to authors. */
-  readonly can?: string
-}
+export type {ShortcutKey}
 
-/**
- * One key of an action: the key, or an object that opts the key in to run from text entry.
- * Without `inText` a key typed in a field, a text role or an editable region is the field's.
- */
-export type ShortcutKey = string | {readonly key: string; readonly inText?: boolean}
+/** Fields of a button declaration used to decide whether a key may invoke its method. */
+export type ShortcutAction = Readonly<Pick<ActionDeclaration, "disabled" | "hidden" | "confirm" | "type" | "shortcut" | "can">>
 
 /** Options of `ShortcutsCore`. */
 export type ShortcutsOptions = CoreOptions & {
@@ -43,8 +28,6 @@ export type ShortcutsSnapshot = {
   /** Actions started by a key whose promise has not settled yet. */
   readonly running: readonly string[]
 }
-
-type Declared = {actions?: Record<string, ShortcutAction>}
 
 type Entry = {key: string; inText: boolean}
 
@@ -236,7 +219,7 @@ function isOpaque(target: Element, host: Element): boolean {
 }
 
 /**
- * Keys for the entries of `static actions` that have a `shortcut`. A key runs
+ * Keys for the entries of `options` that have a `shortcut`. A key runs
  * the method of the same name on the host, as the editor's drawer does, as one
  * undo step. It is handled only when the keydown comes from inside the widget,
  * or from anywhere while the widget is fullscreen.
@@ -275,8 +258,7 @@ export class ShortcutsCore extends ModuleCore<ShortcutsSnapshot> {
 
   /** The declared actions. An instance declaration replaces the static one, as in the editor. */
   get actions(): Record<string, ShortcutAction> {
-    const host = this.host as HTMLElement & Declared
-    return host.actions ?? (host.constructor as Declared).actions ?? {}
+    return widgetControls(this.host).buttons as Record<string, ShortcutAction>
   }
 
   /**
@@ -285,13 +267,15 @@ export class ShortcutsCore extends ModuleCore<ShortcutsSnapshot> {
    * takes a file. Keys the editor reserves are left out.
    */
   keysOf(action: string): string[] {
-    return this.#entries(action).map(entry => entry.key)
+    return this.#entries(this.actions[action]).map(entry => entry.key)
   }
 
   /** The keys of an action with their `inText` flag. */
-  #entries(action: string): Entry[] {
-    const declared = this.actions[action]
-    if(!declared || declared.disabled === true || declared.confirm || declared.input) return []
+  #entries(declared: ShortcutAction | undefined): Entry[] {
+    // Hidden actions can still have keys, but malformed availability must never enable a key.
+    if(!declared || declared.confirm !== undefined || declared.type === "file"
+      || (declared.disabled !== undefined && declared.disabled !== false)
+      || (declared.hidden !== undefined && typeof declared.hidden !== "boolean")) return []
     return entriesOf(declared.shortcut).filter(entry => !isReservedShortcut(entry.key))
   }
 
@@ -434,13 +418,12 @@ export class ShortcutsCore extends ModuleCore<ShortcutsSnapshot> {
     if(where === "other") return
     // In text entry only a key that opted in runs.
     const textOnly = where === "text"
-    const host = this.host as HTMLElement & Record<string, unknown>
     // The character decides before the position, so a layout that has the letter wins over one that has it elsewhere.
+    const actions = Object.entries(this.actions)
     for(const by of ["key", "code"] as const) {
-      for(const name of Object.keys(this.actions)) {
-        if(!this.#entries(name).some(entry => (!textOnly || entry.inText) && match(parse(entry.key), event, this.#apple) === by)) continue
-        const action = this.actions[name]
-        const method = host[name]
+      for(const [name, action] of actions) {
+        if(!this.#entries(action).some(entry => (!textOnly || entry.inText) && match(parse(entry.key), event, this.#apple) === by)) continue
+        const method = widgetMethod(this.host, name)
         if(typeof method !== "function" || (action.can && !can(this.host, action.can))) continue
         // Like the editor: no second run of an action whose promise has not settled. The key stays the action's.
         // An action that declines leaves the key to the next action that has it, and then to the page.

@@ -1,18 +1,18 @@
 import { ModuleCore, type CoreOptions } from "./base.js";
-import type { WidgetRuntime, WidgetSnapshot } from "./index.js";
+import type { WidgetDataScope, WidgetRuntime, WidgetSnapshot } from "./index.js";
 /**
  * The part of `WidgetRuntime` the helper works on. `host.widgetRuntime` is
  * passed as it is; another source of the block gives these three members.
  */
 export type DataRuntime = Pick<WidgetRuntime, "subscribe" | "setData"> & {
-    /** `data` is the text of the block, `dataReady` is false while a managed scope loads, `dataSlot` is the block's `slot`. */
-    getSnapshot(): Pick<WidgetSnapshot, "data" | "dataReady"> & Partial<Pick<WidgetSnapshot, "dataSlot">>;
+    /** `data` is the text of the block. `dataReady` is false while a managed scope loads. */
+    getSnapshot(scope?: WidgetDataScope): Pick<WidgetSnapshot, "data" | "dataReady"> & Partial<Pick<WidgetSnapshot, "dataBlock">>;
 };
 /**
  * What a block holds, which decides how the helper creates it:
  * - `"participant"`: the data of a reader or a session. The block gets
  *   `slot="data"`, so the host keeps it per participant (or per group, or for
- *   everyone, with `shared`).
+ *   everyone, with `data-scope`).
  * - `"document"`: content of the document that every reader sees, saved with
  *   the document.
  *
@@ -33,6 +33,8 @@ export type JsonDataOptions<T extends object> = CoreOptions & {
     changed?: (value: T) => void;
     /** The kind of block the first write creates. Default: `"participant"`. */
     block?: DataBlockKind;
+    /** Read and write the participant block with this explicit data-scope attribute. */
+    scope?: WidgetDataScope;
     /** Default: `host.widgetRuntime`. */
     runtime?: DataRuntime;
     /** How to tell edit mode. Default: `isEditing(host)`. */

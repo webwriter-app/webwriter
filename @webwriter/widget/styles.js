@@ -1,5 +1,6 @@
 function adoptStyles(root, css) {
-  const sheet = new CSSStyleSheet();
+  const Sheet = root.ownerDocument.defaultView?.CSSStyleSheet ?? CSSStyleSheet;
+  const sheet = new Sheet();
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet, ...root.adoptedStyleSheets];
   const remove = () => {

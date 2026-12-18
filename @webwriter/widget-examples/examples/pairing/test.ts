@@ -1,4 +1,4 @@
-import { assert, check, deepActive, drag, equal, events, key, listeners, mount, mutations, point, pointer, run, settled, transactionSteps, until } from "../../test/harness";
+import { assert, check, deepActive, drag, equal, key, listeners, mount, mutations, point, pointer, run, settled, transactions, transactionSteps, until } from "../../test/harness";
 import type { DragCommitDetail, DragPickDetail } from "@webwriter/widget/drag";
 import { click, glided, hold, moveTo } from "../shared/sort-input";
 import type { Pairing } from "./index";
@@ -26,7 +26,7 @@ check("link: a drag draws a connector from the term to the pointer and commits t
     const cell = term(widget, "cell");
     const target = definition(widget, "cell");
     const seen = commits(widget);
-    const log = events("ww-dragpick", "ww-transactionstart", "ww-dragcommit", "ww-transactionend");
+    const log = transactions("ww-dragpick", "ww-dragcommit");
     const places = [...root(widget).querySelectorAll(".term")].map((each) => each.getBoundingClientRect().top);
 
     await hold(cell, point(target));
@@ -47,7 +47,7 @@ check("link: a drag draws a connector from the term to the pointer and commits t
     await settled(widget);
     equal(widget.links, { cell: "cell" });
     equal(JSON.parse(widget.getAttribute("links")!), { cell: "cell" }, "the links are in the attribute");
-    equal(log.stop(), ["ww-dragpick", "ww-transactionstart", "ww-dragcommit", "ww-transactionend"]);
+    equal(log.stop(), ["ww-dragpick", "start", "ww-dragcommit", "end"]);
     const [detail] = seen;
     equal([detail.effect, detail.key, detail.kind, detail.index, detail.x, detail.slot], ["link", "cell", "term", null, null, null]);
     assert(detail.item === cell && detail.target === target && detail.source === null && detail.displaced === null, "the commit carries where the link starts and where it ends");
@@ -58,7 +58,7 @@ check("link: a drag draws a connector from the term to the pointer and commits t
 
 check("link: Escape, and a release beside every definition, change nothing", async () => {
     const widget = await mount<Pairing>(markup());
-    const log = events("ww-dragcommit", "ww-transactionstart");
+    const log = transactions("ww-dragcommit");
     await drag(term(widget, "gene"), definition(widget, "gene"), {
         cancel: true,
         held: () => assert(connector(widget), "the link was being drawn"),
@@ -77,7 +77,7 @@ check("capacity: a definition that has a term takes no other; dropping its own t
     });
     equal([widget.links, seen.length], [{ cell: "cell" }, 0], "a release on it commits nothing");
 
-    const log = events("ww-dragcommit", "ww-transactionstart");
+    const log = transactions("ww-dragcommit");
     await drag(term(widget, "cell"), definition(widget, "cell"), {
         held: () => equal(candidates(widget), ["enzyme", "cell", "organ", "gene"], "for the term it holds, the definition is not full"),
     });
@@ -214,7 +214,7 @@ check("click: a click on a term and then on a definition links them; a button in
 check("cleanup: a disconnect while a link is drawn removes the connector and every listener", async () => {
     const before = listeners();
     const widget = await mount<Pairing>(markup());
-    const log = events("ww-dragcommit", "ww-transactionstart");
+    const log = transactions("ww-dragcommit");
     await hold(term(widget, "cell"), point(definition(widget, "cell")));
     assert(connector(widget), "the link was being drawn");
     widget.remove();

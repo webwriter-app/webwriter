@@ -68,8 +68,9 @@ export function repositoryLibraries() {
             });
             if (!built) {
                 build.onResolve({ filter: /^\.\.?\/.*\.js$/ }, (args) => {
-                    if (!Object.values(libraries).some((dir) => inside(args.importer, dir))) return undefined;
                     const source = resolve(args.resolveDir, args.path).replace(/\.js$/, ".ts");
+                    // The editor package can also import a sibling library by a relative path.
+                    if (!Object.values(libraries).some((dir) => inside(source, dir))) return undefined;
                     return existsSync(source) ? pure(source) : undefined;
                 });
             }

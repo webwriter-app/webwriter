@@ -165,7 +165,7 @@ check("localize: a language change re-renders the widget and its components and 
     button(widget, "check").click();
     await settled(widget);
     equal([label(widget), ...marks(widget)], ["Check", "Wrong", "Wrong", "Correct"]);
-    equal(widget.actions.check.label, { _: "Check" });
+    equal(widget.options.check.label, { _: "Check" });
 
     // The helper's German catalog has arrived, so that only the change of language is counted below.
     await exerciseMessages.load("de");
@@ -176,7 +176,7 @@ check("localize: a language change re-renders the widget and its components and 
     await settled(widget);
     equal(marks(widget), ["Falsch", "Falsch", "Richtig"], "the inner components were rendered again");
     equal(log.log, ["optionschange", "optionschange"], "the editor is told to read the declarations again: by the Exercise helper for its labels and by the localizer for the widget's");
-    equal(widget.actions.check.label, { _: "Prüfen" }, "and finds the drawer label in the new language");
+    equal(widget.options.check.label, { _: "Prüfen" }, "and finds the drawer label in the new language");
     assert(!widget.hasAttribute("lang"), "the inherited language is not written to the widget");
 
     widget.lang = "en";

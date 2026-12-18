@@ -13,7 +13,7 @@ export type Picture = string | CanvasImageSource;
  * any rule of the widget wins. Drawn elements generate no box; the renderer reads
  * their computed style.
  */
-export declare const slottedSheet: CSSStyleSheet;
+export declare const slottedSheet: (doc: Document) => CSSStyleSheet;
 /**
  * Base class of the scene elements: everything a `ww-scene` mirrors.
  *
@@ -81,6 +81,7 @@ export declare function handlesOf(value: string | null): string[];
 export declare class SceneNode extends SceneItem {
     #private;
     static attributes: string[];
+    adoptedCallback(): void;
     connectedCallback(): void;
     attributeChangedCallback(name: string, old: string | null, value: string | null): void;
     /**
@@ -109,6 +110,7 @@ export declare class SceneNode extends SceneItem {
 export declare class SceneGroup extends SceneItem {
     #private;
     static attributes: string[];
+    adoptedCallback(): void;
     /** The `scale` attribute. Default 1. */
     get scale(): number;
     set scale(value: number | string | null | undefined);
@@ -159,6 +161,7 @@ export declare class ScenePath extends SceneItem {
     #private;
     static attributes: string[];
     constructor();
+    adoptedCallback(): void;
     /** The line of a path that is not attached to ports. */
     get points(): Point[] | null;
     set points(value: Point[] | null);

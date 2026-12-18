@@ -6,8 +6,8 @@ export { exerciseMessages, type ExerciseMessages } from "./messages/exercise/ind
 /** How a reader gets feedback: with the Check action, or only once the response is submitted. */
 export type FeedbackMode = "check" | "submit";
 /**
- * The drawer options every exercise has, for `static options`:
- * `static options = {...exerciseOptions, …}`. `feedback` is stored in the
+ * The drawer options every exercise has, for `options`:
+ * `options = {...exerciseOptions, …}`. `feedback` is stored in the
  * `feedback` attribute (`"submit"`, otherwise Check) and `required` in the
  * `required` attribute; the helper reads both from the host. The labels are
  * read when the editor asks for them, with the catalogs that have arrived.
@@ -22,16 +22,16 @@ export declare const exerciseOptions: {
         }[];
     };
     required: {
-        type: BooleanConstructor;
+        type: "checkbox";
         readonly label: LocalizedText;
     };
 };
-/** An entry of the `actions` declaration the helper builds. */
+/** An entry of the `options` declaration the helper builds. */
 export type ExerciseAction = ActionDeclaration & {
     label: LocalizedText;
     disabled: boolean;
 };
-/** The `actions` declaration the helper builds. `showSolution` is there if the widget named its permission. */
+/** The `options` declaration the helper builds. `showSolution` is there if the widget named its permission. */
 export type ExerciseActions = {
     check: ExerciseAction;
     reset: ExerciseAction;
@@ -63,7 +63,7 @@ export type FirstOrderOptions<T> = {
  * exercise never starts solved.
  */
 export declare function firstOrder<T>(items: readonly T[], options?: FirstOrderOptions<T>): T[];
-/** An item of a `selection` or `ordering` view. */
+/** An item of a `selection` view. */
 export type AggregateItem = {
     id: string;
     label: string;
@@ -93,16 +93,21 @@ type AggregateCommon = {
 };
 /** Options of `exerciseAggregate()` for the shapes with items. */
 export type ItemsAggregateOptions = AggregateCommon & {
-    shape: "selection" | "ordering";
+    shape: "selection";
     /** The authored items, read from a copy of the widget that was parsed from its HTML. */
     items: (widget: Element) => readonly AggregateItem[];
 };
-/** Options of `exerciseAggregate()` for the shapes without items. */
-export type ValueAggregateOptions = AggregateCommon & {
-    shape: "number" | "text";
-    /** `number` only: how many bins the distribution has. */
+type ValueShape = {
+    shape: "number";
     bins?: number;
+} | {
+    shape: "text";
+} | {
+    shape: "custom";
+    element: string;
 };
+/** Options of `exerciseAggregate()` for the shapes without items. */
+export type ValueAggregateOptions = AggregateCommon & ValueShape;
 type AggregateResult = {
     id?: string;
     title?: string;
@@ -111,14 +116,11 @@ type AggregateResult = {
 };
 /** What a declaration made by `exerciseAggregate()` returns for the shapes with items. */
 export type ItemsAggregate = AggregateResult & {
-    shape: "selection" | "ordering";
+    shape: "selection";
     items: readonly AggregateItem[];
 };
 /** What a declaration made by `exerciseAggregate()` returns for the shapes without items. */
-export type ValueAggregate = AggregateResult & {
-    shape: "number" | "text";
-    bins?: number;
-};
+export type ValueAggregate = AggregateResult & ValueShape;
 /** The widget of an aggregate context as an inert element, to read its children and attributes. Null if the HTML holds none. */
 export declare function parseWidget(html: string): Element | null;
 /**
@@ -126,7 +128,7 @@ export declare function parseWidget(html: string): Element | null;
  * the widget already has: how to read its items, where the response is in the
  * data block, and the attribute with the obfuscated solution.
  *
- *     static aggregate = exerciseAggregate({shape: "ordering", items: entriesOf, value: "order"})
+ *     static aggregate = exerciseAggregate({shape: "selection", items: entriesOf, value: "choice"})
  *
  * The result is a function of the editor's context, as the editor expects,
  * because the items and the solution depend on the widget instance. It
@@ -153,7 +155,7 @@ export type ExerciseOptions<Response, Solution = Response, Score extends Exercis
     score: (response: Response | undefined, solution: Solution) => Score;
     /** The form value of a response. Default: a string as it is, anything else as JSON. */
     serialize?: (response: Response) => string | File | FormData;
-    /** The host's `ElementInternals`, if the widget attached them itself. Default: `host.attachInternals()`. */
+    /** The host's `ElementInternals`, if the widget attached them itself. Default: `widgetInternals(host)`. */
     internals?: ElementInternals;
     /** The element the browser points at when it reports a missing response. */
     anchor?: () => HTMLElement | null | undefined;
@@ -166,8 +168,8 @@ export type ExerciseOptions<Response, Solution = Response, Score extends Exercis
     rendered?: () => Promise<unknown>;
     /** False if the widget shows the summary in an `<output>`, which is a live region of its own. Default: the summary is spoken. */
     announce?: boolean;
-    /** False if the widget declares `actions` itself, from `core.actions`. Default: the helper puts the declaration on the host. */
-    actions?: boolean;
+    /** False if the widget declares `options` itself, from `core.options`. Default: the helper puts the declaration on the host. */
+    declareOptions?: boolean;
     /** Texts that replace the helper's own, in every language. A function is asked on every read, so it can answer with the widget's `msg`. */
     messages?: MessagesOption<ExerciseMessages>;
 };
@@ -184,21 +186,29 @@ export type ExerciseSnapshot = {
     /** The solution is shown. */
     readonly revealed: boolean;
 };
+type FormCallbacks = {
+    formResetCallback?(): void;
+    formDisabledCallback?(disabled: boolean): void;
+    formStateRestoreCallback?(state: unknown, mode: string): void;
+};
+/** Install the native callbacks before registration. A framework may mount
+ * its controller after the browser has already disabled or restored a field. */
+export declare function withExercise<T extends new (...args: any[]) => HTMLElement & FormCallbacks>(Base: T): T & {
+    new (...args: any[]): Required<FormCallbacks>;
+    readonly formAssociated: true;
+};
 /**
  * The shared part of an exercise widget.
  *
  * - **Form.** The form value is the response and is `null` until the reader
  *   has answered. With the `required` attribute a missing response is a
- *   `valueMissing` error. The class needs `static formAssociated = true` and
- *   forwards the platform's callbacks: `formResetCallback()` to `formReset()`,
- *   `formDisabledCallback(disabled)` to `formDisabled(disabled)` and
- *   `formStateRestoreCallback(state, mode)` to `formStateRestore(state, mode)`.
+ *   `valueMissing` error. Extend `withExercise(Base)` to install the native form callbacks.
  * - **Submitted.** While the `submitted` attribute is present in read mode,
  *   `locked` is true and the actions are unavailable. A response the widget
  *   stores with `respond()` or `answer()` removes the attribute in the same
  *   undo step. A response that arrives from outside leaves it.
  * - **Actions.** `check`, `reset` and, if `showSolution` names a permission,
- *   `showSolution`. The declaration with their availability is `actions`; it
+ *   `showSolution`. The declaration with their availability is `options`; it
  *   is put on the host and followed by `optionschange` when it changes. The
  *   widget has a method of the same name for each, which calls the core.
  * - **Feedback.** `result` is the score while feedback is shown, otherwise
@@ -235,14 +245,14 @@ export declare class ExerciseCore<Response, Solution = Response, Score extends E
     get text(): ExerciseMessages;
     /** The solution is shown: the reader asked for it and may see it. */
     get revealed(): boolean;
-    /** Whether an action can run now. The same answer as `actions[name].disabled`, for the widget's own buttons. */
+    /** Whether an action can run now. The same answer as `options[name].disabled`, for the widget's own buttons. */
     available(name: ExerciseActionName): boolean;
     /**
-     * The `actions` declaration: labels and availability. Labels are localized
+     * The `options` declaration: labels and availability. Labels are localized
      * text from the helper's catalogs, which the editor resolves in the
      * author's language. A label the widget overrides with `messages` is used as it is.
      */
-    get actions(): ExerciseActions;
+    get options(): ExerciseActions;
     /**
      * The `check` action: shows feedback for the current response and speaks
      * the summary. Does nothing with `feedback="submit"` or without a solution.

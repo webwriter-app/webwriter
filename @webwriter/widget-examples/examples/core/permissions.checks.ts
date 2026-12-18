@@ -14,13 +14,13 @@ import { CoreController } from "@webwriter/lit/base";
 import { Permissions, widgetPermissions } from "@webwriter/lit/permissions";
 import { ExampleElement } from "../shared/base";
 
-const declaration = (text: string) => ({ label: { _: `Learners may ${text} in this widget` } });
+const declaration = (text: string) => ({ type: "checkbox" as const, permission: true, label: { _: `Learners may ${text} in this widget` } });
 
 // ── Names and attributes ──────────────────────────────────────────────────
 
 class Rules extends LitElement {
     static properties = { allowAdding: { type: Boolean, attribute: "allow-adding" }, allowDeleting: { type: Boolean } };
-    static permissions = {
+    options = {
         allowAdding: declaration("add nodes"),
         allowDeleting: declaration("delete nodes"),
         allowRenaming: { ...declaration("rename nodes"), attribute: "may-rename" },
@@ -70,7 +70,7 @@ check("permissions: a marked element that already has the right state is not wri
 
 class Bare extends LitElement {
     static properties = { allowAdding: { type: Boolean, attribute: "allow-adding" } };
-    static permissions = { allowAdding: declaration("add nodes") };
+    options = { allowAdding: declaration("add nodes") };
     render() {
         return html`<i></i>`;
     }
@@ -109,7 +109,7 @@ class InnerAnswers extends LitElement {
 }
 /** Marks its own template and declares one permission of its own. */
 class InnerMarked extends LitElement {
-    static permissions = { allowZoom: declaration("zoom") };
+    options = { allowZoom: declaration("zoom") };
     #permissions = new Permissions(this);
     get gate() {
         return this.#permissions;
@@ -120,7 +120,7 @@ class InnerMarked extends LitElement {
 }
 class Outer extends LitElement {
     static properties = { allowAdding: { type: Boolean, attribute: "allow-adding" } };
-    static permissions = { allowAdding: declaration("add nodes") };
+    options = { allowAdding: declaration("add nodes") };
     #permissions = new Permissions(this);
     get gate() {
         return this.#permissions;
@@ -193,11 +193,10 @@ check("permissions: with the editing option a component answers alone", async ()
 
 // ── Development warning ───────────────────────────────────────────────────
 
-// The same mistake on `LitElementWw` and on a plain Lit element: a binding in the member the editor reads as the declaration.
+// Widgets may use the public member for their permission controller.
 class Clash extends ExampleElement {
     static properties = { allowAdding: { type: Boolean, attribute: "allow-adding" } };
-    static permissions = { allowAdding: declaration("add nodes") };
-    // @ts-expect-error Wrong on purpose: `LitElementWw` types this member as the declaration.
+    options = { allowAdding: declaration("add nodes") };
     permissions = new Permissions(this);
     render() {
         return html`<button data-ww-can="allowAdding">Add</button>`;
@@ -207,7 +206,7 @@ customElements.define("ww-clash", Clash);
 
 class PlainClash extends LitElement {
     static properties = { allowAdding: { type: Boolean, attribute: "allow-adding" } };
-    static permissions = { allowAdding: declaration("add nodes") };
+    options = { allowAdding: declaration("add nodes") };
     permissions = new Permissions(this);
     render() {
         return html`<button data-ww-can="allowAdding">Add</button>`;
@@ -215,19 +214,14 @@ class PlainClash extends LitElement {
 }
 customElements.define("ww-plain-clash", PlainClash);
 
-check("permissions: a controller in the public member `permissions` is reported by LitElementWw, not by the binding, and the static declaration still counts", async () => {
+check("permissions: the public member `permissions` is available for a controller on both Lit and WebWriter elements", async () => {
     const log = warnings();
     const first = await mount<Clash>(`<ww-clash allow-adding></ww-clash>`);
     const second = await mount<Clash>(`<ww-clash></ww-clash>`);
     const plain = await mount<PlainClash>(`<ww-plain-clash allow-adding></ww-plain-clash>`);
-    const all = log.stop();
-    const messages = all.filter((message) => message.includes("ww-clash"));
-    equal(messages, [`<ww-clash> uses "permissions" for a value that conflicts with the WebWriter widget API.`], "one warning for the class, from the base class of the widget");
-    equal(all.filter((message) => message.includes("ww-plain-clash")), [], "a plain Lit element has no base class that looks, and the binding itself says nothing");
-    // The cast reads the member as what the class put there.
-    const gate = (widget: Clash) => widget.permissions as unknown as Permissions;
-    equal([gate(first).can("allowAdding"), gate(second).can("allowAdding"), plain.permissions.can("allowAdding")], [true, false, true], "the controller is not mistaken for a declaration");
-    equal([gate(first).core.names, plain.permissions.core.names], [["allowAdding"], ["allowAdding"]]);
+    equal(log.stop().filter((message) => message.includes("ww-clash") || message.includes("ww-plain-clash")), []);
+    equal([first.permissions.can("allowAdding"), second.permissions.can("allowAdding"), plain.permissions.can("allowAdding")], [true, false, true]);
+    equal([first.permissions.core.names, plain.permissions.core.names], [["allowAdding"], ["allowAdding"]]);
     assert(!first.shadowRoot!.querySelector("button")!.hidden && second.shadowRoot!.querySelector("button")!.hidden);
 });
 
@@ -276,7 +270,7 @@ class HoldCore extends ModuleCore<{ held: boolean }> {
 
 class Holdable extends LitElement {
     static properties = { allowHolding: { type: Boolean, attribute: "allow-holding" }, locked: { type: Boolean } };
-    static permissions = { allowHolding: declaration("hold the pad") };
+    options = { allowHolding: declaration("hold the pad") };
     declare locked: boolean;
     #permissions = new Permissions(this);
     hold = new CoreController(this, () => new HoldCore(this, () => this.#permissions.can("allowHolding") && !this.locked));

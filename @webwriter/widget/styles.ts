@@ -11,7 +11,9 @@ export type AdoptedStyles = (() => void) & {
  * Nothing is written into the template.
  */
 export function adoptStyles(root: ShadowRoot, css: string): AdoptedStyles {
-  const sheet = new CSSStyleSheet()
+  // A constructed sheet can only be adopted in the document that created it.
+  const Sheet = root.ownerDocument.defaultView?.CSSStyleSheet ?? CSSStyleSheet
+  const sheet = new Sheet()
   sheet.replaceSync(css)
   root.adoptedStyleSheets = [sheet, ...root.adoptedStyleSheets]
   const remove = () => {

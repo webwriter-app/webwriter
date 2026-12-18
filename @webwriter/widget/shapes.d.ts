@@ -22,15 +22,16 @@ export type SignalValue<S extends SignalShape> = S extends keyof SignalShapes ? 
 export interface ReadableSignal<T = unknown> {
     get(): T;
 }
-/** What a widget says about a signal it publishes, in `static signals` under the signal's name. */
+/** A named output on the widget instance. Keep the read-only signal stable. */
 export interface SignalDeclaration<S extends SignalShape = SignalShape> {
+    readonly signal: ReadableSignal<SignalValue<S>>;
     /** The shape of the value. Receivers that list `accepts` connect only to signals that declare one of those shapes. */
     shape?: S;
     label?: LocalizedText;
     /** Say here when the value is not stored in the document, for example a history that exists only since the widget loaded. */
     description?: LocalizedText;
 }
-/** What a widget says about an effect attribute it can receive, in `static effects` under the attribute's name. */
+/** What a widget says about an effect attribute it can receive, in `effects` under the attribute's name. */
 export interface EffectDeclaration {
     label?: LocalizedText;
     description?: LocalizedText;

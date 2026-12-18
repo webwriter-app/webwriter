@@ -9,7 +9,7 @@ export {can, isEditing} from "@webwriter/widget/permissions"
  * The component renders again when the mode or a permission changes, and `can`
  * is a new function then, so that a memoized child that receives it updates.
  * A permission's attribute is the lowercase name unless the declaration says
- * `attribute`: `static permissions = {allowSort: {attribute: "allow-sort"}}`.
+ * `attribute`: `options = {allowSort: {type: "checkbox", permission: true, attribute: "allow-sort"}}`.
  */
 export function usePermissions(host, options) {
   const {core, snapshot} = useCore(host, (o) => new PermissionsCore(host, o), options)

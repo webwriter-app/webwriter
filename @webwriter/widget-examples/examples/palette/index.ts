@@ -22,8 +22,8 @@ export class Palette extends ExampleElement {
         allowArranging: { type: Boolean, attribute: "allow-arranging", reflect: true },
     };
 
-    static permissions = {
-        allowArranging: { label: { _: "Learners may place, move and delete shapes in this widget" } },
+    options = {
+        allowArranging: { type: "checkbox" as const, permission: true, label: { _: "Learners may place, move and delete shapes in this widget" } },
     };
 
     static styles = css`

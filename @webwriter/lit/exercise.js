@@ -1,10 +1,11 @@
 import {
   ExerciseCore
 } from "@webwriter/widget/exercise";
-import { resolveDeclarations } from "@webwriter/widget";
+import { widgetControls } from "@webwriter/widget/widget-options";
 import { warnOnce } from "@webwriter/widget/base";
 import { CoreController } from "./base.js";
 import {
+  withExercise,
   exerciseAggregate,
   exerciseMessages,
   exerciseOptions,
@@ -20,16 +21,16 @@ const exerciseProperties = {
 };
 class Exercise extends CoreController {
   constructor(host, options) {
-    super(host, (root) => new ExerciseCore(host, { rendered: () => host.updateComplete, ...options, actions: false, root }));
+    super(host, (root) => new ExerciseCore(host, { rendered: () => host.updateComplete, ...options, declareOptions: false, root }));
   }
   hostConnected() {
     super.hostConnected();
-    const declared = this.host.actions;
+    const declared = widgetControls(this.host).buttons;
     if (!declared?.check) {
       warnOnce(
         this.host.constructor,
         "exercise:actions",
-        `<${this.host.localName}>: the widget does not declare the actions of its Exercise helper. Add \`get actions() { return this.#exercise.actions }\` to the class.`
+        `<${this.host.localName}>: the widget does not declare the actions of its Exercise helper. Add \`get options() { return this.#exercise.options }\` to the class.`
       );
     }
   }
@@ -69,10 +70,9 @@ class Exercise extends CoreController {
   get revealed() {
     return this.core.revealed;
   }
-  /** The `actions` declaration of the widget: the static actions of its class and the helper's own. */
-  get actions() {
-    const shared = this.host.constructor.actions;
-    return { ...resolveDeclarations(this.host, shared), ...this.core.actions };
+  /** The exercise actions with their current availability. */
+  get options() {
+    return this.core.options;
   }
   /** Whether an action can run now, for the widget's own buttons. */
   available(name) {
@@ -123,5 +123,6 @@ export {
   obfuscated,
   parseWidget,
   reveal,
-  scoreOf
+  scoreOf,
+  withExercise
 };

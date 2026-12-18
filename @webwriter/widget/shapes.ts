@@ -22,8 +22,9 @@ export type SignalValue<S extends SignalShape> = S extends keyof SignalShapes ? 
 /** A signal as a receiver reads it. The editor connects any object with `get()`. A source reads current state, so `get()` has no side effect. */
 export interface ReadableSignal<T = unknown> {get(): T}
 
-/** What a widget says about a signal it publishes, in `static signals` under the signal's name. */
+/** A named output on the widget instance. Keep the read-only signal stable. */
 export interface SignalDeclaration<S extends SignalShape = SignalShape> {
+  readonly signal: ReadableSignal<SignalValue<S>>
   /** The shape of the value. Receivers that list `accepts` connect only to signals that declare one of those shapes. */
   shape?: S
   label?: LocalizedText
@@ -31,7 +32,7 @@ export interface SignalDeclaration<S extends SignalShape = SignalShape> {
   description?: LocalizedText
 }
 
-/** What a widget says about an effect attribute it can receive, in `static effects` under the attribute's name. */
+/** What a widget says about an effect attribute it can receive, in `effects` under the attribute's name. */
 export interface EffectDeclaration {
   label?: LocalizedText
   description?: LocalizedText

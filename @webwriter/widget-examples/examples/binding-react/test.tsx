@@ -4,15 +4,15 @@
 // createReactWidget() for every module hook, in read and in edit mode. Components are written in TSX; there is
 // no compiler step beyond esbuild's JSX transform.
 import { Fragment, createElement, useLayoutEffect, useRef, useState } from "react";
-import { assert, check, drag, editorSetOption, equal, events, frame, key, mount, point, pointer, run, settled, typeInto, until, wait, type Point } from "../../test/harness";
+import { assert, check, drag, editorSetOption, equal, frame, key, mount, point, pointer, run, settled, transactions, typeInto, until, wait, type Point } from "../../test/harness";
 import { wheel } from "../diagram-view/helpers";
 import {
-    createReactWidget, useWidget, hasComputedDeclarations, resolveDeclarations,
+    createReactWidget, useWidget,
 } from "@webwriter/react";
 import { useEvent } from "@webwriter/react/base";
 import { useJsonData } from "@webwriter/react/data";
 import { useDrag } from "@webwriter/react/drag";
-import { useExercise } from "@webwriter/react/exercise";
+import { useExercise, withExercise } from "@webwriter/react/exercise";
 import { useHelp } from "@webwriter/react/help";
 import { useLocalize, useWidgetMsg } from "@webwriter/react/localize";
 import { usePermissions, useWidgetPermissions } from "@webwriter/react/permissions";
@@ -84,7 +84,7 @@ function defineBoard(tag: string, viewportOptions: ViewportOptions = { bounds: (
         );
     }
     class Board extends createReactWidget(BoardUI) {
-        static actions = { fit: { label: { _: "Fit" }, shortcut: "F" }, decline: { label: { _: "Decline" }, shortcut: "D" }, take: { label: { _: "Take" }, shortcut: "D" } };
+        options = { fit: { type: "button" as const, label: { _: "Fit" }, shortcut: "F" }, decline: { type: "button" as const, label: { _: "Decline" }, shortcut: "D" }, take: { type: "button" as const, label: { _: "Take" }, shortcut: "D" } };
         log: string[] = [];
         declines = false;
         blockTake = false;
@@ -217,7 +217,7 @@ function KeysUI({ host }: { host: Any }) {
     return <button data-ww-shortcut="fit">Fit</button>;
 }
 class Keys extends createReactWidget(KeysUI) {
-    static actions = { fit: { label: { _: "Fit" }, shortcut: "F" } };
+    options = { fit: { type: "button" as const, label: { _: "Fit" }, shortcut: "F" } };
 }
 customElements.define("ww-rb-keys", Keys);
 
@@ -326,7 +326,7 @@ check("scene: measureText sizes a text from a font entry or an element, and brea
 
 check("scene: a real pointer move gives ww-moving and ww-move with the pointer, and the component renders the new place", async () => {
     const { widget, element, node } = await scene();
-    const log = events("ww-transactionstart", "ww-transactionend");
+    const log = transactions();
     const seen: CustomEvent[] = [];
     for (const type of ["ww-moving", "ww-move"]) widget.addEventListener(type, (event) => seen.push(event as CustomEvent));
     const from = widget.api.toClient(60, 50);
@@ -386,9 +386,9 @@ check("scene: restyle and remeasure are forwarded", async () => {
 
 type Texts = { lang: string };
 const SETTINGS = {
-    speed: { type: Number, default: 1, min: 0, max: 10, label: (widget: Texts) => (widget.lang === "de" ? "Tempo" : "Speed"), description: (widget: Texts) => ({ _: widget.lang === "de" ? "Wie schnell" : "How fast" }) },
+    speed: { type: "number", default: 1, min: 0, max: 10, label: (widget: Texts) => (widget.lang === "de" ? "Tempo" : "Speed"), description: (widget: Texts) => ({ _: widget.lang === "de" ? "Wie schnell" : "How fast" }) },
     mode: { type: "select", default: "a", options: [{ value: "a", label: (widget: Texts) => (widget.lang === "de" ? "Eins" : "One") }, { value: "b", label: "Two" }] },
-    shown: { type: Boolean, default: true },
+    shown: { type: "checkbox", default: true },
 } as const;
 
 function PanelUI({ host }: { host: Any }) {
@@ -422,33 +422,37 @@ function PanelUI({ host }: { host: Any }) {
     );
 }
 class Panel extends createReactWidget(PanelUI) {
-    static options = { note: { type: String, label: (widget: Texts) => (widget.lang === "de" ? "Notiz" : "Note") }, plain: { type: Boolean, label: { _: "Plain" } } };
-    static actions = { reset: { label: (widget: Texts) => (widget.lang === "de" ? "Zurücksetzen" : "Reset") } };
-    static permissions = { allowSort: { label: (widget: Texts) => (widget.lang === "de" ? "Sortieren" : "Sort") } };
+    options = {
+        note: { type: "text", label: { _: "Note", de: "Notiz" } },
+        plain: { type: "checkbox", label: { _: "Plain" } },
+        allowSort: { type: "checkbox", permission: true, label: { _: "Sort", de: "Sortieren" } },
+    };
     api!: Any;
 }
 customElements.define("ww-rb-panel", Panel);
 
-check("declarations: static options, actions and permissions with function texts are answered on the instance", async () => {
+check("declarations: the widget supplies localized options, permissions and actions through getters", async () => {
     const widget = await mount<Any>(`<ww-rb-plain lang="en"></ww-rb-plain>`);
-    assert(hasComputedDeclarations(Plain.options) && !hasComputedDeclarations({ x: { label: "a" } }));
-    equal([widget.options.note.label, widget.actions.reset.label, widget.permissions.allowSort.label], ["Note", "Reset", "Sort"], "the editor reads plain texts");
+    equal([widget.options.note.label, widget.options.reset.label, widget.options.allowSort.label], ["Note", "Reset", "Sort"], "the editor reads plain texts");
     equal(widget.options.plain.label, { _: "Plain" }, "a text that is not a function is passed as it is");
-    assert(widget.options.note.type === String, "the other fields are passed as before");
+    assert(widget.options.note.type === "text", "the other fields are passed as before");
     widget.setAttribute("lang", "de");
-    equal([widget.options.note.label, widget.actions.reset.label, widget.permissions.allowSort.label], ["Notiz", "Zurücksetzen", "Sortieren"], "asked again with the widget");
-    assert(resolveDeclarations(widget, Plain.options as Any)!.note.label === "Notiz", "resolveDeclarations is the same function");
-    widget.options = { mine: { type: Boolean } };
-    equal(Object.keys(widget.options), ["mine"], "a later write replaces the accessor");
+    equal([widget.options.note.label, widget.options.reset.label, widget.options.allowSort.label], ["Notiz", "Zurücksetzen", "Sortieren"], "asked again with the widget");
+    assert(widget.options.allowSort.permission);
 });
 function PlainUI({ host }: { host: Any }) {
     useWidget(host);
     return <span />;
 }
 class Plain extends createReactWidget(PlainUI) {
-    static options = { note: { type: String, label: (widget: Texts) => (widget.lang === "de" ? "Notiz" : "Note") }, plain: { type: Boolean, label: { _: "Plain" } } };
-    static actions = { reset: { label: (widget: Texts) => (widget.lang === "de" ? "Zurücksetzen" : "Reset") } };
-    static permissions = { allowSort: { label: (widget: Texts) => (widget.lang === "de" ? "Sortieren" : "Sort") } };
+    get options() {
+        return {
+            note: { type: "text", label: this.lang === "de" ? "Notiz" : "Note" },
+            plain: { type: "checkbox", label: { _: "Plain" } },
+            allowSort: { type: "checkbox", permission: true, label: this.lang === "de" ? "Sortieren" : "Sort" },
+            reset: { type: "button" as const, label: this.lang === "de" ? "Zurücksetzen" : "Reset" },
+        };
+    }
 }
 customElements.define("ww-rb-plain", Plain);
 
@@ -457,17 +461,17 @@ check("settings: a label that is a function of the widget is asked again when th
     await until(() => widget.api, "mounted");
     const options = () => widget.options as Any;
     equal([options().speed.label, options().speed.description, options().mode.options.map((c: Any) => c.label)], ["Speed", { _: "How fast" }, ["One", "Two"]]);
-    equal([options().note.label, options().plain.label], ["Note", { _: "Plain" }], "the class's own options are in, with their function text answered");
+    equal([options().note.label._, options().plain.label], ["Note", { _: "Plain" }], "the class's options retain their text maps");
     equal([inside(widget, "#label").textContent, inside(widget, "[data-ww-setting-label]").textContent, widget.api.settings.labelOf("mode", "a")], ["Speed", "Speed", "One"]);
     const heard: string[] = [];
     widget.addEventListener("optionschange", () => heard.push(options().speed.label));
     widget.setAttribute("lang", "de");
     await until(() => heard.at(-1) === "Tempo", "the editor was not told");
     await settled(widget);
-    equal([options().speed.label, options().note.label, options().mode.options[0].label, inside(widget, "#label").textContent, widget.api.settings.labelOf("mode", "a")], ["Tempo", "Notiz", "Eins", "Tempo", "Eins"]);
+    equal([options().speed.label, options().note.label.de, options().mode.options[0].label, inside(widget, "#label").textContent, widget.api.settings.labelOf("mode", "a")], ["Tempo", "Notiz", "Eins", "Tempo", "Eins"]);
     widget.remove();
     await wait(10);
-    assert(!Object.hasOwn(widget, "options") || typeof Object.getOwnPropertyDescriptor(widget, "options")!.get === "function", "after unmount the accessor of the declaration is back");
+    equal(Object.keys(widget.options), ["note", "plain", "allowSort"], "unmount restores the fixed instance options");
 });
 
 check("settings: a setting is one attribute, bound control, property and editor option; the value renders", async () => {
@@ -515,7 +519,7 @@ function OuterUI({ host }: { host: Any }) {
     return <ww-rb-inner />;
 }
 class Outer extends createReactWidget(OuterUI) {
-    static permissions = { allowSort: { label: { _: "Sort" } } };
+    options = { allowSort: { type: "checkbox", permission: true, label: { _: "Sort" } } };
 }
 customElements.define("ww-rb-outer", Outer);
 
@@ -590,25 +594,27 @@ function QuizUI({ host }: { host: Any }) {
     useLayoutEffect(() => void (host.api = exercise));
     return <div><button id="pick" onClick={() => exercise.respond("a")}>a</button><output id="summary">{exercise.summary}</output><span id="result">{exercise.result ? `${exercise.result.correct}/${exercise.result.total}` : "-"}</span></div>;
 }
-class Quiz extends createReactWidget(QuizUI) {
-    static formAssociated = true;
+class Quiz extends withExercise(createReactWidget(QuizUI)) {
     api!: Any;
 }
 customElements.define("ww-rb-quiz", Quiz);
 
 check("exercise: respond stores, check shows the score, the host has the actions, and the form value is the response", async () => {
-    const widget = await mount<Quiz>(`<ww-rb-quiz></ww-rb-quiz>`);
+    const form = await mount<HTMLFormElement>(`<form><ww-rb-quiz name="answer"></ww-rb-quiz></form>`);
+    const widget = form.firstElementChild as Quiz;
     await until(() => widget.api, "mounted");
-    equal([typeof (widget as Any).check, typeof (widget as Any).reset, Object.keys((widget as Any).actions)].slice(0, 2), ["function", "function"]);
+    equal([typeof (widget as Any).check, typeof (widget as Any).reset, Object.keys((widget as Any).options)].slice(0, 2), ["function", "function"]);
     equal(inside(widget, "#result").textContent, "-");
     inside(widget, "#pick").click();
     await settled(widget);
     equal(widget.getAttribute("data-response"), "a");
+    equal(new FormData(form).get("answer"), "a");
     (widget as Any).check();
     await until(() => inside(widget, "#result").textContent === "1/1", "the score is shown");
     assert(inside(widget, "#summary").textContent!.length > 0, "and spoken");
-    (widget as Any).reset();
-    await until(() => inside(widget, "#result").textContent === "-", "reset clears the feedback");
+    form.reset();
+    await until(() => inside(widget, "#result").textContent === "-", "form reset clears the feedback");
+    equal(new FormData(form).has("answer"), false);
 });
 
 // ── 5. The widget itself ──────────────────────────────────────────────────
