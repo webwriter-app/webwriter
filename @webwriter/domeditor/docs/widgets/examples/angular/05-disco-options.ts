@@ -105,18 +105,22 @@ class GhostDiscoElement extends AngularGhostDiscoElement {
     else this.setAttribute("lighting", value === "neon" ? "neon" : "moonlight")
   }
 
-  static options = {
-    lighting: {
-      type: "select",
-      label: {_: "Lighting"},
-      group: "disco",
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
+  options = {
+    disco: {
+      label: {_: "Disco settings"},
+      controls: {
+        lighting: {
+          type: "select",
+          label: {_: "Lighting"},
+          options: [
+            {value: "moonlight", label: {_: "Moonlight"}},
+            {value: "neon", label: {_: "Neon"}},
+          ],
+        },
+        resetLighting: {type: "button", label: {_: "Reset lighting"}},
+      },
     },
   }
-  static actions = {resetLighting: {group: "disco", label: {_: "Reset lighting"}}}
 
   resetLighting(): void { this.lighting = "moonlight" }
 }

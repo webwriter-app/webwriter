@@ -7,18 +7,24 @@ import {withAuthoring} from "#disco-authoring"
     tag: "ww-ghost-disco",
     props: {lighting: {type: "String"}},
     extend: Base => withAuthoring(class extends Base {
-      static options = {
-        lighting: {
-          type: "select",
-          label: {_: "Lighting"},
-          group: "disco",
-          options: [
-            {value: "moonlight", label: {_: "Moonlight"}},
-            {value: "neon", label: {_: "Neon"}},
-          ],
-        },
+      get options() {
+        return {
+          disco: {
+            label: {_: "Disco settings"},
+            controls: {
+              lighting: {
+                type: "select",
+                label: {_: "Lighting"},
+                options: [
+                  {value: "moonlight", label: {_: "Moonlight"}},
+                  {value: "neon", label: {_: "Neon"}},
+                ],
+              },
+              resetLighting: {type: "button", label: {_: "Reset lighting"}},
+            },
+          },
+        }
       }
-      static actions = {resetLighting: {group: "disco", label: {_: "Reset lighting"}}}
 
       get lighting() { return this.getAttribute("lighting") === "neon" ? "neon" : "moonlight" }
       set lighting(value) {

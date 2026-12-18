@@ -1,14 +1,19 @@
-import {computed, signal} from "@webwriter/lit"
+import {computed, signal, widgetInternals} from "@webwriter/lit"
 
 export function withParticipation(Base) {
   return class extends Base {
     static formAssociated = true
-    static permissions = {
-      allowTips: {
-        attribute: "allow-tips",
-        label: {_: "Allow dance tips"},
-        description: {_: "Let participants see a dance tip."},
-      },
+    get options() {
+      return {
+        ...super.options,
+        allowTips: {
+          type: "checkbox",
+          permission: true,
+          attribute: "allow-tips",
+          label: {_: "Allow dance tips"},
+          description: {_: "Let participants see a dance tip."},
+        },
+      }
     }
     static aggregate = {
       shape: "selection",
@@ -20,9 +25,9 @@ export function withParticipation(Base) {
     get allowTips() { return this.hasAttribute("allow-tips") }
     set allowTips(value) { this.toggleAttribute("allow-tips", Boolean(value)) }
 
-    #internals = this.attachInternals()
+    #internals = widgetInternals(this)
     #move = signal("")
-    signals = {move: computed(() => this.#move.get())}
+    signals = {move: {shape: "string", label: "Dance move", signal: computed(() => this.#move.get())}}
     #observer = new MutationObserver(() => this.syncResponse())
 
     connectedCallback() {

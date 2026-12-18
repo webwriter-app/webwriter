@@ -11,13 +11,12 @@ const options = {
       {value: "false", label: {_: "False"}},
     ],
   },
+  resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
 }
-const actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
 
 class WwQuiz extends VueQuizElement {
   static observedAttributes = ["answer", "contenteditable"]
-  static options = options
-  static actions = actions
+  options = options
 
   get answer() { return this.getAttribute("answer") ?? "false" }
   set answer(value) { this.setAttribute("answer", value) }

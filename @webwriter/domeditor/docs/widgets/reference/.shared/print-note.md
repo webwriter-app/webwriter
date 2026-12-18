@@ -16,7 +16,7 @@ class WwSimulation extends LitElementWw {
 ```
 
 - The note is a `<p data-ww-print-note>` in the shadow root. The module adds one at the end of the shadow root. If the template has an element with `data-ww-print-note`, the module fills that one, so the widget decides where the note goes. Fill the template element only through the module: it replaces the content.
-- The note is hidden on screen. It is shown for `@media print` and while the host has the class `ww-beforeprint`. The widget can restyle it through `[data-ww-print-note]` and `[data-ww-print-address]`, the line with the address.
+- The note is hidden on screen. `@media print` makes it visible on paper and in PDFs. The widget can restyle it through `[data-ww-print-note]` and `[data-ww-print-address]`, the line with the address.
 - The address is the `<link rel="canonical">` of the page, else the address of the page itself if it is a public `http` or `https` address (not `localhost`, `127.x.x.x`, `*.localhost`, or `*.test`), without its fragment. A document in the editor or from a file has no address, so the note has only the text. `documentAddress()` is exported for a widget that wants the same logic.
 - `text` and `address` of the controller are reactive.
 - The options are `address` (a string, a function that returns one, or `null` for no address), `messages` to replace the text, and `root`.

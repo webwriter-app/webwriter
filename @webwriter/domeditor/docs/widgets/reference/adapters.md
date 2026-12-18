@@ -1,17 +1,17 @@
 <!-- library:vanilla -->
-# C2. @webwriter/widget
+# @webwriter/widget
 
 A widget can use a native custom element. The optional `@webwriter/widget` package adds the shared runtime for observing the authored DOM and participating in live sessions.
 
 ## `withWidgetRuntime(Base)`
 
-Apply the mixin to your element class before registration. It adds `widgetRuntime` and observes the host attributes listed in `static widgetAttributes`.
+Apply the mixin to your element class before registration. It adds `widgetRuntime`. Extend `observedAttributes` to include authored attributes in the snapshot.
 
 ```js
 import {withWidgetRuntime} from "@webwriter/widget"
 
 class WwLabel extends withWidgetRuntime(HTMLElement) {
-  static widgetAttributes = ["label"]
+  static get observedAttributes() { return [...super.observedAttributes, "label"] }
 
   #label = document.createElement("span")
   #unsubscribe
@@ -40,6 +40,8 @@ customElements.define("ww-label", WwLabel)
 
 ## Modules
 
+Import `orderingAggregate`, `spatialAggregate` or `distanceMapAggregate` from `@webwriter/widget/aggregate` to register a [custom aggregate renderer](aggregated-view.md#optional-renderers).
+
 For HTML and JavaScript previews, import `renderSandbox` from `@webwriter/widget/sandbox`. This helper creates a self-contained iframe document in an opaque script sandbox, without a server or editor runtime dependency. See [Run HTML in an isolated preview](../guides/libraries.md#run-html-in-an-isolated-preview) for CSP authorization, standalone exports, and supported execution behavior.
 
 A [module](#module-declarations) is a class with the suffix `Core`. Import each module from its own path, such as `@webwriter/widget/drag`. Create the module for the host. Call `connect()` and `disconnect()` in the lifecycle callbacks. Call `refresh()` after the widget changes its shadow DOM. Read the state with `getSnapshot()` and follow it with `subscribe()`, which returns the function that stops following. Pass `rendered` to a core when the widget renders asynchronously. The function returns a promise that settles after the next render. Pass `root` when the shadow root is not `host.shadowRoot`.
@@ -57,10 +59,10 @@ A [module](#module-declarations) is a class with the suffix `Core`. Import each 
 | [Playback](#playback) | `@webwriter/widget/playback` | `PlaybackCore` |
 | [Data block](#data-block-jsondata) | `@webwriter/widget/data` | `JsonDataCore` |
 | [Localization](#localization-localizer-widgetmsg) | `@webwriter/widget/localize` | `LocalizeCore` |
-| [Exercise](#exercise) | `@webwriter/widget/exercise` | `ExerciseCore` |
+| [Exercise](#exercise) | `@webwriter/widget/exercise` | `ExerciseCore`, `withExercise(Base)` |
 | [Helpers](#helpers-transaction-and-whilevisible) | `@webwriter/widget/transaction`, `@webwriter/widget/visible` | `transaction`, `whileVisible` |
 
-A core that depends on another takes it as an option. Pass the `ViewportCore` as `viewport` to `DragCore` for a target in world coordinates, and to `SceneCore` for a scene that is the window of a canvas viewport. The text of `static options`, `static actions`, `static optionGroups`, and `static permissions`, and their `hidden`, `disabled`, and `readOnly` fields, may be a function of the widget. A plain element answers such texts in its own getter with `resolveDeclarations(this, map)` from `@webwriter/widget`.
+A core that depends on another takes it as an option. Pass the `ViewportCore` as `viewport` to `DragCore` for a target in world coordinates, and to `SceneCore` for a scene that is the window of a canvas viewport. For dynamic controls, use [instance getters and `optionschange`](options.md#dynamic-declarations).
 
 The examples show the three most used modules. Permissions hides a control and gates an interaction.
 
@@ -68,8 +70,8 @@ The examples show the three most used modules. Permissions hides a control and g
 import {PermissionsCore} from "@webwriter/widget/permissions"
 
 class WwHintCard extends HTMLElement {
-  static permissions = {
-    allowHint: {label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
+  options = {
+    allowHint: {type: "checkbox", permission: true, label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
   }
 
   #permissions = new PermissionsCore(this)
@@ -107,8 +109,8 @@ import {SettingsCore} from "@webwriter/widget/settings"
 
 class WwSimulation extends HTMLElement {
   static settings = {
-    population: {type: Number, default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
-    showChart: {type: Boolean, default: true, label: {_: "Show chart"}},
+    population: {type: "number", default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
+    showChart: {type: "checkbox", default: true, label: {_: "Show chart"}},
   }
 
   #settings = new SettingsCore(this)
@@ -155,8 +157,8 @@ import {DragCore} from "@webwriter/widget/drag"
 import {PermissionsCore} from "@webwriter/widget/permissions"
 
 class WwSortList extends HTMLElement {
-  static permissions = {
-    allowReordering: {label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
+  options = {
+    allowReordering: {type: "checkbox", permission: true, label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
   }
 
   #permissions = new PermissionsCore(this)
@@ -194,7 +196,7 @@ customElements.define("ww-sort-list", WwSortList)
 <!-- /library -->
 
 <!-- library:react -->
-# C2. @webwriter/react
+# @webwriter/react
 
 `@webwriter/react` mounts a React component in a widget's shadow root and exposes a hook for reading its authored DOM and live-session data. It supports React 19.
 
@@ -220,7 +222,7 @@ function Label({host}) {
 }
 
 class WwLabel extends createReactWidget(Label) {
-  static widgetAttributes = ["label"]
+  static get observedAttributes() { return [...super.observedAttributes, "label"] }
 }
 
 customElements.define("ww-label", WwLabel)
@@ -245,7 +247,7 @@ Each [module](#module-declarations) has a hook on its own path, such as `@webwri
 | [Playback](#playback) | `@webwriter/react/playback` | `usePlayback(host, options?)` |
 | [Data block](#data-block-jsondata) | `@webwriter/react/data` | `useJsonData(host, options)` |
 | [Localization](#localization-localizer-widgetmsg) | `@webwriter/react/localize` | `useLocalize(host, options)`, `useWidgetMsg(host)` |
-| [Exercise](#exercise) | `@webwriter/react/exercise` | `useExercise(host, options)` |
+| [Exercise](#exercise) | `@webwriter/react/exercise` | `useExercise(host, options)`, `withExercise(Base)` |
 | [Helpers](#helpers-transaction-and-whilevisible) | `@webwriter/widget/transaction`, `@webwriter/widget/visible` | `transaction`, `whileVisible` |
 
 The examples show the three most used modules. [Module declarations](#module-declarations) has an example of each other module as a plain custom element. Permissions hides a control and gates an interaction.
@@ -266,8 +268,8 @@ function HintCard({host}) {
 }
 
 class WwHintCard extends createReactWidget(HintCard) {
-  static permissions = {
-    allowHint: {label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
+  options = {
+    allowHint: {type: "checkbox", permission: true, label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
   }
 }
 
@@ -281,8 +283,8 @@ import {createReactWidget} from "@webwriter/react"
 import {useSettings} from "@webwriter/react/settings"
 
 const settings = {
-  population: {type: Number, default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
-  showChart: {type: Boolean, default: true, label: {_: "Show chart"}},
+  population: {type: "number", default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
+  showChart: {type: "checkbox", default: true, label: {_: "Show chart"}},
 }
 
 function Simulation({host}) {
@@ -323,15 +325,15 @@ function SortList({host}) {
 }
 
 class WwSortList extends createReactWidget(SortList) {
-  static permissions = {
-    allowReordering: {label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
+  options = {
+    allowReordering: {type: "checkbox", permission: true, label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
   }
 }
 
 customElements.define("ww-sort-list", WwSortList)
 ```
 
-Listen for `ww-*` events with `useEvent(target, type, handler)`. Write a boolean marker with an empty value, such as `data-ww-drag-handle=""`. Leave a control that a module fills uncontrolled. Supply the methods for `static actions` with `useActions(host, handlers)`.
+Listen for `ww-*` events with `useEvent(target, type, handler)`. Write a boolean marker with an empty value, such as `data-ww-drag-handle=""`. Leave a control that a module fills uncontrolled. Supply the methods for buttons declared in `options` with `useActions(host, handlers)`.
 
 ### Viewport and dropping into it
 
@@ -455,9 +457,11 @@ class WwSignalBoard extends createReactWidget(SignalBoard) {}
 customElements.define("ww-signal-board", WwSignalBoard)
 ```
 
-### Texts that are functions of the widget
+### Dynamic drawer entries
 
-The class from `createReactWidget()` answers `options`, `actions`, `permissions`, and `optionGroups` on the instance when a text or a `hidden`, `disabled`, or `readOnly` field of its static map is a function of the widget, such as `label: widget => widget.msg("Reset")` or `hidden: widget => widget.items.length === 0`. A member that the class defines itself is left alone, and a later write replaces the answer. `useSettings` adds the entries of the settings to `options` while the component is mounted and takes them away when it unmounts. A `label`, `description`, or `placeholder` of a setting may be a function as well. See [Settings](#settings).
+Use `get options()` on the class from `createReactWidget()`. Return the current labels and availability. Dispatch a bubbling `optionschange` event from the host when a result changes. See [Dynamic declarations](options.md#dynamic-declarations).
+
+Without a custom getter, `useSettings` and `useExercise` merge their controls with the instance’s `options` field while mounted. If you supply a getter, include all the controls you need in its result. The [Settings](#settings) helper can compute its own labels from a catalog.
 
 ### A widget inside a widget
 
@@ -468,7 +472,7 @@ A handler that `useShortcuts(host, handlers)` or `useActions(host, handlers)` su
 <!-- /library -->
 
 <!-- library:vue -->
-# C2. @webwriter/vue
+# @webwriter/vue
 
 `@webwriter/vue` wraps Vue's custom element API and provides a composable for following the authored DOM and live-session data. It supports Vue 3.5 and later within Vue 3.
 
@@ -483,7 +487,7 @@ import {createVueWidget} from "@webwriter/vue"
 import Label from "./Label.ce.vue"
 
 class WwLabel extends createVueWidget(Label) {
-  static widgetAttributes = ["label"]
+  static get observedAttributes() { return [...super.observedAttributes, "label"] }
 }
 
 customElements.define("ww-label", WwLabel)
@@ -527,7 +531,7 @@ Each [module](#module-declarations) has a composable on its own path, such as `@
 | [Playback](#playback) | `@webwriter/vue/playback` | `usePlayback(options?)` |
 | [Data block](#data-block-jsondata) | `@webwriter/vue/data` | `useJsonData(options)` |
 | [Localization](#localization-localizer-widgetmsg) | `@webwriter/vue/localize` | `useLocalize(options)` |
-| [Exercise](#exercise) | `@webwriter/vue/exercise` | `useExercise(options)`, `exerciseForm(Base)` |
+| [Exercise](#exercise) | `@webwriter/vue/exercise` | `useExercise(options)`, `withExercise(Base)` |
 | [Helpers](#helpers-transaction-and-whilevisible) | `@webwriter/widget/transaction`, `@webwriter/widget/visible` | `transaction`, `whileVisible` |
 
 The examples show the three most used modules. [Module declarations](#module-declarations) has an example of each other module as a plain custom element. Permissions hides a control and gates an interaction.
@@ -539,8 +543,8 @@ import {createVueWidget} from "@webwriter/vue"
 import HintCard from "./HintCard.ce.vue"
 
 class WwHintCard extends createVueWidget(HintCard) {
-  static permissions = {
-    allowHint: {label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
+  options = {
+    allowHint: {type: "checkbox", permission: true, label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
   }
 }
 
@@ -579,8 +583,8 @@ import {createVueWidget} from "@webwriter/vue"
 import SortList from "./SortList.ce.vue"
 
 class WwSortList extends createVueWidget(SortList) {
-  static permissions = {
-    allowReordering: {label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
+  options = {
+    allowReordering: {type: "checkbox", permission: true, label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
   }
 }
 
@@ -593,7 +597,7 @@ customElements.define("ww-sort-list", WwSortList)
 {{fw/SortList.ce.vue}}
 ```
 
-Declare `static permissions` and `static actions` on the class from `createVueWidget()`. Declare settings with the `declarations` option of `useSettings`, or as `static settings` on the class. Expose action methods with `defineExpose()`. A method that returns `false` declines the key of its action. Call `defineSceneElements()` before a template uses the Scene elements. Wrap the class with `exerciseForm(Base)` for `useExercise`. Leave `value`, `disabled`, and `aria-*` unbound on a control that a module fills.
+Declare `options` as a field or getter on the class from `createVueWidget()`. Declare settings with the `declarations` option of `useSettings`, or as `static settings` on the class. Expose action methods with `defineExpose()`. A method that returns `false` declines the key of its action. Call `defineSceneElements()` before a template uses the Scene elements. Wrap the class with `withExercise(Base)` for `useExercise`. Leave `value`, `disabled`, and `aria-*` unbound on a control that a module fills.
 
 ### Viewport and dropping into it
 
@@ -742,14 +746,16 @@ ww-path { stroke: #475569; stroke-width: 2px; }
 </style>
 ```
 
-### Texts that are functions of the widget
+### Dynamic drawer entries
 
-The class from `createVueWidget()` answers `options`, `actions`, `permissions`, and `optionGroups` on the instance when a text of its static map is a function of the widget, such as `label: widget => widget.msg("Reset")`. A member that the class defines itself is left alone, and a later write replaces the answer. `useSettings` adds the entries of the settings to `options`, and `useExercise` adds its actions, with the texts of the class's static maps answered. A `label`, `description`, or `placeholder` of a setting may be a function as well. See [Settings](#settings).
+Use `get options()` on the class from `createVueWidget()`. Return the current labels and availability. Dispatch a bubbling `optionschange` event from the host when a result changes. See [Dynamic declarations](options.md#dynamic-declarations).
+
+Without a custom getter, `useSettings` and `useExercise` merge their controls with the instance’s `options` field while mounted. If you supply a getter, include all the controls you need in its result. The [Settings](#settings) helper can compute its own labels from a catalog.
 
 <!-- /library -->
 
 <!-- library:angular -->
-# C2. @webwriter/angular
+# @webwriter/angular
 
 `@webwriter/angular` renders a standalone Angular component inside a widget's shadow root. It supports Angular 22.2 and later within Angular 22.
 
@@ -783,7 +789,7 @@ class Label {
 const LabelElement = await createAngularWidget(Label)
 
 class WwLabel extends LabelElement {
-  static widgetAttributes = ["label"]
+  static get observedAttributes() { return [...super.observedAttributes, "label"] }
 }
 
 customElements.define("ww-label", WwLabel)
@@ -808,7 +814,7 @@ Each [module](#module-declarations) has an inject function on its own path, such
 | [Playback](#playback) | `@webwriter/angular/playback` | `injectPlayback(options?)` |
 | [Data block](#data-block-jsondata) | `@webwriter/angular/data` | `injectJsonData(options)` |
 | [Localization](#localization-localizer-widgetmsg) | `@webwriter/angular/localize` | `injectLocalize(options)`, `injectWidgetMsg()` |
-| [Exercise](#exercise) | `@webwriter/angular/exercise` | `injectExercise(options)` |
+| [Exercise](#exercise) | `@webwriter/angular/exercise` | `injectExercise(options)`, `withExercise(Base)` |
 | [Helpers](#helpers-transaction-and-whilevisible) | `@webwriter/widget/transaction`, `@webwriter/widget/visible` | `transaction`, `whileVisible` |
 
 The examples show the three most used modules. [Module declarations](#module-declarations) has an example of each other module as a plain custom element. Permissions hides a control and gates an interaction.
@@ -838,8 +844,8 @@ class HintCard {
 const HintCardElement = await createAngularWidget(HintCard)
 
 class WwHintCard extends HintCardElement {
-  static permissions = {
-    allowHint: {label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
+  options = {
+    allowHint: {type: "checkbox", permission: true, label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
   }
 }
 
@@ -871,8 +877,8 @@ const SimulationElement = await createAngularWidget(Simulation)
 
 class WwSimulation extends SimulationElement {
   static settings = {
-    population: {type: Number, default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
-    showChart: {type: Boolean, default: true, label: {_: "Show chart"}},
+    population: {type: "number", default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
+    showChart: {type: "checkbox", default: true, label: {_: "Show chart"}},
   }
 }
 
@@ -907,15 +913,15 @@ class SortList {
 const SortListElement = await createAngularWidget(SortList)
 
 class WwSortList extends SortListElement {
-  static permissions = {
-    allowReordering: {label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
+  options = {
+    allowReordering: {type: "checkbox", permission: true, label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
   }
 }
 
 customElements.define("ww-sort-list", WwSortList)
 ```
 
-Declare `static permissions`, `static actions`, and `static settings` on the class from `createAngularWidget()`. Supply the action methods with `injectActions(handlers)` from `@webwriter/angular/base`. A handler that returns `false` declines the key of its action. Keep the component's default view encapsulation.
+Declare an `options` field or getter and `static settings` on the class from `createAngularWidget()`. Supply the action methods with `injectActions(handlers)` from `@webwriter/angular/base`. A handler that returns `false` declines the key of its action. Keep the component's default view encapsulation.
 
 ### Viewport and dropping into it
 
@@ -1065,9 +1071,11 @@ const SignalBoardElement = await createAngularWidget(SignalBoard, {styles: STYLE
 customElements.define("ww-signal-board", class WwSignalBoard extends SignalBoardElement {})
 ```
 
-### Texts that are functions of the widget
+### Dynamic drawer entries
 
-The class from `createAngularWidget()` answers `options`, `actions`, `permissions`, and `optionGroups` on the instance when a text of its static map is a function of the widget, such as `label: widget => widget.msg("Reset")`. A member that the class defines itself is left alone, and a later write replaces the answer. `injectSettings` adds the entries of the settings to `options`, and `injectExercise` adds its actions, with the texts of the class's static maps answered, and both give them up when the component is destroyed. A `label`, `description`, or `placeholder` of a setting may be a function as well. See [Settings](#settings).
+Use `get options()` on the class from `createAngularWidget()`. Return the current labels and availability. Dispatch a bubbling `optionschange` event from the host when a result changes. See [Dynamic declarations](options.md#dynamic-declarations).
+
+Without a custom getter, `injectSettings` and `injectExercise` merge their controls with the instance’s `options` field while mounted. If you supply a getter, include all the controls you need in its result. The [Settings](#settings) helper can compute its own labels from a catalog.
 
 ### A widget inside a widget
 
@@ -1076,13 +1084,13 @@ A child component of the widget does not bind a module of its own. `injectWidget
 <!-- /library -->
 
 <!-- library:svelte -->
-# C2. @webwriter/svelte
+# @webwriter/svelte
 
 `@webwriter/svelte` adds the shared widget runtime to a compiled Svelte 5 custom element.
 
 ## `withWidgetRuntime(Base)`
 
-Use the mixin in the Svelte compiler's `customElement.extend` option. It adds `widgetRuntime` to the generated element and observes the attributes listed in `static widgetAttributes`.
+Use the mixin in the Svelte compiler's `customElement.extend` option. It adds `widgetRuntime` to the generated element. Extend the native `observedAttributes` getter to include authored attributes in the snapshot.
 
 ## `widgetStore(host)`
 
@@ -1096,7 +1104,7 @@ import {withWidgetRuntime, widgetStore} from "@webwriter/svelte"
 <svelte:options customElement={{
   tag: "ww-label",
   extend: Base => class extends withWidgetRuntime(Base) {
-    static widgetAttributes = ["label"]
+    static get observedAttributes() { return [...super.observedAttributes, "label"] }
   },
 }} />
 
@@ -1140,8 +1148,8 @@ The examples show the three most used modules. [Module declarations](#module-dec
 <svelte:options customElement={{
   tag: "ww-hint-card",
   extend: Base => class extends withWidgetRuntime(Base) {
-    static permissions = {
-      allowHint: {label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
+    options = {
+      allowHint: {type: "checkbox", permission: true, label: {_: "Learners may reveal the hint in this widget"}, attribute: "allow-hint"},
     }
   },
 }} />
@@ -1171,8 +1179,8 @@ Settings stores each setting as an attribute and binds the controls marked `data
 <svelte:options customElement={{
   tag: "ww-simulation",
   extend: Base => class extends withSettings(withWidgetRuntime(Base), {
-    population: {type: Number, default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
-    showChart: {type: Boolean, default: true, label: {_: "Show chart"}},
+    population: {type: "number", default: 200, min: 10, max: 2000, step: 10, label: {_: "Population"}},
+    showChart: {type: "checkbox", default: true, label: {_: "Show chart"}},
   }) {},
 }} />
 
@@ -1197,8 +1205,8 @@ Drag moves authored children and reports each move.
 <svelte:options customElement={{
   tag: "ww-sort-list",
   extend: Base => class extends withWidgetRuntime(Base) {
-    static permissions = {
-      allowReordering: {label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
+    options = {
+      allowReordering: {type: "checkbox", permission: true, label: {_: "Learners may reorder the items"}, attribute: "allow-reordering"},
     }
   },
 }} />
@@ -1218,7 +1226,7 @@ Drag moves authored children and reports each move.
 <output>{moves} moves</output>
 ```
 
-Svelte removes attributes from `<slot>`. Use `<svelte:element this={"slot"}>` for a marked slot. Declare `static permissions` and `static actions` in the `customElement.extend` class. Apply `withSettings(Base, declarations)` and `withExercise(Base)` there for `settingsStore` and `exerciseStore`. A method of that class that returns `false` declines the key of its action.
+Svelte removes attributes from `<slot>`. Use `<svelte:element this={"slot"}>` for a marked slot. Declare `options` in the `customElement.extend` class. Apply `withSettings(Base, declarations)` and `withExercise(Base)` there for `settingsStore` and `exerciseStore`. A method of that class that returns `false` declines the key of its action.
 
 A store is a Svelte store of the module's snapshot with `core`, `refresh()`, and the methods of the core. `playbackStore` also has the live members `paused`, `ended`, `duration`, `currentStep`, and `steps`, and `playbackRate` and `currentTime`, which can be written.
 
@@ -1350,26 +1358,31 @@ A Svelte shadow root has no scoped registry of its own, so register the elements
 </style>
 ```
 
-### Texts that are functions of the widget
+### Dynamic drawer entries
 
-`withDeclarations(Base)` from `@webwriter/svelte`, applied in `customElement.extend`, answers `options`, `actions`, `permissions`, and `optionGroups` on the instance when a text of the class's static map is a function of the widget, such as `label: widget => widget.msg("Reset")`. A member that the class defines itself is left alone, and a later write replaces the answer. `withSettings` and `withExercise` answer the texts of `static options` and `static actions` themselves. A `label`, `description`, or `placeholder` of a setting may be a function as well. See [Settings](#settings).
+Use `get options()` in the `customElement.extend` class. Include `...super.options` for controls from `withSettings` and `withExercise`. Dispatch a bubbling `optionschange` event from the host when a result changes. See [Dynamic declarations](options.md#dynamic-declarations).
 
 ```svelte
 <svelte:options customElement={{
   tag: "ww-card",
-  extend: Base => class Card extends withSettings(withDeclarations(withWidgetRuntime(Base)), settings) {
+  extend: Base => class Card extends withSettings(withWidgetRuntime(Base), settings) {
     subject = "the card"
-    static options = {note: {type: String, label: widget => ({_: `Note on ${widget.subject}`})}}
-    static permissions = {allowReset: {label: widget => ({_: `Reset ${widget.subject}`})}}
+    get options() {
+      return {
+        ...super.options,
+        note: {type: "text", label: {_: `Note on ${this.subject}`}},
+        allowReset: {type: "checkbox", permission: true, label: {_: `Reset ${this.subject}`}},
+      }
+    }
   },
 }} />
 
 <script module>
-  import {withDeclarations, withWidgetRuntime} from "@webwriter/svelte"
+  import {withWidgetRuntime} from "@webwriter/svelte"
   import {withSettings} from "@webwriter/svelte/settings"
 
   const settings = {
-    speed: {type: Number, default: 1, min: 0, max: 10, label: widget => ({_: `Speed of ${widget.subject}`})},
+    speed: {type: "number", default: 1, min: 0, max: 10, label: widget => ({_: `Speed of ${widget.subject}`})},
     mode: {
       type: "select",
       default: "calm",
@@ -1387,23 +1400,39 @@ A Svelte shadow root has no scoped registry of its own, so register the elements
 
 ## Shared widget state
 
-The snapshot describes the current DOM. Use attribute names in `static widgetAttributes` and read their values from `attributes`. Values are strings or `null` when an attribute is absent. Set an authored attribute on the host to persist a setting in the document.
+The snapshot describes the current DOM. Declare authored names with `static get observedAttributes() { return [...super.observedAttributes, "label"] }`. The browser reads the list at registration. Values are strings or `null` when an attribute is absent. Set an authored attribute on the host to persist a setting in the document.
 
 | Snapshot fields | Purpose |
 | --- | --- |
-| `editable`, `lang`, `standalone` | The host's editing mode, effective language, and standalone attribute. |
-| `attributes` | The values for the attributes listed in `static widgetAttributes`. |
-| `data`, `dataType`, `dataBlock`, `dataSlot` | The current inert data block and its text, type, and slot. |
+| `editable`, `lang` | The host’s editing mode and effective language. |
+| `attributes` | Values for the authored attributes added by the widget. The runtime excludes its own `lang`, `contenteditable`, `data-scope` and `id` and attributes observed by the underlying framework. |
+| `data`, `dataBlock` | The text and direct inert script element, or `null` when absent. Read the MIME type and slot from `dataBlock.type` and `dataBlock.slot`. |
 | `dataMode` | The current scope. One of `individual`, `all`, `group`, or `local`. |
+| `scopeId`, `participantId`, `members` | The scope, local participant and group roster when provided by the connection. |
 | `dataReady`, `dataError` | Whether the data scope accepts writes, and the latest error if present. |
 
-Use `host.widgetRuntime.setData(type, text, attrs?)` to write to the data block from an interaction. It updates an existing block in place and rejects writes while a managed scope is pending. For live-session data, use a direct JSON or XML script with `slot="data"` and set `sharedData: true` in the editing configuration. Standalone documents can use the same block as local data. [Data and events](data.md)
+Use `host.widgetRuntime.setData(type, text, attrs?)` to write to the data block from an interaction. It updates an existing block in place and rejects writes while a managed scope is pending. For live-session data, use a direct JSON script with `slot="data"` and set `sharedData: true` in the editing configuration. Standalone documents can use the same block as local data. [Data and events](data.md)
 
-Put `static options`, `static optionGroups`, `static actions`, and their handler methods on the custom element. WebWriter uses these declarations in the Widget drawer. The runtime and adapters export the corresponding TypeScript declaration types. [Options and actions](options-actions.md)
+A widget that renders from the snapshot can read it once and subscribe while connected. Framework bindings manage this subscription for you. In a native custom element, store the unsubscribe function and call it in `disconnectedCallback()`.
 
-Declare conversions in `static convertFrom` and `static convertTo`. A key that starts with a dot or holds a slash names a file format; every other key is the lowercase tag of an HTML element. Type the maps with `ConvertFromDeclarations` and `ConvertToDeclarations` from `@webwriter/widget`, which every library re-exports, as in `static convertFrom = {ul: "loadList", ".json": "importJson"} satisfies ConvertFromDeclarations`. [Conversions](../guides/conversions.md)
+```js
+const render = () => {
+  const {dataReady, dataError, data} = host.widgetRuntime.getSnapshot()
+  output.textContent = dataError?.message ?? (dataReady ? data ?? "" : "Loading…")
+}
+const unsubscribe = host.widgetRuntime.subscribe(render)
+render()
+```
 
-A custom element publishes signals in its `signals` object and receives them through `static effects`, and `static signals` declares the value shape of each published signal. Every library re-exports the shape types and guards of `@webwriter/widget`, such as `isTable`. A widget without Lit imports `signal`, `computed` and `watchSignal` from `@webwriter/widget/signals`. [Make data reactive](../guides/reactivity.md)
+Use `widgetInternals(host)` for a single `ElementInternals` shared by [editor states](../guides/focus.md#style-editor-selection), accessibility and forms. If the base class already attached internals, pass them once as the second argument. For questions, wrap the element class with `withExercise(Base)` from the adapter’s `/exercise` module before registration. It wires native form callbacks to the exercise controller, including disabled state received before the view mounts.
+
+Use `withStatePreservingMoves(Base)` from the adapter root to refresh inherited language and editing mode on [state-preserving moves](../guides/content.md#keep-state-during-a-move-with-connectedmovecallback). Add it only to an SDK element that can stay mounted under a new parent.
+
+Declare controls in an `options` field or getter and put the corresponding methods on the custom element. Mark a boolean option with `permission: true` to show it in the Edit toolbox. Other options and actions appear in the Widget drawer. The runtime and adapters export the corresponding TypeScript declaration types. [Options](options.md)
+
+Declare HTML conversions with native tag names, for example `static conversions = {ul: {from: "loadList", to: "toList"}} satisfies Conversions`. The libraries re-export `Conversions` from `@webwriter/widget`. For [file import and export](../guides/conversions.md#add-file-actions), declare actions on the widget. File inputs pass an array of files to the method. Returning a `File` starts a download.
+
+A widget publishes values in its `signals` field or getter and receives them through `effects`. Each named declaration holds the read-only `signal` and its optional `shape`, `label` and `description`. Every library re-exports the shape types and guards of `@webwriter/widget`, such as `isTable`. A widget without Lit imports `signal`, `computed` and `watchSignal` from `@webwriter/widget/signals`. [Make data reactive](../guides/reactivity.md)
 
 ## Module declarations
 

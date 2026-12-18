@@ -11,7 +11,7 @@
       <section>
         <h1>Your widget</h1>
         <main>
-          <ww-quiz id="quiz-example" answer="false" shared>
+          <ww-quiz id="quiz-example" answer="false" data-scope="all">
             <p>The Moon is a star.</p>
             <script type="application/json" slot="data">{"choice":""}</script>
           </ww-quiz>
@@ -19,7 +19,7 @@
       </section>
     </div>
     <template id="ghost-disco-example">
-      <ww-ghost-disco id="ghost-disco-preview" lighting="moonlight" shared>
+      <ww-ghost-disco id="ghost-disco-preview" lighting="moonlight" data-scope="all">
         <p>Join the midnight dance party.</p>
         <script type="application/json" slot="data">{"move":""}</script>
       </ww-ghost-disco>

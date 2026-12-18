@@ -7,21 +7,26 @@ import {createVueWidget} from "@webwriter/vue"
 import GhostDisco from "./08-disco-dependencies.vue"
 
 class WwGhostDisco extends createVueWidget(GhostDisco, {shadowRootOptions: {delegatesFocus: true}}) {
-  static widgetAttributes = ["lighting"]
+  static get observedAttributes() { return [...super.observedAttributes, "lighting"] }
 
-  static options = {
-    lighting: {
-      type: "select",
-      group: "disco",
-      label: {_: "Lighting"},
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
-    },
+  get options() {
+    return {
+      disco: {
+        label: {_: "Disco settings"},
+        controls: {
+          lighting: {
+            type: "select",
+            label: {_: "Lighting"},
+            options: [
+              {value: "moonlight", label: {_: "Moonlight"}},
+              {value: "neon", label: {_: "Neon"}},
+            ],
+          },
+          resetLighting: {type: "button", label: {_: "Reset lighting"}},
+        },
+      },
+    }
   }
-  static optionGroups = {disco: {label: {_: "Disco settings"}}}
-  static actions = {resetLighting: {label: {_: "Reset lighting"}, group: "disco"}}
 
   resetLighting() { this.lighting = "moonlight" }
 

@@ -172,7 +172,7 @@ describe("Vue quiz example", () => {
     await render()
     expect(widget.shadowRoot!.querySelector<HTMLButtonElement>("button")!.disabled).toBe(false)
 
-    widget.setAttribute("shared", "true")
+    widget.setAttribute("data-scope", "all")
     await render()
     expect(widget.shadowRoot!.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true)
     datachange(block)

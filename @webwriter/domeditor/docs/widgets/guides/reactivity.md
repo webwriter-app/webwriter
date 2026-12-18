@@ -14,7 +14,7 @@ import {html} from "lit"
 
 class ColorSource extends HTMLElement {
   #color = signal("#4263a8")
-  signals = {color: computed(() => this.#color.get())}
+  signals = {color: {shape: "string", label: "Swatch color", signal: computed(() => this.#color.get())}}
 
   constructor() {
     super()
@@ -29,7 +29,7 @@ class ColorSource extends HTMLElement {
 class LinkedSwatch extends LitElementWw {
   #source = signal(null)
 
-  static effects = {
+  effects = {
     "color-from": {
       label: "Swatch color",
       connect(source, lifetime) {
@@ -77,9 +77,9 @@ function updateConnections() {
     if(connections.has(widget)) continue
     const id = /^#(.+)\[color\]$/.exec(widget.getAttribute("color-from"))?.[1]
     const source = id && document.getElementById(id)
-    if(!source?.signals?.color) continue
+    if(!source?.signals?.color?.signal) continue
     const lifetime = new AbortController()
-    LinkedSwatch.effects["color-from"].connect.call(widget, source.signals.color, lifetime.signal)
+    widget.effects["color-from"].connect.call(widget, source.signals.color.signal, lifetime.signal)
     connections.set(widget, {source, lifetime})
   }
 }
@@ -112,7 +112,7 @@ import {computed, signal} from "@webwriter/lit"
 
 class WwColorSource extends HTMLElement {
   #color = signal("#4263a8")
-  signals = {color: computed(() => this.#color.get())}
+  signals = {color: {shape: "string", label: "Swatch color", signal: computed(() => this.#color.get())}}
 
   set color(value) { this.#color.set(value) }
 }
@@ -122,7 +122,7 @@ Call the setter from the [color input](https://developer.mozilla.org/en-US/docs/
 
 ## Connect a receiver
 
-Declare a `static effects` entry for the receiving attribute. Store the incoming signal. Clear the reference when the authoring tool ends the connection. Read both signals in `LitElementWw.render()` to detect changes to the connection and color.
+Declare an instance `effects` entry for the receiving attribute. Store the incoming signal. Clear the reference when the authoring tool ends the connection. Read both signals in `LitElementWw.render()` to detect changes to the connection and color.
 
 ```js
 import {LitElementWw, signal} from "@webwriter/lit"
@@ -131,7 +131,7 @@ import {html} from "lit"
 class WwLinkedSwatch extends LitElementWw {
   #source = signal(null)
 
-  static effects = {
+  effects = {
     "color-from": {
       label: "Swatch color",
       connect(source, lifetime) {
@@ -159,7 +159,7 @@ Select the swatch in the authoring tool. Select the color picker in **Swatch col
 
 Change the color in the picker. Make sure that the swatch changes. Disconnect the swatch. Change the color again. Reconnect the swatch. Make sure that it shows the current color.
 
-Make sure that the widget shows a fallback value when the source is missing. The authoring tool restores valid connections when their sources become available. Circular connections stay disconnected. See the [Signals reference](../reference/runtime.md#signals).
+Make sure that the widget shows a fallback value when the source is missing. The authoring tool restores valid connections when their sources become available. Circular connections stay disconnected. See the [Signals reference](../reference/connections.md).
 
 ## Signal names and dependencies
 
@@ -181,17 +181,16 @@ A signal publishes a value, and the effect that reads it has to know its form. A
 | `series` | An array of finite numbers, such as a measurement history. | `isSeries` |
 | `table` | `{columns: string[], rows: (string \| number \| null)[][]}`. | `isTable` |
 
-Declare the shape of each published signal in `static signals` under the signal's name. An effect lists the shapes it reads in `accepts`.
+Put the shape and label beside the read-only `signal` in each entry of `signals`. An effect lists the shapes it reads in `accepts`.
 
 ```js
 import {LitElementWw, computed, signal} from "@webwriter/lit"
 
 class WwTrainer extends LitElementWw {
   #history = signal([])
-  signals = {history: computed(() => this.#history.get())}
-
-  static signals = {
+  signals = {
     history: {
+      signal: computed(() => this.#history.get()),
       shape: "series",
       label: "Loss history",
       description: "The loss of each epoch since the page loaded. It is not saved in the document.",
@@ -206,7 +205,7 @@ import {LitElementWw, isSeries, signal} from "@webwriter/lit"
 class WwLossChart extends LitElementWw {
   #source = signal(null)
 
-  static effects = {
+  effects = {
     "series-from": {
       label: "Series",
       accepts: ["series"],
@@ -243,10 +242,11 @@ import {computed, signal, watchSignal} from "@webwriter/widget/signals"
 
 class WwScorePlayer extends HTMLElement {
   #position = signal(0)
-  signals = {position: computed(() => this.#position.get())}
-  static signals = {position: {shape: "number", label: "Playback position"}}
+  signals = {
+    position: {shape: "number", label: "Playback position", signal: computed(() => this.#position.get())},
+  }
 
-  static effects = {
+  effects = {
     "follow-from": {
       accepts: ["number"],
       connect(source, lifetime) {
@@ -257,20 +257,66 @@ class WwScorePlayer extends HTMLElement {
 }
 ```
 
+### Cancel outdated requests with `AbortSignal.any()`
+
+A chart can receive a new dataset name while it is still loading the previous one. Combine the connection's `lifetime` and a controller for the current load with [`AbortSignal.any()`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static). The example uses `watchSignal` from above. The widget supplies `loadSeries`, `showSeries`, `showError` and `setBusy`.
+
+```js
+connect(source, lifetime) {
+  let request
+  lifetime.addEventListener("abort", () => {
+    if(!AbortSignal.any) request?.abort()
+    this.setBusy(false)
+  }, {once: true})
+
+  watchSignal(source, async name => {
+    request?.abort()
+    request = new AbortController()
+    const signal = AbortSignal.any?.([lifetime, request.signal]) ?? request.signal
+    this.setBusy(true)
+    try {
+      const data = await this.loadSeries(name, {signal})
+      if(!signal.aborted) this.showSeries(data)
+    } catch(error) {
+      if(!signal.aborted) this.showError(error)
+    } finally {
+      if(!signal.aborted) this.setBusy(false)
+    }
+  }, lifetime)
+}
+```
+
+Resolve the name against datasets the widget supports. Pass the signal to `fetch`, or listen for `abort` to stop a [worker](libraries.md#run-a-calculation-in-a-web-worker). Check the signal again before rendering so even a late result from a loader that ignores cancellation cannot replace newer data. Without `AbortSignal.any()` the lifetime listener cancels the last request directly.
+
+Reserve space for the plot as it loads. Let `setBusy` toggle `aria-busy` between `"true"` and `"false"` on the plot region. Keep its heading visible and report a failed load in a [status message](focus.md#confirm-an-action-without-moving-focus) outside that region.
+
+### Pause rendering with `whileVisible`
+
+Use [`whileVisible`](../reference/adapters.md#helpers-transaction-and-whilevisible) from `@webwriter/widget/visible` for a continuously animated view. It combines `IntersectionObserver`, tab visibility and the [`contentvisibilityautostatechange` event](https://developer.mozilla.org/en-US/docs/Web/API/Element/contentvisibilityautostatechange_event) when the host uses `content-visibility: auto`.
+
+```js
+const loop = whileVisible(this, dt => this.drawFrame(dt))
+```
+
+`dt` is in seconds. Call `loop.stop()` when the activity stops or disconnects. Start a new loop on the next run. Keep accepting data while drawing is paused. When a shared simulation comes back on screen, draw its current state instead of advancing the simulation by the number of frames missed.
+
 ### Test a receiver
 
-Import `connectEffect` from `@webwriter/build/test` to connect an effect for the length of a test. Create the source with `signal` or `computed` from `@webwriter/widget/signals`. `connectEffect(widget, "series-from", source, {shape: "series"})` calls `connect` like the authoring tool does, refuses a shape that `accepts` excludes, and returns `{lifetime, disconnect()}`. Call `disconnect()` to check that the widget clears the source. See [testing](testing.md).
+Import `connectEffect` from `@webwriter/build/test` to connect an effect for the length of a test. Pass the named entry from a source widget or create a test declaration. `connectEffect(widget, "series-from", trainer.signals.history)` calls `connect` like the authoring tool does, refuses a shape that `accepts` excludes, and returns `{lifetime, disconnect()}`. Call `disconnect()` to check that the widget clears the source. See [testing](testing.md).
 
 ```js
 import {connectEffect} from "@webwriter/build/test"
-import {signal} from "@webwriter/widget/signals"
+import {computed, signal} from "@webwriter/widget/signals"
 
 const history = signal([1, 2])
-const link = connectEffect(chart, "series-from", history, {shape: "series"})
+const source = {shape: "series", signal: computed(() => history.get())}
+const link = connectEffect(chart, "series-from", source)
 history.set([1, 2, 3])
 await chart.updateComplete
 link.disconnect()
 ```
+
+For an asynchronous receiver, start two loads and let the first finish last. Check that the second result stays visible. Disconnect while a third load is pending. The busy indicator should clear, and no late response should update the chart.
 
 ## Missing sources and circular connections
 

@@ -7,7 +7,6 @@
     "widget-practical",
     "widget-lang-en",
     "widget-editable",
-    "widget-has-content",
     "widget-convertible-from-p",
     "widget-convertible-to-p",
     "widget-responsive",
@@ -16,11 +15,9 @@
     "widget-printable",
     "widget-stateful",
     "widget-configurable",
-    "widget-shareable",
     "widget-distributable",
     "widget-reactive",
     "widget-supports-dynamic-loading",
-    "widget-testable",
     "widget-migrates-from-1.0.0"
   ],
   "exports": {
@@ -34,13 +31,7 @@
     "./widgets/ww-ghost-disco": {
       "label": "Ghost Disco",
       "content": "p+",
-      "sharedData": true,
-      "importFormats": [
-        ".txt"
-      ],
-      "exportFormats": [
-        "text/plain"
-      ]
+      "sharedData": true
     },
     "./snippets/ghost-disco": {
       "label": "Ghost Disco with invitation"
@@ -52,8 +43,8 @@
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@webwriter/react": "^1.0.0",
-    "@webwriter/lit": "^3.0.0",
+    "@webwriter/react": "^2.0.0",
+    "@webwriter/lit": "^4.0.0",
     "lit": "^3.3.2"
   },
   "files": [

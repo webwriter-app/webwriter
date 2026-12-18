@@ -67,12 +67,9 @@ describe("React quiz example", () => {
 
   it("exposes widget options and actions while keeping the answer in an attribute", async () => {
     const {widget} = await createWidget()
-    const definition = widget.constructor as typeof HTMLElement & {
-      options: Record<string, unknown>
-      actions: Record<string, unknown>
-    }
-    expect(definition.options.answer).toBeDefined()
-    expect(definition.actions.resetAnswer).toBeDefined()
+    const {options} = widget as unknown as {options: Record<string, unknown>}
+    expect(options.answer).toBeDefined()
+    expect(options.resetAnswer).toMatchObject({type: "button"})
 
     await reactAct(() => widget.setAttribute("answer", "true"))
     ;(widget as HTMLElement & {resetAnswer: () => void}).resetAnswer()

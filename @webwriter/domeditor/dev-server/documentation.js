@@ -213,7 +213,8 @@ if(docsSearch) {
   results.addEventListener("click", event => {
     if(event.target.closest("a")) close()
   })
-  docsSearch.hidden = false
+  // The rendered field can receive input before this module loads.
+  if(document.activeElement === input && input.value) updateSearch()
 }
 
 // Keep the full source in one code block so it can still be copied after expansion.

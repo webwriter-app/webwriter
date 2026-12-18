@@ -1,6 +1,6 @@
 Keep reader data in the JSON data block. This block is a direct child of the widget. The class from `customElement.extend` records data events before Svelte mounts the component. Check the current block before each write. Pass temporary values to the component as props without attribute reflection.
 
-A change to `shared` makes the widget wait for new data. The observer updates the view when the DOM changes. The custom element removes the observer and the listeners when it disconnects.
+A change to `data-scope` makes the widget wait for new data. The observer updates the view when the DOM changes. The custom element removes the observer and the listeners when it disconnects.
 
 ```js
 this.onDataChange = event => {

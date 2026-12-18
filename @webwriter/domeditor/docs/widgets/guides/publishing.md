@@ -69,6 +69,8 @@ Before publication, load the widget from a local folder. Do the [widget checks](
 
 An origami viewer, for example, can export `./widgets/ww-origami-viewer.*` and include its fold diagrams in the package. Add a short `README.md`, a description, author information, and a license. After publication, find the widget in the authoring tool. Insert the widget into a new document.
 
+Keep `webwriter-widget` in `keywords` for discovery. Run `npx -y @webwriter/guidance badges ./package.json` to check the [automatic badges](../reference/keywords.md#automatic-badges) and your remaining claims.
+
 For each update, increase the package version. Add a [migration](migrations.md) if the saved content must change. See the [package manifest reference](../reference/distribution.md) for the export format and discovery keywords.
 
 ### Document how to author a widget
@@ -94,7 +96,7 @@ Place the SVG beside the widget source and export it as `./widgets/<tag>.icon.sv
 }
 ```
 
-Export `./icon` for the top-level package button and as the package-wide fallback. A snippet can reuse a widget's icon by setting `iconWidget` to the full widget tag in its editing config. Before publishing, check that `npm pack --dry-run` lists the SVG files and that the package dropdown shows the icons after loading the local package. [Package manifest reference](../reference/distribution.md)
+Export `./icon` for the top-level package button and as the package-wide fallback. A snippet with one widget at its root automatically uses that widget's icon. Set `iconWidget` in the snippet's editing config only to choose a different icon, or to pick one for a snippet with multiple roots. Before publishing, check that `npm pack --dry-run` lists the SVG files and that the package dropdown shows the icons after loading the local package. [Package manifest reference](../reference/distribution.md)
 
 ## Embed on another site
 
@@ -112,33 +114,34 @@ Bundle the widget's dependencies into browser-ready modules. If the module uses 
 The widget uses the data methods from `LitElementWw`. It registers the drawer in its scoped registry.
 
 ```js
-import {LitElementWw, WidgetDrawer} from "@webwriter/lit"
+import {LitElementWw} from "@webwriter/lit"
+import {WidgetDrawer} from "@webwriter/lit/standalone"
 import {html} from "lit"
 
 class WwFieldJournal extends LitElementWw {
   static scopedElements = {"ww-widget-drawer": WidgetDrawer}
-  static properties = {note: {state: true}}
 
-  constructor() {
-    super()
-    this.note = ""
-  }
-
-  dataChanged(rawText) {
-    try { this.note = JSON.parse(rawText || "{}").note || "" }
-    catch { this.note = "" }
+  get note() {
+    const {data, dataReady} = this.widgetRuntime.getSnapshot()
+    if(!dataReady) return ""
+    try {
+      const value = JSON.parse(data || "{}")
+      return typeof value.note === "string" ? value.note : ""
+    }
+    catch { return "" }
   }
 
   save(event) {
     if(!this.dataReady || this.editable) return
-    const data = JSON.parse(this.data || "{}")
-    this.data = JSON.stringify({...data, note: event.target.value})
+    let value = {}
+    try { value = JSON.parse(this.data || "{}") } catch {}
+    this.data = JSON.stringify({...value, note: event.target.value})
   }
 
   render() {
     return html`
       <label for="note">Field note</label>
-      <textarea id="note" .value=${this.note} @input=${this.save}></textarea>
+      <textarea id="note" ?disabled=${!this.dataReady || this.editable} .value=${this.note} @input=${this.save}></textarea>
       <ww-widget-drawer .widget=${this}></ww-widget-drawer>`
   }
 }
@@ -153,3 +156,20 @@ Write a note in the standalone preview. Reload that page. Make sure that the bro
 An empty `standalone` value selects browser storage. To use a remote destination, set `standalone` to the endpoint URL. When the reader changes destinations, the drawer restores the result for the new destination. The saved result stays in its original destination. See [standalone storage](../reference/standalone.md#http-endpoint) for the endpoint requirements.
 
 Browser storage applies to the current browser profile. Use an authenticated server if the same reader needs access to results on different devices.
+
+### Check registration with `whenDefined()`
+
+An embed can contain the field journal before its module has loaded. Use [`whenDefined()`](https://developer.mozilla.org/en-US/docs/Web/API/CustomElementRegistry/whenDefined) on the registry that owns the tag before calling widget methods. For the journal above, the page registers the host and the widget registers its drawer in a [scoped registry](../reference/runtime.md#scoped-custom-element-registries).
+
+```js
+const journal = document.querySelector("#garden-notes")
+const registry = journal.ownerDocument.defaultView.customElements
+await registry.whenDefined("ww-field-journal")
+await journal.updateComplete
+const root = journal.shadowRoot
+await root.customElementRegistry.whenDefined("ww-widget-drawer")
+```
+
+Here `updateComplete` waits for the Lit host's render. A definition alone says nothing about the first render, loaded data or a child's own update. Handle a failed module load on the script's `error` event or by catching a rejected `import()`. A missing definition can leave `whenDefined()` pending.
+
+Test markup arriving before the script, then load two widget classes that use different versions of the same child tag. Check that each shadow root resolves its intended constructor and that both widgets remain usable. Repeat in the published embed and in **Offline HTML**.

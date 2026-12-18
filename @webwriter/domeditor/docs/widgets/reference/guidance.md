@@ -1,4 +1,4 @@
-# C3. @webwriter/guidance
+# @webwriter/guidance
 
 > [!NPM]
 >
@@ -30,10 +30,10 @@ npx -y @webwriter/guidance list
 | `search <query>` | Up to five ranked results with `id` and `description` fields. Use one topic or API name per query. |
 | `retrieve <id[,id...]>` | Full Markdown for the named pages. The CLI prints a temporary file path for large results. |
 | `list` | All searchable page IDs and descriptions. |
-| `badges [package.json]` | Widget badge keywords and their guide IDs. `widget-reactive` is described as publishing signals, accepting effects, or both. Pass a manifest path to look up its declared badges and the ISCED level and field names. The command reports each unknown or malformed `widget-…` keyword and each invalid ISCED code on standard error and exits with status 1. |
+| `badges [package.json]` | Widget badge keywords and their guide IDs. `widget-reactive` is described as publishing signals, accepting effects, or both. Pass a manifest path to see [automatic badges](keywords.md#automatic-badges), declared keywords and the ISCED level and field names. The command reports each unknown or malformed `widget-…` keyword and each invalid ISCED code on standard error and exits with status 1. |
 
 The npm package bundles a snapshot of the widget guides, tutorials, and reference pages. Once the package is installed, document lookup works offline. From the WebWriter repository root, use `node @webwriter/guidance/cli.mjs` with the same commands to query the current checkout.
 
 ## Rework an existing widget
 
-Ask your coding agent to rework the widget using the WebWriter Guidance skill. The agent uses the declared [widget keywords](keywords.md) and the affected capabilities to check the widget against the guides. It asks you to decide open design questions and continues fixes that can be verified independently.
+Ask your coding agent to rework the widget using the WebWriter Guidance skill. The agent uses the resolved [widget badges](keywords.md) and the affected capabilities to check the widget against the guides. It asks you to decide open design questions and continues fixes that can be verified independently.

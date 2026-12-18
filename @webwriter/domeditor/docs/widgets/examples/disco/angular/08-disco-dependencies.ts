@@ -93,7 +93,7 @@ const styles = `
   @media print { .dance-tip { display: none; } }`
 
 class GhostDiscoElement extends await createAngularWidget(GhostDisco, {styles}) {
-  static widgetAttributes = ["lighting"]
+  static get observedAttributes() { return [...super.observedAttributes, "lighting"] }
 
   get lighting(): Lighting { return this.getAttribute("lighting") === "neon" ? "neon" : "moonlight" }
   set lighting(value: string | null | undefined) {
@@ -101,19 +101,24 @@ class GhostDiscoElement extends await createAngularWidget(GhostDisco, {styles}) 
     else this.setAttribute("lighting", value === "neon" ? "neon" : "moonlight")
   }
 
-  static options = {
-    lighting: {
-      type: "select",
-      label: {_: "Lighting"},
-      group: "disco",
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
-    },
+  get options() {
+    return {
+      disco: {
+        label: {_: "Disco settings"},
+        controls: {
+          lighting: {
+            type: "select",
+            label: {_: "Lighting"},
+            options: [
+              {value: "moonlight", label: {_: "Moonlight"}},
+              {value: "neon", label: {_: "Neon"}},
+            ],
+          },
+          resetLighting: {type: "button", label: {_: "Reset lighting"}},
+        },
+      },
+    }
   }
-  static optionGroups = {disco: {label: {_: "Disco settings"}}}
-  static actions = {resetLighting: {group: "disco", label: {_: "Reset lighting"}}}
 
   resetLighting(): void { this.lighting = "moonlight" }
 }

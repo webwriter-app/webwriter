@@ -77,8 +77,8 @@ Import `html` from `lit`. The base class updates the template when the language 
 Use translated labels for the options and actions in the authoring tool.
 
 ```js
-static options = {
-  speaker: {type: String, label: {_: "Speaker", de: "Sprechername"}},
+options = {
+  speaker: {type: "text", label: {_: "Speaker", de: "Sprechername"}},
 }
 ```
 
@@ -87,6 +87,26 @@ static options = {
 <!-- library:lit optional -->
 For a project that uses `@lit/localize`, run `npx @webwriter/build localize`. Build the widget again. The command can also translate snippets and metadata. See the [build commands](../reference/build-test.md).
 <!-- /library -->
+
+## Count letters and words with `Intl.Segmenter`
+
+Use the language of the passage for text processing. A French exercise can have German controls. Pass a valid language tag from the passage or its enclosing widget to [`Intl.Segmenter`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Segmenter).
+
+```js
+function puzzleCells(text, locale) {
+  const letters = new Intl.Segmenter(locale, {granularity: "grapheme"})
+  return Array.from(letters.segment(text.normalize("NFC")), part => part.segment)
+}
+
+function words(text, locale) {
+  const segmenter = new Intl.Segmenter(locale, {granularity: "word"})
+  return [...segmenter.segment(text)].filter(part => part.isWordLike)
+}
+```
+
+Word Puzzle uses graphemes so that a letter and its combining accent occupy one cell. For a marking exercise, `words` returns the text and starting `index` of each word, including in languages that use few spaces. Pass the original string when using those offsets to [highlight text](state.md#show-answer-feedback-with-css-highlights). Normalization can change offsets. Before changing how a widget splits text, reopen a saved answer and verify that it still selects the same words.
+
+Try a bilingual card with accented letters, Arabic and Japanese. Choose fallback fonts that cover the scripts. [`font-size-adjust`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/font-size-adjust) can keep the apparent letter size more consistent when a fallback font takes over. Allow enough line height for marks above and below the text. Check the card with its preferred font unavailable and with enlarged text.
 
 ## Supported widget locales
 

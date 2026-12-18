@@ -194,21 +194,21 @@ Insert **Formula**, then type directly in the formula or use the **Formula** edi
 ## Scoped widget data
 
 Widgets opt in through `sharedData: true` in their package editing-config entry.
-Keep settings in attributes and persistent interaction state in one direct child
-data block:
+Keep settings in attributes and persistent interaction state in a direct child
+data block for each scope.
 
 ```html
-<ww-exercise id="exercise-a" shared="group">
+<ww-exercise id="exercise-a" data-scope="group">
   <script type="application/json" slot="data">{"answers":{}}</script>
 </ww-exercise>
 ```
 
-Without `shared`, data belongs to the current user; `shared` (an empty value)
-shares with everyone in the document; `shared="group"` uses the authenticated
-user's server-assigned group. This is an enumerated attribute: `shared="false"`
-is invalid. Unknown modes report `dataerror`. Scope changes retain the old
-scope's persisted state and load the destination; they never copy participant
-answers into another scope. An unused scope starts with the authored defaults.
+Set `data-scope` to `individual` (the default), `group` for the authenticated
+user’s server-assigned group, or `all` for everyone in the document. A direct
+script’s explicit scope takes precedence over the closest distribution policy,
+which in turn overrides the widget’s default. Empty or unknown values report
+`dataerror`. Changing scope loads the destination’s saved data or its authored
+defaults. The previous answer stays in its own scope.
 
 Widget code reads and writes `script.textContent` and listens for the bubbling
 `datachange` event on that script or its host. Its `detail.mode` identifies the
@@ -220,14 +220,11 @@ connection are discarded. Invalid data reports a bubbling `dataerror` with
 observers should render shared state without writing it back as a side effect.
 Transient UI state remains in widget properties or shadow DOM.
 
-JSON objects merge recursively by property; scalar values and arrays are atomic
-assignments. Strings are atomic, not collaborative text. Conflicting writes to
-one value converge to Yjs's chosen winner; numeric assignments do not implement
-an additive counter. An empty JSON block starts with `{}`. JSON property names,
-including `__proto__`, remain data. `application/xml` is also supported: root
-attributes merge separately; ordered child lists are atomic replacements.
-Namespaces, comments, and processing instructions are preserved. XML must be
-well formed and cannot contain a closing `script` tag inside an HTML data block.
+JSON objects merge recursively by property. Scalar values and arrays are
+atomic assignments. Conflicting writes to one value converge to Yjs’s chosen
+winner. A numeric assignment sets the value directly. An empty JSON block
+starts with `{}`. JSON property names, including `__proto__`, remain data.
+Use an inert script outside `slot="data"` for authored content in another format.
 
 The document runtime owns all connections. `POST /api/widget-data/resolve` accepts
 `{document, widget, mode, format, documentRoom?, groupingRevision?}` and returns an opaque `{room, token}` for the

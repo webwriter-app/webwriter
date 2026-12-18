@@ -11,8 +11,10 @@ template.innerHTML = `
 class WorkshopGlossary extends HTMLElement {
   static observedAttributes = ["allow-glossary"]
 
-  static permissions = {
+  options = {
     allowGlossary: {
+      type: "checkbox",
+      permission: true,
       attribute: "allow-glossary",
       label: {_: "Allow glossary"},
       description: {_: "Let participants open a glossary during the activity."},

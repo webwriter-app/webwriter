@@ -5,20 +5,24 @@ import {html, css} from "lit"
 
 class WwGhostDisco extends LitElementWw {
   static properties = {lighting: {type: String, reflect: true}, move: {state: true}}
-  static options = {
-    lighting: {
-      type: "select",
-      group: "disco",
-      label: {_: "Lighting"},
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
-    },
-  }
-  static optionGroups = {disco: {label: {_: "Disco settings"}, collapsible: true}}
-  static actions = {
-    resetLighting: {label: {_: "Reset lighting"}, group: "disco", icon: "Restore"},
+  get options() {
+    return {
+      disco: {
+        label: {_: "Disco settings"},
+        open: true,
+        controls: {
+          lighting: {
+            type: "select",
+            label: {_: "Lighting"},
+            options: [
+              {value: "moonlight", label: {_: "Moonlight"}},
+              {value: "neon", label: {_: "Neon"}},
+            ],
+          },
+          resetLighting: {type: "button", label: {_: "Reset lighting"}, icon: "Restore"},
+        },
+      },
+    }
   }
   static styles = css`
     :host { display: block; max-inline-size: var(--ww-widget-max, 45rem); margin-inline: auto; }

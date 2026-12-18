@@ -50,7 +50,7 @@ In `ww-dragcommit`, `index` and `before` are set for an index target and null ot
 Both events are cancelable and bubble. The first example orders authored children and picks them up by pointer and keyboard only, because a click selects them. The children are focusable in the authored markup, such as `<li tabindex="0">`. Drag moves the children itself.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Drag} from "@webwriter/lit/drag"
 import {Permissions} from "@webwriter/lit/permissions"
 import {html, nothing} from "lit"
@@ -60,9 +60,9 @@ class WwSortList extends LitElementWw {
     allowReordering: {type: Boolean, attribute: "allow-reordering", reflect: true},
   }
 
-  static permissions = {
-    allowReordering: {label: {_: "Learners may reorder the items"}},
-  }
+  options = {
+    allowReordering: {type: "checkbox", permission: true, label: {_: "Learners may reorder the items"}},
+  } satisfies Options
 
   declare allowReordering: boolean
 

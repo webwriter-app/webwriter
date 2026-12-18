@@ -4,7 +4,7 @@ import {mountWidgetEffects} from "../../../src/widget-effects.ts"
 
 class WwColorSource extends LitElementWw {
   #color = signal("#4263a8")
-  signals = {color: computed(() => this.#color.get())}
+  signals = {color: {shape: "string", label: "Swatch color", signal: computed(() => this.#color.get())}}
 
   render() {
     return html`<label>
@@ -28,7 +28,7 @@ class WwLinkedSwatch extends LitElementWw {
   `
   #source = signal(null)
 
-  static effects = {
+  effects = {
     "color-from": {
       label: "Swatch color",
       connect(source, lifetime) {

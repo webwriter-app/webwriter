@@ -11,21 +11,26 @@ import {readDance, chooseDance} from "#disco-dance"
   customElement={{
     tag: "ww-ghost-disco",
     extend: Base => withDependencies(withParticipation(withAuthoring(class extends withWidgetRuntime(Base) {
-      static widgetAttributes = ["lighting"]
+      static get observedAttributes() { return [...super.observedAttributes, "lighting"] }
 
-      static options = {
-        lighting: {
-          type: "select",
-          label: {_: "Lighting"},
-          group: "disco",
-          options: [
-            {value: "moonlight", label: {_: "Moonlight"}},
-            {value: "neon", label: {_: "Neon"}},
-          ],
-        },
+      get options() {
+        return {
+          disco: {
+            label: {_: "Disco settings"},
+            controls: {
+              lighting: {
+                type: "select",
+                label: {_: "Lighting"},
+                options: [
+                  {value: "moonlight", label: {_: "Moonlight"}},
+                  {value: "neon", label: {_: "Neon"}},
+                ],
+              },
+              resetLighting: {type: "button", label: {_: "Reset lighting"}},
+            },
+          },
+        }
       }
-      static optionGroups = {disco: {label: {_: "Disco settings"}}}
-      static actions = {resetLighting: {group: "disco", label: {_: "Reset lighting"}}}
 
       get lighting() { return this.getAttribute("lighting") === "neon" ? "neon" : "moonlight" }
       set lighting(value) {

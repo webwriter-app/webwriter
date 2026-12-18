@@ -8,8 +8,11 @@ A widget can convert HTML content to an interactive element. It can also convert
 
 ```js vanilla
 class PackingChecklist extends HTMLElement {
-  static convertFrom = {ul: "loadList", ".json": "importJson"}
-  static convertTo = {ul: "toList", "text/plain": "exportText"}
+  static conversions = {ul: {from: "loadList", to: "toList"}}
+  options = {
+    importJson: {type: "file", label: "Import JSON", accept: ".json,application/json"},
+    exportText: {type: "button", label: "Export text"},
+  }
 
   constructor() {
     super()
@@ -28,7 +31,7 @@ class PackingChecklist extends HTMLElement {
       const file = event.target.files[0]
       if(!file) return
       try {
-        const apply = await this.importJson(file)
+        const apply = await this.importJson([file])
         apply()
         result.textContent = "List imported."
       }
@@ -44,7 +47,8 @@ class PackingChecklist extends HTMLElement {
     return this.querySelector(":scope > ul")?.cloneNode(true) ?? null
   }
 
-  async importJson(file) {
+  async importJson([file]) {
+    if(file.size > 1024 * 1024) throw new Error("The file is larger than 1 MiB.")
     const values = JSON.parse(await file.text())
     if(!Array.isArray(values) || !values.every(value => typeof value === "string")) {
       throw new Error("Expected a JSON array of strings.")
@@ -76,18 +80,17 @@ customElements.define("ww-packing-checklist", PackingChecklist)
 
 <!-- /live-example -->
 
-Use `convertFrom` to specify what the widget can read. Use `convertTo` to specify what it can write. A key that is a lowercase HTML tag name, such as `ul`, always means a conversion between HTML elements. A key that is a file extension, such as `.json`, or a [media type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types), such as `image/png`, always means a file conversion.
+Use `static conversions` to replace elements in the document. Use [actions](../reference/options.md#action-declaration) to import or export files on an existing widget.
 
 The authoring tool shows available conversions for the selected element. Authors can open the Widget drawer or select the element name and chevron in the toolbox to find them. A dotted underline in the Packages drawer identifies an installed widget that can accept the selected element.
 
 ## Convert between a native list and a packing checklist
 
-The packing checklist keeps a native list in its light DOM. The authoring tool passes a detached copy of the selected list to `loadList`. It replaces the selected list with the widget. The `toList` method returns a detached copy of the widget's list. The authoring tool can undo the replacement in one step.
+The packing checklist keeps a native list in its light DOM. Declare both directions under `ul` so the authoring tool can discover them without creating a widget. The `from` handler receives a fragment containing a detached copy of the selected list. The `to` handler returns a detached copy of the widget's list. Authors can undo either replacement in one step.
 
 ```js
 class PackingChecklist extends HTMLElement {
-  static convertFrom = {ul: "loadList"}
-  static convertTo = {ul: "toList"}
+  static conversions = {ul: {from: "loadList", to: "toList"}}
 
   loadList(fragment) {
     this.replaceChildren(fragment)
@@ -101,22 +104,26 @@ class PackingChecklist extends HTMLElement {
 customElements.define("ww-packing-checklist", PackingChecklist)
 ```
 
+Omit a direction the widget never supports. If a particular list is unsuitable, return `false` from `loadList`. Here `toList` returns `null` when the widget has no list to export.
+
 Declare `"content": "ul"` in the [editing configuration](../reference/editing-configuration.md) to let authors edit the list in place. To export adjacent elements, return a [`DocumentFragment`](https://developer.mozilla.org/en-US/docs/Web/API/DocumentFragment) with elements of the declared tag. A timeline, for example, can return `details` elements.
 
-## Add file formats to the same maps
+## Add file actions
 
-Replace the two maps with the declarations that follow. Add the methods to the class.
+Add an `options` field to the checklist instance, or use `get options()` if the controls change. The drawer uses each action name to find its method. File inputs always pass an array, even for one file.
 
 ```js
-static convertFrom = {ul: "loadList", ".json": "importJson"}
-static convertTo = {ul: "toList", "text/plain": "exportText"}
+options = {
+  importJson: {type: "file", label: "Import JSON", accept: ".json,application/json"},
+  exportText: {type: "button", label: "Export text"},
+}
 
-async importJson(file) {
+async importJson([file]) {
+  if(file.size > 1024 * 1024) throw new Error("The file is larger than 1 MiB.")
   const values = JSON.parse(await file.text())
-  if(!Array.isArray(values) || !values.every(value => typeof value === "string")) {
-    throw new Error("Expected a JSON array of strings.")
+  if(!Array.isArray(values) || values.length > 500 || !values.every(value => typeof value === "string")) {
+    throw new Error("Expected a JSON array of up to 500 strings.")
   }
-
   const list = this.ownerDocument.createElement("ul")
   for(const value of values) {
     const item = this.ownerDocument.createElement("li")
@@ -133,41 +140,17 @@ exportText() {
 }
 ```
 
-A file such as `packing-list.json` can contain `["Water bottle", "Notebook", "Rain jacket"]`. The import method reads the file. It checks the data before it returns a function. The authoring tool runs that function synchronously if the authored content has not changed. The authoring tool can undo the import in one step.
+For example, `packing-list.json` can contain `["Water bottle", "Notebook", "Rain jacket"]`. The method prepares a list without editing the widget. The editor runs the returned function if the widget is still available and unchanged. Authors can undo the import in one step.
 
-Use a file extension as the key if the filename identifies the format. For example, `".json": "importJson"` permits import when the file has no media type. The authoring tool uses the key to filter the file chooser and identify the file. Check the file contents in the import handler.
+List accepted extensions and media types together in the file option's `accept` field. A filename such as `packing-list.json` can match `.json` even if the browser supplies no media type. Set `multiple: true` for more than one file. An export method can return a `File` directly or through a promise. The host downloads the file using its `name`.
 
-For an export, use the declared extension in the filename or set the declared media type. The authoring tool downloads the file.
-
-Declare `"importFormats": [".json"]` and `"exportFormats": ["text/plain"]` in the widget's editing configuration. The configuration lists file formats only. Do not list tag names such as `ul` there. The authoring tool finds tag conversions in the runtime maps. The runtime methods do the conversions. See the [editing configuration reference](../reference/editing-configuration.md#advertise-file-formats).
-
-The [runtime reference](../reference/runtime.md#conversions) lists return values and gives the order of precedence for instance and class declarations.
-
-## Supported conversion types
-
-A key of `convertFrom` or `convertTo` has one of three forms. The form of the key decides what the handler receives or returns. A key never has two meanings.
-
-| Key | Example | Kind | Import handler | Export handler |
-|---|---|---|---|---|
-| Lowercase tag name of an HTML element | `ul`, `details`, `figure` | HTML conversion | Receives a detached fragment with a copy of the element. | Returns a detached element or fragment of that tag. |
-| File extension | `.json`, `.puml`, `.tar.gz` | File conversion | Receives a `File` whose name ends with the extension. | Returns a `File` whose name ends with the extension. |
-| Concrete media type | `text/csv`, `image/png` | File conversion | Receives a `File` with that `type`. | Returns a `File` with that `type`. |
-
-Follow these rules for keys:
-
-- A tag key names a native element of the document, in lowercase and without angle brackets. The authoring tool offers the conversion only for elements that it knows as content of the document body. Custom element names, SVG and MathML elements, `html`, and `body` are not conversion keys. Uppercase names are ignored.
-- An extension key starts with a dot. It has letters, digits, `_`, and `-`, and can have several parts. The authoring tool compares it with the end of the file name without regard to case. Use it for formats without a registered media type, such as `.jff`, `.gift`, `.puml`, or `.mmd`, and for formats that browsers report without a type.
-- A media type key has the form `type/subtype`. Wildcards such as `image/*` are not allowed. The authoring tool compares the key with the type of the file without parameters and without regard to case. A file with an empty type cannot match.
-- A format can have an extension key and a media type key with the same handler, as in `".json": "importJson", "application/json": "importJson"`. The authoring tool groups known aliases into one menu entry. Import uses the first declared key in the group that matches the chosen file. Export uses the first declared key in the group.
-- `importFormats` and `exportFormats` in the [editing configuration](../reference/editing-configuration.md#advertise-file-formats) list the keys of file conversions. They never contain tag names or wildcards. The Develop drawer reports a tag name in one of these lists as an invalid editing option.
-
-For an HTML conversion the authoring tool replaces the element and checks that the result fits at that place. A file conversion keeps the widget in the document. See the [runtime reference](../reference/runtime.md#conversions) for all return values.
+The [runtime reference](../reference/runtime.md#conversions) lists return values for HTML conversions. The [action reference](../reference/options.md#action-declaration) covers confirmation, file inputs and undo.
 
 ## Validation of imported files
 
-The authoring tool checks the extension or media type of the chosen file against the key. It cannot know what the file contains. Your import handler decides whether the content is usable. The tool treats every file as untrusted input.
+The authoring tool checks the extension or media type of the chosen file against `accept` when it is present. It cannot know what the file contains. Your import handler decides whether the content is usable. The tool treats every file as untrusted input.
 
-Follow these steps in the handler:
+An import handler should perform these checks.
 
 1. Check `file.size` before you read the file. Reject a file above your limit without reading it.
 2. Read and parse the file. Use `file.text()` for text and `file.arrayBuffer()` for binary data.
@@ -189,7 +172,7 @@ A handler has ten seconds to prepare its result. After that, the authoring tool 
 const maxBytes = 1024 * 1024
 const maxItems = 500
 
-async importJson(file) {
+async importJson([file]) {
   if(file.size > maxBytes) throw new Error(msg("The file is larger than 1 MiB."))
   let values
   try { values = JSON.parse(await file.text()) }
@@ -204,7 +187,7 @@ async importJson(file) {
 
 ### Choose size limits
 
-Imported content becomes part of the saved document. Collaborators receive it, and undo keeps it. Base the limit on what the widget can display and what a document can hold. Do not base it on what the browser can read. These values are a starting point:
+Imported content becomes part of the saved document. Collaborators receive it, and undo keeps it. Base the limit on what the widget can display and what a document can hold. Do not base it on what the browser can read. These values are a starting point.
 
 | Content | Limit for `file.size` | Also limit |
 |---|---|---|
@@ -212,3 +195,23 @@ Imported content becomes part of the saved document. Collaborators receive it, a
 | Images, audio, or other binary data that the widget embeds | 8 MiB | The pixel size of images. |
 
 Choose a lower limit when the widget slows down earlier. Say the limit in the message, with its unit. Do not build HTML from file contents with `innerHTML`. Create elements and set `textContent`, or use a sanitizer for formats such as SVG.
+
+For rich HTML, define the elements and attributes the widget accepts. Where available, [`Element.setHTML()`](https://developer.mozilla.org/en-US/docs/Web/API/Element/setHTML) can apply a [`Sanitizer`](https://developer.mozilla.org/en-US/docs/Web/API/Sanitizer) configuration to a detached container. Still check the result against the widget's content rules. If the API is missing, use a reviewed sanitizer or offer a plain-text import. Test unexpected links, event handlers and content outside the allowed structure.
+
+### Stream a CSV file with `TextDecoderStream`
+
+For small files, `file.text()` is usually enough. For a large chart, pass the [file stream](https://developer.mozilla.org/en-US/docs/Web/API/Blob/stream) through [`TextDecoderStream`](https://developer.mozilla.org/en-US/docs/Web/API/TextDecoderStream). The decoder handles a character split between chunks. The CSV parser must carry partial fields, quoted newlines and escaped quotes across chunks.
+
+```js
+async function readTable(file, parser, signal) {
+  const text = file.stream().pipeThrough(new TextDecoderStream("utf-8", {fatal: true}))
+  await text.pipeTo(new WritableStream({
+    write(chunk) { return parser.write(chunk) },
+  }), {signal})
+  return parser.finish()
+}
+```
+
+Here `parser` is the widget's incremental CSV parser. Check the byte limit before calling `readTable` and enforce row and column limits as the parser reads. In the file action, validate the completed table and return a synchronous function to apply it in one undo step. Keep the same import timeout. For expensive parsing, consider a [worker](libraries.md#run-a-calculation-in-a-web-worker).
+
+Show a labeled [`<progress>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/progress) in the shadow root. When counting bytes before decoding, set `max` to the file size and `value` to the bytes read. For an unknown duration, omit `value` and show a status such as “Reading rows…”. Let **Cancel** abort the widget's own `AbortController` and pass its signal to `readTable`. Clear the busy state on success, error or cancellation. A partial import must leave the saved table intact.

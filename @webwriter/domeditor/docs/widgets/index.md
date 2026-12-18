@@ -2,7 +2,7 @@
 
 Widgets add interactive content to a web document. They are [Web Components](https://developer.mozilla.org/en-US/docs/Web/API/Web_components). An [npm package](https://docs.npmjs.com/about-packages-and-modules/) can contain one or more widgets.
 
-This documentation has multiple sections: The [Library](introduction/library.md) page describes the six choices in the library selector. The [Quick start](introduction/quick-start.md) shows how to add a widget to a document. The [Tutorial](tutorial/index.md) shows how to make a complete widget. Both include source code and a live preview for each library. The [Guides](guides/index.md) give instructions for specific widget features. The [Reference](reference/index.md) describes the package interface, runtime interface, and tools. The [Sandbox](sandbox.md) lets you edit and run a basic widget.
+The [Library](introduction/library.md) page describes the six choices in the library selector. The [Quick start](introduction/quick-start.md) shows how to add a widget to a document. The [Tutorial](tutorial/index.md) shows how to make a complete widget. Both include source code and a live preview for each library. The [Guides](guides/index.md) give instructions for specific widget features. The [Reference](reference/index.md) lists the contract for each feature and the tools that support it. The [Sandbox](sandbox.md) lets you edit and run a basic widget.
 
 ## What is a widget?
 
@@ -682,7 +682,7 @@ The HTML document holds each widget and its saved settings. Widgets and authors 
             <template><img src="../images/widgets/editing.svg" alt=""></template>
             <span>Support editing</span>
           </a>
-          <p id="widget-guide-editing" class="widget-capabilities-summary">A widget can show different controls to authors and readers.</p>
+          <p id="widget-guide-editing" class="widget-capabilities-summary">Switch controls between editing and reading modes. Add settings to the Widget drawer.</p>
         </li>
         <li>
           <a href="guides/focus.md" aria-describedby="widget-guide-focus">
@@ -754,7 +754,7 @@ The HTML document holds each widget and its saved settings. Widgets and authors 
             <template><img src="../images/widgets/state.svg" alt=""></template>
             <span>Manage state</span>
           </a>
-          <p id="widget-guide-state" class="widget-capabilities-summary">A widget can store its state and supply options and actions to the authoring tool.</p>
+          <p id="widget-guide-state" class="widget-capabilities-summary">Keep temporary state in memory, author settings in HTML and participant answers in data blocks.</p>
         </li>
         <li>
           <a href="guides/sharing.md" aria-describedby="widget-guide-sharing">

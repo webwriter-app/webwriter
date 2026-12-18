@@ -25,13 +25,12 @@ const options = {
       {value: "false", label: {_: "False"}},
     ],
   },
+  resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
 }
-const actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
 
 class WwQuiz extends HTMLElement {
-  static observedAttributes = ["answer", "contenteditable", "shared"]
-  static options = options
-  static actions = actions
+  static observedAttributes = ["answer", "contenteditable", "data-scope"]
+  options = options
   readyBlock = null
   error = ""
   dataObserver = null
@@ -120,7 +119,7 @@ class WwQuiz extends HTMLElement {
   }
 
   attributeChangedCallback(name, oldValue, value) {
-    if(name === "shared" && oldValue !== value) this.readyBlock = null
+    if(name === "data-scope" && oldValue !== value) this.readyBlock = null
     this.update()
   }
 

@@ -1,4 +1,4 @@
-# C1. @webwriter/build
+# @webwriter/build
 
 > [!NPM]
 >
@@ -61,8 +61,8 @@ An example is a widget of the package with its children. Headings, paragraphs, a
 The command documents what the widget code declares, so you do not repeat it in JSDoc. It reads declarations that are literal: an object written in place, or a constant of the same or an imported module. A text that is a function is read as the source text of its `msg("…")` call.
 
 - **Settings:** each setting of `Settings(LitElementWw, {...})` from `@webwriter/lit`, or of `static settings`, becomes an attribute and a property. The attribute name, type, choices, limits, and default come from the declaration. A boolean that defaults to on is documented under its `no-…` attribute. A JSDoc comment on the setting's entry describes it; without one, its `description` or `label` does. A setting that a function computes cannot be read; write it as an object.
-- **Signals:** each entry of `static signals` becomes a signal of the widget, with its `shape` and description. A subclass inherits them unless it declares its own. `@signal` tags are not read.
-- **Effects:** each entry of `static effects` becomes an attribute of type `#id[signal]`, with the shapes it accepts.
+- The manifest takes each entry of the instance’s `signals` map, including its `shape`, label and description. The analyzer reads the metadata without evaluating the live `signal`. A subclass inherits the map unless it declares its own. The analyzer ignores `@signal` tags.
+- Each entry of the instance’s `effects` map becomes an attribute of type `#id[signal]` with the shapes it accepts.
 
 Attribute names are documented in lowercase, as HTML reads them. The command warns about `@attr` tags that a setting already documents, `@signal` tags, settings it cannot read, and slots, CSS parts, and events whose description has several paragraphs. It also warns about a setting default that the widget would change, such as a number outside its limits or an uppercase color, and about one that is invalid, such as a choice that is not among the options; the documentation shows the default as declared, so correct the declaration. Text after a block tag such as `@slot` belongs to that tag, so write class prose before the tags.
 
@@ -74,7 +74,7 @@ A widget that keeps its content in a data block, a `<script>` child such as `<sc
 /**
  * A finite automaton.
  * @data {schemas/machine.schema.json} - The machine: states, transitions and the start state.
- * @data {https://www.w3.org/2021/06/musicxml40/musicxml.xsd} script[type="application/xml"][slot="data"] - The score.
+ * @data {./schemas/score.schema.json} script[type="application/json"][slot="data"] - The score with a MusicXML string in `musicXML`.
  */
 ```
 
@@ -92,7 +92,7 @@ Before it inserts a package's widgets, WebWriter's AI assistant reads `custom-el
 - State value formats in attribute descriptions, for example "A JSON object that maps option IDs to `true`".
 - Type attributes that take fixed values as a union, such as `"single" | "multiple"`, and describe each value.
 - Mark legacy widgets and attributes with `@deprecated`, so that new content does not use them.
-- Declare each data block's format with `@data` and a schema, and published signals in `static signals`.
+- Declare each data block's format with `@data` and a schema, and published signals and their metadata together in `signals`.
 - Include snippets with real content, such as a worked example with an answer key, alongside empty templates. The examples come from them, whole, so keep them small.
 
 A widget's entry in the manifest also lists the public API it inherits from base classes in the package: fields and methods, attributes, events, slots, CSS parts, custom properties, and states. Private members, lifecycle callbacks such as `render()`, and inherited protected and static members are left out. They are not part of a widget's API, and copying them into every subclass made manifests several times larger.
@@ -129,7 +129,7 @@ mocha.run()
 
 The build writes test exports only in `npx @webwriter/build dev`. A one-time `npx @webwriter/build` (and so `prepublishOnly`) builds the widget exports and leaves `./tests/` out of `dist/`, because the tests are for development and WebWriter's testing mode. To run them in a script or in CI, start `dev` and stop it after the first build has finished. Wait until every test file exists and is newer than the start of the run, because the watcher reports before the last file is written.
 
-`@webwriter/build/test` also exports `connectEffect(widget, attribute, source, {shape})`. It connects an effect of a widget to a source for the length of a test and returns `{lifetime, disconnect()}`. Create the source with `signal` or `computed` from `@webwriter/widget/signals`. It throws when the widget declares no such effect or when the effect's `accepts` excludes the `shape`. See [Make data reactive](../guides/reactivity.md#test-a-receiver).
+`@webwriter/build/test` also exports `connectEffect(widget, attribute, declaration)`. It connects an effect of a widget to a source for the length of a test and returns `{lifetime, disconnect()}`. Pass a named entry such as `sensor.signals.temperature` or a test declaration such as `{signal: computed(() => 20), shape: "number"}`. It throws when the widget declares no such effect or when the effect's `accepts` excludes the `shape`. See [Make data reactive](../guides/reactivity.md#test-a-receiver).
 
 For other runners, dispatch [`CustomEvent("test-update", {detail})`](https://developer.mozilla.org/en-US/docs/Web/API/CustomEvent) on the test frame's `window`.
 

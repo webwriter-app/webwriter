@@ -57,7 +57,7 @@ All events bubble out of the widget's shadow root. `pointer` is `{x, y, clientX,
 <!-- library:lit -->
 ```ts
 import {css, html} from "lit"
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {SceneController} from "@webwriter/lit/scene"
 import {sceneElements, type MoveDetail, type SelectDetail} from "@webwriter/widget/scene"
 
@@ -72,9 +72,9 @@ class WwBoxes extends LitElementWw {
     selection: {state: true},
   }
 
-  static permissions = {
-    allowMoving: {label: {_: "Learners may move the boxes"}},
-  }
+  options = {
+    allowMoving: {type: "checkbox", permission: true, label: {_: "Learners may move the boxes"}},
+  } satisfies Options
 
   static styles = css`
     ww-scene { height: 240px; border: 1px solid #c8c8c8; }
@@ -167,8 +167,8 @@ for (const [tag, constructor] of Object.entries(sceneElements)) {
 class WwBoxes extends HTMLElement {
   static observedAttributes = ["boxes"]
 
-  static permissions = {
-    allowMoving: {label: {_: "Learners may move the boxes"}, attribute: "allow-moving"},
+  options = {
+    allowMoving: {type: "checkbox", permission: true, label: {_: "Learners may move the boxes"}, attribute: "allow-moving"},
   }
 
   #scene = new SceneCore(this, {can: {move: "allowMoving"}})
@@ -600,7 +600,7 @@ The example connects a source to two blocks. The source output takes two wires, 
 
 ```ts
 import {css, html} from "lit"
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Permissions} from "@webwriter/lit/permissions"
 import {SceneController, type ConnectDetail, type DisconnectDetail, type MoveDetail, type ReconnectDetail} from "@webwriter/lit/scene"
 import {sceneElements} from "@webwriter/widget/scene"
@@ -616,9 +616,9 @@ class WwSignalBoard extends LitElementWw {
     places: {state: true},
   }
 
-  static permissions = {
-    allowWiring: {label: {_: "Learners may wire the blocks"}},
-  }
+  options = {
+    allowWiring: {type: "checkbox", permission: true, label: {_: "Learners may wire the blocks"}},
+  } satisfies Options
 
   static styles = css`
     ww-scene { height: 220px; border: 1px solid #c8c8c8; --ww-scene-selection: #db2777; }
@@ -711,8 +711,8 @@ for (const [tag, element] of Object.entries(sceneElements)) {
 }
 
 class WwSignalBoard extends HTMLElement {
-  static permissions = {
-    allowWiring: {label: {_: "Learners may wire the blocks"}, attribute: "allow-wiring"},
+  options = {
+    allowWiring: {type: "checkbox", permission: true, label: {_: "Learners may wire the blocks"}, attribute: "allow-wiring"},
   }
 
   #permissions = new PermissionsCore(this)
@@ -1046,7 +1046,7 @@ URL.revokeObjectURL(link.href)
 - An image from another origin that a script cannot read keeps its address in the SVG, and an SVG that is turned into a picture cannot load it. Give such an image a CORS header, or leave `nodes` out of a rasterized picture that holds one.
 - A browser may refuse a picture whose SVG holds a node with a cross-origin resource. `toImage` then rejects with a message.
 
-**Printing.** A scene prints correctly with no code of the widget. It watches four signals: `beforeprint` and `afterprint` on the window, the `print` media query, and the class `ww-beforeprint` on the widget and the elements around it. Printing to PDF without a window sends no `beforeprint`, so the media query matters there. `scene.printing`, also on the controller, is true while any of them says so.
+**Printing.** A scene follows `beforeprint` and `afterprint` on its own window. It also checks the `print` media query when it connects and when the query changes. This covers previews that emulate print media. `scene.printing` is true during the print event cycle or while the query matches. The controller exposes the same value.
 
 - The default renderer is SVG and HTML, which print as vectors and text. It reads its styles again when the `print` media query changes, so a style that is written for `@media print` applies.
 - `PixiScene` draws on a WebGL canvas, which prints blank or stale at 96 pixels per inch. While the document is printed it draws the scene again at 300 pixels per inch, within the limits of the browser (8 192 pixels on a side), copies the result to a 2D canvas, and shows that in place of the WebGL canvas. The canvas has `part="print"`. The WebGL canvas is hidden meanwhile and comes back at screen resolution when printing ends. The picture keeps its proportions in the box that the page gives the scene.

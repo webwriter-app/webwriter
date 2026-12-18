@@ -1,19 +1,21 @@
 class WwGhostDisco extends HTMLElement {
   static observedAttributes = ["lighting", "contenteditable"]
-  static options = {
-    lighting: {
-      type: "select",
-      group: "disco",
-      label: {_: "Lighting"},
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
+  options = {
+    disco: {
+      label: {_: "Disco settings"},
+      open: true,
+      controls: {
+        lighting: {
+          type: "select",
+          label: {_: "Lighting"},
+          options: [
+            {value: "moonlight", label: {_: "Moonlight"}},
+            {value: "neon", label: {_: "Neon"}},
+          ],
+        },
+        resetLighting: {type: "button", label: {_: "Reset lighting"}, icon: "Restore"},
+      },
     },
-  }
-  static optionGroups = {disco: {label: {_: "Disco settings"}, collapsible: true}}
-  static actions = {
-    resetLighting: {label: {_: "Reset lighting"}, group: "disco", icon: "Restore"},
   }
   move = ""
 

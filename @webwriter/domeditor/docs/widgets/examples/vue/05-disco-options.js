@@ -11,19 +11,22 @@ class WwGhostDisco extends VueGhostDisco {
     this.refresh()
   }
 
-  static options = {
-    lighting: {
-      type: "select",
-      group: "disco",
-      label: {_: "Lighting"},
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
+  options = {
+    disco: {
+      label: {_: "Disco settings"},
+      controls: {
+        lighting: {
+          type: "select",
+          label: {_: "Lighting"},
+          options: [
+            {value: "moonlight", label: {_: "Moonlight"}},
+            {value: "neon", label: {_: "Neon"}},
+          ],
+        },
+        resetLighting: {type: "button", label: {_: "Reset lighting"}},
+      },
     },
   }
-  static optionGroups = {disco: {label: {_: "Disco settings"}}}
-  static actions = {resetLighting: {label: {_: "Reset lighting"}, group: "disco"}}
 
   resetLighting() { this.lighting = "moonlight" }
 

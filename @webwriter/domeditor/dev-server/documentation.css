@@ -52,6 +52,9 @@ aside > nav { display: flex; flex: 1; flex-direction: column; min-block-size: 0;
 .documentation-controls > ul { margin-block-end: .5rem; }
 .documentation-controls .library-switch { margin-block-end: .75rem; }
 .docs-search { position: relative; margin-block-end: .5rem; }
+@media (scripting: none) {
+  .docs-search { display: none; }
+}
 .docs-search-field { position: relative; }
 .docs-search-icon {
   position: absolute;

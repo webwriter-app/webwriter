@@ -39,7 +39,7 @@ Tell WebWriter which module to load for `ww-ghost-disco`. Create a folder for th
     "./widgets/ww-ghost-disco.js": "./ww-ghost-disco.js"
   },
   "dependencies": {
-    "@webwriter/lit": "^3.0.0",
+    "@webwriter/lit": "^4.0.0",
     "lit": "^3.3.2"
   }
 }

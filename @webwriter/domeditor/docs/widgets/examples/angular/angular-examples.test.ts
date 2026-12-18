@@ -87,13 +87,10 @@ describe("Angular quiz example", () => {
     const {widget, block, question} = createWidget()
     document.body.append(widget)
     await settle()
-    const elementClass = customElements.get("ww-quiz") as typeof HTMLElement & {
-      options?: Record<string, unknown>
-      actions?: Record<string, unknown>
-    }
+    const {options} = widget as unknown as {options?: Record<string, unknown>}
 
-    expect(elementClass.options?.answer).toBeDefined()
-    expect(elementClass.actions?.resetAnswer).toBeDefined()
+    expect(options?.answer).toBeDefined()
+    expect(options?.resetAnswer).toMatchObject({type: "button"})
     expect(widget.answer).toBe("false")
     widget.answer = "true"
     await settle()
@@ -120,7 +117,7 @@ describe("Angular quiz example", () => {
     await settle()
     expect(widget.shadowRoot?.querySelector<HTMLButtonElement>("button")?.disabled).toBe(false)
 
-    widget.setAttribute("shared", "group-b")
+    widget.setAttribute("data-scope", "group")
     dataEvent(block, "datachange")
     await settle()
     expect(widget.shadowRoot?.querySelector<HTMLButtonElement>("button")?.disabled).toBe(false)

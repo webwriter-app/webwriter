@@ -1,4 +1,4 @@
-Store the reader's choice in the JSON data block. This block is a direct child of the widget. The custom element records data events on the host element before Angular starts the component. Accept events only from the current block. A change to `shared` makes the widget wait for new data. The observer updates the view.
+Store the reader's choice in the JSON data block. This block is a direct child of the widget. The custom element records data events on the host element before Angular starts the component. Accept events only from the current block. A change to `data-scope` makes the widget wait for new data. The observer updates the view.
 
 The host element reads `answer` from the HTML attribute. It uses the default value when the attribute is missing.
 

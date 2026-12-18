@@ -1,13 +1,13 @@
 ### Permissions
 
 <!-- library:lit -->
-Permissions turns each entry of `static permissions` into one answer, `can(name)`. Use it to hide controls that readers may not use and to give other modules a `can` function.
+Permissions checks each boolean option marked `permission: true` with `can(name)`. Use it to hide controls that readers may not use and to give other modules a `can` function.
 
 Import `Permissions` and `widgetPermissions` from `@webwriter/lit/permissions`. The module also exports the functions `can(host, name)` and `isEditing(host)`, which answer for a widget or for any element in its shadow tree without holding the controller.
 
 | Declaration | Meaning |
 |---|---|
-| [`static permissions`](options-actions.md#element-permissions) | The editor's declaration. A granted permission is an empty attribute on the widget. |
+| [options marked `permission: true`](options.md#element-permissions) | The editor's declaration. A granted permission is an empty attribute on the widget. |
 | `data-ww-can="name"` | Hides the shadow element while `can(name)` is false. |
 | `data-ww-can="edit"` | Shows the shadow element in edit mode only. |
 | `data-ww-can-mode="disable"` | Makes the element with `data-ww-can` inert instead of hidden. |
@@ -16,7 +16,7 @@ Import `Permissions` and `widgetPermissions` from `@webwriter/lit/permissions`. 
 The controller has `can(name)` and `editing`. The widget renders again when either answer changes.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Permissions} from "@webwriter/lit/permissions"
 import {html, nothing} from "lit"
 
@@ -26,9 +26,9 @@ class WwHintCard extends LitElementWw {
     open: {state: true},
   }
 
-  static permissions = {
-    allowHint: {label: {_: "Learners may reveal the hint in this widget"}},
-  }
+  options = {
+    allowHint: {type: "checkbox", permission: true, label: {_: "Learners may reveal the hint in this widget"}},
+  } satisfies Options
 
   declare allowHint: boolean
   declare open: boolean
@@ -65,7 +65,7 @@ customElements.define("ww-hint-card", WwHintCard)
 
 <!-- /library -->
 <!-- library:vanilla -->
-Permissions answers `can(name)` for each entry of [`static permissions`](options-actions.md#element-permissions), true in edit mode and, in read mode, while the author has granted the permission. `PermissionsCore` is in `@webwriter/widget/permissions`; the bindings are `usePermissions`, `usePermissions`, `permissionsStore`, and `injectPermissions` for React, Vue, Svelte, and Angular.
+Permissions answers `can(name)` for [options marked `permission: true`](options.md#element-permissions), true in edit mode and, in read mode, while the author has granted the permission. `PermissionsCore` is in `@webwriter/widget/permissions`; the bindings are `usePermissions`, `usePermissions`, `permissionsStore`, and `injectPermissions` for React, Vue, Svelte, and Angular.
 
 `data-ww-can="name"` hides a shadow element while `can(name)` is false, `data-ww-can="edit"` shows it in edit mode only, and `data-ww-can-mode="disable"` makes it inert instead. The example is in the **Modules** section of the library. See [Permissions](lit.md#permissions).
 

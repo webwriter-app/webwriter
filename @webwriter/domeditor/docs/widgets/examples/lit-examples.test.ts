@@ -186,18 +186,18 @@ describe("Lit quiz example", () => {
     expect(output(widget)).toBe("Correct!")
   })
 
-  it("keeps readiness for an unchanged shared value and resets it when the value changes", async () => {
+  it("keeps readiness for an unchanged scope and resets it when the scope changes", async () => {
     const {widget, block} = createWidget()
-    widget.setAttribute("shared", "")
+    widget.setAttribute("data-scope", "all")
     datachange(block)
     await render(widget)
     expect(widget.shadowRoot!.querySelector("button")!.disabled).toBe(false)
 
-    widget.setAttribute("shared", "")
+    widget.setAttribute("data-scope", "all")
     await render(widget)
     expect(widget.shadowRoot!.querySelector("button")!.disabled).toBe(false)
 
-    widget.setAttribute("shared", "group")
+    widget.setAttribute("data-scope", "group")
     await render(widget)
     expect(output(widget)).toBe("Loading answers…")
     expect(widget.shadowRoot!.querySelector("button")!.disabled).toBe(true)

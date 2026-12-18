@@ -37,7 +37,7 @@ The attributes in the subsections below refine the wheel, the first view, the fi
 The options are `can`, `canSave`, `bounds`, `margin`, `adapter`, `rendered`, `messages`, and the options behind the attributes below: `wheel`, `start`, `resize`, and `fit`. `bounds` returns the extent of the content in world coordinates for the canvas form. Fit shows it, and panning stays within it. `margin` is how far in CSS pixels the content can be panned past each edge of `bounds`.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Permissions} from "@webwriter/lit/permissions"
 import {Viewport} from "@webwriter/lit/viewport"
 import {html} from "lit"
@@ -48,9 +48,9 @@ class WwFloorPlan extends LitElementWw {
     allowPanning: {type: Boolean, attribute: "allow-panning", reflect: true},
   }
 
-  static permissions = {
-    allowPanning: {label: {_: "Learners may pan and zoom the plan"}},
-  }
+  options = {
+    allowPanning: {type: "checkbox", permission: true, label: {_: "Learners may pan and zoom the plan"}},
+  } satisfies Options
 
   declare src: string
   declare allowPanning: boolean

@@ -3,27 +3,27 @@ import {html, css} from "lit"
 
 class WwQuiz extends LitElementWw {
   static properties = {answer: {type: String, reflect: true}, choice: {state: true}}
-  static options = {
-    answer: {
-      type: "select",
-      group: "quiz",
-      label: {_: "Correct answer"},
-      options: [
-        {value: "true", label: {_: "True"}},
-        {value: "false", label: {_: "False"}},
-      ],
-    },
-  }
-  static optionGroups = {
-    quiz: {label: {_: "Quiz settings"}, collapsible: true, advanced: false},
-  }
-  static actions = {
-    resetAnswer: {
-      label: {_: "Reset correct answer"},
-      group: "quiz",
-      icon: "Restore",
-      intent: "default",
-      confirm: {_: "Reset the correct answer?"},
+  options = {
+    quiz: {
+      label: {_: "Quiz settings"},
+      open: true,
+      controls: {
+        answer: {
+          type: "select",
+          label: {_: "Correct answer"},
+          options: [
+            {value: "true", label: {_: "True"}},
+            {value: "false", label: {_: "False"}},
+          ],
+        },
+        resetAnswer: {
+          type: "button",
+          label: {_: "Reset correct answer"},
+          icon: "Restore",
+          intent: "default",
+          confirm: {_: "Reset the correct answer?"},
+        },
+      },
     },
   }
   static styles = css`

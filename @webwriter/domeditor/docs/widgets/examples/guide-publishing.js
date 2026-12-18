@@ -1,9 +1,9 @@
-import {LitElementWw, WidgetDrawer} from "@webwriter/lit"
+import {LitElementWw} from "@webwriter/lit"
+import {WidgetDrawer} from "@webwriter/lit/standalone"
 import {css, html} from "lit"
 
 class WwFieldJournal extends LitElementWw {
   static scopedElements = {"ww-widget-drawer": WidgetDrawer}
-  static properties = {note: {state: true}}
   static styles = css`
     :host { display: block; font: 1rem/1.5 system-ui, sans-serif; }
     label { display: block; font-weight: 650; margin-block-end: .35rem; }
@@ -11,18 +11,14 @@ class WwFieldJournal extends LitElementWw {
     textarea:focus-visible { outline: 3px solid #255ec7; outline-offset: 2px; }
   `
 
-  constructor() {
-    super()
-    this.note = ""
-  }
-
-  dataChanged(rawText) {
+  get note() {
+    const {data, dataReady} = this.widgetRuntime.getSnapshot()
+    if(!dataReady) return ""
     try {
-      const value = JSON.parse(rawText || "{}")
-      this.note = typeof value.note === "string" ? value.note : ""
-    } catch {
-      this.note = ""
+      const value = JSON.parse(data || "{}")
+      return typeof value.note === "string" ? value.note : ""
     }
+    catch { return "" }
   }
 
   save(event) {
@@ -35,7 +31,7 @@ class WwFieldJournal extends LitElementWw {
   render() {
     return html`
       <label for="note">Field note</label>
-      <textarea id="note" .value=${this.note} @input=${this.save}></textarea>
+      <textarea id="note" ?disabled=${!this.dataReady || this.editable} .value=${this.note} @input=${this.save}></textarea>
       <ww-widget-drawer .widget=${this}></ww-widget-drawer>
     `
   }

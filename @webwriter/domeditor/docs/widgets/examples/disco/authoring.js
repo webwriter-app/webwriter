@@ -1,7 +1,13 @@
 export function withAuthoring(Base) {
   return class extends Base {
-    static convertFrom = {p: "loadInvitation", ".txt": "importInvitation"}
-    static convertTo = {p: "toParagraph", "text/plain": "exportInvitation"}
+    static conversions = {p: {from: "loadInvitation", to: "toParagraph"}}
+    get options() {
+      return {
+        ...super.options,
+        importInvitation: {type: "file", label: "Import invitation", accept: ".txt,text/plain"},
+        exportInvitation: {type: "button", label: "Export invitation"},
+      }
+    }
 
     constructor() {
       super()
@@ -36,7 +42,8 @@ export function withAuthoring(Base) {
       else this.prepend(paragraph)
     }
 
-    async importInvitation(file) {
+    async importInvitation([file]) {
+      if(file.size > 1024 * 1024) throw new Error("The file is larger than 1 MiB.")
       const text = await file.text()
       const fragment = this.ownerDocument.createDocumentFragment()
       const paragraph = this.ownerDocument.createElement("p")

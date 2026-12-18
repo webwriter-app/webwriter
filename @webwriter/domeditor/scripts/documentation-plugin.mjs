@@ -5,6 +5,7 @@ import {Marked, Renderer} from "marked"
 import {parseFragment, serialize, serializeOuter} from "parse5"
 import {createHighlighter} from "shiki"
 import {renderSiteHeader, renderSiteFooter} from "./site-header.mjs"
+import {referenceFragment} from "@webwriter/guidance/docs.mjs"
 import widgetKeywords from "../src/widget-keywords.json" with {type: "json"}
 
 const home = "/docs/widgets/index.md"
@@ -41,7 +42,7 @@ const libraries = [
   {value: "angular", label: "Angular", icon: "angular"},
   {value: "svelte", label: "Svelte", icon: "svelte"},
 ]
-const adapterTitle = library => `C2. @webwriter/${library === "vanilla" ? "widget" : library}`
+const adapterTitle = library => `@webwriter/${library === "vanilla" ? "widget" : library}`
 const sourceExtensions = {react: "jsx", vue: "vue", angular: "ts", svelte: "svelte"}
 const sourcePattern = /\.(?:js|mjs|jsx|ts|tsx|vue|svelte)$/
 const libraryBlocks = /^<!-- library:([\w-]+)( optional)? -->\r?\n([\s\S]*?)^<!-- \/library -->(\r?\n|$)/gm
@@ -125,7 +126,7 @@ async function embedExamples(source, {root, path, library, highlighter}) {
       // Reference fragments use links relative to the reference pages and retain
       // ordinary Markdown fences for syntax highlighting and copy buttons.
       const variant = path === litReference || library === "lit" ? "lit" : "vanilla"
-      return content.replace(libraryBlocks, (_match, name, _optional, text) => name === variant ? text : "").replace(/\r?\n$/, "")
+      return referenceFragment(content, variant)
     }
     if(kind === "include") {
       // Included explanations keep links relative to their own example directory.
@@ -191,8 +192,8 @@ function starterManifest(html, language, runtime, source, shared) {
   const [name = "widget-example"] = tags
   const extension = ({javascript: "js", typescript: "ts"})[language] ?? language
   const output = `./dist/${name}.js`
-  const knownVersions = {lit: "^3.3.2", "@webwriter/lit": "^3.0.0", "@lit-labs/signals": "^0.3.0",
-    "@webwriter/widget": "^1.0.0", "@webwriter/react": "^1.0.0", "@webwriter/vue": "^1.0.0", "@webwriter/angular": "^1.0.0", "@webwriter/svelte": "^1.0.0",
+  const knownVersions = {lit: "^3.3.2", "@webwriter/lit": "^4.0.0", "@lit-labs/signals": "^0.3.0",
+    "@webwriter/widget": "^2.0.0", "@webwriter/react": "^2.0.0", "@webwriter/vue": "^2.0.0", "@webwriter/angular": "^2.0.0", "@webwriter/svelte": "^2.0.0",
     react: "^19.3.1", "react-dom": "^19.3.1", vue: "^3.5.44", svelte: "^5.57.2",
     "@angular/compiler": "^22.2.2", "@angular/core": "^22.2.2", "@angular/elements": "^22.2.2",
     "@angular/platform-browser": "^22.2.2", "@angular/common": "^22.2.2", rxjs: "^7.8.2"}
@@ -616,8 +617,15 @@ async function navigation(root, includePreviews = false) {
   const map = new Marked().lexer(overview).filter(token => token.type === "html")
     .map(token => ({markup: token.text, node: parseFragment(token.text).childNodes.find(isCapabilityMap)}))
     .find(({node}) => node)
-  const guideGroups = map ? descendants(map.node, "ul").map(list => descendants(list, "a").map(capabilityGuidePath).filter(Boolean)) : []
-  const guides = Promise.all([...new Set(guideGroups.flat())].map(async path => {
+  const guideGroups = map ? descendants(map.node, "ul").map(list => {
+    const siblings = list.parentNode.childNodes.filter(node => node.tagName)
+    const heading = siblings[siblings.indexOf(list) - 1]
+    return {
+      title: heading?.tagName === "h4" ? nodeText(heading) : undefined,
+      paths: descendants(list, "a").map(capabilityGuidePath).filter(Boolean),
+    }
+  }) : []
+  const guides = Promise.all([...new Set(guideGroups.flatMap(group => group.paths))].map(async path => {
     try { return [path, await readFile(resolve(root, `.${path}`), "utf8")] }
     catch(error) {
       if(error.code !== "ENOENT") throw error
@@ -642,12 +650,15 @@ async function navigation(root, includePreviews = false) {
       const {heading} = guideOpening(parser.lexer(markdown(source)))
       if(heading) remaining.set(path, {path, title: heading.text})
     }
-    const groups = guideGroups.map(paths => paths.flatMap(path => {
-      const page = remaining.get(path)
-      if(!page) return []
-      remaining.delete(path)
-      return [page]
-    })).filter(group => group.length).map(pages => ({pages}))
+    const groups = guideGroups.map(({title, paths}) => ({
+      title,
+      pages: paths.flatMap(path => {
+        const page = remaining.get(path)
+        if(!page) return []
+        remaining.delete(path)
+        return [page]
+      }),
+    })).filter(group => group.pages.length)
     if(remaining.size) groups.push({pages: [...remaining.values()]})
     return {...section, groups}
   }))
@@ -730,7 +741,8 @@ function renderPage({source, path, sections, library, highlighter, guideIcons, c
   const introNotice = [home, quickStart, libraryPagePath, "/docs/widgets/tutorial/index.md", guideIndex, referenceIndex].includes(path)
     ? '<div class="docs-intro-note" role="note">This documentation is for developers. It is available only in English.</div>' : ""
   const guide = activeSection?.path === guideIndex && path !== guideIndex && !missing
-  const searchPage = searchIndex && isSearchPage(path)
+  // Keep old guide URLs reachable without duplicating their destinations in search.
+  const searchPage = searchIndex && isSearchPage(path) && (!guide || index >= 0)
     ? {title, href: libraryURL(path, path, library, staticBuild), headings: []} : undefined
   const {intro, body} = renderMarkdown(source, {path, library, highlighter, staticBuild, guideIcons, guide, capabilities, sandbox, searchPage})
   if(searchPage) searchIndex.push(searchPage)
@@ -778,7 +790,7 @@ function renderPage({source, path, sections, library, highlighter, guideIcons, c
               </select>
               <noscript>${staticBuild ? libraries.map(({value, label}) => `<a href="${escapeHTML(libraryURL(path, path, value, true))}">${label}</a>`).join(" ") : '<button type="submit">Apply</button>'}</noscript>
             </form>
-            <search class="docs-search" data-search-index="${searchURL}" hidden>
+            <search class="docs-search" data-search-index="${searchURL}">
               <div class="docs-search-field">
                 <span class="docs-search-icon" aria-hidden="true">${searchIcon}</span>
                 <input id="docs-search" type="text" role="combobox" aria-label="Search docs" placeholder="Search..." aria-autocomplete="list" aria-expanded="false" aria-controls="docs-search-results" inputmode="search" enterkeyhint="search" autocorrect="off" autocapitalize="none" spellcheck="false">

@@ -1,15 +1,15 @@
-# B6. Standalone storage
+# Standalone storage
 
 An embedded widget can save results in the browser or to an HTTP endpoint through the [standalone widget drawer](lit.md#standalone-widget-drawer).
 
-Set `standalone` on the widget to enable the drawer. An empty attribute selects browser storage. A URL selects the initial HTTP destination.
+Import `WidgetDrawer` from `@webwriter/lit/standalone` and [render it in your widget](lit.md#standalone-widget-drawer). Set `standalone` on the widget to enable the drawer. An empty attribute selects browser storage. A URL selects the initial HTTP destination.
 
 ```html
 <ww-quiz id="practice-quiz" standalone></ww-quiz>
 <ww-quiz id="assignment-quiz" standalone="https://example.org/api/results/assignment-quiz"></ww-quiz>
 ```
 
-Supply an inert [data block](data.md) as a direct child. Set `slot="data"` and use type `application/json` or `application/xml`. The widget can listen for `datapersistence` on the block to check the save status.
+Supply an inert [data block](data.md) as a direct child. Set `slot="data"` and use type `application/json`. The widget can listen for `datapersistence` on the block to check the save status.
 
 ## Browser storage
 
@@ -27,7 +27,7 @@ The endpoint URL identifies a result resource. If there are multiple participant
 
 | Request | Response |
 | --- | --- |
-| `GET` | Return `200` with the raw JSON or XML data, the matching `Content-Type`, and a strong [`ETag`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/ETag). If no saved result exists, return `404`. |
+| `GET` | Return `200` with the raw JSON data, `Content-Type: application/json`, and a strong [`ETag`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/ETag). If no saved result exists, return `404`. |
 | `PUT` | Accept the raw data with its `Content-Type`. Apply `If-None-Match: *` when you create a result. Apply `If-Match: "<revision>"` when you update a result. Return `201` for a new result. Return `200` or `204` for an update. If a precondition fails, return `412`. |
 
 If the server stores the data as sent, return the new strong `ETag` after a successful write. If the write response has no `ETag`, the drawer reads the result again. It uses the revision only if the data from the read matches the write.

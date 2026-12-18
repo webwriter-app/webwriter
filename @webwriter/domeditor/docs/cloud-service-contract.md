@@ -75,6 +75,21 @@ A summary has `id`, `title`, `format` (`html` or `offline`), `createdAt` and
 IDs are URL-encoded. Collaboration uses the existing Yjs protocol.
 This contract does not yet define authenticated WebSocket admission.
 
+## Managed widget data (optional)
+
+`POST widget-data/resolve` accepts a JSON object with `document`, `widget`,
+`mode` (`individual`, `all` or `group`) and optional `documentRoom`,
+`format` (`json`) and `groupingRevision`. It returns
+`{ room, token, participantId, members? }`. When the service has verified the
+caller's group roster, `members` contains opaque participant IDs scoped to
+the same document, widget and session. Connect to the returned Yjs room under
+`collaborationUrl` with the returned token as the `token` query parameter.
+
+All group members can write to the same group room. Use an individual
+room for a private response. In live sessions that need a trusted referee,
+the [host validates actions](widgets/guides/sharing.md#let-the-live-host-referee-a-game)
+and sends each participant their own view over the live connection.
+
 ## Document sets and live rooms (optional)
 
 Advertise `document-sets` alongside `documents`. Launch the host with

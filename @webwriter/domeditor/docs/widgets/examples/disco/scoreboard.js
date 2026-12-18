@@ -3,7 +3,7 @@ import {LitElementWw, html, signal} from "@webwriter/lit"
 class DanceScoreboard extends LitElementWw {
   #source = signal(null)
 
-  static effects = {
+  effects = {
     "move-from": {
       label: "Dance move source",
       connect(source, lifetime) {

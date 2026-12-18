@@ -103,15 +103,15 @@ function adapterReferenceFixture() {
   const reference = join(docs, "reference")
   mkdirSync(reference)
   writeFileSync(join(docs, "index.md"), "# Widgets\n\n- [Reference](reference/index.md)\n")
-  writeFileSync(join(reference, "index.md"), "# Reference\n\n## C. Tooling\n\n- [C1. Build](build-test.md)\n- [C2. Widget adapters](adapters.md)\n")
+  writeFileSync(join(reference, "index.md"), "# Reference\n\n## C. Tooling\n\n- [C1. Build](build-test.md)\n- [Widget adapters](adapters.md)\n")
   writeFileSync(join(reference, "build-test.md"), "# C1. Build\n")
   writeFileSync(join(reference, "adapters.md"), [
-    "<!-- library:vanilla -->", "# C2. @webwriter/widget", "<!-- /library -->", "",
-    "<!-- library:react -->", "# C2. @webwriter/react", "", "React tooling.", "<!-- /library -->", "",
-    "<!-- library:angular -->", "# C2. @webwriter/angular", "<!-- /library -->", "",
+    "<!-- library:vanilla -->", "# @webwriter/widget", "<!-- /library -->", "",
+    "<!-- library:react -->", "# @webwriter/react", "", "React tooling.", "<!-- /library -->", "",
+    "<!-- library:angular -->", "# @webwriter/angular", "<!-- /library -->", "",
     "<!-- include:.shared/viewport.md -->", "",
   ].join("\n"))
-  writeFileSync(join(reference, "lit.md"), "# C2. @webwriter/lit\n\n## Standalone widget drawer\n\n<!-- include:.shared/viewport.md -->\n")
+  writeFileSync(join(reference, "lit.md"), "# @webwriter/lit\n\n## Standalone widget drawer\n\n<!-- include:.shared/viewport.md -->\n")
   mkdirSync(join(reference, ".shared"))
   writeFileSync(join(reference, ".shared/viewport.md"), [
     "## Wheel", "", "Shared viewport controls.", "",
@@ -126,7 +126,7 @@ it("serves a library-specific search index with the rendered heading anchors", a
   adapterReferenceFixture()
   writeFileSync(join(directory, "docs/widgets/examples/example.md"), "# Example source notes\n")
   const page = await get(base, "/docs/widgets/basics/first.md?library=vanilla")
-  expect(page.body).toContain('data-search-index="/docs/search-index.json?library=vanilla"')
+  expect(page.body).toContain('<search class="docs-search" data-search-index="/docs/search-index.json?library=vanilla">')
   expect(page.body).toContain('aria-label="Search docs" placeholder="Search..."')
   expect(page.body).toContain('<span class="docs-search-icon" aria-hidden="true"><svg')
   expect(page.body).toContain('<div class="docs-search-panel" popover="auto" hidden>')
@@ -144,7 +144,7 @@ it("serves a library-specific search index with the rendered heading anchors", a
 
   const lit = JSON.parse((await get(base, "/docs/search-index.json?library=lit")).body)
   expect(lit).toContainEqual({
-    title: "C2. @webwriter/lit", href: "/docs/widgets/reference/adapters.md?library=lit",
+    title: "@webwriter/lit", href: "/docs/widgets/reference/adapters.md?library=lit",
     headings: [{title: "Standalone widget drawer", hash: "#standalone-widget-drawer"}, {title: "Wheel", hash: "#wheel"}],
   })
   expect(lit.some(page => page.href.includes("/reference/lit.md"))).toBe(false)
@@ -157,7 +157,7 @@ it("shows one C2 reference for the selected library and keeps Lit deep links", a
   const reference = "/docs/widgets/reference/"
   const react = await get(base, `${reference}adapters.md?library=react`)
   expect(react.status).toBe(200)
-  expect(react.body).toContain('class="docs-heading">C2. @webwriter/react</h1>')
+  expect(react.body).toContain('class="docs-heading">@webwriter/react</h1>')
   expect(react.body).toContain('<p>React tooling.</p>')
   expect(react.body).not.toContain('class="library-note"')
   const meta = react.body.match(/<div class="adapter-page-meta">(.*?)<\/div>/)?.[1]
@@ -169,14 +169,14 @@ it("shows one C2 reference for the selected library and keeps Lit deep links", a
     "vanilla", "lit", "react", "vue", "angular", "svelte",
   ])
   const index = await get(base, `${reference}index.md?library=angular`)
-  expect(index.body).toContain(`<a href="${reference}adapters.md?library=angular">C2. @webwriter/angular</a>`)
+  expect(index.body).toContain(`<a href="${reference}adapters.md?library=angular">@webwriter/angular</a>`)
   const vanilla = await get(base, `${reference}adapters.md?library=vanilla`)
-  expect(vanilla.body).toContain('class="docs-heading">C2. @webwriter/widget</h1>')
+  expect(vanilla.body).toContain('class="docs-heading">@webwriter/widget</h1>')
   const lit = await get(base, `${reference}adapters.md?library=lit`)
   expect(lit.body).toContain('id="standalone-widget-drawer"')
   const legacy = await get(base, `${reference}lit.md?library=react`)
   expect(legacy.body).toContain('id="standalone-widget-drawer"')
-  expect(legacy.body).toContain(`href="${reference}adapters.md?library=lit" aria-current="page">C2. @webwriter/lit</a>`)
+  expect(legacy.body).toContain(`href="${reference}adapters.md?library=lit" aria-current="page">@webwriter/lit</a>`)
 })
 
 it("keeps shared reference content private and expands the selected reference's fences and links", async () => {
@@ -857,6 +857,7 @@ customElements.define("ww-hello", class extends HTMLElement {})
   for(const guide of guideNames) {
     writeFileSync(join(docs, `guides/${guide}.md`), `# ${guide}\n`)
   }
+  writeFileSync(join(docs, "guides/old-content.md"), "# Old content\n\nSee [Nest content](content.md).\n")
   writeFileSync(join(docs, "guides/content.md"), `# Nest content
 
 Use a [slot](focus.md) to display **authored content**. Authors can edit that content in place.
@@ -915,6 +916,10 @@ This second paragraph belongs to the guide body.
   expect(overview.body).toContain('<symbol id="widget-guide-icon-content"')
   expect(overview.body).not.toContain('capability-icons.svg?library=vue')
   const guides = await get(base, "/docs/widgets/guides/index.md?library=vue")
+  expect((await get(base, "/docs/widgets/guides/old-content.md?library=vue")).status).toBe(200)
+  const search = await get(base, "/docs/search-index.json?library=vue")
+  expect(search.body).toContain("/guides/content.md?library=vue")
+  expect(search.body).not.toContain("/guides/old-content.md")
   expect(guides.body).not.toContain('class="live-example"')
   expect(guides.body).not.toMatch(/<table>|<h2[^>]*>What widgets can do/)
   expect(guides.body).toContain('<nav class="widget-capabilities" aria-labelledby="guides">')
@@ -940,13 +945,14 @@ This second paragraph belongs to the guide body.
   const menus = [...state.body.matchAll(/<nav aria-label="(?:Documentation|Mobile documentation)">([\s\S]*?)<\/nav>/g)]
   expect(menus).toHaveLength(2)
   for(const [, menu] of menus) {
-    const groups = [...menu.matchAll(/<ul>(<li><a href="\/docs\/widgets\/guides\/(?!index\.md)[\s\S]*?)<\/ul>/g)]
+    const groups = [...menu.matchAll(/<ul(?: aria-label="[^"]+")?>(<li><a href="\/docs\/widgets\/guides\/(?!index\.md)[\s\S]*?)<\/ul>/g)]
     expect(groups.map(([, group]) => [...group.matchAll(/href="#widget-guide-icon-([a-z-]+)"/g)]
       .map(([, guide]) => guide))).toEqual([["content", "focus"], ["state"], ["printing"]])
     expect(menu).toContain('class="guide-nav-link" aria-current="page"><svg aria-hidden="true"')
     expect(menu).toContain('</svg>Nest content</a>')
     expect(menu).not.toContain('class="nav-index-link"')
-    expect(menu).not.toMatch(/Authoring|Participation/)
+    expect(menu).toContain('<span>Authoring</span>')
+    expect(menu).toContain('<ul aria-label="Participation">')
   }
   expect(state.body).toContain('class="previous" href="/docs/widgets/guides/focus.md?library=vue"')
   expect(state.body).toContain('class="next" href="/docs/widgets/guides/printing.md?library=vue"')
@@ -1150,7 +1156,7 @@ it("emits static documentation variants, navigation, assets, and original exampl
     expect(page).toContain('<h1 id="first-page" class="docs-heading">First page</h1>')
     expect(page).toContain('href="#a-heading" aria-label="Copy link to A heading!"')
     const searchAsset = `assets/docs/search-index.${library}.json`
-    expect(page).toContain(`data-search-index="/${searchAsset}"`)
+    expect(page).toContain(`<search class="docs-search" data-search-index="/${searchAsset}">`)
     expect(JSON.parse(emitted.get(searchAsset))).toContainEqual({
       title: "First page", href: `/docs/widgets/basics/first${suffix}.html?library=${library}`,
       headings: library === "lit" ? [{title: "A heading!", hash: "#a-heading"}]
@@ -1186,7 +1192,7 @@ it("emits static documentation variants, navigation, assets, and original exampl
   expect(emitted.get("assets/docs/package-keywords.css").toString()).toContain(".details-keyword")
   expect(emitted.get("assets/docs/icons/react.svg").toString()).toContain('id="react"')
   const reactAdapter = emitted.get("docs/widgets/reference/adapters.react.html")
-  expect(reactAdapter).toContain('class="docs-heading">C2. @webwriter/react</h1>')
+  expect(reactAdapter).toContain('class="docs-heading">@webwriter/react</h1>')
   expect(reactAdapter.match(/<details class="nav-reference" open>/g)).toHaveLength(2)
   expect(reactAdapter).toContain('href="/docs/widgets/reference/adapters.angular.html?library=angular"><img src="/assets/docs/icons/angular.svg"')
   expect(emitted.get("docs/widgets/reference/adapters.html")).toContain('id="standalone-widget-drawer"')

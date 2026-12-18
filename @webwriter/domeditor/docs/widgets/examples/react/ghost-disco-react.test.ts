@@ -65,10 +65,9 @@ it("keeps the invitation authored and reflects the lighting option in the stage"
   expect(widget.lighting).toBe("moonlight")
   expect(widget.shadowRoot!.querySelector("slot")).not.toBeNull()
   expect(widget.firstElementChild).toBe(invite)
-  const definition = widget.constructor as typeof HTMLElement & {
-    options: {lighting: {group: string}}
-  }
-  expect(definition.options.lighting.group).toBe("disco")
+  const {options} = widget as unknown as {options: {disco: {controls: {lighting: {type: string}, resetLighting: {type: string}}}}}
+  expect(options.disco.controls.lighting.type).toBe("select")
+  expect(options.disco.controls.resetLighting.type).toBe("button")
 
   await update(() => { widget.lighting = "neon" })
   expect(widget.getAttribute("lighting")).toBe("neon")
@@ -94,7 +93,7 @@ it("writes only to a ready direct data block and renders accepted remote moves",
 
   const requests: Event[] = []
   widget.addEventListener("datarequest", event => requests.push(event))
-  await update(() => widget.setAttribute("shared", "group"))
+  await update(() => widget.setAttribute("data-scope", "group"))
   expect(requests.at(-1)?.target).toBe(block)
   expect(twirl.disabled).toBe(true)
   await update(() => send(block, "datapending"))

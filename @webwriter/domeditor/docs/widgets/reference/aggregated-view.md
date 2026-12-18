@@ -1,4 +1,4 @@
-# B3. Aggregated View
+# Aggregated View
 
 The authoring tool can show participant data from a widget in an Aggregated View. Declare `static aggregate` on the [custom element](https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_custom_elements) class.
 
@@ -54,27 +54,20 @@ The context for declaration functions contains these fields.
 | `missing` | Number of participant snapshots that are pending, unavailable, invalid, or cannot be assigned to a response scope. |
 | `reference` | The explicitly configured reference value, when one is provided. |
 
-The context and its snapshots are read-only. A sample's `data` contains its `status`, `format`, `mode`, optional `scopeId`, and raw `text`. The authoring tool parses [JSON](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON) into `value` with the type `unknown`. For XML, `value` is the raw string.
+The context and its snapshots are read-only. A sample's `data` contains its `status`, `format`, `mode`, optional `scopeId`, and raw `text`. The authoring tool parses [JSON](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON) into `value` with the type `unknown`. The snapshot format is `"json"`.
 
-The `value(data, sample)` extractor receives the sample's value. It returns the value for the shape. For XML input in shapes other than `distancemap`, provide an extractor that converts the string. If the extractor returns `undefined`, the view omits that sample. The participants for that sample add to `missing`.
+The `value(data, sample)` extractor receives the sample's value. It returns the value for the shape. If the extractor returns `undefined`, the view omits that sample. The participants for that sample add to `missing`.
 
 ## Shapes
 
-Each configuration can set a `title` and a `value(data, sample)` extractor. It can also set an explicit `reference` in the same format as the extracted value. Without an extractor, the view uses the parsed JSON or the raw XML string. Supply a reference explicitly when the view needs one.
+Each configuration can set a `title` and a `value(data, sample)` extractor. It can also set an explicit `reference` in the same format as the extracted value. Without an extractor, the view uses the parsed JSON. Supply a reference explicitly when the view needs one.
 
 | Shape | Configuration | Accepted extracted values and display |
 |---|---|---|
 | `selection` | `items: [{id, label}, ...]` | A scalar item ID or an array of item IDs. Shows the distribution of selected items. |
-| `ordering` | `items: [{id, label}, ...]` | An ordered array of item IDs. Shows submitted orderings against the declared items. |
 | `number` | Optional `bins` | Finite numbers. Shows the distribution of the numbers. `bins` sets the number of bins. |
 | `text` | None | Strings. Shows submitted text and word frequencies. |
-| `spatial` | `bounds: {width, height}`, optional `columns` and `rows` | A point `{x, y}` or an array of points. Shows a spatial distribution within the declared bounds. `columns` and `rows` set the grid. |
-| `distancemap` | Optional `distance(a, b)` or `distances` matrix | Uses Euclidean distance for numeric feature vectors by default. For other values, the default is structural distance. Supply a distance function or a symmetric distance matrix to change the metric. The view supports up to 300 independent responses. |
 | `custom` | `element: "tag-name"` | Creates the named custom element and assigns the read-only aggregate context to its `aggregate` property. |
-
-For a distance matrix, supply one row and one column per sample in `context.samples` order. Use a square and symmetric matrix. Use only finite, non-negative values. Put zeros on the diagonal.
-
-A custom distance function receives pairs of extracted sample values. For more than 300 independent responses, the authoring tool shows participant thumbnails.
 
 ## Quiz example
 
@@ -102,7 +95,7 @@ class WwQuiz extends HTMLElement {
 </ww-quiz>
 ```
 
-With no `shared` attribute, each participant has an independent answer. [Data and events](data.md) describes the data block and its scopes.
+Each participant has an independent answer by default. A distribution policy or `data-scope` can select shared responses. [Data and events](data.md) describes the data block and its scopes.
 
 ## Custom renderer
 
@@ -131,4 +124,43 @@ class WwQuiz extends LitElementWw {
 }
 ```
 
-The authoring tool sets `aggregate` before it connects the renderer. The snapshot is read-only. Use it as input to the renderer only.
+The authoring tool sets `aggregate` before it connects the renderer. Each remaining sample's `value` is the extracted value. The original JSON stays available as `sample.data.text`. The snapshot is read-only. A synchronous error in the setter makes the authoring tool show participant thumbnails.
+
+## Optional renderers
+
+For an ordering table, a spatial grid or a distance map, register a renderer from `@webwriter/widget/aggregate` and select its tag with `shape: "custom"`. Each helper returns a custom element constructor. Pass a fixed configuration or a function that receives the aggregate context and returns the configuration.
+
+```js
+import {orderingAggregate, spatialAggregate, distanceMapAggregate} from "@webwriter/widget/aggregate";
+
+customElements.define("quiz-order", orderingAggregate({
+  items: [{id: "a", label: "First"}, {id: "b", label: "Second"}],
+}));
+customElements.define("quiz-grid", spatialAggregate({
+  bounds: {width: 10, height: 6}, columns: 10, rows: 6,
+}));
+customElements.define("quiz-map", distanceMapAggregate());
+
+class WwQuiz extends HTMLElement {
+  static aggregate = [
+    {shape: "custom", element: "quiz-order", id: "ordering", title: "Positions",
+      value: data => data?.order, reference: ["a", "b"]},
+    {shape: "custom", element: "quiz-grid", id: "spatial", title: "Locations",
+      value: data => data?.points, reference: {x: 4, y: 1}},
+    {shape: "custom", element: "quiz-map", id: "distancemap", title: "Similarity",
+      value: data => data?.features},
+  ];
+}
+```
+
+For a widget with a scoped registry, put the constructors in `static scopedElements` instead of calling `customElements.define`. If the list of items depends on the authored HTML, read the current snapshot inside the configuration function.
+
+| Constructor | Configuration and extracted values |
+|---|---|
+| `orderingAggregate({items})` | Give each item a unique string `id` and a string `label`. Each response is an ordered array of unique item IDs. The table counts how often each item appeared at each position. |
+| `spatialAggregate({bounds, columns, rows})` | Set a positive `width` and `height` in `bounds`. Each response is a point `{x, y}` or an array of points. Each response counts once per cell. The grid defaults to 10 columns and 6 rows. |
+| `distanceMapAggregate({distance, distances})` | With no options, numeric vectors use Euclidean distance and other JSON values use structural distance. Provide `distance(a, b)` for a custom metric or `distances` for precomputed pairwise distances. Up to 300 independent responses are supported. |
+
+For a distance matrix, supply one row and one column per extracted sample in `context.samples` order. Use finite, non-negative values in a square, symmetric matrix with zeros on the diagonal. Distances to an optional `reference` use the metric. The authoring tool falls back to thumbnails for invalid data or more than 300 distance-map samples.
+
+To migrate a previous `ordering`, `spatial` or `distancemap` declaration, move its shape-specific fields into the corresponding constructor. Keep `value`, `reference` and `title` on the custom declaration. Reuse the former shape name as the ID if the declaration had no explicit ID.

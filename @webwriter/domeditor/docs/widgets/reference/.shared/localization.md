@@ -17,7 +17,7 @@ The module dispatches `localizationerror` on the host with `detail: {locale, err
 
 ```ts
 import type {MsgFn} from "@lit/localize"
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {localizer, widgetMsg} from "@webwriter/lit/localize"
 import {LitElement, html} from "lit"
 
@@ -32,16 +32,12 @@ class WwBadge extends LitElement {
 class WwGreeting extends LitElementWw {
   static scopedElements = {"ww-badge": WwBadge}
 
-  static options = {
-    loud: {type: Boolean, label: (widget: {msg: MsgFn}) => widget.msg("Greet loudly")},
-  }
-
-  static actions = {
-    reset: {label: (widget: {msg: MsgFn}) => widget.msg("Reset"), confirm: (widget: {msg: MsgFn}) => widget.msg("Reset the greeting?")},
-  }
-
-  static permissions = {
-    allowReset: {label: (widget: {msg: MsgFn}) => widget.msg("Learners may reset the greeting")},
+  get options(): Options {
+    return {
+      loud: {type: "checkbox", label: this.msg("Greet loudly")},
+      allowReset: {type: "checkbox", permission: true, label: this.msg("Learners may reset the greeting")},
+      reset: {type: "button", label: this.msg("Reset"), confirm: this.msg("Reset the greeting?")},
+    }
   }
 
   localize = localizer(this, {
@@ -51,7 +47,7 @@ class WwGreeting extends LitElementWw {
     drawer: true,
   })
 
-  msg = this.localize.msg
+  msg: MsgFn = this.localize.msg
 
   reset() {
     this.removeAttribute("loud")
@@ -65,9 +61,7 @@ class WwGreeting extends LitElementWw {
 customElements.define("ww-greeting", WwGreeting)
 ```
 
-The text of `static options`, `static actions`, `static optionGroups`, and `static permissions` may be a function of the widget, such as `label: (widget) => widget.msg("Reset")`. This also holds for `description`, `placeholder`, `confirm`, `disabledReason`, and the `label` and `description` of a choice. The editor reads plain maps, so the base class answers these declarations on the instance with the functions asked. A member that the subclass defines itself, such as `get options()`, is left alone. Type the parameter by what the function reads, as in `(widget: {msg: MsgFn})`.
-
-`hidden`, `disabled`, and `readOnly` (where the declaration has it: options and permissions) may be functions of the widget in the same way. A function returns a boolean, and the editor reads the answer when it shows or runs the option or action. Use this to hide an action that has nothing to act on, such as `hidden: (widget) => widget.snapshots.length === 0`. A function that throws counts as `disabled` and `readOnly` but never as `hidden`. After a change of the state that the function reads, dispatch a bubbling `optionschange` event from the widget so that the editor reads the declarations again. See [Options and actions](options-actions.md#function-values).
+Use `this.msg()` in `get options()`. With `drawer: true`, the localizer sends `optionschange` when the language changes. Send this event yourself when a declaration changes for another reason. See [Dynamic declarations](options.md#dynamic-declarations).
 
 - Keep `msg` typed as `MsgFn`. The extraction of `@lit/localize-tools` finds a message by the type of the function that is called. [Localize a widget](../guides/localization.md) describes the catalog files.
 - Accept any language tag in `setLocale()`. It matches the tag to one of `sourceLocale` and `targetLocales`. It never rejects.
@@ -81,7 +75,7 @@ The text of `static options`, `static actions`, `static optionGroups`, and `stat
 <!-- library:vanilla -->
 Localization loads the catalog of the widget's language. `LocalizeCore` is in `@webwriter/widget/localize`; the bindings are `useLocalize`, `useLocalize`, `localizeStore`, and `injectLocalize`. The Lit helpers `localizer` and `widgetMsg` build on `@lit/localize`. The other bindings expose the catalog, and the React, Vue, and Angular bindings add a `msg` function.
 
-Pass `sourceLocale`, `targetLocales`, and `load(locale)`. `setLocale(tag)` selects the language. A failed load dispatches `localizationerror`. A component in the shadow tree of another widget asks that widget for its catalog and language with `useWidgetMsg(host)` in React or `injectWidgetMsg()` in Angular. The text of a declaration of the widget may be a function that reads the catalog, as in [Settings](#settings). See [Localization](lit.md#localization-localizer-widgetmsg).
+Pass `sourceLocale`, `targetLocales`, and `load(locale)`. `setLocale(tag)` selects the language. A failed load dispatches `localizationerror`. A component in the shadow tree of another widget asks that widget for its catalog and language with `useWidgetMsg(host)` in React or `injectWidgetMsg()` in Angular. Read the catalog in a [declaration getter](options.md#dynamic-declarations) and dispatch `optionschange` after switching languages. See [Localization](lit.md#localization-localizer-widgetmsg).
 
 ```js
 import {widgetLanguage} from "@webwriter/widget"

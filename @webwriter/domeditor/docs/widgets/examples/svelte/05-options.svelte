@@ -3,7 +3,7 @@
     tag: "ww-quiz",
     props: {answer: {type: "String", reflect: true}},
     extend: (Base) => class extends Base {
-      static options = {
+      options = {
         answer: {
           type: "select",
           label: {_: "Correct answer"},
@@ -12,8 +12,8 @@
             {value: "false", label: {_: "False"}},
           ],
         },
+        resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
       }
-      static actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
 
       resetAnswer() { this.setAttribute("answer", "false") }
     },

@@ -11,7 +11,7 @@ Give the widget a place to read and write the selected move. Replace the test ma
 **`index.html`**
 
 ```html
-<ww-ghost-disco id="ghost-disco" shared>
+<ww-ghost-disco id="ghost-disco" data-scope="all">
   <p>Join the midnight dance party.</p>
   <script type="application/json" slot="data">{"move":""}</script>
 </ww-ghost-disco>
@@ -67,7 +67,7 @@ Add the runtime dependency to the existing `dependencies` map in `package.json`.
 ```json package
 {
   "dependencies": {
-    "@webwriter/widget": "^1.0.0"
+    "@webwriter/widget": "^2.0.0"
   }
 }
 ```
@@ -81,7 +81,7 @@ Add the runtime dependency to the existing `dependencies` map in `package.json`.
 ```json package
 {
   "dependencies": {
-    "@webwriter/react": "^1.0.0"
+    "@webwriter/react": "^2.0.0"
   }
 }
 ```
@@ -95,7 +95,7 @@ Add the runtime dependency to the existing `dependencies` map in `package.json`.
 ```json package
 {
   "dependencies": {
-    "@webwriter/vue": "^1.0.0"
+    "@webwriter/vue": "^2.0.0"
   }
 }
 ```
@@ -109,7 +109,7 @@ Add the runtime dependency to the existing `dependencies` map in `package.json`.
 ```json package
 {
   "dependencies": {
-    "@webwriter/angular": "^1.0.0"
+    "@webwriter/angular": "^2.0.0"
   }
 }
 ```
@@ -123,7 +123,7 @@ Add the runtime dependency to the existing `dependencies` map in `package.json`.
 ```json package
 {
   "dependencies": {
-    "@webwriter/svelte": "^1.0.0"
+    "@webwriter/svelte": "^2.0.0"
   }
 }
 ```
@@ -184,34 +184,26 @@ for(const button of this.shadowRoot.querySelectorAll(".controls button")) {
 <!-- /library -->
 
 <!-- library:lit optional -->
-Import `readDance` from the helper. Add the error property and data callbacks to the class. They keep the error message current when the data scope changes. Then replace `render()`.
+Import the shared helpers. Read the current data, readiness and error together in `render()`. Lit schedules an update when the scope or its data changes.
 
 **`ww-ghost-disco.js`**
 
 ```js
-import {readDance} from "#disco-reading"
+import {readDance, chooseDance} from "#disco-reading"
 ```
 
 **`ww-ghost-disco.js`**
 
 ```js
-static properties = {error: {state: true}}
-
-dataPending() { this.error = undefined }
-dataChanged() { this.error = undefined }
-dataError(error) { this.error = error }
-
-choose(move) {
-  if(this.editable || !readDance(this.data, this.dataReady, this.error).ready) return
-  this.data = JSON.stringify({...JSON.parse(this.data), move})
-}
+choose(move) { chooseDance(this.widgetRuntime, move) }
 ```
 
 **`ww-ghost-disco.js`**
 
 ```js
 render() {
-  const {move, ready, status} = readDance(this.data, this.dataReady, this.error)
+  const {data, dataReady, dataError} = this.widgetRuntime.getSnapshot()
+  const {move, ready, status} = readDance(data, dataReady, dataError)
   return html`
     <div class="stage">
       <slot><p>Join the midnight dance party.</p></slot>
@@ -431,7 +423,7 @@ button[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2
 
 [Share participant data](../guides/sharing.md)
 
-Give readers the same move through the `shared` attribute in the markup above. Set `sharedData` in the existing widget entry to enable participation. Remove `shared` for separate participant data.
+The `data-scope="all"` attribute gives readers the same dance move. Set `sharedData` in the existing widget entry to enable participation. Set `data-scope="individual"` for separate participant data.
 
 **`package.json`**
 
@@ -496,7 +488,7 @@ npm install
 npm run build
 ```
 
-In the result, choose **Shared** and **Reading**, then select **Float** or **Twirl**. Remove `shared` in **HTML** and check that each participant can now choose separately.
+In the result, choose **Shared** and **Reading**, then select **Float** or **Twirl**. Change `data-scope="all"` to `data-scope="individual"` in **HTML** and check that each participant can now choose separately.
 
 ## Results
 
@@ -535,7 +527,7 @@ In the result, choose **Shared** and **Reading**, then select **Float** or **Twi
 <!-- live-source: shared-disco-reading ../examples/disco/reading.js -->
 
 ```html shared
-<ww-ghost-disco id="ghost-disco" shared>
+<ww-ghost-disco id="ghost-disco" data-scope="all">
   <p>Join the midnight dance party.</p>
   <script type="application/json" slot="data">{"move":""}</script>
 </ww-ghost-disco>

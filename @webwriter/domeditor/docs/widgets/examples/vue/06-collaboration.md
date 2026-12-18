@@ -1,4 +1,4 @@
-Keep the JSON data block in the document. The component reads the current direct child block to update the display. It checks the current block again before each write. The registration class accepts data events only from the current block. The widget waits for new data when `shared` or the block changes.
+Keep the JSON data block in the document. The component reads the current direct child block to update the display. It checks the current block again before each write. The registration class accepts data events only from the current block. The widget waits for new data when `data-scope` or the block changes.
 
 The component uses `useHost()` to get the host element. It listens for an event from the host element to update the view.
 

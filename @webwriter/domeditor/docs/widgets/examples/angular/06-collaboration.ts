@@ -47,17 +47,6 @@ interface QuizHost extends HTMLElement {
   encapsulation: ViewEncapsulation.ShadowDom,
 })
 class WwQuiz {
-  static options = {
-    answer: {
-      type: "select",
-      label: {_: "Correct answer"},
-      options: [
-        {value: "true", label: {_: "True"}},
-        {value: "false", label: {_: "False"}},
-      ],
-    },
-  }
-  static actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
   private _answer: string = "false"
   error: string = ""
   choice: string = ""
@@ -119,7 +108,7 @@ class WwQuiz {
     this.observer = new MutationObserver(this.onMutations)
     this.observer.observe(this.host, {
       attributes: true,
-      attributeFilter: ["contenteditable", "shared"],
+      attributeFilter: ["contenteditable", "data-scope"],
       characterData: true,
       childList: true,
       subtree: true,
@@ -168,8 +157,17 @@ const app = await createApplication()
 const AngularWwQuizElement = createCustomElement(WwQuiz, {injector: app.injector}) as unknown as AngularElementConstructor
 class WwQuizElement extends AngularWwQuizElement {
   resetAnswer(): void { this.setAttribute("answer", "false") }
-  static options = WwQuiz.options
-  static actions = WwQuiz.actions
+  options = {
+    answer: {
+      type: "select",
+      label: {_: "Correct answer"},
+      options: [
+        {value: "true", label: {_: "True"}},
+        {value: "false", label: {_: "False"}},
+      ],
+    },
+    resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
+  }
   __wwQuizReadyBlock: HTMLScriptElement | null = null
   __wwQuizError: string = ""
   connectedCallback(): void {
@@ -197,7 +195,7 @@ class WwQuizElement extends AngularWwQuizElement {
   }
 
   static get observedAttributes(): string[] {
-    return [...super.observedAttributes, "shared"]
+    return [...super.observedAttributes, "data-scope"]
   }
 
   get answer(): string { return this.getAttribute("answer") ?? "false" }
@@ -207,7 +205,7 @@ class WwQuizElement extends AngularWwQuizElement {
   }
 
   attributeChangedCallback(name: string, oldValue: string | null, value: string | null): void {
-    if(name === "shared") {
+    if(name === "data-scope") {
       if(oldValue !== value) this.__wwQuizReadyBlock = null
       return
     }

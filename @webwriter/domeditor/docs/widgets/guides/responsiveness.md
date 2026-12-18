@@ -94,6 +94,22 @@ The values are examples. Choose them from the space your controls need. A widget
 
 Zooming the browser to 200 % halves the width in CSS pixels, so the narrow layout is the one that a reader with low vision uses. Check it.
 
+### Fit labels, controls and images
+
+Let a chart toolbar wrap in a narrow column. On a stage inside the container, `clamp()` keeps the padding within bounds as the available width changes. For a rubric, let each row span the parent grid and use `subgrid` to align the criteria. Check long translated labels in both reading directions.
+
+```css
+.tools { display: flex; flex-wrap: wrap; gap: .5rem; }
+.plot { padding: clamp(.5rem, 3cqi, 1.5rem); }
+.rubric { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.criterion { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.question { text-wrap: balance; }
+```
+
+Use [`text-wrap: balance`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-wrap) for short headings. Leave answers free to wrap. `text-wrap: pretty` can improve the last line of a short paragraph. If tabs need `text-overflow: ellipsis`, give the label `min-inline-size: 0`, `white-space: nowrap` and `overflow: hidden`. Repeat the full name in the selected panel so keyboard and touch users can read it.
+
+Give each card image its intrinsic `width` and `height` so the browser reserves space. Let it shrink with `max-inline-size: 100%` and `block-size: auto`. Use `loading="lazy"` for distant cards. Load the current question's essential image eagerly and use `fetchpriority="high"` only if measuring shows it helps. Try the layout on a touch laptop with [larger pointer targets](focus.md#target-sizes) inside a narrow column.
+
 ## Maximum width
 
 The editor gives every installed block widget a maximum width. The rule is in a style element of the document (`webwriter-widget-sizing`), so it applies in edit mode, in preview, and in an exported page. In short:
@@ -155,9 +171,47 @@ render() {
 
 Widgets whose content sets the height (text, lists) use the min and max rules above and let the content decide.
 
+### Size a canvas in device pixels
+
+Keep the canvas size in CSS independent of its bitmap dimensions. For a waveform, observe the `.stage` above and let the canvas fill it. [`devicePixelContentBoxSize`](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserverEntry/devicePixelContentBoxSize) gives the measured number of device pixels. Fall back to the CSS size times the pixel ratio. This example uses horizontal writing mode.
+
+```js
+function watchCanvas(stage, canvas, draw) {
+  const view = stage.ownerDocument.defaultView
+  const context = canvas.getContext("2d")
+  const observer = new view.ResizeObserver(([entry]) => {
+    const {width, height} = entry.contentRect
+    if(!width || !height) return
+    const pixels = entry.devicePixelContentBoxSize?.[0]
+    const ratio = view.devicePixelRatio || 1
+    canvas.width = pixels?.inlineSize ?? Math.round(width * ratio)
+    canvas.height = pixels?.blockSize ?? Math.round(height * ratio)
+    context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0)
+    draw(context, width, height)
+  })
+  const exact = "devicePixelContentBoxSize" in view.ResizeObserverEntry.prototype
+  observer.observe(stage, {box: exact ? "device-pixel-content-box" : "content-box"})
+  return () => observer.disconnect()
+}
+```
+
+Call the returned function on disconnect. Changing the bitmap dimensions clears the canvas, so redraw after resizing. For a large plan, cap the total pixels before allocating the bitmap. Check browser zoom and moves between displays. On the fallback path a pixel ratio change alone may need a fresh measurement.
+
 ## Overflow and nested widgets
 
 Content that is wider than the widget scrolls inside the widget or wraps. It never makes the page scroll sideways. Give grid and flex children `min-inline-size: 0`, let long words wrap with `overflow-wrap: anywhere`, and put a wide table or a code block in its own region with `overflow: auto`. Give that region `tabindex="0"` and a label so that a keyboard can scroll it.
+
+```html
+<div role="region" aria-labelledby="readings" tabindex="0" style="overflow: auto">
+  <table>
+    <caption id="readings">Temperature readings</caption>
+    <thead><tr><th scope="col">Day</th><th scope="col">Temperature (°C)</th></tr></thead>
+    <tbody><tr><th scope="row">Monday</th><td>18</td></tr></tbody>
+  </table>
+</div>
+```
+
+Preserve the caption and row and column headers at every width. In a long modal inspector, put `overflow: auto` and [`overscroll-behavior: contain`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/overscroll-behavior) on the scrolling panel to keep scrolling there when it reaches an edge. Leave the document's own scrolling styles alone.
 
 Do not put `overflow: hidden` on the host: it clips focus rings and shadows. A menu or a tooltip that is positioned inside the widget is clipped by any parent that scrolls or hides overflow. Show overlays with the [`popover`](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API) attribute or a [`<dialog>`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog), which are drawn in the top layer.
 

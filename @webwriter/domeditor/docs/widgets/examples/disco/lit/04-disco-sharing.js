@@ -1,6 +1,6 @@
 import {LitElementWw} from "@webwriter/lit"
 import {css, html} from "lit"
-import {readDance} from "#disco-reading"
+import {readDance, chooseDance} from "#disco-reading"
 
 class WwGhostDisco extends LitElementWw {
   static styles = css`
@@ -24,19 +24,11 @@ class WwGhostDisco extends LitElementWw {
     button[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
   `
 
-  static properties = {error: {state: true}}
-
-  dataPending() { this.error = undefined }
-  dataChanged() { this.error = undefined }
-  dataError(error) { this.error = error }
-
-  choose(move) {
-    if(this.editable || !readDance(this.data, this.dataReady, this.error).ready) return
-    this.data = JSON.stringify({...JSON.parse(this.data), move})
-  }
+  choose(move) { chooseDance(this.widgetRuntime, move) }
 
   render() {
-    const {move, ready, status} = readDance(this.data, this.dataReady, this.error)
+    const {data, dataReady, dataError} = this.widgetRuntime.getSnapshot()
+    const {move, ready, status} = readDance(data, dataReady, dataError)
     return html`
       <div class="stage">
         <slot><p>Join the midnight dance party.</p></slot>

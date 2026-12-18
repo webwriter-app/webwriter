@@ -1,4 +1,4 @@
-# B5. Design tokens
+# Design tokens
 
 Put the widget interface and its styles in [shadow DOM](https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM). Show authored child content through slots. Export a separate stylesheet for styles that apply to light DOM or to the document.
 
@@ -8,9 +8,19 @@ Put the widget interface and its styles in [shadow DOM](https://developer.mozill
 | `:host([contenteditable])` | A widget with the `contenteditable` attribute. [Support editing](../guides/editing.md) describes how to handle `contenteditable="false"`. |
 | `::slotted(…)` | Light DOM elements that the browser assigns to a slot. |
 | [`part` / `::part(…)`](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Shadow_parts) | Named parts that a document stylesheet can style. Declare controls separately. |
-| `@media print` | Printed presentation. |
-| `:host(.ww-beforeprint)` | A widget while the editor prints the document or previews it. The editor adds the class `ww-beforeprint` to every installed widget element between `beforeprint` and `afterprint`, and removes it afterwards. The class is runtime state, not saved or shared. See [Support printing](../guides/printing.md#the-class-ww-beforeprint). |
+| `:host(:state(ww-element-selected))` | A selected widget that exposes [`editorStates`](runtime.md#editor-presentation-states). |
+| `@media print` | [Print styles](../guides/printing.md) for paper and PDF. |
 | [`@container`](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Containment/Container_queries) | Layout based on allocated space. |
+
+The editor draws a dotted outline when the pointer hovers over a widget. Set `--ww-hover-outline: none` on a host that already has a visible frame, such as a page inside a deck.
+
+```css
+:host {
+  --ww-hover-outline: none;
+}
+```
+
+The editor registers this property with `inherits: false` and an initial value of `auto`. Slotted content and nested widgets keep their own hover feedback. The setting leaves keyboard focus rings, selection outlines, [resize handles](editing-configuration.md#declare-resize-axes), and print preview unchanged.
 
 [Follow the theme](../guides/theming.md) describes document fonts, accent colors, and named parts.
 

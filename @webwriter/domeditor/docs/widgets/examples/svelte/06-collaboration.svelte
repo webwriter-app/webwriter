@@ -3,14 +3,13 @@
     tag: "ww-quiz",
     props: {
       answer: {type: "String", reflect: true},
-      shared: {type: "Boolean", reflect: true},
       choice: {type: "String"},
       ready: {type: "Boolean"},
       error: {type: "String"},
       editing: {type: "Boolean"},
     },
     extend: (Base) => class extends Base {
-      static options = {
+      options = {
         answer: {
           type: "select",
           label: {_: "Correct answer"},
@@ -19,8 +18,8 @@
             {value: "false", label: {_: "False"}},
           ],
         },
+        resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
       }
-      static actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
 
       constructor() {
         super()
@@ -49,12 +48,12 @@
       }
 
       static get observedAttributes() {
-        return [...super.observedAttributes, "shared"]
+        return [...super.observedAttributes, "data-scope"]
       }
 
       attributeChangedCallback(name, oldValue, value) {
         super.attributeChangedCallback(name, oldValue, value)
-        if(name === "shared" && oldValue !== value) {
+        if(name === "data-scope" && oldValue !== value) {
           this.__wwQuizReadyBlock = null
           this.__wwQuizError = ""
           this.refresh()

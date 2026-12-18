@@ -23,7 +23,7 @@
     }
   },
   "dependencies": {
-    "@webwriter/lit": "^3.0.0",
+    "@webwriter/lit": "^4.0.0",
     "lit": "^3.3.2"
   }
 }

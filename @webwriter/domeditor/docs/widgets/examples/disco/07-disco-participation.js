@@ -3,21 +3,25 @@ import {withParticipation} from "#disco-participation"
 import "#disco-scoreboard"
 
 class WwGhostDisco extends HTMLElement {
-  static observedAttributes = ["lighting", "contenteditable", "shared"]
-  static options = {
-    lighting: {
-      type: "select",
-      group: "disco",
-      label: {_: "Lighting"},
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
-    },
-  }
-  static optionGroups = {disco: {label: {_: "Disco settings"}, collapsible: true}}
-  static actions = {
-    resetLighting: {label: {_: "Reset lighting"}, group: "disco", icon: "Restore"},
+  static observedAttributes = ["lighting", "contenteditable", "data-scope"]
+  get options() {
+    return {
+      disco: {
+        label: {_: "Disco settings"},
+        open: true,
+        controls: {
+          lighting: {
+            type: "select",
+            label: {_: "Lighting"},
+            options: [
+              {value: "moonlight", label: {_: "Moonlight"}},
+              {value: "neon", label: {_: "Neon"}},
+            ],
+          },
+          resetLighting: {type: "button", label: {_: "Reset lighting"}, icon: "Restore"},
+        },
+      },
+    }
   }
   readyBlock = null
   error = ""
@@ -115,7 +119,7 @@ class WwGhostDisco extends HTMLElement {
 
   requestData() {
     const block = this.block
-    const scope = this.getAttribute("shared")
+    const scope = this.getAttribute("data-scope")
     if(block !== this.requestedBlock || scope !== this.requestedScope) {
       this.requestedBlock = block
       this.requestedScope = scope
@@ -128,7 +132,7 @@ class WwGhostDisco extends HTMLElement {
 
   attributeChangedCallback(name, oldValue, value) {
     if(oldValue === value) return
-    if(name === "shared" && this.isConnected) this.requestData()
+    if(name === "data-scope" && this.isConnected) this.requestData()
     else this.update()
   }
 

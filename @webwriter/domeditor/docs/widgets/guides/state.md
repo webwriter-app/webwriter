@@ -8,8 +8,10 @@ A widget can keep temporary interaction state in memory and save author settings
 
 ```js vanilla
 class GuideMetronome extends HTMLElement {
-  static options = {tempo: {type: Number, label: {_: "Tempo"}, min: 40, max: 240}}
-  static actions = {resetTempo: {label: {_: "Reset tempo"}}}
+  options = {
+    tempo: {type: "number", label: {_: "Tempo"}, min: 40, max: 240},
+    resetTempo: {type: "button", label: {_: "Reset tempo"}},
+  }
   static observedAttributes = ["tempo", "sound"]
 
   constructor() {
@@ -172,14 +174,57 @@ Keep authored text in the light DOM. Use a [scoped data block](sharing.md) for p
 
 Save the document. Open it again. Make sure that the widget restores its settings from the DOM.
 
+## Show answer feedback with CSS highlights
+
+The marking exercises in Tasks store a learner's choice and draw feedback over the authored text. Use the [CSS Custom Highlight API](https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API) to paint a `Range` without inserting elements into the answer. Keep a visible explanation such as “Check the second word” for readers who cannot see the highlight.
+
+```js
+function highlightWord(textNode, start, end) {
+  const doc = textNode.ownerDocument
+  const view = doc.defaultView
+  const registry = view?.CSS?.highlights
+  if(!registry || !view.Highlight) return () => {}
+
+  const range = doc.createRange()
+  range.setStart(textNode, start)
+  range.setEnd(textNode, end)
+  const name = "ww-spelling-review"
+  const group = registry.get(name) ?? new view.Highlight()
+  if(!registry.has(name)) registry.set(name, group)
+  group.add(range)
+  return () => {
+    group.delete(range)
+    if(!group.size && registry.get(name) === group) registry.delete(name)
+  }
+}
+```
+
+For light-DOM text, put the rule in the widget's [document stylesheet](libraries.md). For private shadow text, put it in that shadow root.
+
+```css
+::highlight(ww-spelling-review) {
+  background-color: #ffdf80;
+  color: #242014;
+  text-decoration: underline;
+}
+```
+
+Use the [word offsets](localization.md#count-letters-and-words-with-intlsegmenter) of the current text node. For text across inline marks, walk the text nodes with `document.createTreeWalker(element, NodeFilter.SHOW_TEXT)` and map offsets to each node. Call the returned cleanup function before replacing a range and on disconnect. The registry belongs to the document. Clearing it would erase other widgets' feedback. Test with two exercises and remove one.
+
+## Pause a practice timer
+
+Read `this.ownerDocument.visibilityState` when a practice session starts. If it is `"visible"`, record `performance.now()`. On [`visibilitychange`](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API), add the elapsed time when the tab becomes hidden and take a fresh starting time when it becomes visible. Count the last interval when the learner stops and remove the listener on disconnect.
+
+For an animation that should also pause off screen, use [`whileVisible`](reactivity.md#pause-rendering-with-whilevisible). Page visibility describes the tab. It cannot establish that the learner was paying attention or enforce a live exam deadline.
+
 ## Options, actions, and undo
 
-An option lets the author change a saved setting. An action is an operation that the authoring tool can start. Declare both in static metadata on the custom element class. Keep the setting in an attribute so the authoring tool can record changes. A property getter can supply the default value until the author changes the setting.
+An option lets the author change a saved setting. An action is an operation that the authoring tool can start. Declare both in the [options map](editing.md#configure-the-drawer) on the custom element class. Keep the setting in an attribute so the authoring tool can record changes. A property getter can supply the default value until the author changes the setting.
 
 The metronome saves `tempo` as an attribute. The play state and beat count stay in temporary properties. The option sets the `tempo` attribute. The action resets the same attribute. The authoring tool can undo or redo these attribute changes.
 
 ```js
-static options = {
+options = {
   tempo: {
     type: "number",
     label: {_: "Tempo"},
@@ -187,10 +232,7 @@ static options = {
     max: 240,
     step: 1,
   },
-}
-
-static actions = {
-  resetTempo: {label: {_: "Reset tempo"}},
+  resetTempo: {type: "button", label: {_: "Reset tempo"}},
 }
 
 get tempo() { return Number(this.getAttribute("tempo") ?? 120) }
@@ -201,4 +243,4 @@ resetTempo() { this.tempo = 120 }
 
 Change **Tempo** in the preview and look for the new attribute in the HTML pane. Select **Next beat** to change the temporary beat count. Select **Reset tempo** to restore 120 BPM. In an authoring tool, the Widget drawer can use the same option and action declarations.
 
-See the [options and actions reference](../reference/options-actions.md).
+See the [options reference](../reference/options.md).

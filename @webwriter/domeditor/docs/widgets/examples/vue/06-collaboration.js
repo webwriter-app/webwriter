@@ -11,13 +11,12 @@ const options = {
       {value: "false", label: {_: "False"}},
     ],
   },
+  resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
 }
-const actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
 
 class WwQuiz extends VueQuizElement {
-  static observedAttributes = ["answer", "shared", "contenteditable"]
-  static options = options
-  static actions = actions
+  static observedAttributes = ["answer", "data-scope", "contenteditable"]
+  options = options
 
   _readyBlock = null
   _dataError = ""
@@ -72,7 +71,7 @@ class WwQuiz extends VueQuizElement {
 
   attributeChangedCallback(name, oldValue) {
     if(oldValue === this.getAttribute(name)) return
-    if(name === "shared") {
+    if(name === "data-scope") {
       this._readyBlock = null
       this._dataError = ""
     }

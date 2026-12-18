@@ -7,7 +7,6 @@
     "widget-practical",
     "widget-lang-en",
     "widget-editable",
-    "widget-has-content",
     "widget-convertible-from-p",
     "widget-convertible-to-p",
     "widget-responsive",
@@ -16,11 +15,9 @@
     "widget-printable",
     "widget-stateful",
     "widget-configurable",
-    "widget-shareable",
     "widget-distributable",
     "widget-reactive",
     "widget-supports-dynamic-loading",
-    "widget-testable",
     "widget-migrates-from-1.0.0"
   ],
   "exports": {
@@ -37,13 +34,7 @@
     "./widgets/ww-ghost-disco": {
       "label": "Ghost Disco",
       "content": "p+",
-      "sharedData": true,
-      "importFormats": [
-        ".txt"
-      ],
-      "exportFormats": [
-        "text/plain"
-      ]
+      "sharedData": true
     },
     "./snippets/ghost-disco": {
       "label": "Ghost Disco with invitation"
@@ -58,8 +49,8 @@
     "@angular/platform-browser": "^22.2.2",
     "rxjs": "^7.8.2",
     "@angular/common": "^22.2.2",
-    "@webwriter/angular": "^1.0.0",
-    "@webwriter/lit": "^3.0.0",
+    "@webwriter/angular": "^2.0.0",
+    "@webwriter/lit": "^4.0.0",
     "lit": "^3.3.2"
   },
   "devDependencies": {

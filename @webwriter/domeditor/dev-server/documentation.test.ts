@@ -91,7 +91,7 @@ it("opens the requested static library variant from an existing query link", asy
 
 it("loads search on demand and links titles and sections in the active library", async () => {
   const indexPath = "/assets/docs/search-index.vue.json"
-  document.body.innerHTML = `<search class="docs-search" data-search-index="${indexPath}" hidden>
+  document.body.innerHTML = `<search class="docs-search" data-search-index="${indexPath}">
     <input role="combobox" aria-expanded="false">
     <div class="docs-search-panel" popover="auto" hidden><p role="status"></p><ul role="listbox"></ul></div>
   </search><button>Outside</button>`
@@ -152,6 +152,29 @@ it("loads search on demand and links titles and sections in the active library",
   await Promise.resolve()
   expect(search.querySelector("a")).toBeNull()
   expect(status.textContent).toBe("")
+})
+
+it("searches a query typed before the documentation module loads", async () => {
+  document.body.innerHTML = `<search class="docs-search" data-search-index="/assets/docs/search-index.lit.json">
+    <input role="combobox" aria-expanded="false">
+    <div class="docs-search-panel" popover="auto" hidden><p role="status"></p><ul role="listbox" hidden></ul></div>
+  </search>`
+  const search = document.querySelector<HTMLElement>("search")!
+  const input = search.querySelector("input")!
+  input.focus()
+  input.value = "widget"
+  const index = [{title: "Widgets", href: "/docs/widgets/", headings: []}]
+  const response = Promise.withResolvers<{ok: true, json: () => Promise<typeof index>}>()
+  vi.stubGlobal("fetch", vi.fn(() => response.promise))
+  vi.spyOn(CSS, "supports").mockReturnValue(false)
+
+  await import("./documentation.js")
+  expect(search.hidden).toBe(false)
+  expect(document.activeElement).toBe(input)
+  expect(search.querySelector('[role="status"]')?.textContent).toBe("Loading search…")
+  response.resolve({ok: true, json: async () => index})
+  await vi.waitFor(() => expect(search.querySelector("a")?.getAttribute("href")).toBe(index[0].href))
+  expect(input.getAttribute("aria-expanded")).toBe("true")
 })
 
 it("shows ten sample lines and reveals the full source and companion files together", async () => {
@@ -223,6 +246,8 @@ it("copies the heading URL with its query and fragment while leaving native link
 
 it("gives every widget guide a direct link, a distinct icon, and an illustrated preview", () => {
   const map = guideMap()
+  const groups = [...map.querySelectorAll("h4 + ul")]
+  expect(groups.map(group => group.children.length)).toEqual([4, 4, 4, 4])
   const links = [...map.querySelectorAll("a")]
   const indexOrder = Object.keys(widgetKeywords.guides).map(guide => `guides/${guide}.md`)
   expect(links.map(link => link.getAttribute("href"))).toEqual(indexOrder)

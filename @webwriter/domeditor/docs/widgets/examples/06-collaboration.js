@@ -1,6 +1,6 @@
 class WwQuiz extends HTMLElement {
-  static observedAttributes = ["answer", "contenteditable", "shared"]
-  static options = {
+  static observedAttributes = ["answer", "contenteditable", "data-scope"]
+  options = {
     answer: {
       type: "select",
       label: {_: "Correct answer"},
@@ -9,8 +9,8 @@ class WwQuiz extends HTMLElement {
         {value: "false", label: {_: "False"}},
       ],
     },
+    resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
   }
-  static actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
   readyBlock = null
   error = ""
 
@@ -67,7 +67,7 @@ class WwQuiz extends HTMLElement {
   connectedCallback() { this.update() }
 
   attributeChangedCallback(name, oldValue, value) {
-    if(name === "shared" && oldValue !== value) this.readyBlock = null
+    if(name === "data-scope" && oldValue !== value) this.readyBlock = null
     this.update()
   }
 

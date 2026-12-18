@@ -3,20 +3,22 @@ import {html, css} from "lit"
 
 class WwGhostDisco extends LitElementWw {
   static properties = {lighting: {type: String, reflect: true}, error: {state: true}}
-  static options = {
-    lighting: {
-      type: "select",
-      group: "disco",
-      label: {_: "Lighting"},
-      options: [
-        {value: "moonlight", label: {_: "Moonlight"}},
-        {value: "neon", label: {_: "Neon"}},
-      ],
+  options = {
+    disco: {
+      label: {_: "Disco settings"},
+      open: true,
+      controls: {
+        lighting: {
+          type: "select",
+          label: {_: "Lighting"},
+          options: [
+            {value: "moonlight", label: {_: "Moonlight"}},
+            {value: "neon", label: {_: "Neon"}},
+          ],
+        },
+        resetLighting: {type: "button", label: {_: "Reset lighting"}, icon: "Restore"},
+      },
     },
-  }
-  static optionGroups = {disco: {label: {_: "Disco settings"}, collapsible: true}}
-  static actions = {
-    resetLighting: {label: {_: "Reset lighting"}, group: "disco", icon: "Restore"},
   }
   static styles = css`
     :host { display: block; max-inline-size: var(--ww-widget-max, 45rem); margin-inline: auto; }
@@ -38,9 +40,9 @@ class WwGhostDisco extends LitElementWw {
     this.error = ""
   }
 
-  dataPending() { this.error = "" }
-  dataChanged() { this.error = "" }
-  dataError(error) { this.error = error.message }
+  updated(changes) {
+    if(changes.has("data")) this.error = ""
+  }
 
   get move() {
     try {
@@ -64,7 +66,7 @@ class WwGhostDisco extends LitElementWw {
   render() {
     const move = this.move
     const status = move === "float" ? "The ghost floats!" : move === "twirl" ? "The ghost twirls!" : "Pick a dance move."
-    const ready = this.dataReady
+    const {dataReady: ready, dataError} = this.widgetRuntime.getSnapshot()
     return html`
       <div class="stage" data-lighting="${this.lighting === "neon" ? "neon" : "moonlight"}">
         <slot><p>Join the midnight dance party.</p></slot>
@@ -74,7 +76,7 @@ class WwGhostDisco extends LitElementWw {
           <button type="button" value="twirl" aria-pressed=${move === "twirl"} ?disabled=${!ready} @click=${() => this.choose("twirl")}>Twirl</button>
         </div>
         <p ?hidden=${!this.editable}>Edit the invitation, then use Preview.</p>
-        <output aria-live="polite">${this.error || (ready ? status : "Loading dance moves…")}</output>
+        <output aria-live="polite">${dataError?.message || this.error || (ready ? status : "Loading dance moves…")}</output>
       </div>`
   }
 }

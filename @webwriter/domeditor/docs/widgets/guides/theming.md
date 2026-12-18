@@ -83,6 +83,19 @@ Let text [inherit the font and color](https://developer.mozilla.org/en-US/docs/W
 
 A document theme can set `--ww-font-family`, `--ww-font-size`, `--ww-text-color`, and `--ww-link-color`. It can also set `--ww-theme-accent-1` through `--ww-theme-accent-7`. Let the document set these properties. If text uses an accent color, check its contrast in each supported theme.
 
+Put defaults in a cascade layer and use `:where()` for rules that should be easy to override. In the shadow stylesheet, `:host` addresses the widget, and `::slotted()` reaches elements assigned directly to a slot. The document can style a named part of the private interface through `::part()`.
+
+```css
+@layer defaults {
+  :host { line-height: 1.5; }
+  :where(button, input, select, textarea) { font: inherit; }
+  :where(input, progress) { accent-color: var(--ww-theme-accent-1, auto); }
+  ::slotted(p) { overflow-wrap: anywhere; }
+}
+```
+
+Use `em` or `rem` for text and spacing. A unitless line height grows with the font. Let the card grow with the text and [test mixed scripts](localization.md#count-letters-and-words-with-intlsegmenter) at enlarged sizes.
+
 ## Expose a named part
 
 Give the first milestone marker a [part name](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/part) in the shadow DOM. A document stylesheet can [use the part name](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors/::part) to add an outline.
@@ -152,6 +165,8 @@ The bundled themes are light (`color-scheme: only light`). A theme that has a da
 
 The tokens are written with [`light-dark()`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/color_value/light-dark) and the system color `Canvas`, so they take their dark values under `color-scheme: dark`. A theme with `color-scheme: light dark` follows the reader's `prefers-color-scheme`. A widget does not need to know which one applies. It uses the tokens, and `light-dark()` for colors of its own: `color: light-dark(#243746, #d8e3ec)`. Do not use `prefers-color-scheme` to choose colors in a widget: the theme of the document, not the system setting, decides.
 
+Keep a default color before a `light-dark()` declaration for browsers without the function. If a code sample needs a fixed dark palette, set `color-scheme: dark` and matching foreground and background colors on that panel alone. Let the surrounding controls inherit the lesson's scheme. Check native sliders, radio buttons, checkboxes and `:autofill` fields in a dark lesson on a light system and the reverse. If you style `::selection`, set both text and background colors and test selected text over each answer state.
+
 ### Read a token in script
 
 A canvas or a chart library needs a resolved color, not the text `var(--ww-surface, Canvas)`. Let the browser resolve it on an element of the widget:
@@ -184,6 +199,32 @@ disconnectedCallback() {
 ```
 
 The event bubbles, carries `detail.theme` (the name of the bundled theme, such as `"base"`), and is not cancelable. It is sent once for a batch of changes, after they were applied. An exported page has no editor and sends no event; a widget there draws with the theme that the page has. The [Scene](../reference/lit.md#scene) module listens to the event itself and reads its styles again, so a scene needs no code for it.
+
+## Support forced colors and reduced motion
+
+Write “Correct” or “Try again” in the widget. A check mark added by `::before` can decorate the message. Give spelling suggestions a distinctive underline with `text-decoration-style: wavy` and `text-underline-offset: .2em`, plus a readable explanation. For a graph, label each series and vary the line patterns so a black-and-white printout still makes sense.
+
+In [forced colors](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/forced-colors), background fills and shadows can disappear. Use system colors for outlines and let the browser choose scrollbar colors. In [reduced motion](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/prefers-reduced-motion), show the next flashcard face immediately.
+
+```css
+@media (forced-colors: active) {
+  .answer { border: 1px solid CanvasText; }
+  .answer:focus-within { outline: 2px solid Highlight; outline-offset: .2em; }
+  pre { scrollbar-color: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .face { transition: none; animation: none; }
+}
+```
+
+Update the answer and focus independently of `transitionend`. If motion explains the lesson, offer a **Step** button and a still view. Apply `translate`, `rotate` and `scale` to the moving part inside the shadow root. For example, rotate a compass needle with `rotate: var(--bearing, 0deg)` so the editor can still rotate the widget as a whole.
+
+### Icons and decorative backgrounds
+
+Use `currentColor` for the fill or stroke of an SVG play icon. A local `<symbol>` and `<use>` can share the paths between buttons inside one shadow root. Give each button an accessible name, hide decorative SVGs with `aria-hidden="true"` and check the icons in forced colors.
+
+For a decorative texture on `.card::before`, provide a plain `background-image` first, then [`image-set()`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/image/image-set) with `1x` and `2x` variants. Include both files in the [offline package](libraries.md#optimize-the-code-bundle) or use a scalable SVG. Keep images needed to solve the question in the content with a text alternative.
 
 ## Theme checks for named parts
 

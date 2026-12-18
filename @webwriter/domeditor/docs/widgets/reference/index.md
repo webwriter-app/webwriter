@@ -1,25 +1,31 @@
 # Reference
 
-This reference describes the widget interface. The [guides](../guides/index.md) give instructions for specific tasks.
+Look up widget APIs, settings and tools. For step-by-step instructions, [choose a guide by task](../guides/index.md).
 
-## A. Package interface
+## Package and document structure
 
-- [A1. Package manifest](distribution.md) lists manifest fields, exports, dependencies, and discovery rules.
-- [A2. Widget keywords](keywords.md) lists feature badges and the syntax for manifest `keywords`.
-- [A3. Editing configuration](editing-configuration.md) lists configuration fields and default values.
-- [A4. Content expressions](content-expressions.md) describes groups, sequences, choices, and repetition.
+- [Package manifest](distribution.md) — Discovery, exports, snippets, dependencies and offline distribution
+- [Widget keywords](keywords.md) — Automatic badges and optional package metadata
+- [Editing configuration](editing-configuration.md) — Placement, editable content, movement, resizing and layout rules
+- [Content expressions](content-expressions.md) — Groups, sequences, choices and repetition
 
-## B. Runtime interface
+## Editor integration
 
-- [B1. Runtime interface](runtime.md) describes custom elements, lifecycle, and editing mode.
-- [B2. Options and actions](options-actions.md) describes declarations, controls, element permissions, attribute conversion, and undo.
-- [B3. Aggregated View](aggregated-view.md) describes declarations, response shapes, and custom renderers.
-- [B4. Data and events](data.md) describes data blocks, sharing modes, data merge rules, and events.
-- [B5. Design tokens](styling.md) describes widget sizes, shadow DOM styles, and styles for editing.
-- [B6. Standalone storage](standalone.md) describes browser and HTTP result storage for standalone widgets.
+- [Element lifecycle](runtime.md) — Editing mode, presentation states, transactions, formatting, layout and HTML conversion
+- [Options](options.md) — Fields, buttons, files, groups, permissions and dynamic availability
+- [Design tokens](styling.md) — Sizing, theme variables and editor styles across shadow roots
 
-## C. Tooling
+## Data and connections
 
-- [C1. @webwriter/build](build-test.md) lists commands, flags, and test reporting requirements.
-- [C2. Widget adapters](adapters.md) describes the widget tooling for the selected library.
-- [C3. @webwriter/guidance](guidance.md) explains how to install the coding agent skill and query the widget documentation.
+- [Signals and effects](connections.md) — Sources, value shapes, effect attributes and connection lifetimes
+- [Data and events](data.md) — JSON blocks, sharing scopes, updates and live sessions
+- [Aggregated View](aggregated-view.md) — Response shapes and custom renderers
+- [Standalone storage](standalone.md) — Optional browser and HTTP storage
+
+## Tools and libraries
+
+- [Widget adapters](adapters.md) — Helpers for the selected library
+- [@webwriter/build](build-test.md) — Commands, flags and test reporting
+- [@webwriter/guidance](guidance.md) — Widget documentation for coding agents
+
+For changes to an existing package, see [Migrate widget content](../guides/migrations.md#update-the-widget-contract).

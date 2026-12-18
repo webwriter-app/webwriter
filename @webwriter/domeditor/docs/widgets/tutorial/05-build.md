@@ -44,7 +44,7 @@ Check that readers can choose a move on a standalone page. Use the invitation an
 
 ```html
 <script type="module" src="./dist/ww-ghost-disco.js"></script>
-<ww-ghost-disco id="ghost-disco" shared>
+<ww-ghost-disco id="ghost-disco" data-scope="all">
   <p>Join the midnight dance party.</p>
   <script type="application/json" slot="data">{"move":""}</script>
 </ww-ghost-disco>
@@ -87,7 +87,7 @@ Check that readers can choose a move on a standalone page. Use the invitation an
 <!-- live-source: shared-disco-reading ../examples/disco/reading.js -->
 
 ```html shared
-<ww-ghost-disco id="ghost-disco" shared>
+<ww-ghost-disco id="ghost-disco" data-scope="all">
   <p>Join the midnight dance party.</p>
   <script type="application/json" slot="data">{"move":""}</script>
 </ww-ghost-disco>

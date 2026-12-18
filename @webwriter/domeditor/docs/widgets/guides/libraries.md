@@ -126,7 +126,7 @@ Declare `@webwriter/lit` and `lit` in `dependencies`. Register third-party shado
 
 Render the widget interface in the shadow DOM.
 
-Export document-level CSS separately. For example, a field guide can use `./widgets/ww-field-guide.*` for its script and stylesheet. Include the theme if the component library requires one.
+Export document-level CSS separately. For example, a field guide can use `./widgets/ww-field-guide.*` for its script and stylesheet. Include the theme if the component library requires one. For Shoelace 2 with Lit, [import `@webwriter/lit/shoelace.css`](../reference/lit.md#shoelace-themes) so the lesson controls light and dark mode. Check the widget with its CSS loaded both before and after the document theme.
 
 Use a module-relative URL for a file in the same package as the module.
 
@@ -138,64 +138,59 @@ Include the file in the published package. Check that the file loads in preview 
 
 ## Optimize the code bundle
 
-Use [`import()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import) to load large optional features when readers need them. Offline HTML usually includes these modules so they can run without a network connection. If saved settings restrict the available features, use `static offlineImports(element)` to select the necessary modules and dependencies.
-
-![A full bundle with four code blocks shrinks to a smaller bundle with one block](../../images/widgets/optimize-code-bundle.svg)
-
-### Put optional features behind lazy imports
-
-Put the optional features in a separate loader module. Use a literal module specifier in each `import()` call. In this example, `widgets/ww-simulation.js` is the widget entry. `simulations/loaders.js` contains the loaders.
+Use [`import()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import) for optional code that is expensive to load at startup. Choose the code splitting strategy in the widget build. Use literal import paths so the bundler can discover dependencies.
 
 ```js
-// simulations/loaders.js
-export const loaders = {
-  orbits: () => import("./orbits.js"),
-  circuits: () => import("./circuits.js"),
+async function renderChart(element, spec) {
+  const {render} = await import("./chart.js")
+  return render(element, spec)
 }
 ```
 
-### Select imports from the saved widget
+An Offline HTML export can include code from all reachable imports, even when the initial page uses just one feature. Keep large optional data files separate from the code. Declare the files needed by each saved widget with [`static offlineAssets`](../reference/runtime.md#offline-assets). This lets the export include just the selected data.
 
-Use the same rule to select features when the widget loads and when the document exports. The authoring tool calls the hook synchronously with a detached copy of the saved element. Read its attributes or light-DOM children. Keep the copy unchanged.
+Open the exported file with the network disabled and try each optional feature. Check that assets still load after reloading the file and that the browser makes no requests to external services.
+
+For example, load a map renderer when an author first selects a map. Test that first selection in the offline file too. For [video](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video), use a `poster` and `preload="metadata"` if the duration is needed before playback. Use `preload="none"` if loading can wait. Treat these as hints. Verify the poster, captions and media after export.
+
+## Run a calculation in a Web Worker
+
+Use a [Web Worker](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers) when parsing a large file or running a simulation would block typing or dragging. Give the worker data to process and render the result on the main thread. In a hosted build, ship the worker alongside the module or use a bundler that handles this URL.
 
 ```js
-// widgets/ww-simulation.js
-import {loaders} from "../simulations/loaders.js"
-
-const simulationType = element => element.getAttribute("type") ?? "orbits"
-
-class WwSimulation extends HTMLElement {
-  static offlineImports(element) {
-    const type = simulationType(element)
-    return [{
-      importer: "../simulations/loaders.js",
-      keep: Object.hasOwn(loaders, type) ? [`./${type}.js`] : [],
-    }]
-  }
-
-  async loadSimulation() {
-    const type = simulationType(this)
-    if (Object.hasOwn(loaders, type)) return loaders[type]()
-  }
-}
-
-customElements.define("ww-simulation", WwSimulation)
+const worker = new Worker(new URL("./simulate.js", import.meta.url), {type: "module"})
+worker.addEventListener("message", event => drawPlot(event.data))
+worker.addEventListener("error", () => showError("Could not run the simulation."))
+worker.postMessage({steps: 100})
 ```
 
-`importer` identifies the file with the `import()` calls relative to the published widget entry. Each `keep` value matches a specifier in one of those calls. For example, `./orbits.js` is relative to `loaders.js`. Make sure that the published package keeps the loader module and its dynamic imports. The build can also put code directly in a module. In that case, the code is part of that module.
+```js
+// simulate.js
+self.addEventListener("message", ({data}) => {
+  const samples = Array.from({length: data.steps}, (_, i) => Math.sin(i / 10))
+  self.postMessage(samples)
+})
+```
 
-The offline export includes the selections for each widget instance and insertable template. A document with an Orbits widget and a Circuits widget contains both simulations. Include all modes that readers can select offline. Return `keep: "*"` if readers need all modes. See the [runtime interface](../reference/runtime.md#offline-imports).
+Supply `drawPlot` and `showError` in the widget. Call `worker.terminate()` on cancellation or disconnect. If a reader can restart the calculation, terminate the previous worker or identify requests so that only the latest result appears.
 
-### Verify the offline export
+A separate module URL can fail when opened from disk. For **Offline HTML**, the Code widget bundles the worker source with its dependencies, creates a Blob URL and uses a classic worker for `file:` pages. A classic worker needs a self-contained script with no module imports. Revoke the URL after constructing the worker. Check the host's `worker-src` policy and test startup, cancellation and a second run with the network disabled.
 
-1. Load the built widget in the authoring tool.
-2. Select one variant.
-3. Set a value that you can identify when you open the document again.
-4. Save the document as **Offline HTML**.
-5. Open the file in a browser with the network disabled.
-6. Make sure that the selected variant starts and restores the saved state and settings.
-7. Compare the file size with a document that includes all variants.
-8. If an import fails with `OfflineImportError`, show a message that explains which variants are available offline.
+## Check `postMessage` events from a player
+
+For a player at a known origin, send [`postMessage`](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage) to that exact origin. On receipt, check the origin, the sending frame and the message fields. Here `frame` is this widget's player iframe and `lifetime` is an `AbortSignal` that the widget aborts when it removes the player.
+
+```js
+const origin = "https://player.example"
+frame.ownerDocument.defaultView.addEventListener("message", event => {
+  if(event.origin !== origin || event.source !== frame.contentWindow) return
+  const data = event.data
+  if(data?.type !== "position" || !Number.isFinite(data.seconds) || data.seconds < 0) return
+  showPosition(data.seconds)
+}, {signal: lifetime})
+```
+
+Replace the example origin with the service's configured origin and supply `showPosition`. A sandboxed HTML preview has an opaque origin. Its serialized origin `"null"` cannot identify a trusted player. Keep private responses out of the preview.
 
 ## Run HTML in an isolated preview
 

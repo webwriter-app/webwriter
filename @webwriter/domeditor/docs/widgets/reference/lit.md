@@ -1,4 +1,4 @@
-# C2. @webwriter/lit
+# @webwriter/lit
 
 > [!NPM]
 >
@@ -12,32 +12,29 @@ Import `LitElementWw` from `@webwriter/lit`. Call `super` when you override a [l
 
 | Member | Purpose |
 |---|---|
-| `standalone` | The reflected attribute value. Its value is `null` when the attribute is absent. Render a [standalone widget drawer](#standalone-widget-drawer) to show the controls. |
 | `editable` | Getter for `isContentEditable`. Updates when the widget or an ancestor changes editing mode. |
 | `lang` | The reactive language. Without an explicit value, it uses the language from the nearest ancestor that sets it. |
 | `static scopedElements` | Maps tag names to component classes. All instances of the same widget class share its native registry. |
 | `registry` | The widget class's native `CustomElementRegistry`. |
 | `static properties` | Lit [reactive property](https://lit.dev/docs/components/properties/) declarations. Declare option metadata separately. |
-| `static options` / `static actions` | Default widget drawer declarations. Use instance getters `get options()` and `get actions()` for declarations that depend on widget state. |
-| `static signals` / `static effects`, `signals` / `effects` | Declare what the widget publishes and receives. `static signals` maps a signal name to its `shape`, `label` and `description`. `static effects` maps an effect attribute to `connect`, `label`, `description` and `accepts`. The instance `signals` object holds the read-only signals. See [Signals](#signals). |
-| `widgetRuntime` | The widget's public `WidgetRuntime` instance, shared with its language and data hooks. |
+| `options` or `get options()` | The [options map](options.md) defines all drawer controls, groups and permissions. |
+| `signals`, `effects` | [Publish and receive values](connections.md). Each signal entry holds its `signal` and optional metadata. Each effect supplies `connect(signal, lifetime)`. |
+| `static conversions` | [Convert HTML](../guides/conversions.md) with `from` and `to` handlers grouped by tag. |
+| `widgetRuntime` | The widget's public `WidgetRuntime` instance, with `getSnapshot()` and `subscribe(listener)` for language, data and editing state. |
 | `localize` | Optional `{getLocale, setLocale}` connection from [`@lit/localize`](https://lit.dev/docs/localization/overview/). |
 | `static dataType` | Default MIME type for an inert data block. The initial value is undefined. |
 | `dataType` | Type of the current data block. It uses the class default when necessary. |
-| `data` | Raw text of the direct scoped data block. Without a scoped block, it uses the first direct inert script child that has no `src`. The value is `null` when no block exists. A write uses `dataType` or `text/plain`. |
+| `data` | Raw text of the direct scoped data block. Without a scoped block, it uses the first direct inert script child without `src` outside the reserved `data` and `solution` slots. The value is `null` when no block exists. A write uses `dataType` or `text/plain`. |
 | `setData(type, value, attrs?)` | Creates a block or updates the current block. An update keeps the block's identity and attributes. The method rejects executable types, `src`, and unsafe closing script tags. It escapes `<` characters in JSON. |
 | `dataReady` | Indicates that the current data scope accepts writes. |
-| `dataPending(context)` | Override to show that a participant scope is loading. |
-| `dataChanged(text, context)` | Override to read initial, accepted local, remote, and undo or redo snapshots. Update the display without writing data. |
-| `dataError(error, context)` | Override to display a connection or data validation error. |
 
-Data hooks receive raw text and a `{block, mode}` context. Modes are `individual`, `all`, `group`, or `local`. Override these hooks to respond to changes in the data block. The base class requests the current state on connection. This also applies to late custom element upgrades. The hooks apply only to the widget's own data block.
+Read `this.widgetRuntime.getSnapshot()` in `render()` for `dataReady`, `dataError`, `dataBlock` and `dataMode`. The mode is `individual`, `all`, `group` or `local`. Lit schedules updates for runtime changes. For side effects outside rendering, subscribe while connected and call the returned unsubscribe function on disconnect.
 
 A write through `data` or `setData()` throws `InvalidStateError` while a managed scope is pending. After a validation error on a ready scope, the widget can try a corrected write.
 
-For scoped data, use a [data block](data.md) with JSON or XML and `slot="data"`. Set `sharedData: true` in the editing configuration. The authoring tool supplies the scoped data connection. Outside the managed runtime, authored data stays local. The hooks use `mode: "local"`.
+For scoped data, use a [data block](data.md) with type `application/json` and `slot="data"`. Set `sharedData: true` in the editing configuration. The authoring tool supplies the scoped data connection. Outside the managed runtime, authored data stays local. The snapshot has `dataMode: "local"`.
 
-Changes to the data block through the DOM also cause a call to `dataChanged`. A replacement block starts a new data connection. A write through a helper keeps the current block.
+Changing the data block through the DOM also updates the snapshot. A replacement block starts a new data connection. A write through a helper keeps the current block.
 
 The base class uses [native scoped registry APIs](runtime.md#scoped-custom-element-registries) directly.
 
@@ -49,38 +46,56 @@ Declare Lit reactive properties in `static properties`. Set fields such as `refl
 
 If an option has no `attribute`, the authoring tool uses the attribute name from the matching Lit property declaration. A property with `attribute: false` or `state: true` has no option attribute by default.
 
-Replace legacy `option` and `action` decorators with `static options` and `static actions`. Use `static optionGroups` for group declarations. The authoring tool records the DOM changes from an action as one undo step. The drawer ignores `placeholder` in a Lit action declaration. [Options and actions](options-actions.md) describes the interface.
+Put fields, groups and method buttons in [`options`](options.md). For changing declarations, use [`get options()` and `optionschange`](options.md#dynamic-declarations). In TypeScript, use `satisfies Options` to keep literal control types. Mark a checkbox or switch with `permission: true` to show it in the Edit toolbox. DOM changes from a button form one undo step.
 
 ## Conversions in Lit
 
-`LitElementWw` types `static convertFrom` and `static convertTo`, and the instance members `convertFrom` and `convertTo`. An instance member has priority over the static map. A key that starts with a dot, such as `.json`, or holds a slash, such as `image/png`, declares a file format. Every other key is the lowercase tag of an HTML element, such as `ul`. Import and export handlers take the widget as `this` and are given by method name or as functions.
+Declare synchronous HTML conversions in `static conversions`. Keys are lowercase native tag names. For files, add [actions](options.md#action-declaration).
 
 ```ts
-import {LitElementWw, type ConvertFromDeclarations, type ConvertToDeclarations} from "@webwriter/lit"
+import {LitElementWw, type Conversions, type Options} from "@webwriter/lit"
 
 class WwPackingList extends LitElementWw {
-  static convertFrom = {
-    ul: "loadList",
-    ".json": "importJson",
-  } satisfies ConvertFromDeclarations<WwPackingList>
-
-  static convertTo = {
-    ul: "toList",
-    "text/plain": "exportText",
-  } satisfies ConvertToDeclarations<WwPackingList>
+  static conversions = {
+    ul: {from: "loadList", to: "toList"},
+  } satisfies Conversions<WwPackingList>
+  options = {
+    importJson: {type: "file", label: "Import JSON", accept: ".json,application/json"},
+    exportText: {type: "button", label: "Export text"},
+  } satisfies Options
 
   loadList(fragment: DocumentFragment) { this.replaceChildren(fragment) }
-  async importJson(file: File) {
-    if(file.size > 1024 * 1024) throw new Error("The file is larger than 1 MiB.") // Localize the text with msg()
-    const items: string[] = JSON.parse(await file.text())
-    return () => this.replaceChildren(...items.map(text => Object.assign(document.createElement("li"), {textContent: text})))
-  }
   toList() { return this.querySelector(":scope > ul")?.cloneNode(true) as Element | null }
-  exportText() { return new File([this.textContent ?? ""], "list.txt", {type: "text/plain"}) }
+
+  async importJson([file]: File[]) {
+    if(file.size > 1024 * 1024) throw new Error("The file is larger than 1 MiB.")
+    const items: unknown = JSON.parse(await file.text())
+    if(!Array.isArray(items) || items.length > 500 || !items.every(item => typeof item === "string")) {
+      throw new Error("Expected an array of up to 500 strings.")
+    }
+    const list = this.ownerDocument.createElement("ul")
+    for(const text of items) list.append(Object.assign(this.ownerDocument.createElement("li"), {textContent: text}))
+    return () => this.replaceChildren(list)
+  }
+
+  exportText() {
+    const items = this.querySelectorAll(":scope > ul > li")
+    return new File([Array.from(items, item => item.textContent).join("\n")], "list.txt", {type: "text/plain"})
+  }
 }
 ```
 
-`satisfies` checks each handler against the kind of its key. A file key rejects a handler that returns an element, and a handler of a tag key must not return a `File`. Without `satisfies`, a plain `static convertFrom = {...}` is checked against the base class when the class is declared. Annotate the parameters of handlers that you write inline, such as `(file: File) => ...`. The types are `ConvertFromDeclarations`, `ConvertToDeclarations`, `ElementImportHandler`, `FileImportHandler`, `FileImportResult`, `ElementExportHandler`, `FileExportHandler`, `FileExtensionKey`, `MediaTypeKey`, and `FileFormatKey`. The [conversion guide](../guides/conversions.md) explains the keys and how an import reports a bad file. The [runtime reference](runtime.md#conversions) lists the return values.
+Use `satisfies` to check tag names and handler types at the declaration. See the [conversion guide](../guides/conversions.md) for validation and [runtime reference](runtime.md#conversions) for the return values.
+
+## Shoelace themes
+
+If the widget uses Shoelace 2, import its components separately and include the shared stylesheet in the widget entry point.
+
+```js
+import "@webwriter/lit/shoelace.css"
+```
+
+The stylesheet supplies Shoelace's design tokens and follows the document's `color-scheme`. It includes a light fallback for browsers without `light-dark()`. Remove the direct import of Shoelace's `light.css` to avoid forcing the entire lesson into light mode. Use the [document theme properties](../guides/theming.md#document-theme-properties-and-fallback-values) for your own controls and surfaces.
 
 ## Modules
 
@@ -101,7 +116,7 @@ Most modules are Lit [reactive controllers](https://lit.dev/docs/composition/con
 | [Playback](#playback) | `@webwriter/lit/playback` | `Playback` | Run steps, a simulation, or media with play, pause, and seek controls. |
 | [Data block](#data-block-jsondata) | `@webwriter/lit/data` | `jsonData` | Read and write a JSON [data block](data.md). |
 | [Localization](#localization-localizer-widgetmsg) | `@webwriter/lit/localize` | `localizer`, `widgetMsg` | Show the widget's own text in the document language. |
-| [Exercise](#exercise) | `@webwriter/lit/exercise` | `Exercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, `obfuscated` | Build a question with a response, a solution, feedback, and form submission. |
+| [Exercise](#exercise) | `@webwriter/lit/exercise` | `Exercise`, `withExercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, `obfuscated` | Build a question with a response, a solution, feedback, and form submission. |
 | [Helpers](#helpers-transaction-and-whilevisible) | `@webwriter/widget/transaction`, `@webwriter/widget/visible` | `transaction`, `whileVisible` | Group a change into one undo step. Run a frame loop only while the widget is on screen. |
 
 These rules apply to every module.
@@ -110,7 +125,7 @@ These rules apply to every module.
 - A module that changes the document wraps the change and the next render in one [undo transaction](runtime.md#undo-transactions). A module with the option `rendered` waits for the render that it supplies. The binding sets it to the host's `updateComplete`.
 - A module writes to the widget's shadow DOM. It writes to the host or to authored children only where its section says so. It removes its listeners, observers, timers, and adopted styles when the widget disconnects.
 - Modules show and speak their own text in the widget's language. Each language loads on first use. Pass `messages` to a module to replace a text.
-- Do not store a controller in a public member named `permissions`, `options`, `actions`, `data`, or `localize`. The editor reads these members as declarations. Use a private field such as `#permissions`. The widget warns in development when it finds a controller there.
+- Do not store a controller in a public member named `options`, `data`, or `localize`. The editor reads these members as declarations. Use a private field such as `#settings`. The widget warns in development when it finds a controller there.
 
 <!-- include:.shared/permissions.md -->
 <!-- include:.shared/settings.md -->
@@ -131,9 +146,11 @@ The `@webwriter/lit` package re-exports [Lit Signals](https://lit.dev/docs/data/
 
 When you build widgets separately, use compatible dependency versions. Use `@webwriter/build --shared-dependencies` so the widgets use one polyfill instance. With a different bundler, keep `@webwriter/lit`, Lit Signals, and the polyfill external.
 
-The [runtime signal interface](runtime.md#signals) describes effect declarations and connection syntax. The example clears its source when the connection aborts.
+The [runtime signal interface](connections.md) describes effect declarations and connection syntax. The example clears its source when the connection aborts.
 
-`@webwriter/lit` also re-exports the [value shapes](runtime.md#value-shapes): the types `SignalShape`, `SignalShapes`, `SignalValue`, `SignalDeclaration`, `EffectDeclaration`, `ReadableSignal`, `Table` and `Series`, and the guards `isNumber`, `isString`, `isBoolean`, `isSeries`, `isTable`, `hasShape` and `effectAccepts`. `LitElementWw` types `static signals`, `static effects` and the instance members `signals` and `effects` with them. A widget declares `static signals = {history: {shape: "series", label: "Loss history"}}` and `static effects = {"series-from": {accepts: ["series"], connect}}`. The editor lists only matching sources for an effect with `accepts`.
+For the [value shapes](connections.md#value-shapes), `@webwriter/lit` re-exports the types `SignalShape`, `SignalShapes`, `SignalValue`, `SignalDeclaration`, `EffectDeclaration`, `ReadableSignal`, `Table` and `Series`, and the guards `isNumber`, `isString`, `isBoolean`, `isSeries`, `isTable`, `hasShape` and `effectAccepts`.
+
+Declare `signals` and `effects` on each instance. For a history chart, `signals = {history: {signal: this.#history, shape: "series", label: "Loss history"}}` gives the editor both the output and its description. Keep `this.#history` stable when the data changes. An effect with `accepts: ["series"]` lists and connects only to series outputs.
 
 A widget that does not use Lit imports `signal`, `computed` and `watchSignal` from `@webwriter/widget/signals`. They use the implementation of `@webwriter/lit`, so both kinds of widget in one document share it. The [Make data reactive guide](../guides/reactivity.md#publish-without-lit) shows an example.
 
@@ -150,7 +167,7 @@ import {LitElementWw, computed, html, signal} from "@webwriter/lit"
 
 class WwTemperatureSensor extends HTMLElement {
   #temperature = signal(20)
-  signals = {celsius: computed(() => this.#temperature.get())}
+  signals = {celsius: {shape: "number", signal: computed(() => this.#temperature.get())}}
 
   set celsius(value) {
     this.#temperature.set(value)
@@ -160,13 +177,16 @@ class WwTemperatureSensor extends HTMLElement {
 class WwFahrenheitConverter extends HTMLElement {
   #input = signal(null)
   signals = {
-    fahrenheit: computed(() => {
-      const celsius = this.#input.get()?.get()
-      return celsius == null ? null : celsius * 1.8 + 32
-    })
+    fahrenheit: {
+      label: "Fahrenheit",
+      signal: computed(() => {
+        const celsius = this.#input.get()?.get()
+        return celsius == null ? null : celsius * 1.8 + 32
+      }),
+    },
   }
 
-  static effects = {
+  effects = {
     effect: {
       label: {en: "Temperature sensor"},
       connect(source, lifetime) {
@@ -185,7 +205,7 @@ class WwTemperatureDisplay extends LitElementWw {
     return html`<output>${value == null ? "—" : `${value} °F`}</output>`
   }
 
-  static effects = {
+  effects = {
     effect: {
       label: {en: "Temperature reading"},
       connect(source, lifetime) {
@@ -208,7 +228,8 @@ Use computed signals for values that depend on other signals. A watcher that wri
 Render `WidgetDrawer` in an embedded widget to show settings, file operations, and result storage. Set `standalone` on the widget host. Register the drawer in the widget's scoped registry. Pass the widget instance to the drawer.
 
 ```js
-import {LitElementWw, WidgetDrawer} from "@webwriter/lit"
+import {LitElementWw} from "@webwriter/lit"
+import {WidgetDrawer} from "@webwriter/lit/standalone"
 import {html} from "lit"
 
 class WwQuiz extends LitElementWw {
@@ -224,13 +245,13 @@ class WwQuiz extends LitElementWw {
 }
 ```
 
-The drawer appears when the widget has `standalone` and has controls to show. The `LitElementWw.standalone` property reflects the attribute as a string. If the attribute is absent, the property is `null`. WebWriter supplies the drawer for widgets in its documents.
+The drawer appears when the widget has `standalone` and has controls to show. The optional drawer reads the attribute directly. Import its storage adapters from `@webwriter/lit/standalone`. WebWriter supplies the drawer for widgets in its documents.
 
-### Settings, actions, and file conversions
+### Settings and actions
 
-Use the same [option and action declarations](options-actions.md) for the standalone drawer. The drawer uses the standard validation, groups, and action confirmation. When dynamic declarations change, dispatch `optionschange` from the widget. Reference options list matching, defined custom elements with unique IDs. These elements come from the widget's document or shadow root.
+Use the same [options map](options.md) for the standalone drawer. The drawer uses the standard validation, groups, and action confirmation. When dynamic declarations change, dispatch `optionschange` from the widget. Reference options list matching, defined custom elements with unique IDs. These elements come from the widget's document or shadow root.
 
-The **Import and export** group lists the file formats with handlers in `convertFrom` and `convertTo`. The authoring tool handles native tag conversions. An import handler receives one `File` and returns a function that applies the result. An export handler returns a `File` for download. The authoring tool and standalone drawer use the same [conversion interface](runtime.md#conversions).
+For [file actions](../guides/conversions.md#add-file-actions), the drawer passes a `File[]` to a method with file input, runs a prepared edit when the widget is unchanged, and downloads a returned `File`. The authoring tool handles conversions between native HTML and widgets.
 
 ### Saving results
 

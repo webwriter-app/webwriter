@@ -42,7 +42,7 @@ if(!customElements.get("ww-hello")) customElements.define("ww-hello", WwHello)
   "name": "@webwriter/hello",
   "version": "1.0.0",
   "keywords": ["webwriter-widget"],
-  "dependencies": {"@webwriter/lit": "^3.0.0", "lit": "^3.3.2"},
+  "dependencies": {"@webwriter/lit": "^4.0.0", "lit": "^3.3.2"},
   "exports": {
     "./widgets/ww-hello.js": {"source": "./ww-hello.js", "default": "./dist/ww-hello.js"}
   }

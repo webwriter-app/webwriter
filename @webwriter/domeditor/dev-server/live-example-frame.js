@@ -12,7 +12,7 @@ function runLiveExample(importModule, reconcile, collectDataBlocks) {
   let lastHTML = ""
   let lastShadow = ""
   let lastData = new Map()
-  const dataSelector = 'script[type="application/json" i][slot="data"]:not([src])'
+  const dataSelector = 'script[type="application/json"][slot="data"]:not([src])'
 
   const dataBlocks = () => collectDataBlocks(preview, dataSelector, widget => widget.localName.includes("-"))
 

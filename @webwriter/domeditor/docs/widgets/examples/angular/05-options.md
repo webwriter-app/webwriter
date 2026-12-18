@@ -1,8 +1,8 @@
-Declare the options and actions on the registered custom-element constructor. The action method changes the `answer` attribute. The option also changes this attribute.
+Declare the fields and buttons together in `options` on the custom-element instance. The action method changes the `answer` attribute. The option also changes this attribute.
 
 ```ts
 class WwQuizElement extends AngularWwQuizElement {
-  static options = {
+  options = {
     answer: {
       type: "select",
       label: {_: "Correct answer"},
@@ -11,8 +11,8 @@ class WwQuizElement extends AngularWwQuizElement {
         {value: "false", label: {_: "False"}},
       ],
     },
+    resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
   }
-  static actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
 
   resetAnswer(): void { this.setAttribute("answer", "false") }
 }

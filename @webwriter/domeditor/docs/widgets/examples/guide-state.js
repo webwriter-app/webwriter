@@ -1,4 +1,5 @@
-import {LitElementWw, WidgetDrawer} from "@webwriter/lit"
+import {LitElementWw} from "@webwriter/lit"
+import {WidgetDrawer} from "@webwriter/lit/standalone"
 import {html, css} from "lit"
 
 class WwGuideMetronome extends LitElementWw {
@@ -9,18 +10,15 @@ class WwGuideMetronome extends LitElementWw {
     beat: {state: true},
   }
 
-  static options = {
-    tempo: {
-      type: "number",
-      label: {_: "Tempo"},
-      min: 40,
-      max: 240,
-      step: 1,
+  options = {
+    playback: {
+      label: "Playback",
+      open: true,
+      controls: {
+        tempo: {type: "range", min: 40, max: 240, step: 1, unit: "BPM"},
+        resetTempo: {type: "button", label: "Reset tempo"},
+      },
     },
-  }
-
-  static actions = {
-    resetTempo: {label: {_: "Reset tempo"}},
   }
 
   static styles = css`

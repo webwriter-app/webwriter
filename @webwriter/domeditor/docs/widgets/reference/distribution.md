@@ -1,4 +1,4 @@
-# A1. Package manifest
+# Package manifest
 
 An [npm package](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/) can contain one or more widgets. Each widget export identifies a tag name and the script that defines it.
 
@@ -53,7 +53,7 @@ An export target can be a string or a condition object. The authoring tool check
 
 Exports with the same tag form one widget. Include each referenced file in the package. Use a separate export for a stylesheet that a dependency needs. Import maps resolve only JavaScript modules.
 
-The authoring tool uses a widget's icon in the package dropdown and when identifying the widget in the document. The export key uses the full widget tag, such as `./widgets/ww-quiz.icon.svg`. The top-level package button uses `./icon`, which also serves as the fallback when a member has no icon. A snippet can use the same icon as a widget by setting `iconWidget` to the full widget tag in its editing config.
+The authoring tool uses a widget's icon in the package dropdown and when identifying the widget in the document. The export key uses the full widget tag, such as `./widgets/ww-quiz.icon.svg`. The top-level package button uses `./icon`, which also serves as the fallback when a member has no icon. A snippet with one root element such as `<ww-quiz>…</ww-quiz>` automatically uses that widget's exported icon. Whitespace, comments and snippet localization metadata are ignored. A snippet with multiple roots or no matching icon uses the package icon. To choose another icon, set `iconWidget` to the full widget tag in the snippet's [editing configuration](editing-configuration.md).
 
 ### Package previews
 
@@ -84,7 +84,7 @@ A package can supply both an alternate task wrapper and an activity compatible w
 ```json
 {
   "optionalDependencies": {
-    "@webwriter/tasks": "^1.0.0",
+    "@webwriter/tasks": "^3.3.0",
     "@example/number-line": "^2.0.0"
   },
   "editingConfig": {
@@ -104,6 +104,6 @@ Compatibility lookup follows one `compatibleHosts` relationship, then zero or mo
 
 ## Discovery keywords
 
-Manifest `keywords` give a widget feature badges. These badges show features, requirements, and categories. The [widget keyword reference](keywords.md) lists all badges and their syntax.
+Keep `webwriter-widget` in the manifest's `keywords` array for discovery. WebWriter [infers badges](keywords.md#automatic-badges) from exports, editing configuration and the custom elements manifest. Use keywords for other capabilities, requirements and categories.
 
 Educational classification keywords use `isced2011-<level>` for education levels and `iscedf2013-<code>` for educational fields. The codes come from the UNESCO classifications ISCED 2011 and ISCED-F 2013. The authoring tool shows the level and the broad field as badges. The [keyword reference](keywords.md#isced-code-lists) lists the codes. `npx -y @webwriter/guidance badges ./package.json` reports a code that is not in the lists. See [Check the keywords](keywords.md#check-the-keywords).

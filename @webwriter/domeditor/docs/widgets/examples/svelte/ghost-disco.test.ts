@@ -78,7 +78,7 @@ it("renders reader moves separately from authored lighting", async () => {
   await render()
   expect(output.textContent?.trim()).toBe("The ghost floats!")
   expect(shadow.querySelector(".ghost")?.getAttribute("data-move")).toBe("float")
-  widget.setAttribute("shared", "group")
+  widget.setAttribute("data-scope", "group")
   await render()
   expect(dataRequests.at(-1)?.target).toBe(block)
   expect(dataRequests).toHaveLength(2)

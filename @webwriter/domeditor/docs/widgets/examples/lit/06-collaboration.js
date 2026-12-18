@@ -1,4 +1,4 @@
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, widgetInternals} from "@webwriter/lit"
 import {html, css} from "lit"
 
 export class WwQuiz extends LitElementWw {
@@ -11,17 +11,19 @@ export class WwQuiz extends LitElementWw {
     submitted: {type: Boolean},
     error: {state: true},
   }
-  static options = {
-    answer: {
-      type: "select",
-      label: {_: "Correct answer"},
-      options: [
-        {value: "true", label: {_: "True"}},
-        {value: "false", label: {_: "False"}},
-      ],
-    },
+  get options() {
+    return {
+      answer: {
+        type: "select",
+        label: {_: "Correct answer"},
+        options: [
+          {value: "true", label: {_: "True"}},
+          {value: "false", label: {_: "False"}},
+        ],
+      },
+      resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
+    }
   }
-  static actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
   static styles = css`
     :host {
       display: block;
@@ -47,24 +49,24 @@ export class WwQuiz extends LitElementWw {
 
   constructor() {
     super()
-    this.internals = this.attachInternals?.()
+    if(this.attachInternals) this.internals = widgetInternals(this)
     this.answer = "false"
     this.error = ""
   }
 
-  dataPending() { this.error = ""; this.updateFormState() }
-  dataChanged() {
-    this.error = ""
-    const choice = this.choice
-    if(this.#lastChoice !== undefined && this.#lastChoice !== choice) this.removeAttribute("submitted")
-    this.#lastChoice = choice
-    this.updateFormState()
-  }
-  dataError(error) { this.error = error.message }
-
   get formValue() { return this.dataReady ? this.choice || null : null }
 
-  updated() { this.updateFormState() }
+  updated(changes) {
+    if(changes.has("data")) {
+      this.error = ""
+      if(this.dataReady) {
+        const choice = this.choice
+        if(this.#lastChoice !== undefined && this.#lastChoice !== choice) this.removeAttribute("submitted")
+        this.#lastChoice = choice
+      }
+    }
+    this.updateFormState()
+  }
 
   updateFormState() {
     const value = this.formValue
@@ -105,10 +107,10 @@ export class WwQuiz extends LitElementWw {
 
   render() {
     const editing = this.editable
-    const ready = this.dataReady
+    const {dataReady: ready, dataError} = this.widgetRuntime.getSnapshot()
     const choice = this.choice
     const showFeedback = choice && (!this.feedbackOnSubmit || this.submitted)
-    const result = this.error || (!ready ? "Loading answers…" : showFeedback ? (choice === this.answer ? "Correct!" : "Try again.") : "")
+    const result = dataError?.message || this.error || (!ready ? "Loading answers…" : showFeedback ? (choice === this.answer ? "Correct!" : "Try again.") : "")
     return html`
       <slot><p>Add a question.</p></slot>
       <div class="controls" ?hidden=${editing}>

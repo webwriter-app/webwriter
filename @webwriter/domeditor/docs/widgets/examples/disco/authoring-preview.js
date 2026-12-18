@@ -24,7 +24,7 @@ preview.addEventListener("change", async event => {
   const file = event.target.files[0]
   if(!widget || !file) return
   try {
-    const apply = await widget.importInvitation(file)
+    const apply = await widget.importInvitation([file])
     if(widget.isConnected) apply()
   } catch(error) {
     const result = preview.querySelector("#conversion-result")

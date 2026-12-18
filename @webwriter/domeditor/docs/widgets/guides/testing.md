@@ -74,3 +74,45 @@ Export test modules as `./tests/<name>.js` or `./tests/<name>.*`. Run the module
 To test a unit converter, change the saved target unit. Check that the widget calculates the new output. Use undo. Check that the widget restores the previous output. The [Ghost Disco test module](../examples/ghost-disco-tests.js) has a test without a test-runner dependency. For [Mocha](https://mochajs.org/getting-started/), `getMochaConfig()` from `@webwriter/build/test` supplies the reporting hooks. To test a widget that receives a signal, `connectEffect()` from the same module connects the effect to a source you create, as the authoring tool does. See [Make data reactive](reactivity.md#test-a-receiver).
 
 The [test reporting reference](../reference/build-test.md#test-reporting) gives details for other test runners.
+
+## Measure redraw performance
+
+Compare the same saved lesson with one chart and with two. Record the bytes loaded, time to the first usable view and time from an input to the updated plot. Repeat with a cold cache and a warm cache. Set a budget for the complete lesson as well as for one instance.
+
+Use [performance marks and measures](https://developer.mozilla.org/en-US/docs/Web/API/Performance/measure) around the operation you control. Give each run a distinct name so concurrent widgets keep their own measurements.
+
+```js
+async function timeRedraw(redraw) {
+  const name = "chart-" + crypto.randomUUID()
+  performance.mark(name)
+  try {
+    await redraw()
+    return performance.measure(name, name).duration
+  } finally {
+    performance.clearMarks(name)
+    performance.clearMeasures(name)
+  }
+}
+```
+
+Call `timeRedraw` in the input handler with a function that resolves when the plot update finishes. The returned milliseconds cover that work. Use the browser's performance trace to see when the frame actually paints.
+
+### Find slow frames with `PerformanceObserver`
+
+For repeated runs, check [`PerformanceObserver.supportedEntryTypes`](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceObserver/supportedEntryTypes_static) before observing optional entries. The named measurements work even when long animation frames are unavailable.
+
+```js
+function watchSlowFrames() {
+  const type = "long-animation-frame"
+  if(!globalThis.PerformanceObserver?.supportedEntryTypes?.includes(type)) return () => {}
+  const observer = new PerformanceObserver(list => {
+    for(const entry of list.getEntries()) console.log(entry.startTime, entry.duration)
+  })
+  observer.observe({type})
+  return () => observer.disconnect()
+}
+```
+
+Call `const stop = watchSlowFrames()` before the interaction and `stop()` after the test. Record a board drag. Look for repeated layout work caused by reading `getBoundingClientRect()` after every style change. Read the geometry of the affected items together, then write their new positions and compare frame times.
+
+Also [move a focused widget](content.md#keep-state-during-a-move-with-connectedmovecallback) between two parents with different languages and editing modes. Check focus, the current drawing and both inherited settings.

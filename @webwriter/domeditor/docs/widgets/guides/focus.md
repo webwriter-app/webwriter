@@ -12,50 +12,94 @@ Select **Focus first sound**, then press Enter to activate the focused button. U
 class Soundboard extends HTMLElement {
   constructor() {
     super()
-    this.attachShadow({mode: "open"}).innerHTML = `
-      <button data-sound type="button">Rain</button>
-      <button data-sound type="button">Wind</button>
-      <button id="focus" type="button">Focus first sound</button>
+    const root = this.attachShadow({mode: "open", delegatesFocus: true})
+    root.innerHTML = `
+      <button type="button">Rain</button>
+      <button type="button">Wind</button>
       <output aria-live="polite"></output>`
-    this.shadowRoot.querySelector("#focus").addEventListener("click", () => this.focus())
-    this.shadowRoot.addEventListener("click", event => {
-      if(event.target.id === "focus") return
-      if(!event.target.matches("[data-sound]")) return
-      this.shadowRoot.querySelector("output").textContent = `Selected ${event.target.textContent}`
+    root.addEventListener("click", event => {
+      if(event.target.matches("button")) {
+        root.querySelector("output").textContent = `Selected ${event.target.textContent}`
+      }
     })
-  }
-
-  focus(options) {
-    this.shadowRoot.querySelector("[data-sound]")?.focus(options)
   }
 }
 
 customElements.define("ww-soundboard", Soundboard)
+document.querySelector("#focus-soundboard").addEventListener("click", () => {
+  document.querySelector("ww-soundboard").focus()
+})
 ```
 
 ```html
+<button id="focus-soundboard" type="button">Focus first sound</button>
 <ww-soundboard></ww-soundboard>
 ```
 
 <!-- /live-example -->
 
-Use native buttons, inputs, and labels in the shadow DOM to get standard keyboard behavior.
+Use native buttons, inputs, and labels inside the widget. With [`delegatesFocus: true`](https://developer.mozilla.org/en-US/docs/Web/API/ShadowRoot/delegatesFocus), calling the host’s [`focus()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/focus) focuses the first available control in its shadow root. The soundboard’s first control is **Rain**. Leave the host out of the tab order when the inner control owns the interaction.
 
-Implement [`focus()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/focus) to move focus from the widget to a control. In this example, a soundboard moves focus to its first sound button.
+A Lit widget can use the same browser behavior through its shadow root options.
 
 ```js
-focus(options) {
-  this.shadowRoot.querySelector("button[data-sound]")?.focus(options)
+class Soundboard extends LitElementWw {
+  static shadowRootOptions = {...LitElementWw.shadowRootOptions, delegatesFocus: true}
+  // Render the sound buttons in keyboard order.
 }
 ```
 
 Use [`:focus-visible`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors/:focus-visible) to show which control has focus. Use [`<output aria-live="polite">`](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-live) for feedback that an assistive technology must announce.
 
-When returning focus to a capture-selected widget, including after inserting a snippet, the authoring tool calls the widget's custom `focus()` entry point. If a control inside that widget already has focus, it keeps that focus and its input selection. A widget can use `focus()` to choose its initial control without taking focus whenever an existing document loads. Wait for rendering if necessary, and check that the widget is still connected and focus has not moved elsewhere before focusing a control.
+When returning focus to a capture-selected widget, including after inserting a snippet, the editor calls `focus({preventScroll: true})` on the host. A control that already has focus keeps it and its text selection.
+
+Override `focus(options)` only when the widget needs to choose a target, such as the active cell in a grid. Forward `options` when you call the control's `focus()`. If the control must render first, check that the widget is still connected and focus has not moved elsewhere. Opening a document should leave focus alone.
 
 The authoring tool ignores input events from the widget's shadow DOM by default. List the required event types in `propagateEvents`, for example `["keydown"]`. Test the keyboard shortcuts in widget inputs. Make sure that typing causes only the intended actions.
 
 Forwarding `keydown` also lets the editor handle undo and redo from captured shadow controls, including text inputs. The matching native `beforeinput` commands (`historyUndo` and `historyRedo`, such as from a browser editing menu) use the same editor history. Other native text input stays private unless its event type is listed separately. Each history command runs once and keeps the control's native focus and caret while the command is handled.
+
+## Label a shadow control with `ariaLabelledByElements`
+
+Use a `<label>` in the same tree as the input whenever possible. A question may already have an authored prompt in a named slot. An ID in `aria-labelledby` on the inner input cannot reach that prompt in the light DOM. [`ariaLabelledByElements`](https://developer.mozilla.org/en-US/docs/Web/API/Element/ariaLabelledByElements) can point out of the shadow root to the element itself.
+
+```html
+<slot name="prompt"></slot>
+<label for="answer">Answer</label>
+<input id="answer">
+```
+
+```js
+const slot = this.shadowRoot.querySelector('slot[name="prompt"]')
+const input = this.shadowRoot.querySelector("#answer")
+const label = this.shadowRoot.querySelector("label")
+function nameInput() {
+  const [prompt] = slot.assignedElements()
+  if("ariaLabelledByElements" in input) {
+    input.ariaLabelledByElements = prompt ? [prompt, label] : [label]
+  }
+}
+slot.addEventListener("slotchange", nameInput)
+nameInput()
+```
+
+Run this once when creating the controls. The visible label still works without the property. Check the accessible name with and without a prompt. References work outward to ancestors. A host cannot point inward to its private controls this way.
+
+When the host itself represents a control, set its default role and state on [`ElementInternals`](https://developer.mozilla.org/en-US/docs/Web/API/ElementInternals). For a toggle, set `internals.role = "button"` and update `internals.ariaPressed` along with the value. Supply keyboard activation as well. Reuse the internals for [editor states](#style-editor-selection) and [forms](live-sessions.md#submit-responses-from-the-reader). Leave the role on the inner button when it handles the interaction.
+
+### Check `isComposing` before handling Enter
+
+Enter can confirm a character while a reader is composing Japanese, Chinese or Korean text. Prefer a form's own submit behavior and a visible submit button. For a diagram label with a custom Enter shortcut, check [`event.isComposing`](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/isComposing) before preventing the default or calling the widget's `saveLabel` function.
+
+```js
+input.addEventListener("keydown", event => {
+  if(event.key !== "Enter" || event.isComposing || event.defaultPrevented) return
+  event.preventDefault()
+  saveLabel(input.value)
+})
+```
+
+Test with an input method on each target platform. Some send `compositionend` before the confirming keydown. If the shortcut commits early, use an explicit **Save** button there.
 
 ## Capture selection and completed clicks
 
@@ -92,6 +136,22 @@ The authoring tool can follow selections in authored children while the widget h
 
 Test Tab, Shift+Tab, Enter, and Space in edit mode and in preview. Update the existing controls to keep their focus.
 
+### Read shadow text with `getComposedRanges()`
+
+For an editable diagram label in the shadow root, pass that root to [`getComposedRanges()`](https://developer.mozilla.org/en-US/docs/Web/API/Selection/getComposedRanges). Without it, the browser can report the host as the boundary. Check both ends before showing label-specific controls.
+
+```js
+function selectedTextRange(label) {
+  const selection = label.ownerDocument.getSelection()
+  const root = label.getRootNode()
+  const [range] = selection?.getComposedRanges?.({shadowRoots: [root]}) ?? []
+  if(!range || range.collapsed) return
+  if(label.contains(range.startContainer) && label.contains(range.endContainer)) return range
+}
+```
+
+This returns a `StaticRange` snapshot for a label in a shadow tree. Read it again after an edit. Use the live `Selection` to move the caret. If the browser lacks this method, leave native editing available and omit the extra toolbar. For `<input>` and `<textarea>`, read `selectionStart` and `selectionEnd`.
+
 ## Ranges through authored content
 
 Declaring `content` opens the widget’s authored children to text selection across titles, paragraphs and slots. By default, `isolating: true` confines ranges started inside the widget to its content and prevents an outside range from ending partway inside it. Nested isolated widgets form their own boundaries. Select all inside an isolated widget selects that widget’s content.
@@ -112,31 +172,34 @@ The receiving element's content expression and the child's groups constrain drop
 
 ## Style editor selection
 
-A widget can opt in to native CSS selection states by exposing its own `CustomStateSet` through a read-only `selectionStates` property. Attach internals once, or reuse the internals already owned by a form or accessibility helper:
+Expose a read-only `editorStates` property so the editor can set CSS states on your widget. Return the same [`CustomStateSet`](https://developer.mozilla.org/en-US/docs/Web/API/CustomStateSet) for the lifetime of the element. `widgetInternals(this)` shares one attachment with the exercise controller and accessibility code. If a base class already called `attachInternals()`, register its result once with `widgetInternals(this, existing)`.
 
 ```js
+import {widgetInternals} from "@webwriter/widget"
+
 class TimelineEvent extends HTMLElement {
-  #internals = this.attachInternals()
-  get selectionStates() { return this.#internals.states }
+  #internals = widgetInternals(this)
+  get editorStates() { return this.#internals.states }
 }
 ```
 
-The authoring tool maintains `ww-element-selected` while the widget is element-selected, including capture selection. It additionally sets `ww-element-capture-selected` while the widget captures input. It removes these states when selection changes or the editor is destroyed, including on disconnected widgets. Other custom states remain widget-owned. Keep the same set for the lifetime of the element, expose it before connection, and do not write these two editor-owned states yourself.
+Choose the state that matches what the author is doing.
 
-Use native selectors inside the widget's shadow stylesheet:
+- `ww-element-selected` applies when the author selects the widget itself.
+- `ww-element-capture-selected` also applies when the widget captures input. Use it to reveal controls inside the widget.
+- `ww-atomic-range-selected` applies when a selection includes the whole widget. Try dragging from the paragraph before a widget to the paragraph after it. Selecting just the text inside the widget leaves this state off.
+
+These states can overlap. Selecting the widget directly can also select its entire range. To distinguish that from a range spanning several items, combine selectors in the widget's shadow stylesheet.
 
 ```css
 :host(:state(ww-element-selected)) .indicator { opacity: 1; }
 :host(:state(ww-element-capture-selected)) .controls { opacity: 1; }
-/* Element selection without capture: */
-:host(:state(ww-element-selected):not(:state(ww-element-capture-selected))) .indicator {
-  outline-style: dotted;
+:host(:state(ww-atomic-range-selected):not(:state(ww-element-selected))) .indicator {
+  outline: 2px dotted currentColor;
 }
 ```
 
-These states describe selection of the widget itself, not text selected inside its authored children. They are transient and do not appear in saved HTML. The editor never calls `attachInternals()` on behalf of a widget or changes widgets that do not opt in.
-
-Expose `selectionStates` on the element instance; it is not an editing-configuration field. Both states are present during capture, so use the combined selector above to distinguish ordinary element selection. A range spanning several widgets can highlight them without making each widget individually element-selected.
+The editor clears its [presentation states](../reference/runtime.md#editor-presentation-states) as the selection changes or the editor closes, even if the widget has disconnected. Your own states stay intact. These CSS changes leave the widget's HTML unchanged.
 
 ## Keyboard focus order
 
@@ -168,6 +231,27 @@ Tab visits focusable elements in the order of the document tree, and the shadow 
 ```
 
 Check the order in edit mode and in preview.
+
+### Choose the keyboard behavior
+
+Start with native controls. On a flashcard, keep **Reveal** and **Next** as visible buttons in reading order. Show `:focus-visible` and `:active` feedback. Limit extra hover effects to `@media (hover: hover)` so touch users can still find every action.
+
+| Interaction | What to provide |
+|---|---|
+| Simulation speed | Pair a labeled `<input type="range">` with `<output>`. Keep the arrow-key steps and update `aria-valuetext` on `input` with units such as “3 days per second”. |
+| Drawing tools | In a [toolbar](https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/), give each button a name. Use one Tab stop, arrows between tools and `aria-pressed` for a toggle. Let Tab reach the canvas. |
+| Chart and data table | In a [tab list](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/), use arrows between tabs, `aria-selected` for the active tab and `aria-controls` to identify each panel. Hide inactive panels. |
+| Sorting | Put a button inside a [column header](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/). Set `aria-sort` on the sorted header alone. Sort a copy for display so the saved order stays intact. |
+| More actions | A disclosure or [popover](editing.md#open-a-dialog-with-commandfor) can contain ordinary buttons. Use [menu roles](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/) only with arrow navigation, Escape and focus return. |
+| Slides | Give each slide a name and a position such as “2 of 6”. Include **Previous**, **Next** and a pause control for automatic playback. [Carousel keyboard behavior](https://www.w3.org/WAI/ARIA/apg/patterns/carousel/) |
+
+Give a graph control a short description with `aria-describedby` in the same shadow root. If you also show a tooltip, make it available on focus and hover, dismissible with Escape and reachable through a button on touch screens. Keep interactive content in a popover or [dialog](editing.md#open-a-dialog-with-commandfor).
+
+For a canvas, offer the plotted values in a [labeled table](responsiveness.md#overflow-and-nested-widgets) and the drawing commands as buttons. Check that the task can be completed using the keyboard alone.
+
+### Confirm an action without moving focus
+
+Place an empty `<p role="status"></p>` beside the widget's controls. Update it once when a local export finishes. For a **Copy code** button, call [`navigator.clipboard.writeText(text)`](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText) directly from the click handler. Report success only when the promise resolves. Keep the code selectable and explain how to copy it manually if access is unavailable or denied.
 
 ## Pointer and touch input
 

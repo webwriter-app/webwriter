@@ -1,4 +1,4 @@
-# A4. Content expressions
+# Content expressions
 
 `editingConfig.content` describes which light DOM children authors can edit. Without a content expression, the authoring tool treats the widget as one unit.
 

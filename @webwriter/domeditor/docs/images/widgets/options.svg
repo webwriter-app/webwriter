@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="224" viewBox="0 0 360 224" role="img" aria-labelledby="title desc">
+  <title id="title">Playback settings</title>
+  <desc id="desc">The expanded Playback group contains a tempo slider set to 120 beats per minute and a Reset tempo button.</desc>
+  <g stroke="#0f2f48" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <rect x="45" y="21" width="270" height="182" rx="8"/>
+    <path d="M45 67H315M65 41l6 6 6-6"/>
+    <path d="M69 121h222" stroke="#92bbd0"/>
+    <path d="M69 121h89" stroke="#29a3dd" stroke-width="5"/>
+    <circle cx="158" cy="121" r="7" fill="#82d0f5"/>
+    <rect x="69" y="147" width="222" height="34" rx="5" fill="#82d0f5" fill-opacity=".26"/>
+  </g>
+  <g fill="#0f2f48" font-family="system-ui, sans-serif" font-size="15">
+    <text x="89" y="50" font-weight="600">Playback</text>
+    <text x="68" y="97">Tempo</text>
+    <text x="292" y="97" text-anchor="end">120 BPM</text>
+    <text x="180" y="169" text-anchor="middle">Reset tempo</text>
+  </g>
+</svg>

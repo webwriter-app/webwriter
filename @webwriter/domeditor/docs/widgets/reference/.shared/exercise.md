@@ -3,7 +3,7 @@
 <!-- library:lit -->
 Exercise holds the part of a question that is the same in every exercise: the submission through a form, the `submitted` lock, the Check, Reset, and Show solution actions, the feedback mode, and the spoken summary. The widget keeps reading the response, grading, and rendering.
 
-Import `Exercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, and `obfuscated` from `@webwriter/lit/exercise`. The class needs `static formAssociated = true`. Spread `exerciseProperties` into `static properties` and `exerciseOptions` into `static options`. They add the attributes `feedback`, `required`, and `submitted` and the drawer entries for the first two. [Aggregated view](aggregated-view.md) describes `static aggregate`, which `exerciseAggregate` builds.
+Import `Exercise`, `withExercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrder`, `exerciseAggregate`, and `obfuscated` from `@webwriter/lit/exercise`. Extend `withExercise(LitElementWw)` to opt into native form association. Spread `exerciseProperties` into `static properties` and combine `exerciseOptions` with `this.#exercise.options` in the instance getter. They add the attributes `feedback`, `required`, and `submitted` and the drawer entries for the first two. [Aggregated view](aggregated-view.md) describes `static aggregate`, which `exerciseAggregate` builds.
 
 | Option | Meaning |
 |---|---|
@@ -17,23 +17,19 @@ Import `Exercise`, `exerciseProperties`, `exerciseOptions`, `scoreOf`, `firstOrd
 | `serialize(response)` | The form value. The default is a string as it is and anything else as JSON. |
 | `announce`, `messages`, `rendered` | Speak the summary (default true), replace texts, and wait for the render. |
 
-The controller has `editing`, `locked`, `mode`, `result`, `summary`, `revealed`, `text`, `seed`, `internals`, `available(name)`, `check()`, `reset()`, `showSolution(show?)`, `respond(response)`, and `answer(value)`. The widget declares the helper's actions with `get actions() { return this.#exercise.actions }` and has a method for each action. It forwards the platform's form callbacks.
+The controller has `editing`, `locked`, `mode`, `result`, `summary`, `revealed`, `text`, `seed`, `internals`, `available(name)`, `check()`, `reset()`, `showSolution(show?)`, `respond(response)`, and `answer(value)`. The widget declares the helper's actions with `get options() { return {...exerciseOptions, ...this.#exercise.options} }` and has a method for each action. It forwards the platform's form callbacks.
 
 ```ts
 import {LitElementWw} from "@webwriter/lit"
 import {jsonData} from "@webwriter/lit/data"
-import {Exercise, exerciseOptions, exerciseProperties, obfuscated, scoreOf} from "@webwriter/lit/exercise"
+import {Exercise, withExercise, exerciseOptions, exerciseProperties, obfuscated, scoreOf} from "@webwriter/lit/exercise"
 import {html, nothing} from "lit"
 
-class WwQuestion extends LitElementWw {
-  static formAssociated = true
-
+class WwQuestion extends withExercise(LitElementWw) {
   static properties = {
     ...exerciseProperties,
     solution: {converter: obfuscated, reflect: true},
   }
-
-  static options = {...exerciseOptions}
 
   declare solution: string | undefined
 
@@ -47,8 +43,8 @@ class WwQuestion extends LitElementWw {
     anchor: () => this.renderRoot.querySelector("input"),
   })
 
-  get actions() {
-    return this.#exercise.actions
+  get options() {
+    return {...exerciseOptions, ...this.#exercise.options}
   }
 
   check() {
@@ -57,18 +53,6 @@ class WwQuestion extends LitElementWw {
 
   reset() {
     this.#exercise.reset()
-  }
-
-  formResetCallback() {
-    this.#exercise.formReset()
-  }
-
-  formDisabledCallback(disabled: boolean) {
-    this.#exercise.formDisabled(disabled)
-  }
-
-  formStateRestoreCallback(state: unknown, mode: string) {
-    this.#exercise.formStateRestore(state, mode)
   }
 
   render() {
@@ -104,7 +88,7 @@ The author writes the choices as `<data>` children and ticks the correct one in 
 - In edit mode `answer(value)` records the solution with `record`. In read mode it stores the response with `respond`. Nothing else in the module writes the solution. `check()` and `reset()` never touch it. No feedback is shown in edit mode.
 - A response that the widget stores with `respond()` or `answer()` removes the `submitted` attribute in the same undo step. A response that arrives from outside leaves it.
 - While `submitted` is present in read mode, `locked` is true and the actions are unavailable. Pass `() => !exercise.locked` as `can` to the modules that change the response, such as Drag.
-- The form value is the response, and null until the reader has answered. With the `required` attribute a missing response is a `valueMissing` error. Forward `formResetCallback`, `formDisabledCallback`, and `formStateRestoreCallback`, as in the example. A disabled fieldset locks the widget.
+- The form value is the response, and null until the reader has answered. With the `required` attribute a missing response is a `valueMissing` error. `withExercise` forwards reset, disabled state and restoration to the controller. `widgetInternals(this)` returns the same internals as `this.#exercise.internals`.
 - `result` is the score while feedback is shown, otherwise null. Feedback appears after Check, or, with `feedback="submit"`, once the response is submitted. A new response ends the feedback of Check.
 - The summary is spoken when feedback appears. Pass `announce: false` when the widget shows it in an `<output>`, which is a live region.
 - The solution is stored with `obfuscated`. It is hidden from a glance at the source, not encrypted. Anyone who reads the document source can recover it.
@@ -113,19 +97,17 @@ The author writes the choices as `<data>` children and ticks the correct one in 
 
 <!-- /library -->
 <!-- library:vanilla -->
-Exercise holds what every question shares: the submission through a form, the Check, Reset, and Show solution actions, the feedback mode, and the summary. `ExerciseCore` is in `@webwriter/widget/exercise`; the bindings are `useExercise`, `useExercise` with `exerciseForm`, `exerciseStore` with `withExercise`, and `injectExercise`.
+Exercise holds what every question shares: the submission through a form, the Check, Reset, and Show solution actions, the feedback mode, and the summary. `ExerciseCore` is in `@webwriter/widget/exercise`; the framework bindings are `useExercise`, `exerciseStore` and `injectExercise`. Every adapter’s `/exercise` module exports `withExercise(Base)` for native form association.
 
-Pass `response`, `respond`, `solution`, `record`, and `score` on a class with `static formAssociated = true`. See [Exercise](lit.md#exercise).
+Pass `response`, `respond`, `solution`, `record`, and `score` to the controller on a class that extends `withExercise(Base)`. The mixin connects reset, disabled state and restoration to the active controller. See [Exercise](lit.md#exercise).
 
 ```js
 import {withWidgetRuntime} from "@webwriter/widget"
 import {JsonDataCore} from "@webwriter/widget/data"
-import {ExerciseCore, scoreOf} from "@webwriter/widget/exercise"
+import {ExerciseCore, withExercise, scoreOf} from "@webwriter/widget/exercise"
 import {obfuscate, reveal} from "@webwriter/widget/obfuscate"
 
-class WwQuestion extends withWidgetRuntime(HTMLElement) {
-  static formAssociated = true
-
+class WwQuestion extends withExercise(withWidgetRuntime(HTMLElement)) {
   #data = new JsonDataCore(this, {defaults: {choice: undefined}})
   #exercise = new ExerciseCore(this, {
     response: () => this.#data.get().choice,
@@ -167,18 +149,6 @@ class WwQuestion extends withWidgetRuntime(HTMLElement) {
 
   reset() {
     this.#exercise.reset()
-  }
-
-  formResetCallback() {
-    this.#exercise.formReset()
-  }
-
-  formDisabledCallback(disabled) {
-    this.#exercise.formDisabled(disabled)
-  }
-
-  formStateRestoreCallback(state, mode) {
-    this.#exercise.formStateRestore(state, mode)
   }
 
   #render() {

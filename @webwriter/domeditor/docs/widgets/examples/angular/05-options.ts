@@ -42,18 +42,6 @@ type AngularElementConstructor = {
   encapsulation: ViewEncapsulation.ShadowDom,
 })
 class WwQuiz {
-  static options = {
-    answer: {
-      type: "select",
-      label: {_: "Correct answer"},
-      options: [
-        {value: "true", label: {_: "True"}},
-        {value: "false", label: {_: "False"}},
-      ],
-    },
-  }
-  static actions = {resetAnswer: {label: {_: "Reset correct answer"}}}
-
   @Input() answer: string = "false"
   choice: string = ""
 
@@ -90,8 +78,17 @@ const app = await createApplication()
 const AngularWwQuizElement = createCustomElement(WwQuiz, {injector: app.injector}) as unknown as AngularElementConstructor
 class WwQuizElement extends AngularWwQuizElement {
   resetAnswer(): void { this.setAttribute("answer", "false") }
-  static options = WwQuiz.options
-  static actions = WwQuiz.actions
+  options = {
+    answer: {
+      type: "select",
+      label: {_: "Correct answer"},
+      options: [
+        {value: "true", label: {_: "True"}},
+        {value: "false", label: {_: "False"}},
+      ],
+    },
+    resetAnswer: {type: "button", label: {_: "Reset correct answer"}},
+  }
   connectedCallback(): void {
     const version = this.getAttribute("ng-version")
     super.connectedCallback()

@@ -3,7 +3,7 @@
 <!-- library:lit -->
 Two small functions of `@webwriter/widget` serve widgets that use no module for the task.
 
-`transaction(host, change)` from `@webwriter/widget/transaction` runs `change` as one [undo step](runtime.md#undo-transactions). It dispatches `ww-transactionstart` on the host before `change` and `ww-transactionend` after it, also when `change` throws. If `change` returns a promise, the step ends when the promise settles.
+`transaction(host, change)` from `@webwriter/widget/transaction` runs `change` as one [undo step](runtime.md#undo-transactions). It dispatches a bubbling, composed `ww-transaction` event on the host. The helper aborts `event.detail.signal` when the callback returns, throws or finishes an asynchronous operation. Nested calls on the same host share the step.
 
 `whileVisible(host, step, options?)` from `@webwriter/widget/visible` calls `step(dt)` once per animation frame, with the seconds since the last frame. It returns `{running, stop()}`. `options.maxDelta` cuts the longest frame, in seconds. The default is 0.1.
 
@@ -72,7 +72,7 @@ customElements.define("ww-pulse", WwPulse)
 
 <!-- /library -->
 <!-- library:vanilla -->
-`transaction(host, change)` from `@webwriter/widget/transaction` runs a change as one undo step. `whileVisible(host, step)` from `@webwriter/widget/visible` calls `step(dt)` once per animation frame while the widget is on screen. Every library uses these functions from `@webwriter/widget`. See [Helpers](lit.md#helpers-transaction-and-whilevisible).
+`transaction(host, change)` from `@webwriter/widget/transaction` runs `change` as one [undo step](runtime.md#undo-transactions). It dispatches a bubbling, composed `ww-transaction` event on the host. The helper aborts `event.detail.signal` when the callback returns, throws or finishes an asynchronous operation. Nested calls on the same host share the step.
 
 ```js
 import {transaction} from "@webwriter/widget/transaction"

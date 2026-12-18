@@ -1,5 +1,5 @@
-export function readDance({data, dataType, dataSlot, dataReady, dataError}) {
-  const ready = dataReady && dataType === "application/json" && dataSlot === "data"
+export function readDance({data, dataBlock, dataReady, dataError}) {
+  const ready = dataReady && dataBlock?.type === "application/json" && dataBlock.slot === "data"
   if(!ready) return {move: "", ready: false, error: dataError?.message}
   try {
     const {move} = JSON.parse(data || "{}")

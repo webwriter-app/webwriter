@@ -1,8 +1,26 @@
-# A2. Widget keywords
+# Widget keywords
 
-Keywords give a widget feature badges. These badges show what the widget does, what it needs, and its purpose.
+Badges describe a package's capabilities, requirements and purpose. A badge can apply to one or more widgets in a package.
 
-Add the keywords for your widget to the [`keywords` array](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#keywords) in `package.json`. The authoring tool and widget viewer show badges for selected keywords. They show a limitation badge when editability or an input method is missing from the package's keywords.
+Keep `webwriter-widget` in the [`keywords` array](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#keywords) in `package.json` for npm discovery. Add claims that need human judgment, such as supported input methods, printability and purpose. The authoring tool and widget viewer display selected badges and show a limitation badge when editability or an input method is missing.
+
+## Automatic badges
+
+WebWriter and the guidance CLI read the same package metadata without running widget code. Omit these keywords when the package already supplies the evidence.
+
+| Badge | Source |
+|---|---|
+| `widget-testable` | An exported script under `./tests/`, including a wildcard export that resolves to JavaScript. |
+| `widget-shareable` | `sharedData: true` in the [editing configuration](editing-configuration.md) of an exported widget. |
+| `widget-has-content` | An exported widget accepts authored children in its `content` expression. A data script alone does not count. |
+| `widget-configurable` | The custom elements manifest lists public `options` or the `Settings` mixin from `@webwriter/lit/settings` on an exported widget. |
+| `widget-reactive` | The custom elements manifest lists signals or effects on an exported widget. |
+
+The tests and sharing badges require their corresponding declarations. For content, configuration and reactivity, keep the manual keyword if package metadata cannot describe the capability. For example, a widget that displays slotted children without a `content` expression can declare `widget-has-content`.
+
+WebWriter reads the custom elements manifest named by `customElements` or exported as `./custom-elements.json`. Include that file in the published package to make the same badges available locally and in the catalog.
+
+## Badge meanings
 
 | Keyword | Meaning |
 |---|---|
@@ -18,12 +36,12 @@ Add the keywords for your widget to the [`keywords` array](https://docs.npmjs.co
 | `widget-lang-[bcp47]` | The widget's content uses the language in the [BCP 47 language tag](https://developer.mozilla.org/en-US/docs/Glossary/BCP_47_language_tag). |
 | `widget-printable` | The widget has a display suitable for printing. |
 | `widget-stateful` | The widget keeps state such as saved settings, content, or interaction results. |
-| `widget-configurable` | Authors can configure the widget through declared options or actions. |
+| `widget-configurable` | Authors can configure the widget through [declared options](../guides/editing.md#configure-the-drawer). |
 | `widget-reactive` | The widget publishes signals, accepts effects, or both, so that it takes part in [reactive links](../guides/reactivity.md) with other widgets. Publishing alone is enough. |
 | `widget-shareable` | The widget can share participant data with a group or with all participants. |
 | `widget-distributable` | The widget supports distribution in a live session. |
 | `widget-online`, `widget-online-edit`, `widget-online-use` | The widget needs a network connection for all operations, for editing, or for use, respectively. |
-| `widget-supports-dynamic-loading` | The widget loads optional code or resources when necessary. |
+| `widget-supports-dynamic-loading` | The widget uses `import()` to load optional code on demand. Check that [offline export](../guides/libraries.md#optimize-the-code-bundle) still works. |
 | `widget-supports-shared-dependencies` | The widget supports dependencies shared with other widgets. |
 | `widget-testable` | The package exports tests for the authoring tool's **Checks & Tests** tab. |
 | `widget-migrates-from-[semver]` | The widget can migrate saved content from the specified version. |
@@ -42,49 +60,49 @@ Replace the text in brackets with a value. For example, use `widget-lang-en-US` 
 
 Use the [supported widget locale tags](../guides/localization.md#supported-widget-locales) for new translations and add a keyword when the package provides that language.
 
-For `widget-convertible-to-…` and `widget-convertible-from-…`, use one of three forms. The form is the same as the keys of the [conversion maps](runtime.md#conversions).
+For `widget-convertible-to-…` and `widget-convertible-from-…`, use a media type or extension for a [file action](../guides/conversions.md#add-file-actions) and a native tag name for an [HTML conversion](runtime.md#conversions).
 
 | Form | Use it for | Examples |
 |---|---|---|
 | A [media type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types) | A file format that has a registered or widely used media type. | `widget-convertible-to-image/png`, `widget-convertible-from-audio/mpeg` |
 | An extension with a leading dot | A file format without a registered media type, such as JFLAP, GIFT, PlantUML, Mermaid, or a source language. | `widget-convertible-to-.jff`, `widget-convertible-from-.puml`, `widget-convertible-from-.mmd` |
-| An HTML element name without angle brackets | A conversion from or to an HTML element. This is the name of a native tag or of another widget. | `widget-convertible-to-video`, `widget-convertible-from-ww-quiz` |
+| An HTML element name without angle brackets | A conversion from or to an HTML element. Use a native tag. | `widget-convertible-to-video`, `widget-convertible-from-ul` |
 
-An extension starts with a dot and then uses letters, digits, hyphens, and underscores. A longer extension such as `.tar.gz` can have more dots. Keywords are not case-sensitive. A tag name never has a leading dot and a media type always has a slash, so the three forms cannot be confused. Use the media type if the format has one. Do not use `application/octet-stream`, `text/plain`, or a related type as a stand-in for a format without a media type. Declare the same key in `convertFrom` or `convertTo`. A file format in the [editing configuration](editing-configuration.md) `importFormats` and `exportFormats` is a media type or an extension, never a tag.
+An extension starts with a dot and then uses letters, digits, hyphens, and underscores. A longer extension such as `.tar.gz` can have more dots. Keywords are case-insensitive. Use the media type if the format has one. Avoid `application/octet-stream`, `text/plain`, or a related type as a stand-in for a format without a media type. Declare native tags in `static conversions` and give each tag a `from` or `to` handler, or both. The keyword helps authors discover widgets in the gallery.
 
 The online forms are `widget-online`, `widget-online-edit`, and `widget-online-use`. The keywords `isced2011-<0–9>` and `iscedf2013-<code>` identify education levels and fields. [Package manifest](distribution.md#discovery-keywords) describes these discovery keywords. The [code lists](#isced-code-lists) are at the end of this page.
 
 ## Reactive widgets
 
-`widget-reactive` marks a widget that takes part in reactive links in any role. Use it for each of these:
+`widget-reactive` marks a widget that takes part in reactive links in any role. These widgets qualify.
 
-- A widget that only publishes. A color picker that exposes `signals = {color: computed(…)}` is reactive, although it never reads another widget.
-- A widget that only accepts. A swatch with `static effects = {"color-from": {…}}` is reactive, although it publishes nothing.
+- A widget that only publishes. A color picker that exposes `signals = {color: {signal: computed(…), shape: "string"}}` is reactive, although it never reads another widget.
+- A widget that only accepts. A swatch with `effects = {"color-from": {…}}` is reactive, although it publishes nothing.
 - A widget that does both. A simulation that accepts a data source and publishes its current value.
 
-Keep the keyword when a widget only publishes. Remove it only when the widget has no `signals` and no `effects`. The [reactivity guide](../guides/reactivity.md) describes both roles.
+If the custom elements manifest omits these declarations, add the keyword for either role. The [reactivity guide](../guides/reactivity.md) describes both roles.
 
 ## What shows a badge
 
-A keyword is a claim. The guidance CLI's `badges` command checks that the keywords are well formed. It cannot check that they are true. This table says what the package or widget must show for each badge.
+The guidance CLI validates keyword syntax and reads declarations. Verify the behavior behind each badge in the widget.
 
 | Keyword | Evidence |
 |---|---|
 | `widget-editable` | The widget changes its content or settings in edit mode, and the change reaches the document DOM. |
 | `widget-allows-pointer-input`, `widget-allows-keyboard-input`, `widget-allows-touch-input` | The primary task is complete with that input method alone. |
 | `widget-has-content` | The editing configuration has a content expression, or the widget renders authored children through a slot. |
-| `widget-convertible-to-…`, `widget-convertible-from-…` | A key with the same media type, extension, or tag in `convertTo` or `convertFrom`, and a fixture that converts. |
+| `widget-convertible-to-…`, `widget-convertible-from-…` | A matching HTML conversion or file action, and a fixture that converts. |
 | `widget-responsive` | Layout rules, such as container queries, that fit the widget between 300 and 2100 px. |
 | `widget-themeable` | Colors and fonts come from `--ww-…` custom properties, or the widget exposes `part` names that a document stylesheet can style. |
 | `widget-lang-…` | The widget's own texts or authored content exist in that language. |
 | `widget-printable` | A print layout, such as `@media print` rules, or an explanation for paper. |
 | `widget-stateful` | State is saved in attributes, authored children, or a data block, and survives saving and opening. |
-| `widget-configurable` | The widget declares `options` or `actions`. |
+| `widget-configurable` | The widget declares `options` or uses a helper that supplies them. |
 | `widget-reactive` | The widget declares `signals`, `effects`, or both. |
 | `widget-shareable` | The widget has `sharedData: true` in its editing configuration and reads and writes a scoped data block. |
 | `widget-distributable` | The widget works in a live session, with distribution settings and participant data. |
 | `widget-online`, `widget-online-edit`, `widget-online-use` | The widget requests network resources in the stated phase, and fails in a clear way without them. |
-| `widget-supports-dynamic-loading` | The widget loads optional code with `import()` and declares the files in `static offlineImports`. |
+| `widget-supports-dynamic-loading` | The widget uses `import()` to load optional code on demand. Check that [offline export](../guides/libraries.md#optimize-the-code-bundle) still works. |
 | `widget-supports-shared-dependencies` | The package builds with `--shared-dependencies`, and its dependencies are bare imports that the import map resolves. |
 | `widget-testable` | The `exports` field has `./tests/<name>.js` modules that report to **Checks & Tests**. |
 | `widget-migrates-from-…` | A `./migrate.js` export that handles saved content of that version, with a fixture. |
@@ -100,10 +118,10 @@ Run the check from the package directory.
 npx -y @webwriter/guidance badges ./package.json
 ```
 
-The command prints the badges that the manifest declares. It reports each problem on standard error and sets the exit status to 1. It reports:
+The command prints both inferred and declared badges. If any keyword is invalid, it reports each problem on standard error and exits with status 1. It checks for these problems.
 
-- a keyword that starts with `widget-` or `webwriter-` but is not a keyword of this page, such as a typo or a removed name;
-- a keyword that needs a value and has none or an invalid one, such as `widget-lang-`, `widget-migrates-from-1.2`, or `widget-convertible-to-image/`;
+- a keyword that starts with `widget-` or `webwriter-` but is not a keyword of this page, such as a typo or a removed name.
+- a keyword that needs a value and has none or an invalid one, such as `widget-lang-`, `widget-migrates-from-1.2`, or `widget-convertible-to-image/`.
 - an `isced2011-…` keyword that is not a level from 0 to 9, and an `iscedf2013-…` keyword that is not in the [code list](#isced-code-lists).
 
 Other keywords, such as `quiz` or `biology`, are free-form and pass.

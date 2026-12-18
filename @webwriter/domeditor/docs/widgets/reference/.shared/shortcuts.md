@@ -3,7 +3,7 @@
 <!-- library:lit -->
 Shortcuts runs an action from a key. Use it for keys that belong to the widget, such as Delete in a diagram or the arrow keys of a slideshow.
 
-Import `Shortcuts` from `@webwriter/lit/shortcuts`. The keys are declared on [`static actions`](options-actions.md#action-declaration). The controller has `keysOf(action)`, `labelsOf(action)`, and `running`. `labelsOf` returns the keys as a person reads them on this platform and in the widget's language, such as `⌘D` or `Ctrl+D`. The options are `rendered`, `apple`, and `messages`.
+Import `Shortcuts` from `@webwriter/lit/shortcuts`. The keys are declared on [`options`](options.md#action-declaration). The controller has `keysOf(action)`, `labelsOf(action)`, and `running`. `labelsOf` returns the keys as a person reads them on this platform and in the widget's language, such as `⌘D` or `Ctrl+D`. The options are `rendered`, `apple`, and `messages`.
 
 | Declaration | Meaning |
 |---|---|
@@ -16,7 +16,7 @@ Import `Shortcuts` from `@webwriter/lit/shortcuts`. The keys are declared on [`s
 A key runs the method of the same name on the widget, as the drawer does. A method that returns `false` declines the key.
 
 ```ts
-import {LitElementWw} from "@webwriter/lit"
+import {LitElementWw, type Options} from "@webwriter/lit"
 import {Shortcuts} from "@webwriter/lit/shortcuts"
 import {html} from "lit"
 
@@ -26,14 +26,11 @@ class WwItemList extends LitElementWw {
     selected: {state: true},
   }
 
-  static permissions = {
-    allowRemoving: {label: {_: "Learners may remove items in this widget"}},
-  }
-
-  static actions = {
-    remove: {label: {_: "Remove item"}, shortcut: ["Delete", "Backspace"], can: "allowRemoving"},
-    clear: {label: {_: "Clear selection"}, shortcut: "Escape", hidden: true},
-  }
+  options = {
+    allowRemoving: {type: "checkbox", permission: true, label: {_: "Learners may remove items in this widget"}},
+    remove: {type: "button", label: {_: "Remove item"}, shortcut: ["Delete", "Backspace"], can: "allowRemoving"},
+    clear: {type: "button", label: {_: "Clear selection"}, shortcut: "Escape", hidden: true},
+  } satisfies Options
 
   declare allowRemoving: boolean
   declare selected: Element | undefined
@@ -81,9 +78,9 @@ customElements.define("ww-item-list", WwItemList)
 Keys typed in a text field are the field's: in a `<textarea>`, an `<input>` that takes text, an element with the role `textbox`, `searchbox`, `combobox`, or `spinbutton`, and an editable region. A shortcut does not run there. That is right for most keys and leaves a code editor without a Run key. Opt a key in with `inText: true` in the object form of `shortcut`. The list can mix strings and objects.
 
 ```ts
-static actions = {
-  run: {label: {_: "Run"}, shortcut: [{key: "Mod+Enter", inText: true}, "R"]},
-  stop: {label: {_: "Stop"}, shortcut: {key: "Escape", inText: true}},
+options = {
+  run: {type: "button", label: {_: "Run"}, shortcut: [{key: "Mod+Enter", inText: true}, "R"]},
+  stop: {type: "button", label: {_: "Stop"}, shortcut: {key: "Escape", inText: true}},
 }
 ```
 
@@ -94,7 +91,7 @@ static actions = {
 
 <!-- /library -->
 <!-- library:vanilla -->
-Shortcuts runs an action of `static actions` from a key. `ShortcutsCore` is in `@webwriter/widget/shortcuts`; the bindings are `useShortcuts`, `useShortcuts`, `shortcutsStore`, and `injectShortcuts`.
+Shortcuts runs an action of `options` from a key. `ShortcutsCore` is in `@webwriter/widget/shortcuts`; the bindings are `useShortcuts`, `useShortcuts`, `shortcutsStore`, and `injectShortcuts`.
 
 Declare `shortcut` and `can` on an action. Mark a button with `data-ww-shortcut="action"`. A key runs the method of the same name on the widget. The core has `keysOf(action)`, `labelsOf(action)`, and `running`. The options are `rendered`, `apple`, and `messages`. See [Shortcuts](lit.md#shortcuts).
 
@@ -106,9 +103,9 @@ Keys typed in a text field, a text role, or an editable region belong to it. A k
 import {ShortcutsCore} from "@webwriter/widget/shortcuts"
 
 class WwCounter extends HTMLElement {
-  static actions = {
-    increase: {label: {_: "Increase"}, shortcut: "ArrowUp"},
-    reset: {label: {_: "Reset"}, shortcut: "Escape"},
+  options = {
+    increase: {type: "button", label: {_: "Increase"}, shortcut: "ArrowUp"},
+    reset: {type: "button", label: {_: "Reset"}, shortcut: "Escape"},
   }
 
   #shortcuts = new ShortcutsCore(this)
