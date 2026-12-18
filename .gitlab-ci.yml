@@ -43,6 +43,8 @@ typecheck:
 # Vitest spielt die Clipboard-Traces im unit-Job gegen den Editor nach.
 models:
   extends: .domeditor
+  # Apalache benötigt Java 21. Das Standardimage node:22-slim liefert Java 17.
+  image: node:22-trixie-slim
   stage: test
   cache:
     - *bun-cache
@@ -53,7 +55,7 @@ models:
         - "@webwriter/domeditor/.cache/tla2tools-*.jar"
         - "@webwriter/domeditor/.cache/apalache-*.jar"
   script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends default-jre-headless ca-certificates tar > /dev/null
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends openjdk-21-jre-headless ca-certificates tar > /dev/null
     - npm run test:models
 
 unit:
