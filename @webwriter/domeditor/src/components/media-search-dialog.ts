@@ -102,6 +102,7 @@ export class MediaSearchDialog extends LitElement {
   private searched = false
   private request: MediaSearchRequest | null = null
   private controller: AbortController | null = null
+  private failedPreviews = new Set<string>()
 
   /** Opens the search for a kind of media, optionally with a first query. */
   open(kind: MediaSearchKind = "image", query = ""): Promise<MediaSearchResult | null> {
@@ -168,6 +169,7 @@ export class MediaSearchDialog extends LitElement {
     try {
       const result = await searchMedia({query: this.query, kind: this.kind, page, license: this.license}, this.fetch, controller.signal)
       if(controller.signal.aborted) return
+      this.failedPreviews.clear()
       Object.assign(this, {results: result.results, hasNext: result.hasNext, total: result.total, page, selected: null, searched: true})
       this.renderRoot.querySelector(".results")?.scrollTo?.({top: 0})
     }
@@ -190,6 +192,7 @@ export class MediaSearchDialog extends LitElement {
 
   private chooseKind(kind: MediaSearchKind) {
     if(kind === this.kind) return
+    this.abortSearch()
     this.kind = kind
     this.results = []
     this.selected = null
@@ -212,21 +215,30 @@ export class MediaSearchDialog extends LitElement {
     return `${this.total !== undefined ? `${this.total.toLocaleString()} results` : "Results"} from ${this.results[0].provider}`
   }
 
+  private renderThumbnail(result: MediaSearchResult, lazy = false) {
+    const src = result.thumbnail && !this.failedPreviews.has(result.thumbnail) ? result.thumbnail
+      : result.kind === "image" ? result.url : undefined
+    if(!src || this.failedPreviews.has(src)) return html`<span class="icon" aria-hidden="true">${ribbonIcon(kindIcons[result.kind])}</span>`
+    // Openverse rejects embedded thumbnails without a referrer. Send only
+    // the site origin, keeping document paths and query strings private.
+    const policy = src.startsWith("https://api.openverse.org/") ? "strict-origin" : "no-referrer"
+    return html`<img alt="" loading=${lazy ? "lazy" : "eager"} referrerpolicy=${policy} src=${src}
+      @error=${() => { this.failedPreviews.add(src); this.requestUpdate() }}>`
+  }
+
   private renderResult(result: MediaSearchResult) {
     const meta = [result.creator, result.license, this.kind !== "image" ? duration(result.duration) : ""].filter(Boolean).join(" · ")
     return html`<li><button class="result" type="button" aria-pressed=${String(this.selected?.id === result.id)} title=${result.attribution}
       @click=${() => { this.selected = result }} @dblclick=${() => this.close(result)}>
-      <span class="thumb">${result.thumbnail
-        ? html`<img src=${result.thumbnail} alt="" loading="lazy" referrerpolicy="no-referrer">`
-        : html`<span class="icon" aria-hidden="true">${ribbonIcon(kindIcons[this.kind])}</span>`}</span>
+      <span class="thumb">${this.renderThumbnail(result, true)}</span>
       <span class="text"><span class="title">${result.title}</span><span class="meta">${meta}</span></span>
     </button></li>`
   }
 
   private renderPreview(result: MediaSearchResult) {
-    return html`${result.kind === "image" ? html`<img src=${result.thumbnail ?? result.url} alt="" referrerpolicy="no-referrer">`
+    return html`${result.kind === "image" ? this.renderThumbnail(result)
       : result.kind === "audio" ? html`<audio controls preload="none" src=${result.url}></audio>`
-      : html`<video controls preload="none" muted src=${result.url} poster=${result.thumbnail ?? nothing}></video>`}
+      : html`<video controls preload="none" muted src=${result.url} poster=${result.thumbnail && !this.failedPreviews.has(result.thumbnail) ? result.thumbnail : nothing}></video>`}
       <span class="credit">${result.attribution}<br>
         <a href=${result.sourceUrl} target="_blank" rel="noopener noreferrer">${t("Source")}</a>${result.licenseUrl
           ? html` · <a href=${result.licenseUrl} target="_blank" rel="noopener noreferrer">${t("License")}</a>` : nothing}</span>`

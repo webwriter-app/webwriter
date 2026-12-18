@@ -1388,7 +1388,8 @@ describe("media editing", () => {
   })
 
   it.each(["picture", "img", "audio", "video", "iframe", "embed", "object"] as const)(
-    "overlays the %s input affordance with the same translucent background", media => {
+    "overlays the %s input affordance with the same translucent background without anchor positioning", media => {
+      vi.stubGlobal("CSS", Object.assign(Object.create(CSS), {supports: () => false}))
       editor.features.media.actions.insertMedia({type: "insertMedia", media})
       const target = document.querySelector(media === "img" ? "picture" : ["embed", "object"].includes(media) ? "iframe" : media)!
       vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 60, 320, 180))
@@ -3617,13 +3618,10 @@ describe("media search results", () => {
     const {id} = post.mock.calls[0][0] as {id: string}
     const media = editor.features.media.actions
     expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id: "stale", result: result("image")})).toBe(false)
-    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id, result: result("audio")})).toBe(false)
+    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id, result: {...result("audio"), url: "javascript:alert(1)"}})).toBe(false)
     editor.features.media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.click()
     const second = (post.mock.calls[1][0] as {id: string}).id
-    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id: second, result: {...result("image"), url: "javascript:alert(1)"}})).toBe(false)
-    editor.features.media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.click()
-    const third = (post.mock.calls[2][0] as {id: string}).id
-    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id: third, result: result("image")})).toBe(true)
+    expect(media.applyMediaSearchResult({type: "applyMediaSearchResult", id: second, result: result("image")})).toBe(true)
     expect(picture.querySelector("img")).toHaveAttribute("src", "https://media.example/oak.jpg")
     expect(picture.querySelector("img")).toHaveAttribute("alt", "Oak leaf")
     expect(picture).toHaveAttribute("data-ww-attribution-name", "Ann Example")
@@ -3633,6 +3631,53 @@ describe("media search results", () => {
     editor.doc.syncFromDOM()
     editor.doc.undo()
     expect(editor.toHTML(true)).toBe(before)
+  })
+
+  it.each([
+    ["<picture><img></picture>", "audio"], ["<img>", "video"], ["<audio controls></audio>", "image"],
+    ["<video controls></video>", "image"], ["<audio controls></audio>", "video"], ["<video controls></video>", "audio"],
+  ] as const)("replaces %s in place with a selected %s in one undo step", (markup, kind) => {
+    document.body.innerHTML = `<p>Intro</p>${markup}<p>End</p>`
+    const original = document.body.children[1] as HTMLElement
+    original.id = "media"
+    original.style.left = "40px"
+    editor.doc.syncFromDOM()
+    editor.doc.stopCapturing()
+    const before = editor.toHTML(true)
+    const media = editor.features.media
+    const post = vi.spyOn(editor, "postHostMessage")
+    media.placeholder.showFor(original)
+    media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.click()
+    const {id} = post.mock.calls[0][0] as {id: string}
+    expect(media.actions.applyMediaSearchResult({type: "applyMediaSearchResult", id, result: result(kind)})).toBe(true)
+    const replacement = document.body.children[1] as HTMLElement
+    expect(original.isConnected).toBe(false)
+    expect(replacement.localName).toBe(kind === "image" ? "picture" : kind)
+    expect(replacement.id).toBe("media")
+    expect(replacement.style.left).toBe("40px")
+    expect(replacement).toHaveAttribute("data-ww-license", "CC-BY-4.0")
+    expect(kind === "image" ? replacement.querySelector("img") : replacement).toHaveAttribute("src", result(kind).url)
+    expect(replacement.hasAttribute("controls")).toBe(kind !== "image")
+    expect(editor.features.selection.captureSelectedElement).toBe(replacement)
+    editor.doc.syncFromDOM()
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(before)
+    editor.doc.redo()
+    expect(document.getElementById("media")!.localName).toBe(replacement.localName)
+  })
+
+  it("leaves a placeholder filled while searching alone", () => {
+    document.body.innerHTML = "<audio controls></audio>"
+    const original = document.querySelector("audio")!
+    const media = editor.features.media
+    const post = vi.spyOn(editor, "postHostMessage")
+    media.placeholder.showFor(original)
+    media.placeholder.root.querySelector<HTMLButtonElement>(".search")!.click()
+    const {id} = post.mock.calls[0][0] as {id: string}
+    original.src = "other.mp3"
+    expect(media.actions.applyMediaSearchResult({type: "applyMediaSearchResult", id, result: result("image")})).toBe(false)
+    expect(original).toHaveAttribute("src", "other.mp3")
+    expect(original.isConnected).toBe(true)
   })
 
   it("inserts a result at the selection with its poster and credit, and leaves a paragraph's own credit alone", () => {

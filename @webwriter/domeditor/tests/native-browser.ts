@@ -10882,6 +10882,35 @@ await check("a clean canvas retains its initial item when moving and typing with
   finally { canvasEditor?.destroy(); frame.remove() }
 })
 
+await check("media search pictures fit their image and shrink with the column", async () => {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "width:1100px;height:600px;max-width:none"
+  frame.srcdoc = `<!doctype html><style>${defaultDocumentTheme.source}</style><body style="--ww-prose-max:900px"><p>Intro</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>`
+  nativeRootEditor.addAppendix(frame)
+  try {
+    const view = frame.contentWindow!
+    await waitForFixtureEditor(view)
+    const editor = view.editor!, doc = frame.contentDocument!
+    const url = new URL("/tests/fixtures/image-map.svg", location.href).href
+    doc.getSelection()!.collapse(doc.querySelector("p")!.firstChild!, 5)
+    assert(editor.features.media.actions.insertMediaSearchResult({type: "insertMediaSearchResult", result: {
+      id: "image", kind: "image", url, sourceUrl: url, title: "Test", license: "CC0", attribution: "Test",
+    }}), "search insertion failed")
+    const picture = doc.querySelector("picture")!, image = picture.querySelector("img")!
+    await image.decode()
+    for(const width of [1100, 480]) {
+      frame.style.width = `${width}px`
+      await layoutFrame()
+      const box = picture.getBoundingClientRect(), content = image.getBoundingClientRect()
+      assert(width === 1100 ? content.width === image.naturalWidth : content.width > 0 && content.width <= width,
+        `image did not fit at ${width}px: ${content.width}`)
+      assert(Math.abs(content.width - box.width) < 1 && Math.abs(content.height - box.height) < 1,
+        `picture box ${box.width}×${box.height} does not match image ${content.width}×${content.height}`)
+    }
+  }
+  finally { frame.contentWindow?.editor?.destroy(); frame.remove() }
+})
+
 await check("image source replacement preserves relative hotspots and undo", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width:800px;height:620px;max-width:none"

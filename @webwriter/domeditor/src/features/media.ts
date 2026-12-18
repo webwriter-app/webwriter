@@ -2034,7 +2034,7 @@ export class MediaFeature extends EditorFeature {
       this.mediaSearchRequest = null
       const target = request.target
       if(!isMediaSearchResult(result) || this.editor.isEditingLocked || !document.body.contains(target) || !isEmptyMedia(target)
-        || !this.canEdit(target) || mediaSearchKind(placeholderMediaType(target)) !== result.kind) return false
+        || !this.canEdit(target)) return false
       const applied = this.applySearchResult(target, result)
       this.refresh()
       return applied
@@ -2876,12 +2876,49 @@ export class MediaFeature extends EditorFeature {
     this.editor.postHostMessage({type: mediaSearchRequestEvent, id, kind})
   }
 
+  /** Keep placement and identity when the author changes tabs in the search
+   * dialog. Only interchangeable HTML placeholders may change their type. */
+  private replaceSearchPlaceholder(element: Element, kind: MediaSearchKind) {
+    if(element.namespaceURI !== htmlNamespace || element.hasAttribute("is") || element.matches("picture > img")) return null
+    const timed = element.matches("audio, video") && kind !== "image"
+    if(!timed && Array.from(element.childNodes).some(child =>
+      !(child.nodeType === Node.TEXT_NODE && !child.textContent?.trim())
+      && !(element.matches("picture") && child instanceof HTMLImageElement && !child.hasAttribute("is")))) return null
+
+    const type = kind === "image" ? "picture" : kind
+    const replacement = document.createElement(type)
+    const options = mediaAttributeOptions[placeholderMediaType(element)]
+    const shared = timed ? mediaAttributeOptions[type] : []
+    for(const attr of Array.from(element.attributes)) {
+      if(isEditorOwnedAttribute(element, attr.name) || attr.name === "controls") continue
+      if(!attr.name.startsWith("aria-") && options.some(option => option.name === attr.name)
+        && !shared.some(option => option.name === attr.name)) continue
+      const value = attr.name === "class" ? authoredClassValue(attr.value) : attr.value
+      if(value || attr.name !== "class") replacement.setAttributeNS(attr.namespaceURI, attr.name, value)
+    }
+    if(timed) replacement.append(...element.childNodes)
+    element.replaceWith(replacement)
+    return replacement
+  }
+
   /** Puts a search result into an empty media element: its source, a first alt text or poster, and the credit. */
   private applySearchResult(element: Element, result: MediaSearchResult) {
     const end = this.editor.doc.beginUndoGroup()
     try {
+      if(mediaSearchKind(placeholderMediaType(element)) !== result.kind) {
+        const replacement = this.replaceSearchPlaceholder(element, result.kind)
+        if(!replacement) return false
+        element = replacement
+      }
       if(!this.setSource(element, result.url)) return false
       const target = mediaSourceTarget(element)
+      if(element instanceof HTMLPictureElement && target instanceof HTMLImageElement) {
+        // Shrink the empty full-column placeholder to the image's intrinsic
+        // width, while allowing it to scale down with the reading column.
+        if(!element.style.width && !element.style.inlineSize) element.style.width = "fit-content"
+        if(!target.style.width && !target.style.inlineSize && !target.hasAttribute("width")) target.style.width = "100%"
+        if(!target.style.display) target.style.display = "block"
+      }
       if(result.kind === "image" && target.localName === "img" && !target.hasAttribute("alt")) target.setAttribute("alt", result.title)
       if(result.kind === "video" && result.thumbnail && element.localName === "video" && !element.hasAttribute("poster")) element.setAttribute("poster", result.thumbnail)
       this.editor.features.attribution.credit(element, mediaSearchAttribution(result))

@@ -46,15 +46,60 @@ describe("media search dialog", () => {
     expect(root.querySelector("dialog")!.open).toBe(false)
   })
 
-  it("resolves with null when closed and searches again when the media type changes", async () => {
+  it("sends only the origin to Openverse and shares image fallbacks between the grid and preview", async () => {
     const dialog = await mount()
-    dialog.fetch = vi.fn().mockResolvedValue(page(["a"], 1))
+    const thumbnail = "https://api.openverse.org/v1/images/a/thumb/"
+    dialog.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({results: [{...image("a"), thumbnail}]})))
+    void dialog.open("image", "birds")
+    const root = dialog.shadowRoot!
+    await vi.waitFor(() => expect(root.querySelector(".thumb img")).toBeTruthy())
+    root.querySelector<HTMLButtonElement>(".result")!.click()
+    await dialog.updateComplete
+    for(const img of root.querySelectorAll("img")) {
+      expect(img.src).toBe(thumbnail)
+      expect(img.getAttribute("referrerpolicy")).toBe("strict-origin")
+    }
+    root.querySelector(".thumb img")!.dispatchEvent(new Event("error"))
+    await dialog.updateComplete
+    expect(root.querySelectorAll("img")).toHaveLength(2)
+    for(const img of root.querySelectorAll("img")) {
+      expect(img.src).toBe(image("a").url)
+      expect(img.getAttribute("referrerpolicy")).toBe("no-referrer")
+    }
+    root.querySelector(".preview img")!.dispatchEvent(new Event("error"))
+    await dialog.updateComplete
+    expect(root.querySelector("img")).toBeNull()
+    expect(root.querySelector(".thumb .icon")).toBeTruthy()
+    expect(root.querySelector(".credit")!.textContent).toContain("Leaf a")
+  })
+
+  it("returns the selected result from the new media tab", async () => {
+    const dialog = await mount()
+    dialog.fetch = vi.fn().mockResolvedValueOnce(page(["a"], 1)).mockResolvedValueOnce(page(["b"], 1))
     const chosen = dialog.open("image", "birds")
     await vi.waitFor(() => expect(dialog.shadowRoot!.querySelectorAll(".result")).toHaveLength(1))
     dialog.shadowRoot!.querySelector<HTMLButtonElement>(".kinds button:nth-child(2)")!.click()
     await vi.waitFor(() => expect((dialog.fetch as any).mock.calls).toHaveLength(2))
     expect(new URL((dialog.fetch as any).mock.calls[1][0]).pathname).toBe("/v1/audio/")
-    dialog.shadowRoot!.querySelector<HTMLButtonElement>(".close")!.click()
+    await vi.waitFor(() => expect(dialog.shadowRoot!.querySelector(".result")?.textContent).toContain("Leaf b"))
+    dialog.shadowRoot!.querySelector<HTMLButtonElement>(".result")!.click()
+    await dialog.updateComplete
+    dialog.shadowRoot!.querySelector<HTMLButtonElement>(".insert")!.click()
+    await expect(chosen).resolves.toMatchObject({kind: "audio", id: "openverse:b"})
+  })
+
+  it("cancels the old search even when the new tab has no query", async () => {
+    const dialog = await mount()
+    const fetch = dialog.fetch = vi.fn().mockReturnValue(new Promise(() => {}))
+    const chosen = dialog.open("image", "leaves")
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const root = dialog.shadowRoot!
+    const input = root.querySelector<HTMLInputElement>("input[type=search]")!
+    input.value = ""
+    input.dispatchEvent(new Event("input"))
+    root.querySelector<HTMLButtonElement>(".kinds button:nth-child(2)")!.click()
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+    root.querySelector<HTMLButtonElement>(".close")!.click()
     await expect(chosen).resolves.toBeNull()
   })
 
