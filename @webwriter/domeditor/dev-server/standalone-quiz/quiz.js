@@ -1,15 +1,17 @@
-import {WidgetDrawer} from "@webwriter/lit"
+import {WidgetDrawer} from "@webwriter/lit/standalone"
 import {css, html} from "lit"
 import {WwQuiz} from "../../docs/widgets/examples/lit/06-collaboration.js"
 
 class StandaloneQuiz extends WwQuiz {
   static scopedElements = {"ww-widget-drawer": WidgetDrawer}
-  static actions = {
-    ...WwQuiz.actions,
-    clearResponse: {label: "Clear response", confirm: "Clear this saved quiz response?"},
+  get options() {
+    return {
+      ...super.options,
+      clearResponse: {type: "button", label: "Clear response", confirm: "Clear this saved quiz response?"},
+      importResult: {type: "file", label: "Import .json", accept: ".json,application/json"},
+      exportResult: {type: "button", label: "Export .json"},
+    }
   }
-  static convertFrom = {".json": "importResult"}
-  static convertTo = {".json": "exportResult"}
   static styles = [WwQuiz.styles, css`
     .controls button { min-block-size: 3rem; }
     .controls button[aria-pressed="true"] { background: #dbeafe; border-color: #245a9c; }
@@ -20,7 +22,7 @@ class StandaloneQuiz extends WwQuiz {
     if(this.dataReady) this.data = JSON.stringify({choice: ""})
   }
 
-  async importResult(file) {
+  async importResult([file]) {
     if(file.size > 8192) throw new Error("Choose a quiz result under 8 KiB.")
     let result
     try { result = JSON.parse(await file.text()) }

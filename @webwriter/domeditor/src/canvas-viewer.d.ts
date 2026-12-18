@@ -1,3 +1,5 @@
+import type {LayoutViewportEventOptions, LayoutViewportGesture} from "./layout-viewport"
+
 type Point = {x: number, y: number}
 type Rect = {left: number, top: number, right: number, bottom: number}
 type Translate = (source: string) => string
@@ -28,7 +30,7 @@ export function createCanvasBackground(): HTMLCanvasElement
 export function createCanvasPanSurface(): HTMLDivElement
 export function edgePanDelta(position: number, start: number, end: number): number
 /** The JavaScript module is also embedded verbatim in exports. */
-export class CanvasViewer {
+export class CanvasViewer implements EventListenerObject {
   constructor(slot: HTMLSlotElement, background: HTMLCanvasElement, controls: HTMLElement, panSurface?: HTMLElement | null, onChange?: () => void, loadSnapdom?: LoadSnapdom, isAuthoredMutation?: (record: MutationRecord) => boolean, t?: Translate, bind?: BindCopy)
   readonly surface: HTMLElement
   readonly zoom: number
@@ -45,17 +47,9 @@ export class CanvasViewer {
   revealFragment(): void
   panAtEdge(point: Point): boolean
   applyCamera(): void
-  startPan(event: PointerEvent): void
-  movePan(event: PointerEvent): void
-  endPan(event: PointerEvent): void
-  stopPan(pointerId?: number): void
-  startPinch(event: TouchEvent, ownsStart: boolean): boolean
-  movePinch(event: TouchEvent): void
-  endPinch(event?: TouchEvent): void
+  handleEvent(event: Event, options?: LayoutViewportEventOptions): boolean
+  cancelGestures(...gestures: LayoutViewportGesture[]): void
   updatePanSurface(): void
-  continuesWheelPan(event: WheelEvent): boolean
-  stopWheelPan(): void
-  wheel(event: WheelEvent, respectScrollContainers?: boolean): boolean
   navigate(operation: CanvasNavigation): void
   destroy(): void
 }

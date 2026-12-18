@@ -2,8 +2,7 @@ import type { DOMEditor } from "../domeditor"
 import {isAppendixInteraction, isFormControlInteraction, isWidgetShadowInteraction} from "../utility"
 
 interface WidgetEventMap {
-  "ww-transactionstart": Event
-  "ww-transactionend": Event
+  "ww-transaction": CustomEvent<{signal: AbortSignal}>
   "ww-markstate": CustomEvent<unknown>
 }
 

@@ -9,6 +9,7 @@ import * as Y from "yjs"
 import * as decoding from "lib0/decoding"
 import {acceptLearnerUpdate, encodeLiveSessionFeedback, liveSessionFeedbackMessage, readLiveSessionFeedback} from "../src/live-session-permissions.js"
 import {createDistributionValidator} from "./distribution.mjs"
+import {isWidgetDataScope} from "../../widget/widget-data-block.js"
 import {installLiveSignaling} from "./live-signaling.mjs"
 import {formWidgetGroups, groupingTarget, resolveGroupingRevision, validateGroupingRules} from "../src/widget-grouping.js"
 import {decodeDistributionConfig, distributionTarget} from "../src/distribution.js"
@@ -439,7 +440,8 @@ export async function createDevServer(options = {}) {
         if(!sockets.size) sharedDocumentSockets.delete(request.shareToken)
       })
     }
-    setupWSConnection(socket, request)
+    const widgetData = request.widgetDataCapability
+    setupWSConnection(socket, request, widgetData && {docName: widgetData.room})
     if(!request.liveRole) return
     const shared = getYDoc(request.liveRoom)
     const session = liveSessionTokens.get(request.liveRoom)
@@ -694,8 +696,8 @@ export async function createDevServer(options = {}) {
       if(path === "/api/widget-data/resolve" && request.method === "POST") {
         const input = await readJSON(request)
         if(!isRecord(input) || !safeScopeId(input.document) || !safeScopeId(input.widget)
-          || !["individual", "all", "group"].includes(input.mode)
-          || input.format !== undefined && !["json", "xml"].includes(input.format)) {
+          || !isWidgetDataScope(input.mode)
+          || input.ownerId !== undefined || input.format !== undefined && input.format !== "json") {
           return apiError(response, 400, "Document, widget, and a valid widget-data mode are required")
         }
         const format = input.format ?? "json"
@@ -709,8 +711,13 @@ export async function createDevServer(options = {}) {
         })
         if(!validWidgetDataIdentity(identity)) return apiError(response, 401, "A valid authenticated user identity is required")
         const documentRoom = identity.documentRoom ?? input.documentRoom ?? input.document
+        const groupingScope = widgetGroupingScope(input.document, documentRoom, identity)
+        // A player's key is shared by this widget's blocks, independent of mode and format.
+        const participantId = user => createHash("sha256").update(JSON.stringify([groupingScope, input.widget, user])).digest("hex")
+        const callerId = participantId(identity.userId)
         let resolvedGroupId = identity.groupId
         let groupingConfig
+        let members
         if(input.mode === "group") {
           const declaration = widgetGroupingDeclaration(documentRoom, input.widget)
           if(input.groupingRevision !== undefined
@@ -721,9 +728,9 @@ export async function createDevServer(options = {}) {
             const rules = widgetGroupingRules(declaration)
             const context = await resolveWidgetGroupingContext(request, {document: input.document, widget: input.widget, documentRoom, identity})
             if(!validWidgetGroupingContext(context)) return apiError(response, 503, "Widget grouping context is unavailable")
-            const scope = widgetGroupingScope(input.document, documentRoom, identity)
-            const {groupId, groups} = await materializeWidgetGrouping(request, scope, input.widget, identity, context, rules, true)
+            const {groupId, groups} = await materializeWidgetGrouping(request, groupingScope, input.widget, identity, context, rules, true)
             resolvedGroupId = groupId
+            members = groups.find(group => group.id === groupId)?.members.map(participantId)
             groupingConfig = createHash("sha256").update(JSON.stringify({rules, groups})).digest("hex")
           }
           if(!resolvedGroupId) return apiError(response, 403, "The authenticated user has no group assignment")
@@ -747,7 +754,7 @@ export async function createDevServer(options = {}) {
         }
         if(widgetDataCapabilities.size >= 10_000) return apiError(response, 503, "Too many active widget-data capabilities")
         widgetDataCapabilities.set(token, {room, expiresAt: now + widgetDataCapabilityLifetime})
-        json(response, 200, {room, token})
+        json(response, 200, {room, token, participantId: callerId, members})
         return
       }
 
@@ -975,6 +982,12 @@ export async function createDevServer(options = {}) {
         return
       }
       void ensureWidgetDataDocument(room).then(() => {
+        if(capability.expiresAt <= Date.now()) {
+          widgetDataCapabilities.delete(token)
+          socket.destroy()
+          return
+        }
+        request.widgetDataCapability = capability
         websocketServer.handleUpgrade(request, socket, head, webSocket => websocketServer.emit("connection", webSocket, request))
       }).catch(() => socket.destroy())
       return

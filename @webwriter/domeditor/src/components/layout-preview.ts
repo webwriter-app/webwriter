@@ -1,4 +1,5 @@
 import type {DefaultLayout} from "../app-settings"
+import {legacyLayoutHost} from "../legacy-layout-migration"
 import {css, html, nothing} from "lit"
 import {guard} from "lit/directives/guard.js"
 import {documentLayoutConversionReason, type DocumentLayoutMode, type DocumentLayoutState} from "../document-layout"
@@ -184,16 +185,16 @@ export function renderDocumentLayoutCard(mode: DocumentLayoutMode, state: Docume
       <span class="layout-preset-icon" aria-hidden="true">${ribbonIcon(documentLayoutIcon(mode))}</span>${renderDocumentLayoutPreview(mode)}`))
 }
 
-export type WidgetLayout = {member: PackageMember, legacy?: DocumentLayoutMode, host: string, variant?: string, order?: number, label: string, preview?: string}
+export type WidgetLayout = {member: PackageMember, host: string, variant?: string, order?: number, label: string, preview?: string}
 export type LayoutChoice = {mode: DocumentLayoutMode} | {memberId: string}
 
 export const layoutKey = ({host, variant}: Pick<WidgetLayout, "host" | "variant">): DefaultLayout =>
   `widget:${host}:${variant ?? ""}`
 
 export const layoutForPreference = (layouts: readonly WidgetLayout[], key: DefaultLayout) =>
-  layouts.find(layout => layoutKey(layout) === key || layout.legacy === key)
+  layouts.find(layout => layoutKey(layout) === key || !layout.variant && legacyLayoutHost(layout.member.packageName, key) === layout.host)
 
-/** A host can offer several layouts distinguished by its live layoutState.variant. */
+/** A host can offer several layouts distinguished by its live layoutController.state.variant. */
 export function widgetLayouts(installed: WebWriterPackage[], local: WebWriterPackage[] = [], catalog: WebWriterPackage[] = []) {
   const layouts = new Map<string, WidgetLayout>()
   // A published release must never shadow the active version or a local build.
@@ -206,7 +207,7 @@ export function widgetLayouts(installed: WebWriterPackage[], local: WebWriterPac
     const host = member.kind === "widget" ? member.tagName : config.host
     const key = `${host}:${config.variant ?? ""}`
     if(!host || layouts.has(key) || !pkg.members.some(item => item.kind === "widget" && item.tagName === host)) continue
-    layouts.set(key, {member, host, legacy: config.legacy, variant: config.variant, order: config.order, label: packageDisplayText(pkg, "label", language(), member),
+    layouts.set(key, {member, host, variant: config.variant, order: config.order, label: packageDisplayText(pkg, "label", language(), member),
       preview: member.layoutPreviewUrl})
   }
   return [...layouts.values()].sort((a, b) => a.order === b.order ? 0 : (a.order ?? Infinity) - (b.order ?? Infinity))

@@ -141,18 +141,48 @@ class MarkedWidget extends HTMLElement {
 
   constructor() {
     super()
-    this.attachShadow({mode: "open"}).innerHTML = '<div contenteditable="true" data-ww-text data-ww-marks="b a color font-family" tabindex="0">Label</div><slot></slot>'
+    this.attachShadow({mode: "open"}).innerHTML = '<div contenteditable="true" data-ww-marks="b a color font-family" tabindex="0">Label</div><slot></slot>'
   }
 }
 customElements.define("demo-marked-widget", MarkedWidget)
 
 describe("widget-owned text marks", () => {
-  it("routes declared commands and state through the widget host, including a plain link and the bold shortcut", () => {
+  beforeEach(() => {
     editor.schema.extendWidgets([{tagName: "demo-marked-widget", editingConfig: {content: "p*", marks: "i"}}])
+  })
+
+  it("uses the nearest marks restriction as focus moves between shadow fields", () => {
+    const widget = setContent("<demo-marked-widget></demo-marked-widget>")
+    const root = widget.shadowRoot!
+    root.innerHTML = '<div data-ww-marks="i u"><input><input data-ww-marks=""><input data-ww-marks="_"></div><input>'
+    const [restricted, plain, unrestricted, unmarked] = root.querySelectorAll("input")
+    const mark = vi.fn((event: Event) => event.preventDefault())
+    widget.addEventListener("ww-mark", mark)
+
+    restricted.focus()
+    expect(feature.getState().widgetMarks).toEqual(["i"])
+    expect(feature.toggleMark("u")).toBe(false)
+    expect(feature.toggleMark("b")).toBe(false)
+    plain.focus()
+    expect(feature.getState()).toMatchObject({canMark: false, widgetMarks: []})
+    expect(feature.toggleMark("i")).toBe(false)
+    expect(mark).not.toHaveBeenCalled()
+
+    for(const field of [unrestricted, unmarked]) {
+      field.focus()
+      expect(feature.getState().widgetMarks).toEqual(["b", "i", "a", "font-family", "color"])
+      expect(feature.toggleMark("u")).toBe(false)
+      expect(feature.toggleMark("b")).toBe(true)
+      expect(root.activeElement).toBe(field)
+    }
+    expect(mark).toHaveBeenCalledTimes(2)
+  })
+
+  it("routes declared commands and state through the widget host, including a plain link and the bold shortcut", () => {
     const paragraph = setContent('<p>Outside</p><demo-marked-widget><p>Slotted</p></demo-marked-widget>')
     selectText(paragraph.firstChild as Text)
     const widget = document.querySelector<MarkedWidget>("demo-marked-widget")!
-    const field = widget.shadowRoot!.querySelector<HTMLElement>("[data-ww-text]")!
+    const field = widget.shadowRoot!.querySelector<HTMLElement>("[data-ww-marks]")!
     field.focus()
     const mark = vi.fn((event: Event) => event.preventDefault())
     widget.addEventListener("ww-mark", mark)

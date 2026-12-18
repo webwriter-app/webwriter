@@ -86,8 +86,7 @@ it("isolates pending widget scopes across replacement, out-of-order connections,
         else {
           const target = action === "replace-widget" ? root.firstElementChild! : block(root)
           if(action !== "switch") target.replaceWith(target.cloneNode(true))
-          if(mode === "individual") root.firstElementChild!.removeAttribute("shared")
-          else root.firstElementChild!.setAttribute("shared", mode === "all" ? "" : "group")
+          root.firstElementChild!.setAttribute("data-scope", mode)
           if(action !== "switch" || mode !== active) generation++
           active = mode
           shared.syncFromDOM()

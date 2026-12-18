@@ -650,7 +650,7 @@ export class DistributionControls extends LitElement {
               detail: {target: state.identity, name, value}, bubbles: true, composed: true,
             }))
           }
-        }, first.disabledReason || first.description, !editable.length)
+        }, typeof first.disabled === "string" ? first.disabled : first.description, !editable.length)
       })}
     </div>`
   }

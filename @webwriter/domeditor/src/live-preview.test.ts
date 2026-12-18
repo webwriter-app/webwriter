@@ -47,12 +47,13 @@ describe("live preview lifecycle", () => {
     const {frame, owner, preview} = mount()
     const script = `data:text/javascript,${"x".repeat(100_000)}`
     const style = "data:text/css,demo-widget%7Bdisplay%3Ablock%7D"
-    const source = new DOMParser().parseFromString('<style>.authored {color: red}</style><section><!--keep--><demo-widget><script type="application/json" slot="data">{"answer":1}</script></demo-widget></section>', "text/html")
+    const source = new DOMParser().parseFromString('<style>.authored {color: red}</style><section><!--keep--><demo-widget><script type="application/json" slot="data">{"answer":1}</script><script type="application/json" slot="solution">"host solution"</script></demo-widget></section>', "text/html")
     const html = previewFrameHTML(source, {bridgeNonce: "", hostOrigin: location.origin, frameOrigin: location.origin,
       entryURL: "", standalone: true, executeScripts: false, importMap: null,
       packages: [{name: "demo", version: "1", label: "Demo", authors: [], keywords: [], links: {}, scripts: [script], styles: [style],
         members: [{id: "widget", packageName: "demo", packageVersion: "1", exportName: "./widget", kind: "widget", label: "Widget", tagName: "demo-widget", insertable: true}]}],
     })
+    expect(html).toContain('"host solution"')
     const prepared = new DOMParser().parseFromString(html, "text/html")
     owner.head.replaceChildren(...Array.from(prepared.head.childNodes, node => owner.importNode(node, true)))
     owner.body.replaceChildren(...Array.from(prepared.body.childNodes, node => owner.importNode(node, true)))
@@ -72,10 +73,33 @@ describe("live preview lifecycle", () => {
       expect(html).toContain(".authored {color: red}")
       expect(html).toContain("<!--keep-->")
       expect(html).toContain('{"answer":1}')
+      expect(html).not.toContain('"host solution"')
     }
     recording.destroy()
     expect(owner.head.querySelector("script[src]")!.getAttribute("src")).toBe(script)
     expect(owner.querySelector("demo-widget")!.getAttribute("answer")).toBe("2")
+  })
+
+  it("omits solution blocks from both the checkpoint and later learner updates", async () => {
+    const {frame, owner, preview} = mount()
+    const widget = owner.querySelector("demo-widget")!
+    widget.innerHTML = '<script type="application/json" slot="solution">"first secret"</script><script type="application/json" slot="data">"public"</script>'
+    const publish = vi.fn()
+    preview.observeLearner(frame, owner, publish)
+    widget.querySelector('[slot="solution"]')!.textContent = '"second secret"'
+    widget.setAttribute("answer", "submitted")
+    await vi.waitFor(() => expect(publish.mock.calls.some(([step]) => step.htmlUpdate)).toBe(true))
+    const recording = new Y.Doc()
+    try {
+      for(const [step] of publish.mock.calls) {
+        expect(JSON.stringify(step.widgets)).not.toContain("secret")
+        const html = applyPreviewUpdate(recording, step.htmlCheckpoint ?? step.htmlUpdate)
+        expect(html).not.toContain("secret")
+        expect(html).toContain('"public"')
+      }
+    }
+    finally { recording.destroy() }
+    expect(widget.querySelector('[slot="solution"]')?.textContent).toBe('"second secret"')
   })
 
   it("cleans editor-only artifacts and markers inside nested template contents", () => {
@@ -184,7 +208,7 @@ describe("live preview lifecycle", () => {
 describe("live widget data snapshots", () => {
   it("captures actual scoped Yjs updates and undo/redo without changing authored defaults", async () => {
     const {owner, frame, preview} = mount()
-    owner.body.innerHTML = '<demo-widget id="quiz" shared><script type="application/json" slot="data">{"choice":"a"}</script></demo-widget>'
+    owner.body.innerHTML = '<demo-widget id="quiz" data-scope="all"><script type="application/json" slot="data">{"choice":"a"}</script></demo-widget>'
     const doc = new Y.Doc()
     const bindings = new WidgetDataBindings(owner.body, element => element.localName === "demo-widget", {
       resolve: () => ({doc, scopeId: "public-room"}),
@@ -211,14 +235,14 @@ describe("live widget data snapshots", () => {
     finally { bindings.destroy(); doc.destroy() }
   })
 
-  it("captures portable local JSON/XML data and authored IDs instead of private fields", () => {
+  it("captures portable local JSON data and authored IDs instead of private fields", () => {
     const {owner, preview} = mount()
     owner.body.innerHTML = '<demo-widget id="quiz"><script type="application/json" slot="data">{"choice":"a"}</script></demo-widget><xml-widget id="xml"><script type="application/xml" slot="data"><answer choice="b"/></script></xml-widget>'
     ;(owner.getElementById("quiz") as unknown as {privateAnswer: number}).privateAnswer = 42
     const snapshots = preview.captureWidgetStates(owner)
     expect(snapshots[0]).toMatchObject({id: "quiz", data: {status: "ready", mode: "local", format: "json", text: '{"choice":"a"}'}})
     expect(snapshots[0].state).toBeUndefined()
-    expect(snapshots[1]).toMatchObject({id: "xml", data: {status: "ready", mode: "local", format: "xml", text: '<answer choice="b"/>'}})
+    expect(snapshots[1]?.data).toBeUndefined()
     owner.querySelector("script")!.textContent = "{"
     expect(preview.captureWidgetStates(owner)[0].data).toEqual({status: "error", mode: "local", format: "json"})
   })

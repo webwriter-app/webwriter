@@ -1,20 +1,21 @@
 // @vitest-environment happy-dom
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {html} from "lit"
-import {HttpWidgetResultStorage, LitElementWw, WidgetDrawer, WidgetResultConflict} from "@webwriter/lit"
+import {LitElementWw} from "@webwriter/lit"
+import {HttpWidgetResultStorage, WidgetDrawer, WidgetResultConflict} from "@webwriter/lit/standalone"
 
 class TestDrawer extends WidgetDrawer {}
 customElements.define("test-widget-drawer", TestDrawer)
 
 class ResultWidget extends LitElementWw {
-  static options = {
+  options = {
     answer: {type: "select" as const, options: [{value: "yes"}, {value: "no"}]},
     hidden: {hidden: true},
+    reset: {type: "button" as const, confirm: "Reset the answer?"},
+    importResult: {label: "Import .json", type: "file" as const, accept: ".json"},
+    exportResult: {type: "button" as const, label: "Export text/plain"},
   }
-  static actions = {reset: {confirm: "Reset the answer?"}}
-  static convertFrom = {".json": "importResult", p: "importResult"}
-  static convertTo = {"text/plain": "exportResult"}
-  importResult = vi.fn(async (_file: File) => () => { this.data = '{"answer":"imported"}' })
+  importResult = vi.fn(async (_files: File[]) => () => { this.data = '{"answer":"imported"}' })
   exportResult = vi.fn(() => new File(["result"], "result.txt", {type: "text/plain"}))
   reset() { this.setAttribute("answer", "no") }
   protected createRenderRoot() { return this.attachShadow({mode: "open"}) }
@@ -25,7 +26,7 @@ customElements.define("result-test-widget", ResultWidget)
 async function widget(standalone?: string, id = "result") {
   const widget = document.createElement("result-test-widget") as ResultWidget
   widget.id = id
-  if(standalone !== undefined) widget.standalone = standalone
+  if(standalone !== undefined) widget.setAttribute("standalone", standalone)
   widget.innerHTML = '<script type="application/json" slot="data">{"answer":""}</script>'
   document.body.append(widget)
   await widget.updateComplete
@@ -78,7 +79,7 @@ describe("standalone widget drawer", () => {
     button(drawer, "Reset").click()
     await vi.waitFor(() => expect(target.getAttribute("answer")).toBe("no"))
     expect(confirm).toHaveBeenCalledWith("Reset the answer?")
-    target.standalone = null
+    target.removeAttribute("standalone")
     await vi.waitFor(() => expect(drawer.shadowRoot!.querySelector(".drawer")).toBeNull())
     expect(target.dataReady).toBe(true)
   })
@@ -172,14 +173,48 @@ describe("standalone widget drawer", () => {
     expect(request).toHaveBeenCalledTimes(1)
   })
 
-  it("runs only advertised file conversions, and applies an import after preparation", async () => {
+  it("ignores an import prepared before the drawer was reconnected", async () => {
     const target = await widget("")
     const drawer = await mount(target)
     await vi.waitFor(() => expect(target.dataReady).toBe(true))
-    const group = drawer.shadowRoot!.querySelector('[aria-label="Import and export"]')!
-    expect(Array.from(group.querySelectorAll("button")).map(button => button.textContent?.trim())).toEqual([
-      "Import .json", "Export text/plain",
-    ])
+    const input = drawer.shadowRoot!.querySelector<HTMLInputElement>('input[type="file"]')!
+    vi.spyOn(input, "click").mockImplementation(() => {})
+    let finish!: (edit: () => void) => void
+    target.importResult.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    button(drawer, "Import .json").click()
+    Object.defineProperty(input, "files", {value: [new File(["{}"], "test.json")]})
+    input.dispatchEvent(new Event("change"))
+    expect(target.importResult).toHaveBeenCalledOnce()
+    drawer.remove()
+    target.shadowRoot!.append(drawer)
+    await drawer.updateComplete
+    const apply = vi.fn()
+    finish(apply)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {type: "button"}, {type: "file", accept: ".txt"}, {type: "file", accept: ".json", multiple: true},
+    {type: "file", accept: ".json", disabled: "Locked"}, {type: "file", accept: ".json", confirm: "Replace?"},
+  ])("cancels the pending file choice when the control changes to %j", async current => {
+    const target = await widget("")
+    const drawer = await mount(target)
+    await vi.waitFor(() => expect(target.dataReady).toBe(true))
+    const input = drawer.shadowRoot!.querySelector<HTMLInputElement>('input[type="file"]')!
+    vi.spyOn(input, "click").mockImplementation(() => {})
+    button(drawer, "Import .json").click()
+    Object.defineProperty(target, "options", {value: {importResult: current}})
+    Object.defineProperty(input, "files", {value: [new File(["{}"], "test.json")]})
+    input.dispatchEvent(new Event("change"))
+    await drawer.updateComplete
+    expect(target.importResult).not.toHaveBeenCalled()
+  })
+
+  it("runs file actions, and applies an import after preparation", async () => {
+    const target = await widget("")
+    const drawer = await mount(target)
+    await vi.waitFor(() => expect(target.dataReady).toBe(true))
     const input = drawer.shadowRoot!.querySelector<HTMLInputElement>('input[type="file"]')!
     const pick = vi.spyOn(input, "click").mockImplementation(() => {})
     button(drawer, "Import .json").click()
@@ -192,7 +227,7 @@ describe("standalone widget drawer", () => {
     Object.defineProperty(input, "files", {value: [file]})
     input.dispatchEvent(new Event("change"))
     await vi.waitFor(() => expect(target.data).toBe('{"answer":"imported"}'))
-    expect(target.importResult).toHaveBeenCalledWith(file)
+    expect(target.importResult).toHaveBeenCalledWith([file])
     const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
     button(drawer, "Export text/plain").click()
     await vi.waitFor(() => expect(download).toHaveBeenCalledOnce())
@@ -240,16 +275,16 @@ describe("HTTP result storage", () => {
       .mockResolvedValueOnce(new Response(null, {status: 412}))
     const adapter = new HttpWidgetResultStorage(new URL("https://storage.example/quiz"), fetch)
     const {signal} = new AbortController()
-    const data = {type: "application/xml", text: "<result/>"} as const
+    const data = {type: "application/json", text: "{}"} as const
     expect(await adapter.load(signal)).toBeNull()
     const revision = await adapter.save(data, null, signal)
     expect(revision).toBe('"created"')
     expect(fetch).toHaveBeenNthCalledWith(2, "https://storage.example/quiz", expect.objectContaining({
-      method: "PUT", headers: {"Content-Type": "application/xml", "If-None-Match": "*"}, body: "<result/>", signal: expect.any(AbortSignal),
+      method: "PUT", headers: {"Content-Type": "application/json", "If-None-Match": "*"}, body: "{}", signal: expect.any(AbortSignal),
     }))
     await expect(adapter.save(data, revision, signal)).rejects.toBeInstanceOf(WidgetResultConflict)
     expect(fetch).toHaveBeenNthCalledWith(3, "https://storage.example/quiz", expect.objectContaining({
-      method: "PUT", headers: {"Content-Type": "application/xml", "If-Match": '"created"'},
+      method: "PUT", headers: {"Content-Type": "application/json", "If-Match": '"created"'},
     }))
   })
 

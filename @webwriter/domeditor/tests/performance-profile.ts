@@ -449,7 +449,7 @@ async function layoutProfile(mode: LayoutMode, size: number) {
     const scrollTimes: number[] = [], scrollFrameTimes: number[] = []
     const scrolling = await stage('layout scrolling', details, async () => {
       const start = performance.now(), previous = position(), delta = ++scrollCount % 2 ? 180 : -180
-      if(mode === 'canvas') viewer!.wheel(new view.WheelEvent('wheel', {cancelable: true, deltaX: delta}))
+      if(mode === 'canvas') viewer!.handleEvent(new view.WheelEvent('wheel', {cancelable: true, deltaX: delta}))
       else if(mode === 'slides') viewport!.scrollBy({left: delta * 4, behavior: 'instant'})
       else if(mode === 'board') view.scrollBy({left: delta, behavior: 'instant'})
       else view.scrollBy({top: delta, behavior: 'instant'})

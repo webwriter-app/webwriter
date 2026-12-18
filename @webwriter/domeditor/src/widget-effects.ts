@@ -1,56 +1,47 @@
 import {HashType, TokenType, tokenize} from "@csstools/css-tokenizer"
+import type {EffectDeclaration, ReadableSignal, SignalDeclaration} from "../../widget/shapes"
 
-export type WidgetSignal = {get(): unknown}
-/** What a published signal says about itself. `shape` names its value, for example `"table"`. */
-export type WidgetSignalDeclaration = {
-  shape?: string
-  label?: string | Record<string, string>
-  description?: string | Record<string, string>
-}
-export type WidgetEffectDeclaration = {
-  label?: string | Record<string, string>
-  description?: string | Record<string, string>
-  /** The shapes of signals this effect can read. Without it, every signal is accepted. */
-  accepts?: readonly string[]
-  connect(this: Element, source: WidgetSignal, lifetime: AbortSignal): void
-}
-
-type WidgetHost = Element & {
-  effects?: Record<string, unknown>
-  signals?: Record<string, WidgetSignal>
-}
+type WidgetHost = Element & {effects?: unknown, signals?: unknown}
 
 export const isWidgetHost = (element: Element) => element.namespaceURI === "http://www.w3.org/1999/xhtml"
   && element.localName.includes("-")
 
 export function widgetEffectDeclarations(widget: WidgetHost, registry?: CustomElementRegistry) {
   try {
-    const constructor = registry?.get(widget.localName) ?? widget.constructor
-    const declarations = widget.effects ?? (constructor as {effects?: Record<string, unknown>}).effects ?? {}
-    return new Map(Object.entries(declarations).flatMap(([attribute, declaration]) => {
-      const effect = declaration as WidgetEffectDeclaration | null
-      return /^[a-z_][a-z0-9_.-]*$/.test(attribute) && typeof effect?.connect === "function" ? [[attribute, effect]] : []
-    }))
+    // A paste fragment can still be inert. Ask a detached instance for its effect
+    // names without upgrading the pasted nodes or feeding their markup to it.
+    const Constructor = registry?.get(widget.localName)
+    if(Constructor && !(widget instanceof Constructor)) {
+      if(!Array.from(widget.attributes).some(attribute => attribute.value.includes("#") && parseWidgetEffectReference(attribute.value))) {
+        return new Map<string, EffectDeclaration>()
+      }
+      widget = new Constructor()
+    }
+    const declarations = widget.effects
+    if(!declarations || typeof declarations !== "object") return new Map<string, EffectDeclaration>()
+    return new Map(Object.entries(declarations).flatMap(([attribute, effect]) =>
+      /^[a-z_][a-z0-9_.-]*$/.test(attribute) && typeof effect?.connect === "function" ? [[attribute, effect as EffectDeclaration]] : []))
   }
-  catch { return new Map<string, WidgetEffectDeclaration>() }
+  catch { return new Map<string, EffectDeclaration>() }
 }
 
-/** The static `signals` map of the widget's class: one optional declaration for each published signal name. */
-export function widgetSignalDeclarations(widget: WidgetHost, registry?: CustomElementRegistry) {
+/** Metadata and the read-only source it describes come from the same instance entry. */
+export function widgetSignalDeclarations(widget: WidgetHost) {
   try {
-    const constructor = registry?.get(widget.localName) ?? widget.constructor
-    const declarations = (constructor as {signals?: unknown}).signals
-    if(!declarations || typeof declarations !== "object") return new Map<string, WidgetSignalDeclaration>()
+    const declarations = widget.signals
+    if(!declarations || typeof declarations !== "object") return new Map<string, SignalDeclaration>()
     return new Map(Object.entries(declarations).flatMap(([name, declaration]) => {
-      return declaration && typeof declaration === "object" ? [[name, declaration as WidgetSignalDeclaration]] : []
+      const signal = declaration?.signal
+      return name && signal && typeof signal === "object" && typeof signal.get === "function" && !("set" in signal)
+        ? [[name, declaration as SignalDeclaration]] : []
     }))
   }
-  catch { return new Map<string, WidgetSignalDeclaration>() }
+  catch { return new Map<string, SignalDeclaration>() }
 }
 
 /** Whether an effect reads a signal of this declared shape. An effect without `accepts` reads every signal.
  * An effect that lists shapes reads only signals that declare one of them. */
-export function effectAccepts(effect: Pick<WidgetEffectDeclaration, "accepts">, shape: string | undefined) {
+export function effectAccepts(effect: Pick<EffectDeclaration, "accepts">, shape: string | undefined) {
   const accepts = effect.accepts
   if(!Array.isArray(accepts) || !accepts.length) return true
   return typeof shape === "string" && accepts.includes(shape)
@@ -59,13 +50,6 @@ export function effectAccepts(effect: Pick<WidgetEffectDeclaration, "accepts">, 
 const plainText = (text: unknown) => typeof text === "string" ? text
   : text && typeof text === "object" ? (text as Record<string, unknown>).en as string ?? Object.values(text).find(value => typeof value === "string") as string | undefined
   : undefined
-
-export function widgetSignals(widget: WidgetHost) {
-  try {
-    return new Map(Object.entries(widget.signals ?? {}).filter(([name, signal]) => name && typeof signal?.get === "function" && !("set" in signal)))
-  }
-  catch { return new Map<string, WidgetSignal>() }
-}
 
 /** Parse one CSS ID selector immediately followed by an attribute presence selector.
  * The second token names a public signal, so no DOM attribute match is needed. */
@@ -87,10 +71,10 @@ export function widgetEffectReference(id: string, name: string) {
 
 type EffectLink = {
   source: Element
-  signal: WidgetSignal
+  signal: ReadableSignal
   subscriber: Element
   attribute: string
-  connect: WidgetEffectDeclaration["connect"]
+  connect: EffectDeclaration["connect"]
 }
 type EffectOverride = {widget: Element, attribute: string, value: string}
 type EffectStatus = {message: string, cycle?: boolean}
@@ -116,11 +100,11 @@ function effectGraph(root: HTMLElement, supports: (element: Element) => boolean,
     const id = element.getAttribute("id")!
     counts.set(id, (counts.get(id) ?? 0) + 1)
   }
-  const sources = new Map<string, {element: Element, signals: Map<string, WidgetSignal>, declarations: Map<string, WidgetSignalDeclaration>}>()
+  const sources = new Map<string, {element: Element, signals: Map<string, SignalDeclaration>}>()
   for(const host of hosts) {
     onHost?.(host)
     const id = host.getAttribute("id")
-    if(id && counts.get(id) === 1) sources.set(id, {element: host, signals: widgetSignals(host), declarations: widgetSignalDeclarations(host)})
+    if(id && counts.get(id) === 1) sources.set(id, {element: host, signals: widgetSignalDeclarations(host)})
   }
   const links: EffectLink[] = []
   const statuses = new Map<Element, Map<string, EffectStatus>>()
@@ -136,13 +120,13 @@ function effectGraph(root: HTMLElement, supports: (element: Element) => boolean,
       if(!value) continue
       const reference = parseWidgetEffectReference(value)
       const source = reference && sources.get(reference.id)
-      const signal = source && reference && source.signals.get(reference.name)
+      const declaration = source && reference && source.signals.get(reference.name)
       if(!reference) mark(subscriber, attribute, {message: "Use a selector like #sensor[celsius]."})
-      else if(!source || !signal) mark(subscriber, attribute, {message: `Signal unavailable: ${value}`})
-      else if(!effectAccepts(effect, source.declarations.get(reference.name)?.shape)) {
+      else if(!source || !declaration) mark(subscriber, attribute, {message: `Signal unavailable: ${value}`})
+      else if(!effectAccepts(effect, declaration.shape)) {
         mark(subscriber, attribute, {message: `Signal shape not accepted: ${value}. Expected ${effect.accepts!.join(", ")}.`})
       }
-      else links.push({source: source.element, signal, subscriber, attribute, connect: effect.connect})
+      else links.push({source: source.element, signal: declaration.signal, subscriber, attribute, connect: effect.connect})
     }
   }
   return {hosts, sources, links, statuses, mark}
@@ -205,13 +189,12 @@ export function inspectWidgetEffects(root: HTMLElement, widget: Element, support
   const {hosts, sources, statuses} = widgetEffectGraph(root, supports)
   if(!hosts.includes(widget)) return
   /** The sources an effect can select: all, or those whose declared shape the effect accepts. */
-  const choices = (effect?: Pick<WidgetEffectDeclaration, "accepts">) => [...sources].flatMap(([id, {element, signals, declarations}]) => {
+  const choices = (effect?: Pick<EffectDeclaration, "accepts">) => [...sources].flatMap(([id, {element, signals}]) => {
     const label = element.getAttribute("aria-label") || element.getAttribute("title") || element.localName
-    return [...signals.keys()].flatMap(name => {
-      const declaration = declarations.get(name)
-      if(effect && !effectAccepts(effect, declaration?.shape)) return []
+    return [...signals].flatMap(([name, declaration]) => {
+      if(effect && !effectAccepts(effect, declaration.shape)) return []
       const value = widgetEffectReference(id, name)
-      const signalLabel = plainText(declaration?.label)
+      const signalLabel = plainText(declaration.label)
       return [{value, label: signalLabel ? `${label} ${signalLabel} ${value}` : `${label} ${value}`}]
     })
   })
@@ -295,7 +278,9 @@ export function mountWidgetEffects(root: HTMLElement, {supports = isWidgetHost, 
     for(const [widget, effects] of active) {
       for(const [attribute, previous] of effects) {
         const current = next.get(widget)?.get(attribute)
-        if(current && current.source === previous.source && current.signal === previous.signal && current.connect === previous.connect) {
+        // A localized effects getter can return a fresh object and method on each read.
+        // An existing link still owns its lifetime while its endpoints and signal match.
+        if(current && current.source === previous.source && current.signal === previous.signal) {
           next.get(widget)!.delete(attribute)
           continue
         }

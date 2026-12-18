@@ -1,28 +1,29 @@
 // @vitest-environment happy-dom
 import {Signal} from "signal-polyfill"
 import {afterEach, expect, it, vi} from "vitest"
-import {effectAccepts, inspectWidgetEffects, isWidgetHost, mountWidgetEffects, parseWidgetEffectReference, validateWidgetEffect, widgetEffectReference, widgetSignalDeclarations, type WidgetSignal} from "./widget-effects"
+import type {ReadableSignal} from "../../widget/shapes"
+import {effectAccepts, inspectWidgetEffects, isWidgetHost, mountWidgetEffects, parseWidgetEffectReference, validateWidgetEffect, widgetEffectDeclarations, widgetEffectReference, widgetSignalDeclarations} from "./widget-effects"
 
 const settle = () => new Promise(resolve => setTimeout(resolve))
 
 class ReactiveSource extends HTMLElement {
   value = new Signal.State(2)
-  signals = {value: new Signal.Computed(() => this.value.get())}
+  signals = {value: {shape: "number", signal: new Signal.Computed(() => this.value.get())}}
 }
 customElements.define("reactive-source", ReactiveSource)
 
 class ReactiveTransform extends HTMLElement {
-  static effects = {
-    left: {connect(this: ReactiveTransform, source: WidgetSignal, lifetime: AbortSignal) { this.bind(this.left, source, lifetime) }},
-    right: {connect(this: ReactiveTransform, source: WidgetSignal, lifetime: AbortSignal) { this.bind(this.right, source, lifetime) }},
+  effects = {
+    left: {connect(this: ReactiveTransform, source: ReadableSignal, lifetime: AbortSignal) { this.bind(this.left, source, lifetime) }},
+    right: {connect(this: ReactiveTransform, source: ReadableSignal, lifetime: AbortSignal) { this.bind(this.right, source, lifetime) }},
   }
-  left = new Signal.State<WidgetSignal | null>(null)
-  right = new Signal.State<WidgetSignal | null>(null)
+  left = new Signal.State<ReadableSignal | null>(null)
+  right = new Signal.State<ReadableSignal | null>(null)
   binds = 0
   signals = {
-    total: new Signal.Computed(() => Number(this.left.get()?.get() ?? 0) + Number(this.right.get()?.get() ?? 0)),
+    total: {shape: "number", signal: new Signal.Computed(() => Number(this.left.get()?.get() ?? 0) + Number(this.right.get()?.get() ?? 0))},
   }
-  bind(input: Signal.State<WidgetSignal | null>, source: WidgetSignal, lifetime: AbortSignal) {
+  bind(input: Signal.State<ReadableSignal | null>, source: ReadableSignal, lifetime: AbortSignal) {
     this.binds++
     input.set(source)
     lifetime.addEventListener("abort", () => input.set(null), {once: true})
@@ -31,7 +32,7 @@ class ReactiveTransform extends HTMLElement {
 customElements.define("reactive-transform", ReactiveTransform)
 
 class ReactiveDisplay extends HTMLElement {
-  static effects = {
+  effects = {
     effect: {connect(this: ReactiveDisplay, source: Signal.Computed<number>, lifetime: AbortSignal) {
       const render = () => {
         if(lifetime.aborted) return
@@ -120,13 +121,13 @@ it("resolves late definitions and disconnects when a source ID becomes ambiguous
   runtime = mountWidgetEffects(document.body)
   expect(sum.left.get()).toBeNull()
   customElements.define("reactive-late-source", class extends ReactiveSource {})
-  await vi.waitFor(() => expect(sum.signals.total.get()).toBe(2))
+  await vi.waitFor(() => expect(sum.signals.total.signal.get()).toBe(2))
   const duplicate = document.createElement("span")
   duplicate.id = "source"
   document.body.prepend(duplicate)
   await vi.waitFor(() => expect(sum.left.get()).toBeNull())
   duplicate.remove()
-  await vi.waitFor(() => expect(sum.signals.total.get()).toBe(2))
+  await vi.waitFor(() => expect(sum.signals.total.signal.get()).toBe(2))
   expect(sum.getAttribute("left")).toBe("#source[value]")
 })
 
@@ -139,7 +140,7 @@ it("re-reads the links only for content that can change them", async () => {
   const onChange = vi.fn()
   runtime = mountWidgetEffects(document.body, {onChange})
   await settle()
-  expect(sum.signals.total.get()).toBe(2)
+  expect(sum.signals.total.signal.get()).toBe(2)
   onChange.mockClear()
 
   // Ordinary editing: new blocks, inline formatting and their removal.
@@ -151,7 +152,7 @@ it("re-reads the links only for content that can change them", async () => {
   paragraph.remove()
   await settle()
   expect(onChange).not.toHaveBeenCalled()
-  expect(sum.signals.total.get()).toBe(2)
+  expect(sum.signals.total.signal.get()).toBe(2)
 
   // A wrapper without an ID of its own that brings a duplicate ID.
   const wrapper = document.createElement("section")
@@ -160,7 +161,7 @@ it("re-reads the links only for content that can change them", async () => {
   await vi.waitFor(() => expect(sum.left.get()).toBeNull())
   expect(onChange).toHaveBeenCalledTimes(1)
   wrapper.remove()
-  await vi.waitFor(() => expect(sum.signals.total.get()).toBe(2))
+  await vi.waitFor(() => expect(sum.signals.total.signal.get()).toBe(2))
 
   // A wrapper that brings a widget, and the removal of a wrapped source.
   const nested = document.createElement("section")
@@ -174,17 +175,28 @@ it("re-reads the links only for content that can change them", async () => {
 })
 
 class TableSource extends HTMLElement {
-  static signals = {history: {shape: "table", label: "History"}, level: {shape: "number"}}
-  signals = {history: new Signal.Computed(() => ({columns: ["a"], rows: [[1]]})), level: new Signal.Computed(() => 1), loose: new Signal.Computed(() => 0)}
+  signals = {
+    history: {shape: "table", label: "History", signal: new Signal.Computed(() => ({columns: ["a"], rows: [[1]]}))},
+    level: {shape: "number", signal: new Signal.Computed(() => 1)},
+    loose: {signal: new Signal.Computed(() => 0)},
+  }
 }
 customElements.define("table-source", TableSource)
 
 class TableReader extends HTMLElement {
-  static effects = {"data-from": {accepts: ["table"], connect(this: TableReader, source: WidgetSignal, lifetime: AbortSignal) {
-    this.sources.push(source)
-    lifetime.addEventListener("abort", () => this.sources.pop(), {once: true})
-  }}}
-  sources: WidgetSignal[] = []
+  get effects() {
+    return {"data-from": {
+      label: this.lang === "de" ? "Daten" : "Data",
+      accepts: ["table"],
+      connect(this: TableReader, source: ReadableSignal, lifetime: AbortSignal) {
+        this.sources.push(source)
+        this.lifetimes.push(lifetime)
+        lifetime.addEventListener("abort", () => this.sources.pop(), {once: true})
+      },
+    }}
+  }
+  lifetimes: AbortSignal[] = []
+  sources: ReadableSignal[] = []
 }
 customElements.define("table-reader", TableReader)
 
@@ -197,15 +209,15 @@ it("lists and connects only sources whose declared shape an effect accepts", asy
   runtime = mountWidgetEffects(document.body)
   await settle()
   expect(reader.sources).toHaveLength(1)
-  const effect = (TableReader as unknown as {effects: Record<string, {accepts: string[]}>}).effects["data-from"]
+  const effect = reader.effects["data-from"]
   const state = inspectWidgetEffects(document.body, reader, isWidgetHost)!
   expect(state.choices(effect).map(choice => choice.value)).toEqual(["#t[history]"])
   expect(state.choices(effect)[0].label).toContain("History")
-  // An effect that does not restrict shapes sees every signal, declared or not.
+  // An effect that does not restrict shapes sees every signal, even without a shape.
   expect(state.choices().map(choice => choice.value)).toEqual(["#t[history]", "#t[level]", "#t[loose]"])
 })
 
-it("leaves a link to an undeclared or differently shaped signal unconnected and says why", async () => {
+it("leaves a link to a signal with no shape or a different shape unconnected and says why", async () => {
   document.body.innerHTML = `
     <table-source id="t"></table-source>
     <table-reader id="r" data-from="#t[level]"></table-reader>
@@ -220,12 +232,25 @@ it("leaves a link to an undeclared or differently shaped signal unconnected and 
   expect(validateWidgetEffect(document.body, reader, "data-from", "#t[history]", isWidgetHost)).toBeUndefined()
 })
 
-it("reads shape declarations from the static signals map and ignores malformed ones", () => {
-  const declared = widgetSignalDeclarations(document.createElement("table-source") as TableSource)
+it("reads metadata only alongside a read-only signal on the instance", () => {
+  const table = document.createElement("table-source") as TableSource
+  const declared = widgetSignalDeclarations(table)
   expect(declared.get("history")?.shape).toBe("table")
-  class Bad extends HTMLElement { static signals = {a: null, b: 3, c: {shape: "number"}} }
+  expect(declared.get("history")?.signal).toBe(table.signals.history.signal)
+  class Bad extends HTMLElement {
+    signals = {
+      empty: null,
+      missing: {shape: "number"},
+      writable: {signal: new Signal.State(1)},
+      unwrapped: {get: () => 1},
+      valid: {signal: {get: () => 2}},
+    }
+  }
+  Object.assign(Bad, {effects: {from: {connect() {}}}, signals: {other: {shape: "number"}}})
   customElements.define("bad-signals", Bad)
-  expect([...widgetSignalDeclarations(document.createElement("bad-signals") as Bad).keys()]).toEqual(["c"])
+  const bad = document.createElement("bad-signals")
+  expect([...widgetSignalDeclarations(bad).keys()]).toEqual(["valid"])
+  expect(widgetEffectDeclarations(bad).size).toBe(0)
   expect(effectAccepts({}, undefined)).toBe(true)
   expect(effectAccepts({accepts: []}, undefined)).toBe(true)
   expect(effectAccepts({accepts: ["table"]}, undefined)).toBe(false)
@@ -257,4 +282,69 @@ it("discovers and connects signals from widgets nested inside container widgets"
   expect(outerDisplay.values).toEqual([2, 7])
   expect(inspectWidgetEffects(document.body, outerDisplay, isWidgetHost)?.choices().map(c => c.value)).toContain("#nested[value]")
   expect(validateWidgetEffect(document.body, outerDisplay, "effect", "#nested[value]", isWidgetHost)).toBeUndefined()
+})
+
+it("keeps a getter's connection until the signal or source changes and cleans up on destroy", () => {
+  document.body.innerHTML = '<table-source id="t"></table-source><table-reader data-from="#t[history]"></table-reader>'
+  const table = document.getElementById("t") as TableSource
+  const reader = document.querySelector("table-reader") as TableReader
+  runtime = mountWidgetEffects(document.body)
+  expect(reader.sources[0]).toBe(table.signals.history.signal)
+  reader.lang = "de"
+  runtime.refresh()
+  expect(widgetEffectDeclarations(reader).get("data-from")?.label).toBe("Daten")
+  expect(reader.lifetimes).toHaveLength(1)
+
+  const replacement = document.createElement("table-source") as TableSource
+  table.signals.history = replacement.signals.history
+  runtime.refresh()
+  expect(reader.lifetimes[0].aborted).toBe(true)
+  expect(reader.sources[0]).toBe(replacement.signals.history.signal)
+  replacement.id = table.id
+  table.replaceWith(replacement)
+  runtime.refresh()
+  expect(reader.lifetimes[1].aborted).toBe(true)
+  expect(reader.lifetimes).toHaveLength(3)
+  runtime.destroy()
+  expect(reader.lifetimes[2].aborted).toBe(true)
+  expect(reader.sources).toEqual([])
+})
+
+it("looks up effects in the destination registry without upgrading a pasted subtree", () => {
+  const connected = vi.fn()
+  class Reader extends HTMLElement {
+    effects = {"data-from": {connect() {}}}
+    connectedCallback() { connected() }
+  }
+  customElements.define("pasted-reader", Reader)
+  const inert = document.implementation.createHTMLDocument()
+  const pasted = inert.createElement("pasted-reader")
+  pasted.setAttribute("data-from", "#original[value]")
+  pasted.innerHTML = "<p>Original</p>"
+  const original = pasted.outerHTML
+  const prototype = Object.getPrototypeOf(pasted)
+  expect([...widgetEffectDeclarations(pasted, customElements).keys()]).toEqual(["data-from"])
+  expect(pasted.outerHTML).toBe(original)
+  expect(Object.getPrototypeOf(pasted)).toBe(prototype)
+  expect(connected).not.toHaveBeenCalled()
+})
+
+it("aborts a partially connected effect if setup throws", () => {
+  const dispose = vi.fn()
+  const report = vi.spyOn(console, "error").mockImplementation(() => {})
+  const target = document.createElement("failed-reader")
+  Object.assign(target, {effects: {input: {connect(_source: ReadableSignal, lifetime: AbortSignal) {
+    lifetime.addEventListener("abort", dispose)
+    throw new Error("failed setup")
+  }}}})
+  target.setAttribute("input", "#t[level]")
+  document.body.innerHTML = '<table-source id="t"></table-source>'
+  document.body.append(target)
+  try {
+    runtime = mountWidgetEffects(document.body)
+    runtime.destroy()
+    expect(report).toHaveBeenCalledOnce()
+    expect(dispose).toHaveBeenCalledOnce()
+  }
+  finally { report.mockRestore() }
 })

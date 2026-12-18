@@ -194,3 +194,61 @@ it("delivers each offline submission once across peer reconnects and duplicate m
     }
   }), propertyOptions(40))
 })
+
+it("binds game intents to the authenticated peer and projects only the player's own inbox", async () => {
+  const keys = await createLiveHostIdentity()
+  const options = {id: "game", serverUrl: "wss://example.test", peer: {hostPublicKey: keys.publicKey, secret: keys.secret}}
+  const host = new LiveSession({...options, role: "host", documentKey: "a", baseHTML: "First",
+    peer: {...options.peer, hostPrivateKey: keys.privateKey}})
+  const join = (id: string) => {
+    const learner = new LiveSession({...options, role: "learner", learner: {id, name: id, color: "#123"}})
+    endpoints.get("host")!.onOpen(id, id)
+    endpoints.get(id)!.onStatus(true)
+    endpoints.get(id)!.onOpen("host", keys.publicKey)
+    return learner
+  }
+  const referee = vi.fn(({state, participantId, action}) => {
+    if(!state) return {board: {turn: "ada"}, inboxes: {ada: "ace", lin: "jack"}, secret: "deck"}
+    if(state.board.turn !== participantId || action !== "play") return
+    return {...state, board: {turn: "lin"}}
+  })
+  const setup = () => host.configureGames([{widget: "cards", tag: "x-cards", players: 2}], referee)
+  setup()
+  let ada = join("ada")
+  const lin = join("lin")
+  try {
+    await Promise.resolve()
+    const first = ada.gameView("cards")!
+    expect(first).toEqual({widget: "cards", game: expect.any(String), revision: 1,
+      members: ["ada", "lin"], participantId: "ada", board: {turn: "ada"}, inbox: "ace"})
+    expect(lin.gameView("cards")).toEqual({...first, participantId: "lin", inbox: "jack"})
+    const forged = {type: "game-action", documentKey: "a", request: {...first, action: "play", board: "cheat"}}
+    endpoints.get("host")!.onMessage("lin", forged)
+    await Promise.resolve()
+    expect(referee).toHaveBeenLastCalledWith(expect.objectContaining({participantId: "lin", state: expect.objectContaining({board: {turn: "ada"}})}))
+    expect(ada.gameView("cards")).toEqual(first)
+    endpoints.get("host")!.onMessage("lin", {type: "game-view", view: first})
+    expect(ada.sendGameAction("cards", "play")).toBe(true)
+    await Promise.resolve()
+    expect(lin.gameView("cards")).toMatchObject({revision: 2, board: {turn: "lin"}})
+    endpoints.get("host")!.onMessage("ada", forged)
+    host.setPaused(true)
+    endpoints.get("host")!.onMessage("lin", {...forged, request: {...lin.gameView("cards"), action: "play"}})
+    expect(referee).toHaveBeenCalledTimes(3)
+    host.setPaused(false)
+    expect(host.steps).toEqual([])
+    expect(host.states).toEqual([])
+    endpoints.get("host")!.onClose("ada")
+    ada.destroy()
+    ada = join("ada")
+    expect(ada.gameView("cards")).toMatchObject({inbox: "ace", revision: 2})
+    host.switchDocument({key: "b", baseHTML: "Second"})
+    expect(ada.gameView("cards")).toBeUndefined()
+    endpoints.get("host")!.onMessage("ada", forged)
+    host.switchDocument({key: "a", baseHTML: "First"})
+    setup()
+    expect(ada.gameView("cards")).toMatchObject({game: first.game, inbox: "ace", revision: 2})
+    expect(referee).toHaveBeenCalledTimes(3)
+  }
+  finally { host.destroy(); ada.destroy(); lin.destroy() }
+})

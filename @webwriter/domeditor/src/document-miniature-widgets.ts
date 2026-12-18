@@ -1,5 +1,6 @@
 import {stripActiveContent} from "./active-content"
 import {normalize, type DocumentDigest, type MiniatureBlock} from "./document-miniature"
+import {setPresentationState} from "./presentation-state.js"
 import {pictureFallback} from "./document-miniature-media"
 
 type Snapdom = typeof import("@zumer/snapdom").snapdom
@@ -28,18 +29,6 @@ export function findWidget(root: ParentNode, key: string) {
 
 export function attachWidgetSnapshots(digest: DocumentDigest, {snapshots}: Pick<WidgetSnapshots, "snapshots">) {
   for(const block of miniatureWidgets(digest, Infinity)) if(snapshots[block.key]) block.snapshot = snapshots[block.key]
-}
-
-/** Widgets that expose their own `CustomStateSet` as `selectionStates` see `:state(ww-miniature)`
- * while they are drawn for a miniature, so they can style themselves for it. */
-function setMiniatureState(elements: HTMLElement[], active: boolean) {
-  for(const element of elements) {
-    try {
-      const states = (element as HTMLElement & {selectionStates?: CustomStateSet}).selectionStates
-      if(typeof states?.add === "function" && typeof states.delete === "function") active ? states.add("ww-miniature") : states.delete("ww-miniature")
-    }
-    catch { /* A widget's own state hook must not stop the drawing. */ }
-  }
 }
 
 /** Cross-origin frames inside a widget cannot be drawn, so those widgets keep their name instead. */
@@ -169,7 +158,7 @@ export async function snapshotReaderCopies(entries: {key: string, element: HTMLE
       copies.set(key, copy)
     }
     if(!copies.size) return {snapshots}
-    setMiniatureState([...copies.values()], true)
+    for(const copy of copies.values()) setPresentationState(copy, "miniature")
     await Promise.race([Promise.allSettled([...copies.values()].map(copy => copy.updateComplete)), wait(350)])
     if(settle) await wait(settle)
     if(signal.aborted) return {snapshots}
@@ -183,7 +172,7 @@ export async function snapshotReaderCopies(entries: {key: string, element: HTMLE
     return {snapshots}
   }
   finally {
-    setMiniatureState([...copies.values()], false)
+    for(const copy of copies.values()) setPresentationState(copy, "miniature", false)
     container.remove()
   }
 }

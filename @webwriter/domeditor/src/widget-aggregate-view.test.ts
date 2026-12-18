@@ -9,20 +9,11 @@ const items = [{id: "a", label: "Alpha"}, {id: "b", label: "Beta"}]
 class SelectionWidget extends HTMLElement {
   static aggregate = {shape: "selection", title: "Selections", items, reference: "b", value: (data: any) => data.choice}
 }
-class OrderingWidget extends HTMLElement {
-  static aggregate = {shape: "ordering", items, reference: ["b", "a"]}
-}
 class NumberWidget extends HTMLElement {
   static aggregate = {shape: "number", reference: 2}
 }
 class TextWidget extends HTMLElement {
   static aggregate = {shape: "text"}
-}
-class SpatialWidget extends HTMLElement {
-  static aggregate = {shape: "spatial", bounds: {width: 10, height: 10}, columns: 2, rows: 2, reference: {x: 1, y: 1}}
-}
-class DistanceWidget extends HTMLElement {
-  static aggregate = {shape: "distancemap", reference: [0]}
 }
 class CustomRenderer extends HTMLElement {
   aggregate?: WidgetAggregateContext
@@ -31,6 +22,12 @@ class CustomRenderer extends HTMLElement {
 }
 class CustomWidget extends HTMLElement {
   static aggregate = {shape: "custom", element: "demo-aggregate-custom-renderer"}
+}
+class FailingRenderer extends HTMLElement {
+  set aggregate(_context: WidgetAggregateContext) { throw new RangeError("Cannot render these values") }
+}
+class InvalidValuesWidget extends HTMLElement {
+  static aggregate = {shape: "custom", element: "demo-aggregate-failing-renderer"}
 }
 class UnknownWidget extends HTMLElement {
   static aggregate = {shape: "unsupported"}
@@ -41,14 +38,13 @@ class ThrowingWidget extends HTMLElement {
 
 for(const [name, constructor] of [
   ["demo-aggregate-selection", SelectionWidget],
-  ["demo-aggregate-ordering", OrderingWidget],
   ["demo-aggregate-number", NumberWidget],
   ["demo-aggregate-text", TextWidget],
-  ["demo-aggregate-spatial", SpatialWidget],
-  ["demo-aggregate-distance", DistanceWidget],
   ["demo-aggregate-custom", CustomWidget],
   ["demo-aggregate-custom-renderer", CustomRenderer],
   ["demo-aggregate-unknown", UnknownWidget],
+  ["demo-aggregate-failing-renderer", FailingRenderer],
+  ["demo-aggregate-invalid", InvalidValuesWidget],
   ["demo-aggregate-throwing", ThrowingWidget],
 ] as const) customElements.define(name, constructor)
 
@@ -59,21 +55,21 @@ afterEach(() => {
   document.body.shadowRoot?.replaceChildren()
 })
 
-function ready(value: unknown, format: WidgetDataSnapshot["format"] = "json", mode: WidgetDataSnapshot["mode"] = "individual"): WidgetDataSnapshot {
-  return {status: "ready", format, mode, text: format === "json" ? JSON.stringify(value) : String(value)}
+function ready(value: unknown, mode: WidgetDataSnapshot["mode"] = "individual"): WidgetDataSnapshot {
+  return {status: "ready", format: "json", mode, text: JSON.stringify(value)}
 }
 function input(view: LiveWidgetAggregateInput["view"], participants: LiveWidgetAggregateInput["participants"]): LiveWidgetAggregateInput {
   return {path: [0], view, participants}
 }
-function participant(id: string, value: unknown, name = id, format: WidgetDataSnapshot["format"] = "json") {
-  return {id, name, snapshot: {data: ready(value, format)}}
+function participant(id: string, value: unknown, name = id) {
+  return {id, name, snapshot: {data: ready(value)}}
 }
-function show(tag: string, data: unknown[], view: LiveWidgetAggregateInput["view"] = "aggregate", format: WidgetDataSnapshot["format"] = "json") {
+function show(tag: string, data: unknown[], view: LiveWidgetAggregateInput["view"] = "aggregate") {
   document.body.innerHTML = `<${tag} id="target"><strong>authored content</strong></${tag}>`
   const widget = document.querySelector(tag)!
   const views = new WidgetAggregateViews(document)
   activeViews.push(views)
-  const people = data.map((value, index) => participant(`p${index + 1}`, value, `Learner ${index + 1}`, format))
+  const people = data.map((value, index) => participant(`p${index + 1}`, value, `Learner ${index + 1}`))
   views.update([input(view, people)], () => widget)
   const layer = document.body.shadowRoot!.querySelector<HTMLElement>(".◆live-aggregates")!
   return {widget, views, people, layer, panel: layer.shadowRoot!.querySelector<HTMLElement>("section")!}
@@ -114,13 +110,6 @@ describe("live widget aggregate views", () => {
     expect(rows[1].querySelector(".reference")).not.toBeNull()
   })
 
-  it("renders ordering frequencies and reference cells", () => {
-    const {panel} = show("demo-aggregate-ordering", [["b", "a"], ["a", "b"], ["b", "a"]])
-    expect(panel.querySelectorAll("table tr")).toHaveLength(3)
-    expect([...panel.querySelectorAll("table tr:nth-child(2) td")].map(cell => cell.textContent)).toEqual(["1", "2"])
-    expect(panel.querySelectorAll("td.reference")).toHaveLength(2)
-  })
-
   it("renders finite number counts and the reference statistic", () => {
     const {panel} = show("demo-aggregate-number", [1, 2, 2, 3])
     expect(panel.textContent).toContain("Median 2")
@@ -134,23 +123,6 @@ describe("live widget aggregate views", () => {
     expect(panel.querySelector("ul")?.textContent).toContain("Learner 1: Hello hello world")
   })
 
-  it("renders spatial density cells and outlines the reference cell", () => {
-    const {panel} = show("demo-aggregate-spatial", [{x: 1, y: 1}, [{x: 1, y: 1}, {x: 9, y: 9}], {x: 9, y: 9}])
-    const cells = [...panel.querySelectorAll<HTMLElement>(".density span")]
-    expect(cells).toHaveLength(4)
-    expect(cells[0].title).toContain(": 2 responses")
-    expect(cells[3].title).toContain(": 2 responses")
-    expect(cells[0].className).toBe("target")
-  })
-
-  it("plots distance map points from numeric feature vectors", () => {
-    const {panel} = show("demo-aggregate-distance", [[0], [1], [3]])
-    const points = [...panel.querySelectorAll("svg circle")]
-    expect(points).toHaveLength(3)
-    expect(points.every(point => Number.isFinite(Number(point.getAttribute("cx"))) && Number.isFinite(Number(point.getAttribute("cy"))))).toBe(true)
-    expect(points.map(point => point.querySelector("title")?.textContent)).toEqual(["Learner 1", "Learner 2", "Learner 3"])
-  })
-
   it("passes a frozen context to a registered custom renderer", () => {
     const {panel} = show("demo-aggregate-custom", [{choice: "a"}])
     const renderer = panel.querySelector("demo-aggregate-custom-renderer") as CustomRenderer
@@ -160,19 +132,10 @@ describe("live widget aggregate views", () => {
     expect(Object.isFrozen(renderer.connectedContext?.samples[0].value)).toBe(true)
   })
 
-  it.each(["demo-aggregate-unknown", "demo-aggregate-throwing"])("falls back to learner thumbnails for %s", tag => {
+  it.each(["demo-aggregate-unknown", "demo-aggregate-throwing", "demo-aggregate-invalid"])("falls back to learner thumbnails for %s", tag => {
     const {panel} = show(tag, [{choice: "a"}])
     expect(panel.querySelector("h3")?.textContent).toBe("Learner snapshots")
     expect(panel.textContent).toContain("Learner 1")
-  })
-
-  it("renders XML snapshots through an explicit extractor", () => {
-    class XmlTextWidget extends HTMLElement {
-      static aggregate = {shape: "text", value: (data: unknown) => String(data).match(/<answer>(.*?)<\/answer>/)?.[1] ?? ""}
-    }
-    customElements.define("demo-aggregate-xml", XmlTextWidget)
-    const {panel} = show("demo-aggregate-xml", ["<answer>XML answer</answer>"], "aggregate", "xml")
-    expect(panel.textContent).toContain("XML answer")
   })
 
   it("honors the selected view and updates participant filters and replayed snapshots", () => {

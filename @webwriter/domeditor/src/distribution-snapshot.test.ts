@@ -17,9 +17,9 @@ describe("browser distribution validation", () => {
     expect(validator.validate(undefined, page('<p>after</p>', {...policy, permissions: ["edit", "delete"]}))).toBe(false)
   })
 
-  it("ignores legacy and runtime classes while validating authored classes", () => {
+  it("ignores legacy markers while validating authored classes", () => {
     const before = page('<p class="original">before</p>')
-    const marked = page('<p class="◆selected original  ww-beforeprint">after</p>')
+    const marked = page('<p class="◆selected original  ◆">after</p>')
     const validator = createBrowserDistributionValidator(before)
     expect(validator.validate(undefined, marked)).toBe(true)
     expect(validator.validate(undefined, marked.replace("original", "changed"))).toBe(false)

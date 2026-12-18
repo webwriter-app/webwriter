@@ -11,18 +11,19 @@ import {isWidgetOptionsState} from "../widget-options"
 import {effectiveDistribution} from "../distribution-dom"
 import {hasPresentationState} from "../presentation-state.js"
 import {language, setLanguage} from "../site-language"
-import type {ActionDeclaration, OptionDeclaration, PermissionDeclaration} from "../../../lit/index"
+import type {OptionDeclaration} from "../../../lit/index"
 
 class OptionsWidget extends HTMLElement {
-  static options = {
-    count: {type: Number, label: {_: "Count", de: "Anzahl"}, min: 0},
-    shuffled: {type: Boolean},
-    data: {type: Object, attribute: "widget-data"},
+  options = {
+    count: {type: "number", label: {_: "Count", de: "Anzahl"}, min: 0},
+    shuffled: {type: "checkbox"},
+    data: {type: "object", attribute: "widget-data"},
     mode: {type: "select", options: [{value: "a", label: {_: "A"}}, {value: "b"}]},
-    handler: {type: String, attribute: "onclick"},
-    internal: {type: String, attribute: false},
+    handler: {type: "text", attribute: "onclick"},
+    internal: {type: "text", attribute: false},
+    reset: {type: "button", label: {_: "Reset"}},
+    missing: {type: "button"},
   }
-  static actions = {reset: {label: {_: "Reset"}}, missing: {}}
   internal = ""
   get count() { return Number(this.getAttribute("count") ?? 0) }
   get shuffled() { return this.hasAttribute("shuffled") }
@@ -44,17 +45,15 @@ class LitOptionsWidget extends LitElement {
     stateOnly: {state: true},
     allowRetry: {type: Boolean, attribute: "allow-retry", reflect: true},
   }
-  static options = {
-    fooBar: {type: String},
-    explicit: {type: String, attribute: "option-name"},
-    localOnly: {type: String},
-    stateOnly: {type: String},
-  }
-  static permissions = {
-    allowRetry: {label: {_: "Allow retry", de: "Erneut versuchen"}},
-    hidden: {hidden: true},
-    localOnly: {},
-  } satisfies Record<string, PermissionDeclaration>
+  options = {
+    fooBar: {type: "text"},
+    explicit: {type: "text", attribute: "option-name"},
+    localOnly: {type: "text"},
+    stateOnly: {type: "text"},
+    allowRetry: {type: "checkbox", permission: true, label: {_: "Allow retry", de: "Erneut versuchen"}},
+    hidden: {type: "checkbox", permission: true, hidden: true},
+    localPermission: {type: "checkbox", permission: true, attribute: false},
+  } satisfies Record<string, OptionDeclaration>
   declare allowRetry: boolean
   declare fooBar: string
   declare explicit: string
@@ -97,6 +96,61 @@ beforeEach(() => {
 })
 
 afterAll(() => editor.destroy())
+
+function beginWidgetTransaction(widget: Element, signal: AbortSignal) {
+  widget.dispatchEvent(new CustomEvent("ww-transaction", {bubbles: true, composed: true, detail: {signal}}))
+}
+
+describe("widget undo lifetimes", () => {
+  it("groups changes across sync boundaries and finishes at abort", () => {
+    document.body.innerHTML = '<demo-widget id="w"></demo-widget>'
+    const widget = document.body.firstElementChild!
+    editor.doc.syncFromDOM()
+    const original = editor.toHTML(true)
+    const lifetime = new AbortController()
+    beginWidgetTransaction(widget, lifetime.signal)
+    widget.setAttribute("first", "1")
+    editor.doc.syncFromDOM()
+    widget.setAttribute("second", "2")
+    editor.doc.syncFromDOM()
+    lifetime.abort()
+    const changed = editor.toHTML(true)
+    expect(changed).toContain('second="2"')
+    editor.doc.undo()
+    expect(editor.toHTML(true)).toBe(original)
+    editor.doc.redo()
+    expect(editor.toHTML(true)).toBe(changed)
+  })
+
+  it("ignores invalid starts, closes on removal and expires abandoned lifetimes", async () => {
+    document.body.innerHTML = "<demo-widget></demo-widget>"
+    const widget = document.body.firstElementChild!
+    const close = vi.fn()
+    const group = vi.spyOn(editor.doc, "beginUndoGroup").mockReturnValue(close)
+    try {
+      beginWidgetTransaction(widget, AbortSignal.abort())
+      widget.dispatchEvent(new Event("ww-transaction", {bubbles: true}))
+      beginWidgetTransaction(document.body, new AbortController().signal)
+      expect(group).not.toHaveBeenCalled()
+      const lifetime = new AbortController()
+      beginWidgetTransaction(widget, lifetime.signal)
+      beginWidgetTransaction(widget, new AbortController().signal)
+      expect(group).toHaveBeenCalledOnce()
+      widget.remove()
+      editor.features.widget.flushMutations()
+      await Promise.resolve()
+      expect(close).toHaveBeenCalledOnce()
+      document.body.append(widget)
+      vi.useFakeTimers()
+      beginWidgetTransaction(widget, new AbortController().signal)
+      lifetime.abort()
+      expect(close).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(10_000)
+      expect(close).toHaveBeenCalledTimes(2)
+    }
+    finally { group.mockRestore(); vi.useRealTimers() }
+  })
+})
 
 describe("WidgetFeature fullscreen widget presentation", () => {
   async function withFullscreen(run: (change: (element: Element | null, origin?: EventTarget) => void) => void | Promise<void>) {
@@ -234,11 +288,7 @@ describe("WidgetFeature fullscreen widget presentation", () => {
 })
 
 describe("WidgetFeature", () => {
-  const widgetTransactionEvent = (widget: Element, phase: "start" | "end") => {
-    widget.dispatchEvent(new CustomEvent(`ww-transaction${phase}`, {bubbles: true, composed: true}))
-  }
-
-  it("groups delayed widget changes and participant data through the last nested end, excluding remote changes", async () => {
+  it("groups delayed widget changes and participant data until the last nested lifetime ends, excluding remote changes", async () => {
     editor.schema.extendWidgets([{tagName: "demo-widget", editingConfig: {sharedData: true}}])
     document.body.innerHTML = '<demo-widget id="outer"><demo-widget id="inner"><script type="application/json" slot="data">{"answer":0}</script></demo-widget></demo-widget>'
     editor.features.widget.refresh()
@@ -246,10 +296,12 @@ describe("WidgetFeature", () => {
     const outer = document.querySelector("#outer")!, inner = document.querySelector("#inner")!
     const data = inner.querySelector("script")!
     await editor.doc.widgetData.whenReady()
-    widgetTransactionEvent(outer, "start")
+    const outerLifetime = new AbortController()
+    beginWidgetTransaction(outer, outerLifetime.signal)
     outer.setAttribute("status", "updated")
-    widgetTransactionEvent(inner, "start")
-    widgetTransactionEvent(outer, "end")
+    const innerLifetime = new AbortController()
+    beginWidgetTransaction(inner, innerLifetime.signal)
+    outerLifetime.abort()
     await new Promise(resolve => setTimeout(resolve))
     editor.doc.doc.transact(() => {
       const shared = sharedDOMBody(editor.doc.doc).toArray().find(node => node instanceof Y.XmlElement && node.getAttribute("id") === "outer") as Y.XmlElement
@@ -257,7 +309,7 @@ describe("WidgetFeature", () => {
     }, "remote")
     inner.setAttribute("status", "updated")
     data.textContent = '{"answer":1}'
-    widgetTransactionEvent(inner, "end")
+    innerLifetime.abort()
 
     editor.doc.undo()
     await new Promise(resolve => setTimeout(resolve))
@@ -277,7 +329,7 @@ describe("WidgetFeature", () => {
     const removed = document.querySelector("#removed")!, retained = document.querySelector("#retained")!
     const p = document.querySelector("p")!
     editor.doc.syncFromDOM()
-    widgetTransactionEvent(removed, "start")
+    beginWidgetTransaction(removed, new AbortController().signal)
     removed.remove()
     await new Promise(resolve => setTimeout(resolve))
     p.setAttribute("title", "separate")
@@ -287,7 +339,7 @@ describe("WidgetFeature", () => {
 
     vi.useFakeTimers()
     try {
-      widgetTransactionEvent(retained, "start")
+      beginWidgetTransaction(retained, new AbortController().signal)
       retained.setAttribute("status", "timed out")
       vi.advanceTimersByTime(10_000)
       p.setAttribute("title", "after timeout")
@@ -295,7 +347,7 @@ describe("WidgetFeature", () => {
       expect(retained.getAttribute("status")).toBe("timed out")
       expect(p.hasAttribute("title")).toBe(false)
 
-      widgetTransactionEvent(retained, "start")
+      beginWidgetTransaction(retained, new AbortController().signal)
       retained.setAttribute("status", "closed on teardown")
       editor.features.widget.disable()
       p.setAttribute("title", "after teardown")
@@ -313,8 +365,9 @@ describe("WidgetFeature", () => {
     document.body.innerHTML = '<demo-widget id="empty"></demo-widget>'
     const widget = document.querySelector("#empty")!
     editor.doc.syncFromDOM()
-    widgetTransactionEvent(widget, "start")
-    widgetTransactionEvent(widget, "end")
+    const widgetLifetime = new AbortController()
+    beginWidgetTransaction(widget, widgetLifetime.signal)
+    widgetLifetime.abort()
     editor.doc.undo()
     expect(document.querySelector("#empty")).toBeNull()
   })
@@ -666,49 +719,42 @@ describe("WidgetFeature", () => {
 
 })
 
-describe("printing class", () => {
-  const settle = () => new Promise(resolve => setTimeout(resolve))
-
-  it("marks widgets between beforeprint and afterprint without authoring the class", async () => {
-    document.body.innerHTML = '<demo-widget class="keep"></demo-widget><p>Text</p>'
+describe("native printing", () => {
+  it("leaves widget classes untouched throughout printing, including widgets inserted during printing", async () => {
+    document.body.innerHTML = '<demo-widget class="keep ww-full-width"></demo-widget>'
     editor.features.widget.refresh()
     const widget = document.querySelector("demo-widget")!
-    editor.doc.syncFromDOM()
-    const before = sharedHTML()
-    window.dispatchEvent(new Event("beforeprint"))
-    expect(widget.classList.contains("ww-beforeprint")).toBe(true)
-    expect(document.querySelector("p")!.hasAttribute("class")).toBe(false)
-    await settle()
-    expect(sharedHTML()).toBe(before)
-    expect(editor.toHTML(true)).not.toContain("ww-beforeprint")
-    expect(editor.toHTML(true)).toContain('class="keep"')
-    window.dispatchEvent(new Event("afterprint"))
-    expect(widget.getAttribute("class")).toBe("keep")
+    const added = document.createElement("demo-widget")
+    const mutations: MutationRecord[] = []
+    const observer = new MutationObserver(records => mutations.push(...records))
+    observer.observe(document.body, {subtree: true, attributeFilter: ["class"]})
+    try {
+      window.dispatchEvent(new Event("beforeprint"))
+      document.body.append(added)
+      await new Promise(resolve => setTimeout(resolve))
+      expect(widget.className).toBe("keep ww-full-width")
+      expect(added.hasAttribute("class")).toBe(false)
+    }
+    finally {
+      window.dispatchEvent(new Event("afterprint"))
+      mutations.push(...observer.takeRecords())
+      observer.disconnect()
+    }
+    expect(mutations).toEqual([])
+    expect(sharedHTML()).toContain('class="keep ww-full-width"')
+    expect(editor.toHTML(true)).toContain('class="keep ww-full-width"')
   })
 
-  it("marks widgets added while printing, keeps the class through remote updates and removes an empty class attribute", async () => {
-    document.body.innerHTML = '<demo-widget></demo-widget>'
+  it("treats a class matching the former print marker as authored through sync, undo and export", () => {
+    document.body.innerHTML = '<demo-widget class="ww-beforeprint"></demo-widget>'
     editor.features.widget.refresh()
-    window.dispatchEvent(new Event("beforeprint"))
-    const added = document.createElement("demo-widget")
-    document.body.append(added)
-    await settle()
-    expect(added.classList.contains("ww-beforeprint")).toBe(true)
+    expect(sharedHTML()).toContain('class="ww-beforeprint"')
+    editor.doc.stopCapturing()
+    document.querySelector("demo-widget")!.removeAttribute("class")
     editor.doc.syncFromDOM()
     editor.doc.undo()
-    await settle()
-    expect(sharedHTML()).not.toContain("ww-beforeprint")
-    window.dispatchEvent(new Event("afterprint"))
-    for(const widget of document.querySelectorAll("demo-widget")) expect(widget.hasAttribute("class")).toBe(false)
-  })
-
-  it("stops listening when the feature is disabled", () => {
-    document.body.innerHTML = '<demo-widget></demo-widget>'
-    editor.features.widget.refresh()
-    editor.features.widget.disable()
-    window.dispatchEvent(new Event("beforeprint"))
-    expect(document.querySelector("demo-widget")!.hasAttribute("class")).toBe(false)
-    editor.features.widget.enable()
+    expect(document.querySelector("demo-widget")!.className).toBe("ww-beforeprint")
+    expect(editor.toHTML(true)).toContain('class="ww-beforeprint"')
   })
 })
 
@@ -759,11 +805,13 @@ describe("widget editing config", () => {
 describe("widget options", () => {
   it("keeps a saved effect link whose signal shape the effect does not accept in the choices", () => {
     customElements.define("demo-shape-source", class extends HTMLElement {
-      static signals = {total: {shape: "number"}, rows: {shape: "table"}}
-      signals = {total: {get: () => 1}, rows: {get: () => ({columns: [], rows: []})}}
+      signals = {
+        total: {shape: "number", signal: {get: () => 1}},
+        rows: {shape: "table", signal: {get: () => ({columns: [], rows: []})}},
+      }
     })
     customElements.define("demo-shape-receiver", class extends HTMLElement {
-      static effects = {"data-from": {label: {_: "Data"}, accepts: ["table"], connect() {}}}
+      effects = {"data-from": {label: {_: "Data"}, accepts: ["table"], connect() {}}}
     })
     editor.schema.extendWidgets([{tagName: "demo-shape-source"}, {tagName: "demo-shape-receiver"}])
     document.body.innerHTML = '<demo-shape-source id="s"></demo-shape-source><demo-shape-receiver id="r" data-from="#s[total]"></demo-shape-receiver>'
@@ -776,11 +824,11 @@ describe("widget options", () => {
 
   it("authors declared effect attributes through the options panel and rejects circular edits", () => {
     customElements.define("demo-effect-options", class extends HTMLElement {
-      static effects = {
+      effects = {
         effect: {label: {_: "Primary input"}, connect() {}},
         "effect-secondary": {label: {_: "Secondary input"}, connect() {}},
       }
-      signals = {output: {get: () => 1}}
+      signals = {output: {signal: {get: () => 1}}}
     })
     editor.schema.extendWidgets([{tagName: "demo-effect-options"}])
     document.body.innerHTML = '<demo-effect-options id="a"></demo-effect-options><demo-effect-options id="b"></demo-effect-options>'
@@ -836,9 +884,11 @@ describe("widget options", () => {
     expect(set(false)).toBe(true)
     expect(widget.hasAttribute("allow-retry")).toBe(false)
 
-    Object.defineProperty(widget, "permissions", {configurable: true, value: {allowRetry: {disabled: true}}})
+    expect(() => editor.features.widget.setOption(widget, "allowRetry", true)).toThrow("no option")
+    expect(editor.features.widget.setPermission(widget, "fooBar", true)).toBe(false)
+    Object.defineProperty(widget, "options", {configurable: true, get: () => ({allowRetry: {type: "checkbox", permission: true, disabled: true}})})
     expect(set(true)).toBe(false)
-    Object.defineProperty(widget, "permissions", {value: {}})
+    Object.defineProperty(widget, "options", {value: {}})
     expect(state().widgetPermissions).toBeUndefined()
     expect(set(true)).toBe(false)
 
@@ -869,15 +919,15 @@ describe("widget options", () => {
     const state = editor.features.widget.getOptionsState([document.body, widget])!
     setLanguage(originalLanguage, false)
     expect(state.path).toEqual([1])
-    expect(state.options).toEqual([
+    expect(state.options).toMatchObject([
       {name: "count", type: "number", label: "Anzahl", attribute: "count", value: 3, min: 0},
-      {name: "shuffled", type: "boolean", label: "Shuffled", attribute: "shuffled", value: true},
+      {name: "shuffled", type: "checkbox", label: "Shuffled", attribute: "shuffled", value: true},
       {name: "data", type: "object", label: "Data", attribute: "widget-data", value: [1, 2]},
       {name: "mode", type: "select", label: "Mode", attribute: "mode", value: "b", choices: [{value: "a", label: "A"}, {value: "b", label: "b"}]},
-      {name: "handler", type: "string", label: "Handler", attribute: "onclick", value: null},
-      {name: "internal", type: "string", label: "Internal", attribute: null, value: ""},
+      {name: "handler", type: "text", label: "Handler", attribute: "onclick", value: null},
+      {name: "internal", type: "text", label: "Internal", attribute: null, value: ""},
     ])
-    expect(state.actions).toEqual([{name: "reset", label: "Reset"}])
+    expect(state.actions).toEqual([{name: "reset", type: "button", label: "Reset", order: 6}])
     expect(editor.features.widget.getOptionsState([document.body, document.querySelector("p")!])).toBeNull()
   })
 
@@ -900,7 +950,7 @@ describe("widget options", () => {
     document.body.innerHTML = '<demo-lit-options id="options-widget"></demo-lit-options>'
     const widget = document.querySelector("demo-lit-options") as LitOptionsWidget
     await widget.updateComplete
-    Object.defineProperty(widget, "dynamicOptions", {value: {notAllowed: {type: Boolean, inverted: true}}})
+    Object.defineProperty(widget, "options", {value: {notAllowed: {type: "checkbox", inverted: true}}})
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
     const options = () => editor.features.widget.getOptionsState([widget])!.options
@@ -920,7 +970,7 @@ describe("widget options", () => {
     document.body.innerHTML = '<demo-lit-options id="options-widget"></demo-lit-options>'
     const widget = document.querySelector("demo-lit-options") as LitOptionsWidget
     await widget.updateComplete
-    Object.defineProperty(widget, "dynamicOptions", {value: {notAllowed: {type: Boolean, attribute: false}}})
+    Object.defineProperty(widget, "options", {value: {notAllowed: {type: "checkbox", attribute: false}}})
     editor.doc.syncFromDOM()
     editor.getActionHandler("setWidgetOption")({type: "setWidgetOption", path: [0], localName: "demo-lit-options", name: "notAllowed", value: true})
     expect(widget.hasAttribute("not-allowed")).toBe(false)
@@ -961,16 +1011,17 @@ describe("widget options", () => {
     expect(sharedHTML()).not.toContain("foobar=")
   })
 
-  it("accepts legacy dynamicOptions and reads their current reflected values", () => {
+  it("reads current reflected values through the instance options getter", () => {
     document.body.innerHTML = '<demo-options detailed-feedback grading-method="partial" count="3"></demo-options>'
     const widget = document.querySelector("demo-options")!
-    Object.defineProperty(widget, "dynamicOptions", {get: () => ({
-      "detailed-feedback": {type: "boolean", label: {_: "Show detailed feedback"}},
+    const {count} = (widget as OptionsWidget).options
+    Object.defineProperty(widget, "options", {get: () => ({
+      "detailed-feedback": {type: "checkbox", label: {_: "Show detailed feedback"}},
       "grading-method": {type: "select", options: [{value: "pass-fail"}, {value: "partial"}]},
-      count: {type: String, label: {_: "Legacy count"}},
+      count,
     })})
     const options = () => editor.features.widget.getOptionsState([widget])!.options
-    expect(options().find(option => option.name === "detailed-feedback")).toMatchObject({type: "boolean", value: true})
+    expect(options().find(option => option.name === "detailed-feedback")).toMatchObject({type: "checkbox", value: true})
     expect(options().find(option => option.name === "grading-method")).toMatchObject({value: "partial"})
     expect(options().find(option => option.name === "count")).toMatchObject({type: "number", value: 3})
     editor.features.widget.setOption(widget, "detailed-feedback", false)
@@ -995,14 +1046,13 @@ describe("widget options", () => {
 
 describe("widget element conversions", () => {
   class ConversionWidget extends HTMLElement {
-    convertFrom = {ul: this.loadList, ".quiz": this.loadFile, "text/plain": this.loadFile}
-    get convertTo() {
-      return this.hasAttribute("disable-export") ? {} : {
-        ul: this.toList, details: this.toDetails, ".quiz": this.toFile, "text/plain": this.toFile,
-      }
+    options = {loadFile: {type: "file", accept: ".quiz,text/plain"}, toFile: {type: "button"}}
+    static conversions = {
+      ul: {from: "loadList", to: "toList"},
+      details: {to: "toDetails"},
     }
 
-    async loadFile(file: File) {
+    async loadFile([file]: File[]) {
       const text = await file.text()
       if(!text.trim()) throw new Error("The quiz file is empty.")
       const item = this.ownerDocument.createElement("li")
@@ -1028,6 +1078,7 @@ describe("widget element conversions", () => {
     }
 
     toDetails() {
+      if(this.hasAttribute("disable-export")) return null
       if(this.hasAttribute("data-live")) return document.querySelector("details")
       const result = this.ownerDocument.createDocumentFragment()
       for(const item of Array.from(this.children)) {
@@ -1097,7 +1148,7 @@ describe("widget element conversions", () => {
 
   it("uses a statically advertised importer and preserves an existing media caption", () => {
     class InteractiveVideo extends HTMLElement {
-      static convertFrom = {video: "loadVideo"}
+      static conversions = {video: {from: "loadVideo"}}
       loadVideo(fragment: DocumentFragment) {
         this.setAttribute("src", fragment.firstElementChild!.getAttribute("src")!)
       }
@@ -1128,12 +1179,9 @@ describe("widget element conversions", () => {
   it("imports a file by extension in one undo step without replacing the widget", async () => {
     const {widget, state} = selectFileWidget()
     expect(state.targets.map(target => target.tag)).toEqual(["ul", "details"])
-    expect(state.imports).toEqual([".quiz", "text/plain"])
-    expect(state.exports).toEqual([".quiz", "text/plain"])
-    const importFile = editor.getActionHandler("importWidgetFile")
     const file = new File(["New question"], "lesson.QUIZ")
     expect(file.type).toBe("")
-    await expect(importFile({type: "importWidgetFile", sourceId: state.sourceId, format: ".quiz", file})).resolves.toBe(true)
+    await expect(feature.runAction(widget, "loadFile", false, [file])).resolves.toBe(true)
     expect(document.querySelector("demo-conversion")).toBe(widget)
     expect(sharedHTML()).toContain('<demo-conversion id="quiz"><li>New question</li></demo-conversion>')
     editor.doc.undo()
@@ -1146,11 +1194,8 @@ describe("widget element conversions", () => {
     const {widget, state} = selectFileWidget()
     const original = editor.toHTML(true)
     const method = vi.spyOn(widget, "loadFile")
-    Object.defineProperty(widget, "convertFrom", {value: {"text/plain": "loadFile"}})
-    const runImport = (file: File) => editor.getActionHandler("importWidgetFile")({
-      type: "importWidgetFile", sourceId: state.sourceId, format: "text/plain", file,
-    })
-    await expect(runImport(new File(["Wrong type"], "lesson.txt", {type: "image/png"}))).rejects.toThrow("Choose a text/plain file")
+    const runImport = (file: File) => feature.runAction(widget, "loadFile", false, [file])
+    await expect(runImport(new File(["Wrong type"], "lesson.txt", {type: "image/png"}))).rejects.toThrow("Choose a file matching")
     expect(method).not.toHaveBeenCalled()
     await expect(runImport(new File([], "lesson.txt", {type: "text/plain"}))).rejects.toThrow("The quiz file is empty")
     expect(editor.toHTML(true)).toBe(original)
@@ -1160,10 +1205,8 @@ describe("widget element conversions", () => {
     const {widget, state} = selectFileWidget()
     let finish!: (apply: () => void) => void
     const prepared = new Promise<() => void>(resolve => { finish = resolve })
-    Object.defineProperty(widget, "convertFrom", {value: {".quiz": () => prepared}})
-    const pending = editor.getActionHandler("importWidgetFile")({
-      type: "importWidgetFile", sourceId: state.sourceId, format: ".quiz", file: new File([], "lesson.quiz"),
-    })
+    widget.loadFile = () => prepared
+    const pending = feature.runAction(widget, "loadFile", false, [new File([], "lesson.quiz")])
     widget.firstElementChild!.textContent = "Concurrent edit"
     const apply = vi.fn()
     finish(apply)
@@ -1180,67 +1223,55 @@ describe("widget element conversions", () => {
   ])("reports a failed import with the widget's message or a generic one (%s)", async (_name, handler, message) => {
     const {widget, state} = selectFileWidget()
     const original = editor.toHTML(true)
-    Object.defineProperty(widget, "convertFrom", {value: {".quiz": handler}})
-    await expect(editor.getActionHandler("importWidgetFile")({
-      type: "importWidgetFile", sourceId: state.sourceId, format: ".quiz", file: new File(["x"], "lesson.quiz"),
-    })).rejects.toThrow(new RegExp(`^${message.replace(/\./g, "\\.")}$`))
+    Object.defineProperty(widget, "loadFile", {value: handler})
+    await expect(feature.runAction(widget, "loadFile", false, [new File(["x"], "lesson.quiz")])).rejects.toThrow(message)
+    expect(feature.getOptionsState([widget])?.actions[0].error).toBe(message)
     expect(editor.toHTML(true)).toBe(original)
   })
 
-  it("declines an import or export quietly when the handler returns null or false", async () => {
-    const {widget, state} = selectFileWidget()
+  it("reports declined imports without changing the widget", async () => {
+    const {widget} = selectFileWidget()
     const original = editor.toHTML(true)
-    Object.defineProperty(widget, "convertFrom", {value: {".quiz": () => null}})
-    Object.defineProperty(widget, "convertTo", {value: {".quiz": () => false}})
-    await expect(editor.getActionHandler("importWidgetFile")({
-      type: "importWidgetFile", sourceId: state.sourceId, format: ".quiz", file: new File(["x"], "lesson.quiz"),
-    })).resolves.toBe(false)
-    await expect(editor.getActionHandler("exportWidgetFile")({type: "exportWidgetFile", sourceId: state.sourceId, format: ".quiz"}))
-      .resolves.toBe(false)
+    Object.defineProperty(widget, "loadFile", {value: () => null})
+    await expect(feature.runAction(widget, "loadFile", false, [new File(["x"], "lesson.quiz")]))
+      .rejects.toThrow("The file could not be imported into the selected widget.")
     expect(editor.toHTML(true)).toBe(original)
   })
 
-  it("gives a failed export or element conversion without a message a generic text", async () => {
+  it("gives a failed element conversion without a message a generic text", () => {
     const {widget, state} = selectFileWidget()
-    Object.defineProperty(widget, "convertTo", {value: {".quiz": () => { throw new Error() }, ul: () => { throw new Error("  ") }}})
-    await expect(editor.getActionHandler("exportWidgetFile")({type: "exportWidgetFile", sourceId: state.sourceId, format: ".quiz"}))
-      .rejects.toThrow("The selected widget could not export this file.")
+    Object.defineProperty(widget, "toList", {value: () => { throw new Error("  ") }})
     expect(() => run(state.sourceId, "ul")).toThrow("The selected element could not be converted.")
   })
 
-  it("reads a key that is a tag as an element conversion and a key that is a format as a file conversion", () => {
+  it("ignores file formats in element conversion maps", () => {
     document.body.innerHTML = '<demo-conversion id="quiz"><li>Original</li></demo-conversion>'
     const widget = document.querySelector<ConversionWidget>("demo-conversion")!
     const handler = () => null
-    Object.defineProperty(widget, "convertFrom", {value: {ul: handler, ".json": handler, "application/json": handler, JSON: handler, "x-y": handler}})
-    Object.defineProperty(widget, "convertTo", {value: {details: handler, ".txt": handler, "text/plain": handler, TXT: handler, txt: handler}})
-    feature.refresh()
-    editor.doc.syncFromDOM()
-    editor.features.selection.captureElement(widget)
-    const state = feature.getConversionState()!
-    // A tag key never lists a file format, and a format key never lists a tag. Unknown tags list neither.
-    expect(state.targets.map(target => target.tag)).toEqual(["details"])
-    expect(state.imports).toEqual([".json", "application/json"])
-    expect(state.exports).toEqual([".txt", "text/plain"])
+    const original = ConversionWidget.conversions
+    try {
+      Object.defineProperty(ConversionWidget, "conversions", {value: {
+        ul: {from: handler}, details: {to: handler}, ".txt": {to: handler}, "text/plain": {to: handler},
+        TXT: {to: handler}, txt: {to: handler}, "x-y": {to: handler},
+      }})
+      feature.refresh()
+      editor.doc.syncFromDOM()
+      editor.features.selection.captureElement(widget)
+      const state = feature.getConversionState()!
+      expect(state.targets.map(target => target.tag)).toEqual(["details"])
+      expect(state).not.toHaveProperty("imports")
+      expect(state).not.toHaveProperty("exports")
+    }
+    finally { ConversionWidget.conversions = original }
   })
 
-  it("exports a matching File without creating an undo step", async () => {
-    const {widget, state} = selectFileWidget()
-    const undoGroup = vi.spyOn(editor.doc, "beginUndoGroup")
-    try {
-      const exportFile = editor.getActionHandler("exportWidgetFile")
-      const result = await exportFile({type: "exportWidgetFile", sourceId: state.sourceId, format: "text/plain"})
-      expect(result).toBeInstanceOf(File)
-      const file = result as File
-      expect(file.name).toBe("lesson.quiz")
-      expect(await file.text()).toBe("Original")
-      expect(undoGroup).not.toHaveBeenCalled()
-      expect(document.querySelector("demo-conversion")).toBe(widget)
-      Object.defineProperty(widget, "convertTo", {value: {".quiz": () => new File([], "wrong.zip")}})
-      await expect(exportFile({type: "exportWidgetFile", sourceId: state.sourceId, format: ".quiz"}))
-        .rejects.toThrow("must return a .quiz file")
-    }
-    finally { undoGroup.mockRestore() }
+  it("returns an exported File to the host without changing the widget", async () => {
+    const {widget} = selectFileWidget()
+    const file = await feature.runAction(widget, "toFile") as File
+    expect(file).toBeInstanceOf(File)
+    expect(file.name).toBe("lesson.quiz")
+    expect(await file.text()).toBe("Original")
+    expect(document.querySelector("demo-conversion")).toBe(widget)
   })
 
   it.each(["data-decline", "data-throw"])("leaves the source intact when a loader fails (%s)", attribute => {
@@ -1400,17 +1431,30 @@ describe("widget contract edge cases", () => {
 describe("widget sharing controls", () => {
   afterEach(() => document.head.replaceChildren())
 
-  it.each(["application/json", "application/xml"])("reports only the direct scoped %s data block", type => {
+  it("reports only the direct scoped JSON data block", () => {
+    const type = "application/json"
     editor.schema.extendWidgets([{tagName: "demo-widget", editingConfig: {sharedData: true}}])
-    const value = type === "application/json" ? '{"answers":{}}' : '<answers />'
+    const value = '{"answers":{}}'
     document.body.innerHTML = `<demo-widget><div><script slot="data" type="${type}">nested</script></div><script slot="data" type="${type}">${value}</script></demo-widget>`
     const widget = document.querySelector("demo-widget")!
     const state = editor.features.widget.getOptionsState([document.body, widget])!
     expect(state.data).toEqual({type, value})
     expect(isWidgetOptionsState(state)).toBe(true)
     expect(isWidgetOptionsState({...state, data: {type: "text/javascript", value}})).toBe(false)
-    widget.querySelector(":scope > script")!.remove()
+    widget.querySelector(":scope > script")!.setAttribute("type", "application/xml")
     expect(editor.features.widget.getOptionsState([document.body, widget])?.data).toBeUndefined()
+  })
+
+  it("reports the inherited response block even when a scope override comes first", () => {
+    editor.schema.extendWidgets([{tagName: "demo-widget", editingConfig: {sharedData: true}}])
+    document.body.innerHTML = `<demo-widget data-scope="group">
+      <script slot="data" type="application/json" data-scope="individual">{"hand":[]}</script>
+      <script slot="data" type="application/json">{"board":[]}</script>
+    </demo-widget>`
+    const widget = document.querySelector("demo-widget")!
+    expect(editor.features.widget.getOptionsState([widget])?.data?.value).toBe('{"board":[]}')
+    widget.lastElementChild!.remove()
+    expect(editor.features.widget.getOptionsState([widget])?.data?.value).toBe('{"hand":[]}')
   })
 
   it("offers sharing without widget options, retains rules while off and removes grouping independently", async () => {
@@ -1424,27 +1468,27 @@ describe("widget sharing controls", () => {
     expect(editor.features.widget.getOptionsState([document.body, widget])?.sharing?.mode).toBe("individual")
     const share = editor.getActionHandler("setWidgetSharing"), group = editor.getActionHandler("setWidgetGrouping")
     share({type: "setWidgetSharing", ...reference, enabled: true})
-    expect(widget.hasAttribute("shared")).toBe(false)
-    expect(effectiveDistribution(widget)?.config.scope).toBe("all")
+    expect(widget.getAttribute("data-scope")).toBe("all")
+    expect(effectiveDistribution(widget)).toBeNull()
     const rules = defaultGroupingRules("stable")
     group({type: "setWidgetGrouping", ...reference, grouping: rules})
-    expect(widget.hasAttribute("shared")).toBe(false)
-    expect(effectiveDistribution(widget)?.config.scope).toBe("group")
+    expect(widget.getAttribute("data-scope")).toBe("group")
+    expect(effectiveDistribution(widget)).toBeNull()
     expect(widget.lastChild?.nodeType).toBe(7)
     expect(readWidgetGrouping(widget)).toEqual(rules)
     const state = editor.features.widget.getOptionsState([document.body, widget])!
     expect(isWidgetOptionsState(state)).toBe(true)
     expect(isWidgetOptionsState({...state, sharing: {...state.sharing, grouping: {version: 99}}})).toBe(false)
     share({type: "setWidgetSharing", ...reference, enabled: false})
-    expect(widget.hasAttribute("shared")).toBe(false)
-    expect(effectiveDistribution(widget)?.config.scope).toBe("individual")
+    expect(widget.getAttribute("data-scope")).toBe("individual")
+    expect(effectiveDistribution(widget)).toBeNull()
     expect(readWidgetGrouping(widget)).toEqual(rules)
     share({type: "setWidgetSharing", ...reference, enabled: true})
-    expect(widget.hasAttribute("shared")).toBe(false)
-    expect(effectiveDistribution(widget)?.config.scope).toBe("group")
+    expect(widget.getAttribute("data-scope")).toBe("group")
+    expect(effectiveDistribution(widget)).toBeNull()
     group({type: "setWidgetGrouping", ...reference, grouping: null})
-    expect(widget.hasAttribute("shared")).toBe(false)
-    expect(effectiveDistribution(widget)?.config.scope).toBe("all")
+    expect(widget.getAttribute("data-scope")).toBe("all")
+    expect(effectiveDistribution(widget)).toBeNull()
     expect(readWidgetGrouping(widget)).toBeNull()
   })
 
@@ -1452,19 +1496,19 @@ describe("widget sharing controls", () => {
     const {defaultGroupingRules} = await import("../widget-grouping.js")
     const {readWidgetGrouping} = await import("../widget-grouping-dom")
     editor.schema.extendWidgets([{tagName: "demo-widget", editingConfig: {sharedData: true}}])
-    document.body.innerHTML = '<demo-widget id="undo-sharing" shared></demo-widget>'
+    document.body.innerHTML = '<demo-widget id="undo-sharing" data-scope="all"></demo-widget>'
     editor.doc.syncFromDOM()
     editor.doc.stopCapturing()
     const widget = document.querySelector("demo-widget")!
     editor.getActionHandler("setWidgetGrouping")({type: "setWidgetGrouping", path: [0], localName: widget.localName,
       widgetId: widget.id, grouping: defaultGroupingRules("undo")})
     editor.doc.undo()
-    expect(widget.getAttribute("shared")).toBe("")
+    expect(widget.getAttribute("data-scope")).toBe("all")
     expect(effectiveDistribution(widget)).toBeNull()
     expect(readWidgetGrouping(widget)).toBeNull()
     editor.doc.redo()
-    expect(widget.hasAttribute("shared")).toBe(false)
-    expect(effectiveDistribution(widget)?.config.scope).toBe("group")
+    expect(widget.getAttribute("data-scope")).toBe("group")
+    expect(effectiveDistribution(widget)).toBeNull()
     expect(readWidgetGrouping(widget)?.seed).toBe("undo")
   })
 
@@ -1473,18 +1517,19 @@ describe("widget sharing controls", () => {
     document.body.innerHTML = '<demo-widget id="replacement"></demo-widget>'
     const action = editor.getActionHandler("setWidgetSharing")
     expect(() => action({type: "setWidgetSharing", path: [0], localName: "demo-widget", widgetId: "original", enabled: true})).toThrow("changed")
-    expect(document.querySelector("demo-widget")?.hasAttribute("shared")).toBe(false)
+    expect(document.querySelector("demo-widget")?.hasAttribute("data-scope")).toBe(false)
   })
 
   it("preserves a native grouping instruction in document and clipboard exports and import", async () => {
     const {defaultGroupingRules} = await import("../widget-grouping.js")
     const {writeWidgetGrouping, readWidgetGrouping} = await import("../widget-grouping-dom")
     editor.schema.extendWidgets([{tagName: "demo-widget", editingConfig: {sharedData: true}}])
-    document.body.innerHTML = '<demo-widget id="portable" shared="group"><script type="application/json" slot="data">{}</script></demo-widget>'
+    document.body.innerHTML = '<demo-widget id="portable" data-scope="group"><script type="application/json" slot="data">{}</script></demo-widget>'
     const widget = document.querySelector("demo-widget")!
     const rules = defaultGroupingRules("export")
     writeWidgetGrouping(widget, rules)
     const html = editor.toHTML(true)
+    expect(html).toContain('data-scope="group"')
     expect(html).toContain("<?ww-grouping ")
     expect(editor.toHTML(false, false)).toContain("<html")
     const imported = editor.parseHTMLFragment(html).fragment
@@ -1501,10 +1546,16 @@ describe("dynamic widget inspector declarations", () => {
   it("supports localized groups and lets empty or failing instance declarations suppress static maps", () => {
     document.body.innerHTML = '<demo-options count="3"></demo-options>'
     const widget = document.querySelector("demo-options")!
-    Object.defineProperty(widget, "optionGroups", {value: {main: {label: {_: "General"}, collapsible: true}}})
-    expect(editor.features.widget.getOptionsState([widget])!.groups).toEqual([{name: "main", label: "General", collapsible: true}])
-    Object.defineProperty(widget, "options", {get: () => ({})})
-    Object.defineProperty(widget, "actions", {get: () => { throw Error("Not ready") }})
+    let broken = false
+    Object.defineProperty(widget, "options", {get: () => {
+      if(broken) throw Error("Not ready")
+      return {main: {label: {_: "General"}, open: true, controls: {count: {type: "number"}, reset: {type: "button"}}}}
+    }})
+    expect(editor.features.widget.getOptionsState([widget])).toMatchObject({
+      groups: [{name: "main", label: "General", open: true}],
+      options: [{name: "count", group: "main"}], actions: [{name: "reset", group: "main"}],
+    })
+    broken = true
     expect(editor.features.widget.getOptionsState([widget])).toMatchObject({options: [], actions: []})
     expect(() => editor.features.widget.setOption(widget, "count", 7)).toThrow("no option")
   })
@@ -1513,7 +1564,7 @@ describe("dynamic widget inspector declarations", () => {
     document.body.innerHTML = '<demo-options count="3"></demo-options>'
     const widget = document.querySelector("demo-options")!
     let locked = false
-    Object.defineProperty(widget, "options", {get: () => ({count: {type: Number, [availability]: locked}})})
+    Object.defineProperty(widget, "options", {get: () => ({count: {type: "number", [availability]: locked}})})
     expect(editor.features.widget.getOptionsState([widget])!.options[0].value).toBe(3)
     locked = true
     expect(editor.features.widget.setOption(widget, "count", 7)).toBe(false)
@@ -1529,7 +1580,7 @@ describe("dynamic widget inspector declarations", () => {
     document.body.innerHTML = '<demo-options count="3" mode="a"><!--keep--><p>Keep</p></demo-options>'
     const widget = document.querySelector("demo-options")!
     Object.defineProperty(widget, "options", {value: {
-      count: {type: Number, control: "range", min: 1, max: 10, steps: [1, 3, 10], unit: "px"},
+      count: {type: "range", min: 1, max: 10, steps: [1, 3, 10], unit: "px"},
       mode: {type: "select", options: [{value: "a"}]},
     }})
     expect(editor.features.widget.setOption(widget, "count", 4)).toBe(false)
@@ -1568,11 +1619,27 @@ describe("dynamic widget inspector declarations", () => {
     post.mockRestore()
   })
 
+  it("rejects option and permission writes and actions guarded by unsupported callbacks", async () => {
+    document.body.innerHTML = '<demo-options count="3"></demo-options>'
+    const widget = document.querySelector("demo-options")!
+    const legacy = vi.fn(() => false)
+    Object.assign(widget, {
+      options: {count: {type: "number", readOnly: legacy}, allow: {type: "checkbox", permission: true, disabled: legacy}, reset: {type: "button", confirm: legacy}},
+    })
+    const feature = editor.features.widget
+    expect(feature.setOption(widget, "count", 4)).toBe(false)
+    expect(feature.setPermission(widget, "allow", true)).toBe(false)
+    expect(await feature.runAction(widget, "reset", true)).toBe(false)
+    expect(widget.getAttribute("count")).toBe("3")
+    expect(widget.hasAttribute("allow")).toBe(false)
+    expect(legacy).not.toHaveBeenCalled()
+  })
+
   it("rechecks action availability and confirmation, and keeps confirmed changes undoable", async () => {
     document.body.innerHTML = '<demo-options count="3"></demo-options>'
     const widget = document.querySelector("demo-options")!
     let disabled = false
-    Object.defineProperty(widget, "actions", {get: () => ({reset: {confirm: "Reset?", disabled}})})
+    Object.defineProperty(widget, "options", {get: () => ({reset: {type: "button", confirm: "Reset?", disabled}})})
     const feature = editor.features.widget
     expect(await feature.runAction(widget, "reset")).toBe(false)
     disabled = true
@@ -1610,17 +1677,15 @@ describe("dynamic widget inspector declarations", () => {
 
 
 class AdvancedOptionsWidget extends HTMLElement {
-  static options = {
-    duration: {type: Number, control: "duration", min: 0, max: 100000, step: 0.25},
-    blocks: {type: "select", multiple: true, control: "tree", options: [
+  options = {
+    duration: {type: "duration", min: 0, max: 100000, step: 0.25},
+    blocks: {type: "tree", options: [
       {label: "Movement", children: [{value: "move"}, {value: "turn"}]}, {value: "stop"},
     ]},
     source: {type: "reference", selector: "demo-options"},
+    importFiles: {type: "file", accept: ".txt,text/plain"},
+    importMany: {type: "file", multiple: true},
   } satisfies Record<string, OptionDeclaration>
-  static actions = {
-    importFiles: {input: {type: "file", accept: ".txt,text/plain"}},
-    importMany: {input: {type: "file", multiple: true}},
-  } satisfies Record<string, ActionDeclaration>
   get duration() { return Number(this.getAttribute("duration") ?? 0) }
   get blocks() { return JSON.parse(this.getAttribute("blocks") ?? "[]") }
   get source() { return this.getAttribute("source") }
@@ -1677,7 +1742,7 @@ describe("specialized widget options", () => {
   it("fails safely for invalid reference selectors and excludes self unless explicitly allowed", () => {
     const widget = advancedWidget()
     Object.defineProperty(widget, "options", {configurable: true, value: {source: {type: "reference", selector: "["}}})
-    expect(editor.features.widget.getOptionsState([widget])!.options[0]).toMatchObject({disabled: true, choices: []})
+    expect(editor.features.widget.getOptionsState([widget])!.options[0]).toMatchObject({disabled: "Invalid reference selector", choices: []})
     expect(editor.features.widget.setOption(widget, "source", "advanced")).toBe(false)
     Object.defineProperty(widget, "options", {value: {source: {type: "reference", selector: "advanced-options-widget", excludeSelf: false}}})
     expect(editor.features.widget.setOption(widget, "source", "advanced")).toBe(true)
@@ -1779,7 +1844,7 @@ describe("widget file-input actions", () => {
     const widget = advancedWidget()
     const method = vi.spyOn(widget, "importFiles")
     let disabled = false, accept = ".txt"
-    Object.defineProperty(widget, "actions", {get: () => ({importFiles: {disabled, input: {type: "file", accept}}})})
+    Object.defineProperty(widget, "options", {get: () => ({importFiles: {disabled, type: "file", accept}})})
     const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {})
     try {
       const feature = editor.features.widget

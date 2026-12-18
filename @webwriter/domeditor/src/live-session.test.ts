@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest"
 import * as Y from "yjs"
 import {LiveSession} from "./live-session"
+import {emptyDistributionConfig, encodeDistributionConfig} from "./distribution.js"
 
 const sessions: LiveSession[] = []
 
@@ -16,6 +17,31 @@ const create = (options: ConstructorParameters<typeof LiveSession>[0]) => {
 }
 
 describe("LiveSession", () => {
+  it("keeps solution blocks out of local welcomes and document switches", () => {
+    const document = '<demo-widget data-answer="public"><template><script type=application/json slot=soluti&#111;n>private</script><script type="application/xml; charset=utf-8" slot="solution"><key/></script></template><script type=application/json slot=data>public</script></demo-widget>'
+    const shared = '<demo-widget data-answer="public"><template></template><script type=application/json slot=data>public</script></demo-widget>'
+    const host = create({id: "solutions", role: "host", documentKey: "a", baseHTML: document})
+    const learner = create({id: "solutions", role: "learner"})
+    expect(learner.baseHTML).toBe(shared)
+    expect(document).toContain("private")
+    host.switchDocument({key: "b", baseHTML: document.replace("private", "new secret")})
+    expect(learner.documentKey).toBe("b")
+    expect(learner.baseHTML).toBe(shared)
+    host.switchDocument({key: "c", baseHTML: "<p>Public</p><script type=application/json slot=solution>unclosed secret"})
+    expect(learner.baseHTML).toBe("<p>Public</p>")
+  })
+
+  it("filters solution blocks inside serialized insertion recipes before a welcome", () => {
+    const item = {id: "element:x-question", label: "Question", html: "<x-question><template><p>Prompt</p></template></x-question>"}
+    const policy = {...emptyDistributionConfig(), permissions: ["insert" as const], add: [item.id], items: [item]}
+    const carrier = (config: typeof policy) => `<?ww-distribute ${encodeDistributionConfig(config)}?>`
+    const secret = '<script slot="solution" type="application/json">"secret"</script>'
+    const authored = {...policy, items: [{...item, html: item.html.replace("</template>", `${secret}</template>`)}]}
+    create({id: "recipes", role: "host", baseHTML: `<article>${carrier(authored)}</article>`})
+    const learner = create({id: "recipes", role: "learner"})
+    expect(learner.baseHTML).toBe(`<article>${carrier(policy)}</article>`)
+  })
+
   it("keeps the HTTP document and widget sources out of server-backed Yjs synchronization", () => {
     let socketURL = ""
     vi.stubGlobal("WebSocket", class {constructor(url: string) {socketURL = url} send() {} close() {}})

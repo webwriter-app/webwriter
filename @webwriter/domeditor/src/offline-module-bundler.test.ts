@@ -29,14 +29,15 @@ describe("offline import-map resolution", () => {
   })
 })
 
-describe("offline import selection", () => {
-  it("bundles only selected dynamic imports from the declared importer", async () => {
+describe("offline dynamic imports", () => {
+  it("bundles literal dynamic imports and deduplicates their dependencies", async () => {
     const root = "https://cdn.example/widget/"
     const files: Record<string, string> = {
       "/widget/main.js": `import {load} from "./registry.js"; register(load, () => import("./regular.js"));`,
       "/widget/registry.js": `import value from "./shared.js";
         export const load = {one: () => import("./one.js"), two: () => import("./two.js"), shared: () => value};`,
       "/widget/one.js": `import value from "./shared.js"; export default value + 1;`,
+      "/widget/two.js": "export default 5;",
       "/widget/regular.js": `export default 4;`,
       "/widget/shared.js": `export default 2;`,
     }
@@ -45,17 +46,15 @@ describe("offline import selection", () => {
       return source === undefined ? new Response(null, {status: 404}) : new Response(source)
     })
     try {
-      const {js} = await bundleOfflineModules([`${root}main.js`], {}, base, new Map([
-        [`${root}registry.js`, new Set(["./one.js"])],
-      ]))
+      const {js} = await bundleOfflineModules([`${root}main.js`], {}, base)
       const register = vi.fn()
       new Function("register", js)(register)
       const [load, regular] = register.mock.calls[0]
       expect(load.shared()).toBe(2)
       await expect(load.one()).resolves.toMatchObject({default: 3})
-      await expect(load.two()).rejects.toMatchObject({name: "OfflineImportError"})
+      await expect(load.two()).resolves.toMatchObject({default: 5})
       await expect(regular()).resolves.toMatchObject({default: 4})
-      expect(fetcher).not.toHaveBeenCalledWith(`${root}two.js`)
+      expect(fetcher).toHaveBeenCalledWith(`${root}two.js`)
       expect(fetcher.mock.calls.filter(([url]) => url === `${root}shared.js`)).toHaveLength(1)
     }
     finally { fetcher.mockRestore() }

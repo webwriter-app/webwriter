@@ -4,7 +4,6 @@ import type {WebsocketProvider} from "y-websocket"
 import {createSharedDOMTransport} from "./domdoc-transport"
 import {SharedDOMHistory} from "./domdoc-history"
 import {$, cloneWithoutEditorMarkers, createInertScript, isComment, isDocument, isEditorOwnedAttribute, isElement, isText} from "./utility"
-import {printingClass} from "./print-class.js"
 import {affectsAuthoredElementIds, ensureAuthoredElementIds} from "./authored-identities"
 import {updateDocumentPermalinks} from "./document-permalinks"
 import {SVG_NAMESPACE} from "./graphic"
@@ -1518,7 +1517,7 @@ export class SharedDOMDoc {
   }
 
   #isIgnoredClass(name: string) {
-    return name === printingClass || this.ignoreClasses.some(ignored => name.startsWith(ignored))
+    return this.ignoreClasses.some(ignored => name.startsWith(ignored))
   }
 
   #filteredClassValue(value: string) {

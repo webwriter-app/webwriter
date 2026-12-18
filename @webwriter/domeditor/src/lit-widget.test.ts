@@ -2,7 +2,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {html} from "lit"
 import * as Y from "yjs"
-import {LitElementWw, type OptionDeclaration, type WidgetDataContext} from "../../lit/index"
+import {LitElementWw, type OptionDeclaration, type WidgetSnapshot} from "../../lit/index"
 import {widgetDeclarations} from "../../lit/widget-options"
 import {WidgetDataBindings, type WidgetDataConnection, type WidgetDataOptions} from "./widget-data"
 
@@ -16,23 +16,24 @@ function defineProbe(tag: string) {
 }
 
 class ProbeWidget extends LitElementWw {
-  changes: {value: string | null, context: WidgetDataContext}[] = []
-  pending: WidgetDataContext[] = []
-  errors: {error: Error, context: WidgetDataContext}[] = []
-
+  changes: WidgetSnapshot[] = []
   protected createRenderRoot() { return this.attachShadow({mode: "open"}) }
-  protected dataPending(context: WidgetDataContext) { this.pending.push(context) }
-  protected dataChanged(value: string | null, context: WidgetDataContext) { this.changes.push({value, context}) }
-  protected dataError(error: Error, context: WidgetDataContext) { this.errors.push({error, context}) }
+  constructor() {
+    super()
+    this.widgetRuntime.subscribe(() => {
+      const current = this.widgetRuntime.getSnapshot()
+      if(current !== this.changes.at(-1)) this.changes.push(current)
+    })
+  }
   render() { return html`<slot></slot>` }
 }
 
-function makeWidget(shared?: string) {
+function makeWidget(scope?: string) {
   const tag = nextTagName()
   defineProbe(tag)
   const widget = document.createElement(tag) as ProbeWidget
   widget.id = `widget-${nextTag}`
-  if(shared !== undefined) widget.setAttribute("shared", shared)
+  if(scope !== undefined) widget.setAttribute("data-scope", scope)
   const block = document.createElement("script")
   block.type = "application/json"
   block.slot = "data"
@@ -57,21 +58,18 @@ afterEach(() => {
 })
 
 describe("LitElementWw scoped data lifecycle", () => {
-  it("exposes its runtime and accepts state-dependent option and action getters", async () => {
+  it("exposes its runtime and accepts state-dependent options getters", async () => {
     const tag = nextTagName()
     class DeclarativeWidget extends ProbeWidget {
-      static options = {fallback: {type: String}}
-      get options(): Record<string, OptionDeclaration> { return this.hasAttribute("expanded") ? {count: {type: Number}} : {} }
-      get actions() { return {reset: {label: "Reset"}} }
+      get options(): Record<string, OptionDeclaration> { return this.hasAttribute("expanded") ? {count: {type: "number"}, reset: {type: "button", label: "Reset"}} : {} }
     }
     customElements.define(tag, DeclarativeWidget)
     const widget = document.createElement(tag) as DeclarativeWidget
     document.body.append(widget)
     cleanups.push(() => widget.remove())
-    expect(widgetDeclarations(widget, "options")).toEqual({})
+    expect(widgetDeclarations(widget)).toEqual({})
     widget.setAttribute("expanded", "")
-    expect(widgetDeclarations(widget, "options")).toEqual({count: {type: Number}})
-    expect(widgetDeclarations(widget, "actions")).toEqual({reset: {label: "Reset"}})
+    expect(widgetDeclarations(widget)).toEqual({count: {type: "number"}, reset: {type: "button", label: "Reset"}})
     widget.widgetRuntime.setData("text/plain", "written through the runtime")
     expect(widget.data).toBe("written through the runtime")
   })
@@ -81,7 +79,7 @@ describe("LitElementWw scoped data lifecycle", () => {
     class ClashingWidget extends ProbeWidget {
       constructor() {
         super()
-        Object.defineProperty(this, "actions", {value: ["something else"]})
+        Object.defineProperty(this, "options", {value: ["something else"]})
       }
     }
     customElements.define(tag, ClashingWidget)
@@ -90,7 +88,7 @@ describe("LitElementWw scoped data lifecycle", () => {
     try {
       document.body.append(...widgets)
       await tick()
-      expect(warn.mock.calls.filter(([message]) => String(message).includes(`<${tag}> uses "actions"`))).toHaveLength(1)
+      expect(warn.mock.calls.filter(([message]) => String(message).includes(`<${tag}> uses "options"`))).toHaveLength(1)
     }
     finally { widgets.forEach(widget => widget.remove()); warn.mockRestore() }
   })
@@ -112,8 +110,8 @@ describe("LitElementWw scoped data lifecycle", () => {
     expect(widget.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
     block.textContent = '{"answer":"external"}'
     await tick()
-    expect(widget.changes.at(-1)?.value).toBe(block.textContent)
-    expect(widget.changes.at(-1)?.context.mode).toBe("local")
+    expect(widget.changes.at(-1)?.data).toBe(block.textContent)
+    expect(widget.changes.at(-1)?.dataMode).toBe("local")
     expect(() => widget.setData("text/javascript", "alert(1)")).toThrow(TypeError)
     expect(() => widget.setData("application/json", "{}", {SRC: "script.js"})).toThrow(TypeError)
     expect(() => widget.setData("application/xml", "<data></script></data>")).toThrow(TypeError)
@@ -182,20 +180,76 @@ describe("LitElementWw scoped data lifecycle", () => {
     await tick()
     expect(widget.dataReady).toBe(true)
     expect(widget.data).toBe('{"answer":"persisted"}')
-    expect(widget.changes.at(-1)).toMatchObject({value: '{"answer":"persisted"}', context: {block, mode: "individual"}})
-    expect(widget.pending).toEqual([])
+    expect(widget.changes.at(-1)).toMatchObject({data: '{"answer":"persisted"}', dataBlock: block, dataMode: "individual"})
+    expect(widget.changes.at(-1)?.dataReady).toBe(true)
     bindings.destroy()
     doc.destroy()
+  })
+
+  it("rejects retired scope overrides without opening a shared room", async () => {
+    const {widget, block} = makeWidget("group")
+    block.dataset.scope = "player"
+    const resolve = vi.fn()
+    manage(widget, {resolve})
+    await tick()
+    expect(resolve).not.toHaveBeenCalled()
+    expect(widget.changes.at(-1)?.dataError?.message).toMatch(/Unknown widget data-scope/)
+    expect(() => widget.widgetRuntime.setData("application/json", "{}", {"data-scope": "player"})).toThrow(TypeError)
+  })
+
+  it("tracks readiness and player identity per block even when the private block comes first", async () => {
+    const {widget, block} = makeWidget("group")
+    const hand = block.cloneNode(true) as HTMLScriptElement
+    hand.dataset.scope = "individual"
+    hand.textContent = '{"cards":[]}'
+    widget.prepend(hand)
+    const group = new Y.Doc(), individual = new Y.Doc()
+    cleanups.push(() => { group.destroy(); individual.destroy() })
+    let finish!: () => void
+    const ready = new Promise<void>(resolve => { finish = resolve })
+    const bindings = manage(widget, {resolve: ({mode}) => mode === "individual"
+      ? {doc: individual, ready, scopeId: "private", participantId: "p2"}
+      : {doc: group, scopeId: "table", participantId: "p2", members: ["p1", "p2"]}})
+    const runtime = widget.widgetRuntime
+    const table = runtime.getSnapshot()
+    expect(table).toMatchObject({dataBlock: block, dataReady: true, dataMode: "group", scopeId: "table", participantId: "p2", members: ["p1", "p2"]})
+    expect(widget.changes.at(-1)).toMatchObject({dataBlock: block, participantId: "p2", members: ["p1", "p2"]})
+    expect(runtime.getSnapshot("individual")).toMatchObject({dataBlock: hand, dataReady: false})
+    const writeHand = () => runtime.setData("application/json", '{"cards":[3]}', {"data-scope": "individual"})
+    expect(writeHand).toThrowError(DOMException)
+    finish()
+    await tick()
+    expect(runtime.getSnapshot()).toBe(table)
+    expect(runtime.getSnapshot("individual")).toMatchObject({dataReady: true, scopeId: "private", participantId: "p2", members: undefined})
+    writeHand()
+    bindings.sync()
+    await tick()
+    expect(runtime.getSnapshot("individual")).toMatchObject({dataBlock: hand, dataMode: "individual", participantId: "p2"})
+    expect(widget.data).toBe('{"answer":"default"}')
+    expect(individual.getMap("data").toJSON()).toEqual({value: {cards: [3]}})
+    const parent = widget.parentElement!
+    widget.remove()
+    expect(runtime.getSnapshot().participantId).toBeUndefined()
+    expect(writeHand).toThrowError(DOMException)
+    parent.append(widget)
+    await tick()
+    expect(runtime.getSnapshot().members).toEqual(["p1", "p2"])
+    expect(runtime.getSnapshot("individual").participantId).toBe("p2")
+    hand.remove()
+    await tick()
+    expect(runtime.getSnapshot("individual").participantId).toBeUndefined()
+    expect(writeHand).toThrowError(DOMException)
+    expect(widget.data).toBe('{"answer":"default"}')
   })
 
   it("blocks data writes while an asynchronous runtime connection is pending", async () => {
     let resolveReady!: () => void
     const doc = new Y.Doc()
     const ready = new Promise<void>(resolve => { resolveReady = resolve })
-    const {widget, block} = makeWidget("")
+    const {widget, block} = makeWidget("all")
     manage(widget, {resolve: () => ({doc, ready})})
     expect(widget.dataReady).toBe(false)
-    expect(widget.pending.at(-1)).toMatchObject({block, mode: "all"})
+    expect(widget.changes.at(-1)).toMatchObject({dataReady: false, dataBlock: block, dataMode: "all"})
     expect(() => { widget.data = '{"answer":"early"}' }).toThrowError(DOMException)
     expect(block.textContent).toBe('{"answer":"default"}')
     resolveReady()
@@ -213,11 +267,11 @@ describe("LitElementWw scoped data lifecycle", () => {
     widget.data = '{"answer":"local"}'
     bindings.sync()
     await tick()
-    expect(widget.changes.at(-1)?.value).toBe('{"answer":"local"}')
+    expect(widget.changes.at(-1)?.data).toBe('{"answer":"local"}')
     doc.transact(() => (doc.getMap("data").get("value") as Y.Map<unknown>).set("answer", "remote"), "remote")
     await tick()
     expect(widget.data).toBe('{"answer":"remote"}')
-    expect(widget.changes.at(-1)?.value).toBe('{"answer":"remote"}')
+    expect(widget.changes.at(-1)?.data).toBe('{"answer":"remote"}')
     expect(widget.dataReady).toBe(true)
     expect(widget.querySelector('script[slot="data"]')).toBe(block)
     expect([...block.attributes].map(({name, value}) => [name, value])).toEqual(originalAttributes)
@@ -236,33 +290,27 @@ describe("LitElementWw scoped data lifecycle", () => {
     await tick()
     bindings.history("undo")!.undo()
     await tick()
-    expect(JSON.parse(widget.changes.at(-1)!.value!)).toEqual({answer: "default", remote: true})
+    expect(JSON.parse(widget.changes.at(-1)!.data!)).toEqual({answer: "default", remote: true})
     bindings.history("redo")!.redo()
     await tick()
-    expect(JSON.parse(widget.changes.at(-1)!.value!)).toEqual({answer: "local", remote: true})
+    expect(JSON.parse(widget.changes.at(-1)!.data!)).toEqual({answer: "local", remote: true})
     doc.destroy()
   })
 
-  it("prefers the scoped XML block and preserves unrelated authored data and content", async () => {
+  it("keeps unsupported data blocks intact and rejects changing a scoped block to XML", async () => {
     const {widget, block} = makeWidget()
-    block.type = "application/xml"
-    block.textContent = '<data xmlns="urn:example"><!--keep--><answer>default</answer></data>'
-    const unrelated = document.createElement("script")
-    unrelated.type = "text/plain"
-    unrelated.textContent = "unfamiliar authored data"
-    widget.prepend(unrelated)
+    const xml = document.createElement("script")
+    xml.type = "application/xml"
+    xml.slot = "data"
+    xml.textContent = "<data/>"
+    widget.prepend(xml)
     const doc = new Y.Doc()
-    const bindings = manage(widget, {resolve: () => ({doc})})
+    manage(widget, {resolve: () => ({doc})})
     await tick()
-    expect(widget.dataType).toBe("application/xml")
-    widget.data = '<data xmlns="urn:example"><!--keep--><answer>updated</answer></data>'
-    bindings.sync()
-    await tick()
-    expect(widget.changes.at(-1)?.value).toContain("updated")
-    expect(widget.changes.at(-1)?.context.block).toBe(block)
-    expect(widget.data).toContain("<!--keep-->")
-    expect(unrelated.textContent).toBe("unfamiliar authored data")
-    expect(widget.children).toHaveLength(2)
+    expect(widget.widgetRuntime.dataBlock).toBe(block)
+    expect(() => widget.setData("application/xml", "<data/>")).toThrow(TypeError)
+    expect(xml.textContent).toBe("<data/>")
+    expect(block.type).toBe("application/json")
     doc.destroy()
   })
 
@@ -279,17 +327,17 @@ describe("LitElementWw scoped data lifecycle", () => {
     widget.data = '{"answer":"individual"}'
     bindings.sync()
     await tick()
-    widget.setAttribute("shared", "")
+    widget.setAttribute("data-scope", "all")
     await tick()
     expect(widget.data).toBe('{"answer":"default"}')
     expect(widget.dataReady).toBe(true)
     widget.data = '{"answer":"all"}'
     bindings.sync()
     await tick()
-    widget.removeAttribute("shared")
+    widget.removeAttribute("data-scope")
     await tick()
     expect(widget.data).toBe('{"answer":"individual"}')
-    expect(widget.changes.at(-1)?.context.mode).toBe("individual")
+    expect(widget.changes.at(-1)?.dataMode).toBe("individual")
     docs.forEach(doc => doc.destroy())
   })
 
@@ -306,10 +354,10 @@ describe("LitElementWw scoped data lifecycle", () => {
     cleanups.push(() => widget.remove())
     await tick()
     expect(widget.dataReady).toBe(true)
-    expect(widget.changes.at(-1)?.context.mode).toBe("local")
+    expect(widget.changes.at(-1)?.dataMode).toBe("local")
     widget.data = '{"answer":"local standalone"}'
     expect(widget.data).toBe('{"answer":"local standalone"}')
-    expect(widget.changes.at(-1)?.context.mode).toBe("local")
+    expect(widget.changes.at(-1)?.dataMode).toBe("local")
     const count = widget.changes.length
     nestedBlock.dispatchEvent(new CustomEvent("datachange", {bubbles: true, detail: {mode: "all"}}))
     expect(widget.changes).toHaveLength(count)
@@ -335,7 +383,7 @@ describe("LitElementWw scoped data lifecycle", () => {
     await tick()
     block.textContent = "{invalid"
     bindings.sync()
-    expect(widget.errors.at(-1)?.error.message).toContain("JSON")
+    expect(widget.changes.at(-1)?.dataError?.message).toContain("JSON")
     expect(widget.dataReady).toBe(true)
     widget.data = '{"answer":"repaired"}'
     bindings.sync()
@@ -345,11 +393,11 @@ describe("LitElementWw scoped data lifecycle", () => {
 
     let rejectReady!: (error: Error) => void
     const failedDoc = new Y.Doc()
-    const failed = makeWidget("")
+    const failed = makeWidget("all")
     manage(failed.widget, {resolve: () => ({doc: failedDoc, ready: new Promise<void>((_resolve, reject) => { rejectReady = reject })})})
     rejectReady(new Error("unavailable"))
     await tick()
-    expect(failed.widget.errors.at(-1)?.error.message).toBe("unavailable")
+    expect(failed.widget.changes.at(-1)?.dataError?.message).toBe("unavailable")
     expect(failed.widget.dataReady).toBe(false)
     expect(() => { failed.widget.data = '{"answer":"blocked"}' }).toThrowError(DOMException)
     failedDoc.destroy()

@@ -241,8 +241,8 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
   const layout = documentLayoutMode(body)
   const definitions = packageWidgetSchemaDefinitions(packages)
   const surface = getDocumentRoot(body)
-  const canvas = layout === "canvas" || surface !== body && definitions.some(({tagName, editingConfig}) =>
-    tagName === surface.localName && editingConfig?.content && editingConfig.layout?.viewport === "infinite" && editingConfig.layout.viewportRuntime !== "widget")
+  // Only a native canvas needs a reader. Infinite widgets supply their own.
+  const canvas = layout === "canvas"
   const ownsStructure = (element: Element) => definitions.some(({tagName, editingConfig}) =>
     tagName === element.localName && editingConfig?.content && editingConfig.structuralEditing === true)
   const legacyBoard = isBoardRoot(surface, body) && !ownsStructure(surface)
@@ -266,9 +266,8 @@ export function appendSerializedAssets(root: HTMLDocumentParts, packages: WebWri
       {translations: translationsFor(documentElement.lang), keys: documentReaderCopy})
   }
   if(canvas && !permissions.size) {
-    const script = appendRuntimeScript(head, "webwriter-canvas-viewer", "canvas", inlineLayoutRuntime,
+    appendRuntimeScript(head, "webwriter-canvas-viewer", "canvas", inlineLayoutRuntime,
       {canvas, translations: translationsFor(documentElement.lang), keys: canvasReaderCopy})
-    if(surface !== body) script.dataset.webwriterSurface = surface.localName
   }
   const tags = new Set<string>()
   visitSerializableElements(documentElement, distribution, element => tags.add(element.localName))

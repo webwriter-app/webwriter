@@ -85,14 +85,14 @@ describe("Package structural editing", () => {
       }] : [])],
       inputAction: event => event instanceof KeyboardEvent && event.key === "Enter" ? "add" : null,
     }
-    Object.assign(host, {structuralEditing: runtime})
+    Object.assign(host, {layoutController: {structuralEditing: runtime}})
     return {host, add}
   }
 
   it("uses package-supplied controls, permissions and undo without board tags or classes", async () => {
     const {host, add} = structure()
     const states = new Set<string>()
-    Object.defineProperty(host, "selectionStates", {value: states})
+    Object.defineProperty(host, "editorStates", {value: states})
     $.move(document.body.firstElementChild!)
     await settle()
     editor.doc.syncFromDOM()

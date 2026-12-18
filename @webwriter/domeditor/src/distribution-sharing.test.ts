@@ -84,6 +84,38 @@ describe("widget data distribution sharing", () => {
     expect(peer.block.textContent).toBe('{"answer":0}')
   })
 
+  it("resolves each block before policy, widget and individual defaults", async () => {
+    const peer = createBindings(`<data-widget id="table" data-scope="all">
+      <script type="application/json" slot="data">{"turn":0}</script>
+      <script type="application/json" slot="data" data-scope="individual">{"hand":[]}</script>
+    </data-widget>`)
+    writeDistributionConfig(peer.root, makeConfig("table", "group"))
+    peer.bindings.sync()
+    await tick()
+    expect(peer.requests.map(request => request.mode)).toEqual(["group", "individual"])
+    const hand = peer.widget.querySelector('script[data-scope]')!
+    hand.textContent = '{"hand":["secret"]}'
+    peer.bindings.sync()
+    writeDistributionConfig(peer.root, null)
+    peer.bindings.sync()
+    await tick()
+    expect(peer.requests.map(request => request.mode)).toEqual(["group", "individual", "all"])
+    expect(hand.textContent).toBe('{"hand":["secret"]}')
+    const copy = peer.root.cloneNode(true) as HTMLElement
+    peer.bindings.writeDefaults(copy)
+    expect(copy.innerHTML).not.toContain("secret")
+  })
+
+  it.each(["", "false", "ALL", "unknown"])("rejects invalid widget scope %j without opening any room", scope => {
+    const peer = createBindings()
+    peer.widget.setAttribute("data-scope", scope)
+    const errors: string[] = []
+    peer.block.addEventListener("dataerror", event => errors.push((event as CustomEvent).detail.message))
+    peer.bindings.sync()
+    expect(peer.requests).toEqual([])
+    expect(errors).toEqual(["Unknown widget data-scope"])
+  })
+
   it("fails closed on malformed distribution instructions without resolving shared data", () => {
     const peer = createBindings()
     const errors: string[] = []
@@ -100,13 +132,13 @@ describe("widget data distribution sharing", () => {
     cleanups.push(() => editor.destroy())
     editor.schema = new Schema()
     editor.schema.extendWidgets([{tagName: "share-widget", editingConfig: {sharedData: true}}])
-    document.body.innerHTML = '<share-widget id="share-target"></share-widget>'
+    document.body.innerHTML = '<share-widget id="share-target" data-scope="group"></share-widget>'
     editor.features.widget.refresh()
     const widget = document.querySelector("share-widget")!
     writeDistributionConfig(widget, {...makeConfig(widget.id, "individual"), permissions: ["edit"], add: ["element:div"]})
 
     expect(editor.features.widget.setSharing(widget, true)).toBe(true)
-    expect(widget.hasAttribute("shared")).toBe(false)
+    expect(widget.getAttribute("data-scope")).toBe("group")
     expect(widget.lastChild?.nodeType).toBe(7)
     const instruction = widget.lastChild as ProcessingInstruction
     const config = JSON.parse(decodeURIComponent(instruction.data))

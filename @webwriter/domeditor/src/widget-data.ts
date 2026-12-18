@@ -4,14 +4,18 @@ import * as Y from "yjs"
 import {messageSync, WebsocketProvider} from "y-websocket"
 import {WidgetDataStorage, type WidgetDataPersistenceState} from "./widget-data-storage"
 import {effectiveDistribution} from "./distribution-dom"
-import {scopedWidgetDataBlock} from "./active-content"
+import {isScopedWidgetDataBlock, isScopedWidgetDataType, scopedWidgetDataBlocks, widgetDataScope, type WidgetDataScope} from "../../widget/widget-data-block.js"
 
-export type WidgetDataMode = "individual" | "all" | "group"
-export type WidgetDataRequest = {document: string, widget: string, mode: WidgetDataMode, format: "json" | "xml", documentRoom?: string, groupingRevision?: string}
+export type WidgetDataMode = WidgetDataScope
+export type WidgetDataRequest = {document: string, widget: string, mode: WidgetDataMode, format: "json", documentRoom?: string, groupingRevision?: string}
 export type WidgetDataConnection = {
   doc: Y.Doc
   /** Public, opaque response-scope identity; never an authorization token. */
   scopeId?: string
+  /** Opaque player key, shared across this widget's scopes. */
+  participantId?: string
+  /** Group assignment order, when known to the resolver. */
+  members?: readonly string[]
   ready?: Promise<void>
   observePersistence?: (listener: (state: WidgetDataPersistenceState) => void) => () => void
   /** Release the connection, not necessarily its persisted document. */
@@ -59,8 +63,8 @@ type Binding = {
   block: HTMLScriptElement
   widget: Element
   key: string
+  override: string | null
   mode: WidgetDataMode
-  format: string
   defaults: string
   before: Value
   /** Source text represented by `before`; only successful parses/renders are cached. */
@@ -77,63 +81,16 @@ type Binding = {
   queued?: boolean
 }
 
-/** A format adapter for a single authored data block. XML children are atomic sequences. */
-function parse(block: HTMLScriptElement, text: string): Value {
-  if(block.type === "application/json") {
-    return text.trim() ? JSON.parse(text, (_key, value) => {
-      if(typeof value === "number" && !Number.isFinite(value)) throw new TypeError("Widget JSON numbers must be finite")
-      return value
-    }) : {}
-  }
-  const Parser = block.ownerDocument.defaultView?.DOMParser ?? DOMParser
-  const xml = new Parser().parseFromString(text, "application/xml")
-  if(xml.getElementsByTagNameNS("http://www.mozilla.org/newlayout/xml/parsererror.xml", "parsererror").length) throw new TypeError("Widget data must contain valid XML")
-  const encode = (node: Node): Value => {
-    if(node.nodeType === 10) {
-      const doctype = node as DocumentType
-      return {kind: 10, name: doctype.name, publicId: doctype.publicId, systemId: doctype.systemId}
-    }
-    if(node.nodeType !== 1) return {kind: node.nodeType, text: node.nodeValue ?? "", name: node.nodeName}
-    const element = node as Element
-    return {
-      name: element.tagName, namespace: element.namespaceURI,
-      attributes: Object.fromEntries([...element.attributes].map(attr => [attr.name, {namespace: attr.namespaceURI, value: attr.value}])),
-      children: [...element.childNodes].map(encode),
-    }
-  }
-  return {
-    root: encode(xml.documentElement),
-    before: [...xml.childNodes].slice(0, [...xml.childNodes].indexOf(xml.documentElement)).map(encode),
-    after: [...xml.childNodes].slice([...xml.childNodes].indexOf(xml.documentElement) + 1).map(encode),
-  }
+function parse(text: string): Value {
+  return text.trim() ? JSON.parse(text, (_key, value) => {
+    if(typeof value === "number" && !Number.isFinite(value)) throw new TypeError("Widget JSON numbers must be finite")
+    return value
+  }) : {}
 }
 
-function serialize(block: HTMLScriptElement, value: Value): string {
-  if(block.type === "application/json") return JSON.stringify(value, (_key, child) => object(child)
+function serialize(value: Value): string {
+  return JSON.stringify(value, (_key, child) => object(child)
     ? Object.fromEntries(Object.keys(child).sort().map(key => [key, child[key]])) : child).replace(/</g, "\\u003c")
-  const Parser = block.ownerDocument.defaultView?.DOMParser ?? DOMParser
-  const xml = new Parser().parseFromString("<data/>", "application/xml")
-  xml.documentElement.remove()
-  const decode = (value: Value): Node => {
-    const node = value as Record<string, any>
-    if(node.kind === 3) return xml.createTextNode(node.text)
-    if(node.kind === 4) return xml.createCDATASection(node.text)
-    if(node.kind === 8) return xml.createComment(node.text)
-    if(node.kind === 7) return xml.createProcessingInstruction(node.name, node.text)
-    if(node.kind === 10) return xml.implementation.createDocumentType(node.name, node.publicId, node.systemId)
-    const element = xml.createElementNS(node.namespace, node.name)
-    for(const [name, attribute] of Object.entries(node.attributes as Record<string, {namespace: string | null, value: string}>)) {
-      element.setAttributeNS(attribute.namespace, name, attribute.value)
-    }
-    element.append(...node.children.map(decode))
-    return element
-  }
-  const state = value as {root: Value, before: Value[], after: Value[]}
-  xml.append(...state.before.map(decode), decode(state.root), ...state.after.map(decode))
-  const Serializer = block.ownerDocument.defaultView?.XMLSerializer ?? XMLSerializer
-  const text = new Serializer().serializeToString(xml)
-  if(/<\/script[\s/>]/i.test(text)) throw new TypeError("XML data blocks cannot contain a closing script tag")
-  return text
 }
 
 // Logical time shared by local document and widget undo managers. A browser
@@ -161,7 +118,7 @@ export function stampUndo(manager: Y.UndoManager, group?: () => object | undefin
 /** Routes authored data blocks to scoped Yjs mirrors. No widget networking or UI. */
 export class WidgetDataBindings {
   readonly #bindings = new Map<HTMLScriptElement, Binding>()
-  readonly #defaults = new WeakMap<HTMLScriptElement, {format: string, text: string}>()
+  readonly #defaults = new WeakMap<HTMLScriptElement, string>()
   #storage?: WidgetDataStorage
   readonly #origin = {}
   #busy = false
@@ -213,12 +170,11 @@ export class WidgetDataBindings {
   isBlock(node: Node): node is HTMLScriptElement {
     const widget = node.parentElement
     return node.nodeType === 1 && (node as Element).localName === "script"
-      && !!widget && this.supports(widget) && scopedWidgetDataBlock(widget) === node
+      && !!widget && this.supports(widget) && scopedWidgetDataBlocks(widget).get((node as Element).getAttribute("data-scope")) === node
   }
 
   defaults(block: HTMLScriptElement) {
-    const defaults = this.#defaults.get(block)
-    return defaults?.format === block.type ? defaults.text : block.textContent ?? ""
+    return this.#defaults.get(block) ?? block.textContent ?? ""
   }
 
   /** Undefined records request full discovery (also used after configuration changes). */
@@ -234,54 +190,63 @@ export class WidgetDataBindings {
         }
       }
       const blocks = new Set([...this.root.querySelectorAll<HTMLScriptElement>('script[slot="data"]')].filter(block => this.isBlock(block)))
-      const previousBindings = new Map([...this.#bindings.values()].map(binding => [binding.widget.id, binding]))
+      const previousBindings = new Map([...this.#bindings.values()].map(binding =>
+        [JSON.stringify([binding.widget.id, binding.override]), binding]))
       for(const [block, binding] of this.#bindings) {
         if(!blocks.has(block)) {
-          // Removing the opt-in must not put participant data back in the public DOM mirror.
-          if(this.root.contains(block) && block.type === binding.format) block.textContent = binding.defaults
+          // A type change alone leaves the participant's answer in the element.
+          // Preserve replacement content written together with a new type.
+          if(this.root.contains(block) && (isScopedWidgetDataType(block.type) || block.textContent === binding.sourceText)) {
+            block.textContent = binding.defaults
+          }
           this.#dispose(binding); this.#bindings.delete(block)
         }
       }
       const ids = new Map([...this.#bindings.values()].map(binding => [binding.widget.id, binding.widget]))
+      const originals = new Map<Element, string>()
       for(const block of blocks) {
         const widget = block.parentElement!
-        // DOM APIs and widget callbacks can replace a rendered block or its
-        // widget. Its authored identity retains the original defaults.
-        const previous = previousBindings.get(widget.id)
-        if(!this.#defaults.has(block) && previous?.format === block.type) {
-          this.#defaults.set(block, {format: previous.format, text: previous.defaults})
-        }
-        // Copied widgets receive a fresh authored identity.
+        const override = block.getAttribute("data-scope")
+        // A copy gets one new widget ID. Every block still needs the defaults
+        // of its own declaration, even when both scripts have the same type.
         if(ids.has(widget.id) && ids.get(widget.id) !== widget) {
-          const source = [...this.#bindings.values()].find(binding => binding.widget.id === widget.id && binding.format === block.type)
-          if(source) {
-            this.#defaults.set(block, {format: block.type, text: source.defaults})
-            block.textContent = source.defaults
-          }
+          originals.set(widget, widget.id)
           widget.id = `ww${crypto.randomUUID()}`
         }
         else if(!widget.id) widget.id = `ww${crypto.randomUUID()}`
         ids.set(widget.id, widget)
+        const original = originals.get(widget) ?? widget.id
+        const previous = previousBindings.get(JSON.stringify([original, override]))
+        if(!this.#defaults.has(block) && previous) {
+          this.#defaults.set(block, previous.defaults)
+          block.textContent = previous.defaults
+        }
         let policy: ReturnType<typeof effectiveDistribution>
-        try { policy = widget.isConnected ? effectiveDistribution(widget) : null }
+        let mode: WidgetDataMode
+        try {
+          policy = widget.isConnected ? effectiveDistribution(widget) : null
+          const scope = widgetDataScope(widget, block, policy?.config.scope)
+          if(!scope) throw new TypeError("Unknown widget data-scope")
+          // Never route the inherited block into an override's room.
+          if(override === null && scopedWidgetDataBlocks(widget).has(scope)) throw new TypeError(`Duplicate widget data scope: ${scope}`)
+          mode = scope
+        }
         catch(error) {
           const previous = this.#bindings.get(block)
-          if(previous) { block.textContent = previous.defaults; this.#dispose(previous); this.#bindings.delete(block) }
+          if(previous) {
+            block.textContent = previous.defaults
+            this.#dispose(previous)
+            this.#bindings.delete(block)
+            this.#pending(block, previous.mode)
+          }
           this.#error(block, error)
           continue
         }
-        const shared = policy ? null : widget.getAttribute("shared")
-        if(shared !== null && shared !== "" && shared !== "group") {
-          const previous = this.#bindings.get(block)
-          if(previous) { block.textContent = previous.defaults; this.#dispose(previous); this.#bindings.delete(block) }
-          this.#error(block, new TypeError("Unknown widget sharing mode")); continue
-        }
-        const mode: WidgetDataMode = policy?.config.scope ?? (shared === null ? "individual" : shared === "group" ? "group" : "all")
         const groupingRevision = mode === "group" ? resolveGroupingRevision(policy?.config,
           () => policy ? widgetGroupingRevision(policy.element) : undefined, () => widgetGroupingRevision(widget)) : undefined
-        const key = `${this.documentId}:${widget.id}:${mode}:${block.type}:${groupingRevision ?? ""}`
+        const key = `${this.documentId}:${widget.id}:${mode}:${groupingRevision ?? ""}`
         let binding = this.#bindings.get(block)
-        if(binding && binding.key !== key) {
+        if(binding && (binding.key !== key || binding.override !== override || binding.widget !== widget)) {
           this.#dispose(binding); this.#bindings.delete(block); binding = undefined
         }
         if(!binding) {
@@ -290,14 +255,14 @@ export class WidgetDataBindings {
           // block. Restore authored text before datapending exposes it.
           if(block.textContent !== defaults) block.textContent = defaults
           try {
-            const before = parse(block, defaults)
-            const portable = serialize(block, before)
-            binding = {block, widget, key, mode, format: block.type, defaults: block.type === "application/json" ? portable : defaults, before, sourceText: defaults, ready: false, disposed: false}
-            this.#defaults.set(block, {format: block.type, text: binding.defaults})
+            const before = parse(defaults)
+            const portable = serialize(before)
+            binding = {block, widget, key, override, mode, defaults: portable, before, sourceText: defaults, ready: false, disposed: false}
+            this.#defaults.set(block, binding.defaults)
             this.#bindings.set(block, binding)
-            const request: WidgetDataRequest = {document: this.documentId, widget: widget.id, mode, format: block.type === "application/json" ? "json" : "xml", ...(this.sessionId ? {documentRoom: this.sessionId} : {}), ...(groupingRevision ? {groupingRevision} : {})}
+            const request: WidgetDataRequest = {document: this.documentId, widget: widget.id, mode, format: "json", ...(this.sessionId ? {documentRoom: this.sessionId} : {}), ...(groupingRevision ? {groupingRevision} : {})}
             this.#pending(block, mode)
-            const connection = this.options.resolve?.(request) ?? (this.serverUrl && this.sessionId ? this.#network(request, binding) : this.#offline(request, binding))
+            const connection = this.#resolve(request, binding)
             if(connection instanceof Promise) void connection.then(value => this.#connect(binding!, value)).catch(error => { if(!binding!.disposed) this.#error(block, error) })
             else this.#connect(binding, connection)
           }
@@ -341,6 +306,10 @@ export class WidgetDataBindings {
     return changed
   }
 
+  #resolve(request: WidgetDataRequest, binding: Binding) {
+    return this.options.resolve?.(request) ?? (this.serverUrl && this.sessionId ? this.#network(request, binding) : this.#offline(request, binding))
+  }
+
   #connect(binding: Binding, connection: WidgetDataConnection) {
     if(binding.disposed || this.#destroyed) { connection.destroy?.(); return }
     binding.connection = connection
@@ -369,14 +338,14 @@ export class WidgetDataBindings {
   }
 
   #commit(binding: Binding) {
-    if(binding.disposed || binding.committing || binding.block.type !== binding.format || !this.root.contains(binding.widget)) return
+    if(binding.disposed || binding.committing || !isScopedWidgetDataBlock(binding.block) || !this.root.contains(binding.widget)) return
     const text = binding.block.textContent ?? ""
     if(text === binding.sourceText) return
     binding.committing = true
     try {
-      const after = parse(binding.block, text)
+      const after = parse(text)
       // Validate that the accepted snapshot can be represented in an HTML data block.
-      serialize(binding.block, after)
+      serialize(after)
       binding.sourceText = text
       if(equal(after, binding.before)) return
       const before = binding.before
@@ -393,19 +362,22 @@ export class WidgetDataBindings {
   }
 
   #render(binding: Binding, captureWrites = true) {
-    if(binding.block.type !== binding.format || !this.root.contains(binding.widget)) return
+    if(!isScopedWidgetDataBlock(binding.block) || !this.root.contains(binding.widget)) return
     try {
       // Capture writes made since the last snapshot before replacing its DOM representation.
       if(captureWrites) this.#commit(binding)
       const value = readValue(binding.connection!.doc.getMap("data").get("value"))
-      const text = serialize(binding.block, value)
+      const text = serialize(value)
       binding.before = value
       if(binding.block.textContent !== text) binding.block.textContent = text
       binding.sourceText = text
       binding.error = undefined
       const Event = binding.block.ownerDocument.defaultView?.CustomEvent ?? CustomEvent
-      binding.block.dispatchEvent(new Event("datachange", {bubbles: true, detail: {mode: binding.mode,
-        ...(binding.connection?.scopeId ? {scopeId: binding.connection.scopeId} : {})}}))
+      const {scopeId, participantId, members} = binding.connection!
+      binding.block.dispatchEvent(new Event("datachange", {bubbles: true, detail: {
+        mode: binding.mode, ...(scopeId ? {scopeId} : {}), ...(participantId ? {participantId} : {}),
+        ...(members ? {members: [...members]} : {}),
+      }}))
     }
     catch(error) { this.#error(binding.block, error) }
   }
@@ -446,9 +418,14 @@ export class WidgetDataBindings {
       if(!response.ok) throw new Error(`Widget data scope could not be resolved (${response.status})`)
       const result = await response.json()
       if(typeof result.room !== "string" || !result.room.startsWith("widget-data-") || typeof result.token !== "string") throw new TypeError("Invalid widget data connection")
-      return result as {room: string, token: string}
+      const {participantId, members} = result
+      if(participantId !== undefined && typeof participantId !== "string"
+        || members !== undefined && (!Array.isArray(members) || !members.every(id => typeof id === "string")
+          || !members.includes(participantId))) throw new TypeError("Invalid widget participant identity")
+      return result as {room: string, token: string, participantId?: string, members?: string[]}
     }
-    const {room, token} = await resolveScope()
+    const {room, token, participantId, members} = await resolveScope()
+    if(binding.disposed) throw new Error("Widget data binding was removed")
     const doc = new Y.Doc()
     const provider = new WebsocketProvider(this.serverUrl!, room, doc, {params: {token}, disableBc: true, connect: false})
     const ready = new Promise<void>(resolve => provider.on("sync", (synced: boolean) => { if(synced) resolve() }))
@@ -461,7 +438,7 @@ export class WidgetDataBindings {
       try {
         const scope = await resolveScope()
         if(stopped || binding.disposed) return
-        if(scope.room !== room) {
+        if(scope.room !== room || scope.participantId !== participantId || JSON.stringify(scope.members) !== JSON.stringify(members)) {
           // A changed server assignment must never receive the previous scope's CRDT updates.
           this.#dispose(binding)
           this.#bindings.delete(binding.block)
@@ -485,7 +462,7 @@ export class WidgetDataBindings {
       retry = setTimeout(reconnect, 100)
     })
     provider.connect()
-    return {doc, scopeId: room, ready, destroy: () => { stopped = true; clearTimeout(retry); provider.destroy(); doc.destroy() }}
+    return {doc, scopeId: room, participantId, members, ready, destroy: () => { stopped = true; clearTimeout(retry); provider.destroy(); doc.destroy() }}
   }
 
   #offline(request: WidgetDataRequest, binding: Binding): WidgetDataConnection {
@@ -567,9 +544,9 @@ export class WidgetDataBindings {
     for(const binding of this.#bindings.values()) {
       clone.querySelectorAll('[id]').forEach(widget => {
         if(widget.id !== binding.widget.id) return
-        const block = scopedWidgetDataBlock(widget)
-        if(block?.type === binding.format) block.textContent = current && binding.ready
-          ? serialize(binding.block, readValue(binding.connection!.doc.getMap("data").get("value"))) : binding.defaults
+        const block = scopedWidgetDataBlocks(widget).get(binding.override)
+        if(block) block.textContent = current && binding.ready
+          ? serialize(readValue(binding.connection!.doc.getMap("data").get("value"))) : binding.defaults
       })
     }
   }

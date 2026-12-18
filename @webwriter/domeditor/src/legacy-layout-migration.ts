@@ -13,18 +13,25 @@ export type LegacyWidgetLayout = {
   pkg: WebWriterPackage
 }
 
-/** Resolve both ends of a package's opt-in to a legacy HTML layout. */
-export function legacyLayoutFor(mode: string, packages: readonly WebWriterPackage[]): LegacyWidgetLayout | undefined {
-  if(mode !== "canvas" && mode !== "slides" && mode !== "board") return
+const pagesPackage = "@webwriter/pages"
+
+/** Only the known Pages layouts can receive former built-in documents and preferences. */
+export function legacyLayoutHost(packageName: string, mode: string) {
+  if(packageName === pagesPackage && (mode === "canvas" || mode === "slides" || mode === "board")) return `webwriter-${mode}`
+}
+
+export function legacyLayoutFor(mode: DocumentLayoutMode, packages: readonly WebWriterPackage[]): LegacyWidgetLayout | undefined {
+  if(mode === "document") return
   for(const pkg of packages) {
-    const widget = (tag: string) => pkg.members.find(item => item.kind === "widget" && item.tagName === tag)
+    const host = legacyLayoutHost(pkg.name, mode)
+    if(!host) continue
+    const page = mode === "slides" ? "webwriter-page" : undefined
+    const widget = (tag: string) => pkg.members.some(item => item.kind === "widget" && item.tagName === tag)
+    if(!widget(host) || page && !widget(page)) continue
     for(const member of pkg.members) {
       const layout = packageMemberConfig(pkg, member)?.layout
-      if(!member.insertable || !isPackageLayout(layout) || layout.legacy !== mode || layout.variant) continue
-      const host = member.kind === "widget" ? member.tagName : layout.host
-      if(!host || !isPackageLayout({...layout, host}) || !widget(host)
-        || mode === "slides" && (!layout.legacyPage || !widget(layout.legacyPage))) continue
-      return {mode, host, page: layout.legacyPage, member, pkg}
+      if(!member.insertable || !isPackageLayout(layout) || layout.variant) continue
+      if((member.kind === "widget" ? member.tagName : layout.host) === host) return {mode, host, page, member, pkg}
     }
   }
 }

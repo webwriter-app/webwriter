@@ -8,10 +8,11 @@
 import type {AIWidgetElementReference} from "./ai-widget-reference"
 import type {AIChangeOperation} from "./ai-tools"
 import {getInertDocument} from "./utility"
+import {isScopedWidgetDataBlock, widgetDataBlock} from "../../widget/widget-data-block.js"
 
 type SchemaValidator = {validate(value: unknown): {valid: boolean, errors: {instanceLocation: string, error: string}[]}}
 
-const globalAttributes = /^(id|class|style|slot|part|exportparts|title|lang|dir|hidden|tabindex|contenteditable|draggable|role|translate|inert|popover|autofocus|is|nonce|data-.*|aria-.*)$/
+const globalAttributes = /^(id|class|style|slot|part|exportparts|title|lang|dir|hidden|tabindex|contenteditable|draggable|referee-players|role|translate|inert|popover|autofocus|is|nonce|data-.*|aria-.*)$/
 const validators = new WeakMap<object, Promise<SchemaValidator>>()
 
 /** A validator for a package's JSON Schema; loaded only when a proposal has a data block to check. */
@@ -27,9 +28,6 @@ function schemaValidator(schema: object) {
   }
   return validator
 }
-
-const isDataBlock = (element: Element) => element.localName === "script" && !element.hasAttribute("src")
-  && !/^(|module|text\/javascript|application\/javascript)$/i.test((element.getAttribute("type") ?? "").split(";")[0].trim())
 
 /** HTML fragments checked by both editor hosts, including the complete clones
  * of existing widget hosts changed through set_attributes. */
@@ -53,8 +51,7 @@ function dataBlock(element: Element, selector?: string) {
     try { return children.find(child => child.matches(selector)) }
     catch { return undefined }
   }
-  const blocks = children.filter(isDataBlock)
-  return blocks.find(child => child.getAttribute("slot") === "data" && ["application/json", "application/xml"].includes(child.getAttribute("type") ?? "")) ?? blocks[0]
+  return widgetDataBlock(element)
 }
 
 /** The words of a type such as `"a" | "b"` or `("a" | "b")[]`, when it is made of them only. */
@@ -111,11 +108,16 @@ export async function aiWidgetMarkupProblems(fragments: ParentNode[], elements: 
         }
       }
     }
+    for(const child of element.children) {
+      if(child.localName === "script" && child.getAttribute("slot") === "data" && !isScopedWidgetDataBlock(child)) {
+        problems.push(`<${tag}> needs an inline application/json script for slot="data".`)
+      }
+    }
     for(const declared of reference.dataBlocks ?? []) {
       const block = dataBlock(element, declared.selector)
-      if(!block) continue
+      if(!block || block.getAttribute("slot") === "data" && !isScopedWidgetDataBlock(block)) continue
       const where = `<${tag}>${declared.selector ? ` ${declared.selector}` : " data block"}`
-      // An XML block, such as MusicXML, has to parse before its standard schema can mean anything.
+      // A widget may explicitly describe a separate, local XML document.
       if(/xml/i.test(block.getAttribute("type") ?? "")) {
         const error = new DOMParser().parseFromString(block.textContent ?? "", "application/xml").getElementsByTagName("parsererror")[0]
         if(error) problems.push(`${where}: the XML is not well-formed (${(error.textContent ?? "").trim().split("\n")[0].slice(0, 160)}).`)

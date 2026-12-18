@@ -160,7 +160,7 @@ describe("authored element identities", () => {
 
   it("rebases copied signal links only for declared effect attributes and sources in the fragment", () => {
     customElements.define("copy-effect-target", class extends HTMLElement {
-      static effects = {effect: {connect() {}}, secondary: {connect() {}}}
+      effects = {effect: {connect() {}}, secondary: {connect() {}}}
     })
     document.body.innerHTML = '<copy-effect-source id="sensor:one"></copy-effect-source><copy-effect-source id="outside"></copy-effect-source>'
     const template = document.createElement("template")

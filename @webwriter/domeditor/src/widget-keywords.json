@@ -33,7 +33,7 @@
     "widget-contextual": {"label": "Context", "kind": "type", "icon": "KeywordContext", "file": "square-asterisk"}
   },
   "guides": {
-    "editing": ["widget-editable"],
+    "editing": ["widget-editable", "widget-configurable"],
     "focus": ["widget-allows-pointer-input", "widget-allows-keyboard-input", "widget-allows-touch-input"],
     "content": ["widget-has-content"],
     "conversions": ["widget-convertible-to-", "widget-convertible-from-"],
@@ -41,7 +41,7 @@
     "theming": ["widget-themeable"],
     "localization": ["widget-lang-"],
     "printing": ["widget-printable"],
-    "state": ["widget-stateful", "widget-configurable"],
+    "state": ["widget-stateful"],
     "sharing": ["widget-shareable"],
     "live-sessions": ["widget-distributable"],
     "reactivity": ["widget-reactive"],

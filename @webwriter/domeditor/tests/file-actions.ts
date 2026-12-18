@@ -22,7 +22,7 @@ export async function checkFileActions() {
     await ribbon.updateComplete
     ribbon.expanded = true
     await ribbon.updateComplete
-    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[label="Marks"]')!
+    const drawer = ribbon.shadowRoot!.querySelector<RibbonDrawer>('ribbon-drawer[layout="marks"]')!
     await drawer.updateComplete
     const actions = ribbon.shadowRoot!.querySelector<HTMLElement>(".file-quick-actions")!
     const save = actions.querySelector<HTMLElement>(".file-save-action")!

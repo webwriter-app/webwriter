@@ -8,7 +8,7 @@ import {normalizeProofreadingDictionary} from "./proofreading"
 import {preferredDocumentLanguage} from "./document-languages"
 import {linkKindOptions} from "./links"
 
-/** Stable across upgrades. Old preferences resolve via layout.legacy. */
+/** Stable across upgrades. Old native preferences resolve to the corresponding Pages layout. */
 export type DefaultLayout = DocumentLayoutMode | `widget:${string}`
 export const isDefaultLayout = (value: unknown): value is DefaultLayout =>
   value === "document" || value === "canvas" || value === "slides" || value === "board"

@@ -1,5 +1,6 @@
 import {distributionInstruction, distributionTarget, distributionTextInstruction, encodeDistributionConfig, supportsDistribution} from "./distribution.js"
 import type {DistributionConfig} from "./distribution.js"
+import {filterLiveSolutionItems, stripLiveSolutionBlocks} from "./live-session-solutions"
 
 type Instruction = {node: ChildNode; config: DistributionConfig; text?: string}
 
@@ -80,7 +81,9 @@ export function visitSerializableElements(root: Element, configs: Iterable<Distr
 
 /** Remove private subtrees from a detached session copy. */
 export function filterLiveSessionDocument(root: Document) {
-  const hidden = [...readDistributionConfigs(root)].filter(([, config]) => config.view === false).map(([element]) => element)
+  const stripped = stripLiveSolutionBlocks(root)
+  const records = collect(root)
+  const hidden = [...records].filter(([, {config}]) => config.view === false).map(([element]) => element)
   for(const element of hidden) {
     // Preserve the empty shell required by the preview renderer.
     if(element === root.documentElement) {
@@ -91,7 +94,14 @@ export function filterLiveSessionDocument(root: Document) {
     else if(element === root.head || element === root.body) element.replaceWith(root.createElement(element.localName))
     else element.remove()
   }
-  return hidden.length > 0
+  for(const [element, record] of records) {
+    if(record.config.view === false) continue
+    const filtered = filterLiveSolutionItems(record.config)
+    if(filtered === record.config) continue
+    removeInstruction(record)
+    appendInstruction(element, filtered)
+  }
+  return stripped || hidden.length > 0
 }
 
 function removeInstruction(record: Instruction) {

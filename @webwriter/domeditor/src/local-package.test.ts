@@ -162,6 +162,36 @@ describe("loadLocalPackage", () => {
     expect(result.warnings).toEqual(expect.arrayContaining([expect.objectContaining({code: "editing-config-unavailable"})]))
   })
 
+  it("derives local badges and snippet icons from the same package metadata as the registry", async () => {
+    const definition = {
+      ...JSON.parse(manifest({
+        "./widgets/demo-widget.icon.svg": "./demo.svg",
+        "./snippets/override.html": "./custom.html",
+        "./widgets/demo-custom.icon.svg": "./custom.svg",
+        "./tests/demo.*": {browser: "./test.*"},
+        "./editing-config.json": "./config.json",
+      })),
+      keywords: ["webwriter-widget", "widget-conceptual"], customElements: "./elements.json",
+    }
+    const source = nestedDirectory({
+      files: {
+        "package.json": JSON.stringify(definition), "test.js": "", "demo.svg": "", "custom.svg": "",
+        "custom.html": "<demo-widget></demo-widget>",
+        "config.json": JSON.stringify({"./widgets/demo-widget.*": {sharedData: true, content: "text*"}, "./snippets/override": {iconWidget: "demo-custom"}}),
+        "elements.json": JSON.stringify({modules: [{declarations: [{tagName: "demo-widget", effects: [{name: "text-from"}]}]}]}),
+      },
+      directories: {
+        dist: {files: {"demo.js": ""}},
+        snippets: {files: {"example.html": '<demo-widget></demo-widget><script type="application/json" class="snippet-localization">{}</script>'}},
+      },
+    })
+    const {package: pkg} = await loadLocalPackage(source, {urlFor})
+    expect(pkg.members.filter(member => member.kind === "snippet").map(member => member.iconUrl)).toEqual([urlFor("demo.svg"), urlFor("custom.svg")])
+    expect(pkg.manifest?.keywords).toEqual(definition.keywords)
+    expect(pkg.keywords.sort()).toEqual([...definition.keywords, "widget-has-content", "widget-reactive", "widget-shareable", "widget-testable"].sort())
+    expect(localPackageWatchPaths(pkg.manifest)).toContain("elements.json")
+  })
+
   it("rejects a missing and malformed manifest explicitly", async () => {
     await expect(loadLocalPackage(directory({files: {}}), {urlFor})).rejects.toMatchObject({code: "missing-manifest"})
     await expect(loadLocalPackage(directory({files: {"package.json": "{}"}}), {urlFor})).rejects.toMatchObject({code: "invalid-manifest"})
@@ -206,28 +236,6 @@ describe("local package checks", () => {
       code: "invalid-editing-option", path: "./snippets/example", message: expect.stringContaining("category"),
     })])
     expect(result.package.members[0].editingConfig?.category).toEqual(category)
-  })
-
-  it.each([
-    {formats: {importFormats: ["text/javascript", ".js"], exportFormats: []}, invalid: []},
-    {formats: {importFormats: ".js", exportFormats: ["image/*"]}, invalid: ["importFormats", "exportFormats"]},
-    {formats: {importFormats: ["ul"], exportFormats: [42]}, invalid: ["importFormats", "exportFormats"]},
-  ])("validates file format declarations $formats", async ({formats, invalid}) => {
-    const result = await loadLocalPackage(nestedDirectory({
-      files: {"package.json": JSON.stringify({
-        name: "@local/demo",
-        version: "0.1.0",
-        exports: {"./widgets/demo-widget.js": "./dist/demo.js"},
-        editingConfig: {"./widgets/demo-widget": formats},
-      })},
-      directories: {dist: {files: {"demo.js": "bundle"}}},
-    }), {urlFor})
-
-    expect(result.package.members).toHaveLength(1)
-    expect(result.warnings).toEqual(invalid.map(option => expect.objectContaining({
-      code: "invalid-editing-option", path: "./widgets/demo-widget", message: expect.stringContaining(option),
-    })))
-    if(!invalid.length) expect(result.package.members[0].editingConfig).toEqual(formats)
   })
 
   it.each([true, false, "yes", 1, null])("validates sharedData=%s without interrupting package loading", async sharedData => {

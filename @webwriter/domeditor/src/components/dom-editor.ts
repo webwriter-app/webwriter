@@ -1,5 +1,6 @@
 /// <reference lib="dom.asynciterable" />
 
+import {liveGames, runWidgetReferee} from "../live-game"
 import type {DistributionSelection} from "../features/distribution"
 import * as Y from "yjs"
 import {EditorDocumentReplica, isEditorDocumentUpdate} from "../editor-document-sync"
@@ -126,8 +127,7 @@ import {
 import type {DialogSelectionState} from "../dialog"
 import type {MathSelectionState} from "../math"
 import type {ElementAttributeState} from "../element-attributes"
-import {defaultMediaAccept, isRecord, matchesWidgetFileFormat, readMediaFileAsDataUrl, widgetOptionValue, type WidgetOptionsState} from "../widget-options"
-import {groupWidgetFileFormats} from "../widget-file-formats"
+import {defaultMediaAccept, isRecord, readMediaFileAsDataUrl, widgetOptionValue, type WidgetOptionsState} from "../widget-options"
 import {
   aiEditReviewEvent,
   attachmentConfirmationEvent,
@@ -2611,6 +2611,7 @@ export class DomEditor extends LitElement {
       this.updateLiveWidgetAffordances()
       this.syncLiveAggregates()
     })
+    this.configureLiveGames()
     this.applyReplayScroll()
   }
 
@@ -2628,7 +2629,36 @@ export class DomEditor extends LitElement {
       ?.postMessage({...message, bridgeNonce: this.bridgeNonce}, this.previewOpaque ? editorFrameOrigin() : window.location.origin)
   }
 
+  private configureLiveGames() {
+    const session = this.liveSession
+    const frame = this.renderRoot.querySelector<HTMLIFrameElement>("iframe.preview-frame")
+    if(session?.role !== "host" || !frame?.contentWindow || !session.baseHTML?.includes("referee")) return
+    const games = liveGames(new DOMParser().parseFromString(session.baseHTML, "text/html"))
+    if(!games.length) return
+    const revision = this.previewFrameRevision
+    session.configureGames(games, input => {
+      if(revision !== this.previewFrameRevision || this.liveSession !== session || !frame.contentWindow) return
+      if(!this.previewOpaque) return runWidgetReferee(frame.contentWindow.customElements, input)
+      // Only the isolated host preview loads widget code. A reply port belongs
+      // to one invocation and cannot be reused by an old frame or another game.
+      return new Promise(resolve => {
+        const {port1, port2} = new MessageChannel()
+        const finish = (result?: unknown) => {
+          clearTimeout(timeout)
+          port1.close()
+          resolve(result)
+        }
+        const timeout = setTimeout(finish, 10000)
+        port1.onmessage = event => finish(event.data)
+        port1.onmessageerror = () => finish()
+        frame.contentWindow!.postMessage({type: "preview-frame-referee", bridgeNonce: this.bridgeNonce, input},
+          editorFrameOrigin(), [port2])
+      })
+    })
+  }
+
   private configurePreviewFrame() {
+    this.configureLiveGames()
     this.postToPreview({type: "preview-frame-configure", role: this.liveSessionActive ? this.liveSessionRole : "",
       feedbackShortcut: this.settings.shortcuts["toolbox.feedback"]})
   }
@@ -3981,6 +4011,7 @@ export class DomEditor extends LitElement {
         this.syncLiveAggregates()
       })
       else if(this.previewOpaque) this.configurePreviewFrame()
+      if(!this.previewOpaque) this.configureLiveGames()
     }
     catch(error) {
       this.disposeLiveSession()
@@ -6518,40 +6549,6 @@ export class DomEditor extends LitElement {
       })
   }
 
-  private async runWidgetFileConversion(direction: "import" | "export", sourceId: string, format: string) {
-    const state = this.widgetConversion
-    const formats = direction === "import" ? state?.imports : state?.exports
-    if(state?.sourceId !== sourceId || !formats?.includes(format)) return
-    const revision = this.frameRevision
-    try {
-      if(direction === "import") {
-        const group = groupWidgetFileFormats(formats).find(group => group.formats.includes(format))!
-        const accept = [...new Set(group.formats.map(format => format.toLowerCase()))].join(",")
-        const file = await this.pickFileInput(accept)
-        if(!file || !this.isConnected || revision !== this.frameRevision) return
-        const matchedFormat = group.formats.find(key => matchesWidgetFileFormat(file, key))
-        if(!matchedFormat) throw new TypeError(`Choose a file in ${group.label} format.`)
-        if(await this.execute({type: "importWidgetFile", sourceId, format: matchedFormat, file}) !== true) {
-          throw new Error(t("The file could not be imported into the selected widget."))
-        }
-      }
-      else {
-        const file = await this.execute({type: "exportWidgetFile", sourceId, format})
-        if(!this.isConnected || revision !== this.frameRevision) return
-        if(!(file instanceof File)) throw new Error(t("The selected widget could not export this file."))
-        this.triggerFileDownload(file, file.name)
-      }
-    }
-    catch(error) {
-      if(!this.isConnected || revision !== this.frameRevision) return
-      // The widget's message is shown as it is. A failure without one gets a generic text.
-      const message = error instanceof Error ? error.message : String(error ?? "")
-      this.reportFileError(message.trim() ? error : new Error(direction === "import"
-        ? "The file could not be imported into the selected widget." : "The selected widget could not export this file.", {cause: error}))
-    }
-    finally { if(this.isConnected && revision === this.frameRevision) this.focusEditor() }
-  }
-
   private handleRibbonButtonClick = (event: Event) => {
     const label = (event as CustomEvent<{label?: string}>).detail?.label
     if(label === "focus-ai-bar" || label === "font-picker:font-family" || label === "font-picker:font-size") {
@@ -6567,11 +6564,6 @@ export class DomEditor extends LitElement {
       if(!tool || !toolbox || this.liveSessionActive && !this.previewActive) return
       toolbox.selectTool(tool, true)
       if(toolbox.activeTool === tool && !this.previewActive) this.breadcrumbVisible = true
-      return
-    }
-    if(label?.startsWith("widget-import:") || label?.startsWith("widget-export:")) {
-      const [action, sourceId, format] = label.split(":")
-      void this.runWidgetFileConversion(action === "widget-import" ? "import" : "export", sourceId, format)
       return
     }
     if(label?.startsWith("widget-conversion:")) {
@@ -8274,16 +8266,21 @@ export class DomEditor extends LitElement {
   private handleWidgetAction = (event: Event) => {
     const detail = (event as CustomEvent<{name?: unknown, selectionType?: unknown, confirmed?: unknown}>).detail
     const name = detail?.name
-    if(typeof name === "string" && isElementSelectionType(detail?.selectionType)) {
-      void this.execute({type: "runSelectedWidgetAction", selectionType: detail.selectionType, name, ...(detail.confirmed === true ? {confirmed: true} : {})})
-      return
-    }
     const widget = this.widgetOptions
-    if(!widget || typeof name !== "string") {
+    if(typeof name !== "string" || !widget && !isElementSelectionType(detail?.selectionType)) {
       this.focusEditor()
       return
     }
-    void this.execute({type: "runWidgetAction", path: [...widget.path], localName: widget.localName, name, ...(detail.confirmed === true ? {confirmed: true} : {})})
+    const revision = this.frameRevision
+    const action = {name, ...(detail.confirmed === true ? {confirmed: true} : {})}
+    void this.execute(isElementSelectionType(detail.selectionType)
+      ? {type: "runSelectedWidgetAction", selectionType: detail.selectionType, ...action}
+      : {type: "runWidgetAction", path: [...widget!.path], localName: widget!.localName, ...action})
+      .then(result => {
+        if(this.isConnected && revision === this.frameRevision && result instanceof File && result.name) {
+          this.triggerFileDownload(result, result.name)
+        }
+      }, () => { /* The widget drawer reports action errors. */ })
   }
 
   private handleMediaTypeChange = (event: Event) => {

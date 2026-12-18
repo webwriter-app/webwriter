@@ -82,13 +82,69 @@ describe("networked widget data", () => {
     expect(sharedDOMBody(first.doc.doc).toString()).not.toContain("individual-only")
     expect(sharedDOMBody(second.doc.doc).toString()).not.toContain("individual-only")
 
-    first.widget.setAttribute("shared", "")
+    first.widget.setAttribute("data-scope", "all")
     first.doc.widgetData.sync()
     await waitForValue(first.root, {left: 0, right: 0})
     expect(sharedDOMBody(first.doc.doc).toString()).not.toContain("individual-only")
     first.doc.syncFromDOM()
     await waitForValue(second.root, {left: 0, right: 0})
   }, 20000)
+  it("shares a board, assigns seats and restores only the returning player's hand", async () => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), "domeditor-game-"))
+    vi.stubGlobal("WebSocket", WebSocket)
+    cleanups.push(() => vi.unstubAllGlobals())
+    const [{SharedDOMDoc, sharedDOMBody}, {createDevServer}, {defaultGroupingRules}, {writeWidgetGrouping}] = await Promise.all([
+      import("./domdoc"), import("../dev-server/server.mjs"), import("./widget-grouping.js"), import("./widget-grouping-dom"),
+    ])
+    let userId
+    const server = await createDevServer({
+      port: 0, vite: false, dataDirectory,
+      resolveWidgetDataIdentity: () => ({userId}),
+      resolveWidgetGroupingContext: () => ({
+        participants: ["ada", "lin"].map(id => ({id, active: true, roles: [], cohorts: [], groups: [], groupings: []})),
+        groups: [], groupings: [],
+      }),
+    })
+    cleanups.push(async () => { await server.close(); await rm(dataDirectory, {recursive: true, force: true}) })
+    const {url} = await server.listen()
+    const joinGame = async name => {
+      userId = name
+      const root = document.createElement("main")
+      root.innerHTML = `<test-widget id="game" data-scope="group">
+        <script type="application/json" slot="data">{"turn":0}</script>
+        <script type="application/json" slot="data" data-scope="individual">{"hand":[]}</script>
+      </test-widget>`
+      writeWidgetGrouping(root.firstElementChild, {...defaultGroupingRules("pair"), number: 2})
+      const scopes = {}
+      root.addEventListener("datachange", event => { scopes[event.target.getAttribute("data-scope") ?? event.detail.mode] = event.detail })
+      const doc = new SharedDOMDoc(url.replace(/^http/, "ws"), "game-room", [], ["◆"], {
+        root, supportsWidgetData: element => element.localName === "test-widget",
+      })
+      let left = false
+      const leave = () => { if(!left) doc.destroy(); left = true }
+      cleanups.push(leave)
+      await vi.waitFor(() => expect(Object.keys(scopes).sort()).toEqual(["group", "individual"]), {timeout: 5000})
+      expect(scopes.group.participantId).toBe(scopes.individual.participantId)
+      expect(scopes.individual.members).toBeUndefined()
+      return {root, doc, scopes, leave, get hand() { return root.querySelector("script[data-scope]") }}
+    }
+    const ada = await joinGame("ada")
+    const lin = await joinGame("lin")
+    expect(ada.scopes.group.members).toEqual(lin.scopes.group.members)
+    expect(ada.scopes.group.members.slice().sort()).toEqual([ada.scopes.group.participantId, lin.scopes.group.participantId].sort())
+    expect(ada.scopes.individual.scopeId).not.toBe(lin.scopes.individual.scopeId)
+    ada.hand.textContent = '{"hand":["ace"]}'
+    block(ada.root).textContent = '{"turn":1}'
+    ada.doc.syncFromDOM()
+    await waitForValue(lin.root, {turn: 1})
+    expect(lin.hand.textContent).toBe('{"hand":[]}')
+    expect(sharedDOMBody(ada.doc.doc).toString()).not.toContain("ace")
+    ada.leave()
+    const restored = await joinGame("ada")
+    expect(restored.scopes.group).toEqual(ada.scopes.group)
+    expect(restored.hand.textContent).toBe('{"hand":["ace"]}')
+  }, 20000)
+
   it("uses authored grouping instructions over the document connection and isolates reconfiguration", async () => {
     const dataDirectory = await mkdtemp(join(tmpdir(), "domeditor-grouping-network-"))
     vi.stubGlobal("WebSocket", WebSocket)
@@ -102,7 +158,7 @@ describe("networked widget data", () => {
     const root = document.createElement("main")
     root.innerHTML = markup
     const widget = root.querySelector("test-widget")
-    widget.setAttribute("shared", "group")
+    widget.setAttribute("data-scope", "group")
     const rules = defaultGroupingRules("network-group")
     writeWidgetGrouping(widget, rules)
     const initial = waitForDataChange(root)

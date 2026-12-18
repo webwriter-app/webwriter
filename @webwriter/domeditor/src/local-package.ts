@@ -1,8 +1,11 @@
 import {isEditableSlotList, isExcludedDescendantList, isWidgetNameList, widgetDefinitionErrors} from "./schema"
-import {isRecord, isWidgetFileFormat} from "./widget-options"
+import {isRecord} from "./widget-options"
 import {localPackagePreviewUrls} from "./package-preview"
 import {
+  CUSTOM_ELEMENTS_MANIFEST_MAX_BYTES,
+  customElementsManifestPath,
   editingConfigKey,
+  inferSnippetIcons,
   isCompatibleSnippetsConfig,
   isLocalizedText,
   isPackageName,
@@ -10,17 +13,20 @@ import {
   isPresentationByParent,
   parsePackageWidgetReference,
   localizedText,
+  localizeSnippet,
   mergeEditingConfig,
   PACKAGE_DOCUMENTATION_MAX_BYTES,
   PackageDocumentationTooLargeError,
   packageContents,
   packageDocumentationExcerpt,
   packageEditingConfigOptions,
+  packageKeywords,
   packageOptionalDependencyRange,
   packageNameLabel,
   personLabel,
   repositoryUrl,
   resolvePackageExport,
+  sanitizePackageSnippet,
   webWriterPackageExportName,
   type PackageContents,
   type PackageEditingConfig,
@@ -94,6 +100,8 @@ const isMissingFileError = (error: unknown) => Boolean(error && typeof error ===
  * manifest update, a first build, or a rebuilt package member. */
 export function localPackageWatchPaths(manifest: WebWriterPackageManifest | undefined) {
   const paths = ["package.json"]
+  const elements = customElementsManifestPath(manifest)
+  if(elements) paths.push(elements)
   for(const target of Object.values(manifest?.exports ?? {})) {
     const resolved = resolvePackageExport(target)
     if(!resolved) continue
@@ -232,6 +240,14 @@ export async function readLocalPackageFile(directory: LocalPackageDirectory, pat
   return (await current.getFileHandle(parts.at(-1)!)).getFile()
 }
 
+export async function readLocalCustomElementsManifest(directory: LocalPackageDirectory, manifest?: WebWriterPackageManifest) {
+  const path = customElementsManifestPath(manifest)
+  if(!path) return undefined
+  const file = await readLocalPackageFile(directory, path)
+  if(typeof file.size === "number" && file.size > CUSTOM_ELEMENTS_MANIFEST_MAX_BYTES) throw new RangeError("The custom elements manifest is too large")
+  return JSON.parse(await file.text()) as unknown
+}
+
 /** Reads only conventional root README filenames from an already-granted
  * package directory. The filename is intentionally not caller-controlled. */
 export async function readLocalPackageReadme(
@@ -320,7 +336,6 @@ async function fileExists(directory: LocalPackageDirectory, path: string) {
   }
 }
 
-const isFileFormatList = (value: unknown) => Array.isArray(value) && value.every(isWidgetFileFormat)
 const isWidgetReferenceList = (value: unknown) =>
   Array.isArray(value) && value.every(reference => !!parsePackageWidgetReference(reference))
 
@@ -335,15 +350,12 @@ const optionChecks: Record<string, (value: unknown) => boolean> = {
   excludedDescendants: isExcludedDescendantList,
   derivedAttributes: isWidgetNameList,
   structuralEditing: value => typeof value === "boolean",
-  hoverOutline: value => typeof value === "boolean",
   isolating: value => typeof value === "boolean",
   marks: value => typeof value === "string",
   propagateEvents: value => Array.isArray(value) && value.every(type => typeof type === "string" && type.length > 0),
   editableSlots: isEditableSlotList,
   sharedData: value => typeof value === "boolean",
   split: value => typeof value === "string" && ["block", "self", "line"].includes(value),
-  importFormats: isFileFormatList,
-  exportFormats: isFileFormatList,
   layout: isPackageLayout,
   iconWidget: value => typeof value === "string" && value.length > 0,
   presentationByParent: isPresentationByParent,
@@ -456,6 +468,11 @@ export async function loadLocalPackage(directory: LocalPackageDirectory, options
   const editingConfig = mergeEditingConfig(externalConfig, manifest.editingConfig)
   const urlFor = (path: string) => options.urlFor(normalizePath(path))
   const contents = packageContents(manifest, editingConfig, urlFor, iconUrl, locale)
+  const elements = await readLocalCustomElementsManifest(directory, manifest).catch(() => undefined)
+  await inferSnippetIcons(manifest, contents, urlFor, async ({requiredPaths}) => {
+    const file = await readLocalPackageFile(directory, requiredPaths[0])
+    return sanitizePackageSnippet(localizeSnippet(await file.text(), locale))
+  })
   const previewUrls = localPackagePreviewUrls(manifest, urlFor)
   warnings.push(...editingConfigWarnings(editingConfig, contents, manifest))
   const members: PackageMember[] = []
@@ -501,7 +518,7 @@ export async function loadLocalPackage(directory: LocalPackageDirectory, options
     ...(Object.keys(previewUrls).length ? {previewUrls} : {}),
     authors: [...new Set(authors)],
     license: manifest.license,
-    keywords: manifest.keywords ?? [],
+    keywords: packageKeywords(manifest, editingConfig, elements),
     links: {homepage: manifest.homepage, repository: repositoryUrl(manifest.repository)},
     members,
     scripts: [...new Set(members.flatMap(member => member.scriptUrl ? [member.scriptUrl] : []))],

@@ -11,22 +11,22 @@ import {portableLayoutCSS, portableLayoutStylesheetAttribute} from "./document-l
 import type {WebWriterPackage} from "./packages"
 import {parse} from "es-module-lexer"
 
-it("adds the camera reader only for an installed infinite viewport layout", () => {
-  const root = new DOMParser().parseFromString('<body><demo-plane role="document"><p>Item</p></demo-plane></body>', "text/html")
+it("removes the native camera reader when a widget takes over a canvas document", () => {
+  const root = new DOMParser().parseFromString('<body class="ww-canvas"><p>Item</p></body>', "text/html")
+  appendSerializedAssets(root, [])
+  expect(root.querySelector("#webwriter-canvas-viewer")).not.toBeNull()
+  root.body.innerHTML = '<demo-plane role="document"><p>Item</p></demo-plane>'
   const pkg = {scripts: [], styles: [], members: [{kind: "widget", tagName: "demo-plane",
     editingConfig: {content: "flow*", layout: {viewport: "infinite"}}}]} as unknown as WebWriterPackage
   appendSerializedAssets(root, [pkg])
-  expect(root.querySelector<HTMLScriptElement>("#webwriter-canvas-viewer")?.dataset.webwriterSurface).toBe("demo-plane")
-  expect(root.querySelector("#webwriter-document-viewer")).toBeNull()
-  root.body.firstElementChild!.removeAttribute("role")
-  appendSerializedAssets(root, [pkg])
-  expect(root.querySelector("#webwriter-canvas-viewer")).toBeNull()
+  expect(root.querySelector("#webwriter-canvas-viewer, #webwriter-document-viewer")).toBeNull()
+  expect(root.body.textContent).toBe("Item")
 })
 
 it("omits duplicate viewer and board assets when a package owns them", () => {
   const root = new DOMParser().parseFromString('<body><demo-plane role="document"><demo-board class="ww-board"></demo-board></demo-plane></body>', "text/html")
   const pkg = {scripts: [], styles: [], members: [
-    {kind: "widget", tagName: "demo-plane", editingConfig: {content: "flow*", layout: {viewport: "infinite", viewportRuntime: "widget"}}},
+    {kind: "widget", tagName: "demo-plane", editingConfig: {content: "flow*", layout: {viewport: "infinite"}}},
     {kind: "widget", tagName: "demo-board", editingConfig: {content: "section*", structuralEditing: true}},
   ]} as unknown as WebWriterPackage
   for(const offline of [false, true]) {

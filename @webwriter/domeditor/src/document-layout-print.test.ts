@@ -134,6 +134,22 @@ describe("layout printing", () => {
     afterPrint()
   })
 
+  it("leaves a structured board's print layout and widget-owned states intact", () => {
+    document.body.removeAttribute("class")
+    document.body.innerHTML = '<test-board class="ww-board" role="document"><section class="ww-board-column">Card</section></test-board>'
+    const widget = document.body.firstElementChild!
+    const states = new Set(["ww-structured-layout", "widget-owned"])
+    Object.defineProperty(widget, "editorStates", {value: states})
+    const sheets = [...document.body.shadowRoot!.adoptedStyleSheets]
+    printer = createLayoutPrint(document)
+    beforePrint()
+    expect(document.adoptedStyleSheets).toEqual(originalSheets)
+    expect(document.body.shadowRoot!.adoptedStyleSheets).toEqual(sheets)
+    afterPrint()
+    expect(states).toEqual(new Set(["ww-structured-layout", "widget-owned"]))
+    expect(widget.className).toBe("ww-board")
+  })
+
   it("cleans up during printing and disposes an earlier reader when the editor takes over", () => {
     printer = createLayoutPrint(document); beforePrint()
     const shadow = document.body.shadowRoot!

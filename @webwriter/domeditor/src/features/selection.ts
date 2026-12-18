@@ -148,6 +148,10 @@ export function nativeCaretHosts(selection: Selection) {
 // Shared by pointer entry checks, the CSS hit area and float cutouts.
 const hoverBorderInset = 4
 
+function hidesWidgetHoverOutline(element: Element) {
+  return element.localName.includes("-") && getComputedStyle(element).getPropertyValue("--ww-hover-outline").trim() === "none"
+}
+
 /** Editing feature that visualizes the current selection. It classifies every
  * selection change into an editing-relevant kind (element, text, gap, empty)
  * and applies the corresponding selection presentation state, manages the
@@ -512,11 +516,14 @@ export class SelectionFeature extends EditorFeature {
   focusCapturedWidget() {
     const widget = this.captureSelectedWidget
     if(!(widget instanceof HTMLElement)) return false
-    const focused = document.activeElement === widget
-    if(!focused && widget.focus === HTMLElement.prototype.focus) return false
+    const customFocus = widget.focus !== HTMLElement.prototype.focus
+    if(document.activeElement !== widget && !customFocus && !widget.localName.includes("-")) return false
     window.focus()
-    if(!focused) widget.focus({preventScroll: true})
-    return true
+    if(document.activeElement === widget) return true
+    // Native focus handles open and closed roots that delegate to a control.
+    // A custom entry point can defer focus until the widget finishes rendering.
+    widget.focus({preventScroll: true})
+    return document.activeElement === widget || customFocus
   }
 
   #releaseCaptureSelection() {
@@ -1310,7 +1317,6 @@ export class SelectionFeature extends EditorFeature {
     this.#captureClick = null
     this.#touchGap = null
     if(!this.isEnabled) return
-    this.editor.features.widget.syncLegacyOptions(null)
     this.#floatObserver?.disconnect()
     this.#floatObserver = null
     this.#invalidateFloatCandidates()
@@ -1444,7 +1450,7 @@ export class SelectionFeature extends EditorFeature {
     // Native hover anchors also match the page widget and its outer host.
     const hovered = this.#pointerHovered.values().next().value ?? native
     setPart(caret, "hover-caret-native", Boolean(hovered && !this.editor.positioning.fullPage && !this.editor.positioning.surfaceAt(hovered)
-      && this.editor.schema.get(hovered)?.hoverOutline !== false))
+      && !hidesWidgetHoverOutline(hovered)))
     setPart(caret, "hover-caret-suppressed", suppressed)
     if(suppressed) setPart(caret, "hover-caret-selectable", false)
     this.#additionalHoverOutlines.forEach((overlay, element) => setPart(overlay, "hover-caret-suppressed", quiet(element)))
@@ -2955,7 +2961,7 @@ export class SelectionFeature extends EditorFeature {
 
   #omitHoverOutline(element: Element) {
     return slideLayoutRole(element) || this.editor.positioning.isSurface(element)
-      || this.editor.schema.get(element)?.hoverOutline === false
+      || hidesWidgetHoverOutline(element)
   }
 
   showStyleTargetHover(targets: Element | Element[] | null, source: "heading" | "control" = "control") {
@@ -3930,7 +3936,6 @@ export class SelectionFeature extends EditorFeature {
     }
     flushPresentationStyles(document)
     if(!this.editor.allowsSelection("select")) {
-      this.editor.features.widget.syncLegacyOptions(null)
       this.clearElementTargets()
       this.#clearSelections()
       this.#clearElementHover()
@@ -3989,7 +3994,6 @@ export class SelectionFeature extends EditorFeature {
         this.editor.doc.updateLocalSelection()
         return
       }
-      this.editor.features.widget.syncLegacyOptions(null)
       this.editor.doc.updateLocalSelection()
       this.#releaseCaptureSelection()
       this.#clearSelections()
@@ -4112,7 +4116,6 @@ export class SelectionFeature extends EditorFeature {
     this.#clearSelections(retained, retained ? retainedKind : undefined)
     if((hadPopupBoundaryCaret || hadMathBoundaryCaret) && (kind !== "text" || !sel?.isCollapsed)) this.#hideSelectionCaret()
     if(hadTouchCaret && (!this.#touchSelection || !sel?.isCollapsed)) this.#hideSelectionCaret()
-    this.editor.features.widget.syncLegacyOptions(selectedElement ?? (sel?.rangeCount === 1 ? sel.getRangeAt(0).commonAncestorContainer : null))
     if(sel?.rangeCount && !sel.isCollapsed) {
       $.excludedFlowElements.forEach(element => this.#markSelection(element, "flow-excluded"))
     }

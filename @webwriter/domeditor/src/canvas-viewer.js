@@ -248,7 +248,7 @@ class CanvasMinimap {
       else this.editStartingView?.add()
     })
     this.showFrame.addEventListener("click", () => {
-      this.viewer.stopWheelPan()
+      this.viewer.cancelGestures("wheel")
       this.viewer.startView()
     })
     this.row.append(this.startControls)
@@ -800,18 +800,38 @@ export class CanvasViewer {
     if(this.#fragmentFrame !== null) cancelAnimationFrame(this.#fragmentFrame)
     if(this.#gridFrame !== null) cancelAnimationFrame(this.#gridFrame)
     this.minimap?.destroy()
-    this.stopPan()
-    this.endPinch()
-    this.stopWheelPan()
+    this.cancelGestures()
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== this.stylesheet)
     this.untrackStyles()
-    if(this.slotStyle === null) this.slot.removeAttribute("style")
-    else this.slot.setAttribute("style", this.slotStyle)
+    if(this.slotStyle !== null) this.slot.setAttribute("style", this.slotStyle)
+    else if(this.slot.hasAttribute("style")) this.slot.removeAttribute("style")
     clearPresentationState(document.documentElement, "canvas-active")
     if(this.appliedZoom !== 1) document.dispatchEvent(new Event("webwriter-canvas-zoom"))
   }
 
-  startPan(event) {
+  handleEvent(event, {allowStart = true, respectScrollContainers = true} = {}) {
+    switch(event.type) {
+      case "pointerdown": if(allowStart && this.active) this.#startPan(event); break
+      case "pointermove": this.#movePan(event); break
+      case "pointerup": this.#endPan(event); break
+      case "pointercancel":
+      case "lostpointercapture": this.#stopPan(event.pointerId); break
+      case "touchstart": return this.#startPinch(event, allowStart)
+      case "touchmove": this.#movePinch(event); break
+      case "touchend":
+      case "touchcancel": this.#endPinch(event); break
+      case "wheel": return this.active && (allowStart || this.#continuesWheelPan(event)) && this.#wheel(event, respectScrollContainers)
+    }
+    return false
+  }
+
+  cancelGestures(...gestures) {
+    if(!gestures.length || gestures.includes("pan")) this.#stopPan()
+    if(!gestures.length || gestures.includes("pinch")) this.#endPinch()
+    if(!gestures.length || gestures.includes("wheel")) this.#stopWheelPan()
+  }
+
+  #startPan(event) {
     if(this.panning || event.button !== 0 && event.button !== 1) return
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -822,10 +842,10 @@ export class CanvasViewer {
     try { this.slot.setPointerCapture(event.pointerId) } catch {}
   }
 
-  movePan(event) {
+  #movePan(event) {
     const pan = this.panning
     if(!pan || event.pointerId !== pan.id) return
-    if(!(event.buttons & pan.buttons)) { this.stopPan(); return }
+    if(!(event.buttons & pan.buttons)) { this.#stopPan(); return }
     event.preventDefault()
     event.stopImmediatePropagation()
     this.camera.x = pan.camera.x + event.clientX - pan.start.x
@@ -833,26 +853,26 @@ export class CanvasViewer {
     this.applyCamera()
   }
 
-  endPan(event) {
+  #endPan(event) {
     if(!this.panning || this.panning.id !== event.pointerId) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    this.stopPan()
+    this.#stopPan()
   }
 
-  startPinch(event, ownsStart) {
+  #startPinch(event, ownsStart) {
     if(!this.active || !this.#pinch.start(event, ownsStart, this.zoom)) return false
-    this.stopPan()
-    this.stopWheelPan()
+    this.#stopPan()
+    this.#stopWheelPan()
     return true
   }
 
-  movePinch(event) {
+  #movePinch(event) {
     const sample = this.active && this.#pinch.move(event)
     if(sample) this.zoomAt(sample.zoom, sample.previous, sample.point)
   }
 
-  endPinch(event) { this.#pinch.end(event) }
+  #endPinch(event) { this.#pinch.end(event) }
 
   updatePanSurface() {
     if(!this.panSurface) return
@@ -865,21 +885,21 @@ export class CanvasViewer {
     if(this.controls.getAttribute("part") !== controlParts) this.controls.setAttribute("part", controlParts)
   }
 
-  continuesWheelPan(event) {
+  #continuesWheelPan(event) {
     return this.wheelPanTimer !== null && !event.ctrlKey && !event.metaKey
   }
 
-  stopWheelPan() {
+  #stopWheelPan() {
     if(this.wheelPanTimer !== null) window.clearTimeout(this.wheelPanTimer)
     this.wheelPanTimer = null
     this.updatePanSurface()
     if(this.minimap?.queued) this.minimap.schedule()
   }
 
-  wheel(event, respectScrollContainers = true) {
+  #wheel(event, respectScrollContainers = true) {
     const zoom = event.ctrlKey || event.metaKey
     // A fresh gesture over a scroll container belongs to that container.
-    if(respectScrollContainers && !zoom && !this.continuesWheelPan(event)) {
+    if(respectScrollContainers && !zoom && !this.#continuesWheelPan(event)) {
       let element = event.target instanceof Element ? event.target : null
       while(element && element !== document.body) {
         const style = getComputedStyle(element)
@@ -896,7 +916,7 @@ export class CanvasViewer {
       // Capture listeners can stop widget handlers in this document. The
       // surface also keeps subsequent events out of embedded browsing contexts.
       if(this.wheelPanTimer !== null) window.clearTimeout(this.wheelPanTimer)
-      this.wheelPanTimer = window.setTimeout(() => this.stopWheelPan(), wheelPanIdleMs)
+      this.wheelPanTimer = window.setTimeout(() => this.#stopWheelPan(), wheelPanIdleMs)
       this.updatePanSurface()
       this.camera.x -= event.deltaX * unit; this.camera.y -= event.deltaY * unit; this.applyCamera()
     }
@@ -929,7 +949,7 @@ export class CanvasViewer {
 
   centerOn(point) {
     const center = this.clientPoint(window.innerWidth / 2, window.innerHeight / 2)
-    this.stopWheelPan()
+    this.#stopWheelPan()
     this.camera.x += (center.x - point.x) * this.zoom
     this.camera.y += (center.y - point.y) * this.zoom
     this.applyCamera()
@@ -1078,7 +1098,7 @@ export class CanvasViewer {
     context.fillRect(0, 0, innerWidth, innerHeight)
   }
 
-  stopPan(pointerId) {
+  #stopPan(pointerId) {
     const pan = this.panning
     if(pointerId !== undefined && pan?.id !== pointerId) return
     this.panning = null
@@ -1178,7 +1198,8 @@ body.ww-canvas > div.ww-canvas-starting-view:not([is]) { visibility: hidden; poi
 /* Clip overflow on the body too so native fragment navigation cannot scroll
  * the root viewport towards transformed content. */
 html:state(ww-canvas-active) {
-  overflow: clip;
+  /* The portable html:has(> body.ww-canvas) fallback scrolls until the reader mounts. */
+  overflow: clip !important;
   background: white;
   cursor: default;
 }
@@ -1248,10 +1269,7 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
   const t = source => Object.hasOwn(translations, source) ? translations[source] : source
   const body = document.body
   if(!body) return null
-  const surface = getDocumentRoot(body)
-  const host = document.head.querySelector("script#webwriter-canvas-viewer")?.dataset.webwriterSurface
-  const isCurrent = () => surface === body ? documentLayoutMode(body) === "canvas"
-    : surface.localName === host && surface === getDocumentRoot(body)
+  const isCurrent = () => documentLayoutMode(body) === "canvas"
   if(!isCurrent()
     || document.designMode === "on" || hasPresentationState(document.documentElement, "canvas-active")) return null
   const appendix = body.shadowRoot ?? body.attachShadow({mode: "open"})
@@ -1290,23 +1308,21 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
   toolbar.append(document.createElement("output"))
   button("zoom-in", "", "Zoom in").innerHTML = canvasIcons.zoomIn
   toolbar.append(groupCanvasZoomPresets(button("actual-size", "", "Reset zoom to 100%"), button("fit-content", "", "Fit to view"), t))
-  const release = () => viewer.stopPan()
-  const cancelPanning = () => { release(); viewer.endPinch(); viewer.stopWheelPan() }
   const setHand = active => {
     hand = active
     handButton.setAttribute("aria-pressed", String(hand))
     if(hand) setPresentationState(body, "canvas-hand")
-    else { clearPresentationState(body, "canvas-hand"); release() }
-    viewer.stopWheelPan()
+    else { clearPresentationState(body, "canvas-hand"); viewer.cancelGestures("pan") }
+    viewer.cancelGestures("wheel")
   }
   const onContent = event => event.composedPath().some(target => target instanceof Element && target !== body && body.contains(target))
-  const onBackground = origin => origin === slot || origin === surface || origin === body || origin === document.documentElement
+  const onBackground = origin => origin === slot || origin === body || origin === document.documentElement
   const ownEvent = event => {
     const origin = event.composedPath()[0]
     if(origin === panSurface || onBackground(origin)) return true
     if(!(origin instanceof Element) || origin.getRootNode() !== document) return false
     // Widgets and interactive controls own their input, including their light DOM.
-    for(let el = origin; el && el !== surface && el !== body; el = el.parentElement) {
+    for(let el = origin; el && el !== body; el = el.parentElement) {
       if(el.localName.includes("-") || el.hasAttribute("is")
         || el.matches("input, textarea, select, button, a, audio, video, [contenteditable]:not([contenteditable=false])")) return false
     }
@@ -1317,22 +1333,18 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
       if(event.pointerType === "touch" && event.isPrimary === false) return
       if(!ownEvent(event) && !(hand && event.button === 0 && onContent(event))) return
       const origin = event.composedPath()[0]
-      if(event.button === 1 || event.button === 0 && (hand || onBackground(origin))) viewer.startPan(event)
+      if(event.button === 1 || event.button === 0 && (hand || onBackground(origin))) viewer.handleEvent(event)
     },
-    pointermove: event => viewer.movePan(event),
-    pointerup: event => viewer.endPan(event),
-    pointercancel: event => viewer.stopPan(event.pointerId),
-    lostpointercapture: event => viewer.stopPan(event.pointerId),
     touchstart: event => {
       if(!viewer.active) return
       // A touch on the blank canvas starts the reader's one-finger drag.
       if(event.touches.length === 1 && onBackground(event.composedPath()[0])) event.preventDefault()
-      viewer.startPinch(event, ownEvent(event))
+      viewer.handleEvent(event, {allowStart: ownEvent(event)})
     },
-    touchmove: event => viewer.movePinch(event),
-    touchend: event => viewer.endPinch(event),
-    touchcancel: event => viewer.endPinch(event),
-    wheel: event => { if(ownEvent(event) || viewer.continuesWheelPan(event) && onContent(event)) viewer.wheel(event) },
+    wheel: event => {
+      const allowStart = ownEvent(event)
+      if(allowStart || onContent(event)) viewer.handleEvent(event, {allowStart})
+    },
     keydown: event => {
       if(event.key === "Escape" && (hand || ownEvent(event))) setHand(false)
     },
@@ -1346,20 +1358,21 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
     const target = event.target instanceof Element ? event.target.closest("button") : null
     if(!target || !toolbar.contains(target) || target.name.startsWith("minimap")) return
     if(target.name === "hand") setHand(!hand)
-    else { viewer.stopWheelPan(); viewer.navigate(target.name) }
+    else { viewer.cancelGestures("wheel"); viewer.navigate(target.name) }
   }
-  for(const [type, handler] of Object.entries(listeners)) document.addEventListener(type, handler, {capture: true, passive: false})
-  controls.addEventListener("click", click)
-  window.addEventListener("blur", cancelPanning)
-  let destroyed = false
+  const lifetime = new AbortController()
+  const {signal} = lifetime
+  const listenerOptions = {capture: true, passive: false, signal}
+  for(const type of ["pointermove", "pointerup", "pointercancel", "lostpointercapture", "touchmove", "touchend", "touchcancel"]) {
+    document.addEventListener(type, viewer, listenerOptions)
+  }
+  for(const [type, handler] of Object.entries(listeners)) document.addEventListener(type, handler, listenerOptions)
+  controls.addEventListener("click", click, {signal})
+  window.addEventListener("blur", () => viewer.cancelGestures(), {signal})
   const destroy = () => {
-    if(destroyed) return
-    destroyed = true
+    if(signal.aborted) return
+    lifetime.abort()
     observer.disconnect()
-    slot.removeEventListener("webwriter-canvas-viewer-dispose", destroy)
-    for(const [type, handler] of Object.entries(listeners)) document.removeEventListener(type, handler, true)
-    controls.removeEventListener("click", click)
-    window.removeEventListener("blur", cancelPanning)
     viewer.destroy()
     clearPresentationState(body, "canvas-hand")
     background.remove(); panSurface.remove(); controls.remove()
@@ -1369,7 +1382,7 @@ export function mountCanvasReader(loadSnapdom, translations = {}) {
     if(document.body !== body || !isCurrent()
       || document.designMode === "on") destroy()
   })
-  slot.addEventListener("webwriter-canvas-viewer-dispose", destroy)
+  slot.addEventListener("webwriter-canvas-viewer-dispose", destroy, {signal})
   observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "is", "role"]})
   if(!viewer.startView()) viewer.fit()
   viewer.revealFragment()

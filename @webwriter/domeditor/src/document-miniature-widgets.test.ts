@@ -19,7 +19,7 @@ it("snapshots widgets marked important first, then those without authored text",
 
 it("draws a widget copy with its miniature state inside the appendix", async () => {
   class StatefulWidget extends HTMLElement {
-    readonly selectionStates = new Set<string>()
+    readonly editorStates = new Set<string>()
     get offsetWidth() { return 200 }
     get offsetHeight() { return 100 }
   }
@@ -35,7 +35,7 @@ it("draws a widget copy with its miniature state inside the appendix", async () 
   const snapdom = (async (element: StatefulWidget) => {
     captured = element
     captureRoot = element.getRootNode()
-    inMiniatureState = element.selectionStates.has("ww-miniature")
+    inMiniatureState = element.editorStates.has("ww-miniature")
     throw new Error("No layout")
   }) as never
   try {
@@ -47,8 +47,8 @@ it("draws a widget copy with its miniature state inside the appendix", async () 
     expect(captured?.querySelector("button")?.hasAttribute("onclick")).toBe(false)
     expect(captured?.querySelector('script[slot="data"]')?.textContent).toBe("{}")
     expect(widget.querySelector("button")?.hasAttribute("onclick")).toBe(true)
-    expect(captured?.selectionStates.has("ww-miniature")).toBe(false)
-    expect(widget.selectionStates.has("ww-miniature")).toBe(false)
+    expect(captured?.editorStates.has("ww-miniature")).toBe(false)
+    expect(widget.editorStates.has("ww-miniature")).toBe(false)
     expect(result.snapshots).toEqual({})
     expect(appendix.childElementCount).toBe(0)
   }

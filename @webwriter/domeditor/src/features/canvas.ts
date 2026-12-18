@@ -1,7 +1,6 @@
 import {localizeControl, supportedLanguage, t} from "../site-language"
 import {clearPresentationState, hasPresentationState, setPresentationState, trackPresentationStyles} from "../presentation-state.js"
 import {CanvasViewer, canvasControlsStyles, canvasViewportStyles, canvasIcons, canvasStartingView, createCanvasBackground, createCanvasPanSurface, groupCanvasZoomPresets, isCanvasStartingView, updateCanvasZoomControls, type CanvasStartingViewBounds} from "../canvas-viewer.js"
-import type {LayoutWidget} from "../widget-options"
 import type {LayoutViewport, LayoutViewportContext} from "../layout-viewport"
 import {isAuthoredMutation} from "../editor-artifacts"
 import {EditorFeature, type DocumentListenerMap} from "."
@@ -17,7 +16,7 @@ export class CanvasFeature extends EditorFeature {
   readonly readerPermission = "view" as const
   protected handlesAppendixInteractions = true
   private viewer: CanvasViewer | LayoutViewport | null = null
-  private releaseViewportStyles: (() => void) | null = null
+  private releaseWidgetViewport: (() => void) | null = null
   private get widgetViewport() { return this.viewer instanceof CanvasViewer ? null : this.viewer }
   private slot: HTMLSlotElement | null = null
   private controls: HTMLElement | null = null
@@ -40,7 +39,7 @@ export class CanvasFeature extends EditorFeature {
   }
   private readonly onResize = () => { if(this.cameraActive) this.schedule() }
   private readonly release = () => {
-    this.spaceHand = false; this.syncHandMode(); this.stopPan(); this.viewer?.endPinch(); this.viewer?.stopWheelPan(); this.schedule()
+    this.spaceHand = false; this.syncHandMode(); this.viewer?.cancelGestures(); this.schedule()
   }
 
   get active() { return documentLayoutMode() === "canvas" }
@@ -111,7 +110,7 @@ export class CanvasFeature extends EditorFeature {
     startCanvas: ({}: {type: "startCanvas"}) => Boolean(this.emptyParagraph()) && this.convert("canvas"),
     navigateCanvas: ({operation}: {type: "navigateCanvas", operation: "zoom-in" | "zoom-out" | "actual-size" | "fit-content"}) => {
       if(!this.cameraActive) return
-      this.viewer?.stopWheelPan()
+      this.viewer?.cancelGestures("wheel")
       this.viewer?.navigate(operation)
     },
     saveCanvasStartingView: ({}: {type: "saveCanvasStartingView"}) => this.saveStartingView(),
@@ -144,7 +143,7 @@ export class CanvasFeature extends EditorFeature {
   private showStartingView() {
     if(!this.viewer || this.viewer.surface !== this.cameraRoot) return false
     if(!(this.viewer instanceof CanvasViewer)) return this.viewer.runViewAction?.("show-starting-view") ?? false
-    this.viewer.stopWheelPan()
+    this.viewer.cancelGestures("wheel")
     return this.viewer.startView()
   }
 
@@ -311,13 +310,11 @@ export class CanvasFeature extends EditorFeature {
     document.dispatchEvent(new Event("scroll"))
   }
 
-  private stopPan() { this.viewer?.stopPan() }
-
   private toggleHand = () => {
     this.hand = !this.hand
     this.syncHandMode()
-    if(!this.hand && !this.spaceHand) this.stopPan()
-    this.viewer?.stopWheelPan()
+    if(!this.hand && !this.spaceHand) this.viewer?.cancelGestures("pan", "wheel")
+    else this.viewer?.cancelGestures("wheel")
     this.schedule()
   }
 
@@ -338,9 +335,9 @@ export class CanvasFeature extends EditorFeature {
     const path = event.composedPath()
     const overMediaShield = path.some(target => target instanceof Element && target.parentNode === this.slot?.parentNode
       && target.matches('[part~="media-interaction-shield"]'))
-    const continuing = this.viewer.continuesWheelPan(event) && !isAppendixInteraction(event)
-    if(!continuing && !overInactiveWidget && !overMediaShield && !this.ownEvent(event)) return false
-    return this.viewer.wheel(event, !overInactiveWidget)
+    const allowStart = overInactiveWidget || overMediaShield || this.ownEvent(event)
+    if(!allowStart && isAppendixInteraction(event)) return false
+    return this.viewer.handleEvent(event, {allowStart, respectScrollContainers: !overInactiveWidget})
   }
 
   private ownEvent(event: Event) {
@@ -392,13 +389,15 @@ export class CanvasFeature extends EditorFeature {
     event.stopImmediatePropagation()
   }
 
+  private readonly routeViewportEvent = (event: Event) => { this.viewer?.handleEvent(event) }
+
   captureListeners: DocumentListenerMap = {
     pointerdown: event => {
       if(event.pointerType === "touch" && event.isPrimary === false) return
       const origin = event.composedPath()[0]
       const grab = this.cameraActive && event.button === 0 && (this.hand || this.spaceHand)
       if(grab && (origin === this.activePanSurface || origin === this.slot || !isAppendixInteraction(event))) {
-        this.viewer?.startPan(event)
+        this.routeViewportEvent(event)
         return
       }
       if(!this.ownEvent(event)) return
@@ -409,20 +408,20 @@ export class CanvasFeature extends EditorFeature {
         event.stopImmediatePropagation()
         return
       }
-      if(this.cameraActive && event.button === 1) this.viewer?.startPan(event)
+      if(this.cameraActive && event.button === 1) this.routeViewportEvent(event)
     },
     mousedown: this.preventBackgroundSelection,
     click: this.preventBackgroundSelection,
-    pointermove: event => this.viewer?.movePan(event),
-    pointerup: event => this.viewer?.endPan(event),
-    pointercancel: event => this.viewer?.stopPan(event.pointerId),
-    lostpointercapture: event => this.viewer?.stopPan(event.pointerId),
+    pointermove: this.routeViewportEvent,
+    pointerup: this.routeViewportEvent,
+    pointercancel: this.routeViewportEvent,
+    lostpointercapture: this.routeViewportEvent,
     touchstart: event => {
-      if(this.cameraActive && this.viewer?.startPinch(event, this.ownEvent(event))) this.editor.features.selection.cancelTouchDrag()
+      if(this.cameraActive && this.viewer?.handleEvent(event, {allowStart: this.ownEvent(event)})) this.editor.features.selection.cancelTouchDrag()
     },
-    touchmove: event => { if(this.cameraActive) this.viewer?.movePinch(event) },
-    touchend: event => this.viewer?.endPinch(event),
-    touchcancel: event => this.viewer?.endPinch(event),
+    touchmove: event => { if(this.cameraActive) this.routeViewportEvent(event) },
+    touchend: this.routeViewportEvent,
+    touchcancel: this.routeViewportEvent,
     wheel: event => { this.handleWheel(event) },
     beforeinput: event => {
       if(event.inputType.startsWith("insert") || event.inputType.startsWith("delete")) this.preventBackgroundInput(event)
@@ -431,7 +430,7 @@ export class CanvasFeature extends EditorFeature {
     keydown: event => {
       if(!this.cameraActive) return
       if(event.key === "Escape" && (this.hand || this.spaceHand || this.ownEvent(event))) {
-        this.hand = this.spaceHand = false; this.syncHandMode(); this.stopPan(); this.viewer?.stopWheelPan(); this.schedule()
+        this.hand = this.spaceHand = false; this.syncHandMode(); this.viewer?.cancelGestures("pan", "wheel"); this.schedule()
         return
       }
       if(!this.ownEvent(event)) return
@@ -443,7 +442,7 @@ export class CanvasFeature extends EditorFeature {
       else if(["Enter", "Backspace", "Delete"].includes(event.key)
         || event.key.length === 1 && !event.metaKey && (!event.ctrlKey || event.getModifierState("AltGraph"))) this.preventBackgroundInput(event)
     },
-    keyup: event => { if(event.code === "Space" && this.spaceHand) { this.spaceHand = false; this.syncHandMode(); this.stopPan() } },
+    keyup: event => { if(event.code === "Space" && this.spaceHand) { this.spaceHand = false; this.syncHandMode(); this.viewer?.cancelGestures("pan") } },
   }
 
   activeListeners: DocumentListenerMap = {
@@ -481,29 +480,56 @@ export class CanvasFeature extends EditorFeature {
   }
 
   private mountWidgetViewport(root: HTMLElement, slot: HTMLSlotElement) {
-    const host: LayoutWidget = root
-    if(root === document.body || typeof host.mountLayoutViewport !== "function") return null
+    if(root === document.body) return null
+    let mount
+    try {
+      const controller = this.editor.features.widget.layoutController(root)
+      mount = controller?.mountViewport?.bind(controller)
+    }
+    catch { return null } // The widget may still be upgrading.
+    if(!mount) return null
+    const lifetime = new AbortController()
+    const {signal} = lifetime
+    const slotStyle = slot.getAttribute("style")
+    const controls = new Set<Element>()
     const stylesheet = createStylesheet(canvasViewportStyles)
     const untrack = trackPresentationStyles(document, stylesheet)
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, stylesheet]
-    setPresentationState(document.documentElement, "canvas-active")
     const release = () => {
+      if(signal.aborted) return
+      lifetime.abort()
+      for(const control of controls) control.remove()
+      if(slotStyle !== null) slot.setAttribute("style", slotStyle)
+      // Flush pending CSSOM writes before removing the attribute.
+      else if(slot.hasAttribute("style")) slot.removeAttribute("style")
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== stylesheet)
       untrack()
       clearPresentationState(document.documentElement, "canvas-active")
       clearPresentationState(document.body, "canvas-panning")
     }
     const allows: NonNullable<LayoutViewportContext["edit"]>["allows"] = (permission, element) =>
-      !this.editor.isEditingLocked && this.cameraRoot === root && root.contains(element) && this.editor.allows(permission, element)
+      !signal.aborted && !this.editor.isEditingLocked && this.cameraRoot === root && root.contains(element) && this.editor.allows(permission, element)
+    this.releaseWidgetViewport = release
+    let accepted = false
     try {
-      const viewport = host.mountLayoutViewport({
-        cameraSlot: slot, layer: this.editor.appendix, addControl: element => this.editor.addAppendix(element),
-        onChange: this.cameraChanged, toggleHand: this.toggleHand,
-        setPanning: active => (active ? setPresentationState : clearPresentationState)(document.body, "canvas-panning"),
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, stylesheet]
+      setPresentationState(document.documentElement, "canvas-active")
+      const viewport = mount({
+        signal, cameraSlot: slot, layer: this.editor.appendix,
+        addControl: element => {
+          if(signal.aborted) return
+          controls.add(element)
+          this.editor.addAppendix(element)
+        },
+        onChange: () => { if(!signal.aborted) this.cameraChanged() },
+        toggleHand: () => { if(!signal.aborted) this.toggleHand() },
+        setPanning: active => {
+          if(!signal.aborted) (active ? setPresentationState : clearPresentationState)(document.body, "canvas-panning")
+        },
         translate: t, localize: localizeControl, isAuthoredMutation,
         edit: {
           allows,
           change: apply => {
+            signal.throwIfAborted()
             const end = this.editor.doc.beginUndoGroup()
             try { return apply() }
             finally { end() }
@@ -517,14 +543,18 @@ export class CanvasFeature extends EditorFeature {
           },
         },
       })
-      if(viewport && viewport.surface === root && viewport.active) {
-        this.releaseViewportStyles = release
+      if(!signal.aborted && this.cameraRoot === root && viewport?.surface === root && viewport.active) {
+        accepted = true
         return viewport
       }
-      viewport?.destroy()
     }
     catch(error) { console.warn("Could not mount widget viewport", error) }
-    release()
+    finally {
+      if(!accepted) {
+        if(this.releaseWidgetViewport === release) this.releaseWidgetViewport = null
+        release()
+      }
+    }
     return null
   }
 
@@ -533,8 +563,11 @@ export class CanvasFeature extends EditorFeature {
     const root = this.cameraRoot
     if(this.viewer && (this.viewer.surface !== root || !this.viewer.active)) this.restoreSlot()
     if(root && !this.slot) {
-      this.slot = this.editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
-      this.viewer = this.mountWidgetViewport(root, this.slot)
+      const slot = this.editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
+      this.slot = slot
+      const viewport = this.mountWidgetViewport(root, slot)
+      if(!this.isEnabled || this.slot !== slot) return
+      this.viewer = viewport
       if(this.viewer) this.cameraChanged()
       else {
         this.viewer = new CanvasViewer(this.slot, this.background!, this.controls!, this.panSurface,
@@ -593,10 +626,12 @@ export class CanvasFeature extends EditorFeature {
     this.editor.positioning.clearFocus()
     this.hand = this.spaceHand = false
     this.syncHandMode()
-    this.viewer?.destroy()
+    const viewer = this.viewer
+    const release = this.releaseWidgetViewport
     this.viewer = null
-    this.releaseViewportStyles?.()
-    this.releaseViewportStyles = null
+    this.releaseWidgetViewport = null
+    if(viewer instanceof CanvasViewer) viewer.destroy()
+    release?.()
     this.slot = null
   }
 

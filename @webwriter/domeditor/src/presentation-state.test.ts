@@ -5,11 +5,11 @@ import {clearEditorPresentation, clearPresentationState, deferPresentationPaint,
 afterEach(() => document.body.replaceChildren())
 
 describe("presentation state", () => {
-  it("mirrors selection to widget-owned native states without changing authored HTML", () => {
+  it("mirrors only the public editor states without changing authored HTML", () => {
     const widget = document.createElement("selection-widget")
     // Happy DOM has no ElementInternals; the browser tests exercise native :state().
     const states = new Set(["widget-owned"])
-    Object.defineProperty(widget, "selectionStates", {value: states})
+    Object.defineProperty(widget, "editorStates", {value: states})
     widget.innerHTML = "<p>Authored</p>"
     document.body.append(widget)
     const html = widget.outerHTML
@@ -17,25 +17,50 @@ describe("presentation state", () => {
     setPresentationState(widget, "element-selected")
     setPresentationState(widget, "element-capture-selected")
     setPresentationState(widget, "element-hovered")
+    setPresentationState(widget, "transform-target")
+    setPresentationState(widget, "editing-surface")
+    setPresentationState(widget, "surface-capture")
     expect([...states]).toEqual(["widget-owned", "ww-element-selected", "ww-element-capture-selected"])
     clearPresentationState(widget, "element-capture-selected")
     expect([...states]).toEqual(["widget-owned", "ww-element-selected"])
+    setPresentationState(widget, "atomic-range-selected")
+    expect([...states]).toEqual(["widget-owned", "ww-element-selected", "ww-atomic-range-selected"])
     expect(widget.outerHTML).toBe(html)
-    expect(widget.cloneNode(true)).not.toHaveProperty("selectionStates")
+    expect(widget.cloneNode(true)).not.toHaveProperty("editorStates")
 
     widget.remove()
     clearEditorPresentation(document)
     expect([...states]).toEqual(["widget-owned"])
   })
 
+  it("keeps other widgets responsive when an editorStates accessor or method throws", () => {
+    const broken = document.createElement("broken-widget")
+    const faulty = document.createElement("faulty-widget")
+    const healthy = document.createElement("healthy-widget")
+    const fail = () => { throw new Error("widget error") }
+    Object.defineProperty(broken, "editorStates", {get: fail})
+    Object.defineProperty(faulty, "editorStates", {value: {add: fail, delete: fail}})
+    const states = new Set(["own"])
+    Object.defineProperty(healthy, "editorStates", {value: states})
+    document.body.append(broken, faulty, healthy)
+    for(const element of [broken, faulty, healthy]) {
+      setPresentationState(element, "atomic-range-selected")
+      expect(hasPresentationState(element, "atomic-range-selected")).toBe(true)
+    }
+    expect([...states]).toEqual(["own", "ww-atomic-range-selected"])
+    clearEditorPresentation(document)
+    expect([...states]).toEqual(["own"])
+  })
+
   it("clears native selection states on removed or adopted widgets during refresh", () => {
     for(const adopted of [false, true]) {
       const widget = document.createElement("selection-widget")
       const states = new Set<string>()
-      Object.defineProperty(widget, "selectionStates", {value: states})
+      Object.defineProperty(widget, "editorStates", {value: states})
       document.body.append(widget)
       setPresentationState(widget, "element-selected")
       setPresentationState(widget, "element-capture-selected")
+      setPresentationState(widget, "atomic-range-selected")
       if(adopted) document.implementation.createHTMLDocument().body.append(widget)
       else widget.remove()
       refreshPresentationStyles(document)

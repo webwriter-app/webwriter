@@ -781,7 +781,7 @@ export class DOMEditor {
 
   allowsFeatureEvent(feature: import("./features").EditorFeature, event: Event) {
     if(!this.options.reader || feature.readerPermission === "view") return true
-    if(feature === this.features.widget && ["ww-transactionstart", "ww-transactionend"].includes(event.type)) return true
+    if(feature === this.features.widget && event.type === "ww-transaction") return true
     const target = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null
     if(feature.readerPermission === "select") {
       // Release/cleanup events must still finish a gesture outside its region.
@@ -1994,14 +1994,14 @@ export class DOMEditor {
     if(!bundleOfflineModules) throw new Error("Offline export is unavailable in this editing session")
     const urls = scripts.map(({url}) => url)
     const bundled = new Set(urls)
-    const widgetEntries = new Map<string, string>()
+    const widgetTags = new Set<string>()
     for(const pkg of dependency.installedPackages) for(const member of pkg.members) {
       if(member.kind !== "widget" || !member.tagName || !member.scriptUrl) continue
       const url = new URL(member.scriptUrl, base).href
-      if(bundled.has(url)) widgetEntries.set(member.tagName, url)
+      if(bundled.has(url)) widgetTags.add(member.tagName)
     }
-    const {imports, assets} = this.features.widget.offlineRequirements(root, widgetEntries)
-    const {js, css} = await bundleOfflineModules(urls, plan.map, base, imports)
+    const assets = this.features.widget.offlineAssets(root, widgetTags)
+    const {js, css} = await bundleOfflineModules(urls, plan.map, base)
     if(await hasOfflineModuleImports(js)) throw new Error("Offline package bundle contains unresolved module imports")
     const first = scripts[0].script
     const embeddedAssets = await Promise.all([...assets].map(async ([url, mimeType]) => {

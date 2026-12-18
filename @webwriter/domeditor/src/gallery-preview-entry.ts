@@ -3,7 +3,7 @@ import {cloneInert} from "./utility"
 import {clearEditorArtifacts, isAuthoredMutation, widgetLookupForTags} from "./editor-artifacts"
 import {previewWidgetDataBlocks, reconcileExampleContent} from "./example-content"
 import {sanitizePackageSnippet} from "./packages"
-import {scopedWidgetDataBlock} from "./active-content"
+import {effectiveDistribution} from "./distribution-dom"
 
 const bridge = document.querySelector<HTMLMetaElement>('meta[name="webwriter-preview-bridge"]')
 const hostOrigin = bridge?.getAttribute("data-host-origin")
@@ -222,9 +222,9 @@ export async function revealGalleryWidget(source: Document, tag: string | null) 
 function connectGalleryModes(post: (detail: object) => void, signal: AbortSignal) {
   const root = document.body
   const widgetLookup = widgetLookupForTags(tags)
-  const dataSelector = 'script[slot="data"]:is([type="application/json"], [type="application/xml"]):not([src])'
-  const blocks = () => previewWidgetDataBlocks(root, dataSelector,
-    (widget, block) => widgetLookup(widget) && scopedWidgetDataBlock(widget) === block)
+  const dataSelector = 'script[slot="data"][type="application/json"]:not([src])'
+  const blocks = () => previewWidgetDataBlocks(root, dataSelector, widgetLookup,
+    widget => effectiveDistribution(widget)?.config.scope)
   let editing = false, shared = false, revision = 0
   let controller: ReturnType<typeof import("./live-example-editing").mount> | undefined
   let lastHTML: string | undefined, lastEditableHTML: string | undefined

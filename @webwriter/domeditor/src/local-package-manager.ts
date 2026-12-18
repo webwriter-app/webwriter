@@ -1,8 +1,8 @@
-import {loadLocalPackage, localPackageWatchPaths, normalizeLocalPackagePath, readLocalPackageFile, readLocalPackageReadme, type LocalPackageDirectory, type LocalPackageWarning} from "./local-package"
+import {loadLocalPackage, localPackageWatchPaths, readLocalCustomElementsManifest, readLocalPackageReadme, type LocalPackageDirectory, type LocalPackageWarning} from "./local-package"
 import {LocalPackageMonitor} from "./local-package-monitor"
 import {localPackageUrl, type LocalPackageDirectoryHandle} from "./local-package-worker"
 import {LocalPackageWorkerClient} from "./local-package-worker-client"
-import {CUSTOM_ELEMENTS_MANIFEST_MAX_BYTES, customElementsManifestPath, type PackageDocumentationReadOptions, type PackageDocumentationResult, type WebWriterPackage} from "./packages"
+import type {PackageDocumentationReadOptions, PackageDocumentationResult, WebWriterPackage} from "./packages"
 
 export type LocalPackageRecord = {
   id: string
@@ -231,11 +231,7 @@ export class LocalPackageManager {
     const record = [...this.records.values()].find(candidate => (
       candidate.package.name === summary.name && candidate.package.version === summary.version
     ))
-    const path = customElementsManifestPath(record?.package.manifest)
-    if(!record || !path) return undefined
-    const file = await readLocalPackageFile(record.directory as unknown as LocalPackageDirectory, normalizeLocalPackagePath(path))
-    if(typeof file.size === "number" && file.size > CUSTOM_ELEMENTS_MANIFEST_MAX_BYTES) throw new RangeError("The custom elements manifest is too large")
-    return JSON.parse(await file.text()) as unknown
+    if(record) return readLocalCustomElementsManifest(record.directory as unknown as LocalPackageDirectory, record.package.manifest)
   }
 
   private async performRefresh(id: string, forceInstall = false) {

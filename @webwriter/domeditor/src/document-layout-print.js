@@ -35,7 +35,7 @@ export function createLayoutPrint(root) {
     if(root.body !== body) return
     const surface = getDocumentRoot(body)
     const mode = hasPresentationState(root.documentElement, "canvas-active") ? "canvas"
-      : isBoardRoot(surface) && !surface.selectionStates?.has("ww-structured-layout") ? "board" : documentLayoutMode(body)
+      : isBoardRoot(surface) && !surface.editorStates?.has("ww-structured-layout") ? "board" : documentLayoutMode(body)
     if(mode === "document") return
     const scale = (width, height, limit = "") => `min(${limit}calc(100vw / ${Math.max(1, width)}px), calc(100vh / ${Math.max(1, height)}px))`
     const hideAppendix = "@media print { :host > :not(slot) { display: none !important; } }"

@@ -21,7 +21,7 @@ Run `node scripts/native-browser.mjs --filter='leaving a gap restores the native
 ## Live widget aggregation checks
 
 For focused live widget aggregation checks, run `node scripts/native-browser.mjs --widget-aggregation`.
-This covers all seven shapes, thumbnail fallback, reference markers, learner filtering,
+This covers built-in and custom views, the optional aggregate renderers, thumbnail fallback, reference markers, learner filtering,
 accepted remote data, appendix cleanup, and viewport bounds. For visual inspection,
 open `/tests/widget-aggregation.html` on the loopback development server and resize
 the browser to inspect the cards at narrow and wide container sizes.

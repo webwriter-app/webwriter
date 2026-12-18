@@ -76,7 +76,7 @@ import {checkLiveSessionRecovery} from "./live-session-recovery"
 import {checkDocumentRecovery} from "./document-recovery"
 import {checkRemoteWebsite} from "./iframe-policy"
 import {checkSandboxRunner} from "./sandbox-runner"
-import {checkLegacyWidgetOptions} from "./legacy-widget-options"
+import {checkWidgetOptions} from "./widget-options"
 import {checkShapeRibbonGalleries} from "./shape-gallery"
 import {checkFileActions} from "./file-actions"
 import {checkPreviewEditing} from "./preview-editing"
@@ -104,7 +104,11 @@ const check = async (name: string, run: () => void | Promise<void>) => {
   document.querySelector("#status")!.textContent = `Running: ${name}`
   if(new URLSearchParams(location.search).has("run")) await fetch("/__native-progress", {method: "POST", body: name})
   try { await run(); checks.push({name}) }
-  catch(error) { checks.push({name, error: error instanceof Error ? error.stack ?? String(error) : String(error)}) }
+  catch(error) {
+    // Errors from fixture iframes use a different Error constructor.
+    const stack = error && typeof error === "object" && "stack" in error ? error.stack : undefined
+    checks.push({name, error: typeof stack === "string" ? stack : String(error)})
+  }
   if(new URLSearchParams(location.search).has("run")) await fetch("/__native-check", {method: "POST", body: JSON.stringify(checks.at(-1))})
 }
 const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
@@ -611,8 +615,6 @@ await check("Board controls and transform frames follow CSS anchors through layo
 await check("Element controls follow native CSS anchors through scrolling and DOM changes", checkElementAnchors)
 await check("Ribbon menus and combobox popups follow anchors through viewport changes", checkPopupAnchors)
 
-await check("legacy widget options use document gutters and sit beside freeform widgets", checkLegacyWidgetOptions)
-
 await check("bundled document themes always render light colors", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "width: 100%; height: 420px"
@@ -1008,7 +1010,7 @@ await check("live learners initialize bundled local widgets without host resourc
   finally { frame.remove(); learner.destroy(); host.destroy() }
 })
 
-await check("LitElementWw uses native registries and shared data handlers without the adapter", async () => {
+await check("LitElementWw uses native registries and shared data snapshots without the adapter", async () => {
   assert(!("createElement" in ShadowRoot.prototype), "test must run before the legacy adapter")
   const runtimeURL = new URL("../../lit/index.js", import.meta.url).href
   const runtime: typeof import("../../lit/index") = await import(/* @vite-ignore */ runtimeURL)
@@ -1026,9 +1028,15 @@ await check("LitElementWw uses native registries and shared data handlers withou
     failures: string[] = []
     locales: string[] = []
     localize = {getLocale: () => this.lang, setLocale: async (locale: string) => { this.locales.push(locale) }}
-    dataChanged(value: string | null) { this.snapshots.push(value ?? "") }
-    dataPending(context: import("../../lit/index").WidgetDataContext) { this.pending.push(context.mode) }
-    dataError(error: Error) { this.failures.push(error.message) }
+    constructor() {
+      super()
+      this.widgetRuntime.subscribe(() => {
+        const {data, dataReady, dataError, dataMode} = this.widgetRuntime.getSnapshot()
+        if(dataError) this.failures.push(dataError.message)
+        else if(dataReady) this.snapshots.push(data ?? "")
+        else this.pending.push(dataMode)
+      })
+    }
     render() { return html`<native-base-child></native-base-child><slot></slot>` }
   }
   class DerivedWidget extends NativeBaseWidget {
@@ -1079,12 +1087,12 @@ await check("LitElementWw uses native registries and shared data handlers withou
     bindings.sync()
     await layoutFrame()
     assert(widget.querySelector("script") === block && block.getAttribute("data-author") === "keep", "normal data write replaced its block")
-    assert(JSON.parse(widget.snapshots.at(-1)!).value === 2, "accepted local write did not call dataChanged")
+    assert(JSON.parse(widget.snapshots.at(-1)!).value === 2, "accepted local write did not reach the subscriber")
     const individual = docs.get("individual")!
     individual.transact(() => (individual.getMap("data").get("value") as Y.Map<unknown>).set("value", 3), "remote")
     await layoutFrame()
-    assert(JSON.parse(widget.snapshots.at(-1)!).value === 3, "remote snapshot did not call dataChanged")
-    widget.setAttribute("shared", "")
+    assert(JSON.parse(widget.snapshots.at(-1)!).value === 3, "remote snapshot did not reach the subscriber")
+    widget.setAttribute("data-scope", "all")
     assert(!widget.dataReady && widget.pending.at(-1) === "all", "scope change did not invalidate readiness")
     let refused = false
     try { widget.data = '{"value":99}' } catch(error) { refused = (error as DOMException).name === "InvalidStateError" }
@@ -1315,11 +1323,10 @@ await check("Lit documentation examples render and synchronize with LitElementWw
   const frame = document.createElement("iframe")
   frame.style.cssText = "width: 620px; height: 440px; border: 0"
   fixture.append(frame)
-  const load = async (path: string) => {
+  const load = async (path: string, tag = "ww-quiz") => {
     const loaded = new Promise<void>(resolve => frame.onload = () => resolve())
     frame.src = path
     await loaded
-    const tag = path.includes("hello.html") ? "ww-hello" : "ww-quiz"
     await Promise.race([
       frame.contentWindow!.customElements.whenDefined(tag),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Example did not define ${tag}: ${path}`)), 5000)),
@@ -1334,7 +1341,7 @@ await check("Lit documentation examples render and synchronize with LitElementWw
     return frame.contentDocument!
   }
   try {
-    const hello = await load("/docs/widgets/examples/hello.html")
+    const hello = await load("/docs/widgets/examples/hello.html", "ww-hello")
     const greeting = hello.querySelector("ww-hello") as Quiz
     await greeting.updateComplete
     assert(greeting.shadowRoot?.textContent?.includes("Hello,"), "Lit hello example did not render")
@@ -1372,6 +1379,31 @@ await check("Lit documentation examples render and synchronize with LitElementWw
       await layoutFrame()
       assert(widget.editable && widget.shadowRoot!.querySelector(".controls")!.hasAttribute("hidden"), `Lit step ${step} ignored inherited editability`)
     }
+
+    const state = await load("/docs/widgets/examples/preview.html?guide=state", "ww-guide-metronome")
+    const metronome = state.querySelector("ww-guide-metronome")!
+    const controls = metronome.shadowRoot!.querySelector("ww-widget-drawer")?.shadowRoot
+    const reset = controls?.querySelector<HTMLButtonElement>(".widget-action")
+    assert(reset?.textContent?.trim() === "Reset tempo", "Metronome reset must be a button in the standalone drawer")
+    controls!.querySelector("summary")!.click()
+    const playback = controls!.querySelector<HTMLDetailsElement>('[data-group="playback"] details')!
+    assert(playback.open, "The Playback group was not initially expanded")
+    const tempo = playback.querySelector<HTMLInputElement>('input[type="range"]')!
+    tempo.value = "160"
+    tempo.dispatchEvent(new Event("input", {bubbles: true}))
+    await layoutFrame()
+    assert(metronome.getAttribute("tempo") === "160", "The slider did not set the tempo")
+    playback.querySelector("summary")!.click()
+    assert(!playback.open, "The Playback group did not collapse")
+    playback.querySelector("summary")!.click()
+    reset!.click()
+    await layoutFrame()
+    assert(metronome.getAttribute("tempo") === "120", "Standalone reset did not change the metronome tempo")
+
+    const publishing = await load("/docs/widgets/examples/preview.html?guide=publishing", "ww-field-journal")
+    const journal = publishing.querySelector("ww-field-journal")!
+    const storage = journal.shadowRoot!.querySelector("ww-widget-drawer")?.shadowRoot
+    assert(storage?.querySelector("#storage-kind"), "The field journal did not load standalone storage")
   }
   finally { frame.remove() }
 })
@@ -3564,7 +3596,7 @@ await check("widget-owned marks work through the ribbon and built-in font picker
     updateRibbon()
     await ribbon.updateComplete
     await layoutFrame()
-    const drawer = ribbon.shadowRoot!.querySelector('ribbon-drawer[label="Marks"]')!
+    const drawer = ribbon.shadowRoot!.querySelector('ribbon-drawer[layout="marks"]')!
     const button = (mark: string) => drawer.querySelector<RibbonButton>(`ribbon-button[action="mark:${mark}"]`)!
     assert(!button("b").disabled && button("i").disabled, "widget permissions did not reach the ribbon")
     button("b").shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!.click()
@@ -3595,7 +3627,7 @@ await check("captured canvas blocks hide the background caret and can be deleted
   const tagName = "native-canvas-block"
   editor.schema.extendWidgets([{tagName, editingConfig: {content: "flow*", layout: {viewport: "infinite"}}}])
   const block = document.createElement(tagName)
-  Object.assign(block, {editingSurface: block})
+  Object.assign(block, {layoutController: {surface: block}})
   block.attachShadow({mode: "open"}).innerHTML = "<slot></slot>"
   block.style.cssText = "display:block;position:relative;height:160px"
   document.body.append(block)
@@ -3634,6 +3666,55 @@ await check("captured canvas blocks hide the background caret and can be deleted
     assert(!block.isConnected, "delete control left the captured block in the document")
   }
   finally { block.remove() }
+})
+
+await check("widget options validate nested controls and leave shadow parts untouched", () => checkWidgetOptions(editor, fixture))
+
+await check("widget shadow focus delegates to the first available control and retains a later input selection", async () => {
+  const tagName = "native-focus-widget"
+  editor.schema.extendWidgets([{tagName}])
+  for(const mode of ["open", "closed"] as const) {
+    const widget = document.createElement(tagName)
+    const root = widget.attachShadow({mode, delegatesFocus: true})
+    root.innerHTML = '<button disabled>Disabled</button><button>Start</button><input value="1234">'
+    const input = root.querySelector("input")!
+    fixture.append(widget)
+    try {
+      await layoutFrame()
+      editor.features.selection.captureElement(widget)
+      assert(editor.features.selection.focusCapturedWidget(), `${mode} root did not take focus`)
+      assert(root.activeElement === root.querySelector("button:enabled"), `${mode} root did not delegate focus`)
+      input.focus()
+      input.setSelectionRange(1, 3)
+      assert(editor.features.selection.focusCapturedWidget(), `${mode} root lost capture`)
+      assert(root.activeElement === input && input.selectionStart === 1 && input.selectionEnd === 3,
+        `${mode} root reset the focused control or text selection`)
+    }
+    finally { input.blur(); widget.remove() }
+  }
+})
+
+await check("widget shadow styles can suppress a page outline without affecting slotted widgets", async () => {
+  editor.schema.extendWidgets([
+    {tagName: "native-hover-page", editingConfig: {content: "flow*"}},
+    {tagName: "native-hover-child"},
+  ])
+  const page = document.createElement("native-hover-page")
+  page.attachShadow({mode: "open"}).innerHTML = "<style>:host {display:block;--ww-hover-outline:none}</style><slot></slot>"
+  const child = page.appendChild(document.createElement("native-hover-child"))
+  child.textContent = "Child"
+  fixture.append(page)
+  const {selection} = editor.features
+  try {
+    await layoutFrame()
+    assert(getComputedStyle(page).getPropertyValue("--ww-hover-outline").trim() === "none", "page CSS did not reach the host")
+    assert(getComputedStyle(child).getPropertyValue("--ww-hover-outline").trim() === "auto", "child inherited the page opt-out")
+    selection.showStyleTargetHover(page)
+    assert(!hasPresentationState(page, "style-target-hovered"), "page showed a hover outline")
+    selection.showStyleTargetHover(child)
+    assert(hasPresentationState(child, "style-target-hovered"), "child lost its hover outline")
+  }
+  finally { selection.showStyleTargetHover(null); page.remove() }
 })
 
 await check("widget shadow interactions capture hosts while slotted children stay editable", async () => {
@@ -3913,6 +3994,9 @@ await check("nested widget pages keep insertion, splitting and deletion inside t
 })
 
 await check("isolating widget selections preserve whole-widget drags", async () => {
+  customElements.define("native-selection-pages", class extends HTMLElement {
+    readonly editorStates = this.attachInternals().states
+  })
   const originalSchema = editor.schema
   editor.schema = new Schema()
   editor.schema.extendWidgets([
@@ -3928,7 +4012,9 @@ await check("isolating widget selections preserve whole-widget drags", async () 
     page.style.cssText = "display:block;padding:20px"
     page.attachShadow({mode: "open"}).innerHTML = "<slot></slot>"
   }
-  widget.attachShadow({mode: "open"}).innerHTML = "<slot></slot>"
+  const shadow = widget.attachShadow({mode: "open"})
+  shadow.innerHTML = "<style>:host(:state(ww-atomic-range-selected)) slot { color: rgb(17, 42, 93) }</style><slot></slot>"
+  const slot = shadow.querySelector("slot")!
   const before = container.firstElementChild!.firstChild!, after = container.lastElementChild!.firstChild!
   const start = first.querySelector("p")!.firstChild!, end = second.querySelector("p")!.firstChild!
   fixture.append(container)
@@ -3947,20 +4033,27 @@ await check("isolating widget selections preserve whole-widget drags", async () 
   }
   try {
     await layoutFrame()
+    const original = widget.outerHTML
+    const normalColor = getComputedStyle(slot).color
     for(const backwards of [false, true]) {
       selection.setBaseAndExtent(backwards ? end : start, 2, backwards ? start : end, 4)
       editor.features.selection.processSelection()
       const page = backwards ? second : first
       assert(page.contains(selection.anchorNode) && page.contains(selection.focusNode), "partial text range crossed pages")
+      assert(!widget.matches(":state(ww-atomic-range-selected)"), "partial text range marked the whole widget")
       selection.setBaseAndExtent(backwards ? after : before, 2, start, 4)
       editor.features.selection.processSelection()
       assert(!widget.contains(selection.focusNode), "outside range ended inside Pages")
       selection.setBaseAndExtent(backwards ? after : before, 2, backwards ? before : after, 4)
       editor.features.selection.processSelection(true)
       assert(hasPresentationState(widget, "atomic-range-selected"), "enclosed isolated widget lost its range overlay")
+      assert(widget.matches(":state(ww-atomic-range-selected):not(:state(ww-element-selected))"), "range became a direct widget selection")
+      assert(getComputedStyle(slot).color === "rgb(17, 42, 93)", "range style did not reach the shadow tree")
+      assert(widget.outerHTML === original, "selection changed the widget's HTML")
     }
     $.move(start, 2)
     editor.features.selection.processSelection()
+    assert(getComputedStyle(slot).color === normalColor, "range style remained after moving the caret inside")
     pointer("pointerdown", start, first.querySelector("p")!)
     pointer("pointermove", end, document.body)
     pointer("pointerup", end, document.body)
@@ -3975,6 +4068,7 @@ await check("isolating widget selections preserve whole-widget drags", async () 
     assert(hasPresentationState(widget, "atomic-range-selected"), "outside drag could not select the whole widget")
     editor.features.selection.selectElement(widget)
     assert($.selectedElement === widget, "whole widget selection was blocked")
+    assert(widget.matches(":state(ww-element-selected):state(ww-atomic-range-selected)"), "direct selection lost a native state")
   }
   finally { container.remove(); editor.schema = originalSchema }
 })
@@ -13019,7 +13113,8 @@ await check("pinned empty media stays in place and keeps its controls clickable"
 await check("wide widgets follow adaptive float lanes", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "position:fixed;inset:0;width:1400px;height:900px;border:0;max-width:none"
-  frame.srcdoc = '<!doctype html><body><div id="left" style="width:80px;height:100px">Left</div><div id="right" style="width:120px;height:100px">Right</div><native-wide-widget id="default"></native-wide-widget><native-wide-widget id="wide" style="--ww-widget-max:none"></native-wide-widget><main><native-wide-widget id="nested" style="--ww-widget-max:none"></native-wide-widget></main><p>Reading column</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  // Plain sections are flattened on import. Attributed sections keep their own layout boxes.
+  frame.srcdoc = '<!doctype html><body><div data-ww-attribution-name="Left author" id="left" style="width:80px;height:100px">Left</div><div data-ww-attribution-name="Right author" id="right" style="width:120px;height:100px">Right</div><native-wide-widget id="default"></native-wide-widget><native-wide-widget id="wide" style="--ww-widget-max:none"></native-wide-widget><main data-ww-attribution-name="Widget author"><native-wide-widget id="nested" style="--ww-widget-max:none"></native-wide-widget></main><p>Reading column</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}
@@ -13033,6 +13128,7 @@ await check("wide widgets follow adaptive float lanes", async () => {
       widget.attachShadow({mode:"open"}).innerHTML = '<style>:host {display:block;width:100%;max-width:var(--ww-widget-max,720px);container-type:inline-size;height:60px}</style>Widget'
     }
     const left = doc.querySelector<HTMLElement>("#left")!, right = doc.querySelector<HTMLElement>("#right")!
+    assert(left && right && doc.querySelector("main > #nested"), "wide widget fixture lost a section during initialization")
     const nodes = Array.from(doc.body.childNodes)
     const verify = (document: Document, lanes: boolean) => {
       const style = document.defaultView!.getComputedStyle(document.body), body = document.body.getBoundingClientRect()
@@ -13192,7 +13288,8 @@ await check("wide widgets follow adaptive float lanes", async () => {
       assert(saved.contentDocument!.defaultView!.getComputedStyle(saved.contentDocument!.querySelector("#right")!).position === "static", "sticky side item stayed fixed in the vertical layout")
     }
     finally { saved.remove() }
-    doc.body.innerHTML = '<main><!--keep--><aside id="legacy-left" style="float:left;width:120px">Left</aside><custom-card class="ww-float-right" style="width:90px"><span>Right</span><!--keep--></custom-card><p>Reading content</p></main>'
+    doc.body.innerHTML = '<main data-ww-attribution-name="Group author"><!--keep--><p id="legacy-left" style="float:left;width:120px">Left</p><custom-card class="ww-float-right" style="width:90px"><span>Right</span><!--keep--></custom-card><p>Reading content</p></main>'
+    await layoutFrame()
     const legacy = doc.querySelector<HTMLElement>("#legacy-left")!, custom = doc.querySelector<HTMLElement>("custom-card")!
     const authored = [legacy.outerHTML, custom.outerHTML]
     for(const width of [1000, 1600]) {
@@ -13214,7 +13311,7 @@ await check("wide widgets follow adaptive float lanes", async () => {
 await check("two-column side width follows its widest element", async () => {
   const frame = document.createElement("iframe")
   frame.style.cssText = "position:fixed;inset:0;width:1800px;height:900px;border:0;max-width:none"
-  frame.srcdoc = '<!doctype html><body><aside id="first">First</aside><aside id="second">Second</aside><p id="main">Reading column</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
+  frame.srcdoc = '<!doctype html><body><aside data-ww-attribution-name="First author" id="first">First</aside><aside data-ww-attribution-name="Second author" id="second">Second</aside><p id="main">Reading column</p><script class="◆editor-only" type="module" src="/tests/native-browser-frame.ts"></script></body>'
   nativeRootEditor.addAppendix(frame)
   try {
     const view = frame.contentWindow as Window & {editor?: DOMEditor, editorError?: string}

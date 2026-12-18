@@ -166,20 +166,19 @@ describe("layout host and toolbox integration", () => {
   it("uses the same registered layout for New, saved defaults, and older preferences", async () => {
     const {editor} = await mountEditor()
     const host = editor as any
-    const pkg = layoutPackage("@example/plane", "example-plane")
-    pkg.members[0].editingConfig!.layout!.legacy = "canvas"
+    const pkg = layoutPackage("@webwriter/pages", "webwriter-canvas")
     host.installedPackages = [pkg]
     await settle(editor)
     const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
     await ribbon.updateComplete
     const buttons = (ribbon as any).fileMenuGroups()[0].buttons
     expect(buttons.find((button: any) => button.label === "New").submenu.map((button: any) => button.action))
-      .toEqual(["new:document", "new:widget:example-plane:"])
+      .toEqual(["new:document", "new:widget:webwriter-canvas:"])
     const execute = vi.spyOn(editor, "execute").mockResolvedValue(true)
-    for(const preference of ["widget:example-plane:", "canvas"]) {
+    for(const preference of ["widget:webwriter-canvas:", "canvas"]) {
       await host.applyDefaultLayout(preference, host.frameRevision)
       expect(execute).toHaveBeenCalledWith(expect.objectContaining({type: "setWidgetLayout",
-        target: expect.objectContaining({host: "example-plane"})}))
+        target: expect.objectContaining({host: "webwriter-canvas"})}))
       execute.mockClear()
     }
   })

@@ -1,3 +1,4 @@
+import {stripLiveSolutionHTML} from "../src/live-session-solutions.ts"
 import {defaultTreeAdapter, parse, parseFragment, serialize} from "parse5"
 import {distributionInstruction, distributionTextInstruction, supportsDistribution} from "../src/distribution.js"
 import {validateDistributionChange} from "../src/distribution-validation.js"
@@ -78,6 +79,7 @@ function omitPrivateElements(root, hidden) {
 
 /** Policies always come from the host-published document or an accepted snapshot. */
 export function createDistributionValidator(baseHTML) {
+  baseHTML = stripLiveSolutionHTML(baseHTML)
   const document = parse(baseHTML)
   const root = document.childNodes.find(node => node.tagName === "html")
   const local = new Map()

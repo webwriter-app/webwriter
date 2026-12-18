@@ -3,7 +3,7 @@ import {isUnsafeElementAttributeName, isUnsafeElementAttributeValue} from "./ele
 import {ownsWebsiteDocument} from "./editor-artifacts"
 
 export {isDataBlock}
-export {isDataBlockType, scopedWidgetDataBlock} from "../../widget/widget-data-block.js"
+export {isDataBlockType, scopedWidgetDataBlock, scopedWidgetDataBlocks} from "../../widget/widget-data-block.js"
 
 /** A widget's data container: an inert `<script>` data block that is a
  * direct child of a custom element. It is widget state, not executable

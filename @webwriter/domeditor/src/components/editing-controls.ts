@@ -28,7 +28,6 @@ import {
   type WidgetConversionState,
 } from "../editor-bridge"
 import {widgetActionRows, type WidgetActionState, type WidgetOptionState, type WidgetOptionsState, type WidgetOptionValue} from "../widget-options"
-import {groupWidgetFileFormats} from "../widget-file-formats"
 import {renderWidgetOptionField, renderWidgetOptions} from "@webwriter/lit"
 import type {ElementAttributeState} from "../element-attributes"
 import {safeCssColor} from "../css-color"
@@ -186,20 +185,7 @@ export abstract class EditingControls extends MarkControls {
     if(!state) return []
     const targets = state.targets.map(({tag, name, icon, iconUrl}) =>
       ({label: name, icon, iconUrl, action: this.widgetConversionAction(tag)!}))
-    const group = (direction: "import" | "export", formats: string[], icon: string) => {
-      const label = direction === "import" ? "Import" : "Export"
-      return {label, icon, buttons: groupWidgetFileFormats(formats).map(group => ({
-        label: `${label} ${group.label}${direction === "import" ? "…" : ""}`,
-        action: `widget-${direction}:${state.sourceId}:${group.formats[0]}`,
-        icon,
-        iconUrl: undefined,
-      }))}
-    }
-    return [
-      {label: "Convert to", icon: "Packages", buttons: targets},
-      group("import", state.imports ?? [], "Upload"),
-      group("export", state.exports ?? [], "Download"),
-    ].filter(group => group.buttons.length)
+    return targets.length ? [{label: "Convert to", icon: "Packages", buttons: targets}] : []
   }
 
   elementStyle: ElementStyleState = {
@@ -1592,10 +1578,11 @@ export abstract class EditingControls extends MarkControls {
 
   protected renderWidgetAction(action: WidgetActionState, selectionType?: ElementSelectionType) {
     if(action.hidden) return nothing
+    const reason = typeof action.disabled === "string" ? action.disabled : ""
     return html`<div class="widget-action-item">
       <ribbon-button class="widget-action" variant="widget-action" .label=${action.label} .icon=${action.icon ?? ""}
-        title=${action.disabled && action.disabledReason ? nothing : action.description ?? action.label}
-        .disabledReason=${action.disabledReason ?? ""}
+        title=${reason ? nothing : action.description ?? action.label}
+        .disabledReason=${reason}
         data-intent=${action.intent ?? nothing} .disabled=${Boolean(action.disabled || action.busy)} .loading=${Boolean(action.busy)}
         @ribbon-button-click=${(event: Event) => {
           event.stopPropagation()

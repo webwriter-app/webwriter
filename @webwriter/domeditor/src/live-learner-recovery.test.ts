@@ -112,6 +112,9 @@ it("restores native controls and widget state without copying passwords, stale k
     inputs[0].dispatchEvent(new Event("input", {bubbles: true}))
     await vi.waitFor(async () => expect((await returning.recovery.read("a"))?.widgets[0]?.html).toContain('result="2"'))
     leave()
+    const saved = (await returning.recovery.read("a"))!
+    saved.widgets[0].html = '<x-answer result="2"><script type="application/json" slot="solution">"stale solution"</script></x-answer>'
+    await returning.recovery.save("a", saved, vi.fn())
     sessionStorage.clear()
     document.body.replaceChildren()
     returning = await join(returning.token)
@@ -122,6 +125,8 @@ it("restores native controls and widget state without copying passwords, stale k
     expect(document.querySelector("textarea")!.value).toBe("Text")
     expect(document.querySelector("select")!.options[1].selected).toBe(true)
     expect(document.querySelector("x-answer")!.getAttribute("result")).toBe("2")
+    expect(document.querySelector('x-answer [slot="solution"]')).toBeNull()
+    await vi.waitFor(async () => expect((await returning.recovery.read("a"))?.widgets[0]?.html).toBe('<x-answer result="2"></x-answer>'))
     expect(document.querySelector("p")!.textContent).toBe("Instructions")
     host.switchDocument({key: "b", baseHTML})
     await vi.waitFor(() => expect(document.querySelector("input")?.value).toBe(""))

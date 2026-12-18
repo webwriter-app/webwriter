@@ -42,7 +42,7 @@ it("preserves unfamiliar authored markup through schema repair and repeat HTML e
       const bridge = markEditorOnlyNode(document.createElement("meta"))
       bridge.name = "webwriter-editor-bridge"
       document.head.append(bridge)
-      widget.classList.add("◆selected", "ww-beforeprint")
+      widget.classList.add("◆selected")
       widget.attachShadow({mode: "open"}).textContent = "shadow"
       const helper = markEditorOnlyNode(document.createElement("i"))
       helper.textContent = "helper"

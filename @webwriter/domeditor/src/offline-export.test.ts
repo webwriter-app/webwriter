@@ -109,22 +109,18 @@ describe("offline HTML resources", () => {
     ])
   })
 
-  it("collects offline imports and deduplicates assets across saved widgets and reader templates", async () => {
+  it("deduplicates offline assets across saved widgets and reader templates", async () => {
     const entry = "https://cdn.example/pkg/widgets/test-offline-imports.js"
     const tagName = "test-offline-imports"
     const wasm = "https://cdn.example/pkg/runtime.wasm?v=1"
     const archive = "https://cdn.example/pkg/stdlib.zip?v=1"
     const unused = "https://cdn.example/pkg/unused.wasm"
-    const select = vi.fn((element: Element) => [{
-      importer: "../loaders.js", keep: [`./${element.getAttribute("type")}.js`],
-    }])
     const selectAssets = vi.fn((element: Element) => {
       if(element.hasAttribute("disable-execution")) return []
       return [{url: wasm, mimeType: "application/wasm"},
         ...(element.getAttribute("type") === "third" ? [{url: archive}] : [])]
     })
     customElements.define(tagName, class extends HTMLElement {
-      static offlineImports = select
       static offlineAssets = selectAssets
     })
     document.head.insertAdjacentHTML("beforeend", `<script type="module" src="${entry}"></script>`)
@@ -146,7 +142,6 @@ describe("offline HTML resources", () => {
 
     try {
       const online = new DOMParser().parseFromString(await activeEditor.serializeHTML(), "text/html")
-      expect(select).not.toHaveBeenCalled()
       expect(selectAssets).not.toHaveBeenCalled()
       expect(fetcher).not.toHaveBeenCalled()
       expect(assetURL(wasm, online)).toBe(wasm)
@@ -154,9 +149,6 @@ describe("offline HTML resources", () => {
       const exported = new DOMParser().parseFromString(await activeEditor.serializeHTML(true), "text/html")
       expect(selectAssets.mock.calls).toHaveLength(4)
       expect(selectAssets.mock.calls.every(([element]) => !element.isConnected)).toBe(true)
-      expect(vi.mocked(bundleOfflineModules).mock.lastCall?.[3]).toEqual(new Map([
-        ["https://cdn.example/pkg/loaders.js", new Set(["./first.js", "./second.js", "./disabled.js", "./third.js"])],
-      ]))
       expect(fetcher.mock.calls.map(([input]) => input)).toEqual([wasm, archive])
       expect(exported.querySelectorAll(`#${offlineAssetsId}`)).toHaveLength(1)
       expect(assetURL(new URL(wasm), exported)).toBe("data:application/wasm;base64,AGFzbQ==")

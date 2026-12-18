@@ -41,14 +41,15 @@ function expectAllRejected(guard: MessageGuard, values: unknown[]) {
 }
 
 describe("editor bridge message guards", () => {
-  it("accepts only boolean widget permissions on the distribution target", () => {
+  it("requires boolean permission values and accepts an explanation for a disabled grant", () => {
     const permission = {name: "allowRetry", label: "Allow retry", value: true}
     const message = (widgetPermissions: unknown) => ({type: selectionChangeEvent, detail: {path: [],
       distribution: {path: [0], identity: "widget", local: null, effective: null, widgetPermissions},
     }})
     expect(isSelectionChangeMessage(message([permission]))).toBe(true)
+    expect(isSelectionChangeMessage(message([{...permission, disabled: "Locked"}]))).toBe(true)
     expectAllRejected(isSelectionChangeMessage, [message({}), message([{...permission, value: "true"}]),
-      message([{...permission, disabled: "false"}]), message([{...permission, label: null}])])
+      message([{...permission, disabled: 1}]), message([{...permission, disabled: ""}]), message([{...permission, label: null}])])
   })
 
   it("validates undo and redo availability", () => {

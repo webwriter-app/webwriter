@@ -121,12 +121,12 @@ describe("AI layout package creation", () => {
   it("uses the installed deck and page with positioned contents and keeps the edit undoable", async() => {
     await withAIEditor("<p></p>", async editor => {
       const pkg: WebWriterPackage = {
-        name: "@example/deck", version: "1.0.0", label: "Deck", authors: [], keywords: [], links: {}, scripts: [], styles: [],
-        members: [{id: "deck", packageName: "@example/deck", packageVersion: "1.0.0", exportName: "./widgets/mock-deck.js",
-          kind: "widget", label: "Deck", insertable: true, tagName: "mock-deck",
-          editingConfig: {content: "mock-slide+", layout: {legacy: "slides", legacyPage: "mock-slide"}}},
-        {id: "slide", packageName: "@example/deck", packageVersion: "1.0.0", exportName: "./widgets/mock-slide.js",
-          kind: "widget", label: "Slide", insertable: false, tagName: "mock-slide", editingConfig: {content: "flow*"}}],
+        name: "@webwriter/pages", version: "1.0.0", label: "Deck", authors: [], keywords: [], links: {}, scripts: [], styles: [],
+        members: [{id: "deck", packageName: "@webwriter/pages", packageVersion: "1.0.0", exportName: "./widgets/webwriter-slides.js",
+          kind: "widget", label: "Deck", insertable: true, tagName: "webwriter-slides",
+          editingConfig: {content: "webwriter-page+", layout: {}}},
+        {id: "slide", packageName: "@webwriter/pages", packageVersion: "1.0.0", exportName: "./widgets/webwriter-page.js",
+          kind: "widget", label: "Slide", insertable: false, tagName: "webwriter-page", editingConfig: {content: "flow*"}}],
       }
       editor.features.dependency.setHeadlessPackages([pkg])
       const state = editor.features.state.actions
@@ -136,22 +136,22 @@ describe("AI layout package creation", () => {
       expect(state.checkAIOperations({type: "checkAIOperations", operations})).toMatchObject({status: "checked"})
       expect(state.previewAIOperations({type: "previewAIOperations", editId: "deck", summary: "Deck", operations}))
         .toMatchObject({status: "previewing"})
-      expect(document.querySelectorAll("mock-deck[role=document] > mock-slide")).toHaveLength(2)
-      expect(document.querySelector("mock-slide > p")?.getAttribute("style")).toContain("left:40px")
+      expect(document.querySelectorAll("webwriter-slides[role=document] > webwriter-page")).toHaveLength(2)
+      expect(document.querySelector("webwriter-page > p")?.getAttribute("style")).toContain("left:40px")
       expect(document.body.classList.contains("ww-slides")).toBe(false)
       state.acceptAIEdit({type: "acceptAIEdit", editId: "deck"})
       expect(state.readAIDocument({type: "readAIDocument"})).toMatchObject({layout: "slides"})
       expect(state.readAIDocument({type: "readAIDocument", includeHead: true})).toMatchObject({
         review: {slides: [{authoredBodyLines: 1}, {authoredBodyLines: 1}]},
       })
-      const slide = aiElementTarget(editor, "mock-slide")
+      const slide = aiElementTarget(editor, "webwriter-page")
       const checkItem = (html: string) => state.checkAIOperations({type: "checkAIOperations", diagnostics: true, operations: [
         {type: "insert_html", target: slide, position: "append", html},
       ]})
       expect(checkItem("<p>Missing position</p>")).toMatchObject({status: "invalid", diagnostics: [{code: "invalid_layout"}]})
       expect(checkItem('<p style="left:120px;top:200px;width:180px">Another slide item</p>')).toMatchObject({status: "checked"})
       expect(state.undoAIEdit({type: "undoAIEdit", editId: "deck"})).toMatchObject({status: "undone"})
-      expect(document.querySelector("mock-deck")).toBeNull()
+      expect(document.querySelector("webwriter-slides")).toBeNull()
     })
   })
 })

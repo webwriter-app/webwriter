@@ -1,10 +1,13 @@
 import * as Y from "yjs"
+import {LiveGameHost, gameJSON, type LiveGame, type Referee} from "./live-game"
+import type {GameView} from "../../widget/index"
 import {Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates} from "y-protocols/awareness"
 import {WebsocketProvider} from "y-websocket"
 import {acceptLearnerUpdate, encodeLiveSessionFeedback, liveDocumentRoots, liveSessionFeedbackMessage, readLiveSessionFeedback} from "./live-session-permissions.js"
 import {isCssColor} from "./css-color"
 import {LivePeerTransport, encodeLiveBytes, decodeLiveBytes, type LivePeerOptions} from "./live-peer"
 import {learnerStateAfterStep} from "./live-session-incremental"
+import {stripLiveSolutionHTML} from "./live-session-solutions"
 import {advanceCheckpoint} from "./live-session-replay"
 import type {IImportMap} from "@jspm/import-map"
 import type {WebWriterPackage} from "./packages"
@@ -221,6 +224,9 @@ export class LiveSession {
   // They never enter the room's Yjs timeline, recovery journal or exports.
   readonly #checkpoints = new Map<string, Map<string, string>>()
   readonly #issuedDocuments = new Set<string>()
+  #games?: LiveGameHost
+  readonly #gameViews = new Map<string, GameView>()
+  readonly #gameListeners = new Set<(view: GameView) => void>()
   #peerConnection?: string
   #peerBaseHTML?: string
   #peerDependencies?: LiveSessionPreviewDependencies
@@ -252,6 +258,8 @@ export class LiveSession {
       || !/^[A-Za-z0-9_-]{32}$/.test(options.peer.secret) || this.role === "host" && !options.peer.hostPrivateKey)) {
       throw new TypeError("Invalid peer host identity")
     }
+    const baseHTML = this.role === "host" && (!options.serverUrl || options.peer) && options.baseHTML !== undefined
+      ? stripLiveSolutionHTML(options.baseHTML) : undefined
     this.#token = options.token
     this.#validateDocument = options.validateDocument
     this.#status = options.serverUrl ? "connecting" : "connected"
@@ -262,8 +270,8 @@ export class LiveSession {
     if(options.documentKey) this.#meta.set("documentKey", options.documentKey)
     this.#bindDocument(options.documentKey)
 
-    if((!options.serverUrl || options.peer) && this.role === "host" && options.baseHTML !== undefined && this.#meta.get("baseHTML") === undefined) {
-      this.#meta.set("baseHTML", options.baseHTML)
+    if(baseHTML !== undefined && this.#meta.get("baseHTML") === undefined) {
+      this.#meta.set("baseHTML", baseHTML)
     }
     if((!options.serverUrl || options.peer) && this.role === "host" && options.previewDependencies !== undefined) {
       this.#meta.set("previewDependencies", clone(options.previewDependencies))
@@ -376,6 +384,8 @@ export class LiveSession {
       log.on("update", this.#handleUpdate)
       this.#learnerDocuments.set(key, log)
     }
+    this.#games?.suspend()
+    this.#gameViews.clear()
     this.#documentKey = key
     const roots = liveDocumentRoots(key)
     this.#stepArray = this.#activeLog.getArray(roots.steps)
@@ -402,12 +412,13 @@ export class LiveSession {
       throw new Error("Cannot switch this live document")
     }
     if(key === this.documentKey) return
+    const sharedHTML = stripLiveSolutionHTML(baseHTML)
     this.#validateDocument = validateDocument
     this.#bindDocument(key)
     this.#documentChanged = true
     this.doc.transact(() => {
       this.#meta.set("documentKey", key)
-      this.#meta.set("baseHTML", baseHTML)
+      this.#meta.set("baseHTML", sharedHTML)
       if(previewDependencies) this.#meta.set("previewDependencies", clone(previewDependencies))
       else this.#meta.delete("previewDependencies")
     })
@@ -438,6 +449,52 @@ export class LiveSession {
     if(checkpoint) this.#peer?.send(peer, {type: "checkpoint", documentKey: this.documentKey, checkpoint})
     this.#peer?.send(peer, {type: "welcome", documentKey: this.documentKey, paused: this.paused,
       html: this.baseHTML, dependencies: this.previewDependencies})
+    this.#games?.join(learner)
+  }
+
+  configureGames(games: LiveGame[], referee: Referee) {
+    if(this.role !== "host" || this.#provider || this.status === "stopped") return
+    this.#games ??= new LiveGameHost(view => {
+      if(this.#peer) {
+        const peer = [...this.#peerLearners].find(([, id]) => id === view.participantId)?.[0]
+        if(peer) this.#peer.send(peer, {type: "game-view", documentKey: this.documentKey, view})
+      }
+      else {
+        for(const target of transportSessions.get(this.id) ?? []) {
+          if(target.#token === this.#token && target.#learner?.id === view.participantId) target.#receiveGameView(view)
+        }
+      }
+    })
+    this.#games.configure(this.documentKey, games, referee)
+    for(const learner of this.learners) if(learner.connected) this.#games.join(learner.id)
+  }
+
+  gameView(widget: string) { return structuredClone(this.#gameViews.get(widget)) }
+
+  onGameView(listener: (view: GameView) => void) {
+    this.#gameListeners.add(listener)
+    for(const view of this.#gameViews.values()) listener(structuredClone(view))
+    return () => this.#gameListeners.delete(listener)
+  }
+
+  #receiveGameView(view: GameView) {
+    if(!this.#learner || view?.participantId !== this.#learner.id || this.status === "stopped") return
+    this.#gameViews.set(view.widget, view)
+    for(const listener of this.#gameListeners) listener(structuredClone(view))
+  }
+
+  sendGameAction(widget: string, value: unknown) {
+    const view = this.#gameViews.get(widget)
+    if(!view || !this.#learner || this.paused || this.status !== "connected") return false
+    const action = gameJSON(value)
+    if(action === undefined) return false
+    const request = {widget, game: view.game, revision: view.revision, action}
+    if(this.#peer) return !!this.#peerConnection && this.#peer.send(this.#peerConnection,
+      {type: "game-action", documentKey: this.documentKey, request})
+    const host = [...(transportSessions.get(this.id) ?? [])].find(peer => peer.role === "host" && peer.#token === this.#token)
+    if(!host || host.paused || host.documentKey !== this.documentKey || !host.#games) return false
+    host.#games.act(this.#learner.id, request)
+    return true
   }
 
   get learnerCheckpoint() {
@@ -553,6 +610,9 @@ export class LiveSession {
         && !this.#checkpoints.get(this.#learner.id)?.has(message.documentKey)) {
         this.#cacheCheckpoint(this.#learner.id, message.documentKey, message.checkpoint)
       }
+      else if(message.type === "game-view" && peer === this.#peerConnection && message.documentKey === this.documentKey) {
+        this.#receiveGameView(message.view)
+      }
       else if(message.type === "pause" && typeof message.paused === "boolean") this.#receivePause(message.paused)
       else if(message.type === "feedback" && message.message?.participant === this.#learner?.id
         && typeof message.message.id === "string" && typeof message.message.text === "string" && Number.isFinite(message.message.time)) this.#receiveFeedback(message.message)
@@ -575,6 +635,10 @@ export class LiveSession {
       }
     }
     const learner = this.#peerLearners.get(peer)
+    if(learner && message.type === "game-action" && !this.paused && message.documentKey === this.documentKey) {
+      this.#games?.act(learner, message.request)
+      return
+    }
     if(learner && message.type === "checkpoint" && this.#issuedDocuments.has(message.documentKey)) {
       this.#cacheCheckpoint(learner, message.documentKey, message.checkpoint)
       return
@@ -634,6 +698,9 @@ export class LiveSession {
     })
     removeAwarenessStates(this.awareness, [this.awareness.clientID], "live-session-stop")
     this.#status = "stopped"
+    this.#games?.clear()
+    this.#gameViews.clear()
+    this.#gameListeners.clear()
     this.#checkpoints.clear()
     this.#issuedDocuments.clear()
     if(!this.#provider && !this.#peer && this.role === "host") {
@@ -747,6 +814,7 @@ export class LiveSession {
 
   #sendSync(target: LiveSession) {
     target.#receiveDocument(this.documentKey, this.baseHTML, this.previewDependencies, this.paused)
+    if(target.#learner) this.#games?.join(target.#learner.id)
     for(const message of this.#feedbackMessages.values()) {
       if(target.role === "host" || message.participant === target.#learner?.id) target.#receiveFeedback(message)
     }

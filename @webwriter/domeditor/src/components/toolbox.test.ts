@@ -45,7 +45,7 @@ it("combines Theme, document metadata and root widget options without a Style dr
   toolbox.elementStyle = {target: {localName: "html", namespaceURI: "http://www.w3.org/1999/xhtml",
     documentRoot: true, fillViewport: true, canFillViewport: true}, inline: {}, computed: {}, context: {display: "block", parentDisplay: "block"}}
   toolbox.elementAttributes = {path: [0], localName: "my-document", namespaceURI: "http://www.w3.org/1999/xhtml", name: "My document", attributes: {lang: "de"}}
-  toolbox.widgetOptions = {path: [0], localName: "my-document", options: [{name: "layout", label: "Widget layout", type: "string", attribute: "layout", value: "custom"}], actions: []}
+  toolbox.widgetOptions = {path: [0], localName: "my-document", options: [{name: "layout", label: "Widget layout", type: "text", attribute: "layout", value: "custom"}], actions: []}
   toolbox.selectTool("Edit")
   await toolbox.updateComplete
   const drawers = [...toolbox.shadowRoot!.querySelectorAll<RibbonDrawer>("ribbon-drawer")]
@@ -877,7 +877,7 @@ describe("toolbox", () => {
     toolbox.elementSelected = true
     toolbox.elementAttributes = {path: [0], localName: "my-widget", namespaceURI: "http://www.w3.org/1999/xhtml", name: "My widget", attributes: {}}
     toolbox.widgetOptions = {path: [0], localName: "my-widget", options: [
-      {name: "title", label: "Activity title", attribute: "activity-title", type: "string", value: ""},
+      {name: "title", label: "Activity title", attribute: "activity-title", type: "text", value: ""},
     ], actions: []}
     toolbox.distribution = {identity: "widget", local, effective: local, widgetPermissions: [
       {name: "allowRetry", label: "Allow retry", value: false},
@@ -1605,11 +1605,11 @@ describe("widget options drawer", () => {
       localName: "demo-quiz",
       options: [
         {name: "count", type: "number", label: "Count", attribute: "count", value: 3, min: 0},
-        {name: "shuffled", type: "boolean", label: "Shuffled", attribute: "shuffled", value: true},
+        {name: "shuffled", type: "checkbox", label: "Shuffled", attribute: "shuffled", value: true},
         {name: "mode", type: "select", label: "Mode", attribute: "mode", value: "b", choices: [{value: "a", label: "A"}, {value: "b", label: "B"}]},
         {name: "data", type: "object", label: "Data", attribute: "data", value: {a: 1}},
       ],
-      actions: [{name: "reset", label: "Reset"}],
+      actions: [{type: "button", name: "reset", label: "Reset"}],
     }
     await toolbox.updateComplete
     const drawer = toolbox.shadowRoot!.querySelector('ribbon-drawer[label="Quiz"]')!
@@ -1618,16 +1618,17 @@ describe("widget options drawer", () => {
     const actions: unknown[] = []
     toolbox.addEventListener("widget-action", event => actions.push((event as CustomEvent).detail))
 
-    const number = drawer.querySelector('style-combobox')!
+    const number = drawer.querySelector<HTMLInputElement>('input[type="number"]')!
     expect(number.value).toBe("3")
-    number.dispatchEvent(new CustomEvent("combobox-change", {detail: {value: "7"}}))
+    number.value = "7"
+    number.dispatchEvent(new Event("change"))
     const checkbox = drawer.querySelector<HTMLInputElement>('input[type="checkbox"]')!
     expect(checkbox.checked).toBe(true)
     checkbox.checked = false
     checkbox.dispatchEvent(new Event("change"))
-    const choices = drawer.querySelectorAll<HTMLButtonElement>(".specialized-choice-group button")
-    expect(choices[1].getAttribute("aria-pressed")).toBe("true")
-    choices[0].click()
+    const mode = drawer.querySelector("style-combobox")!
+    expect(mode.value).toBe("b")
+    mode.dispatchEvent(new CustomEvent("combobox-change", {detail: {value: "a"}}))
     const json = drawer.querySelector<HTMLTextAreaElement>("textarea[data-json]")!
     json.value = "{broken"
     json.dispatchEvent(new Event("change"))

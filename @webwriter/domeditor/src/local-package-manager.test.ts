@@ -2,17 +2,15 @@
 import {afterEach, describe, expect, it, vi} from "vitest"
 import type {WebWriterPackage} from "./packages"
 
-const {loadLocalPackage, localPackageWatchPaths, readLocalPackageFile} = vi.hoisted(() => ({
+const {loadLocalPackage, localPackageWatchPaths} = vi.hoisted(() => ({
   loadLocalPackage: vi.fn(),
   localPackageWatchPaths: vi.fn(() => []),
-  readLocalPackageFile: vi.fn(),
 }))
 
-vi.mock("./local-package", () => ({
+vi.mock("./local-package", async importOriginal => ({
+  ...await importOriginal<typeof import("./local-package")>(),
   loadLocalPackage,
   localPackageWatchPaths,
-  normalizeLocalPackagePath: (path: string) => path.replace(/^\.\//, ""),
-  readLocalPackageFile,
   readLocalPackageReadme: vi.fn(),
 }))
 
@@ -52,18 +50,19 @@ afterEach(() => {
 describe("LocalPackageManager custom elements manifest", () => {
   it("reads the declared manifest of a local package fresh each time", async () => {
     const {manager} = makeManager()
-    const directory = {name: "quiz"}
+    const getFile = vi.fn()
+    const directory = {name: "quiz", getFileHandle: vi.fn(async () => ({getFile}))}
     const record = {package: {...pkg(), manifest: {name: "@local/quiz", version: "1.0.0", customElements: "./custom-elements.json"}}, directory, revision: 1}
     manager.records.set("quiz", record as unknown as LocalPackageRecord)
-    readLocalPackageFile.mockResolvedValueOnce({size: 20, text: async () => '{"modules": []}'}).mockResolvedValueOnce({size: 30, text: async () => '{"modules": [{}]}'})
+    getFile.mockResolvedValueOnce({size: 20, text: async () => '{"modules": []}'}).mockResolvedValueOnce({size: 30, text: async () => '{"modules": [{}]}'})
     await expect(manager.readCustomElementsManifest({name: "@local/quiz", version: "1.0.0"})).resolves.toEqual({modules: []})
     await expect(manager.readCustomElementsManifest({name: "@local/quiz", version: "1.0.0"})).resolves.toEqual({modules: [{}]})
-    expect(readLocalPackageFile).toHaveBeenCalledWith(directory, "custom-elements.json")
+    expect(directory.getFileHandle).toHaveBeenCalledWith("custom-elements.json")
     // Without a declared manifest, or for another package, nothing is read.
     record.package.manifest = {name: "@local/quiz", version: "1.0.0"} as typeof record.package.manifest
     await expect(manager.readCustomElementsManifest({name: "@local/quiz", version: "1.0.0"})).resolves.toBeUndefined()
     await expect(manager.readCustomElementsManifest({name: "@local/other", version: "1.0.0"})).resolves.toBeUndefined()
-    expect(readLocalPackageFile).toHaveBeenCalledTimes(2)
+    expect(directory.getFileHandle).toHaveBeenCalledTimes(2)
   })
 })
 

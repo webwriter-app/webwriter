@@ -430,7 +430,7 @@ describe("WebWriterPackageRegistry", () => {
             ? Object.fromEntries(Object.entries(exports).reverse()) : exports,
           editingConfig: {
             ".": {label: {de: "Demo-Paket"}},
-            "./widgets/webwriter-demo": {importFormats: ["text/javascript", ".js"]},
+            "./widgets/webwriter-demo": {derivedAttributes: ["data-code", "data-style"]},
           },
         })
       }
@@ -439,7 +439,7 @@ describe("WebWriterPackageRegistry", () => {
           ".": {label: {_: "Demo Package"}, description: {de: "Detaillierte Beschreibung"}},
           "./widgets/webwriter-demo.js": {
             label: {_: "Demo Widget"}, content: "(p | flow)+", isolating: false,
-            importFormats: [".txt"], exportFormats: ["text/javascript"],
+            derivedAttributes: ["data-src"], editableSlots: ["title"],
           },
           "./snippets/example": {label: {_: "Example Snippet", de: "Beispielbaustein"}},
         })
@@ -477,11 +477,11 @@ describe("WebWriterPackageRegistry", () => {
     })
     expect(pkg.manifest?.editingConfig).toEqual({
       ".": {label: {de: "Demo-Paket"}},
-      "./widgets/webwriter-demo": {importFormats: ["text/javascript", ".js"]},
+      "./widgets/webwriter-demo": {derivedAttributes: ["data-code", "data-style"]},
     })
     expect(pkg.members[0].editingConfig).toBe(pkg.editingConfig?.["./widgets/webwriter-demo"])
     expect(pkg.members[0].editingConfig).toMatchObject({
-      importFormats: ["text/javascript", ".js"], exportFormats: ["text/javascript"],
+      derivedAttributes: ["data-code", "data-style"], editableSlots: ["title"],
     })
     expect(packageWidgetSchemaDefinitions([pkg])).toEqual([{
       tagName: "webwriter-demo",
@@ -642,6 +642,65 @@ describe("WebWriterPackageRegistry", () => {
     expect(localizeSnippet(html, "fr")).toBe("<p>Size</p>")
   })
 
+  it("infers snippet icons and badges from cached package files without loading widget code", async () => {
+    const manifest = {
+      name: "@webwriter/example", version: "1.0.0", keywords: ["webwriter-widget", "widget-responsive"],
+      exports: {
+        "./icon": "./package.svg",
+        "./widgets/ww-poll.js": "./poll.js",
+        "./widgets/ww-poll.icon.svg": {browser: "./poll.svg"},
+        "./widgets/ww-special.icon.svg": "./special.svg",
+        "./snippets/start.html": "./start.html",
+        "./snippets/override.html": "./override.html",
+        "./snippets/several.html": "./several.html",
+        "./snippets/text.html": "./text.html",
+        "./snippets/unavailable.html": "./unavailable.html",
+        "./editing-config.json": "./config.json",
+        "./custom-elements.json": "./elements.json",
+        "./tests/poll.js": {import: "./test.js"},
+      },
+      editingConfig: {"./widgets/ww-poll": {sharedData: true}},
+    }
+    const files: Record<string, string> = {
+      "package.json": JSON.stringify(manifest),
+      "config.json": JSON.stringify({"./widgets/ww-poll.js": {content: "p+"}, "./snippets/override": {iconWidget: "ww-special"}}),
+      "elements.json": JSON.stringify({modules: [{declarations: [{tagName: "ww-poll", signals: [{name: "votes"}], members: [{kind: "field", name: "options"}]}]}]}),
+      "start.html": '<!-- intro --> <ww-poll>Vote</ww-poll> <script type="application/json" class="snippet-localization">{"Vote#1":{"de":"Wählen"}}</script>',
+      "several.html": "<ww-poll></ww-poll><p>More</p>",
+      "text.html": "More <ww-poll></ww-poll>",
+    }
+    const paths: string[] = []
+    const registry = new WebWriterPackageRegistry(async input => {
+      const path = String(input).split("/").at(-1)!
+      paths.push(path)
+      return new Response(files[path], {status: path in files ? 200 : 404})
+    }, "de")
+    const pkg = await registry.getPackage({name: manifest.name, version: manifest.version})
+    const snippets = pkg.members.filter(member => member.kind === "snippet")
+    expect(snippets.map(member => member.iconUrl?.split("/").at(-1))).toEqual([
+      "poll.svg", "special.svg", "package.svg", "package.svg", "package.svg",
+    ])
+    expect(pkg.manifest?.keywords).toEqual(manifest.keywords)
+    expect(pkg.keywords.sort()).toEqual([...manifest.keywords, "widget-configurable", "widget-has-content",
+      "widget-reactive", "widget-shareable", "widget-testable"].sort())
+    await expect(registry.fetchSnippet(snippets[0])).resolves.toContain("<ww-poll>Wählen</ww-poll>")
+    await registry.readCustomElementsManifest(pkg)
+    expect(paths.filter(path => path === "start.html" || path === "elements.json").sort()).toEqual(["elements.json", "start.html"])
+    expect(paths).not.toContain("override.html")
+    expect(paths.some(path => path.endsWith(".js"))).toBe(false)
+  })
+
+  it("skips snippet downloads when there is no usable per-widget icon", async () => {
+    const manifest = {
+      name: "@webwriter/example", version: "1.0.0", exports: {
+        "./widgets/ww-poll.icon.svg": "./../invalid.svg", "./snippets/sample.html": "./sample.html",
+      },
+    }
+    const fetcher = vi.fn(async () => Response.json(manifest))
+    await new WebWriterPackageRegistry(fetcher as typeof fetch).getPackage(manifest)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
   it("fetches snippets translated to the requested language", async () => {
     const html = `<p>Hello</p><script type="application/json" class="snippet-localization">{"Hello#1": {"de": "Hallo"}}</script>`
     const fetcher = vi.fn(async () => new Response(html))
@@ -670,13 +729,10 @@ describe("package contents", () => {
     }
   })
 
-  it("requires compatible viewport and migration declarations", () => {
-    expect(isPackageLayout({viewport: "infinite", viewportRuntime: "widget", legacy: "canvas"})).toBe(true)
-    expect(isPackageLayout({host: "demo-deck", legacy: "slides", legacyPage: "demo-slide"})).toBe(true)
-    for(const invalid of [{viewportRuntime: "widget"}, {viewport: "infinite", viewportRuntime: true},
-      {legacy: "deck"}, {legacy: "slides"}, {legacy: "slides", legacyPage: "section"}, {legacyPage: "demo-page"}]) {
-      expect(isPackageLayout(invalid)).toBe(false)
-    }
+  it("accepts an infinite viewport on a layout", () => {
+    expect(isPackageLayout({viewport: "infinite"})).toBe(true)
+    expect(isPackageLayout({viewport: true})).toBe(false)
+    expect(isPackageLayout({viewport: "widget"})).toBe(false)
   })
 
   it("resolves package layout previews only from exported SVG files", () => {

@@ -735,7 +735,7 @@ export class MarkFeature extends EditorFeature {
     const declared = parseWidgetMarks(typeof raw === "string" ? raw : "")
     let field = widget.shadowRoot?.activeElement ?? (retained?.widget === widget ? retained.target : null)
     while(field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement
-    const restriction = field?.closest("[data-ww-text]")?.getAttribute("data-ww-marks")
+    const restriction = field?.closest("[data-ww-marks]")?.getAttribute("data-ww-marks")
     const allowed = parseWidgetMarks(restriction)
     const names = widgetMarkNames.filter(name => (!declared || declared.includes(name)) && (!allowed || allowed.includes(name)))
     const report = this.#widgetMarkStates.get(widget)

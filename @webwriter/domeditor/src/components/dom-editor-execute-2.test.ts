@@ -64,6 +64,7 @@ vi.mock("../live-session-recovery", () => ({
 import {LocalPackageWorkerClient} from "../local-package-worker-client"
 import {editorFrameOrigin} from "../frame-origins"
 import {LiveSession} from "../live-session"
+import {runWidgetReferee} from "../live-game"
 import {distributionTarget, emptyDistributionConfig, encodeDistributionConfig} from "../distribution.js"
 import {readDistributionConfigs} from "../distribution-dom"
 import {IncrementalPreviewRecorder} from "../live-session-incremental"
@@ -1298,6 +1299,47 @@ describe("DomEditor.execute() (part 2)", () => {
     finally {
       learner.destroy()
     }
+  })
+
+  it.each([false, true])("runs the referee on the host preview constructor and keeps its solution out of the welcome (isolated %s)", async isolated => {
+    const {editor, iframe} = await mountEditor()
+    iframe.contentDocument!.body.innerHTML = `<live-dice id="dice" referee-players="1">
+      <script type="application/json" slot="solution">{"key":"teacher-only"}</script></live-dice>`
+    const ribbon = editor.shadowRoot!.querySelector<AppRibbon>("app-ribbon")!
+    ribbon.shadowRoot!.querySelector<HTMLButtonElement>(".preview-button")!.click()
+    await editor.updateComplete
+    await ribbon.updateComplete
+    const frame = editor.shadowRoot!.querySelector<HTMLIFrameElement>("iframe.preview-frame")!
+    const referee = vi.fn(() => ({board: 3, secret: "hidden roll"}))
+    frame.contentWindow!.customElements.define("live-dice", class extends HTMLElement { static referee = referee })
+    frame.dispatchEvent(new Event("load"))
+    ribbon.dispatchEvent(new CustomEvent("live-session-toggle", {detail: {enabled: true}}))
+    await editor.updateComplete
+    const host = (editor as any).liveSession as LiveSession
+    if(isolated) {
+      const preview = frame.contentWindow!
+      ;(editor as any).previewOpaque = true
+      vi.spyOn(preview, "postMessage").mockImplementation((message: any, origin: any, ports?: Transferable[]) => {
+        if(message.type !== "preview-frame-referee") return
+        expect(origin).toBe(editorFrameOrigin())
+        expect(message.bridgeNonce).toBe((editor as any).bridgeNonce)
+        const reply = ports![0] as MessagePort
+        void runWidgetReferee(preview.customElements, message.input).then(result => {
+          reply.postMessage(result)
+          reply.close()
+        })
+      })
+      ;(editor as any).configurePreviewFrame()
+    }
+    const learner = new LiveSession({id: host.id, role: "learner"})
+    try {
+      expect(learner.baseHTML).not.toContain("teacher-only")
+      expect(learner.baseHTML).toContain("referee")
+      await vi.waitFor(() => expect(learner.gameView("dice")?.board).toBe(3))
+      expect(referee).toHaveBeenCalledOnce()
+      expect(learner.gameView("dice")).not.toHaveProperty("secret")
+    }
+    finally { learner.destroy() }
   })
 
   it("sends live widget aggregates by authored ID and respects filters, replay, and thumbnail selection", async () => {

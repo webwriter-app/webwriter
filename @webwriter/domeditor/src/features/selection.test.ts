@@ -6,7 +6,7 @@ import * as Y from "yjs"
 import { DOMEditor } from "../domeditor"
 import { SelectionFeature, nativeCaretHosts } from "./selection"
 import { $, pathFromNode, widgetHostForShadowInteraction, widgetSlotContentFromCoords } from "../utility"
-import {hasPresentationState, presentationStateElements, setPresentationState, setPresentationStates} from "../presentation-state.js"
+import {hasPresentationState, setPresentationState, setPresentationStates} from "../presentation-state.js"
 import { replayHostPointer, selectionChangeEvent } from "../editor-bridge"
 import {elementAttributeState, elementAttributeTargetId} from "../element-attributes"
 import {sharedDOMBody} from "../domdoc"
@@ -1252,91 +1252,31 @@ describe("contentful widget top-bar capture", () => {
   })
 })
 
-describe("legacy widget options", () => {
-  function widget() {
-    editor.schema.extendWidgets([{tagName: "legacy-options-widget", editingConfig: {content: "flow*"}}])
-    const host = document.createElement("legacy-options-widget")
-    host.innerHTML = '<p>Authored text</p>'
-    const root = host.attachShadow({mode: "open"})
-    root.innerHTML = '<slot></slot><aside part="options"><input aria-label="Setting"></aside>'
-    const panel = root.querySelector<HTMLElement>("aside")!
-    const show = vi.fn(), hide = vi.fn()
-    Object.defineProperties(panel, {showPopover: {value: show}, hidePopover: {value: hide}})
-    return {host, root, panel, show, hide}
-  }
-
-  it("keeps the same live options panel open when capture becomes authored text editing", () => {
-    const {host, root, panel, show, hide} = widget()
-    appendToBody(host)
-    editor.features.widget.refresh()
-    feature.captureElement(host)
-    expect(panel.getAttribute("popover")).toBe("manual")
-    expect(show).toHaveBeenCalledOnce()
-
-    $.move(host.querySelector("p")!.firstChild!, 3)
-    feature.processSelection(false, {scrollIntoView: false})
-    expect(feature.isCaptureSelection).toBe(false)
-    expect(hasPresentationState(host, "element-capture-selected")).toBe(false)
-    expect(hasPresentationState(host, "widget-options")).toBe(true)
-    expect(panel.getRootNode()).toBe(root)
-    expect(show).toHaveBeenCalledOnce()
-    expect(hide).not.toHaveBeenCalled()
-
-    editor.doc.syncFromDOM()
-    expect(sharedDOMBody(editor.doc.doc).toString()).not.toContain("◆")
-    expect(editor.toHTML(true)).not.toMatch(/popover|part=|◆|contenteditable/)
-
-    const outside = document.createElement("p")
-    outside.textContent = "Outside"
-    document.body.append(outside)
-    $.move(outside.firstChild!, 2)
-    feature.processSelection(false, {scrollIntoView: false})
-    expect(hide).toHaveBeenCalledOnce()
-    expect(panel.hasAttribute("popover")).toBe(false)
-    expect(hasPresentationState(host, "widget-options")).toBe(false)
-  })
-
-  it("shows only the nearest nested widget's panel and restores its attributes on disable", () => {
-    const outer = widget(), inner = widget()
-    inner.panel.setAttribute("popover", "auto")
-    outer.host.append(inner.host)
-    appendToBody(outer.host)
-    editor.features.widget.refresh()
-    feature.captureElement(outer.host)
-    $.move(inner.host.querySelector("p")!.firstChild!, 2)
-    feature.processSelection(false, {scrollIntoView: false})
-    expect(hasPresentationState(outer.host, "widget-options")).toBe(false)
-    expect(outer.hide).toHaveBeenCalledOnce()
-    expect(hasPresentationState(inner.host, "widget-options")).toBe(true)
-    expect(presentationStateElements(document, "widget-options")).toHaveLength(1)
-
-    feature.disable()
-    expect(inner.panel.getAttribute("popover")).toBe("auto")
-    expect(inner.hide).toHaveBeenCalledOnce()
-    expect(hasPresentationState(inner.host, "widget-options")).toBe(false)
-  })
-
-  it("cleans up a concurrently removed options owner", async () => {
-    const {host, panel, hide} = widget()
-    appendToBody(host)
-    editor.features.widget.refresh()
-    feature.captureElement(host)
-    host.remove()
-    await new Promise(resolve => setTimeout(resolve))
-    expect(hide).toHaveBeenCalledOnce()
-    expect(panel.hasAttribute("popover")).toBe(false)
-    expect(hasPresentationState(host, "widget-options")).toBe(false)
-  })
-
-  it("cleans up when a widget replaces its panel while the popover is opening", () => {
-    const {host, panel, show} = widget()
-    show.mockImplementation(() => { panel.remove(); throw new Error("Disconnected options") })
-    appendToBody(host)
-    editor.features.widget.refresh()
-    feature.captureElement(host)
-    expect(panel.hasAttribute("popover")).toBe(false)
-    expect(hasPresentationState(host, "widget-options")).toBe(false)
-  })
+it("leaves a widget's own options part alone when selecting, editing and disconnecting", async () => {
+  editor.schema.extendWidgets([{tagName: "custom-panel-widget", editingConfig: {content: "flow*"}}])
+  const host = document.createElement("custom-panel-widget")
+  host.innerHTML = "<p>Authored text</p>"
+  const root = host.attachShadow({mode: "open"})
+  root.innerHTML = '<slot></slot><aside part="options" popover="auto"><input aria-label="Setting"></aside>'
+  const panel = root.querySelector("aside")!
+  const show = vi.fn(), hide = vi.fn()
+  Object.defineProperties(panel, {showPopover: {value: show}, hidePopover: {value: hide}})
+  appendToBody(host)
+  editor.features.widget.refresh()
+  feature.captureElement(host)
+  expect(panel.getAttribute("popover")).toBe("auto")
+  $.move(host.querySelector("p")!.firstChild!, 3)
+  feature.processSelection(false, {scrollIntoView: false})
+  expect(feature.isCaptureSelection).toBe(false)
+  expect(panel.getRootNode()).toBe(root)
+  editor.doc.syncFromDOM()
+  expect(sharedDOMBody(editor.doc.doc).toString()).not.toContain("◆")
+  expect(editor.toHTML(true)).not.toMatch(/popover|part=|◆|contenteditable/)
+  host.remove()
+  await new Promise(resolve => setTimeout(resolve))
+  expect(show).not.toHaveBeenCalled()
+  expect(hide).not.toHaveBeenCalled()
+  expect(panel.getAttribute("popover")).toBe("auto")
 })
 
 describe("selection preservation across authored DOM shapes", () => {

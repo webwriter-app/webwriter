@@ -1,9 +1,11 @@
+import {connectGameWidgets} from "./live-game"
 import {previewFrameHTML} from "./frame-document"
 import {editorHostOrigin} from "./frame-origins"
 import {openFrameLinksInNewTabs} from "./frame-links"
 import {applyPreviewWidgetSnapshot, LivePreview, previewElementAtPath, previewElementPath} from "./live-preview"
 import type {LearnerRecovery, LearnerWork} from "./live-learner-recovery"
 import type {LiveSession} from "./live-session"
+import {stripLiveSolutionHTML} from "./live-session-solutions"
 import {markEditorOnlyNode, widgetLookupForTags} from "./editor-artifacts"
 import {packageWidgetSchemaDefinitions} from "./packages"
 import {hydrateDistributionInstructions} from "./distribution-dom"
@@ -166,6 +168,7 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
   const {recovery} = options
   let loading: string | undefined
   let disconnected = false
+  let disconnectGames: (() => void) | undefined
   let disconnectLinks: (() => void) | undefined
   let removeSessionEnded: (() => void) | undefined
   let removePause: (() => void) | undefined
@@ -183,6 +186,7 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
   }
   const track = () => {
     hydrateDistributionInstructions(root)
+    disconnectGames = connectGameWidgets(session, root)
     disconnectLinks = openFrameLinksInNewTabs(view as Window & typeof globalThis)
     if(!session.paused) observe()
     if(root === document) {
@@ -258,6 +262,7 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
     bootstrap.add(referrer)
     if(rendered) {
       preview.disconnect()
+      disconnectGames?.()
       disconnectLinks?.()
       reader?.destroy()
       removePause?.()
@@ -287,10 +292,16 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
     root.designMode = "off"
     rendered = true
     if(restored && !saved) {
-      restoreWork(root, restored)
+      const work = {...restored, widgets: restored.widgets.flatMap(widget => {
+        try {
+          return [typeof widget.html === "string" ? {...widget, html: stripLiveSolutionHTML(widget.html, true)} : widget]
+        }
+        catch { return [] }
+      })}
+      restoreWork(root, work)
       if(renderedKey && recovery && (restored.widgets.length || restored.controls.length)) {
         const key = renderedKey
-        void recovery.save(key, restored, sealed => session.backupLearner(key, sealed))
+        void recovery.save(key, work, sealed => session.backupLearner(key, sealed))
       }
     }
     if(renderedKey) view.scrollTo(0, saved?.top ?? restored?.top ?? 0)
@@ -317,6 +328,7 @@ export function connectLiveLearner(session: LiveSession, root: Document = docume
   const stopTracking = () => {
     disconnected = true
     unsubscribe()
+    disconnectGames?.()
     preview.disconnect()
     disconnectLinks?.()
     removePause?.()

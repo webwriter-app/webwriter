@@ -507,7 +507,7 @@ export function validateDistributionChange(before, after, parseFragment, authore
       }
       // Widget data has its own scoped binding and authorization contract.
       if(old.name === "script" && old.attrs.slot === "data" && !old.attrs.src
-        && ["application/json", "application/xml"].includes(old.attrs.type)
+        && old.attrs.type === "application/json"
         && parents.get(old)?.name.includes("-")) return true
       const previous = old.children ?? [], current = next.children ?? []
       if(previous.length === current.length && canWrapDistributionFigure(policy(old))

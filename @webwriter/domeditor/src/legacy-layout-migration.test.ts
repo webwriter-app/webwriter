@@ -5,7 +5,7 @@ import {viewportDocumentStyles} from "./document-template"
 import {documentLayoutWithPackages, legacyLayoutFor, migrateLegacyLayout} from "./legacy-layout-migration"
 import type {PackageEditingConfigEntry, PackageMember, WebWriterPackage} from "./packages"
 
-const pkgName = "@example/layouts"
+const pkgName = "@webwriter/pages"
 const member = (tagName: string, editingConfig?: PackageEditingConfigEntry): PackageMember => ({
   id: `${pkgName}/widgets/${tagName}`, packageName: pkgName, packageVersion: "1.0.0",
   exportName: `./widgets/${tagName}.js`, kind: "widget", tagName, label: tagName, insertable: true, editingConfig,
@@ -13,19 +13,25 @@ const member = (tagName: string, editingConfig?: PackageEditingConfigEntry): Pac
 const pkg: WebWriterPackage = {
   name: pkgName, version: "1.0.0", label: "Layouts", authors: [], keywords: [], links: {}, scripts: [], styles: [],
   members: [
-    member("example-sheet", {content: "flow*", layout: {legacy: "canvas", viewport: "infinite"}}),
-    member("example-board", {content: "flow*", layout: {legacy: "board"}}),
-    member("example-presentation", {content: "example-slide+", layout: {legacy: "slides", legacyPage: "example-slide"}}),
-    member("example-slide", {content: "flow*"}),
+    member("webwriter-canvas", {content: "flow*", layout: {viewport: "infinite"}}),
+    member("webwriter-board", {content: "flow*", layout: {}}),
+    member("webwriter-slides", {content: "webwriter-page+", layout: {}}),
+    member("webwriter-page", {content: "flow*"}),
   ],
 }
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html")
 
 describe("migrating native layouts to installed widgets", () => {
-  it("uses only declared legacy mappings with a slide export in the same package", () => {
-    expect(legacyLayoutFor("slides", [pkg])?.page).toBe("example-slide")
-    const incomplete = {...pkg, members: pkg.members.filter(widget => widget.tagName !== "example-slide")}
+  it("requires the known Pages host and page export in the same package", () => {
+    expect(legacyLayoutFor("slides", [pkg])?.page).toBe("webwriter-page")
+    const incomplete = {...pkg, members: pkg.members.filter(widget => widget.tagName !== "webwriter-page")}
     expect(legacyLayoutFor("slides", [incomplete])).toBeUndefined()
+    const other = {...pkg, name: "@example/deck", members: pkg.members.map(item => ({
+      ...item, packageName: "@example/deck",
+    }))}
+    expect(legacyLayoutFor("slides", [other])).toBeUndefined()
+    const alternate = {...pkg, members: pkg.members.map(item => ({...item, editingConfig: {layout: {variant: "other"}}}))}
+    expect(legacyLayoutFor("slides", [alternate])).toBeUndefined()
     const doc = parse('<body class="ww-slides"><div class="ww-slides-viewport"><section class="ww-slide"></section></div></body>')
     expect(migrateLegacyLayout(doc, [])).toBe(false)
     expect(doc.body.className).toBe("ww-slides")
@@ -42,11 +48,11 @@ describe("migrating native layouts to installed widgets", () => {
     expect(migrateLegacyLayout(doc, [pkg])).toBe(true)
     expect(doc.body.className).toBe("authored")
     expect(doc.body.lang).toBe("fr")
-    expect(doc.querySelector("example-sheet[role=document] > #first")).toBe(authored)
-    expect(doc.querySelector("example-sheet[role=document] > #figure")).toBe(graphic)
+    expect(doc.querySelector("webwriter-canvas[role=document] > #first")).toBe(authored)
+    expect(doc.querySelector("webwriter-canvas[role=document] > #figure")).toBe(graphic)
     expect(graphic?.namespaceURI).toBe("http://www.w3.org/2000/svg")
-    expect(doc.querySelector("example-sheet .ww-canvas-starting-view")?.getAttribute("style")).toContain("top:-80px")
-    expect(doc.querySelector("example-sheet")?.innerHTML).toContain("<!-- keep -->")
+    expect(doc.querySelector("webwriter-canvas .ww-canvas-starting-view")?.getAttribute("style")).toContain("top:-80px")
+    expect(doc.querySelector("webwriter-canvas")?.innerHTML).toContain("<!-- keep -->")
     expect(doc.head.querySelector("#theme")?.textContent).toBe("#first { color: red }")
     expect(Array.from(doc.head.querySelectorAll("style")).map(style => style.textContent))
       .toEqual(["#first { color: red }", viewportDocumentStyles])
@@ -62,7 +68,7 @@ describe("migrating native layouts to installed widgets", () => {
       + '</section></body>')
     const oldGroup = doc.querySelector(".ww-board-group")
     expect(migrateLegacyLayout(doc, [pkg])).toBe(true)
-    expect(doc.querySelector("example-board[role=document] > .ww-board-group")).toBe(oldGroup)
+    expect(doc.querySelector("webwriter-board[role=document] > .ww-board-group")).toBe(oldGroup)
     expect(doc.querySelector("#card a")?.getAttribute("href")).toBe("#group")
     expect(doc.querySelector(".ww-board-column")?.getAttribute("data-label")).toBe("curated")
   })
@@ -79,7 +85,7 @@ describe("migrating native layouts to installed widgets", () => {
     const doc = parse(nativeSlides)
     const oldTitle = doc.querySelector("h2")
     expect(migrateLegacyLayout(doc, [pkg])).toBe(true)
-    const slides = doc.querySelectorAll("example-presentation[role=document] > example-slide")
+    const slides = doc.querySelectorAll("webwriter-slides[role=document] > webwriter-page")
     expect(Array.from(slides, slide => slide.id)).toEqual(["one", "two"])
     expect(slides[0].className).toBe("custom")
     expect(slides[0].getAttribute("data-note")).toBe("keep")

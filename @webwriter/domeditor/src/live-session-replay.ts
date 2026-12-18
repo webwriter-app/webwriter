@@ -508,7 +508,7 @@ export function parseLiveSessionReplay(source: string, validation?: ReplayValida
           && (widget.path === undefined || Array.isArray(widget.path) && widget.path.every((n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0))
           && (widget.html === undefined || typeof widget.html === "string")
           && (widget.data === undefined || record(widget.data) && ["ready", "pending", "error"].includes(widget.data.status)
-            && ["json", "xml"].includes(widget.data.format) && ["local", "individual", "all", "group"].includes(widget.data.mode)
+            && widget.data.format === "json" && ["local", "individual", "all", "group"].includes(widget.data.mode)
             && (widget.data.text === undefined || typeof widget.data.text === "string")
             && (widget.data.scopeId === undefined || typeof widget.data.scopeId === "string"))))) throw new TypeError("Invalid replay activity")
       ids.add(step.id)

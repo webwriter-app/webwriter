@@ -662,48 +662,21 @@ describe("DomEditor file actions", () => {
     expect(editor.shadowRoot!.querySelector('input[type="file"]')).toBeNull()
   })
 
-  it("routes widget file conversions through the host picker and download", async () => {
+  it("downloads a file returned by a widget action only while its frame is current", async () => {
     const {editor} = await mountEditor()
     const host = editor as any
-    host.widgetConversion = {sourceId: "element-1", targets: [], imports: ["text/csv", ".CSV", ".csv", ".quiz"], exports: ["text/plain", ".txt"]}
+    host.widgetOptions = {path: [0], localName: "course-quiz"}
     const output = new File(["Exported"], "quiz.txt", {type: "text/plain"})
-    const execute = vi.spyOn(editor, "execute").mockImplementation(async action => action.type === "exportWidgetFile" ? output : true)
+    const execute = vi.spyOn(editor, "execute").mockResolvedValue(output)
     const download = vi.spyOn(host, "triggerFileDownload").mockImplementation(() => {})
-    const run = (label: string) => host.handleRibbonButtonClick(new CustomEvent("ribbon-button-click", {detail: {label}}))
-
-    for(const [input, format] of [
-      [new File(["a,b"], "quiz.csv"), ".CSV"],
-      [new File(["a,b"], "quiz", {type: "text/csv"}), "text/csv"],
-    ] as const) {
-      run("widget-import:element-1:text/csv")
-      const picker = editor.shadowRoot!.querySelector<HTMLInputElement>('input[type="file"]')!
-      expect(picker.accept).toBe("text/csv,.csv")
-      Object.defineProperty(picker, "files", {value: [input]})
-      picker.dispatchEvent(new Event("change"))
-      await vi.waitFor(() => expect(execute).toHaveBeenCalledWith({type: "importWidgetFile", sourceId: "element-1", format, file: input}))
-      expect(picker.isConnected).toBe(false)
-    }
-
-    run("widget-export:element-1:text/plain")
+    const run = () => host.handleWidgetAction(new CustomEvent("widget-action", {detail: {name: "exportQuiz"}}))
+    run()
     await vi.waitFor(() => expect(download).toHaveBeenCalledWith(output, "quiz.txt"))
-    expect(execute).toHaveBeenCalledWith({type: "exportWidgetFile", sourceId: "element-1", format: "text/plain"})
-  })
-
-  it.each([
-    ["a message", new Error("Die Datei ist leer."), "Die Datei ist leer."],
-    ["no message", new Error(""), "The file could not be imported into the selected widget."],
-    ["a declined import", false, "The file could not be imported into the selected widget."],
-  ])("shows the author why a widget file import failed (%s)", async (_name, outcome, message) => {
-    const {editor} = await mountEditor()
-    const host = editor as any
-    host.widgetConversion = {sourceId: "element-1", targets: [], imports: [".quiz"]}
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(editor, "execute").mockImplementation(async () => { if(outcome instanceof Error) throw outcome; return outcome })
-    host.handleRibbonButtonClick(new CustomEvent("ribbon-button-click", {detail: {label: "widget-import:element-1:.quiz"}}))
-    const picker = editor.shadowRoot!.querySelector<HTMLInputElement>('input[type="file"]')!
-    Object.defineProperty(picker, "files", {value: [new File(["x"], "quiz.quiz")]})
-    picker.dispatchEvent(new Event("change"))
-    await vi.waitFor(() => expect(host.fileError).toBe(message))
+    expect(execute).toHaveBeenCalledWith({type: "runWidgetAction", path: [0], localName: "course-quiz", name: "exportQuiz"})
+    run()
+    host.frameRevision++
+    await Promise.resolve()
+    expect(download).toHaveBeenCalledOnce()
   })
 
   it("shows the widget's message when an element conversion fails", async () => {

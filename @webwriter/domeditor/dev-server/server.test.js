@@ -772,12 +772,15 @@ describe("development server", () => {
     const individualAda = await resolveFor("individual", "ada")
     const individualLin = await resolveFor("individual", "lin")
     expect(individualAda.room).not.toBe(individualLin.room)
+    expect(individualAda.participantId).toMatch(/^[a-f0-9]{64}$/)
+    expect(individualAda.participantId).not.toBe(individualLin.participantId)
+    expect(individualAda.members).toBeUndefined()
     const xmlAda = await request("/api/widget-data/resolve", {
       method: "POST",
       headers: {"X-Test-User": "ada"},
       body: JSON.stringify({document: "lesson-1", widget: "poll", mode: "individual", format: "xml"}),
     })
-    expect(xmlAda.value.room).not.toBe(individualAda.room)
+    expect(xmlAda.response.status).toBe(400)
     expect((await request("/api/widget-data/resolve", {
       method: "POST",
       body: JSON.stringify({document: "lesson-1", widget: "poll", mode: "individual", format: "yaml"}),
@@ -787,9 +790,13 @@ describe("development server", () => {
     const groupSam = await resolveFor("group", "sam", "group-b")
     expect(groupAda.room).toBe(groupLin.room)
     expect(groupAda.room).not.toBe(groupSam.room)
+    expect(groupAda.participantId).toBe(individualAda.participantId)
+    expect(groupAda.members).toBeUndefined()
     const allAda = await resolveFor("all", "ada", "group-a")
     const allSam = await resolveFor("all", "sam", "group-b")
     expect(allAda.room).toBe(allSam.room)
+    expect(allAda.participantId).toBe(individualAda.participantId)
+    expect(allAda.members).toBeUndefined()
 
     const websocketUrl = baseUrl.replace(/^http/, "ws")
     const {dataDirectory} = developmentServer
@@ -822,6 +829,7 @@ describe("development server", () => {
       body: JSON.stringify({document: "lesson-1", widget: "poll", mode: "individual"}),
     })
     expect(afterRestart.value.room).toBe(resolved.value.room)
+    expect(afterRestart.value.participantId).toBe(resolved.value.participantId)
     const restored = new Y.Doc()
     const restoredProvider = new WebsocketProvider(baseUrl.replace(/^http/, "ws"), afterRestart.value.room, restored, {
       WebSocketPolyfill: WebSocketPackage, disableBc: true, params: {token: afterRestart.value.token},
@@ -830,6 +838,15 @@ describe("development server", () => {
     await vi.waitFor(() => expect(restored.getMap("widget-data").get("answer")).toBe("saved"))
     restoredProvider.destroy()
     restored.destroy()
+  })
+
+  it("rejects obsolete owner requests instead of granting a writable group room", async () => {
+    const result = await request("/api/widget-data/resolve", {
+      method: "POST",
+      headers: {"X-Test-User": "ada", "X-Test-Group": "group-a"},
+      body: JSON.stringify({document: "lesson", widget: "poll", mode: "group", ownerId: "self"}),
+    })
+    expect(result.response.status).toBe(400)
   })
 
   it("resolves numbered distribution groups from the nearest authoritative sharing instruction", async () => {
@@ -946,6 +963,10 @@ describe("development server", () => {
     expect(amy.value.room).toBe(ada.value.room)
     expect(lin.response.status).toBe(200)
     expect(ada.value.room).not.toBe(lin.value.room)
+    expect(ada.value.participantId).not.toBe(amy.value.participantId)
+    expect(ada.value.members).toEqual([ada.value.participantId, amy.value.participantId])
+    expect(amy.value.members).toEqual(ada.value.members)
+    expect(lin.value.members).toEqual([lin.value.participantId])
     expect((await resolve("unknown")).response.status).toBe(403)
 
     const revisedRules = {...rules, seed: "reconfigured-seed"}
@@ -971,6 +992,7 @@ describe("development server", () => {
     })
     expect(reused.response.status).toBe(200)
     expect(reused.value.room).toBeTruthy()
+    expect(reused.value.participantId).not.toBe(ada.value.participantId)
     const appendRules = defaultGroupingRules("append-groups")
     appendRules.number = 1
     appendRules.grouping = "existing"
@@ -1108,6 +1130,18 @@ describe("development server", () => {
 
     const host = await openWebSocket(`${websocketUrl}/live-session-oversized-host?role=host&token=aaaaaaaaaaaaaaaaaaaaaaaa&hostKey=hhhhhhhhhhhhhhhhhhhhhhhh`)
     await expectPayloadClose(host)
+  })
+
+  it("removes solution blocks before storing a live HTTP document", async () => {
+    const token = "aaaaaaaaaaaaaaaaaaaaaaaa", hostKey = "hhhhhhhhhhhhhhhhhhhhhhhh"
+    const visible = '<x-quiz answer="visible"><script slot="data" type="application/json">{}</script></x-quiz>'
+    const html = visible.replace("</x-quiz>", '<script slot="solution" type="application/json">"secret"</script></x-quiz>')
+    const published = await fetch(`${baseUrl}/api/live-sessions/solutions`, {
+      method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, hostKey, html}),
+    })
+    expect(published.status).toBe(201)
+    const response = await fetch(`${baseUrl}/live/?liveSession=solutions&liveToken=${token}`)
+    expect(await response.text()).toBe(visible)
   })
 
   it("stores a reserved live-session document and serves it to GET and HEAD", async () => {

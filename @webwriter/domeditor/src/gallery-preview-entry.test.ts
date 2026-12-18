@@ -6,26 +6,37 @@ import {previewWidgetDataBlocks} from "./example-content"
 
 afterEach(() => {document.body.replaceChildren(); vi.unstubAllGlobals()})
 
-it("keeps preview scope keys and shares any present scope except exact group with everyone", () => {
+it("keeps explicit preview scopes separate and never shares an invalid or colliding block", () => {
   document.body.innerHTML = `
     <div><script type="application/json" slot="data">{}</script></div>
     <ww-input><script type="application/json" slot="data">{}</script></ww-input>
-    <ww-input id="workspace" shared=""><script type="application/json" slot="data">{}</script></ww-input>
-    <ww-input id="group" shared="group"><script type="application/json" slot="data">{}</script></ww-input>
-    <ww-input id="custom" shared="Group"><script type="application/xml" slot="data">&lt;value/&gt;</script></ww-input>
+    <ww-input id="workspace" data-scope="all">
+      <script type="application/json" slot="data">{}</script>
+      <script type="application/json" slot="data" data-scope="individual">private</script>
+    </ww-input>
+    <ww-input id="custom" data-scope="Group"><script type="application/json" slot="data">{}</script></ww-input>
+    <ww-input id="empty" data-scope=""><script type="application/json" slot="data">{}</script></ww-input>
+    <ww-input id="group" data-scope="group">
+      <script type="application/json" slot="data">collision</script>
+      <script type="application/json" slot="data" data-scope="group">first</script>
+      <script type="application/json" slot="data" data-scope="group">duplicate</script>
+    </ww-input>
   `
-  const selector = 'script[slot="data"]:is([type="application/json"], [type="application/xml"])'
+  const selector = 'script[slot="data"][type="application/json"]'
   const ownsBlock = (widget: Element) => widget.localName === "ww-input"
   // The documentation frame runs a serialized copy of the same collector.
   const fromSandbox = new Function(`return (${previewWidgetDataBlocks.toString()})`)() as typeof previewWidgetDataBlocks
   for(const collect of [previewWidgetDataBlocks, fromSandbox]) {
     const blocks = collect(document.body, selector, ownsBlock)
-    expect([...blocks].map(([key, {mode}]) => [JSON.parse(key), mode])).toEqual([
-      [["ww-input", 1, null], "individual"],
-      [["ww-input", "workspace", ""], "all"],
-      [["ww-input", "group", "group"], "group"],
-      [["ww-input", "custom", "Group"], "all"],
+    expect([...blocks].map(([key, {mode, block}]) => [JSON.parse(key), mode, block.textContent])).toEqual([
+      [["ww-input", 1, "individual"], "individual", "{}"],
+      [["ww-input", "workspace", "all"], "all", "{}"],
+      [["ww-input", "workspace", "individual"], "individual", "private"],
+      [["ww-input", "group", "group"], "group", "first"],
     ])
+    const withPolicy = collect(document.body, selector, ownsBlock, widget => widget.id === "workspace" ? "group" : undefined)
+    expect([...withPolicy.values()].filter(({block}) => block.parentElement!.id === "workspace").map(({mode}) => mode))
+      .toEqual(["group", "individual"])
   }
 })
 

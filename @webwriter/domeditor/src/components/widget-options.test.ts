@@ -23,18 +23,29 @@ const settleChildren = async (root: ParentNode) => {
     (element as HTMLElement & {updateComplete?: Promise<unknown>}).updateComplete ?? Promise.resolve()))
 }
 const comboOption = (element: HTMLElement, selector = ".option") => element.shadowRoot!.querySelector<HTMLButtonElement>(selector)!
-const widgetState = (options: Omit<WidgetOptionState, "attribute">[], actions: WidgetActionState[] = [], groups?: WidgetOptionGroupState[]): WidgetOptionsState => ({
-  path: [0], localName: "demo-controls", options: options.map(option => ({attribute: option.name, ...option})), actions, ...(groups ? {groups} : {}),
+const widgetState = (options: Omit<WidgetOptionState, "attribute">[], actions: (Omit<WidgetActionState, "type"> & {type?: WidgetActionState["type"]})[] = [], groups?: WidgetOptionGroupState[]): WidgetOptionsState => ({
+  path: [0], localName: "demo-controls", options: options.map(option => ({attribute: option.name, ...option})), actions: actions.map(action => ({type: "button", ...action})), ...(groups ? {groups} : {}),
 })
 
 describe("rich widget options drawer", () => {
+  it("keeps all ungrouped fields in declaration order without a second disclosure", async () => {
+    const toolbox = await mountToolbox()
+    const names = ["width", "height", "x", "y", "angle"]
+    toolbox.widgetOptions = widgetState(names.map(name => ({name, label: name, type: "number", value: 1})))
+    await toolbox.updateComplete
+    const drawer = drawerFor(toolbox)
+    const inputs = drawer.querySelectorAll<HTMLInputElement>('.specialized-widget-primary input[type="number"]')
+    expect(Array.from(inputs, input => input.getAttribute("aria-label"))).toEqual(names)
+    expect(drawer.querySelector('[slot="more"] .widget-options')).toBeNull()
+  })
+
   it("renders grouped controls, preserves typed values, and omits hidden options", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([
-      {name: "enabled", label: "Enabled", type: "boolean", value: true, control: "switch", group: "general"},
-      {name: "layout", label: "Layout", type: "select", value: "wide", control: "radio", group: "general",
+      {name: "enabled", label: "Enabled", type: "switch", value: true, group: "general"},
+      {name: "layout", label: "Layout", type: "radio", value: "wide", group: "general",
         choices: [{value: "wide", label: "Wide"}, {value: "compact", label: "Compact"}]},
-      {name: "secret", label: "Secret", type: "string", value: "hidden", hidden: true, group: "general"},
+      {name: "secret", label: "Secret", type: "text", value: "hidden", hidden: true, group: "general"},
     ], [], [{name: "general", label: "General", description: "Primary settings"}])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
@@ -61,7 +72,7 @@ describe("rich widget options drawer", () => {
   it("uses sorted discrete values for ranges and shows the value unit", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([
-      {name: "spacing", label: "Spacing", type: "number", value: 5, control: "range", steps: [10, 1, 5], unit: "px"},
+      {name: "spacing", label: "Spacing", type: "range", value: 5, steps: [10, 1, 5], unit: "px"},
     ])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
@@ -80,14 +91,14 @@ describe("rich widget options drawer", () => {
   it("locks unavailable controls and renders group and action states", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([
-      {name: "locked", label: "Locked", type: "boolean", value: true, control: "checkbox", disabled: true},
-      {name: "fixed", label: "Fixed", type: "string", value: "initial", readOnly: true},
-      {name: "invisible", label: "Invisible", type: "string", value: "x", hidden: true},
+      {name: "locked", label: "Locked", type: "checkbox", value: true, disabled: true},
+      {name: "fixed", label: "Fixed", type: "text", value: "initial", readOnly: true},
+      {name: "invisible", label: "Invisible", type: "text", value: "x", hidden: true},
     ], [
       {name: "dangerous", label: "Dangerous", intent: "danger", confirm: "Really?"},
       {name: "pending", label: "Pending", busy: true, error: "Try again"},
       {name: "hidden-action", label: "Hidden action", hidden: true},
-    ], [{name: "advanced", label: "Advanced", collapsible: true, collapsed: true}])
+    ], [{name: "advanced", label: "Advanced", open: false}])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
     expect(drawer.querySelector(".widget-option-group details[open]")).toBeNull()
@@ -110,14 +121,14 @@ describe("rich widget options drawer", () => {
   it("joins adjacent visible widget actions and shows icons only when requested", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([], [
-      {name: "complete", label: "Complete DFA with sink", group: "editing", disabled: true, disabledReason: "Add a state first"},
+      {name: "complete", label: "Complete DFA with sink", group: "editing", disabled: "Add a state first"},
       {name: "dfa", label: "Switch to DFA", group: "editing", buttonGroup: "type", hidden: true},
       {name: "nfa", label: "Switch to NFA", group: "editing", buttonGroup: "type"},
       {name: "pda", label: "Switch to PDA", group: "editing", buttonGroup: "type", icon: "Settings"},
       {name: "reset", label: "Reset", group: "editing"},
       {name: "separate", label: "Separate", group: "editing", buttonGroup: "type"},
       {name: "other", label: "Other", group: "advanced", buttonGroup: "type"},
-    ])
+    ], [{name: "editing", label: "Editing"}, {name: "advanced", label: "Advanced"}])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
     await settleChildren(drawer)
@@ -142,33 +153,32 @@ describe("rich widget options drawer", () => {
     expect(changes.mock.calls.map(([event]) => event.detail)).toEqual([{name: "nfa"}])
   })
 
-  it("shows ungrouped button groups in main controls while keeping extra options and standalone actions advanced", async () => {
+  it("keeps interleaved fields, groups and actions in declaration order", async () => {
     const toolbox = await mountToolbox()
-    toolbox.widgetOptions = widgetState(
-      Array.from({length: 5}, (_, i) => ({name: `field${i}`, label: `Field ${i}`, type: "string" as const, value: `Value ${i}`})),
-      [
-        {name: "add", label: "Add", buttonGroup: "items", icon: "Plus"},
-        {name: "remove", label: "Remove", buttonGroup: "items", icon: "Delete"},
-        {name: "duplicate", label: "Duplicate", buttonGroup: "items", icon: "Copy"},
-        {name: "reset", label: "Reset"},
-      ],
-    )
+    toolbox.widgetOptions = widgetState([
+      {order: 1, name: "x", label: "X", type: "text", value: "First"},
+      {order: 4, name: "y", label: "Y", type: "text", value: "Second", group: "settings"},
+      {order: 6, name: "z", label: "Z", type: "text", value: "Last"},
+    ], [
+      {order: 0, name: "start", label: "Start"},
+      {order: 3, name: "add", label: "Add", group: "settings", buttonGroup: "items"},
+      {order: 5, name: "remove", label: "Remove", group: "settings", buttonGroup: "items"},
+      {order: 7, name: "finish", label: "Finish"},
+    ], [{order: 2, name: "settings", label: "Settings", open: true}])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
     await settleChildren(drawer)
     const primary = drawer.querySelector(".specialized-widget-primary")!
-    const advanced = drawer.querySelector('[slot="more"]')!
-    const labels = (root: ParentNode) => Array.from(root.querySelectorAll<RibbonButton>(".widget-action"), button => button.label)
-    expect(labels(primary)).toEqual(["Add", "Remove", "Duplicate"])
-    expect(primary.querySelectorAll('.widget-action-group[role="group"]')).toHaveLength(1)
-    expect(labels(advanced)).toEqual(["Reset"])
-    expect(drawer.querySelectorAll(".widget-action")).toHaveLength(4)
-    expect(Array.from(primary.querySelectorAll("input"), input => input.value)).toEqual(["Value 0", "Value 1", "Value 2"])
-    expect(Array.from(advanced.querySelectorAll("input"), input => input.value)).toEqual(["Value 3", "Value 4"])
-    const changes = vi.fn()
-    toolbox.addEventListener("widget-action", changes)
-    primary.querySelector<RibbonButton>(".widget-action")!.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!.click()
-    expect(changes.mock.calls.map(([event]) => event.detail)).toEqual([{name: "add"}])
+    const controls = Array.from(primary.querySelectorAll<HTMLInputElement | RibbonButton>("input, .widget-action"),
+      item => item instanceof HTMLInputElement ? item.value : item.label)
+    expect(controls).toEqual(["Start", "First", "Add", "Second", "Remove", "Last", "Finish"])
+    expect(primary.querySelector(".widget-action-group")).toBeNull()
+    const disclosure = primary.querySelector("details")!
+    expect(disclosure.open).toBe(true)
+    disclosure.open = false
+    toolbox.widgetOptions = {...toolbox.widgetOptions!}
+    await toolbox.updateComplete
+    expect(drawerFor(toolbox).querySelector("details")!.open).toBe(false)
   })
 
   it("omits Advanced when a widget only has a primary option and grouped actions", async () => {
@@ -193,7 +203,7 @@ describe("rich widget options drawer", () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([], [
       {name: "dangerous", label: "Dangerous", intent: "danger", confirm: "Really?"},
-      {name: "legacy", label: "Legacy"},
+      {name: "ordinary", label: "Ordinary"},
     ])
     await toolbox.updateComplete
     const actions = vi.fn()
@@ -206,15 +216,15 @@ describe("rich widget options drawer", () => {
     dangerous().shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!.click()
     drawerFor(toolbox).querySelector<HTMLElement>('.widget-action:not([data-intent])')!.shadowRoot!.querySelector<HTMLButtonElement>(".main-button")!.click()
     expect(actions.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([
-      {name: "dangerous", confirmed: true}, {name: "legacy"},
+      {name: "dangerous", confirmed: true}, {name: "ordinary"},
     ])
   })
 
   it("keeps complete groups together and preserves a user's expanded state across refreshes", async () => {
     const toolbox = await mountToolbox()
-    const groups = [{name: "advanced", label: "Advanced", collapsible: true, collapsed: true}]
+    const groups = [{name: "advanced", label: "Advanced", open: false}]
     toolbox.widgetOptions = widgetState(
-      Array.from({length: 5}, (_, i) => ({name: `field${i}`, label: `Field ${i}`, type: "string" as const, value: "value", group: "advanced"})),
+      Array.from({length: 5}, (_, i) => ({name: `field${i}`, label: `Field ${i}`, type: "text" as const, value: "value", group: "advanced"})),
       [{name: "reset", label: "Reset", group: "advanced", buttonGroup: "editing"},
         {name: "clear", label: "Clear", group: "advanced", buttonGroup: "editing"}], groups,
     )
@@ -236,9 +246,9 @@ describe("rich widget options drawer", () => {
     const toolbox = await mountToolbox()
     const choices = [{value: "a", label: "A"}, {value: "b", label: "B"}]
     toolbox.widgetOptions = widgetState([
-      {name: "alignment", label: "Alignment", type: "select", control: "segmented", choices, value: "a"},
-      {name: "count", label: "Count", type: "number", control: "input", value: 3, min: 1, max: 10, unit: "px"},
-      {name: "mode", label: "Mode", type: "select", control: "select", choices, value: "a", disabled: true},
+      {name: "alignment", label: "Alignment", type: "segmented", choices, value: "a"},
+      {name: "count", label: "Count", type: "number", value: 3, min: 1, max: 10, unit: "px"},
+      {name: "mode", label: "Mode", type: "select", choices, value: "a", disabled: true},
     ])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
@@ -262,7 +272,7 @@ describe("rich widget options drawer", () => {
   it("formats duration values and validates edits as seconds", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([
-      {name: "duration", label: "Duration", type: "number", value: 65.25, control: "duration", min: 0, max: 7200, step: 0.25} as WidgetOptionState,
+      {name: "duration", label: "Duration", type: "duration", value: 65.25, min: 0, max: 7200, step: 0.25} as WidgetOptionState,
     ])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
@@ -298,7 +308,7 @@ describe("rich widget options drawer", () => {
   it("renders a selectable tree from leaf choices and toggles only known descendants", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([
-      {name: "tree", label: "Tree", type: "select", value: ["a", "unknown"], control: "tree", multiple: true,
+      {name: "tree", label: "Tree", type: "tree", value: ["a", "unknown"], multiple: true,
         choices: [{value: "a", label: "A"}, {value: "b", label: "B"}],
         tree: [{label: "Group", children: [{label: "A", value: "a"}, {label: "Nested", children: [{label: "B", value: "b"}]}]}]} as WidgetOptionState,
     ])
@@ -370,13 +380,13 @@ describe("rich widget options drawer", () => {
     toolbox.addEventListener("widget-option-change", changes)
     expect(combos[0].disabled).toBe(true)
     combos[0].dispatchEvent(new CustomEvent("combobox-change", {detail: {value: "x"}, bubbles: true, composed: true}))
-    expect(combos[2].unit).toBe("px")
-    expect(combos[2].label).toBe("Size (px)")
+    expect(drawer.querySelector(".widget-option-unit")?.textContent).toBe("px")
     combos[1].dispatchEvent(new CustomEvent("combobox-change", {detail: {value: "b", values: ["a", "removed", "b"]}, bubbles: true, composed: true}))
     expect(changes.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([{name: "many", value: ["a", "b"]}])
     await toolbox.updateComplete
-    const size = drawerFor(toolbox).querySelectorAll<StyleCombobox>("style-combobox")[2]
-    size.dispatchEvent(new CustomEvent("combobox-change", {detail: {value: "99"}, bubbles: true, composed: true}))
+    const size = drawerFor(toolbox).querySelector<HTMLInputElement>('input[type="number"]')!
+    size.value = "99"
+    size.dispatchEvent(new Event("change"))
     expect(changes).toHaveBeenCalledTimes(1)
     expect(changes.mock.calls[0][0].detail).toEqual({name: "many", value: ["a", "b"]})
   })
@@ -454,25 +464,26 @@ describe("rich widget options drawer", () => {
     expect(ribbonChanges).not.toHaveBeenCalled()
   })
 
-  it("keeps numeric step constraints when using the shared value picker", async () => {
+  it("checks native bounds and steps on number inputs", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([{name: "size", label: "Size", type: "number", value: 1, min: 0, max: 3, step: .25, unit: "px"}])
     await toolbox.updateComplete
-    const combo = drawerFor(toolbox).querySelector<StyleCombobox>("style-combobox")!
-    await combo.updateComplete
+    const input = drawerFor(toolbox).querySelector<HTMLInputElement>('input[type="number"]')!
     const changes = vi.fn()
     toolbox.addEventListener("widget-option-change", changes)
-    for(const value of [".6", "0x10", "Infinity", "4"]) {
-      combo.dispatchEvent(new CustomEvent("combobox-change", {detail: {value}}))
+    for(const value of [".6", "-1", "4"]) {
+      input.value = value
+      input.dispatchEvent(new Event("change"))
     }
     expect(changes).not.toHaveBeenCalled()
-    combo.dispatchEvent(new CustomEvent("combobox-change", {detail: {value: ".75"}}))
+    input.value = ".75"
+    input.dispatchEvent(new Event("change"))
     expect(changes.mock.calls[0][0].detail).toEqual({name: "size", value: .75})
   })
 
   it("closes an open widget picker when menus are dismissed", async () => {
     const toolbox = await mountToolbox()
-    toolbox.widgetOptions = widgetState([{name: "layout", label: "Layout", type: "select", control: "select", value: "a", choices: [{value: "a", label: "A"}]}])
+    toolbox.widgetOptions = widgetState([{name: "layout", label: "Layout", type: "select", value: "a", choices: [{value: "a", label: "A"}]}])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
     await settleChildren(drawer)
@@ -490,7 +501,7 @@ describe("rich widget options drawer", () => {
     toolbox.widgetOptions = widgetState([
       {name: "size", label: "Size", type: "number", value: 3, min: 1, max: 5},
       {name: "source", label: "Source", type: "reference", value: "live", choices: [{value: "live", label: "Live"}]},
-      {name: "fixed", label: "Fixed", type: "string", value: "keep", readOnly: true},
+      {name: "fixed", label: "Fixed", type: "text", value: "keep", readOnly: true},
     ])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)
@@ -507,10 +518,10 @@ describe("rich widget options drawer", () => {
     ])
   })
 
-  it("keeps file action metadata in the action button and emits only its legacy action event", async () => {
+  it("keeps file action metadata in the action button and emits only the method name", async () => {
     const toolbox = await mountToolbox()
     toolbox.widgetOptions = widgetState([], [
-      {name: "import", label: "Import", input: {type: "file", accept: ".ggb", multiple: true}} as WidgetActionState,
+      {name: "import", label: "Import", type: "file", accept: ".ggb", multiple: true},
     ])
     await toolbox.updateComplete
     const drawer = drawerFor(toolbox)

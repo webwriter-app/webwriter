@@ -108,14 +108,13 @@ export type SchemaEntry = {
   propagateEvents?: string[]
   /** Saved, generated attributes whose refresh alone is not an author edit. */
   derivedAttributes?: string[]
-  hoverOutline?: boolean
-  /** Supplies the runtime structuralEditing interface on the widget host. */
+  /** Enables structural editing through the widget's layout controller. */
   structuralEditing?: boolean
   /** A full-page host may request an unbounded positioning viewport. */
   infiniteViewport?: boolean
   /** Named slots whose authored children form independent editing regions. */
   editableSlots?: string[]
-  /** Uses a scoped, persistent script[slot=data] payload. */
+  /** Enables scoped, persistent JSON blocks in slot="data". */
   sharedData?: boolean
   /** Default split unit inside this widget's content. */
   split?: "block" | "self" | "line"
@@ -123,7 +122,7 @@ export type SchemaEntry = {
 
 /** The editing-config fields that affect a widget's document-schema entry. */
 export type WidgetEditingConfig = {
-  /** Uses a single script[slot=data] as scoped, persistent widget state. */
+  /** Enables scoped, persistent JSON blocks in slot="data". */
   sharedData?: boolean
   group?: string
   movable?: boolean
@@ -138,13 +137,11 @@ export type WidgetEditingConfig = {
   /** Event types from the widget's shadow tree that editor features handle. */
   propagateEvents?: string[]
   derivedAttributes?: string[]
-  hoverOutline?: boolean
   structuralEditing?: boolean
   /** A full-page host may request an unbounded positioning viewport. */
   layout?: {
     host?: string, variant?: string, order?: number, preview?: string
-    viewport?: "infinite", viewportRuntime?: "widget"
-    legacy?: "canvas" | "slides" | "board", legacyPage?: string
+    viewport?: "infinite"
   }
   /** Named slots whose authored children form independent editing regions. */
   editableSlots?: string[]
@@ -506,7 +503,6 @@ export class Schema {
       return [tagName, {
         group: [...groups],
         ...(editingConfig.movable === false ? {movable: false} : {}),
-        ...(editingConfig.hoverOutline === false ? {hoverOutline: false} : {}),
         ...(editingConfig.resize && ["inline", "block", "both", "none"].includes(editingConfig.resize) ? {resize: editingConfig.resize} : {}),
         ...(content ? {content} : {}),
         ...(excludedDescendant ? {excludedDescendant} : {}),

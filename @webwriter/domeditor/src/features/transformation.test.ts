@@ -447,7 +447,7 @@ describe("embedded canvas", () => {
   function block() {
     editor.schema.extendWidgets([{tagName: "drawing-block", editingConfig: {content: "flow*", resize: "both", layout: {viewport: "infinite"}}}])
     const host = append(document.createElement("drawing-block"))
-    Object.defineProperty(host, "editingSurface", {get: () => host})
+    Object.assign(host, {layoutController: {surface: host}})
     host.attachShadow({mode: "open"}).innerHTML = "<slot></slot>"
     mockRect(host, {width: 500, height: 320})
     return host

@@ -24,7 +24,7 @@ import type {DocumentHeadElementState, DocumentHeadState} from "./document-head"
 import {isDialogClosedBy, type DialogSelectionState} from "./dialog"
 import {isSectionName, type SectionName} from "./sections"
 import type {ElementAttributeState} from "./element-attributes"
-import {isRecord, isWidgetFileFormat, isWidgetOptionsState, type UnknownRecord, type WidgetOptionsState} from "./widget-options"
+import {isOptionDisabledValue, isRecord, isWidgetOptionsState, type UnknownRecord, type WidgetOptionsState} from "./widget-options"
 import type {LayoutSelectionState} from "./layouts"
 import type {DocumentLayoutState} from "./document-layout"
 import {isDocumentLayoutMode} from "./document-template"
@@ -566,8 +566,6 @@ export type WidgetConversionState = {
   /** The same frame-local identity used by element attributes. */
   sourceId: string
   targets: {tag: string, name: string, icon: string, iconUrl?: string}[]
-  imports?: string[]
-  exports?: string[]
 }
 
 export function isElementSelectionType(value: unknown): value is ElementSelectionType {
@@ -1123,9 +1121,7 @@ export function isSelectionChangeMessage(value: unknown): value is SelectionChan
     && (detail.widget === undefined || isWidgetOptionsState(detail.widget))
     && isOptionalFeature(detail.widgetConversion, conversion => isString(conversion.sourceId)
       && Array.isArray(conversion.targets) && conversion.targets.every(target => isRecord(target)
-        && isString(target.tag) && isString(target.name) && isString(target.icon) && isOptional(target.iconUrl, isString))
-      && [conversion.imports, conversion.exports].every(formats => formats === undefined
-        || Array.isArray(formats) && formats.every(isWidgetFileFormat)))
+        && isString(target.tag) && isString(target.name) && isString(target.icon) && isOptional(target.iconUrl, isString)))
     && isOptionalFeature(detail.media, isMediaSelection)
     && isOptionalFeature(detail.dialog, isDialogSelection)
     && isOptionalFeature(detail.table, isTableSelection)
@@ -1284,8 +1280,9 @@ function isDistributionSelection(value: unknown): boolean {
     || !(value.widgetPermissions === undefined || Array.isArray(value.widgetPermissions) && value.widgetPermissions.every(permission =>
       isRecord(permission) && typeof permission.name === "string" && typeof permission.label === "string"
       && typeof permission.value === "boolean"
-      && [permission.description, permission.disabledReason].every(text => text === undefined || typeof text === "string")
-      && [permission.disabled, permission.readOnly].every(flag => flag === undefined || typeof flag === "boolean")))) return false
+      && (permission.description === undefined || typeof permission.description === "string")
+      && isOptionDisabledValue(permission.disabled)
+      && (permission.readOnly === undefined || typeof permission.readOnly === "boolean")))) return false
   try {
     for(const config of [value.local, value.effective]) if(config !== null) validateDistributionConfig(config)
     return true

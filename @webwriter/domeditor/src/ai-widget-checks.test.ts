@@ -73,10 +73,17 @@ describe("aiWidgetMarkupProblems", () => {
       .rejects.toThrow("the declared data schema is not an inline JSON Schema and cannot be checked")
   })
 
-  it("checks that an XML data block is well-formed", async () => {
-    const score: AIWidgetElementReference = {tag: "ww-score", description: "", attributes: [], dataBlocks: [{description: "", schema: "https://example.org/musicxml.xsd"}]}
-    const check = (xml: string) => aiWidgetMarkupProblems([fragment(`<ww-score><script type="application/xml" slot="data">${xml}</script></ww-score>`)], new Map([[score.tag, score]]), new Set([score.tag]))
+  it("requires JSON in the scoped slot and skips solution blocks when finding responses", async () => {
+    expect(await problems('<ww-automaton><script type="application/xml" slot="data"><state/></script></ww-automaton>'))
+      .toEqual(['<ww-automaton> needs an inline application/json script for slot="data".'])
+    expect(await problems('<ww-automaton referee-players="2"><script type="application/json" slot="solution">{"key":1}</script></ww-automaton>'))
+      .toEqual([])
+  })
+
+  it("checks an explicitly declared local XML document", async () => {
+    const score: AIWidgetElementReference = {tag: "ww-score", description: "", attributes: [], dataBlocks: [{description: "", selector: "script[slot=score]", schema: "https://example.org/musicxml.xsd"}]}
+    const check = (xml: string) => aiWidgetMarkupProblems([fragment(`<ww-score><script type="application/xml" slot="score">${xml}</script></ww-score>`)], new Map([[score.tag, score]]), new Set([score.tag]))
     expect(await check("<score-partwise><part-list/></score-partwise>")).toEqual([])
-    expect(await check("<score-partwise><part-list></score-partwise>")).toEqual([expect.stringMatching(/^<ww-score> data block: the XML is not well-formed/)])
+    expect(await check("<score-partwise><part-list></score-partwise>")).toEqual([expect.stringMatching(/^<ww-score> script\[slot=score\]: the XML is not well-formed/)])
   })
 })

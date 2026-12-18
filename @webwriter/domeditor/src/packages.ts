@@ -4,11 +4,11 @@ import {fetchNpmFile, fetchWithin, JSDELIVR_NPM_ENDPOINT, NPM_FILE_TIMEOUT_MS, N
 import {intersects, maxSatisfying, satisfies, valid, validRange} from "semver"
 import {toHexString} from "lib0/buffer"
 import {digest} from "lib0/hash/sha256"
-import {editingConfigKey, mergeEditingConfig, normalizeEditingConfig, resolveCustomElementsManifestPath, resolvePackageExport} from "../../build/package-manifest.js"
+import {editingConfigKey, mergeEditingConfig, normalizeEditingConfig, packageKeywords, packageScriptPath, resolveCustomElementsManifestPath, resolvePackageExport} from "../../build/package-manifest.js"
 import {localizedText} from "../../widget/locale.js"
 
 export {JSDELIVR_NPM_ENDPOINT, NPM_REGISTRY_ENDPOINT}
-export {editingConfigKey, mergeEditingConfig, normalizeEditingConfig, resolvePackageExport}
+export {editingConfigKey, mergeEditingConfig, normalizeEditingConfig, packageKeywords, resolvePackageExport}
 export {localizedText}
 export const NPM_SEARCH_ENDPOINT = "https://registry.npmjs.org/-/v1/search"
 export const JSDELIVR_PACKAGE_FILES_ENDPOINT = "https://data.jsdelivr.com/v1/package"
@@ -113,7 +113,7 @@ export type PackageEditingConfigEntry = WidgetEditingConfig & {
   /** Groups this insertable in a second-level insertion menu. */
   category?: LocalizedText
   uninsertable?: boolean
-  /** Full widget tag whose icon is used for this snippet. */
+  /** Override the icon inferred from this snippet's root element. */
   iconWidget?: string
   /** Override the child label and ribbon icon under a specific parent widget. */
   presentationByParent?: Record<string, {label: LocalizedText, icon: string}>
@@ -122,17 +122,13 @@ export type PackageEditingConfigEntry = WidgetEditingConfig & {
   compatibleHosts?: string[]
   equivalentTo?: string[]
   compatibleSnippets?: {category?: LocalizedText}
-  /** File format keys advertised by the widget's convertFrom handlers. */
-  importFormats?: string[]
-  /** File format keys advertised by the widget's convertTo handlers. */
-  exportFormats?: string[]
   [key: string]: unknown
 }
 
 /** Options the editor reads from an editing-config entry. */
 export const packageEditingConfigOptions = [
   "label", "description", "category", "uninsertable", "group", "inline", "content", "isolating", "marks", "propagateEvents", "sharedData",
-  "split", "editableSlots", "excludedDescendants", "derivedAttributes", "hoverOutline", "structuralEditing", "importFormats", "exportFormats", "iconWidget", "presentationByParent", "layout", "dependencies",
+  "split", "editableSlots", "excludedDescendants", "derivedAttributes", "structuralEditing", "iconWidget", "presentationByParent", "layout", "dependencies",
   "compatibleHosts", "equivalentTo", "compatibleSnippets",
 ] as const
 
@@ -429,9 +425,6 @@ export const isPackageLayout = (value: unknown): value is NonNullable<PackageEdi
     && (value.variant === undefined || typeof value.variant === "string" && value.variant.trim().length > 0)
     && (value.order === undefined || Number.isFinite(value.order))
     && (value.viewport === undefined || value.viewport === "infinite")
-    && (value.viewportRuntime === undefined || value.viewport === "infinite" && value.viewportRuntime === "widget")
-    && (value.legacy === undefined || value.legacy === "canvas" || value.legacy === "slides" || value.legacy === "board")
-    && (value.legacy === "slides" ? isWidgetTag(value.legacyPage) : value.legacyPage === undefined)
     && (value.preview === undefined || typeof value.preview === "string" && value.preview.startsWith("./"))
 
 export function parsePackageWidgetReference(value: unknown) {
@@ -649,7 +642,6 @@ type NpmSearchResponse = {
 type NpmRegistryManifest = WebWriterPackageManifest & {deprecated?: string}
 
 const extensionPattern = /\.(?:html?|m?js|css|ts)$/i
-const scriptPattern = /\.(?:m?js|ts)$/i
 
 const titleCase = (value: string) => value
   .replace(/^\.\/(?:widgets|snippets|tests)\//, "")
@@ -880,7 +872,8 @@ export function packageContents(
       continue
     }
     const wildcard = target.endsWith(".*")
-    const scriptPath = wildcard ? normalizePath(target.slice(0, -1) + "js") : scriptPattern.test(target) ? normalizePath(target) : undefined
+    const scriptTarget = packageScriptPath(target)
+    const scriptPath = scriptTarget && normalizePath(scriptTarget)
     const stylePath = wildcard ? normalizePath(target.slice(0, -1) + "css") : /\.css$/i.test(target) ? normalizePath(target) : undefined
     if(exportName.startsWith("./tests/")) {
       if(!scriptPath) continue
@@ -939,6 +932,40 @@ export function packageContents(
     }
   }
   return {members, ...(migrationPath ? {migrationPath} : {}), tests: [...tests.values()]}
+}
+
+/** Read only snippets that could use one of the package's per-widget icons.
+ * The loader has already resolved explicit overrides, including their fallback. */
+export async function inferSnippetIcons(
+  manifest: WebWriterPackageManifest,
+  contents: PackageContents,
+  urlFor: (path: string) => string,
+  read: (source: PackageMemberSource) => Promise<string>,
+) {
+  const icons = new Map<string, string>()
+  for(const name of Object.keys(manifest.exports ?? {})) {
+    if(!isWidgetIconExport(name)) continue
+    const path = packageSvgPath(manifest, name)
+    if(path) icons.set(name.slice(widgetExportPrefix.length, -widgetIconSuffix.length), path)
+  }
+  if(!icons.size || typeof document === "undefined") return
+  await Promise.all(contents.members.map(async source => {
+    const {member} = source
+    if(member.kind !== "snippet" || member.editingConfig?.iconWidget !== undefined) return
+    const html = await read(source).catch(() => undefined)
+    if(!html) return
+    const template = document.createElement("template")
+    template.innerHTML = html
+    const fragment = template.content
+    const root = fragment.firstElementChild
+    if(!root || root.nextElementSibling) return
+    if(Array.from(fragment.childNodes).some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())) return
+    const path = icons.get(root.localName)
+    if(path) {
+      source.iconPath = path
+      member.iconUrl = urlFor(path)
+    }
+  }))
 }
 
 function summaryPackage(summary: NpmSearchPackage): WebWriterPackage {
@@ -1219,13 +1246,15 @@ export class WebWriterPackageRegistry {
     const packageFilesRequest = hasWildcardWidget
       ? this.fetchPackageFiles(manifest.name, manifest.version)
       : Promise.resolve<Set<string> | undefined>(undefined)
-    const [externalEditingConfig, packageFiles] = await Promise.all([
+    const [externalEditingConfig, packageFiles, elements] = await Promise.all([
       externalEditingConfigRequest,
       packageFilesRequest,
+      this.readCustomElementsManifest({name: manifest.name, version: manifest.version, manifest}).catch(() => undefined),
     ])
     const editingConfig = mergeEditingConfig(externalEditingConfig, manifest.editingConfig)
     const urlFor = (path: string) => packageCdnUrl(manifest.name, manifest.version, path)
     const contents = packageContents(manifest, editingConfig, urlFor, iconUrl, this.locale)
+    await inferSnippetIcons(manifest, contents, urlFor, ({member}) => this.fetchSnippet(member))
     const members = contents.members.map(({member}) => member)
     const inferredStylePaths = new Map(contents.members.flatMap(({member, inferredStylePath}) => (
       member.styleUrl && inferredStylePath ? [[member.styleUrl, packageListingPath(inferredStylePath)] as const] : []
@@ -1244,7 +1273,7 @@ export class WebWriterPackageRegistry {
       iconUrl,
       authors: [...new Set(manifestAuthors.length ? manifestAuthors : fallbackAuthors)],
       license: manifest.license ?? summary.license,
-      keywords: manifest.keywords ?? summary.keywords ?? [],
+      keywords: packageKeywords({...manifest, keywords: manifest.keywords ?? summary.keywords}, editingConfig, elements),
       links: {
         ...summary.links,
         homepage: manifest.homepage ?? summary.links?.homepage,

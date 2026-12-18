@@ -1,15 +1,20 @@
+import {distanceMapAggregate, orderingAggregate, spatialAggregate} from "../../widget/aggregate"
 import {LivePreview} from "../src/live-preview"
 import {WidgetAggregateViews} from "../src/widget-aggregate-view"
 import type {LiveWidgetAggregateInput, WidgetAggregateConfig, WidgetAggregateContext} from "../src/widget-aggregate"
 
 const items = [{id: "a", label: "First computer"}, {id: "b", label: "Compiler"}, {id: "c", label: "Hypertext"}]
+customElements.define("demo-order-summary", orderingAggregate({items}))
+customElements.define("demo-spatial-summary", spatialAggregate({bounds: {width: 10, height: 6}}))
+customElements.define("demo-distance-summary", distanceMapAggregate())
+
 const examples: {name: string; config?: WidgetAggregateConfig; values: unknown[]}[] = [
   {name: "Selection", config: {shape: "selection", items, reference: "b"}, values: ["b", "b", "b", "a", "c"]},
-  {name: "Ordering", config: {shape: "ordering", items, reference: ["a", "b", "c"]}, values: [["a", "b", "c"], ["a", "c", "b"], ["a", "b", "c"], ["b", "a", "c"], ["a", "b", "c"]]},
+  {name: "Ordering", config: {shape: "custom", element: "demo-order-summary", reference: ["a", "b", "c"]}, values: [["a", "b", "c"], ["a", "c", "b"], ["a", "b", "c"], ["b", "a", "c"], ["a", "b", "c"]]},
   {name: "Number", config: {shape: "number", reference: 3}, values: [3, 3, 3, 2, 4]},
   {name: "Text", config: {shape: "text"}, values: ["The machine accepts the input.", "The last state accepts.", "The machine can dispense a drink.", "Accepting the input.", "I am still working."]},
-  {name: "Spatial", config: {shape: "spatial", bounds: {width: 10, height: 6}, reference: [{x: 3, y: 2}, {x: 8, y: 4}]}, values: [[{x: 3, y: 2}, {x: 8, y: 4}], [{x: 3, y: 2}], [{x: 3, y: 2}, {x: 7, y: 3}], [{x: 4, y: 2}], [{x: 8, y: 4}]]},
-  {name: "Distance map", config: {shape: "distancemap", reference: [1, 1]}, values: [[1, 1], [1, 1.2], [3, 4], [3.1, 4], [6, 1]]},
+  {name: "Spatial", config: {shape: "custom", element: "demo-spatial-summary", reference: [{x: 3, y: 2}, {x: 8, y: 4}]}, values: [[{x: 3, y: 2}, {x: 8, y: 4}], [{x: 3, y: 2}], [{x: 3, y: 2}, {x: 7, y: 3}], [{x: 4, y: 2}], [{x: 8, y: 4}]]},
+  {name: "Distance map", config: {shape: "custom", element: "demo-distance-summary", reference: [1, 1]}, values: [[1, 1], [1, 1.2], [3, 4], [3.1, 4], [6, 1]]},
   {name: "Custom", config: {shape: "custom", element: "demo-aggregate-summary"}, values: [{accepting: true}, {accepting: true}, {accepting: false}, {accepting: true}, {accepting: false}]},
   {name: "Thumbnail fallback", values: ["a", "b", "b", "c", "b"]},
 ]
@@ -62,15 +67,16 @@ function check(condition: unknown, message: string) {
 }
 try {
   const panels = () => document.body.shadowRoot!.querySelector(".◆live-aggregates")!.shadowRoot!
-  check(panels().querySelectorAll("section").length === 8, "All seven shapes and fallback render")
+  check(panels().querySelectorAll("section").length === 8, "All built-in and custom views and fallback render")
   check(document.body.innerHTML === authored, "Authored light DOM is unchanged")
   check(!!document.body.shadowRoot!.querySelector('slot:not([name])'), "Default slot preserves authored layout")
-  check(panels().querySelectorAll(".reference").length >= 5, "Reference values are marked")
-  check(panels().querySelectorAll("svg circle").length === 5, "Distance map renders every response")
-  const dots = [...panels().querySelectorAll("svg circle")]
+  const ordering = panels().querySelector("demo-order-summary")!.shadowRoot!
+  check(panels().querySelectorAll(".reference").length === 2 && ordering.querySelectorAll("td.reference").length === 3, "Reference values are marked")
+  const dots = [...panels().querySelector("demo-distance-summary")!.shadowRoot!.querySelectorAll("svg circle")]
+  check(dots.length === 5, "Distance map renders every response")
   const plottedDistance = (i: number, j: number) => Math.hypot(Number(dots[i].getAttribute("cx")) - Number(dots[j].getAttribute("cx")), Number(dots[i].getAttribute("cy")) - Number(dots[j].getAttribute("cy")))
   check(Math.abs(plottedDistance(0, 1) / plottedDistance(0, 2) - 0.2 / Math.hypot(2, 3)) < 0.001, "Distance map keeps a uniform coordinate scale")
-  check(panels().querySelectorAll(".target").length === 2, "Spatial reference cells are marked")
+  check(panels().querySelector("demo-spatial-summary")!.shadowRoot!.querySelectorAll(".target").length === 2, "Spatial reference cells are marked")
   check(panels().querySelector("demo-aggregate-summary") instanceof ScopedSummary, "Custom renderers use the widget's scoped registry")
   inputs[2].aggregateId = "text"
   const choices = views.update(inputs, find)

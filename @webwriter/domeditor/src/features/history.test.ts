@@ -721,7 +721,7 @@ describe("collaborative version history", () => {
 
   it("preserves widget grouping instructions through preview, revert, undo, and redo", async () => {
     const history = editor.features.history
-    document.body.innerHTML = '<data-widget id="grouped" shared="group"></data-widget><p>Hello</p>'
+    document.body.innerHTML = '<data-widget id="grouped" data-scope="group"></data-widget><p>Hello</p>'
     writeWidgetGrouping(document.querySelector("data-widget")!, defaultGroupingRules("before"))
     await mutationsDelivered()
     const checkpointId = history.actions.getVersionHistory({type: "getVersionHistory"}).checkpoints[0].id

@@ -2,16 +2,14 @@ import {describe, expect, it} from "vitest"
 import {
   aggregateDeclarations,
   aggregateContext,
-  distanceEmbedding,
   resolveAggregate,
-  structuralDistance,
   type WidgetAggregateContext,
   type WidgetDataSnapshot,
 } from "./widget-aggregate"
 
 const widget = {id: "quiz", attributes: {answer: "b"}, html: '<demo-quiz answer="b"></demo-quiz>'}
-const snapshot = (text: string, mode: WidgetDataSnapshot["mode"] = "individual", scopeId?: string, format: WidgetDataSnapshot["format"] = "json"): WidgetDataSnapshot => ({
-  status: "ready", format, mode, ...(scopeId ? {scopeId} : {}), text,
+const snapshot = (text: string, mode: WidgetDataSnapshot["mode"] = "individual", scopeId?: string): WidgetDataSnapshot => ({
+  status: "ready", format: "json", mode, ...(scopeId ? {scopeId} : {}), text,
 })
 const participant = (id: string, data?: WidgetDataSnapshot) => ({id, name: id.toUpperCase(), snapshot: data ? {data} : undefined})
 const widgetClass = (declaration: unknown) => class {
@@ -20,22 +18,29 @@ const widgetClass = (declaration: unknown) => class {
 const elementWithAggregate = (declaration: unknown) => ({constructor: widgetClass(declaration)}) as unknown as Element
 
 describe("widget aggregate contexts", () => {
-  it("parses JSON, leaves XML raw, and groups shared responses by scope", () => {
+  it("parses JSON and groups shared responses by scope", () => {
     const context = aggregateContext(widget, [
       participant("a", snapshot('{"choice":"b"}', "all", "room-all")),
       participant("b", snapshot('{"choice":"b"}', "all", "room-all")),
       participant("c", snapshot('{"choice":"a"}', "group", "group-1")),
       participant("d", snapshot('{"choice":"a"}', "group", "group-1")),
-      participant("e", snapshot("<answer>c</answer>", "individual", undefined, "xml")),
+      participant("e", snapshot('"c"')),
     ])
 
     expect(context.samples.map(sample => [sample.value, sample.learners])).toEqual([
       [{choice: "b"}, ["a", "b"]],
       [{choice: "a"}, ["c", "d"]],
-      ["<answer>c</answer>", ["e"]],
+      ["c", ["e"]],
     ])
     expect(context.samples[0].data.scopeId).toBe("room-all")
     expect(context.missing).toBe(0)
+  })
+
+  it("treats a non-JSON snapshot as missing even if its text happens to parse", () => {
+    const data = {...snapshot('{"choice":1}'), format: "xml"} as unknown as WidgetDataSnapshot
+    const context = aggregateContext(widget, [participant("a", data)])
+    expect(context.samples).toEqual([])
+    expect(context.missing).toBe(1)
   })
 
   it("keeps individual answers independent even when their values are equal", () => {
@@ -118,6 +123,32 @@ describe("aggregate declarations", () => {
     expect(resolved.context.missing).toBe(1)
   })
 
+  it("passes the filtered extracted values to a custom renderer without modifying the raw context", () => {
+    const current = aggregateContext(widget, [participant("a", snapshot('{"choice":["b"]}')), participant("b", snapshot('{}'))])
+    const resolved = resolveAggregate(elementWithAggregate({
+      shape: "custom", element: "ww-summary", value: (data: {choice?: string[]}) => data.choice,
+    }), current)!
+    expect(current.samples[0].value).toEqual({choice: ["b"]})
+    expect(resolved.context.samples.map(sample => sample.value)).toEqual([["b"]])
+    expect(resolved.context.samples[0].data.text).toBe('{"choice":["b"]}')
+    expect(Object.isFrozen(resolved.context.samples[0].value)).toBe(true)
+    expect(resolved.context.missing).toBe(1)
+  })
+
+  it("freezes copies of widget-owned objects returned by declarations and extractors", () => {
+    const value = {choice: ["b"]}
+    const reference = ["b"]
+    const resolved = resolveAggregate(elementWithAggregate({
+      shape: "custom", element: "ww-summary", value: () => value, reference,
+    }), context)!
+    value.choice.push("a")
+    reference.push("a")
+    expect(resolved.context.samples[0].value).toEqual({choice: ["b"]})
+    expect(resolved.context.reference).toEqual(["b"])
+    expect(Object.isFrozen(resolved.context.reference)).toBe(true)
+    expect(Object.isFrozen(widget.attributes)).toBe(false)
+  })
+
   it("accepts a static declaration and returns null for absent or unknown declarations", () => {
     const element = elementWithAggregate({shape: "text"})
     expect(resolveAggregate(element, context)?.config.shape).toBe("text")
@@ -176,6 +207,9 @@ describe("aggregate declarations", () => {
   it("filters unsupported shapes without hiding supported choices, and returns null for only unknown shapes", () => {
     const element = elementWithAggregate([
       {shape: "future"},
+      {shape: "ordering"},
+      {shape: "spatial"},
+      {shape: "distancemap"},
       {shape: "text", id: "copy"},
       {shape: "number", id: "count"},
     ])
@@ -209,32 +243,5 @@ describe("aggregate declarations", () => {
     expect(current.samples).toBe(originalSamples)
     expect(Object.isFrozen(current)).toBe(true)
     expect(resolved.values).toEqual(["b"])
-  })
-})
-
-describe("aggregate distances", () => {
-  it("computes structural distance without treating object key order as meaning", () => {
-    expect(structuralDistance({a: 1, b: {c: true}}, {b: {c: true}, a: 1})).toBe(0)
-    expect(structuralDistance({a: 1, b: 2}, {a: 1, b: 3})).toBe(0.5)
-    expect(structuralDistance(null, null)).toBe(0)
-  })
-
-  it("embeds distances into finite coordinates while preserving pairwise distances", () => {
-    const distances = [[0, 1, 3], [1, 0, 2], [3, 2, 0]]
-    const points = distanceEmbedding(distances)
-    expect(points).toHaveLength(3)
-    expect(points.every(point => Number.isFinite(point.x) && Number.isFinite(point.y))).toBe(true)
-    for(let i = 0; i < points.length; i++) for(let j = i + 1; j < points.length; j++) {
-      expect(Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y)).toBeCloseTo(distances[i][j], 4)
-    }
-  })
-
-  it.each([
-    {matrix: [[]]},
-    {matrix: [[0, 1], [2, 0]]},
-    {matrix: [[1]]},
-    {matrix: [[0, -1], [-1, 0]]},
-  ])("rejects invalid distance matrices: %j", ({matrix}: {matrix: number[][]}) => {
-    expect(() => distanceEmbedding(matrix)).toThrow()
   })
 })

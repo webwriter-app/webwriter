@@ -7,8 +7,8 @@ import {WidgetDataBindings, type WidgetDataOptions, type WidgetDataRequest} from
 const cleanups: (() => void)[] = []
 const tick = async () => { await new Promise(resolve => setTimeout(resolve, 0)) }
 const supports = (element: Element) => element.localName === "data-widget"
-const html = (shared = "", value = '{"a":1,"b":1}', type = "application/json") =>
-  `<data-widget id="widget" ${shared}><script type="${type}" slot="data">${value}</script></data-widget>`
+const html = (attributes = "", value = '{"a":1,"b":1}', type = "application/json") =>
+  `<data-widget id="widget" ${attributes}><script type="${type}" slot="data">${value}</script></data-widget>`
 function create(markup = html(), options: WidgetDataOptions = {}) {
   const root = document.createElement("main")
   root.innerHTML = markup
@@ -53,7 +53,7 @@ describe("grouped document and widget data history", () => {
 
   it("undoes and redoes DOM and multiple widget data edits together, retaining remote data", async () => {
     const connection = resolver()
-    const peer = create(html("shared") + html("shared").replace('id="widget"', 'id="second"'), connection)
+    const peer = create(html('data-scope="all"') + html('data-scope="all"').replace('id="widget"', 'id="second"'), connection)
     const blocks = [...peer.root.querySelectorAll<HTMLScriptElement>('script[slot="data"]')]
     peer.shared.stopCapturing()
     const end = peer.shared.beginUndoGroup()
@@ -115,6 +115,72 @@ afterEach(() => {
 })
 
 describe("mutation-driven widget data", () => {
+  it("keeps each block's defaults across replacements, copies, export and undo", async () => {
+    const peer = create(html('data-scope="group"', '{"turn":0}').replace("</data-widget>",
+      '<script type="application/json" slot="data" data-scope="individual">{"hand":[]}</script></data-widget>'), resolver())
+    const values = (root: ParentNode) => Array.from(root.querySelectorAll("script"), block => JSON.parse(block.textContent!))
+    const defaults = [{turn: 0}, {hand: []}]
+    const current = [{turn: 1}, {hand: ["secret"]}]
+    const [board, hand] = peer.widget().querySelectorAll("script")
+    board.textContent = JSON.stringify(current[0])
+    peer.shared.syncFromDOM()
+    hand.textContent = JSON.stringify(current[1])
+    peer.shared.syncFromDOM()
+    await tick()
+    expect(values(peer.widget())).toEqual(current)
+    peer.shared.undo()
+    await tick()
+    expect(values(peer.widget())).toEqual([current[0], defaults[1]])
+    peer.shared.redo()
+    await tick()
+    peer.widget().replaceWith(peer.widget().cloneNode(true))
+    await tick()
+    const original = peer.widget()
+    expect(values(original)).toEqual(current)
+    const clone = peer.root.cloneNode(true) as HTMLElement
+    peer.shared.widgetData.writeDefaults(clone)
+    expect(values(clone)).toEqual(defaults)
+    peer.shared.widgetData.writeDefaults(clone, true)
+    expect(values(clone)).toEqual(current)
+    const copy = original.cloneNode(true) as Element
+    peer.root.prepend(copy)
+    await tick()
+    expect(copy.id).not.toBe(original.id)
+    expect(values(copy)).toEqual(defaults)
+    expect(values(original)).toEqual(current)
+    expect(sharedDOMBody(peer.shared.doc).toString()).not.toContain("secret")
+  })
+
+  it("rebinds an override without carrying data into another scope or resolving an invalid scope", async () => {
+    const connection = resolver()
+    const peer = create(html('data-scope="group"').replace("</data-widget>",
+      '<script type="application/json" slot="data" data-scope="individual">{}</script></data-widget>'), connection)
+    const hand = peer.widget().querySelector("script[data-scope]")!
+    hand.textContent = '{"secret":true}'
+    await tick()
+    hand.setAttribute("data-scope", "all")
+    await tick()
+    expect(hand.textContent).toBe("{}")
+    expect(connection.docs.get("widget:all:json")!.getMap("data").toJSON()).toEqual({value: {}})
+    hand.setAttribute("data-scope", "individual")
+    await tick()
+    expect(hand.textContent).toBe('{"secret":true}')
+    const errors = vi.fn()
+    peer.widget().addEventListener("dataerror", errors)
+    peer.widget().removeAttribute("data-scope")
+    await tick()
+    expect(errors).toHaveBeenCalled()
+    expect(read(peer)).toEqual({a: 1, b: 1})
+    expect(hand.textContent).toBe('{"secret":true}')
+    errors.mockClear()
+    hand.setAttribute("data-scope", "invalid")
+    peer.widget().setAttribute("data-scope", "group")
+    await tick()
+    expect(errors).toHaveBeenCalled()
+    expect(hand.textContent).toBe("{}")
+    expect(sharedDOMBody(peer.shared.doc).toString()).not.toContain("secret")
+  })
+
   it("binds and exports the first supported scoped block after an unsupported block", async () => {
     const options = resolver()
     const peer = create(html().replace("<script", '<script type="text/plain" slot="data">A note</script><script')
@@ -163,19 +229,32 @@ describe("mutation-driven widget data", () => {
     expect(unrelated).not.toHaveBeenCalled()
   })
 
-  it("routes XML edits without reading unrelated blocks", async () => {
+  it("preserves XML as authored content without opening a participant room", async () => {
     const connection = resolver()
-    const peer = create(html("", '<board a="1"/>', "application/xml") + html().replace('id="widget"', 'id="second"'), connection)
-    const [first, second] = [...peer.root.querySelectorAll<HTMLScriptElement>("script")]
+    const peer = create(html("", '<board a="1"/>', "application/xml"), connection)
     await tick()
-    const unrelated = vi.spyOn(second, "textContent", "get")
-    cleanups.push(() => unrelated.mockRestore())
-    ;(first.firstChild as Text).data = '<board a="2"/>'
+    expect(connection.docs.size).toBe(0)
+    expect(peer.block().textContent).toBe('<board a="1"/>')
+  })
+
+  it("keeps the previous response private when a block stops being JSON", async () => {
+    const peer = create(html(), resolver())
     await tick()
-    expect(connection.docs.get("widget:individual:xml")!.getMap("data").toJSON()).toMatchObject({
-      value: {root: {attributes: {a: {value: "2"}}}},
-    })
-    expect(unrelated).not.toHaveBeenCalled()
+    peer.block().textContent = '{"answer":"private"}'
+    await tick()
+    peer.block().type = "application/xml"
+    await tick()
+    expect(peer.block().textContent).toBe('{"a":1,"b":1}')
+    expect(sharedDOMBody(peer.shared.doc).toString()).not.toContain("private")
+  })
+
+  it("keeps replacement content when the author changes the type and the text together", async () => {
+    const peer = create(html(), resolver())
+    await tick()
+    peer.block().type = "application/xml"
+    peer.block().textContent = "<score/>"
+    await tick()
+    expect(peer.block().textContent).toBe("<score/>")
   })
 
   it("routes pending edits during explicit synchronization without reading unrelated blocks", async () => {
@@ -259,7 +338,7 @@ describe("mutation-driven widget data", () => {
     // The data edit arrives first, but must not publish into the previous scope.
     first.textContent = '{"secret":"new-scope-only"}'
     second.textContent = '{"a":4,"b":1}'
-    peer.widget().setAttribute("shared", "")
+    peer.widget().setAttribute("data-scope", "all")
     await tick()
     expect(JSON.parse(first.textContent!)).toEqual({a: 1, b: 1})
     expect(connection.docs.get("widget:individual:json")!.getMap("data").toJSON()).toEqual({value: {a: 1, b: 1}})
@@ -269,7 +348,7 @@ describe("mutation-driven widget data", () => {
 
   it("rebinds when a grouping instruction's character data changes", async () => {
     const requests: WidgetDataRequest[] = [], docs: Y.Doc[] = []
-    const peer = create(html('shared="group"'), {resolve: request => {
+    const peer = create(html('data-scope="group"'), {resolve: request => {
       requests.push(request)
       const doc = new Y.Doc(); docs.push(doc)
       return {doc}
@@ -357,7 +436,7 @@ describe("scoped widget data", () => {
     })})
     cleanups.push(() => { bindings.destroy(); docs.forEach(doc => doc.destroy()) })
     bindings.sync()
-    widget.setAttribute("shared", "")
+    widget.setAttribute("data-scope", "all")
     bindings.sync()
     expect(modes).toEqual(["individual", "all"])
     pending.individual.reject(new Error("stale failure"))
@@ -387,7 +466,7 @@ describe("scoped widget data", () => {
     }})
     cleanups.push(() => { bindings.destroy(); docs.forEach(doc => doc.destroy()) })
     bindings.sync()
-    widget.setAttribute("shared", "")
+    widget.setAttribute("data-scope", "all")
     bindings.sync()
     rejectReady(new Error("stale ready failure"))
     await tick()
@@ -430,7 +509,7 @@ describe("scoped widget data", () => {
 
   it("exposes only the opaque connection scope on initial, remote, and late datachange events", async () => {
     const root = document.createElement("main")
-    root.innerHTML = html("shared", '{"choice":"default"}')
+    root.innerHTML = html('data-scope="all"', '{"choice":"default"}')
     const block = root.querySelector<HTMLScriptElement>("script")!
     const doc = new Y.Doc()
     doc.getMap("data").set("value", {choice: "initial"})
@@ -493,22 +572,10 @@ describe("scoped widget data", () => {
     expect(request.defaultPrevented).toBe(false)
   })
 
-  it("skips parsing unchanged XML after the initial render", () => {
-    const source = '<board xmlns="urn:test"><card>Text</card></board>'
-    const peer = create(html("shared", source, "application/xml"))
-    const parseFromString = vi.spyOn(DOMParser.prototype, "parseFromString")
-    const callsForSource = () => parseFromString.mock.calls.filter(([text]) => text === source).length
-    const before = callsForSource()
-    peer.shared.syncFromDOM()
-    peer.shared.syncFromDOM()
-    expect(callsForSource()).toBe(before)
-    parseFromString.mockRestore()
-  })
-
   it("parses local edits after remote renders and undo/redo", async () => {
     const doc = new Y.Doc()
     cleanups.push(() => doc.destroy())
-    const peer = create(html("shared"), {resolve: () => ({doc})})
+    const peer = create(html('data-scope="all"'), {resolve: () => ({doc})})
     write(peer, {a: 2, b: 1})
     await tick()
     doc.transact(() => (doc.getMap("data").get("value") as Y.Map<unknown>).set("b", 4), "remote")
@@ -612,7 +679,7 @@ describe("scoped widget data", () => {
     const preview = peer.shared.beginDOMPreview()
     if(change === "replace") peer.widget().replaceWith(peer.widget().cloneNode(true))
     else if(change === "remove") peer.widget().remove()
-    else peer.widget().setAttribute("shared", "")
+    else peer.widget().setAttribute("data-scope", "all")
     await tick()
     expect(preview.reject()).toBe(true)
     expect(read(peer)).toEqual({secret: "individual-answer"})
@@ -664,9 +731,9 @@ describe("scoped widget data", () => {
   it("merges concurrent object properties, deletes keys, and replaces arrays atomically", async () => {
     const leftDoc = new Y.Doc(), rightDoc = new Y.Doc()
     cleanups.push(() => { leftDoc.destroy(); rightDoc.destroy() })
-    const left = create(html("shared", '{"nested":{"a":1,"b":1},"remove":true,"list":[1]}'), {resolve: () => ({doc: leftDoc})})
+    const left = create(html('data-scope="all"', '{"nested":{"a":1,"b":1},"remove":true,"list":[1]}'), {resolve: () => ({doc: leftDoc})})
     Y.applyUpdate(rightDoc, Y.encodeStateAsUpdate(leftDoc))
-    const right = create(html("shared"), {resolve: () => ({doc: rightDoc})})
+    const right = create(html('data-scope="all"'), {resolve: () => ({doc: rightDoc})})
     write(left, {nested: {a: 2, b: 1}, list: [2, 3]})
     write(right, {nested: {a: 1, b: 3}, remove: true, list: [1]})
     const leftUpdate = Y.encodeStateAsUpdate(leftDoc), rightUpdate = Y.encodeStateAsUpdate(rightDoc)
@@ -680,7 +747,7 @@ describe("scoped widget data", () => {
   it("captures a pending DOM write before a remote update renders", async () => {
     const doc = new Y.Doc()
     cleanups.push(() => doc.destroy())
-    const peer = create(html("shared"), {resolve: () => ({doc})})
+    const peer = create(html('data-scope="all"'), {resolve: () => ({doc})})
     peer.block().textContent = '{"a":2,"b":1}'
     const remote = new Y.Doc()
     Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc))
@@ -696,18 +763,18 @@ describe("scoped widget data", () => {
     const peer = create(html(), connection)
     write(peer, {a: 8, b: 1})
     await tick()
-    peer.widget().setAttribute("shared", "")
+    peer.widget().setAttribute("data-scope", "all")
     peer.shared.syncFromDOM()
     expect(read(peer)).toEqual({a: 1, b: 1})
     write(peer, {a: 1, b: 9})
     await tick()
-    peer.widget().setAttribute("shared", "group")
+    peer.widget().setAttribute("data-scope", "group")
     peer.shared.syncFromDOM()
     expect(read(peer)).toEqual({a: 1, b: 1})
-    peer.widget().removeAttribute("shared")
+    peer.widget().removeAttribute("data-scope")
     peer.shared.syncFromDOM()
     expect(read(peer)).toEqual({a: 8, b: 1})
-    peer.widget().setAttribute("shared", "")
+    peer.widget().setAttribute("data-scope", "all")
     peer.shared.syncFromDOM()
     expect(read(peer)).toEqual({a: 1, b: 9})
   })
@@ -720,7 +787,7 @@ describe("scoped widget data", () => {
     let resolve!: (value: {doc: Y.Doc}) => void
     const pending = new Promise<{doc: Y.Doc}>(ready => { resolve = ready })
     const root = document.createElement("main")
-    root.innerHTML = html("shared")
+    root.innerHTML = html('data-scope="all"')
     const binding = new WidgetDataBindings(root, supports, {resolve: () => pending})
     binding.sync()
     root.querySelector("script")!.textContent = '{"a":900,"b":1}'
@@ -732,7 +799,7 @@ describe("scoped widget data", () => {
   })
 
   it("rejects malformed JSON without changing shared state, then accepts a valid repair", async () => {
-    const connection = resolver(), peer = create(html("shared"), connection)
+    const connection = resolver(), peer = create(html('data-scope="all"'), connection)
     const error = vi.fn()
     peer.block().addEventListener("dataerror", error)
     peer.block().textContent = "{broken"
@@ -745,7 +812,7 @@ describe("scoped widget data", () => {
   })
 
   it("keeps special JSON keys as data and treats property order as insignificant", async () => {
-    const connection = resolver(), peer = create(html("shared", '{"__proto__":{"value":1},"a":2}'), connection)
+    const connection = resolver(), peer = create(html('data-scope="all"', '{"__proto__":{"value":1},"a":2}'), connection)
     expect(Object.hasOwn(read(peer), "__proto__")).toBe(true)
     const changes = vi.fn()
     peer.block().addEventListener("datachange", changes)
@@ -757,7 +824,7 @@ describe("scoped widget data", () => {
   })
 
   it("serializes JSON closing-script strings without changing their meaning", async () => {
-    const peer = create(html("shared"))
+    const peer = create(html('data-scope="all"'))
     const value = {text: "</script><p>content</p>"}
     write(peer, value)
     await tick()
@@ -774,8 +841,8 @@ describe("scoped widget data", () => {
   it("elects one initial value when independently initialized mirrors synchronize", async () => {
     const leftDoc = new Y.Doc(), rightDoc = new Y.Doc()
     cleanups.push(() => { leftDoc.destroy(); rightDoc.destroy() })
-    const left = create(html("shared"), {resolve: () => ({doc: leftDoc})})
-    const right = create(html("shared"), {resolve: () => ({doc: rightDoc})})
+    const left = create(html('data-scope="all"'), {resolve: () => ({doc: leftDoc})})
+    const right = create(html('data-scope="all"'), {resolve: () => ({doc: rightDoc})})
     const update = Y.encodeStateAsUpdate(leftDoc)
     Y.applyUpdate(leftDoc, Y.encodeStateAsUpdate(rightDoc)); Y.applyUpdate(rightDoc, update)
     await tick()
@@ -788,13 +855,13 @@ describe("scoped widget data", () => {
   })
 
   it("restores defaults when the opt-in or sharing mode becomes invalid", async () => {
-    const peer = create(html("shared"))
+    const peer = create(html('data-scope="all"'))
     write(peer, {secret: "answer"})
     await tick()
-    peer.widget().setAttribute("shared", "false")
+    peer.widget().setAttribute("data-scope", "false")
     peer.shared.syncFromDOM()
     expect(peer.block().textContent).not.toContain("answer")
-    peer.widget().removeAttribute("shared")
+    peer.widget().removeAttribute("data-scope")
     peer.shared.syncFromDOM()
     write(peer, {secret: "another-answer"})
     await tick()
@@ -804,7 +871,7 @@ describe("scoped widget data", () => {
   })
 
   it("supports data undo/redo without losing unrelated remote changes", async () => {
-    const connection = resolver(), peer = create(html("shared"), connection)
+    const connection = resolver(), peer = create(html('data-scope="all"'), connection)
     write(peer, {a: 3, b: 1})
     await tick()
     const doc = [...connection.docs.values()][0]
@@ -873,7 +940,7 @@ describe("scoped widget data", () => {
   })
 
   it("assigns a new identity to copied widgets and cleans up removed/replaced blocks", async () => {
-    const peer = create(html("shared"))
+    const peer = create(html('data-scope="all"'))
     const old = peer.block()
     const replacement = old.cloneNode(true) as HTMLScriptElement
     old.replaceWith(replacement)
@@ -897,31 +964,10 @@ describe("scoped widget data", () => {
   it("ignores unconfigured widgets and shadow DOM data blocks", () => {
     const peer = create('<unknown-widget><script type="application/json" slot="data">{"a":1}</script></unknown-widget>')
     const host = document.createElement("data-widget")
-    host.attachShadow({mode: "open"}).innerHTML = html("shared")
+    host.attachShadow({mode: "open"}).innerHTML = html('data-scope="all"')
     peer.root.append(host)
     peer.shared.syncFromDOM()
     expect(host.id).toBe("")
     expect(sharedDOMBody(peer.shared.doc).toString()).toContain('{"a":1}')
-  })
-
-  it("round trips XML namespaces/comments and merges root attributes independently", async () => {
-    const leftDoc = new Y.Doc(), rightDoc = new Y.Doc()
-    cleanups.push(() => { leftDoc.destroy(); rightDoc.destroy() })
-    const xml = '<board xmlns="urn:test" x="1" y="1"><!--note--><card>Text</card></board>'
-    const left = create(html("shared", xml, "application/xml"), {resolve: () => ({doc: leftDoc})})
-    Y.applyUpdate(rightDoc, Y.encodeStateAsUpdate(leftDoc))
-    const right = create(html("shared", xml, "application/xml"), {resolve: () => ({doc: rightDoc})})
-    left.block().textContent = xml.replace('x="1"', 'x="2"')
-    right.block().textContent = xml.replace('y="1"', 'y="3"')
-    left.shared.syncFromDOM(); right.shared.syncFromDOM()
-    const update = Y.encodeStateAsUpdate(leftDoc)
-    Y.applyUpdate(leftDoc, Y.encodeStateAsUpdate(rightDoc)); Y.applyUpdate(rightDoc, update)
-    await tick()
-    const parsed = new DOMParser().parseFromString(left.block().textContent!, "application/xml")
-    expect(parsed.documentElement.getAttribute("x")).toBe("2")
-    expect(parsed.documentElement.getAttribute("y")).toBe("3")
-    expect(parsed.documentElement.namespaceURI).toBe("urn:test")
-    expect(left.block().textContent).toContain("<!--note-->")
-    expect(left.block().textContent).toBe(right.block().textContent)
   })
 })

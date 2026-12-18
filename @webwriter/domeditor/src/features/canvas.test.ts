@@ -57,41 +57,99 @@ describe("canvas document layout", () => {
     control.textContent = "Package viewport"
     widget.setAttribute("role", "document")
     const clientPoint = vi.fn(() => ({x: 41, y: 29}))
-    const navigate = vi.fn(), wheel = vi.fn(() => true), setHand = vi.fn()
-    const destroy = vi.fn(() => control.remove())
+    const navigate = vi.fn(), handleEvent = vi.fn((event: Event) => event.type === "wheel"), setHand = vi.fn()
+    const onAbort = vi.fn()
     const controller = {
-      surface: widget, active: true, zoom: 2, clientPoint, navigate, wheel, setHand, destroy,
+      surface: widget, active: true, zoom: 2, clientPoint, navigate, handleEvent, setHand,
       refresh: vi.fn(), reveal: vi.fn(), panAtEdge: () => false,
-      startPan: vi.fn(), movePan: vi.fn(), endPan: vi.fn(), stopPan: vi.fn(),
-      startPinch: () => false, movePinch: vi.fn(), endPinch: vi.fn(),
-      stopWheelPan: vi.fn(), continuesWheelPan: () => false,
+      cancelGestures: vi.fn(),
     } satisfies LayoutViewport
-    const mountLayoutViewport = vi.fn((context: LayoutViewportContext) => {
+    const mountViewport = vi.fn((context: LayoutViewportContext) => {
       expect(context.cameraSlot).toBe(editor.appendix.querySelector("slot:not([name])"))
       expect(context.edit!.allows("insert", widget)).toBe(true)
+      expect(context.signal.aborted).toBe(false)
+      context.signal.addEventListener("abort", onAbort, {once: true})
       context.addControl(control)
       return controller
     })
-    Object.assign(widget, {editingSurface: widget, mountLayoutViewport})
+    Object.assign(widget, {layoutController: {surface: widget, mountViewport}})
     document.body.replaceChildren(widget)
     editor.features.canvas.refresh()
-    expect(mountLayoutViewport).toHaveBeenCalledOnce()
+    expect(mountViewport).toHaveBeenCalledOnce()
     expect(editor.features.canvas.zoom).toBe(2)
     expect(editor.features.canvas.clientPoint(25, 30)).toEqual({x: 41, y: 29})
     expect(editor.appendix.contains(control)).toBe(true)
     expect(clientPoint).toHaveBeenCalledWith(25, 30)
-    expect(editor.features.canvas.handleWheel(new WheelEvent("wheel"), true)).toBe(true)
-    expect(wheel).toHaveBeenCalledOnce()
+    const wheel = new WheelEvent("wheel", {cancelable: true})
+    expect(editor.features.canvas.handleWheel(wheel, true)).toBe(true)
+    expect(handleEvent).toHaveBeenCalledExactlyOnceWith(wheel, {allowStart: true, respectScrollContainers: false})
+    const midDrag = new PointerEvent("pointerdown", {button: 1, bubbles: true, composed: true})
+    document.body.dispatchEvent(midDrag)
+    expect(handleEvent).toHaveBeenLastCalledWith(midDrag)
+    const cancelled = new PointerEvent("pointercancel", {bubbles: true, composed: true})
+    document.body.dispatchEvent(cancelled)
+    expect(handleEvent).toHaveBeenLastCalledWith(cancelled)
     editor.features.canvas.actions.navigateCanvas({type: "navigateCanvas", operation: "zoom-in"})
     expect(navigate).toHaveBeenCalledWith("zoom-in")
     widget.removeAttribute("role")
     await settle()
     expect(editor.features.canvas.cameraActive).toBe(false)
     expect(editor.features.canvas.zoom).toBe(1)
-    expect(destroy).toHaveBeenCalledOnce()
+    const first = mountViewport.mock.calls[0][0]
+    expect(first.signal.aborted).toBe(true)
+    expect(first.edit!.allows("insert", widget)).toBe(false)
+    expect(onAbort).toHaveBeenCalledOnce()
     expect(editor.appendix.contains(control)).toBe(false)
     expect(hasPresentationState(document.documentElement, "canvas-active")).toBe(false)
     expect(editor.toHTML(true)).not.toContain("Package viewport")
+    widget.setAttribute("role", "document")
+    await settle()
+    expect(mountViewport).toHaveBeenCalledTimes(2)
+    const second = mountViewport.mock.calls[1][0]
+    expect(second.signal).not.toBe(first.signal)
+    expect(second.signal.aborted).toBe(false)
+    editor.features.canvas.disable()
+    expect(second.signal.aborted).toBe(true)
+    expect(onAbort).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["decline", "wrong surface", "throw"])("aborts a partial widget viewport mount on %s and restores the appendix", (failure) => {
+    editor.schema.extendWidgets([{tagName: "drawing-viewport", editingConfig: {content: "flow*", layout: {viewport: "infinite"}}}])
+    const widget = document.createElement("drawing-viewport")
+    widget.setAttribute("role", "document")
+    const control = document.createElement("button")
+    const cleanup = vi.fn()
+    const mountViewport = vi.fn((context: LayoutViewportContext) => {
+      context.addControl(control)
+      context.cameraSlot.style.setProperty("--partial-viewport", "1")
+      context.setPanning(true)
+      context.signal.addEventListener("abort", cleanup)
+      if(failure === "throw") throw new Error("Mount failed")
+      if(failure === "wrong surface") return {
+        surface: document.body, active: true, zoom: 1,
+        clientPoint: (x, y) => ({x, y}), reveal: vi.fn(), panAtEdge: () => false,
+        navigate: vi.fn(), setHand: vi.fn(), handleEvent: () => false, cancelGestures: vi.fn(),
+      } satisfies LayoutViewport
+      return null
+    })
+    if(failure === "throw") vi.spyOn(console, "warn").mockImplementation(() => {})
+    Object.assign(widget, {layoutController: {surface: widget, mountViewport}})
+    const slot = editor.appendix.querySelector<HTMLSlotElement>("slot:not([name])")!
+    slot.setAttribute("style", "--original-slot-style: 1")
+    document.body.replaceChildren(widget)
+    editor.features.canvas.refresh()
+    expect(mountViewport).toHaveBeenCalledOnce()
+    const context = mountViewport.mock.calls[0][0]
+    expect(context.signal.aborted).toBe(true)
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(slot.style.getPropertyValue("--partial-viewport")).toBe("")
+    expect(editor.appendix.contains(control)).toBe(false)
+    expect(hasPresentationState(document.body, "canvas-panning")).toBe(false)
+    context.addControl(control)
+    expect(editor.appendix.contains(control)).toBe(false)
+    widget.removeAttribute("role")
+    editor.features.canvas.refresh()
+    expect(slot.getAttribute("style")).toBe("--original-slot-style: 1")
   })
 
   it.each(["canvas", "slides"] as const)("preserves authored popover positioning through %s conversion", mode => {

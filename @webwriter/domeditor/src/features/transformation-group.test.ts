@@ -38,7 +38,7 @@ describe("freeform group transformation", () => {
       const host = append(document.createElement("group-deck"))
       host.setAttribute("role", "document")
       parent = host.appendChild(document.createElement("group-page"))
-      Object.defineProperty(host, "editingSurface", {get: () => host.firstElementChild})
+      Object.assign(host, {layoutController: {get surface() { return host.firstElementChild }}})
     }
     else {
       document.body.className = `ww-${mode}`

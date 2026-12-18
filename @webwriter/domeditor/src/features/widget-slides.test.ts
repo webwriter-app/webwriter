@@ -12,17 +12,23 @@ const settle = () => new Promise(resolve => requestAnimationFrame(resolve))
 
 class ExampleDeck extends HTMLElement implements LayoutWidget {
   current?: HTMLElement
-  get layoutState() {
-    return this.getAttribute("view") === "slides" ? {defaultAttributes: ["view"], surfaceDefaultAttributes: ["preview"]} : null
-  }
-  get editingSurface() {
-    return this.layoutState ? this.current ?? this.querySelector<HTMLElement>(":scope > example-panel") : null
+  readonly layoutController = this.#createLayoutController()
+  #createLayoutController() {
+    const host = this
+    return {
+      get state() {
+        return host.getAttribute("view") === "slides" ? {defaultAttributes: ["view"], surfaceDefaultAttributes: ["preview"]} : null
+      },
+      get surface() {
+        return this.state ? host.current ?? host.querySelector<HTMLElement>(":scope > example-panel") : null
+      },
+    }
   }
 }
 customElements.define("example-deck", ExampleDeck)
 
 class ExampleCanvas extends HTMLElement implements LayoutWidget {
-  get editingSurface() { return this }
+  readonly layoutController = {surface: this}
 }
 customElements.define("example-canvas", ExampleCanvas)
 
@@ -338,7 +344,7 @@ describe("full-page widget slides", () => {
     pages.current = second
     second.replaceChildren()
     const options = {emptyHint: "Drop a shape", grid: {spacing: 8, visible: "never"}, resizeHeight: true}
-    Object.defineProperty(pages, "surfaceOptions", {get: () => options, configurable: true})
+    Object.defineProperty(pages.layoutController, "surfaceOptions", {get: () => options, configurable: true})
     editor.positioning.updateEmptyHint(second)
     expect(prompt()?.textContent).toBe("Drop a shape")
     expect(editor.positioning.grid(second)).toEqual(options.grid)
@@ -349,7 +355,7 @@ describe("full-page widget slides", () => {
     expect(p.isConnected).toBe(true)
     options.grid.spacing = Infinity
     expect(editor.positioning.grid(second).spacing).toBe(20)
-    Object.defineProperty(pages, "surfaceOptions", {get() { throw new Error("upgrading") }})
+    Object.defineProperty(pages.layoutController, "surfaceOptions", {get() { throw new Error("upgrading") }})
     editor.positioning.updateEmptyHint(second)
     expect(prompt()).toBeNull()
     expect(editor.positioning.resizeHeight(second)).toBe(false)
@@ -404,10 +410,11 @@ describe("full-page widget slides", () => {
   it("respects a page's hover opt-out without suppressing its children", () => {
     editor.schema.extendWidgets([
       {tagName: "example-deck", editingConfig: {content: "example-panel+"}},
-      {tagName: "example-panel", editingConfig: {content: "flow*", hoverOutline: false}},
+      {tagName: "example-panel", editingConfig: {content: "flow*"}},
     ])
     document.body.innerHTML = "<example-deck><example-panel><p>Text</p></example-panel></example-deck>"
-    const page = document.querySelector("example-panel")!
+    const page = document.querySelector<HTMLElement>("example-panel")!
+    page.style.setProperty("--ww-hover-outline", "none")
     const {selection} = editor.features
     page.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}))
     expect(editor.appendix.querySelector('[part~="hover-caret-native"]')).toBeNull()
@@ -417,6 +424,9 @@ describe("full-page widget slides", () => {
     expect(hasPresentationState(page, "style-target-hovered")).toBe(false)
     selection.actions.hoverNode({type: "hoverNode", path: [0, 0, 0]})
     expect(hasPresentationState(page.firstElementChild!, "element-hovered")).toBe(true)
+    page.style.removeProperty("--ww-hover-outline")
+    selection.actions.hoverNode({type: "hoverNode", path: [0, 0]})
+    expect(hasPresentationState(page, "element-hovered")).toBe(true)
   })
 
   it("keeps the initial and clicked canvas background free of text input", () => {
@@ -567,7 +577,7 @@ describe("full-page widget slides", () => {
     const change = editor.features.template.actions.setWidgetLayout
     document.body.innerHTML = tabs.html
     const widget = document.body.firstElementChild!
-    Object.defineProperty(widget, "layoutState", {get: () => ({defaultChild: widget.firstElementChild})})
+    Object.assign(widget, {layoutController: {get state() { return {defaultChild: widget.firstElementChild} }}})
     expect(change({type: "setWidgetLayout", expectedHost: null, target: scenario})).toBe(false)
     expect(change({type: "setWidgetLayout", expectedHost: null, target: tabs})).toBe(true)
     expect(editor.features.widget.editingSurface).toBeNull()
@@ -577,7 +587,7 @@ describe("full-page widget slides", () => {
     page.replaceChildren()
     expect(change({type: "setWidgetLayout", expectedHost: host, target: scenario})).toBe(true)
     const current = document.body.firstElementChild!
-    Object.defineProperty(current, "layoutState", {value: {variant: "choices"}})
+    Object.assign(current, {layoutController: {state: {variant: "choices"}}})
     expect(editor.getDocumentLayoutState()).toMatchObject({widgetVariant: "choices", canStartWidgetLayout: false})
     expect(change({type: "setWidgetLayout", expectedHost: host, target: null})).toBe(false)
     expect(change({type: "setWidgetLayout", expectedHost: host, expectedVariant: "choices", target: null})).toBe(true)
@@ -633,9 +643,9 @@ describe("full-page widget slides", () => {
     host.firstElementChild!.removeAttribute("id")
     host.append(document.createComment("keep"))
     expect(editor.getDocumentLayoutState().canStartWidgetLayout).toBe(false)
-    Object.defineProperty(host, "layoutState", {configurable: true, value: {defaultAttributes: "view"}})
+    Object.defineProperty(host, "layoutController", {configurable: true, value: {state: {defaultAttributes: "view"}}})
     expect(editor.getDocumentLayoutState().widgetHost).toBeUndefined()
-    Object.defineProperty(host, "layoutState", {get() { throw new Error("upgrading") }})
+    Object.defineProperty(host, "layoutController", {get() { throw new Error("upgrading") }})
     expect(editor.getDocumentLayoutState().widgetHost).toBeUndefined()
     expect(editor.features.template.actions.setWidgetLayout({type: "setWidgetLayout", expectedHost: "example-deck", target: null})).toBe(false)
     expect(host.isConnected).toBe(true)
@@ -701,7 +711,7 @@ describe("full-page widget slides", () => {
     const html = editor.toHTML(true)
     expect(html).toContain("<!--between-->")
     expect(editor.toHTML(false)).not.toContain("100cqi")
-    expect(html).not.toMatch(/ww-slides-viewport|ww-slides-navigation|◆|editingSurface/)
+    expect(html).not.toMatch(/ww-slides-viewport|ww-slides-navigation|◆|layoutController/)
     editor.doc.syncFromDOM()
     expect(editor.doc.body.toString()).toContain("absolute")
     editor.doc.undo()
@@ -900,27 +910,27 @@ describe("full-page widget slides", () => {
     expect(editor.toHTML(true)).toContain("<iframe")
   })
 
-  it("accepts a live editingSurface only from a sole contentful document widget", () => {
+  it("accepts a live controller surface only from a sole contentful document widget", () => {
     editor.schema.extendWidgets([
       {tagName: "my-deck", editingConfig: {content: "my-slide+"}},
       {tagName: "my-slide", editingConfig: {content: "flow*"}},
     ])
     document.body.innerHTML = '<my-deck role="document"><my-slide><my-slide></my-slide></my-slide><opaque-card></opaque-card></my-deck>'
     const host = document.body.firstElementChild!, surface = host.firstElementChild!
-    const deck = Object.assign(host, {editingSurface: surface})
+    const deck = Object.assign(host, {layoutController: {surface}})
     const {canvas} = editor.features
     expect(canvas.editingRoot).toBe(surface)
     document.body.append("Outside")
     expect(canvas.editingRoot).toBeNull()
     document.body.lastChild!.remove()
-    deck.editingSurface = surface.firstElementChild!
+    deck.layoutController.surface = surface.firstElementChild!
     expect(canvas.editingRoot).toBeNull()
-    deck.editingSurface = document.createElement("my-slide")
-    host.attachShadow({mode: "open"}).append(deck.editingSurface)
+    deck.layoutController.surface = document.createElement("my-slide")
+    host.attachShadow({mode: "open"}).append(deck.layoutController.surface)
     expect(canvas.editingRoot).toBeNull()
-    deck.editingSurface = host.lastElementChild!
+    deck.layoutController.surface = host.lastElementChild!
     expect(canvas.editingRoot).toBeNull()
-    Object.defineProperty(host, "editingSurface", {get() { throw new Error("upgrading") }})
+    Object.defineProperty(deck.layoutController, "surface", {get() { throw new Error("upgrading") }})
     expect(canvas.editingRoot).toBeNull()
   })
 })

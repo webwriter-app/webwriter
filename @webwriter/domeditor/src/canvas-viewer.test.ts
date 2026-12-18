@@ -53,20 +53,13 @@ const mockCameraCanvas = () => {
 }
 
 describe("standalone canvas reader", () => {
-  it("fits only the exported infinite host's items and detaches when the host changes", async () => {
-    document.body.removeAttribute("class")
-    document.body.innerHTML = '<example-plane role="document"><p>Text</p><div class="ww-canvas-starting-view"></div></example-plane>'
-    const host = document.body.firstElementChild!
-    expect(mountCanvasReader()).toBeNull()
-    const script = document.createElement("script")
-    script.id = "webwriter-canvas-viewer"
-    script.dataset.webwriterSurface = host.localName
-    document.head.append(script)
+  it("leaves a full-page widget in charge of its own reader", async () => {
     reader = mountCanvasReader()!
-    expect(reader.viewer.items()).toEqual([host.firstElementChild])
-    host.replaceWith(host.cloneNode(true))
+    expect(reader.viewer.surface).toBe(document.body)
+    document.body.innerHTML = '<example-plane role="document"><p>Text</p></example-plane>'
     await settle()
     expect(hasPresentationState(document.documentElement, "canvas-active")).toBe(false)
+    expect(mountCanvasReader()).toBeNull()
   })
 
   it("draws the grid once per frame at fractional zoom and resizes its pixel buffer", async () => {
@@ -392,14 +385,14 @@ describe("standalone canvas reader", () => {
     const [x, y] = context.strokeRect.mock.lastCall!
     const [, , width, height] = control("minimap").querySelector("svg")!.getAttribute("viewBox")!.split(" ").map(Number)
     slotRect.mockClear()
-    reader.viewer.startPan(new PointerEvent("pointerdown", {pointerId: 7, clientX: 20, clientY: 30}))
-    reader.viewer.movePan(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: 50, clientY: 70}))
+    reader.viewer.handleEvent(new PointerEvent("pointerdown", {pointerId: 7, clientX: 20, clientY: 30}))
+    reader.viewer.handleEvent(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: 50, clientY: 70}))
     await cameraFrame()
     const [left, top] = context.strokeRect.mock.lastCall!
     expect(left).toBeCloseTo(x - 30 / reader.viewer.zoom / width * 200)
     expect(top).toBeCloseTo(y - 40 / reader.viewer.zoom / height * 100)
     expect(slotRect).not.toHaveBeenCalled()
-    reader.viewer.stopPan()
+    reader.viewer.cancelGestures("pan")
     expect(snapshot).toHaveBeenCalledTimes(1)
   })
 
@@ -424,8 +417,8 @@ describe("standalone canvas reader", () => {
     const callbacks: FrameRequestCallback[] = []
     const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => callbacks.push(callback))
     const cancel = vi.spyOn(window, "cancelAnimationFrame")
-    reader.viewer.startPan(new PointerEvent("pointerdown", {pointerId: 7, clientX: 0, clientY: 0}))
-    for(let i = 1; i <= 10; i++) reader.viewer.movePan(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: i * 10, clientY: i * 5}))
+    reader.viewer.handleEvent(new PointerEvent("pointerdown", {pointerId: 7, clientX: 0, clientY: 0}))
+    for(let i = 1; i <= 10; i++) reader.viewer.handleEvent(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: i * 10, clientY: i * 5}))
     expect(request).toHaveBeenCalledTimes(1)
     expect(context.strokeRect).not.toHaveBeenCalled()
     callbacks[0](performance.now())
@@ -437,7 +430,7 @@ describe("standalone canvas reader", () => {
     expect(svg.outerHTML).toBe(originalSVG)
     expect(rasterize).toHaveBeenCalledTimes(1)
 
-    reader.viewer.movePan(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: 200, clientY: 100}))
+    reader.viewer.handleEvent(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: 200, clientY: 100}))
     context.strokeRect.mockClear()
     control("minimap-toggle").click()
     expect(cancel).toHaveBeenCalledWith(2)
@@ -545,14 +538,14 @@ describe("standalone canvas reader", () => {
     const snapshot = vi.fn(async () => result("settled")).mockImplementationOnce(() => pending)
     reader = mountCanvasReader(() => snapshot as unknown as typeof import("@zumer/snapdom").snapdom)!
     await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(1))
-    reader.viewer.startPan(new PointerEvent("pointerdown", {pointerId: 7, clientX: 10, clientY: 20}))
-    reader.viewer.movePan(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: 50, clientY: 60}))
+    reader.viewer.handleEvent(new PointerEvent("pointerdown", {pointerId: 7, clientX: 10, clientY: 20}))
+    reader.viewer.handleEvent(new PointerEvent("pointermove", {buttons: 1, pointerId: 7, clientX: 50, clientY: 60}))
     finish(result("moving"))
     await new Promise(resolve => setTimeout(resolve, 180))
     expect(snapshot).toHaveBeenCalledTimes(1)
     const image = control("minimap").querySelector("image")!
     expect(image.hasAttribute("href")).toBe(false)
-    reader.viewer.stopPan()
+    reader.viewer.cancelGestures("pan")
     await vi.waitFor(() => expect(image.getAttribute("href")).toBe("data:image/png,settled"))
     expect(snapshot).toHaveBeenCalledTimes(2)
   })

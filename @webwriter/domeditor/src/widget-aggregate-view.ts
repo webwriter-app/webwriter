@@ -1,6 +1,6 @@
-import {aggregateContext, aggregateDeclarations, distanceEmbedding, resolveAggregate, structuralDistance} from "./widget-aggregate"
+import {aggregateContext, aggregateDeclarations, resolveAggregate} from "./widget-aggregate"
 import type {LiveWidgetAggregateInput, WidgetAggregateContext, WidgetAggregateConfig, WidgetAggregateOption} from "./widget-aggregate"
-import {stripActiveContent} from "./active-content"
+import {scopedWidgetDataBlock, stripActiveContent} from "./active-content"
 import {createAnchorPositioner} from "./anchor-positioning.js"
 
 export type LiveWidgetAggregateOptions = {path: number[]; options: WidgetAggregateOption[]; selectedId?: string}
@@ -44,15 +44,7 @@ export class WidgetAggregateViews {
       .track { height:16px; background:#eef2f7; border-radius:4px; overflow:hidden; }
       .bar { height:100%; background:#2879d9; min-width:0; }
       .reference { background:#19965f; }
-      table { border-collapse:separate; border-spacing:3px; width:100%; font-size:12px; }
-      th { font-weight:600; overflow-wrap:anywhere; max-width:110px; }
-      td { text-align:center; min-width:24px; padding:3px; border-radius:3px; }
-      td.reference { outline:2px solid #19965f; outline-offset:-2px; }
       ul { padding-left:20px; margin:8px 0; overflow-wrap:anywhere; }
-      .density { display:grid; gap:3px; aspect-ratio:2; margin:10px 0; }
-      .density span { min-width:0; min-height:0; border-radius:3px; }
-      .target { outline:2px dashed #19965f; outline-offset:-2px; }
-      svg { display:block; width:100%; height:auto; max-height:200px; background:#f5f7fb; border-radius:5px; }
       .thumbnails { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr)); gap:8px; }
       figure { margin:0; padding:7px; border:1px solid #cbd5e1; border-radius:5px; min-width:0; overflow:hidden; }
       figcaption { font-size:12px; font-weight:600; margin-top:4px; overflow-wrap:anywhere; }
@@ -160,26 +152,6 @@ export class WidgetAggregateViews {
       const reference = new Set(Array.isArray(config.reference) ? config.reference : [config.reference])
       this.rows(panel, config.items.map(item => ({label: item.label, count: ids.filter(set => set.has(item.id)).length, reference: reference.has(item.id)})))
     }
-    else if(config.shape === "ordering") {
-      const known = new Set(config.items.map(item => item.id))
-      if(values.some(value => !Array.isArray(value) || value.length > config.items.length || new Set(value).size !== value.length || value.some(id => !known.has(id)))) throw new TypeError("Ordering requires unique item IDs")
-      const table = this.element("table"), header = this.element("tr")
-      header.append(this.element("th", "Item / position"), ...config.items.map((_, i) => this.element("th", String(i + 1))))
-      table.append(header)
-      for(const item of config.items) {
-        const row = this.element("tr")
-        row.append(this.element("th", item.label))
-        config.items.forEach((_, index) => {
-          const count = values.filter(value => (value as unknown[])[index] === item.id).length
-          const cell = this.element("td", String(count))
-          cell.style.backgroundColor = `rgb(40 121 217 / ${0.08 + count / values.length * 0.72})`
-          if(Array.isArray(config.reference) && config.reference[index] === item.id) cell.className = "reference"
-          row.append(cell)
-        })
-        table.append(row)
-      }
-      panel.append(table)
-    }
     else if(config.shape === "number") this.numbers(panel, config, values)
     else if(config.shape === "text") {
       if(values.some(value => typeof value !== "string")) throw new TypeError("Text requires strings")
@@ -192,8 +164,6 @@ export class WidgetAggregateViews {
       this.rows(panel, [...words].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).map(([word, count]) => ({label: word, count})))
       panel.append(list)
     }
-    else if(config.shape === "spatial") this.spatial(panel, config, values)
-    else if(config.shape === "distancemap") this.distances(panel, config, values, context)
     else if(config.shape === "custom") {
       const scoped = (widget.shadowRoot as ShadowRoot & {customElementRegistry?: CustomElementRegistry} | null)?.customElementRegistry
       const registry = scoped?.get(config.element) ? scoped : this.root.defaultView?.customElements
@@ -228,76 +198,6 @@ export class WidgetAggregateViews {
     }
   }
 
-  private spatial(panel: HTMLElement, config: Extract<WidgetAggregateConfig, {shape: "spatial"}>, values: unknown[]) {
-    const columns = gridSize(config.columns, 10), rows = gridSize(config.rows, 6)
-    const index = (value: unknown) => {
-      const point = value as {x: number; y: number} | null
-      if(!point || !finite(point.x) || !finite(point.y) || point.x < 0 || point.y < 0 || point.x > config.bounds.width || point.y > config.bounds.height) throw new TypeError("Point outside spatial bounds")
-      return Math.min(rows - 1, Math.floor(point.y / config.bounds.height * rows)) * columns + Math.min(columns - 1, Math.floor(point.x / config.bounds.width * columns))
-    }
-    const counts = Array.from({length: rows * columns}, () => 0)
-    // Count each independent response once per cell, even for multiple tokens.
-    for(const value of values) for(const cell of new Set((Array.isArray(value) ? value : [value]).map(index))) counts[cell]++
-    const targets = new Set(config.reference === undefined ? [] : (Array.isArray(config.reference) ? config.reference : [config.reference]).map(index))
-    const grid = this.element("div")
-    grid.className = "density"
-    grid.style.gridTemplateColumns = `repeat(${columns},1fr)`
-    for(const [i, count] of counts.entries()) {
-      const cell = this.element("span")
-      cell.title = `Column ${i % columns + 1}, row ${Math.floor(i / columns) + 1}: ${count} responses`
-      cell.setAttribute("aria-label", cell.title)
-      cell.style.backgroundColor = `rgb(40 121 217 / ${0.08 + count / values.length * 0.72})`
-      if(targets.has(i)) cell.className = "target"
-      grid.append(cell)
-    }
-    panel.append(grid, this.element("p", "Darker cells contain more responses. Green outlines mark reference cells."))
-  }
-
-  private distances(panel: HTMLElement, config: Extract<WidgetAggregateConfig, {shape: "distancemap"}>, values: unknown[], context: WidgetAggregateContext) {
-    // Bound quadratic rendering work; preserve all data through the thumbnail fallback.
-    if(values.length > 300) throw new RangeError("Distance map supports at most 300 independent responses")
-    const normalize = (value: unknown) => {
-      if(typeof value !== "string" || !value.trim().startsWith("<")) return value
-      const xml = new (this.root.defaultView!.DOMParser)().parseFromString(value, "application/xml")
-      const node = (current: Node): unknown => current.nodeType === 1
-        ? [(current as Element).namespaceURI, (current as Element).localName, Object.fromEntries(Array.from((current as Element).attributes, attribute => [JSON.stringify([attribute.namespaceURI, attribute.localName]), attribute.value])), Array.from(current.childNodes, node)]
-        : [current.nodeType, current.nodeName, current.nodeValue]
-      return node(xml.documentElement)
-    }
-    const distance = config.distance ?? ((a: unknown, b: unknown) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every(finite) && b.every(finite)
-      ? Math.hypot(...a.map((value, i) => value - b[i])) : structuralDistance(normalize(a), normalize(b)))
-    const matrix = config.distances ?? values.map(a => values.map(b => distance(a, b)))
-    if(matrix.length !== values.length) throw new TypeError("Distance matrix must match independent responses")
-    const points = distanceEmbedding(matrix)
-    const svg = this.root.createElementNS("http://www.w3.org/2000/svg", "svg")
-    svg.setAttribute("viewBox", "0 0 400 200")
-    svg.setAttribute("role", "img")
-    svg.setAttribute("aria-label", "Two-dimensional response distances; nearby points have similar states")
-    const extent = (axis: "x" | "y") => Math.max(1e-8, ...points.map(point => Math.abs(point[axis])))
-    const scale = Math.min(175 / extent("x"), 75 / extent("y"))
-    points.forEach((point, i) => {
-      const dot = this.root.createElementNS(svg.namespaceURI, "circle")
-      dot.setAttribute("cx", String(200 + point.x * scale))
-      dot.setAttribute("cy", String(100 + point.y * scale))
-      dot.setAttribute("r", "5")
-      dot.setAttribute("fill", "#2879d9")
-      dot.setAttribute("fill-opacity", ".7")
-      const title = this.root.createElementNS(svg.namespaceURI, "title")
-      title.textContent = this.sampleNames(context, i)
-      dot.append(title); svg.append(dot)
-    })
-    panel.append(svg)
-    if(config.reference !== undefined) {
-      panel.append(this.element("p", "Distance to reference"))
-      this.rows(panel, values.map((value, i) => {
-        const d = distance(value, config.reference)
-        if(!finite(d) || d < 0) throw new TypeError("Invalid reference distance")
-        return {label: this.sampleNames(context, i), count: d, reference: d === 0}
-      }))
-    }
-    panel.append(this.element("p", "Distances describe similarity, not correctness. Overlapping points can represent identical responses."))
-  }
-
   private thumbnails(panel: HTMLElement, input: LiveWidgetAggregateInput, context: {missing: number}, message?: string) {
     panel.append(this.element("h3", "Learner snapshots"), this.element("p", message ?? `${input.participants.length} learners`))
     const grid = this.element("div")
@@ -314,7 +214,7 @@ export class WidgetAggregateViews {
         const clone = template.content.firstElementChild
         if(clone?.localName.includes("-")) {
           const data = snapshot.data
-          const block = clone.querySelector(':scope > script[slot="data"]')
+          const block = scopedWidgetDataBlock(clone)
           if(block && data?.status === "ready" && typeof data.text === "string") block.textContent = data.text
           // Shadow-only clones have no writable data binding. Legacy public
           // properties remain supported only on these isolated copies.

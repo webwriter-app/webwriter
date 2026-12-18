@@ -2554,9 +2554,10 @@ describe("table actions", () => {
 })
 
 describe("table clipboard and split regressions", () => {
-  it.each(["application/json", "application/xml"])("exports authored %s widget defaults through native and programmatic copy", async type => {
-    const defaults = type === "application/json" ? '{"answer":"default"}' : '<data>default</data>'
-    const privateData = type === "application/json" ? '{"answer":"private-participant"}' : '<data>private-participant</data>'
+  it("exports authored JSON widget defaults through native and programmatic copy", async () => {
+    const type = "application/json"
+    const defaults = '{"answer":"default"}'
+    const privateData = '{"answer":"private-participant"}'
     editor.schema.extendWidgets([{tagName: "table-data-widget", editingConfig: {sharedData: true}}])
     document.body.innerHTML = `<table><tbody><tr><td><table-data-widget id="table-data"><script type="${type}" slot="data">${defaults}</script></table-data-widget></td></tr></tbody></table>`
     editor.doc.syncFromDOM()

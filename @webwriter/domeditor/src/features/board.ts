@@ -43,10 +43,10 @@ export class BoardFeature extends EditorFeature {
   /** Live package-owned structure. Old boards remain editable before upgrade
    * or when opened against a package pin without this capability. */
   private structure(host: Element | null): StructuralEditing | null {
-    if(!host || !host.localName.includes("-") || !this.editor.schema.get(host).structuralEditing || !("structuralEditing" in host)
+    if(!host || !host.localName.includes("-") || !this.editor.schema.get(host).structuralEditing
       || !host.isConnected || atomicEditingContainer(host.parentElement, this.editor.schema)) return null
     try {
-      const value = host.structuralEditing as StructuralEditing | undefined
+      const value = this.editor.features.widget.layoutController(host)?.structuralEditing
       if(value && typeof value.actions === "function" && typeof value.scope === "function" && typeof value.part === "function") return value
     }
     catch { /* Detached or incompletely upgraded widget. */ }
@@ -104,7 +104,7 @@ export class BoardFeature extends EditorFeature {
     if(!(widget instanceof HTMLElement) || !this.structure(widget)) return []
     const target = this.editor.features.selection.captureSelectedElement ?? $.selectedElement ?? document.getSelection()?.anchorNode ?? null
     return this.structuralActions(widget, target).filter(action => action.placement === "controls" || action.placement === "toolbar")
-      .map(action => ({name: "structural-action:" + action.id, label: t(action.label), icon: action.icon, disabled: this.editor.isEditingLocked}))
+      .map(action => ({type: "button", name: "structural-action:" + action.id, label: t(action.label), icon: action.icon, disabled: this.editor.isEditingLocked}))
   }
 
   runStructuralToolboxAction(widget: Element, name: string) {

@@ -1,6 +1,6 @@
+import {runWidgetReferee} from "./live-game"
 import {applyPreviewWidgetSnapshot, LivePreview, previewElementPath, previewWidgetElements} from "./live-preview"
 import type {LiveSessionWidgetState} from "./live-session"
-import {watchPrinting} from "./print-class.js"
 import {openFrameLinksInNewTabs} from "./frame-links"
 import {registerFrameArtifacts, widgetLookupForTags} from "./editor-artifacts"
 import {observeDistributionRegions} from "./distribution-presentation"
@@ -26,7 +26,6 @@ if(nonce && hostOrigin && window.parent !== window) {
   hydrateDistributionInstructions(document)
   const isWidget = widgetLookupForTags((bridge?.getAttribute("data-widget-tags") ?? "").split(" "))
   const preview = new LivePreview(isWidget)
-  watchPrinting(window, document.body, isWidget)
   let stopPrivateMarkers: (() => void) | undefined
   const clearPrivateMarkers = () => {
     stopPrivateMarkers?.()
@@ -87,6 +86,13 @@ if(nonce && hostOrigin && window.parent !== window) {
           post({type: "preview-frame-base-widgets", widgets: [...preview.baseWidgetStates.values()]})
         }
       }
+    }
+    else if(event.data.type === "preview-frame-referee" && event.ports[0]) {
+      const port = event.ports[0]
+      void runWidgetReferee(customElements, event.data.input)
+        .then(result => port.postMessage(result))
+        .catch(() => port.postMessage(undefined))
+        .finally(() => port.close())
     }
     else if(event.data.type === "preview-frame-print") window.print()
     else if(event.data.type === "preview-frame-scroll" && Number.isFinite(event.data.top) && Number.isFinite(event.data.left)) {

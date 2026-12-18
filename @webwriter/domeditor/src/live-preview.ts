@@ -9,6 +9,7 @@ import {effectiveDistribution} from "./distribution-dom"
 import {encodeDistributionConfig} from "./distribution.js"
 import {prepareWidgetGroupingsForSerialization, restoreWidgetGroupingClones} from "./widget-grouping-dom"
 import {IncrementalPreviewRecorder} from "./live-session-incremental"
+import {stripLiveSolutionHTML} from "./live-session-solutions"
 import {validLiveSessionWidgetEvent} from "./live-session-permissions.js"
 
 type PublishPreviewStep = (step: Parameters<LiveSession["publish"]>[0]) => void
@@ -109,17 +110,17 @@ export class LivePreview {
     let policy: string
     try {
       const effective = widget.isConnected ? effectiveDistribution(widget) : null
-      policy = effective ? encodeDistributionConfig(effective.config) : `legacy:${widget.getAttribute("shared") ?? "individual"}`
+      policy = effective ? encodeDistributionConfig(effective.config) : `scope:${widget.getAttribute("data-scope") ?? "individual"}`
     }
     catch(error) { policy = `invalid:${error instanceof Error ? error.message : String(error)}` }
-    return JSON.stringify([widget.id, policy, block.getAttribute("type"),
+    return JSON.stringify([widget.id, policy, block.getAttribute("type"), block.getAttribute("data-scope"),
       Array.from(widget.childNodes).filter(node => node.nodeType === 7).map(node => node.nodeValue)])
   }
 
   private captureWidgetData(widget: Element): WidgetDataSnapshot | undefined {
     const block = scopedWidgetDataBlock(widget)
     if(!block) return
-    const format = block.type === "application/json" ? "json" : "xml"
+    const format = "json"
     const signature = this.dataSignature(widget, block)
     let current = this.data.get(block)
     if(current?.signature !== signature) {
@@ -136,11 +137,7 @@ export class LivePreview {
     if(current && current.snapshot.mode !== "local") return {...current.snapshot}
     const text = block.textContent ?? ""
     try {
-      if(format === "json") JSON.parse(text || "{}")
-      else {
-        const Parser = widget.ownerDocument.defaultView?.DOMParser ?? DOMParser
-        if(new Parser().parseFromString(text, "application/xml").querySelector("parsererror")) throw new TypeError("Invalid XML")
-      }
+      JSON.parse(text.trim() || "{}")
       const snapshot: WidgetDataSnapshot = {status: "ready", format, mode: "local", text}
       this.data.set(block, {signature, snapshot})
       return snapshot
@@ -162,6 +159,9 @@ export class LivePreview {
 
   private captureWidgetPublicState(widget: Element) {
     const state: Record<string, unknown> = {}
+    // Game views may include private hands. Never infer portable state from
+    // enumerable properties of a refereed widget.
+    if(widget.hasAttribute("referee-players")) return state
     for(const key of Object.keys(widget).slice(0, 64)) {
       if(key === "__proto__" || key === "constructor" || key === "prototype") continue
       try {
@@ -188,7 +188,7 @@ export class LivePreview {
       const snapshot = widget.cloneNode(true) as Element
       copyEditorArtifactState(widget, snapshot)
       clearEditorArtifacts(snapshot, [], editorWidgetLookup(previewDocument) ?? this.isWidget)
-      return path ? [{...(widget.id ? {id: widget.id} : {}), path, html: snapshot.outerHTML,
+      return path ? [{...(widget.id ? {id: widget.id} : {}), path, html: stripLiveSolutionHTML(snapshot.outerHTML, true),
         ...(data ? {data} : {state: this.captureWidgetPublicState(widget)})}] : []
     })
   }
@@ -200,7 +200,7 @@ export class LivePreview {
     restoreWidgetGroupingClones(previewDocument, source)
     clearEditorArtifacts(source, [], editorWidgetLookup(previewDocument) ?? this.isWidget)
     const serialize = prepareWidgetGroupingsForSerialization(source.documentElement)
-    return serialize(`${serializeDoctype(source.doctype)}${source.documentElement.outerHTML}`)
+    return stripLiveSolutionHTML(serialize(`${serializeDoctype(source.doctype)}${source.documentElement.outerHTML}`))
   }
 
   private normalizedPreviewPoint(x: number, y: number, previewDocument: Document) {
@@ -375,7 +375,7 @@ export class LivePreview {
       if(!["individual", "all", "group", "local"].includes(mode)) return
       this.data.set(block, {signature: this.dataSignature(host, block), snapshot: {
         status: event.type === "datachange" ? "ready" : event.type === "datapending" ? "pending" : "error",
-        format: block.type === "application/json" ? "json" : "xml", mode,
+        format: "json", mode,
         ...(typeof detail?.scopeId === "string" ? {scopeId: detail.scopeId} : {}),
         ...(event.type === "datachange" ? {text: block.textContent ?? ""} : {}),
       }})

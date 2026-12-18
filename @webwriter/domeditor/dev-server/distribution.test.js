@@ -67,12 +67,13 @@ describe("host distribution validator", () => {
   it("agrees with the browser on authored policies and legacy class markers", () => {
     const policy = config("box", ["edit"])
     const before = page('<div id="box"><p class="original">before</p></div>', [policy])
-    const after = page('<div id="box"><p class="◆selected original ww-beforeprint">after</p></div>', [policy])
+    const after = page('<div id="box"><p class="◆selected original ◆">after</p></div>', [policy])
     for(const createValidator of [createDistributionValidator, createBrowserDistributionValidator]) {
       const validator = createValidator(before)
       expect(validator.configured).toBe(true)
       expect(validator.validate(undefined, after)).toBe(true)
       expect(validator.validate(undefined, after.replace("original", "changed"))).toBe(false)
+      expect(validator.validate(undefined, after.replace("original", "original ww-beforeprint"))).toBe(false)
       expect(validator.validate(undefined, after.replace(carrier(policy), carrier(config("box", ["edit", "delete"]))))).toBe(false)
     }
   })
@@ -113,7 +114,7 @@ describe("host distribution validator", () => {
   it("allows document edits after editor-only preview artifacts are stripped", () => {
     const policy = config("box", ["edit"])
     const before = page('<div class="◆editor-only">preview chrome</div><demo-box id="box" contenteditable="false"><p class="original">before</p></demo-box>', [policy])
-    const after = page('<div class="◆editor-only">different preview chrome</div><demo-box id="box" contenteditable="false"><p class="◆selected original  ww-beforeprint">after</p></demo-box>', [policy])
+    const after = page('<div class="◆editor-only">different preview chrome</div><demo-box id="box" contenteditable="false"><p class="◆selected original  ◆">after</p></demo-box>', [policy])
     const validator = createDistributionValidator(before)
     expect(validator.validate(before, after)).toBe(true)
     expect(validator.validate(before, after.replace("original", "changed"))).toBe(false)

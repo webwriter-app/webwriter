@@ -1,4 +1,4 @@
-import {isWidgetHost, parseWidgetEffectReference, widgetEffectDeclarations, widgetSignals} from "./widget-effects"
+import {isWidgetHost, parseWidgetEffectReference, widgetEffectDeclarations, widgetSignalDeclarations} from "./widget-effects"
 import {rewriteAuthoredIdReference} from "./authored-id-references.js"
 
 const svgShapeNames = new Set([
@@ -115,7 +115,7 @@ export function remapPastedAuthoredIds(fragment: DocumentFragment | Element, des
     const existing = id && destination.getElementById(id)
     if(!existing || counts.get(id) !== 1 || replacing?.contains(existing) || inWidget(element)) continue
     const signalSource = isWidget?.(element) && (effectSources.has(id)
-      || existing.localName === element.localName && widgetSignals(existing).size > 0)
+      || existing.localName === element.localName && widgetSignalDeclarations(existing).size > 0)
     if(!options.allAuthoredIds && !needsAuthoredId(element) && !signalSource) continue
     const builtInPopup = element.hasAttribute("popover") && builtInPopupId.test(id)
     const prefix = builtInPopup ? "popup" : element === fragment ? options.rootIdPrefix ?? "ww" : "ww"

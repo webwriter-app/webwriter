@@ -37,6 +37,8 @@ describe("processSelection()", () => {
     editor.schema.extendWidgets([{tagName: "range-widget", editingConfig: {content: "flow*"}}])
     document.body.innerHTML = '<p>Before</p><range-widget><!--keep--><h2>Title</h2><p>Body <test-widget></test-widget></p><range-widget><p></p></range-widget></range-widget><p>After</p>'
     const widget = document.querySelector("range-widget")!
+    const states = new Set(["widget-owned"])
+    Object.defineProperty(widget, "editorStates", {value: states})
     const before = document.body.firstElementChild!.firstChild!, after = document.body.lastElementChild!.firstChild!
     const authored = editor.toHTML(true)
     document.getSelection()!.setBaseAndExtent(backwards ? after : before, 2, backwards ? before : after, 2)
@@ -44,6 +46,7 @@ describe("processSelection()", () => {
     feature.processSelection(true)
 
     expect(hasPresentationState(widget, "atomic-range-selected")).toBe(true)
+    expect([...states]).toEqual(["widget-owned", "ww-atomic-range-selected"])
     expect(presentationStateElements(widget, "atomic-range-selected")).toHaveLength(0)
     expect(atomicOverlays()).toHaveLength(1)
     expect(document.getSelection()!.toString()).toBe(text)
@@ -54,6 +57,7 @@ describe("processSelection()", () => {
     feature.processSelection()
     expect(atomicOverlays()).toHaveLength(0)
     expect(hasPresentationState(widget, "atomic-range-selected")).toBe(false)
+    expect([...states]).toEqual(["widget-owned"])
     expect(editor.toHTML(true)).toBe(authored)
   })
 
@@ -61,12 +65,17 @@ describe("processSelection()", () => {
     editor.schema.extendWidgets([{tagName: "range-widget", editingConfig: {content: "flow*"}}])
     document.body.innerHTML = '<range-widget><h2>Title</h2><range-widget><p></p><test-widget></test-widget></range-widget><p>After</p></range-widget>'
     const [outer, inner] = Array.from(document.querySelectorAll("range-widget"))
+    const outerStates = new Set<string>(), innerStates = new Set<string>()
+    Object.defineProperty(outer, "editorStates", {value: outerStates})
+    Object.defineProperty(inner, "editorStates", {value: innerStates})
     const start = outer.querySelector("h2")!.firstChild!, end = outer.lastElementChild!.firstChild!
     document.getSelection()!.setBaseAndExtent(backwards ? end : start, 2, backwards ? start : end, 2)
     feature.processSelection(true)
 
     expect(hasPresentationState(outer, "atomic-range-selected")).toBe(false)
     expect(hasPresentationState(inner, "atomic-range-selected")).toBe(true)
+    expect(outerStates.size).toBe(0)
+    expect([...innerStates]).toEqual(["ww-atomic-range-selected"])
     expect(hasPresentationState(inner.querySelector("test-widget"), "atomic-range-selected")).toBe(false)
     expect(atomicOverlays()).toHaveLength(1)
     expect(editor.appendix.querySelector('[part~="empty-text-selection-overlay"]')).toBeNull()
@@ -76,6 +85,7 @@ describe("processSelection()", () => {
     expect(document.getSelection()!.toString()).toBe("itl")
     expect(atomicOverlays()).toHaveLength(0)
     expect(hasPresentationState(inner, "atomic-range-selected")).toBe(false)
+    expect(innerStates.size).toBe(0)
   })
 
   it("excludes contentful widgets merely touching a range boundary", () => {

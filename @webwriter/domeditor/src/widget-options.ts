@@ -1,17 +1,21 @@
 import type {StructuralEditing} from "./structural-editing"
 import type {LayoutViewportContext, LayoutViewport} from "./layout-viewport"
 import {validateGroupingRules, type WidgetGroupingRules} from "./widget-grouping.js"
-import {compatibleControl, isRecord, widgetOptionTypes, type UnknownRecord, type WidgetOptionType, type WidgetOptionState, type WidgetOptionGroupState, type WidgetActionState} from "@webwriter/lit/widget-options"
+import {isNumberOption, isTemporalOption, isRecord, widgetOptionTypes, type UnknownRecord, type WidgetOptionType, type WidgetOptionState, type WidgetOptionGroupState, type WidgetActionState} from "@webwriter/lit/widget-options"
 export * from "@webwriter/lit/widget-options"
 
-/** Optional instance getters for a block or full-page layout widget. */
 export interface LayoutWidget extends HTMLElement {
+  readonly layoutController?: LayoutController
+}
+
+/** Live capabilities of a block or full-page layout widget. */
+export interface LayoutController {
   /** The host itself or a direct light DOM child widget, or null for flow editing. */
-  readonly editingSurface?: HTMLElement | null
-  readonly layoutState?: WidgetLayoutState | null
+  readonly surface?: HTMLElement | null
   readonly surfaceOptions?: SurfaceOptions | null
+  readonly state?: WidgetLayoutState | null
   readonly structuralEditing?: StructuralEditing | null
-  mountLayoutViewport?: (context: LayoutViewportContext) => LayoutViewport | null
+  mountViewport?(context: LayoutViewportContext): LayoutViewport | null
 }
 
 export type SurfaceOptions = {
@@ -44,13 +48,16 @@ export type WidgetOptionsState = {
   options: WidgetOptionState[]
   actions: WidgetActionState[]
   groups?: WidgetOptionGroupState[]
-  data?: {type: "application/json" | "application/xml", value: string}
+  data?: {type: "application/json", value: string}
   sharing?: {widgetId: string, mode: "individual" | "all" | "group", grouping: WidgetGroupingRules | null, error?: string}
 }
 
-export type WidgetPermissionState = Pick<WidgetOptionState, "name" | "label" | "description" | "disabled" | "disabledReason" | "readOnly"> & {
+export type WidgetPermissionState = Pick<WidgetOptionState, "name" | "label" | "description" | "disabled" | "readOnly"> & {
   value: boolean
 }
+
+export const isOptionDisabledValue = (value: unknown) =>
+  value === undefined || typeof value === "boolean" || typeof value === "string" && value.length > 0
 
 const isOptionValue = (value: unknown, depth = 0): boolean => {
   if(value === null || ["string", "boolean"].includes(typeof value)) return true
@@ -72,7 +79,7 @@ function isOptionTree(value: unknown, depth = 0, budget = {remaining: 1000}): bo
 export function isWidgetOptionsState(value: unknown): value is WidgetOptionsState {
   if(!isRecord(value)) return false
   if(value.data !== undefined && (!isRecord(value.data)
-    || !["application/json", "application/xml"].includes(value.data.type as string)
+    || value.data.type !== "application/json"
     || typeof value.data.value !== "string")) return false
   if(value.sharing !== undefined) {
     const sharing = value.sharing
@@ -84,10 +91,12 @@ export function isWidgetOptionsState(value: unknown): value is WidgetOptionsStat
   }
   const strings = (record: UnknownRecord, keys: string[]) => keys.every(key => record[key] === undefined || typeof record[key] === "string")
   const booleans = (record: UnknownRecord, keys: string[]) => keys.every(key => record[key] === undefined || typeof record[key] === "boolean")
-  const available = (record: UnknownRecord) => strings(record, ["group", "disabledReason"]) && booleans(record, ["hidden", "disabled"])
+  const ordered = (record: UnknownRecord) => record.order === undefined || Number.isSafeInteger(record.order) && (record.order as number) >= 0
+  const available = (record: UnknownRecord) => ordered(record) && strings(record, ["group"]) && booleans(record, ["hidden"])
+    && isOptionDisabledValue(record.disabled)
   return (value.groups === undefined || Array.isArray(value.groups) && value.groups.every(group => isRecord(group)
       && typeof group.name === "string" && typeof group.label === "string" && strings(group, ["description"])
-      && booleans(group, ["collapsible", "collapsed", "advanced"])))
+      && ordered(group) && booleans(group, ["open"])))
     && Array.isArray(value.path) && value.path.every(index => Number.isInteger(index) && index >= 0)
     && typeof value.localName === "string"
     && Array.isArray(value.options) && value.options.every(option => isRecord(option)
@@ -96,14 +105,15 @@ export function isWidgetOptionsState(value: unknown): value is WidgetOptionsStat
       && (option.attribute === null || typeof option.attribute === "string")
       && isOptionValue(option.value)
       && available(option) && booleans(option, ["readOnly", "excludeSelf", "referenceMissing", "inverted"]) && strings(option, ["unit", "selector"])
-      && (option.tree === undefined || option.type === "select" && option.multiple === true && option.control === "tree" && isOptionTree(option.tree))
-      && (option.control === undefined || compatibleControl(option.type as WidgetOptionType, option.control, option.multiple))
-      && (option.steps === undefined || option.type === "number" && Array.isArray(option.steps)
+      && (option.tree === undefined || option.type === "tree" && option.multiple === true && isOptionTree(option.tree))
+      && (option.steps === undefined || isNumberOption(option.type) && Array.isArray(option.steps)
         && option.steps.every(step => typeof step === "number" && Number.isFinite(step)))
       && ["description", "placeholder", "pattern"].every(key => option[key] === undefined || typeof option[key] === "string")
-      && ["min", "max", "step", "minlength", "maxlength"].every(key => option[key] === undefined
+      && ["min", "max"].every(key => option[key] === undefined || (isTemporalOption(option.type)
+        ? typeof option[key] === "string" : typeof option[key] === "number" && Number.isFinite(option[key])))
+      && ["step", "minlength", "maxlength"].every(key => option[key] === undefined
         || typeof option[key] === "number" && Number.isFinite(option[key]))
-      && ["multiline", "multiple"].every(key => option[key] === undefined || typeof option[key] === "boolean")
+      && ["multiple"].every(key => option[key] === undefined || typeof option[key] === "boolean")
       && (option.media === undefined || option.media === "image" || option.media === "audio" || option.media === "video")
       && (option.accept === undefined || typeof option.accept === "string")
       && (option.swatches === undefined || Array.isArray(option.swatches) && option.swatches.every(swatch => typeof swatch === "string"))
@@ -112,8 +122,8 @@ export function isWidgetOptionsState(value: unknown): value is WidgetOptionsStat
     && Array.isArray(value.actions) && value.actions.every(action => isRecord(action)
       && typeof action.name === "string" && typeof action.label === "string" && available(action)
       && strings(action, ["buttonGroup", "icon", "confirm", "error"]) && booleans(action, ["busy"])
-      && (action.input === undefined || isRecord(action.input) && action.input.type === "file"
-        && strings(action.input, ["accept"]) && booleans(action.input, ["multiple"]))
+      && (action.type === "button" ? action.accept === undefined && action.multiple === undefined
+        : action.type === "file" && strings(action, ["accept"]) && booleans(action, ["multiple"]))
       && (action.intent === undefined || action.intent === "default" || action.intent === "danger")
       && (action.description === undefined || typeof action.description === "string"))
 }

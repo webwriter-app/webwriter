@@ -789,7 +789,7 @@ describe("document listeners", () => {
   it("maintains opt-in native states through capture, element selection, text selection and destruction", () => {
     const widget = document.createElement("state-widget")
     const states = new Set(["widget-owned"])
-    Object.defineProperty(widget, "selectionStates", {value: states})
+    Object.defineProperty(widget, "editorStates", {value: states})
     const button = document.createElement("button")
     widget.attachShadow({mode: "open"}).append(button)
     const paragraph = document.createElement("p")
@@ -799,7 +799,7 @@ describe("document listeners", () => {
     button.focus()
     expect([...states]).toEqual(["widget-owned", "ww-element-selected", "ww-element-capture-selected"])
     feature.actions.selectNode({type: "selectNode", path: [0]})
-    expect([...states]).toEqual(["widget-owned", "ww-element-selected"])
+    expect(states).toEqual(new Set(["widget-owned", "ww-element-selected", "ww-atomic-range-selected"]))
     $.move(paragraph.firstChild!, 1)
     document.dispatchEvent(new Event("selectionchange"))
     expect([...states]).toEqual(["widget-owned"])

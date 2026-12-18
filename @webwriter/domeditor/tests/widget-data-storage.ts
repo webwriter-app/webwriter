@@ -344,7 +344,7 @@ await check('offline scopes isolate users, documents and sharing modes', async (
     expect(JSON.parse(bob.block.textContent!), {a: 1})
     expect(JSON.parse(unrelated.block.textContent!), {a: 1})
     expect(JSON.parse(resumed.block.textContent!), {secret: 'alice'})
-    alice.root.firstElementChild!.setAttribute('shared', '')
+    alice.root.firstElementChild!.setAttribute('data-scope', 'all')
     alice.shared.syncFromDOM(); await alice.shared.widgetData.whenReady()
     expect(JSON.parse(alice.block.textContent!), {a: 1})
     const events: WidgetDataPersistenceState[] = []

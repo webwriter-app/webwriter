@@ -1,5 +1,4 @@
 import type {ReadableElement} from "./dom-readers"
-import {printingClass} from "./print-class.js"
 
 export type WidgetLookup = (element: Element) => boolean
 
@@ -277,10 +276,9 @@ export function isAuthoredContentEditableMutation(mutation: MutationRecord, isWi
   return mutation.oldValue !== current
 }
 
-/** Class names that the editor owns: legacy `◆` markers and the runtime
- * print class on widgets. They never enter saved HTML, collaboration or history. */
+/** Keep legacy editor markers out of saved HTML, collaboration and history. */
 export function isEditorOwnedClass(name: string) {
-  return name.startsWith("◆") || name === printingClass
+  return name.startsWith("◆")
 }
 
 /** Returns authored class names, omitting transient editor markers.

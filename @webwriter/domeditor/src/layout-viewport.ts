@@ -7,6 +7,8 @@ export type LayoutViewportOperation = "zoom-in" | "zoom-out" | "actual-size" | "
 export type LayoutViewAction = "save-starting-view" | "show-starting-view" | "delete-starting-view"
 
 export interface LayoutViewportContext {
+  /** Aborts when this mount ends, including if mounting is declined or throws. */
+  readonly signal: AbortSignal
   /** Existing appendix slot, preserving authored light DOM and its editor integration. */
   readonly cameraSlot: HTMLSlotElement
   readonly layer: ShadowRoot
@@ -24,9 +26,18 @@ export interface LayoutViewportContext {
   }
 }
 
-/** The live viewport owns its disposable camera and controls. The editor
- * routes input after arbitration with selection and the active widget. */
-export interface LayoutViewport {
+export interface LayoutViewportEventOptions {
+  /** Whether a new gesture or touch contact may begin. Active gestures may continue. */
+  allowStart?: boolean
+  /** Leave a new wheel pan to a scrollable descendant, unless set to false. */
+  respectScrollContainers?: boolean
+}
+
+export type LayoutViewportGesture = "pan" | "pinch" | "wheel"
+
+/** The live viewport owns its camera and controls for the context's lifetime.
+ * The editor routes input after arbitration with selection and the active widget. */
+export interface LayoutViewport extends EventListenerObject {
   readonly surface: HTMLElement
   readonly active: boolean
   readonly zoom: number
@@ -36,18 +47,11 @@ export interface LayoutViewport {
   panAtEdge(point: Point): boolean
   navigate(operation: LayoutViewportOperation): void
   setHand(active: boolean): void
-  startPan(event: PointerEvent): void
-  movePan(event: PointerEvent): void
-  endPan(event: PointerEvent): void
-  stopPan(pointerId?: number): void
-  startPinch(event: TouchEvent, ownsStart: boolean): boolean
-  movePinch(event: TouchEvent): void
-  endPinch(event?: TouchEvent): void
-  continuesWheelPan(event: WheelEvent): boolean
-  stopWheelPan(): void
-  wheel(event: WheelEvent, respectScrollContainers?: boolean): boolean
+  /** Returns true when it consumes wheel input or claims a new pinch. */
+  handleEvent(event: Event, options?: LayoutViewportEventOptions): boolean
+  /** Cancel particular gestures or, with no arguments, all gestures. */
+  cancelGestures(...gestures: LayoutViewportGesture[]): void
   setMinimapRefreshPaused?(paused: boolean): void
   runViewAction?(action: LayoutViewAction): boolean
   refresh?(showControls: boolean): void
-  destroy(): void
 }

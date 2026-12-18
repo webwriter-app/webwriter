@@ -72,8 +72,7 @@ describe("specialized element toolbox", () => {
     const toolbox = await mountElement("course-quiz")
     toolbox.elementAttributes = {...toolbox.elementAttributes!, targetId: "element-1", name: "Course quiz"}
     toolbox.widgetConversion = {sourceId: "element-1",
-      imports: [".h5p", "application/x-h5p", ".zip", ".quiz", "application/vnd.example.quiz"],
-      exports: ["text/plain", ".txt", "image/jpeg", ".JPG", ".jpeg"], targets: [
+      targets: [
       {tag: "ul", name: "List", icon: "List"}, {tag: "details", name: "Details", icon: "Details"},
     ]}
     const click = vi.fn(), select = vi.fn()
@@ -99,10 +98,6 @@ describe("specialized element toolbox", () => {
     const menu = picker.shadowRoot!.querySelector("ribbon-menu")!
     await menu.updateComplete
     const list = menu.shadowRoot!.querySelector<HTMLButtonElement>('[title="Convert to List"]')!
-    const labels = (group: string) => Array.from(menu.shadowRoot!.querySelectorAll(
-      `section[aria-label="${group}"] button[role="menuitem"]`), button => button.textContent!.trim())
-    expect(labels("Import")).toEqual(["Import H5P…", "Import ZIP archive…", "Import QUIZ…", "Import application/vnd.example.quiz…"])
-    expect(labels("Export")).toEqual(["Export Plain text", "Export JPEG"])
     expect(list.getAttribute("draggable")).toBe("false")
     list.click()
     expect(click.mock.calls[0][0].detail.label).toBe("widget-conversion:element-1:ul")
@@ -578,8 +573,8 @@ describe("specialized element toolbox", () => {
     toolbox.selectedElementTypes = ["first", "second"].map((id, index) => ({
       element: {...selectedElement("course-quiz", {id}), path: [index], name: "Quiz", icon: "Packages", iconUrl: "https://example.com/quiz.svg"},
       style: styleState("course-quiz"), count: 1, styleProperties: [], configuredWidgetOptions: [],
-      widget: {path: [index], localName: "course-quiz", actions: [{name: "reset", label: "Reset"}], options: [
-        {name: "enabled", label: "Enabled", type: "boolean", attribute: "enabled", value: index === 0},
+      widget: {path: [index], localName: "course-quiz", actions: [{type: "button", name: "reset", label: "Reset"}], options: [
+        {name: "enabled", label: "Enabled", type: "checkbox", attribute: "enabled", value: index === 0},
       ]},
     }))
     document.body.append(toolbox)
@@ -708,7 +703,7 @@ describe("specialized element toolbox", () => {
       element: {...selectedElement("course-quiz"), path: null}, style: styleState("course-quiz"), count: 2,
       styleProperties: [], configuredWidgetOptions: ["enabled"],
       widget: {path: [0], localName: "course-quiz", actions: [], options: [
-        {name: "enabled", label: "Enabled", type: "boolean", attribute: "enabled", value: null},
+        {name: "enabled", label: "Enabled", type: "checkbox", attribute: "enabled", value: null},
       ]},
     }]
     document.body.append(toolbox)
@@ -918,11 +913,26 @@ describe("specialized element toolbox", () => {
     expect(toolbox.shadowRoot!.querySelector<HTMLElement>(".toolbox-pane-content")!.inert).toBe(true)
   })
 
-  it("groups short widget choices and uses shared comboboxes for long or multiple choices", async () => {
+  it("shows a widget's file actions directly when it has no option fields", async () => {
+    const toolbox = await mountElement("demo-widget")
+    toolbox.widgetOptions = {
+      path: [0], localName: "demo-widget", options: [], actions: [
+        {name: "load", label: "Import JSON", type: "file", accept: ".json"},
+        {name: "save", type: "button", label: "Export JSON"},
+      ],
+    } satisfies WidgetOptionsState
+    await toolbox.updateComplete
+    const drawer = toolbox.shadowRoot!.querySelector('ribbon-drawer[data-specialized="demo-widget"]')!
+    const buttons = drawer.querySelectorAll<RibbonButton>(".specialized-widget-primary .widget-action")
+    expect(Array.from(buttons, button => button.label)).toEqual(["Import JSON", "Export JSON"])
+    expect(drawer.querySelector("[slot=more] .widget-action")).toBeNull()
+  })
+
+  it("renders segmented buttons and uses shared comboboxes for select controls", async () => {
     const toolbox = await mountElement("demo-widget")
     toolbox.widgetOptions = {
       path: [0], localName: "demo-widget", actions: [], options: [
-        {name: "direction", type: "select", label: "Direction", attribute: "direction", value: "ascending", choices: [
+        {name: "direction", type: "segmented", label: "Direction", attribute: "direction", value: "ascending", choices: [
           {value: "ascending", label: "Ascending"}, {value: "descending", label: "Descending"},
         ]},
         {name: "theme", type: "select", label: "Theme", attribute: "theme", value: "a", choices: Array.from({length: 9}, (_, index) => ({value: String.fromCharCode(97 + index), label: `Choice ${index + 1}`}))},
@@ -933,7 +943,7 @@ describe("specialized element toolbox", () => {
     } satisfies WidgetOptionsState
     await toolbox.updateComplete
     const primary = toolbox.shadowRoot!.querySelector<HTMLElement>(".specialized-widget-primary")!
-    const buttons = Array.from(primary.querySelectorAll<HTMLButtonElement>('[aria-labelledby="widget-label-direction"] button'))
+    const buttons = Array.from(primary.querySelectorAll<HTMLButtonElement>('.widget-option-segmented button'))
     expect(buttons.map(button => button.textContent!.trim())).toEqual(["Ascending", "Descending"])
     expect(buttons.every(button => button.childElementCount === 0)).toBe(true)
     expect(buttons.map(button => button.getAttribute("aria-pressed"))).toEqual(["true", "false"])

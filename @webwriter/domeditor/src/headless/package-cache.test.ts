@@ -20,23 +20,23 @@ describe("HeadlessPackageCache", () => {
   it("uses the supplied catalog layout for new headless documents and preserves its semantic layout", async () => {
     const {HeadlessDocumentSession} = await import("./document-session")
     const pkg: WebWriterPackage = {
-      name: "@example/layout", version: "1.0.0", label: "Layout", authors: [], keywords: [], links: {}, scripts: [], styles: [],
+      name: "@webwriter/pages", version: "1.0.0", label: "Layout", authors: [], keywords: [], links: {}, scripts: [], styles: [],
       members: [
-        {id: "plane", packageName: "@example/layout", packageVersion: "1.0.0", exportName: "./widgets/mock-plane.js",
-          tagName: "mock-plane", kind: "widget", label: "Plane", insertable: false, editingConfig: {
+        {id: "plane", packageName: "@webwriter/pages", packageVersion: "1.0.0", exportName: "./widgets/webwriter-canvas.js",
+          tagName: "webwriter-canvas", kind: "widget", label: "Plane", insertable: false, editingConfig: {
             content: "flow*", layout: {viewport: "infinite"},
           }},
-        {id: "starter", packageName: "@example/layout", packageVersion: "1.0.0", exportName: "./snippets/starter.html",
-          kind: "snippet", label: "Starter", insertable: true, editingConfig: {layout: {legacy: "canvas", host: "mock-plane"}}},
+        {id: "starter", packageName: "@webwriter/pages", packageVersion: "1.0.0", exportName: "./snippets/starter.html",
+          kind: "snippet", label: "Starter", insertable: true, editingConfig: {layout: {host: "webwriter-canvas"}}},
       ],
     }
     const registry = new WebWriterPackageRegistry()
-    vi.spyOn(registry, "fetchSnippet").mockResolvedValue('<mock-plane data-paper="graph"><p>Package starter</p></mock-plane>')
+    vi.spyOn(registry, "fetchSnippet").mockResolvedValue('<webwriter-canvas data-paper="graph"><p>Package starter</p></webwriter-canvas>')
     const session = await HeadlessDocumentSession.open({layout: "canvas", catalog: [pkg], registry,
       resolveDependencies: async () => ({entries: [], map: {imports: {}}}) as never,
     })
     try {
-      expect(document.body.firstElementChild?.localName).toBe("mock-plane")
+      expect(document.body.firstElementChild?.localName).toBe("webwriter-canvas")
       expect(document.body.firstElementChild?.getAttribute("data-paper")).toBe("graph")
       expect(document.body.firstElementChild?.textContent).toBe("Package starter")
       expect(document.body.classList.contains("ww-canvas")).toBe(false)
@@ -44,7 +44,7 @@ describe("HeadlessPackageCache", () => {
       const saved = await session.serialize()
       expect(saved.layout).toBe("canvas")
       expect(saved.packages).toEqual([{name: pkg.name, version: pkg.version}])
-      expect(new DOMParser().parseFromString(saved.html, "text/html").querySelector("mock-plane[role=document]")).not.toBeNull()
+      expect(new DOMParser().parseFromString(saved.html, "text/html").querySelector("webwriter-canvas[role=document]")).not.toBeNull()
     }
     finally {
       session.dispose()

@@ -37,7 +37,6 @@ COPY @webwriter/domeditor/src/live-session-permissions.js \
      @webwriter/domeditor/src/authored-id-references.js \
      @webwriter/domeditor/src/domdoc-codec.ts \
      @webwriter/domeditor/src/editor-artifacts.ts \
-     @webwriter/domeditor/src/print-class.js \
      @webwriter/domeditor/src/example-documents.json ./src/
 COPY @webwriter/domeditor/examples/subjects/ ./examples/subjects/
 RUN node -e "import('./dev-server/server.mjs')"

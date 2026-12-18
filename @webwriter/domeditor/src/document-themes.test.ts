@@ -315,7 +315,7 @@ describe("document themes", () => {
       expect(editingDocumentThemeSource(theme)).toBe(theme.source.replaceAll(".◆hotspot-popup", ":state(ww-hotspot-popup)"))
     }
   })
-  it("keeps editor-owned legacy options placement out of saved document themes", () => {
+  it("leaves widget-owned shadow parts and selection out of document themes", () => {
     for(const theme of documentThemes) {
       expect(theme.source).not.toContain("::part(options)")
       expect(theme.source).not.toContain("◆element-capture-selected")

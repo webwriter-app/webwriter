@@ -37,12 +37,23 @@ export function previewWidgetDataBlocks(
   root: ParentNode,
   selector: string,
   ownsBlock: (widget: Element, block: HTMLScriptElement) => boolean,
+  policy?: (widget: Element) => string | undefined,
 ) {
-  return new Map([...root.querySelectorAll<HTMLScriptElement>(selector)].flatMap((block, index) => {
+  const result = new Map<string, {block: HTMLScriptElement; mode: "individual" | "group" | "all"}>()
+  for(const [index, block] of [...root.querySelectorAll<HTMLScriptElement>(selector)].entries()) {
     const widget = block.parentElement
-    if(!widget || !ownsBlock(widget, block)) return []
-    const shared = widget.getAttribute("shared")
-    const mode = shared === "group" ? "group" : shared === null ? "individual" : "all"
-    return [[JSON.stringify([widget.localName, widget.id || index, shared]), {block, mode}] as const]
-  }))
+    if(!widget || !ownsBlock(widget, block)) continue
+    const override = block.getAttribute("data-scope")
+    let inherited
+    try { inherited = policy?.(widget) }
+    catch { continue }
+    const mode = override ?? inherited ?? widget.getAttribute("data-scope") ?? "individual"
+    if(mode !== "individual" && mode !== "group" && mode !== "all") continue
+    // An inherited block colliding with an explicit one is never shared.
+    const direct = [...widget.children].filter(child => child.matches(selector))
+    if(direct.find(child => child.getAttribute("data-scope") === override) !== block
+      || override === null && direct.some(child => child.getAttribute("data-scope") === mode)) continue
+    result.set(JSON.stringify([widget.localName, widget.id || index, mode]), {block, mode})
+  }
+  return result
 }

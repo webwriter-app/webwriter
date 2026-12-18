@@ -3,12 +3,11 @@ import type {ElementSelectionType, WidgetConversionState} from "../editor-bridge
 import {readWidgetGrouping, writeWidgetGrouping} from "../widget-grouping-dom"
 import type {WidgetGroupingRules, WidgetGroupingContext} from "../widget-grouping.js"
 import {effectiveDistribution, readDistributionConfigs, visitSerializableElements, writeDistributionConfig} from "../distribution-dom"
-import {emptyDistributionConfig, type DistributionConfig} from "../distribution.js"
+import {scopedWidgetDataBlock, widgetDataScope, type WidgetDataScope} from "../../../widget/widget-data-block.js"
 import {EditorFeature} from "."
 import {elementAttributeTargetId, isEditorOnlyElementAttribute, isUnsafeElementAttributeName, isUnsafeElementAttributeValue} from "../element-attributes"
 import {isEditorOwnedAttribute, isEditorOnlyNode} from "../editor-artifacts"
 import {isWidgetDataContainer} from "../active-content"
-import {watchPrinting} from "../print-class.js"
 import {boardClass, getDocumentRoot, getDocumentTemplate, hasViewportDocumentRole, isBoardRoot, isSoleDocumentContent} from "../document-template"
 import {boardLayoutRole, isEmptyLayoutContent, slideLayoutRole, type DocumentLayoutState} from "../document-layout"
 import {captionedFigureContent} from "../figure-layout.js"
@@ -16,24 +15,24 @@ import {getElementPresentation} from "../element-names"
 import {language} from "../site-language"
 import {$, atomicEditingContainer, clearEditorArtifacts, cloneInert, getInertDocument, isContentfulWidget, pathFromNode, removeEditorMarker} from "../utility"
 import type {Schema} from "../schema"
-import type {OfflineImportRule} from "../offline-module-bundler"
 import {inspectWidgetEffects, mountWidgetEffects, parseWidgetEffectReference, validateWidgetEffect, widgetEffectDeclarations, widgetEffectReference} from "../widget-effects"
 import {
   defaultMediaAccept,
-  isWidgetFileFormat,
+  acceptsWidgetFile,
   isWidgetLayoutState,
   type LayoutWidget,
+  type LayoutController,
   type SurfaceOptions,
   type WidgetLayoutState,
   isRecord as isDeclarationMap,
-  matchesWidgetFileFormat,
   readMediaFileAsDataUrl,
   widgetActionState,
+  widgetActionAvailable,
   widgetOptionAttributeValue,
   widgetOptionState,
   widgetOptionGroupState,
-  widgetDeclarations,
-  widgetConversionMethod,
+  widgetControls,
+  widgetMethod,
   widgetOptionDeclaration,
   readWidgetOption,
   validWidgetOptionValue,
@@ -45,14 +44,13 @@ import {
   type WidgetOptionValue,
 } from "../widget-options"
 
-type Declarations = Record<string, unknown>
 const htmlNamespace = "http://www.w3.org/1999/xhtml"
 const effectOptionPrefix = "effect:"
 
 /** Global attributes whose properties base classes write back themselves. */
 const globalAttributeProperties = new Set(["lang", "dir", "title", "hidden", "id", "slot", "contentEditable"])
 
-/** Time limit for asynchronous widget actions and file conversion preparation. */
+/** Time limit for asynchronous widget actions. */
 const widgetOperationTimeout = 10_000
 const conversionFailureMessage = "The selected element could not be converted."
 
@@ -75,8 +73,7 @@ export class WidgetFeature extends EditorFeature {
   readonly #runningActions = new WeakSet<Element>()
   readonly #actionErrors = new WeakMap<Element, Map<string, string>>()
   readonly #initializedContent = new WeakSet<Element>()
-  readonly #defaultImports = new WeakMap<CustomElementConstructor, string[]>()
-  #fileConversions = new AbortController()
+  #actionLifetime = new AbortController()
   #refreshQueued = false
   #observingReferences = false
   #effects?: ReturnType<typeof mountWidgetEffects>
@@ -84,10 +81,8 @@ export class WidgetFeature extends EditorFeature {
   readonly #rejectedEffects = new WeakMap<Element, Map<string, string>>()
   #pendingFileAction?: {widget: Element, cancel: () => void}
   readonly #pendingMediaCancels = new Set<() => void>()
-  #legacyOptions?: {widget: Element, panel: HTMLElement, popover: string | null}
   readonly #transactions = new Map<Element, () => void>()
   readonly #propertyUpdates = new Set<() => void>()
-  #stopPrinting?: () => void
   #fullscreenWidget: Element | null = null
 
   #syncFullscreenWidget() {
@@ -102,7 +97,9 @@ export class WidgetFeature extends EditorFeature {
   captureListeners = {
     // Native fullscreen is deliberate host state, including widget requests.
     fullscreenchange: () => this.#syncFullscreenWidget(),
-    "ww-transactionstart": (event: Event) => {
+    "ww-transaction": (event: CustomEvent<{signal: AbortSignal}>) => {
+      const signal = event.detail?.signal
+      if(!(signal instanceof AbortSignal) || signal.aborted) return
       const widget = this.hostEventTarget(event)
       if(!widget || this.editor.isEditingLocked || this.#transactions.has(widget)) return
       if(!this.editor.allows("edit", widget) && this.editor.schema.get(widget)?.sharedData !== true) return
@@ -110,15 +107,13 @@ export class WidgetFeature extends EditorFeature {
       const close = () => {
         if(this.#transactions.get(widget) !== close) return
         this.#transactions.delete(widget)
+        signal.removeEventListener("abort", close)
         clearTimeout(timeout)
         end()
       }
       const timeout = setTimeout(close, widgetOperationTimeout)
       this.#transactions.set(widget, close)
-    },
-    "ww-transactionend": (event: Event) => {
-      const widget = this.hostEventTarget(event)
-      if(widget) this.#transactions.get(widget)?.()
+      signal.addEventListener("abort", close, {once: true})
     },
     optionschange: (event: Event) => {
       if(this.hostEventTarget(event)) this.#queueOptionsRefresh()
@@ -157,15 +152,20 @@ export class WidgetFeature extends EditorFeature {
     return groups.includes("widget") || groups.includes("widgetinline")
   }
 
+  /** Read on each operation so a widget can switch surfaces or views. */
+  layoutController(host: Element): LayoutController | undefined {
+    return (host as LayoutWidget).layoutController
+  }
+
   /** Layout widgets may describe default settings, never waive the content
    * checks. An authored ID, extra child or changed setting prevents replacement. */
-  private emptyWidget(host: Element, state: WidgetLayoutState) {
+  private emptyWidget(host: Element, state: WidgetLayoutState, controller?: LayoutController) {
     const hasSettings = (element: Element, defaults?: readonly string[]) => Array.from(element.attributes).some(({name, value}) =>
       !(element === host && (name === "role" || name === "class" && value === boardClass && isBoardRoot(host))) && !isEditorOwnedAttribute(element, name, this.isWidget)
       && !(name === "id" && /^ww[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value))
       && !(defaults?.includes(name) && !["id", "class", "style", "role", "contenteditable"].includes(name)))
     if(host.getAttribute("role") !== "document" || hasSettings(host, state.defaultAttributes)) return false
-    if(!host.hasChildNodes()) return this.editingSurface === host || !("editingSurface" in host)
+    if(!host.hasChildNodes()) return controller?.surface === undefined || this.editingSurface === host
     const surface = this.editingSurface ?? state.defaultChild
     if(!surface || surface.parentElement !== host || !isContentfulWidget(surface, this.editor.schema)
       || surface.hasChildNodes() || hasSettings(surface, state.surfaceDefaultAttributes)) return false
@@ -182,10 +182,12 @@ export class WidgetFeature extends EditorFeature {
     while(item && isEditorOnlyNode(item)) item = item.nextElementSibling
     if(item && this.isWidget(item) && (host || isSoleDocumentContent(item))) {
       try {
-        const state = "layoutState" in item ? item.layoutState : {}
+        const controller = this.layoutController(item)
+        if(controller !== undefined && !isDeclarationMap(controller)) return {}
+        const {state = {}} = controller ?? {}
         if(!isWidgetLayoutState(state)) return {}
         const variant = state.variant ? {widgetVariant: state.variant} : {}
-        return host ? {widgetHost: host.localName, ...variant, canStartWidgetLayout: this.emptyWidget(host, state)}
+        return host ? {widgetHost: host.localName, ...variant, canStartWidgetLayout: this.emptyWidget(host, state, controller)}
           : {widgetCandidate: item.localName, ...variant}
       }
       catch { return {} }
@@ -199,11 +201,11 @@ export class WidgetFeature extends EditorFeature {
   /** Resolve the public contract on the live host. A surface is never a
    * private shadow child or an arbitrary descendant of the widget. */
   surfaceOf(host: Element | null): HTMLElement | null {
-    if(!(host instanceof HTMLElement) || !("editingSurface" in host) || !isContentfulWidget(host, this.editor.schema)
+    if(!(host instanceof HTMLElement) || !isContentfulWidget(host, this.editor.schema)
       || hasViewportDocumentRole(host) && host !== getDocumentTemplate()
       || atomicEditingContainer(host.parentElement, this.editor.schema)) return null
     try {
-      const surface = host.editingSurface
+      const surface = this.layoutController(host)?.surface
       if(!(surface instanceof HTMLElement) || !host.isConnected) return null
       if(surface !== host && (surface.parentElement !== host || !isContentfulWidget(surface, this.editor.schema))) return null
       return surface.closest('[inert], [hidden], [contenteditable="false" i]') ? null : surface
@@ -226,8 +228,10 @@ export class WidgetFeature extends EditorFeature {
   surfaceOptions(surface: HTMLElement): SurfaceOptions | undefined {
     try {
       const host = this.hostForSurface(surface)
-      if(!host || !("surfaceOptions" in host)) return
-      const {emptyHint, grid, removeEmptyText, resizeHeight} = host.surfaceOptions ?? {}
+      if(!host) return
+      const options = this.layoutController(host)?.surfaceOptions
+      if(options === undefined) return
+      const {emptyHint, grid, removeEmptyText, resizeHeight} = options ?? {}
       const spacing = grid?.spacing, visible = grid?.visible
       return {
         emptyHint: typeof emptyHint === "string" ? emptyHint : null,
@@ -237,7 +241,7 @@ export class WidgetFeature extends EditorFeature {
         resizeHeight: resizeHeight === true,
       }
     }
-    catch { return {} }
+    catch { return {removeEmptyText: false, resizeHeight: false} }
   }
 
   /** Pointer hits and saved drop positions can belong to a different block
@@ -245,7 +249,7 @@ export class WidgetFeature extends EditorFeature {
   surfaceAt(node: Node | null): HTMLElement | null {
     if(!node || !document.body.contains(node)) return null
     for(let host = node instanceof Element ? node : node.parentElement; host && host !== document.body; host = host.parentElement) {
-      if(!("editingSurface" in host)) continue
+      if(!host.localName.includes("-")) continue
       const surface = this.surfaceOf(host)
       if(surface?.contains(node)) return surface
     }
@@ -254,43 +258,6 @@ export class WidgetFeature extends EditorFeature {
 
   get editingSurface(): HTMLElement | null {
     return this.surfaceAt(document.getSelection()?.anchorNode ?? null) ?? this.surfaceOf(getDocumentTemplate())
-  }
-
-  /** Keep the public legacy options part in its original shadow/context tree.
-   * A manual popover paints it outside the widget's layout and transforms. */
-  syncLegacyOptions(origin: Node | null) {
-    let widget = origin instanceof Element ? origin : origin?.parentElement
-    let panel: HTMLElement | null = null
-    if(this.isEnabled && !this.editor.isEditingLocked && !this.editor.options.reader && origin && document.body.contains(origin)) {
-      for(; widget && widget !== document.body; widget = widget.parentElement) {
-        if(!this.isWidget(widget)) continue
-        panel = widget.shadowRoot?.querySelector<HTMLElement>('[part~="options"]') ?? null
-        if(panel) break
-      }
-    }
-    if(!panel || !widget) {
-      this.#closeLegacyOptions()
-      return
-    }
-    if(this.#legacyOptions?.widget === widget && this.#legacyOptions.panel === panel) return
-    this.#closeLegacyOptions()
-    this.#legacyOptions = {widget, panel, popover: panel.getAttribute("popover")}
-    setPresentationState(widget, "widget-options")
-    panel.setAttribute("popover", "manual")
-    try { panel.showPopover?.() }
-    catch { this.#closeLegacyOptions() }
-  }
-
-  #closeLegacyOptions() {
-    const previous = this.#legacyOptions
-    this.#legacyOptions = undefined
-    if(previous) {
-      try { previous.panel.hidePopover?.() }
-      catch { /* A widget may replace its options part while it is open. */ }
-      if(previous.popover === null) previous.panel.removeAttribute("popover")
-      else previous.panel.setAttribute("popover", previous.popover)
-      clearPresentationState(previous.widget, "widget-options")
-    }
   }
 
   /** Assigns missing widget IDs and marks installed widgets as editable. Call
@@ -407,10 +374,6 @@ export class WidgetFeature extends EditorFeature {
 
   actions = {
     convertWidgetElement: ({sourceId, target}: {type: "convertWidgetElement", sourceId: string, target: string}) => this.convertElement(sourceId, target),
-    importWidgetFile: ({sourceId, format, file}: {type: "importWidgetFile", sourceId: string, format: string, file: File}) =>
-      this.convertFile(sourceId, "convertFrom", format, file),
-    exportWidgetFile: ({sourceId, format}: {type: "exportWidgetFile", sourceId: string, format: string}) =>
-      this.convertFile(sourceId, "convertTo", format),
     runSelectedWidgetAction: ({selectionType, name, confirmed}: {
       type: "runSelectedWidgetAction", selectionType: ElementSelectionType, name: string, confirmed?: boolean,
     }) => {
@@ -424,11 +387,11 @@ export class WidgetFeature extends EditorFeature {
       if(this.editor.isEditingLocked) return false
       const elements = this.editor.features.manipulation.selectedElementsOfType(selectionType).filter(element => this.isWidget(element))
       if(!elements.length) return false
-      if(name.startsWith(effectOptionPrefix) && !Object.hasOwn(widgetDeclarations(elements[0], "options"), name)) {
+      if(name.startsWith(effectOptionPrefix) && !Object.hasOwn(widgetControls(elements[0]).fields, name)) {
         return elements.length === 1 && this.setOption(elements[0], name, value)
       }
       if(!elements.every(element => {
-        const declaration = widgetDeclarations(element, "options")[name]
+        const declaration = widgetControls(element).fields[name]
         if(declaration === undefined) return false
         const option = this.#referenceOption(element, widgetOptionState(name, declaration, value, this.#locale()))
         return !option.hidden && !option.disabled && !option.readOnly && validWidgetOptionValue(option, value, element)
@@ -494,37 +457,17 @@ export class WidgetFeature extends EditorFeature {
     return {tagName, defined: true, unreflected}
   }
 
-  /** Collect optional imports and assets using the saved DOM. */
-  offlineRequirements(root: Pick<Document, "head" | "documentElement">, widgetEntries: ReadonlyMap<string, string>) {
+  /** Collect assets declared by widgets in the saved DOM and reader templates. */
+  offlineAssets(root: Pick<Document, "head" | "documentElement">, tags: ReadonlySet<string>) {
     type OfflineWidget = CustomElementConstructor & {
-      offlineImports?: (element: Element) => readonly OfflineImportRule[]
       offlineAssets?: (element: Element) => readonly {url: string, mimeType?: string}[]
     }
-    const widgets = new Map<string, {entry: string, widget: OfflineWidget}>()
-    for(const [tag, entry] of widgetEntries) {
+    const widgets = new Map<string, OfflineWidget>()
+    for(const tag of tags) {
       const widget = customElements.get(tag) as OfflineWidget | undefined
-      if(typeof widget?.offlineImports === "function" || typeof widget?.offlineAssets === "function") widgets.set(tag, {entry, widget})
+      if(typeof widget?.offlineAssets === "function") widgets.set(tag, widget)
     }
-    const imports = new Map<string, Set<string> | "*">()
     const assets = new Map<string, string | undefined>()
-    const collectImports = (element: Element, entry: string, rules: readonly OfflineImportRule[]) => {
-      const invalid = () => new TypeError(`Invalid offlineImports rule from ${element.localName}`)
-      if(!Array.isArray(rules)) throw invalid()
-      for(const rule of rules) {
-        if(typeof rule?.importer !== "string" || !rule.importer.trim() || rule.keep !== "*"
-          && (!Array.isArray(rule.keep) || rule.keep.some((path: unknown) => typeof path !== "string" || !path.trim()))) throw invalid()
-        const importer = new URL(rule.importer, entry)
-        if(importer.protocol !== "https:" && importer.protocol !== "http:") throw invalid()
-        const previous = imports.get(importer.href)
-        if(previous === "*") continue
-        if(rule.keep === "*") imports.set(importer.href, "*")
-        else {
-          const keep = previous ?? new Set<string>()
-          for(const path of rule.keep) keep.add(path)
-          imports.set(importer.href, keep)
-        }
-      }
-    }
     const collectAssets = (element: Element, declarations: ReturnType<NonNullable<OfflineWidget["offlineAssets"]>>) => {
       const invalid = () => new TypeError(`Invalid offlineAssets declaration from ${element.localName}`)
       if(!Array.isArray(declarations)) throw invalid()
@@ -541,13 +484,10 @@ export class WidgetFeature extends EditorFeature {
     }
     if(widgets.size) visitSerializableElements(root.documentElement, readDistributionConfigs(root).values(), element => {
       if(element.namespaceURI !== htmlNamespace) return
-      const match = widgets.get(element.localName)
-      if(!match) return
-      const {entry, widget} = match
-      if(typeof widget.offlineImports === "function") collectImports(element, entry, widget.offlineImports(element))
-      if(typeof widget.offlineAssets === "function") collectAssets(element, widget.offlineAssets(element))
+      const widget = widgets.get(element.localName)
+      if(widget?.offlineAssets) collectAssets(element, widget.offlineAssets(element))
     })
-    return {imports, assets}
+    return assets
   }
 
   #locale() {
@@ -560,26 +500,19 @@ export class WidgetFeature extends EditorFeature {
       && name !== "html" && name !== "body"
   }
 
-  #conversionKeys(widget: Element, kind: "convertFrom" | "convertTo") {
-    return Object.entries(widgetDeclarations(widget, kind)).flatMap(([key, method]) =>
-      widgetConversionMethod(widget, method) ? [key] : [])
-  }
-
-  #importTags(widgetTag: string, constructor: CustomElementConstructor) {
+  // Discover conversions without constructing any of the candidate widgets.
+  #conversions(constructor: Function, direction: "from" | "to") {
+    const handlers = new Map<string, unknown>()
     try {
-      // A static map lets packages advertise imports without creating an instance.
-      const declaration = (constructor as unknown as Declarations).convertFrom
-      if(isDeclarationMap(declaration)) return Object.keys(declaration).filter(name =>
-        typeof declaration[name] === "function" || typeof declaration[name] === "string")
-      let tags = this.#defaultImports.get(constructor)
-      if(!tags) {
-        const probe = document.createElement(widgetTag)
-        tags = this.#conversionKeys(probe, "convertFrom")
-        this.#defaultImports.set(constructor, tags)
+      const declaration = (constructor as {conversions?: unknown}).conversions
+      if(isDeclarationMap(declaration)) for(const [tag, conversion] of Object.entries(declaration)) {
+        if(!isDeclarationMap(conversion)) continue
+        const handler = conversion[direction]
+        if(typeof handler === "function" || typeof handler === "string" && handler) handlers.set(tag, handler)
       }
-      return tags
     }
-    catch { return [] }
+    catch { handlers.clear() }
+    return handlers
   }
 
   #canConvert(source: Element, parent: Element) {
@@ -587,11 +520,6 @@ export class WidgetFeature extends EditorFeature {
     return this.isEnabled && !this.editor.isEditingLocked && source.parentElement === parent && source !== root
       && root.contains(source) && !boardLayoutRole(source) && !slideLayoutRole(source)
       && this.editor.allows("edit", source) && this.editor.allows("delete", source) && this.editor.allows("insert", parent)
-  }
-
-  #canConvertFile(widget: Element) {
-    return this.isEnabled && !this.editor.isEditingLocked && getDocumentRoot().contains(widget)
-      && this.isWidget(widget) && !widget.hasAttribute("is") && this.editor.allows("edit", widget)
   }
 
   #selectedConversion() {
@@ -619,21 +547,18 @@ export class WidgetFeature extends EditorFeature {
       const parent = element.parentElement
       if(!parent || element.namespaceURI !== htmlNamespace || element.hasAttribute("is")) continue
       const widget = this.isWidget(element)
-      const canTransfer = widget && this.#canConvertFile(element)
       const canReplace = this.#canConvert(element, parent)
-      const outputFormats = widget && (canTransfer || canReplace) ? this.#conversionKeys(element, "convertTo") : []
-      const imports = canTransfer ? this.#conversionKeys(element, "convertFrom").filter(isWidgetFileFormat) : []
-      const exports = canTransfer ? outputFormats.filter(isWidgetFileFormat) : []
       let targets: string[] = []
       if(canReplace) {
-        if(widget) targets = outputFormats.filter(tag => this.#baseTag(tag))
+        if(widget) targets = Array.from(this.#conversions(element.constructor, "to")).flatMap(([tag, handler]) =>
+          this.#baseTag(tag) && widgetMethod(element, handler) ? [tag] : [])
         else if(this.#baseTag(element.localName)) targets = widgetTags.filter(tag => {
           const constructor = customElements.get(tag)
-          return constructor && this.#importTags(tag, constructor).includes(element.localName)
+          return constructor && this.#conversions(constructor, "from").has(element.localName)
             && this.editor.schema.canReplace(element, this.editor.schema.create(tag, getInertDocument(element)))
         })
       }
-      if(targets.length || imports.length || exports.length) return {element, parent, widget, targets, imports, exports}
+      if(targets.length) return {element, parent, widget, targets}
     }
     return null
   }
@@ -641,65 +566,8 @@ export class WidgetFeature extends EditorFeature {
   getConversionState(): WidgetConversionState | null {
     const selected = this.#selectedConversion()
     if(!selected) return null
-    const {element, targets, imports, exports} = selected
-    return {sourceId: elementAttributeTargetId(element), targets: targets.map(tag => ({tag, ...getElementPresentation(tag)})),
-      ...(imports.length ? {imports} : {}), ...(exports.length ? {exports} : {})}
-  }
-
-  /** File imports prepare asynchronously and commit synchronously to the same widget. */
-  async convertFile(sourceId: string, direction: "convertFrom" | "convertTo", format: string, file?: File) {
-    const selected = this.#selectedConversion()
-    const importing = direction === "convertFrom"
-    if(!selected?.widget || elementAttributeTargetId(selected.element) !== sourceId
-      || !(importing ? selected.imports : selected.exports).includes(format)) return false
-    const {element: widget} = selected
-    if(this.#runningActions.has(widget)) return false
-    if(importing && (!(file instanceof File) || !matchesWidgetFileFormat(file, format))) {
-      throw new TypeError(`Choose a ${format} file to import.`)
-    }
-    const method = widgetConversionMethod(widget, widgetDeclarations(widget, direction)[format])
-    if(!method) return false
-    const snapshot = importing ? clearEditorArtifacts(cloneInert(widget, true), [], this.isWidget) : null
-    const current = () => this.#canConvertFile(widget)
-      && widgetConversionMethod(widget, widgetDeclarations(widget, direction)[format])
-      && (!snapshot || snapshot.isEqualNode(clearEditorArtifacts(cloneInert(widget, true), [], this.isWidget)))
-    const signal = this.#fileConversions.signal
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let cancel: (() => void) | undefined
-    this.#runningActions.add(widget)
-    try {
-      const deadline = new Promise<null>((resolve, reject) => {
-        cancel = () => resolve(null)
-        signal.addEventListener("abort", cancel, {once: true})
-        timer = setTimeout(() => reject(new Error("The widget file conversion timed out.")), widgetOperationTimeout)
-      })
-      const result: unknown = await Promise.race([deadline, importing ? method.call(widget, file) : method.call(widget)])
-      if(signal.aborted || result === null || result === false) return false
-      if(!current()) throw new Error("The widget changed before the file conversion finished.")
-      if(!importing) {
-        if(!(result instanceof File) || !result.name || !matchesWidgetFileFormat(result, format)) {
-          throw new TypeError(`The widget must return a ${format} file.`)
-        }
-        return result
-      }
-      if(typeof result !== "function") throw new TypeError("A file importer must return a function that applies the imported content.")
-      const end = this.editor.doc.beginUndoGroup()
-      try {
-        if(!current()) throw new Error("The widget changed before the import could be applied.")
-        result.call(widget)
-      }
-      finally { end() }
-      return true
-    }
-    catch(error) {
-      throw widgetFailure(error, importing ? "The file could not be imported into the selected widget." : "The selected widget could not export this file.")
-    }
-    finally {
-      if(cancel) signal.removeEventListener("abort", cancel)
-      clearTimeout(timer)
-      this.#runningActions.delete(widget)
-      if(this.isEnabled) this.editor.postSelectionPath()
-    }
+    const {element, targets} = selected
+    return {sourceId: elementAttributeTargetId(element), targets: targets.map(tag => ({tag, ...getElementPresentation(tag)}))}
   }
 
   /** Prepare the replacement off document, then commit it as one DOM edit. */
@@ -709,7 +577,7 @@ export class WidgetFeature extends EditorFeature {
     const {element, parent, widget} = selected
     let detached: Element | DocumentFragment
     if(widget) {
-      const method = widgetConversionMethod(element, widgetDeclarations(element, "convertTo")[target])
+      const method = widgetMethod(element, this.#conversions(element.constructor, "to").get(target))
       let output: unknown
       try { output = method?.call(element) }
       catch(error) { throw widgetFailure(error, conversionFailureMessage) }
@@ -719,7 +587,7 @@ export class WidgetFeature extends EditorFeature {
     }
     else {
       const replacement = document.createElement(target)
-      const method = widgetConversionMethod(replacement, widgetDeclarations(replacement, "convertFrom")[element.localName])
+      const method = widgetMethod(replacement, this.#conversions(replacement.constructor, "from").get(element.localName))
       if(!method || !this.isWidget(replacement)) return false
       const copy = clearEditorArtifacts(cloneInert(element, true), [], this.isWidget)
       const fragment = copy.ownerDocument!.createDocumentFragment()
@@ -782,7 +650,8 @@ export class WidgetFeature extends EditorFeature {
     const widget = [...path].reverse().find(element => document.body.contains(element) && this.isWidget(element))
     if(!widget) return null
     const locale = this.#locale()
-    const options = Object.entries(widgetDeclarations(widget, "options")).map(([name, rawDeclaration]) => {
+    const {fields, buttons, groups: sections} = widgetControls(widget)
+    const options = Object.entries(fields).map(([name, rawDeclaration]) => {
       const option = readWidgetOption(widget, name, rawDeclaration, locale)
       if(option.type === "reference" && !this.#observingReferences) {
         this.#observingReferences = true
@@ -809,20 +678,20 @@ export class WidgetFeature extends EditorFeature {
         const available = choices(effect)
         const listed = value && !available.some(choice => choice.value === value) ? [...available, {value, label: value}] : available
         options.push({
-          ...widgetOptionState(attribute, {...effect, type: "select", control: "select", placeholder: "Disconnected"}, value, locale),
+          ...widgetOptionState(attribute, {...effect, type: "select", placeholder: "Disconnected"}, value, locale),
           name: `${effectOptionPrefix}${attribute}`, attribute, choices: listed,
           ...(description ? {description} : {}),
         })
       }
     }
-    const actions = Object.entries(widgetDeclarations(widget, "actions"))
-      .filter(([name]) => typeof (widget as unknown as Record<string, unknown>)[name] === "function")
+    const actions = Object.entries(buttons)
+      .filter(([name]) => widgetMethod(widget, name))
       .map(([name, declaration]) => ({...widgetActionState(name, declaration, locale),
         ...(this.#runningActions.has(widget) ? {busy: true} : {}),
         ...(this.#actionErrors.get(widget)?.has(name) ? {error: this.#actionErrors.get(widget)!.get(name)} : {}),
       }))
     actions.push(...this.editor.features.board.structuralToolboxActions(widget))
-    const groups = Object.entries(widgetDeclarations(widget, "optionGroups"))
+    const groups = Object.entries(sections)
       .map(([name, declaration]) => widgetOptionGroupState(name, declaration, locale))
     const supported = this.editor.schema.get(widget)?.sharedData === true
     let grouping: WidgetGroupingRules | null = null, error: string | undefined
@@ -830,18 +699,18 @@ export class WidgetFeature extends EditorFeature {
       try { grouping = readWidgetGrouping(widget) }
       catch(reason) { error = reason instanceof Error ? reason.message : String(reason) }
     }
-    let mode: "individual" | "group" | "all" = "individual"
+    let mode: WidgetDataScope = "individual"
     try {
       const policy = effectiveDistribution(widget)
-      mode = policy?.config.scope ?? (!widget.hasAttribute("shared") ? "individual" : widget.getAttribute("shared") === "group" ? "group" : "all")
+      const scope = widgetDataScope(widget, undefined, policy?.config.scope)
+      if(!scope) throw new TypeError("Unknown widget data-scope")
+      mode = scope
     }
     catch(reason) { error = reason instanceof Error ? reason.message : String(reason) }
-    const data = supported ? Array.from(widget.children).find(child => child.localName === "script"
-      && child.getAttribute("slot") === "data" && !child.hasAttribute("src")
-      && ["application/json", "application/xml"].includes(child.getAttribute("type") ?? "")) : undefined
+    const data = supported ? scopedWidgetDataBlock(widget) : undefined
     return {path: pathFromNode(document.body, widget) ?? [], localName: widget.localName, options, actions,
       ...(groups.length ? {groups} : {}),
-      ...(data ? {data: {type: data.getAttribute("type") as "application/json" | "application/xml", value: data.textContent ?? ""}} : {}),
+      ...(data ? {data: {type: "application/json", value: data.textContent ?? ""}} : {}),
       ...(supported ? {sharing: {widgetId: widget.id, mode, grouping, ...(error ? {error} : {})}} : {})}
   }
 
@@ -851,8 +720,8 @@ export class WidgetFeature extends EditorFeature {
   }
 
   #permissionOption(widget: Element, name: string, raw: unknown) {
-    if(!isDeclarationMap(raw)) return null
-    const declaration = widgetOptionDeclaration(widget, name, {...raw, type: Boolean})
+    if(name === "edit" || !isDeclarationMap(raw)) return null
+    const declaration = widgetOptionDeclaration(widget, name, raw)
     const option = widgetOptionState(name, declaration, false, this.#locale())
     const attribute = option.attribute
     if(option.hidden || !attribute || !/^[a-z_][a-z0-9_.-]*$/i.test(attribute)
@@ -863,18 +732,18 @@ export class WidgetFeature extends EditorFeature {
 
   getPermissions(widget: Element): WidgetPermissionState[] {
     if(!this.isWidget(widget) || !document.body.contains(widget)) return []
-    return Object.entries(widgetDeclarations(widget, "permissions")).flatMap(([name, raw]) => {
+    return Object.entries(widgetControls(widget).permissions).flatMap(([name, raw]) => {
       const option = this.#permissionOption(widget, name, raw)
       if(!option) return []
-      const {label, description, disabled, disabledReason, readOnly, value} = option
-      return [{name, label, description, disabled, disabledReason, readOnly, value}]
+      const {label, description, disabled, readOnly, value} = option
+      return [{name, label, description, disabled, readOnly, value}]
     })
   }
 
   setPermission(widget: Element, name: string, value: boolean) {
     if(this.editor.isEditingLocked || this.editor.options.reader || !this.isWidget(widget)
       || !document.body.contains(widget) || typeof value !== "boolean") return false
-    const declarations = widgetDeclarations(widget, "permissions")
+    const declarations = widgetControls(widget).permissions
     const option = Object.hasOwn(declarations, name) ? this.#permissionOption(widget, name, declarations[name]) : null
     if(!option || option.disabled || option.readOnly) return false
     if(option.value !== value) {
@@ -892,14 +761,15 @@ export class WidgetFeature extends EditorFeature {
     return widget
   }
 
+  #setDataScope(widget: Element, scope: WidgetDataScope) {
+    const policy = effectiveDistribution(widget)
+    if(policy) writeDistributionConfig(widget, {...policy.config, scope})
+    else widget.setAttribute("data-scope", scope)
+  }
+
   setSharing(widget: Element, enabled: boolean) {
     if(this.editor.isEditingLocked) return false
-    const effective = effectiveDistribution(widget)?.config
-    const scope = enabled ? (readWidgetGrouping(widget) ? "group" : "all") : "individual"
-    const current = effective ?? emptyDistributionConfig()
-    const config: DistributionConfig = {...current, scope}
-    writeDistributionConfig(widget, config)
-    widget.removeAttribute("shared")
+    this.#setDataScope(widget, enabled ? (readWidgetGrouping(widget) ? "group" : "all") : "individual")
     this.editor.doc.syncFromDOM()
     this.editor.postSelectionPath()
     return true
@@ -909,18 +779,9 @@ export class WidgetFeature extends EditorFeature {
     if(this.editor.isEditingLocked) return false
     const end = this.editor.doc.beginUndoGroup()
     try {
-      const effective = effectiveDistribution(widget)
-      const legacyShared = !effective && widget.hasAttribute("shared")
-      let updated: DistributionConfig | undefined
-      if((effective && effective.config.scope !== "individual") || legacyShared) {
-        const current = effective?.config ?? emptyDistributionConfig()
-        updated = {...current, scope: grouping ? "group" : "all"}
-      }
+      const mode = widgetDataScope(widget, undefined, effectiveDistribution(widget)?.config.scope)
       writeWidgetGrouping(widget, grouping)
-      if(updated) {
-        writeDistributionConfig(widget, updated)
-        widget.removeAttribute("shared")
-      }
+      if(mode === "group" || mode === "all") this.#setDataScope(widget, grouping ? "group" : "all")
       this.editor.doc.syncFromDOM()
     }
     finally { end() }
@@ -945,7 +806,7 @@ export class WidgetFeature extends EditorFeature {
    * authored DOM. Property-only options are set on the instance. */
   setOption(widget: Element, name: string, value: WidgetOptionValue, notify = true) {
     if(this.editor.isEditingLocked || !document.body.contains(widget) || !this.isWidget(widget)) return false
-    const declarations = widgetDeclarations(widget, "options")
+    const declarations = widgetControls(widget).fields
     if(!Object.hasOwn(declarations, name) && name.startsWith(effectOptionPrefix)) {
       return this.#setEffect(widget, name.slice(effectOptionPrefix.length), value, notify)
     }
@@ -1025,48 +886,76 @@ export class WidgetFeature extends EditorFeature {
   /** Runs a declared widget action as one undo step. Asynchronous actions
    * keep the step open until they settle or time out. */
   async runAction(widget: Element, name: string, confirmed = false, files?: File[]) {
-    if(this.editor.isEditingLocked || !document.body.contains(widget) || !this.isWidget(widget)) return false
+    if(this.editor.isEditingLocked || !document.body.contains(widget) || !this.isWidget(widget) || !this.editor.allows("edit", widget)) return false
     if(name.startsWith("structural-action:")) return this.editor.features.board.runStructuralToolboxAction(widget, name)
-    const declarations = widgetDeclarations(widget, "actions")
+    const declarations = widgetControls(widget).buttons
     const declaration = declarations[name]
     if(!Object.hasOwn(declarations, name)) throw new TypeError(`The widget has no action '${name}'`)
-    const method = (widget as unknown as Record<string, unknown>)[name]
+    const method = widgetMethod(widget, name)
     if(typeof method !== "function") throw new TypeError(`The widget action '${name}' is not a method`)
     const action = widgetActionState(name, declaration, this.#locale())
     if(action.hidden || action.disabled || action.confirm && confirmed !== true || this.#runningActions.has(widget)) return false
     if(files === undefined) this.#pendingFileAction?.cancel()
-    if(action.input) {
+    if(action.type === "file") {
       if(!this.isEnabled) return false
       if(files === undefined) return this.#pickActionFiles(widget, name, action, method, confirmed)
-      if(!files.length || !action.input.multiple && files.length !== 1 || !files.every(file => file instanceof File)) return false
+      if(!files.length || !action.multiple && files.length !== 1 || !files.every(file => file instanceof File)) return false
     }
     else if(files !== undefined) return false
     this.#runningActions.add(widget)
     this.#actionErrors.get(widget)?.delete(name)
     this.editor.postSelectionPath()
-    const end = this.editor.doc.beginUndoGroup()
+    // A prepared import commits synchronously. Do not group unrelated edits
+    // made while the widget reads a file into its undo step.
+    const snapshot = () => clearEditorArtifacts(cloneInert(widget, true), [], this.isWidget)
+    const signal = this.#actionLifetime.signal
+    let end: (() => void) | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
+    let cancel: (() => void) | undefined
     try {
-      const result = action.input ? method.call(widget, files) : method.call(widget)
-      if(result && typeof (result as PromiseLike<unknown>).then === "function") {
-        await Promise.race([
-          Promise.resolve(result),
-          new Promise(resolve => { timer = setTimeout(resolve, widgetOperationTimeout) }),
-        ])
+      if(files && files.some(file => !acceptsWidgetFile(file, action.accept))) {
+        throw new TypeError("Choose a file matching " + action.accept + ".")
+      }
+      const before = files && snapshot()
+      end = this.editor.doc.beginUndoGroup()
+      let result = files ? method.call(widget, files) : method.call(widget)
+      if(files) { end(); end = undefined }
+      if(result && typeof result.then === "function") {
+        result = await Promise.race([result, new Promise<false>((resolve, reject) => {
+          cancel = () => resolve(false)
+          signal.addEventListener("abort", cancel, {once: true})
+          timer = setTimeout(() => reject(new Error("The widget action timed out.")), widgetOperationTimeout)
+        })])
+      }
+      if(signal.aborted) return false
+      if(files && (result === null || result === false)) throw new Error("The file could not be imported into the selected widget.")
+      if(before && typeof result === "function" || result instanceof File) {
+        const current = widgetControls(widget).buttons
+        const state = widgetActionState(name, current[name], this.#locale())
+        if(!document.body.contains(widget) || this.editor.isEditingLocked || !this.editor.allows("edit", widget)
+          || !Object.hasOwn(current, name) || !widgetActionAvailable(action, state)
+          || widgetMethod(widget, name) !== method || before && !before.isEqualNode(snapshot())) {
+          throw new Error("The widget changed before the file action finished.")
+        }
+        if(result instanceof File) return result
+        end = this.editor.doc.beginUndoGroup()
+        result.call(widget)
       }
       return true
     }
     catch(error) {
+      const failure = widgetFailure(error, files ? "The file could not be imported into the selected widget." : "The action could not be completed.")
       let errors = this.#actionErrors.get(widget)
       if(!errors) this.#actionErrors.set(widget, errors = new Map())
-      errors.set(name, error instanceof Error ? error.message : String(error))
-      throw error
+      errors.set(name, failure.message)
+      throw failure
     }
     finally {
+      if(cancel) signal.removeEventListener("abort", cancel)
       clearTimeout(timer)
       this.#runningActions.delete(widget)
-      end()
-      this.editor.postSelectionPath()
+      end?.()
+      if(this.isEnabled) this.editor.postSelectionPath()
     }
   }
 
@@ -1074,8 +963,8 @@ export class WidgetFeature extends EditorFeature {
     const picker = document.createElement("input")
     picker.type = "file"
     picker.hidden = true
-    picker.accept = action.input?.accept ?? ""
-    picker.multiple = action.input?.multiple === true
+    picker.accept = action.accept ?? ""
+    picker.multiple = action.multiple === true
     const id = widget.id
     const cancel = () => {
       picker.removeEventListener("change", change)
@@ -1086,10 +975,10 @@ export class WidgetFeature extends EditorFeature {
     const pending = {widget, cancel}
     const change = () => {
       const files = Array.from(picker.files ?? [])
-      const current = widgetActionState(name, widgetDeclarations(widget, "actions")[name], this.#locale())
+      const current = widgetActionState(name, widgetControls(widget).buttons[name], this.#locale())
       const valid = this.#pendingFileAction === pending && this.isEnabled && document.body.contains(widget)
-        && widget.id === id && (widget as unknown as Record<string, unknown>)[name] === method
-        && JSON.stringify(current.input) === JSON.stringify(action.input) && current.confirm === action.confirm
+        && widget.id === id && widgetMethod(widget, name) === method
+        && widgetActionAvailable(action, current)
       cancel()
       if(valid && files.length) void this.runAction(widget, name, confirmed, files).catch(() => { /* runAction reports the error in inspector state. */ })
     }
@@ -1157,7 +1046,6 @@ export class WidgetFeature extends EditorFeature {
       })
     }
     if(this.#pendingFileAction && !document.body.contains(this.#pendingFileAction.widget)) this.#pendingFileAction.cancel()
-    if(this.#legacyOptions && !document.body.contains(this.#legacyOptions.widget)) this.#closeLegacyOptions()
     if(this.#observingReferences) this.#queueOptionsRefresh()
     for(const record of records) {
       if(record.attributeName === "contenteditable" && record.attributeNamespace === null && record.target instanceof Element) {
@@ -1186,15 +1074,12 @@ export class WidgetFeature extends EditorFeature {
 
   enable() {
     if(this.isEnabled) return
-    if(this.#fileConversions.signal.aborted) this.#fileConversions = new AbortController()
+    if(this.#actionLifetime.signal.aborted) this.#actionLifetime = new AbortController()
     super.enable()
     const Observer = document.defaultView?.MutationObserver ?? MutationObserver
     this.#observer = new Observer(this.#handleMutations)
     this.#observer.observe(document.body, {childList: true, subtree: true, attributeOldValue: true, attributeFilter: ["contenteditable"]})
     this.refresh()
-    const view = document.defaultView
-    // Print preview and printing mark widgets with the runtime `ww-beforeprint` class.
-    if(view) this.#stopPrinting = watchPrinting(view, document.body, element => this.isWidget(element))
     this.#effects = mountWidgetEffects(document.body, {
       supports: this.isWidget,
       onChange: () => { if(this.#observingEffects) this.#queueOptionsRefresh() },
@@ -1207,12 +1092,9 @@ export class WidgetFeature extends EditorFeature {
     this.#fullscreenWidget = null
     for(const close of this.#transactions.values()) close()
     for(const close of this.#propertyUpdates) close()
-    this.#fileConversions.abort()
-    this.#closeLegacyOptions()
+    this.#actionLifetime.abort()
     this.#observer?.disconnect()
     this.#observer = null
-    this.#stopPrinting?.()
-    this.#stopPrinting = undefined
     this.#observingReferences = false
     this.#observingEffects = false
     this.#effects?.destroy()

@@ -730,7 +730,7 @@ export class DomEditorToolbox extends EditingControls {
     .specialized-widget-primary .widget-options {min-width: 0;}
     .specialized-widget-primary > .widget-options:empty {display: none;}
     .specialized-options .develop-field, .specialized-widget-primary .develop-field {display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); gap: .35rem; align-items: center;}
-    .develop-field:has(> .widget-option-choices, > .widget-option-segmented) {grid-template-columns: 3.65rem minmax(0, 1fr); column-gap: .2rem;}
+    .develop-field:has(> .widget-option-segmented) {grid-template-columns: 3.65rem minmax(0, 1fr); column-gap: .2rem;}
     .specialized-widget-primary input:not([type="checkbox"], [type="radio"]), .specialized-widget-primary select {height: 1.7rem; border: 1px solid #c5ccd5; border-radius: 4px; background: transparent; font: inherit;}
     .specialized-widget-primary .widget-option-group .develop-field,
     .specialized-widget-primary .develop-field:has(> .widget-option-tree) {
@@ -748,8 +748,7 @@ export class DomEditorToolbox extends EditingControls {
     .specialized-choice-group button {min-height: 1.6rem; padding: .15rem .2rem; font: .6rem system-ui, sans-serif;}
     .specialized-choice-group button {display: flex; align-items: center; justify-content: center; gap: .2rem;}
     .specialized-choice-group svg {width: 1rem; height: 1rem; display: block;}
-    :is(.widget-option-choices, .widget-option-segmented, .media-attribute > .specialized-choice-group) {--choice-column-size: auto;}
-    .widget-option-choices button {padding-inline: .1rem;}
+    :is(.widget-option-segmented, .media-attribute > .specialized-choice-group) {--choice-column-size: auto;}
     .list-indent {grid-column: 1 / -1; width: 100%; margin-bottom: .4rem;}
     .list-indent button {justify-content: space-between; padding-inline: .5rem; font-size: .68rem;}
     .media-toolbox-controls .media-attribute style-combobox {width: 100%;}
@@ -1131,37 +1130,13 @@ export class DomEditorToolbox extends EditingControls {
   }
 
   protected renderWidgetOptionLabel(option: WidgetOptionState, dispatch: (name: string, value: WidgetOptionValue) => void, fieldScope: string) {
-    if(option.type === "select" && option.multiple && option.control !== "tree") {
+    if(option.type === "select" && option.multiple) {
       return super.renderWidgetOptionLabel(option, dispatch, fieldScope)
     }
     return html`<span class="develop-field-label">${this.renderFieldLabel(option.label,
       option.value !== null && option.value !== "" && (!Array.isArray(option.value) || option.value.length > 0),
       () => { if(!option.disabled && !option.readOnly) dispatch(option.name, null) }, `widget-${fieldScope}${option.name}`,
       Boolean(option.disabled || option.readOnly))}</span>`
-  }
-
-  protected renderWidgetOptionField(option: WidgetOptionState, dispatch = this.dispatchWidgetOption.bind(this), fieldScope = "") {
-    if(option.control || option.unit || option.hidden || option.disabled || option.readOnly) {
-      return super.renderWidgetOptionField(option, dispatch, fieldScope)
-    }
-    if(option.type !== "select" || option.multiple || !option.choices?.length
-      || option.choices.length > 8 || option.choices.some(choice => choice.label.length > 14)) {
-      return super.renderWidgetOptionField(option, dispatch, fieldScope)
-    }
-    const fieldLabel = this.renderFieldLabel(option.label,
-      option.value !== null && option.value !== "", () => dispatch(option.name, null), `widget-label-${fieldScope}${option.name}`)
-    const columns = Math.min(4, Math.ceil(option.choices.length / (option.choices.length > 4 ? 2 : 1)))
-    return html`<div class="develop-field" title=${option.description ?? ""}>
-      ${fieldLabel}
-      <div class="specialized-choice-group widget-option-choices" ?data-default=${option.value === null} style=${`--choice-columns: ${columns}`} role="group" aria-labelledby=${`widget-label-${fieldScope}${option.name}`}>
-        ${option.choices.map((choice, index) => html`<button type="button"
-          ?data-top-right=${index === columns - 1} ?data-bottom-left=${index === Math.floor((option.choices!.length - 1) / columns) * columns}
-          title=${choice.description ?? choice.label} aria-label=${choice.label}
-          aria-pressed=${option.value === choice.value}
-          @pointerdown=${(event: PointerEvent) => { if(event.button === 0) event.preventDefault() }}
-          @click=${() => dispatch(option.name, choice.value)}>${choice.label}</button>`)}
-      </div>
-    </div>`
   }
 
   private isElementDrawerVisible(localName: string, namespaceURI: string | null | undefined, name?: string) {
@@ -1308,21 +1283,16 @@ export class DomEditorToolbox extends EditingControls {
     const definitions = toolboxStyleDefinitions
     const properties = [...new Set([...primary, ...advanced, ...mediaStyles, ...(list ? [listMarkerImageProperty] : [])])]
     const resetStyles = Object.fromEntries(properties.filter(name => Object.hasOwn(style.inline, name)).map(name => [name, null]))
-    const groupedWidgetOptions = Boolean(widgetOptions?.groups?.length || [...widgetOptions?.options ?? [], ...widgetOptions?.actions ?? []].some(item => item.group))
     const configuredWidgetOptions = widgetOptions?.options.filter(option => !option.hidden && !option.disabled && !option.readOnly).filter(option => group ? group.configuredWidgetOptions.includes(option.name) : option.value !== null && option.value !== "") ?? []
     const count = [...advanced, ...mediaStyles].filter(name => Object.hasOwn(style.inline, name)).length
       + Object.keys(group ? {} : this.media?.attributes ?? {}).filter(name => name !== "style").length
-      + (groupedWidgetOptions ? 0 : widgetOptions?.options.slice(3).filter(option => option.value !== null && option.value !== "").length ?? 0)
     const mediaPrimaryOptions = this.media?.type ? mediaAttributeOptions[this.media.type].filter(option => ["autoplay", "loop", "muted", "allowfullscreen"].includes(option.name)) : []
     const label = heading ? "Heading" : list ? "List" : group ? attributes!.name : widget ? attributes?.name ?? getElementPresentation(localName).name : this.graphic?.active ? "Graphic" : this.math?.active ? "Formula" : this.table?.active && ["table", "td", "th"].includes(localName) ? (localName === "table" ? "Table" : "Table cell")
       : this.media ? this.mediaLabel(this.media.type) : attributes?.name ?? localName
     const tableGroup = this.selectedElementTypes.find(item => item.element.localName === "table")
       ?? this.selectedElementTypes.find(item => ["td", "th"].includes(item.element.localName))
     const tableControls = Boolean(this.table?.active && (group ? group === tableGroup : ["table", "td", "th"].includes(localName)))
-    const commands = tableControls || groupedWidgetOptions ? nothing : widgetOptions ? this.renderWidgetOptionsControls(widgetOptions.options.slice(3), dispatchOption,
-      {...widgetOptions, actions: widgetOptions.actions.filter(action => !action.buttonGroup)}, selectionType)
-      : !group || singleTarget ? this.renderSpecializedCommands(group ? dispatchOption : undefined)
-      : nothing
+    const commands = tableControls || widgetOptions || group && !singleTarget ? nothing : this.renderSpecializedCommands()
     const hasOptions = advanced.length > 0 || mediaStyles.length > 0 || commands !== nothing
     const icon = heading ? "Heading" : list ? "List" : attributes?.icon ?? label
     const iconUrl = heading || list ? "" : attributes?.iconUrl ?? ""
@@ -1375,10 +1345,9 @@ export class DomEditorToolbox extends EditingControls {
           ${mediaAttributeOptions[this.media.type].filter(option => ["alt", "aria-label"].includes(option.name))
             .map(option => this.renderMediaAttribute(this.media!.type, option))}
         </div>` : nothing}
-      ${widgetOptions ? html`<div class="specialized-widget-primary">${groupedWidgetOptions
-        ? this.renderWidgetOptionsControls(widgetOptions.options, dispatchOption, widgetOptions, selectionType)
-        : html`<div class="widget-options">${widgetOptions.options.slice(0, 3).map(option => this.renderWidgetOptionField(option, dispatchOption, group ? `${widgetOptions.path.join("-")}-` : ""))}</div>
-          ${this.renderWidgetActions(widgetOptions.actions.filter(action => action.buttonGroup), selectionType)}`}</div>` : nothing}
+      ${widgetOptions ? html`<div class="specialized-widget-primary">
+        ${this.renderWidgetOptionsControls(widgetOptions.options, dispatchOption, widgetOptions, selectionType)}
+      </div>` : nothing}
       ${rootWidget ? nothing : html`<element-style-editor mode="compact" .definitions=${definitions} .propertyNames=${primary}
         .selectionKey=${JSON.stringify(group ? (listGroups ?? [group]).map(item => [item.element.namespaceURI, item.element.localName, item.element.path, item.count])
           : [[namespaceURI, localName, attributes?.path, 1]])}
@@ -1466,8 +1435,7 @@ export class DomEditorToolbox extends EditingControls {
     </div>`
   }
 
-  private renderSpecializedCommands(dispatchOption?: (name: string, value: WidgetOptionValue) => void) {
-    if(this.widgetOptions) return this.renderWidgetOptionsControls(this.widgetOptions.options.slice(3), dispatchOption)
+  private renderSpecializedCommands() {
     if(this.graphic?.active) {
       const captured = Boolean(this.graphic.capture)
       const count = this.graphic.selectionCount ?? (this.graphic.shape ? 1 : 0)

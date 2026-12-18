@@ -4,7 +4,7 @@ import {distributionTarget, emptyDistributionConfig, encodeDistributionConfig} f
 import {effectiveDistribution, filterLiveSessionDocument, getDistributionSelection, hydrateDistributionInstructions, keepDistributionInstructionLast, localDistributionInstruction, readDistributionConfigs, writeDistributionConfig} from "./distribution-dom"
 
 const config = {...emptyDistributionConfig(), permissions: ["edit" as const]}
-const carrier = (policy = config) => `?${distributionTarget} ${encodeDistributionConfig(policy)}?`
+const carrier = (policy: ReturnType<typeof emptyDistributionConfig> = config) => `?${distributionTarget} ${encodeDistributionConfig(policy)}?`
 
 describe("distribution DOM instructions", () => {
   beforeEach(() => {
@@ -98,5 +98,21 @@ describe("distribution DOM instructions", () => {
     expect(copy.querySelector("template")?.innerHTML).toBe("<b>keep</b>")
     expect(readDistributionConfigs(copy)).toEqual(new Map([[copy.querySelector("g"), config]]))
     expect(source.querySelector("x-widget")?.textContent).toBe("secret")
+  })
+
+  it("removes solution blocks from live copies and configured insertion templates", () => {
+    const solution = '<script slot="solution" type="application/json">"private"</script>'
+    const item = {id: "element:x-question", label: "Question", html: `<x-question><template><template>${solution}<b>Prompt</b></template></template></x-question>`}
+    const policy = {...config, permissions: ["insert" as const], add: [item.id], items: [item]}
+    const source = new DOMParser().parseFromString(`<x-question data-answer="public">${solution}<script slot="data" type="application/json">"response"</script></x-question><template><section><!--${carrier(policy)}-->${solution}</section></template>`, "text/html")
+    const copy = source.cloneNode(true) as Document
+    expect(filterLiveSessionDocument(copy)).toBe(true)
+    const copiedItem = [...readDistributionConfigs(copy).values()][0].items[0]
+    expect(copiedItem.html).toBe("<x-question><template><template><b>Prompt</b></template></template></x-question>")
+    expect(copy.body.innerHTML).not.toContain('slot="solution"')
+    expect(copy.querySelector("x-question")?.getAttribute("data-answer")).toBe("public")
+    expect(copy.querySelector('[slot="data"]')?.textContent).toBe('"response"')
+    expect(source.querySelector('[slot="solution"]')?.textContent).toBe('"private"')
+    expect([...readDistributionConfigs(source).values()][0].items[0]).toEqual(item)
   })
 })
